@@ -2,6 +2,7 @@ import argparse
 import sys
 
 from . import workflow
+from .advisory import explain
 from .policy import Denied, encode
 
 
@@ -32,15 +33,41 @@ def parse(argv):
         ("collect", "make one authorized public HTTPS request"),
         ("revoke", "block further operations on this assessment"),
         ("review", "show private structured observations"),
+        ("compare", "compare two authorized snapshots in chronological order"),
+        (
+            "explain",
+            "manual file exchange; keep request private: it reveals a rule, a negative observation and choices. No provider calls.",
+        ),
         ("report", "write private JSON and Markdown once"),
         ("approve", "record human attestation and save one local educational draft"),
     ):
-        command = commands.add_parser(name, help=help_text, allow_abbrev=False)
-        command.add_argument("id")
+        command = commands.add_parser(
+            name, help=help_text, description=help_text, allow_abbrev=False
+        )
+        command.add_argument("id", help="private assessment ID from init")
+        if name == "compare":
+            command.add_argument("after", help="later assessment ID")
+        if name == "explain":
+            command.add_argument("--provider", choices=["exchange"], required=True)
+            command.add_argument("--rule", required=True)
+            command.add_argument(
+                "--response",
+                metavar="FILE",
+                help="private 0600 JSON; omit to show request",
+            )
         if name == "assess":
-            command.add_argument("--snapshot", metavar="FILE")
+            command.add_argument(
+                "--snapshot",
+                metavar="FILE",
+                help="typed operator JSON; omit only for demo",
+            )
         if name == "collect":
-            command.add_argument("--confirm-https", action="store_true", required=True)
+            command.add_argument(
+                "--confirm-https",
+                action="store_true",
+                required=True,
+                help="consume the one authorized HTTPS attempt",
+            )
         if name == "review":
             command.add_argument(
                 "--mock",
@@ -48,6 +75,12 @@ def parse(argv):
                 help="exercise the inert interpretation contract",
             )
         if name == "approve":
+            command.add_argument(
+                "--after", help="also approve comparison with this later ID"
+            )
+            command.add_argument(
+                "--after-sha256", help="reviewed follow-up report fingerprint"
+            )
             command.add_argument("--rule", required=True)
             command.add_argument("--report-sha256", required=True)
             for flag in workflow.ATTESTATIONS:
@@ -81,19 +114,38 @@ def main(argv=None):
                 print("Local authorization revoked.")
             case "assess":
                 workflow.assess(args.id, args.snapshot)
-                print("Private evidence recorded.")
-            case "review":
                 print(
-                    encode(workflow.review(args.id, mock=args.mock)[2]).decode(),
-                    end="",
+                    "Offline snapshot checked. Private evidence recorded. Next: review."
                 )
+            case "compare":
+                print(encode(workflow.compare(args.id, args.after)).decode(), end="")
+            case "explain":
+                result = workflow.review(args.id)[2]
+                print(
+                    encode(explain(result, args.rule, args.response)).decode(), end=""
+                )
+            case "review":
+                result = workflow.review(args.id, mock=args.mock)[2]
+                print(result["summary"], result["limitations"], file=sys.stderr)
+                for finding in result["findings"]:
+                    print(
+                        f"{finding['rule']}: {finding['severity']} severity, {finding['confidence']} confidence",
+                        file=sys.stderr,
+                    )
+                print(encode(result).decode(), end="")
             case "report":
                 print(workflow.write_report(args.id))
+                print(
+                    f"Private reports: ~/.blackscope/{args.id}/report.md and report.json",
+                    file=sys.stderr,
+                )
             case "approve":
                 workflow.approve(
                     args.id,
                     args.rule,
                     args.report_sha256,
+                    after=args.after,
+                    after_sha256=args.after_sha256,
                     **{name: getattr(args, name) for name in workflow.ATTESTATIONS},
                 )
                 print("Local education.md saved. Nothing published.")

@@ -10,12 +10,12 @@ credentials, GPU or API key required.
 | --- | --- |
 | **Offline · default** | Evaluate typed operator observations or run a synthetic assessment. No network. |
 | **HTTPS · opt-in** | With separate authorization, make one verified HTTPS GET to exactly `/` or `/.well-known/security.txt`. Observe TLS, certificate expiry, browser and cookie attributes or public contact and policy markers. |
-| **Experimental · mock** | `review --mock` sends only a rule ID and false observation to an inert local interpreter. No model calls. |
-| **Unsupported** | Discovery, redirects, crawling, authenticated requests, active vulnerability tests, external AI and automatic publication. |
+| **Experimental · advice** | `review --mock` tests an inert interpreter. `explain --provider exchange` supports a manual, structured file exchange only. No model calls. |
+| **Unsupported** | Discovery, redirects, crawling, authenticated requests, active vulnerability tests, model transport and automatic publication. |
 
-Phase 2 is a development build, tested with **isolated synthetic fixtures**,
-not real organizations. Absent markers are informational observations, not
-verified exploitable vulnerabilities.
+Phase 3 is a development build, tested with **isolated synthetic fixtures**,
+not real organizations. See the [benchmark and its limits](docs/benchmark.md).
+Configuration indicators are not verified vulnerabilities.
 
 ## Try it
 
@@ -45,11 +45,14 @@ folder="$HOME/.blackscope/$id"
 cat "$folder/report.md"
 ```
 
-The example has three **informational observations**, all low confidence.
+The example has three **informational-severity observations**, all low confidence.
 For instance, `evidence.json#/controls/hsts` records `false`. The operator
 should confirm HTTPS coverage before increasing Strict Transport Security
 duration. This does **not** prove a vulnerability. The other two observations
 concern SameSite policy and a security contact.
+Use `blackscope explain "$id" --provider exchange --rule hsts` to inspect
+the minimal request locally. Nothing is sent. See the [exchange contract](docs/prompt-injection-defenses.md).
+For a second demo, [compare two synthetic snapshots](docs/assessment-workflow.md#compare-two-snapshots).
 
 ### Simulate separate consent
 

@@ -5,33 +5,55 @@ from .policy import require
 def markdown(report):
     transport = report.get("transport")
     details = (
-        f"\nNegotiated {transport['protocol']}; certificate expires {transport['certificate_expires']}.\n"
+        f"\nNegotiated {transport['protocol']}; certificate expires {transport['certificate_expires']}.\n\n{report['expiry_review']}\n"
         if transport
         else ""
     )
+    positive = ", ".join(RULES[k][1] for k, v in report["observations"].items() if v)
+    unknown = ", ".join(RULES[k][1] for k in report["unknown_controls"])
     text = f"""# BlackScope · Private review
+
+## Executive summary
 
 {report["summary"]}
 
-**Scope:** `{report["scope"]}` · {report["date"]}
+**Authorized scope reviewed:** `{report["scope"]}` · {report["date"]}
 
 **Assessment:** `{report["assessment_id"]}`
 
 **Evidence SHA-256:** `{report["evidence_sha256"]}`
 
-{report["method"]}{details}
+**Method:** {report["method"]}{details}
 
 **Limits:** {report["limitations"]}
 
+**Verification:** {report["verification"]}
+
+**Responsible disclosure:** {report["disclosure"]}
+
 ## Observations
+
+Positive indicators (not assurance): {positive or "none"}.
+
+Unknown or not assessed: {unknown or "none omitted"}.
+
+## Findings by severity and confidence
 """
+    if not report["findings"]:
+        text += "\nNo explicit gaps recorded.\n"
     for item in report["findings"]:
         text += f"""
 ### {item["title"]}
 
-`{item["id"]}` · {item["severity"]} severity · {item["confidence"]} confidence · {item["verification"]}
+`{item["id"]}` · {item["severity"]} severity · {item["confidence"]} confidence · {item["classification"]}
 
-{item["description"]} {item["business_impact"]}
+Stable ID: `{item["finding_id"]}` · {item["review_status"]}
+
+{item["description"]}
+
+**Business impact:** {item["business_impact"]} {item["risk_condition"]}
+
+**Unknown:** {item["unknown"]}
 
 **Next step ({item["remediation_status"]}):** {item["remediation"]}
 
@@ -40,7 +62,7 @@ Evidence: `{item["evidence"]}`. Private at report creation.
     return text
 
 
-def outline(rule, *, synthetic, live=False):
+def outline(rule, *, synthetic, live=False, improved=False):
     require(rule in RULES)
     category, title, remedy = RULES[rule]
     context = (
@@ -60,17 +82,29 @@ def outline(rule, *, synthetic, live=False):
         if live
         else "the snapshot marked this control as not met"
     )
+    change = (
+        (
+            "The later review recorded the expected marker."
+            if live
+            else "The later snapshot marked this control as met."
+        )
+        if improved
+        else "No before-and-after evidence included."
+    )
     return f"""# Hacking Your Startup · {title}
+
+Opening hook: What can one configuration check tell a founder, and what can it miss?
 
 {context}
 
-1. Introduce the participating team without identifying it.
+1. Meet a startup team reviewing how its service protects customers. Keep the team anonymous.
 2. {method}
 3. Observation: for **{title}**, {observation}. This is not proof of compromise.
 4. Why it matters: {IMPACT[category]}
 5. General guidance: {remedy}
 6. Founder response: use only separately cleared remarks; none included here.
-7. Outcome: the operator recorded closure. BlackScope did not independently verify the fix.
+7. Outcome: {change} The operator recorded closure. BlackScope did not independently verify the fix.
+8. Limits: this review cannot rule out vulnerabilities or establish security across the service.
 
 Local draft only. Review context and consent before any distribution.
 """

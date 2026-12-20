@@ -15,6 +15,7 @@ python -m pip check
 ruff format --check .
 ruff check .
 python -m unittest discover -s tests -v
+python -m tests.benchmark
 git ls-files -z | python -I scripts/audit.py
 ```
 

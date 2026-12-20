@@ -1,6 +1,6 @@
 from datetime import timedelta
 
-from .policy import digest, exact, require, scope, stamp
+from .policy import digest, exact, require, scope, stamp, timestamp
 
 RULES = {
     "https": (
@@ -73,6 +73,21 @@ RULES = {
         "Security contact",
         "Publish and monitor a dedicated private reporting channel.",
     ),
+    "csp_script_restricted": (
+        "browser",
+        "Script source restrictions",
+        "Review broad script sources and inline exceptions; stage changes in report-only mode.",
+    ),
+    "privacy_notice": (
+        "privacy",
+        "Public privacy notice",
+        "Explain data collection, purpose and retention in an accessible notice.",
+    ),
+    "version_minimized": (
+        "technology",
+        "Software version disclosure",
+        "Remove unnecessary version details from public response metadata; keep software updated.",
+    ),
 }
 
 IMPACT = {
@@ -80,7 +95,60 @@ IMPACT = {
     "browser": "Browser safeguards can reduce unintended sharing or display of customer data.",
     "session": "Cookie settings help keep sign-in state within its intended context.",
     "disclosure": "Clear contact details help reports reach the right team promptly.",
+    "privacy": "People need clear information before sharing personal data.",
+    "technology": "Unnecessary detail can disclose internal deployment choices.",
 }
+
+CONDITIONS = {
+    "https": "If customers submit data without protected transport, it may be exposed.",
+    "tls_modern": "If clients negotiate obsolete protocols, traffic protection may be weaker.",
+    "certificate_valid": "If a production certificate fails trust checks, customers may lose access.",
+    "renewal_ready": "If renewal fails unnoticed, browsers may block access after expiry.",
+    "hsts": "Returning visitors using HTTP links may lack an enforced upgrade to HTTPS.",
+    "csp": "If untrusted content reaches a page, browser restrictions may not contain it.",
+    "csp_script_restricted": "If injected markup reaches a page, broad script permissions may limit containment.",
+    "frame_protection": "If sensitive pages can be embedded, visitors might be misled into unintended actions.",
+    "referrer_policy": "If URLs include sensitive details, outgoing links may share them.",
+    "secure": "If a sign-in cookie travels over HTTP, its contents may be exposed.",
+    "http_only": "If scripts run unexpectedly, script-readable session cookies may be exposed.",
+    "same_site": "If browsers attach sign-in cookies across sites, sensitive actions need other safeguards.",
+    "security_policy": "Without public instructions, customers may not know how to raise concerns.",
+    "disclosure_policy": "Without clear boundaries, reporters may misunderstand permitted review activities.",
+    "security_contact": "If no monitored channel is available, urgent reports may be delayed.",
+    "privacy_notice": "If personal data is collected, customers may not understand how it is used.",
+    "version_minimized": "If exact versions are advertised, deployment details may be visible. Patch status is unknown.",
+}
+
+
+def validate_live(controls, resource):
+    core = {"https", "tls_modern", "certificate_valid"}
+    expected = core | {"security_contact", "disclosure_policy"}
+    if resource.endswith("/"):
+        expected = core | {"hsts", "csp", "frame_protection", "referrer_policy"}
+        cookies = {"secure", "http_only", "same_site"}
+        if cookies.intersection(controls):
+            expected.update(cookies)
+    require(
+        controls.keys() == expected and all(controls[k] for k in core),
+        "Controls inconsistent with HTTPS resource",
+    )
+
+
+def identity(source, scope, rule):
+    return digest([source, scope, rule])
+
+
+def classification(rule):
+    if rule in {"https", "certificate_valid", "secure"}:
+        return "potential security issue", "low"
+    if rule in {
+        "security_policy",
+        "security_contact",
+        "privacy_notice",
+        "version_minimized",
+    }:
+        return "informational observation", "informational"
+    return "hardening recommendation", "informational"
 
 
 def demo(at):
@@ -153,8 +221,14 @@ def findings(evidence, *, mock=False):
             else interpretation(request, mock_provider(request.copy()))
         )
         live = evidence["source"] == "https"
+        kind, severity = classification(rule)
         yield {
             "id": f"{evidence['assessment_id']}-{rule}",
+            "finding_id": identity(
+                evidence["source"], evidence.get("resource", evidence["asset"]), rule
+            ),
+            "rule": rule,
+            "classification": kind,
             "assessment_id": evidence["assessment_id"],
             "category": category,
             "title": title,
@@ -163,8 +237,11 @@ def findings(evidence, *, mock=False):
                 if live
                 else "The supplied snapshot marks this control as not met. Applicability needs review."
             ),
-            "severity": "informational",
-            "confidence": "low",
+            "severity": severity,
+            "confidence": "medium" if live else "low",
+            "risk_condition": CONDITIONS[rule],
+            "unknown": "Applicability, other safeguards and actual customer exposure were not verified.",
+            "review_status": "awaiting human review",
             "affected_component": evidence["asset"],
             "evidence": f"evidence.json#/controls/{rule}",
             "source": evidence["source"],
@@ -177,14 +254,25 @@ def findings(evidence, *, mock=False):
 
 
 def report(evidence, *, mock=False):
-    items = list(findings(evidence, mock=mock))
+    items = sorted(
+        findings(evidence, mock=mock),
+        key=lambda item: (
+            item["severity"] != "low",
+            item["confidence"] != "medium",
+            item["rule"],
+        ),
+    )
     result = {
         "assessment_id": evidence["assessment_id"],
         "date": evidence["timestamp"],
         "scope": evidence["asset"],
         "evidence_sha256": digest(evidence),
-        "summary": f"{len(items)} hardening observations across {len(evidence['controls'])} supplied controls. No verified findings.",
-        "method": f"Offline {evidence['source']} review. Only explicit negative observations are listed.",
+        "summary": f"{len(items)} observations across {len(evidence['controls'])} supplied controls. No verified findings.",
+        "observations": evidence["controls"],
+        "unknown_controls": sorted(RULES.keys() - evidence["controls"].keys()),
+        "disclosure": "Private at creation; no notification, closure or publication consent inferred.",
+        "verification": "Neither independently verified findings nor verified remediation can be established from these observations.",
+        "method": f"Offline {evidence['source']} review. Only explicit negative declarations produce findings; confidence is low without direct observation.",
         "limitations": "No live checks or independent verification. Omitted controls are unknown. A clean snapshot does not establish security.",
         "findings": items,
     }
@@ -192,8 +280,22 @@ def report(evidence, *, mock=False):
         result.update(
             scope=evidence["resource"],
             transport=evidence["transport"],
-            summary=f"{len(items)} hardening observations from one HTTPS response. No verified findings.",
-            method="One authorized HTTPS GET. Header, cookie or security.txt marker presence only.",
+            summary=f"{len(items)} observations from one HTTPS response. No verified findings.",
+            method="One authorized HTTPS GET. Medium confidence in marker observations from one response, not in policy quality or customer impact.",
             limitations="One response and negotiated TLS connection, not an audit of policy effectiveness or supported versions. Missing markers are not proof of vulnerability.",
         )
+        remaining = timestamp(evidence["transport"]["certificate_expires"]) - timestamp(
+            evidence["timestamp"]
+        )
+        result["expiry_review"] = (
+            (
+                "Certificate valid at capture; expires within 30 days. Confirm renewal scheduling."
+                if remaining <= timedelta(days=30)
+                else "Certificate valid at capture with more than 30 days remaining."
+            )
+            + " Renewal readiness is unknown. See evidence.json#/transport/certificate_expires."
+        )
+    result["limitations"] += (
+        " This assessment does not establish the absence of vulnerabilities."
+    )
     return result

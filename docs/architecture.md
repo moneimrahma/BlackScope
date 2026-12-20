@@ -11,8 +11,12 @@ the following modules in one local process:
   an attempt, check the entire DNS answer set, pin one IPv4 peer, verify TLS
   and extract bounded metadata from one response. No raw data reaches reporting.
 - `assessment`: project a snapshot into allowed facts and apply a fixed
-  mapping. An explicit `false` yields one informational observation. A UUID
-  plus the rule name identifies it. Nothing can transition to verified.
+  mapping. Each explicit `false` yields one observation per rule. A local
+  assessment ID plus rule identifies it for approval. `finding_id` hashes
+  the source, exact asset or resource and rule for comparison, not authorization.
+  Nothing can transition to independently verified.
+- `advisory`: validate a manual provider selection separately from reporting.
+  No response can modify a finding, draft, approval or collector setting.
 - `reporting`: render Markdown from the same record as private JSON. Generate
   the separate educational outline from a validated rule, not report text.
 

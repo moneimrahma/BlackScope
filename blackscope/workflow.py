@@ -1,7 +1,7 @@
 import os
 from uuid import uuid4
 
-from .assessment import demo, facts, report, synthetic
+from .assessment import demo, facts, identity, report, synthetic, validate_live
 from .collection import collect
 from .policy import authorize, digest, exact, now, require, stamp, timestamp
 from .reporting import markdown, outline
@@ -184,7 +184,9 @@ def review(key, *, mock=False):
         "Evidence integrity check failed",
     )
     observed = timestamp(evidence["timestamp"])
-    require(observed <= now())
+    require(
+        timestamp(context.get("opened", evidence["timestamp"])) <= observed <= now()
+    )
     authorize(context["authorization"], observed, live=live)
     if live:
         attempt = load(folder / "attempt.json")
@@ -208,7 +210,62 @@ def review(key, *, mock=False):
         {"asset": evidence["asset"], "controls": evidence["controls"]},
         context["authorization"],
     )
+    if live:
+        validate_live(evidence["controls"], evidence["resource"])
     return folder, context, report(evidence, mock=mock)
+
+
+def comparison(first, second):
+    _, old_context, old = first
+    _, new_context, new = second
+    require(
+        old["date"] < new["date"]
+        and old["scope"] == new["scope"]
+        and old_context["source"] == new_context["source"]
+        and all(
+            old_context["authorization"][field] == new_context["authorization"][field]
+            for field in (
+                "organization",
+                "owner",
+                "assets",
+                "exclusions",
+                "activities",
+                "disclosure",
+            )
+        ),
+        "Require chronological observations with matching owner, scope, source and disclosure terms",
+    )
+    before, after = old["observations"], new["observations"]
+    changes = {}
+    for rule in sorted(before.keys() | after.keys()):
+        if rule not in before or rule not in after:
+            status = "unknown"
+        elif before[rule] == after[rule]:
+            status = "unchanged" if after[rule] else "still observed"
+        else:
+            status = "indicator now present" if after[rule] else "new gap"
+        changes[rule] = {
+            "finding_id": identity(old_context["source"], old["scope"], rule),
+            "before": before.get(rule),
+            "after": after.get(rule),
+            "status": status,
+        }
+    for _, context, result in (first, second):
+        require(
+            validate(result["assessment_id"])[1] == context, "Authorization changed"
+        )
+    return {
+        "before": old["assessment_id"],
+        "after": new["assessment_id"],
+        "before_evidence": old["evidence_sha256"],
+        "after_evidence": new["evidence_sha256"],
+        "controls": changes,
+        "limitations": "Recorded control changes only. Not independently verified remediation or proof of reduced risk.",
+    }
+
+
+def compare(before, after):
+    return comparison(review(before), review(after))
 
 
 def write_report(key):
@@ -217,12 +274,7 @@ def write_report(key):
     return digest(result)
 
 
-def approve(key, rule, fingerprint, **attestations):
-    exact(attestations, ATTESTATIONS)
-    require(
-        all(value is True for value in attestations.values()),
-        "Missing human attestation",
-    )
+def reviewed_report(key, fingerprint):
     folder, context, result = review(key)
     require(
         context["authorization"]["disclosure"] == "separate-approval",
@@ -234,10 +286,31 @@ def approve(key, rule, fingerprint, **attestations):
     )
     with regular(folder / "report.md", private=True) as stream:
         require(stream.read(LIMIT + 1) == markdown(result).encode(), "Report changed")
+    return folder, context, result
+
+
+def approve(key, rule, fingerprint, *, after=None, after_sha256=None, **attestations):
+    exact(attestations, ATTESTATIONS)
+    require(
+        all(value is True for value in attestations.values()),
+        "Missing human attestation",
+    )
+    folder, context, result = reviewed_report(key, fingerprint)
     finding = f"{key}-{rule}"
     require(
         any(item["id"] == finding for item in result["findings"]), "No such observation"
     )
+    require(
+        (after is None) == (after_sha256 is None),
+        "Supply both follow-up ID and fingerprint",
+    )
+    if after is not None:
+        follow_up = reviewed_report(after, after_sha256)
+        changes = comparison((folder, context, result), follow_up)
+        require(
+            changes["controls"][rule]["status"] == "indicator now present",
+            "No supporting follow-up observation",
+        )
     require(validate(key)[1] == context, "Authorization changed during review")
     approved_at = now()
     authorize(context["authorization"], approved_at, live=context["source"] == "https")
@@ -249,6 +322,14 @@ def approve(key, rule, fingerprint, **attestations):
         "verification": "observation",
         "timestamp": stamp(approved_at),
     }
+    if after is not None:
+        require(validate(after)[1] == follow_up[1], "Follow-up authorization changed")
+        authorize(
+            follow_up[1]["authorization"],
+            approved_at,
+            live=context["source"] == "https",
+        )
+        approval.update(after=after, after_sha256=after_sha256)
     pair(
         folder / "approval.json",
         approval,
@@ -257,5 +338,6 @@ def approve(key, rule, fingerprint, **attestations):
             rule,
             synthetic=context["source"] == "synthetic",
             live=context["source"] == "https",
+            improved=after is not None,
         ),
     )

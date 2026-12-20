@@ -1,11 +1,18 @@
-# Phase 2 limitations
+# Phase 3 limitations
 
 - Offline by default. [HTTPS mode](https.md) is opt-in and limited to a
   single approved public resource, TLS session and metadata presence checks.
   No discovery, scanning, redirect following, exploitation, full header
   evaluation, browser emulation or AI calls.
 - One asset per snapshot. No raw responses, scoring, automatic validation of
-  claims, false-positive adjudication, SARIF, historical database or retests.
+  claims, false-positive adjudication, SARIF, historical database or automatic retests.
+  Comparisons use record times, not verified real-world observation times.
+  A new marker may reflect a different cookie, response or operator judgment.
+  Privacy, version minimization and script restrictions are operator declarations
+  only, not compliance or patch checks. No assessment guarantees security.
+- Report format changed. Older immutable report pairs cannot be approved with
+  this build: the fingerprint and regenerated content must match. Keep the
+  originals private; never delete records or repeat collection to bypass consent.
 - No automatic legal authorization, founder identity validation, revocation
   feed, independent confirmation of remediation or distribution channel.
   Attestations are recorded together at approval, not as a timeline.

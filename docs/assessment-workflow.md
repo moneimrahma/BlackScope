@@ -52,14 +52,57 @@ Only these names are accepted:
 | Family | Operator-assessed controls |
 | --- | --- |
 | Transport | `https` available, `tls_modern` meets your TLS baseline, `certificate_valid` valid, `renewal_ready` expiry monitoring and renewal prepared |
-| Browser | `hsts` effective transport policy, `csp` effective content policy, `frame_protection` embedding restricted, `referrer_policy` appropriate sharing policy |
+| Browser | `hsts` effective transport policy, `csp` effective content policy, `csp_script_restricted` script sources and inline exceptions appropriately restricted, `frame_protection` embedding restricted, `referrer_policy` appropriate sharing policy |
 | Session | `secure`, `http_only`, `same_site` appropriate for the session cookie in scope |
 | Disclosure | `security_policy`, `disclosure_policy`, `security_contact` available publicly |
+| Privacy | `privacy_notice` public notice describes data use; not a compliance judgment |
+| Technology | `version_minimized` unnecessary public software version details omitted |
 
-The names describe judgments already made by the operator. BlackScope does not
-parse header values, calculate expiry or decide whether a baseline is correct.
+These are separate operator judgments. Do not infer script restrictions from
+CSP presence, renewal plans from validity, or cookie purpose from attributes.
+HTTPS mode reports markers only; it flags a certificate expiring within 30 days
+of capture for planning, not as a vulnerability. It does not collect new data.
 These topics overlap with [OWASP ASVS](https://github.com/OWASP/ASVS) transport,
 session and browser guidance; this is not an ASVS assessment or certification.
+
+## Reading findings
+
+The JSON `observations` map includes every supplied control. Only explicit gaps
+produce findings. Informational observations cover public documentation,
+contact, privacy and version disclosure. The remaining controls are hardening
+recommendations except HTTPS availability, certificate validity and Secure
+cookie gaps: those invite review as **potential** issues (low severity).
+Confidence refers to the indicator (low for declarations, medium for a single
+direct response), never likelihood of compromise. Reports sort low severity
+before informational, then higher confidence first. The operator must decide
+applicability. Independently verified findings and verified remediation require
+separate human evidence; use the [supplement](../templates/private-report.md).
+
+## Compare two snapshots
+
+For the fictional example above, retain the first ID. From the checkout:
+
+```sh
+sleep 1
+later=$(blackscope init --authorization "$private/scope.json")
+blackscope assess "$later" --snapshot "$example/positive.json"
+blackscope compare "$id" "$later"
+later_sha=$(blackscope report "$later")
+```
+
+The HSTS indicator is now present. Omitted controls are unknown, **not fixed**.
+Both grants must still be active, with identical organization, owner, asset
+list, exclusions, activities, disclosure terms, source and reviewed target
+(including HTTPS path). Recording times must strictly increase, in UTC seconds.
+Use only comparable observations and separately authorized follow-ups. The
+private JSON comparison references both evidence hashes and stable finding IDs.
+It tracks persistent gaps, new gaps, unchanged positive indicators and newly
+present indicators; this does not prove remediation.
+
+For an explicitly approved before/after draft, add `--after "$later"
+--after-sha256 "$later_sha"` to approval of the **earlier** report. Review
+both reports privately first and obtain consent covering both. The selected
+rule must change from false to true. No follow-up data appears otherwise.
 
 ## Review and disclosure
 
