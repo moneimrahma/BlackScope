@@ -1,0 +1,12 @@
+{
+  "organization": "Workshop Example",
+  "owner": "Synthetic Owner",
+  "reference": "example-only",
+  "assets": ["workshop.example", "excluded.example"],
+  "activities": ["snapshot-review"],
+  "exclusions": ["excluded.example"],
+  "starts": "2025-01-01T00:00:00Z",
+  "expires": "2035-01-01T00:00:00Z",
+  "disclosure": "separate-approval",
+  "status": "approved"
+}

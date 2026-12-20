@@ -1,0 +1,19 @@
+{
+  "asset": "workshop.example",
+  "controls": {
+    "https": true,
+    "tls_modern": true,
+    "certificate_valid": true,
+    "renewal_ready": false,
+    "hsts": false,
+    "csp": true,
+    "frame_protection": true,
+    "referrer_policy": true,
+    "secure": true,
+    "http_only": true,
+    "same_site": false,
+    "security_policy": true,
+    "disclosure_policy": true,
+    "security_contact": false
+  }
+}
