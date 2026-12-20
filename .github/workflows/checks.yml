@@ -1,0 +1,37 @@
+name: Offline review checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: {}
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fetch public commit without credentials
+        run: |
+          git init -q
+          git fetch --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Review workflow, tracked files and package advisories
+        run: git ls-files -z | python3 -I scripts/audit.py
+      - name: Install pinned Linux tools and check source
+        run: |
+          python3.12 -m venv .venv
+          source .venv/bin/activate
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.txt
+          ruff format --check .
+          ruff check .
+          python -m unittest discover -s tests -v
+          python -m pip install --no-build-isolation --no-index .
+          python -m pip check
+          cd "$RUNNER_TEMP"
+          export HOME="$(mktemp -d)"
+          key="$(blackscope init --demo)"
+          blackscope validate "$key"
+          blackscope assess "$key"
+          blackscope report "$key"
