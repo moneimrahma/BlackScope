@@ -6,7 +6,10 @@ Use this with the owner, never in an issue. Do not include credentials.
 - Operator and private notification channel:
 - Written approval reference, signatures and date:
 - Exact permitted assets and explicit exclusions:
-- Permitted activity: offline snapshot review only
+- Permitted activity: offline snapshot review OR a separately approved single
+  public HTTPS metadata request, never both
+- For HTTPS only: exact resource, unique grant reference, permission for
+  public DNS resolution and one unauthenticated GET per [collection guide](../docs/https.md)
 - Start and expiry (UTC); withdrawal contact:
 - Evidence location, access, retention and deletion agreement:
 - Disclosure: private only / separate written approval required

@@ -1,7 +1,9 @@
-# v0.1 limitations
+# Phase 2 limitations
 
-- Offline review only. No discovery, network requests, redirects, TLS or
-  certificate verification, cookie parsing, scanning, exploits or AI calls.
+- Offline by default. [HTTPS mode](https.md) is opt-in and limited to a
+  single approved public resource, TLS session and metadata presence checks.
+  No discovery, scanning, redirect following, exploitation, full header
+  evaluation, browser emulation or AI calls.
 - One asset per snapshot. No raw responses, scoring, automatic validation of
   claims, false-positive adjudication, SARIF, historical database or retests.
 - No automatic legal authorization, founder identity validation, revocation
@@ -11,7 +13,10 @@
   terminal capture, backups and screenshots are the operator's responsibility.
   Omission of free text cannot guarantee anonymity: even a generic topic can
   identify a company through context.
-- Tested workflow targets Linux with Python 3.12. Other platforms, shared
+- Tested workflow targets Ubuntu 24.04 with Python 3.12 and OpenSSL 3.
+  Synthetic TLS tests exercise the real client handshake over a local socket
+  pair, not external DNS, public routing or real startup deployments. Other platforms, shared
   systems and adversarial local users are outside the supported boundary.
 - CI uses Ruff security rules, simple workflow checks, basic tracked-file
-  secret patterns and direct PyPI metadata. These are not comprehensive audits.
+  secret patterns and direct PyPI metadata. [Gitleaks and zizmor](audits.md)
+  are optional local checks, not CI gates. These are not comprehensive audits.
