@@ -66,13 +66,28 @@ def host(value):
 
 
 def authorize(record, at):
-    exact(record, (
-        "organization", "owner", "reference", "assets", "activities",
-        "exclusions", "starts", "expires", "disclosure", "status",
-    ))
+    exact(
+        record,
+        (
+            "organization",
+            "owner",
+            "reference",
+            "assets",
+            "activities",
+            "exclusions",
+            "starts",
+            "expires",
+            "disclosure",
+            "status",
+        ),
+    )
     for name in ("organization", "owner", "reference"):
         value = record[name]
-        require(isinstance(value, str) and value.isprintable() and 0 < len(value.strip()) <= 200)
+        require(
+            isinstance(value, str)
+            and value.isprintable()
+            and 0 < len(value.strip()) <= 200
+        )
     require(record["status"] == "approved", "Owner approval required")
     require(record["activities"] == ["snapshot-review"], "Unsupported activity")
     require(record["disclosure"] in ("private", "separate-approval"))
@@ -83,10 +98,14 @@ def authorize(record, at):
             host(name)
         require(len(names) == len(set(names)))
     require(record["assets"], "Empty scope")
-    require(timestamp(record["starts"]) <= at < timestamp(record["expires"]),
-            "Authorization not currently valid")
+    require(
+        timestamp(record["starts"]) <= at < timestamp(record["expires"]),
+        "Authorization not currently valid",
+    )
 
 
 def scope(record, asset):
-    require(host(asset) in record["assets"] and asset not in record["exclusions"],
-            "Asset outside exact authorized scope")
+    require(
+        host(asset) in record["assets"] and asset not in record["exclusions"],
+        "Asset outside exact authorized scope",
+    )
