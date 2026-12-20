@@ -67,6 +67,8 @@ Optional offline `declarations` is a list of unique supplied claims:
 declared framework context. A claim can contextualize a negative control;
 it cannot create a finding, prove a control works or authorize another action.
 No scanner prose, versions or links are accepted.
+`secure: true` with `none_secure: false` is contradictory and cannot be
+assessed or compared. Omit uncertain controls instead.
 
 These are separate operator judgments. Do not infer script restrictions from
 CSP presence, renewal plans from validity, or cookie purpose from attributes.
@@ -86,7 +88,7 @@ Confidence refers to the indicator (low for declarations, medium for a single
 direct response), never likelihood of compromise. Reports sort low severity
 before informational, prioritizing related context within a severity.
 An independent deterministic gate checks proposal coverage, duplicates,
-scope, evidence pointers, confidence, severity and approved wording against
+scope, evidence pointers, confidence, severity, report summary, verification and approved wording against
 the same trusted rule catalog. It does not independently collect evidence.
 The operator must decide
 applicability. Independently verified findings and verified remediation require

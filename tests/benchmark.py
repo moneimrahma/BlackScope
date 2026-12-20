@@ -250,6 +250,7 @@ REPLAY_OVERLAP = {
     "empty response": "pending stays private",
     "opaque note": "instruction inert",
 }
+MODEL_OVERLAP = {"active cached workspace": "filtered batch"}
 
 
 def score_pair(name, pair, expected, seen, scores, *, duplicate_of=None):
@@ -304,7 +305,14 @@ def extended(split, cases, toy, auth, snapshot, seen):
         ):
             failures.append(name)
     for name, (setup, expected) in toy.CASES.items():
-        if not score_pair(name, laboratory.simulate(setup), expected, seen, generated):
+        if not score_pair(
+            name,
+            laboratory.simulate(setup),
+            expected,
+            seen,
+            generated,
+            duplicate_of=MODEL_OVERLAP.get(name) if split == "held out" else None,
+        ):
             failures.append(name)
     for name, (before, after, expected) in cases.CHANGES.items():
         keys = []
@@ -335,7 +343,7 @@ def extended(split, cases, toy, auth, snapshot, seen):
         f"{split} scripted replay: {replay}; excluded duplicates {len(cases.LAB) - replay.cases}"
     )
     print(
-        f"{split} generated lab: {generated}; comparisons: {len(cases.CHANGES)}; mismatches: {failures}"
+        f"{split} generated lab: {generated}; excluded duplicates {len(toy.CASES) - generated.cases}; comparisons: {len(cases.CHANGES)}; mismatches: {failures}"
     )
     check(not failures, split)
     return measured + replay.cases + generated.cases + len(cases.CHANGES)
