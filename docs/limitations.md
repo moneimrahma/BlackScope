@@ -1,7 +1,7 @@
 # Phase 3 limitations
 
 - Offline by default. [HTTPS mode](https.md) is opt-in and limited to a
-  single approved public resource, TLS session and metadata presence checks.
+  single approved public resource, TLS session and limited metadata checks.
   No discovery, scanning, redirect following, exploitation, full header
   evaluation, browser emulation or AI calls.
 - One asset per snapshot. No raw responses, scoring, automatic validation of

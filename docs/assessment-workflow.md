@@ -57,6 +57,16 @@ Only these names are accepted:
 | Disclosure | `security_policy`, `disclosure_policy`, `security_contact` available publicly |
 | Privacy | `privacy_notice` public notice describes data use; not a compliance judgment |
 | Technology | `version_minimized` unnecessary public software version details omitted |
+| Additional browser detail | `hsts_year`, `frame_restricted`, `opener_isolated`, `embedder_isolated`, `nosniff` |
+| Additional session detail | `none_secure` Secure on SameSite=None cookies, `host_cookie_scope` correct host-prefix attributes, `session_revocation` sign-out invalidates sessions |
+| Additional privacy and disclosure detail | `referrer_limited` full cross-origin URL restricted, `retention_documented`, `contact_current` unexpired security.txt |
+
+Optional offline `declarations` is a list of unique supplied claims:
+`all_cookies_secure`, `hsts_enforced`, `restricted_scripts`, `private_referrers`,
+`logout_revokes_sessions`, `published_retention`, or `django` for explicitly
+declared framework context. A claim can contextualize a negative control;
+it cannot create a finding, prove a control works or authorize another action.
+No scanner prose, versions or links are accepted.
 
 These are separate operator judgments. Do not infer script restrictions from
 CSP presence, renewal plans from validity, or cookie purpose from attributes.
@@ -74,7 +84,11 @@ recommendations except HTTPS availability, certificate validity and Secure
 cookie gaps: those invite review as **potential** issues (low severity).
 Confidence refers to the indicator (low for declarations, medium for a single
 direct response), never likelihood of compromise. Reports sort low severity
-before informational, then higher confidence first. The operator must decide
+before informational, prioritizing related context within a severity.
+An independent deterministic gate checks proposal coverage, duplicates,
+scope, evidence pointers, confidence, severity and approved wording against
+the same trusted rule catalog. It does not independently collect evidence.
+The operator must decide
 applicability. Independently verified findings and verified remediation require
 separate human evidence; use the [supplement](../templates/private-report.md).
 

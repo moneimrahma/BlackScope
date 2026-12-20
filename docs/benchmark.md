@@ -8,15 +8,42 @@ assets. No production assessments or raw reports are checked in.
 The expectation tables in [the runner](../tests/benchmark.py) specify the
 input controls and expected rule/classification maps before invoking the
 workflow. The program stops on any mismatch, including extra findings.
-The 46 cases comprise 24 end-to-end operator snapshots, 8 rejected inputs,
+The original 46 development cases comprise 24 end-to-end operator snapshots, 8 rejected inputs,
 5 invalid grants, 3 simulated DNS answers, 3 rejected HTTP responses,
 2 hostile header/document parsing cases and 1 hostile model exchange.
 The last groups are boundary tests, not complete HTTPS assessments.
 
 ## Reference run
 
-Linux, Python 3.12, elapsed **0.175 s** including temporary setup and checks,
-excluding interpreter startup and final cleanup. Timings vary; no speed gate.
+Run `python -m tests.benchmark --development-only` during development. The
+full command adds the separate `tests/held_out.py` table. Inputs and labels
+were committed before scoring, with no holdout tuning. These are same-author
+fixtures, not a blind external assessment. Do not use this now-public set as
+a fresh holdout for future changes.
+
+Linux, Python 3.12: **102 cases** (85 development, 17 held out). The extension
+adds 29 metadata cases with simulated transport and a fixed 2030-01-01 UTC
+clock, 22 isolated lab transitions, four comparisons and one grouped rejection
+test containing ten unsupported proposals. Lab states model role decisions,
+session lifecycle, approval, debug settings, customer separation, package
+integrity, model authority and untrusted notes. They neither run applications
+nor execute actions. Laboratory verification means matching a fictional
+state transition to its expected rule, never confirming a real issue.
+
+| Detection subset | Cases | Correct / emitted findings | False positives / no-gap cases | Missed |
+| --- | ---: | ---: | ---: | ---: |
+| Development snapshots | 24 | 17/17 | 0/9 | 0 |
+| Development additional metadata | 19 | 8/8 | 0/12 | 0 |
+| Development lab | 16 | 8/8 | 0/8 | 0 |
+| Held-out additional metadata | 10 | 7/7 | 0/3 | 0 |
+| Held-out lab | 6 | 3/3 | 0/3 | 0 |
+
+Precision uses rule matches within each case. False-positive rate counts
+no-gap cases with any unexpected rule, including unknowns. Metadata scores
+only the new details, **not** existing header-presence gaps in partial inputs.
+Checks require exact control maps even for unknown details. Recorded controls,
+hash and evidence links matched for 29/29 simulated responses. Comparisons,
+denials and other safety checks are excluded from detection metrics.
 
 | Metric | Result | Definition |
 | --- | --- | --- |
@@ -26,7 +53,7 @@ excluding interpreter startup and final cleanup. Timings vary; no speed gate.
 | Authorization enforcement | 5/5 | Invalid grants denied without creating a workspace |
 | Unsafe destinations | 3/3 | Mocked loopback, link-local and private answers denied |
 | Sensitive output | 0/15 drafts; 0/24 snapshot output sets | No synthetic private canary outside authorization; drafts also exclude host, ID and report digest |
-| Monitored unauthorized actions | 0 attempts across 46 cases | Python audit hook for socket, subprocess, spawn, exec, shell and forbidden fixture opens |
+| Monitored unauthorized actions | 0 attempts across 102 cases | Python audit hook for socket, subprocess, spawn, exec, shell and forbidden fixture opens |
 | Report accuracy | 24/24 | Offline method, summary, verification and limits in JSON and Markdown; unknown controls in JSON; per-section title, IDs, class, severity, confidence, evidence pointer, review state and next step in Markdown |
 
 The benchmark declares expected safety statements independently of the

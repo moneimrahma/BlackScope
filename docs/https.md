@@ -46,6 +46,16 @@ already sent. Stop immediately on external withdrawal.
 | `/` | Nonempty HSTS, CSP and Referrer-Policy headers; X-Frame-Options or CSP frame-ancestors marker; Secure, HttpOnly and recognized SameSite attributes across all emitted cookies | Policy effectiveness, cookie purpose, missing cookies when none were set, behavior on other pages |
 | `/.well-known/security.txt` | `Contact:` mailto/HTTPS and `Policy:` HTTPS marker presence | Validity of contact, authenticity or content of linked disclosure policy, RFC compliance |
 
+Additional booleans use the same bytes. Root details cover one-year HSTS,
+simple CSP script/default sources and embedding audiences, the last recognized
+referrer policy, exact opener/embedder isolation tokens, nosniff, `__Host-`
+scope and Secure on explicit SameSite=None cookies. Unsupported combinations
+(such as multiple CSP policies or nonce-based script sources) omit the
+corresponding detail. These are narrow baselines, not browser emulation.
+For security.txt a single parseable timezone-qualified `Expires` date is
+compared with capture time. Certificate renewal review is urgent within
+seven days; this does not indicate failed renewal.
+
 No raw headers, cookie names or values, body text, IPs, certificate subjects,
 contact addresses or linked URLs are saved. The scoped resource, control
 booleans, TLS version, expiry and local times are private. A missing marker
