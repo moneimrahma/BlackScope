@@ -72,12 +72,12 @@ def outline(rule, *, synthetic, live=False, improved=False):
         if synthetic
         else "Operator-supplied snapshot."
     )
-    if live:
+    if live and not synthetic:
         context = (
             "Single authorized HTTPS response. Limited configuration markers only."
         )
     method = (
-        "Explain the limits of a single public response."
+        "Explain the limits of a single HTTPS response."
         if live
         else "Explain the authorized snapshot review. We did not test a live system."
     )

@@ -16,6 +16,14 @@ def parse(argv):
         description="BlackScope · authorized configuration review", allow_abbrev=False
     )
     commands = parser.add_subparsers(dest="command", required=True)
+    rehearsal = commands.add_parser(
+        "rehearse", help="run two isolated synthetic HTTPS reviews", allow_abbrev=False
+    )
+    rehearsal.add_argument(
+        "--approve-synthetic-outline",
+        action="store_true",
+        help="simulate consent and save one synthetic local draft",
+    )
     init = commands.add_parser(
         "init", help="start a private assessment", allow_abbrev=False
     )
@@ -94,6 +102,25 @@ def main(argv=None):
     try:
         args = parse(argv)
         match args.command:
+            case "rehearse":
+                from .rehearsal import run
+
+                changes = run(approve_outline=args.approve_synthetic_outline)
+                print(encode(changes).decode(), end="")
+                print(
+                    "Synthetic lab only. Workers stopped; nothing published.",
+                    file=sys.stderr,
+                )
+                for stage in ("before", "after"):
+                    print(
+                        f"{stage}: ~/.blackscope/{changes[stage]}/report.md",
+                        file=sys.stderr,
+                    )
+                if args.approve_synthetic_outline:
+                    print(
+                        f"Synthetic draft: ~/.blackscope/{changes['before']}/education.md",
+                        file=sys.stderr,
+                    )
             case "init":
                 if args.live_authorization is not None:
                     print(workflow.initialize(args.live_authorization, live=True))
@@ -104,6 +131,8 @@ def main(argv=None):
                 print(
                     "Authorization valid for one HTTPS resource."
                     if context["source"] == "https"
+                    else "Authorization valid only for the isolated exercise."
+                    if context["source"] == "lab"
                     else "Authorization valid for offline review."
                 )
             case "collect":

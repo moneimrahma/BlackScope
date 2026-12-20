@@ -1,4 +1,4 @@
-# Phase 3 limitations
+# Limitations
 
 - Offline by default. [HTTPS mode](https.md) is opt-in and limited to a
   single approved public resource, TLS session and limited metadata checks.
@@ -8,8 +8,9 @@
   claims, false-positive adjudication, SARIF, historical database or automatic retests.
   Comparisons use record times, not verified real-world observation times.
   A new marker may reflect a different cookie, response or operator judgment.
-  Privacy, version minimization and script restrictions are operator declarations
-  only, not compliance or patch checks. No assessment guarantees security.
+  Privacy notices, version minimization, retention and logout behavior are
+  operator declarations only. Simple script and referrer policy markers do not
+  establish effective browser behavior. No assessment guarantees security.
 - Report format changed. Older immutable report pairs cannot be approved with
   this build: the fingerprint and regenerated content must match. Keep the
   originals private; never delete records or repeat collection to bypass consent.
@@ -22,7 +23,9 @@
   identify a company through context.
 - Tested workflow targets Ubuntu 24.04 with Python 3.12 and OpenSSL 3.
   Synthetic TLS tests exercise the real client handshake over a local socket
-  pair, not external DNS, public routing or real startup deployments. Other platforms, shared
+  pair, not external DNS, public routing or real startup deployments. The
+  [lab](rehearsal.md) additionally requires x86-64 Linux seccomp and memfd.
+  Other platforms, shared
   systems and adversarial local users are outside the supported boundary.
 - CI uses Ruff security rules, simple workflow checks, basic tracked-file
   secret patterns and direct PyPI metadata. [Gitleaks and zizmor](audits.md)

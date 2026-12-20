@@ -12,7 +12,7 @@ PSF License Agreement and included licenses; retain applicable notices if redist
 | [Ruff 0.17.8](https://github.com/astral-sh/ruff) | MIT | Separately installed development formatter and linter | Retain copyright and license in substantial copies; review bundled components before redistributing binaries. |
 | [Gitleaks 8.30.1](https://github.com/gitleaks/gitleaks) | MIT | Optional development CLI only, pinned archive and binary | Retain copyright and license in substantial copies. |
 | [zizmor 1.33.1](https://github.com/zizmorcore/zizmor) | MIT | Optional offline workflow audit, pinned archive and binary | Retain copyright and license in substantial copies. |
-| [OpenSSL 3](https://github.com/openssl/openssl) | Apache-2.0 | OS-managed TLS via Python `ssl`; fixture tests use `/usr/bin/openssl req` (verified on Ubuntu 3.0.13-0ubuntu3.18) | Not distributed here. Retain license and relevant notices and mark changes when redistributing. |
+| [OpenSSL 3](https://github.com/openssl/openssl) | Apache-2.0 | OS-managed TLS via Python `ssl`; fixture tests and isolated rehearsals use `/usr/bin/openssl req` | Not distributed here. Retain license and relevant notices and mark changes when redistributing. |
 
 See [development audits](docs/audits.md) for source reviews, optional tool
 pins and limitations. Use a security-maintained system Python/OpenSSL and CA

@@ -26,27 +26,27 @@ RULES = {
     "hsts": (
         "browser",
         "Strict Transport Security",
-        "Confirm HTTPS coverage before gradually increasing HSTS duration.",
+        "Check HTTPS coverage and certificate renewal first. Trial a short HSTS max-age on this host before extending it.",
     ),
     "csp": (
         "browser",
         "Content Security Policy",
-        "Trial a restrictive policy in report-only mode and review violations.",
+        "Inventory required page resources. Trial a restrictive policy in report-only mode, review violations, then enforce it.",
     ),
     "frame_protection": (
         "browser",
         "Frame protection",
-        "Limit permitted embedding origins with CSP frame-ancestors.",
+        "If embedding is unnecessary, set CSP frame-ancestors 'none'; otherwise list only required embedding origins.",
     ),
     "referrer_policy": (
         "browser",
         "Referrer policy",
-        "Check how much URL information the browser shares across origins.",
+        "Check page and link overrides. Test Referrer-Policy: strict-origin-when-cross-origin and remove secrets from URLs.",
     ),
     "secure": (
         "session",
         "Secure cookie attribute",
-        "Restrict session cookies to secure transport.",
+        "Identify which cookies carry private state and set Secure on them. Check other cookies before assuming exposure.",
     ),
     "http_only": (
         "session",
@@ -56,7 +56,7 @@ RULES = {
     "same_site": (
         "session",
         "SameSite cookie policy",
-        "Choose a SameSite setting appropriate for sign-in and cross-site flows.",
+        "Choose SameSite per cookie. Test Lax or Strict against sign-in flows; use None with Secure only where cross-site use is needed.",
     ),
     "security_policy": (
         "disclosure",
@@ -66,17 +66,17 @@ RULES = {
     "disclosure_policy": (
         "disclosure",
         "Disclosure guidelines",
-        "Document permitted activities and response expectations.",
+        "Document permitted activities and response expectations. Link the guidelines with a Policy field in security.txt.",
     ),
     "security_contact": (
         "disclosure",
         "Security contact",
-        "Publish and monitor a dedicated private reporting channel.",
+        "Publish a monitored private reporting channel in the security.txt Contact field and test delivery internally.",
     ),
     "csp_script_restricted": (
         "browser",
         "Script source restrictions",
-        "Review broad script sources and inline exceptions; stage changes in report-only mode.",
+        "Review broad script sources and inline exceptions. Stage a narrower script-src in report-only mode before enforcement.",
     ),
     "privacy_notice": (
         "privacy",
@@ -96,7 +96,7 @@ RULES = {
     "frame_restricted": (
         "browser",
         "Embedding audience",
-        "Replace a wildcard with the embedding origins actually needed.",
+        "Check which partners need embedding. Limit frame-ancestors to those origins and test the intended flows.",
     ),
     "referrer_limited": (
         "privacy",
@@ -148,7 +148,7 @@ RULES = {
 IMPACT = {
     "transport": "Customers depend on a reliable, confidential connection.",
     "browser": "Browser safeguards can reduce unintended sharing or display of customer data.",
-    "session": "Cookie settings help keep sign-in state within its intended context.",
+    "session": "Session safeguards help keep customer access within its intended context and lifetime.",
     "disclosure": "Clear contact details help reports reach the right team promptly.",
     "privacy": "People need clear information before sharing personal data.",
     "technology": "Unnecessary detail can disclose internal deployment choices.",
@@ -176,7 +176,7 @@ CONDITIONS = {
     "frame_restricted": "If broad embedding is unintended, sensitive interactions may appear on unrelated pages.",
     "referrer_limited": "If links include private details, other origins may receive the full URL.",
     "opener_isolated": "If isolation is needed, a shared browsing context group may weaken window separation.",
-    "embedder_isolated": "If cross-origin isolation is intended, unrestricted embedding may prevent it.",
+    "embedder_isolated": "If the page needs cross-origin isolation, loading resources without opt-in may prevent that isolation.",
     "nosniff": "If files have unexpected types, browsers may interpret content differently than intended.",
     "host_cookie_scope": "If a prefixed cookie violates browser rules, it may be rejected and interrupt sign-in.",
     "none_secure": "If cross-site cookies lack Secure, browsers may reject them and interrupt customer workflows.",
@@ -190,6 +190,15 @@ OFFLINE_GAP = (
     "The supplied snapshot marks this control as not met. Applicability needs review."
 )
 LIVE_GAPS = {
+    "hsts": "No nonempty HSTS header on this response. An inherited policy, cached policy or preload entry may still apply.",
+    "csp": "No nonempty enforcing CSP header on this response. HTML policies and report-only coverage were not assessed.",
+    "frame_protection": "No recognized framing header marker on this response. Page sensitivity and actual embedding behavior are unknown.",
+    "referrer_policy": "No nonempty Referrer-Policy header here. Browser defaults, HTML and link-level policies may limit sharing.",
+    "secure": "At least one emitted cookie lacks a standalone Secure marker. It may not carry private or sign-in state.",
+    "http_only": "At least one emitted cookie lacks a standalone HttpOnly marker. Some cookies intentionally allow script access.",
+    "same_site": "At least one emitted cookie lacks a recognized explicit SameSite setting. Browser defaults may apply.",
+    "security_contact": "No recognized mailto or HTTPS Contact line in this document. Other reporting channels were not checked.",
+    "disclosure_policy": "No recognized HTTPS Policy line here. This optional field does not establish whether guidelines exist elsewhere.",
     "hsts_year": "The stated HSTS lifetime is below the one-year planning baseline. Short lifetimes may be intentional during rollout.",
     "frame_restricted": "The enforced CSP lists a wildcard for frame ancestors. Check whether broad embedding is intentional.",
     "csp_script_restricted": "The single enforced CSP lacks a script/default restriction or includes a broad script exception. Other controls may apply.",
@@ -433,7 +442,7 @@ def findings(evidence, *, mock=False):
             if not mock
             else interpretation(request, mock_provider(request.copy()))
         )
-        live = evidence["source"] == "https"
+        live = evidence["source"] in ("https", "lab")
         kind, severity = classification(rule)
         yield {
             "id": f"{evidence['assessment_id']}-{rule}",
@@ -478,7 +487,7 @@ def report_context(evidence):
         "method": f"Offline {evidence['source']} review. Only explicit negative declarations produce findings; confidence is low without direct observation.",
         "limitations": "No live checks or independent verification. Omitted controls are unknown. A clean snapshot does not establish security.",
     }
-    if evidence["source"] == "https":
+    if evidence["source"] in ("https", "lab"):
         result.update(
             scope=evidence["resource"],
             transport=evidence["transport"],
@@ -500,6 +509,13 @@ def report_context(evidence):
             result["expiry_review"] += (
                 " Prioritize renewal review now: seven days or less remain."
             )
+        if evidence["source"] == "lab":
+            result["method"] = (
+                "Synthetic lab only. One HTTPS GET over a private socket pair. No public destination, DNS or public trust check."
+            )
+            result["expiry_review"] = (
+                "Disposable lab certificate trusted only for this exercise. No renewal action."
+            )
     if evidence.get("declarations"):
         result["declarations"] = evidence["declarations"]
     result["limitations"] += (
@@ -518,13 +534,14 @@ def report(evidence, *, mock=False):
             item["rule"],
         ),
     )
-    basis = (
-        "from one HTTPS response"
-        if evidence["source"] == "https"
-        else f"across {len(evidence['controls'])} supplied controls"
+    count = len(evidence["controls"])
+    summary = (
+        f"{len(items)} marker gaps across {count} controls from one HTTPS response."
+        if evidence["source"] in ("https", "lab")
+        else f"{len(items)} observations across {count} supplied controls."
     )
     return report_context(evidence) | {
-        "summary": f"{len(items)} observations {basis}. No verified findings.",
+        "summary": f"{summary} No verified findings.",
         "verification": "Neither independently verified findings nor verified remediation can be established from these observations.",
         "findings": items,
     }

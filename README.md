@@ -9,28 +9,57 @@ credentials, GPU or API key required.
 | Mode | What it does |
 | --- | --- |
 | **Offline · default** | Evaluate typed operator observations or run a synthetic assessment. No network. |
+| **Rehearsal · local only** | Run a fictional application twice over isolated HTTPS, compare private reports and optionally simulate consent. No listener, DNS or public network. |
 | **HTTPS · opt-in** | With separate authorization, make one verified HTTPS GET to exactly `/` or `/.well-known/security.txt`. Observe TLS, certificate expiry, browser and cookie attributes or public contact and policy markers. |
 | **Experimental · advice** | `review --mock` tests an inert interpreter. `explain --provider exchange` supports a manual, structured file exchange only. No model calls. |
 | **Unsupported** | Discovery, redirects, crawling, authenticated requests, active vulnerability tests, model transport and automatic publication. |
 
-Phase 3 is a development build, tested with **isolated synthetic fixtures**,
+This is a development build, tested with **isolated synthetic data**,
 not real organizations. See the [benchmark and its limits](docs/benchmark.md).
 Configuration indicators are not verified vulnerabilities.
 
 ## Try it
 
-Use Ubuntu 24.04, Python 3.12+ with `venv` and pip, and a private user account. From a
+Use Ubuntu 24.04 x86-64, Python 3.12 with `venv` and pip, system OpenSSL 3,
+and a private non-root account. From a
 reviewed checkout:
 
 ```sh
-python3 -m venv .venv
+python3.12 -m venv .venv
 . .venv/bin/activate
-python -m pip install .
+python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.txt
+python -m pip install --no-build-isolation --no-index .
+python -m pip check
 blackscope --help
 ```
 
-Installation fetches a pinned build backend. For hash-checked setup on
-Linux x86-64 see [Contributing](CONTRIBUTING.md).
+Installation fetches the pinned build backend and linter. See [Contributing](CONTRIBUTING.md).
+
+### Run the isolated application
+
+The following **synthetic only** exercise explicitly simulates permission for
+one local teaching draft. Omit `--approve-synthetic-outline` and the last
+`cat` to withhold it. Run in a private terminal:
+
+```sh
+(
+  set -eu
+  umask 077
+  cd "$HOME"
+  comparison=$(blackscope rehearse --approve-synthetic-outline)
+  before=$(printf '%s' "$comparison" | python -c 'import json,sys; print(json.load(sys.stdin)["before"])')
+  after=$(printf '%s' "$comparison" | python -c 'import json,sys; print(json.load(sys.stdin)["after"])')
+  cat ".blackscope/$before/report.md" ".blackscope/$after/report.md"
+  blackscope compare "$before" "$after"
+  cat ".blackscope/$before/education.md"
+)
+```
+
+Startup and shutdown are automatic. Expect five initial observations, zero
+in the hardened profile and four comparisons marked unknown. See
+[what was exercised](docs/rehearsal.md) and the
+[private pilot checklist](docs/pilot.md). No external assessment is authorized
+by these instructions.
 
 ### Run a synthetic assessment
 
