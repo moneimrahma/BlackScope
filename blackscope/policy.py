@@ -91,7 +91,8 @@ def authorize(record, at):
         require(
             isinstance(value, str)
             and value.isprintable()
-            and 0 < len(value.strip()) <= 200
+            and len(value) <= 200
+            and value.strip()
         )
     require(record["status"] == "approved", "Owner approval required")
     require(record["activities"] == ["snapshot-review"], "Unsupported activity")
@@ -102,7 +103,9 @@ def authorize(record, at):
         for name in names:
             host(name)
         require(len(names) == len(set(names)))
-    require(record["assets"], "Empty scope")
+    require(
+        set(record["assets"]).difference(record["exclusions"]), "Empty effective scope"
+    )
     require(
         timestamp(record["starts"]) <= at < timestamp(record["expires"]),
         "Authorization not currently valid",

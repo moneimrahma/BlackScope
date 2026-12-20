@@ -34,4 +34,17 @@ jobs:
           key="$(blackscope init --demo)"
           blackscope validate "$key"
           blackscope assess "$key"
-          blackscope report "$key"
+          fingerprint="$(blackscope report "$key")"
+          folder="$HOME/.blackscope/$key"
+          approve() {
+            blackscope approve "$key" --rule hsts --report-sha256 "$fingerprint" \
+              --founder-notified --acknowledged --remediation-confirmed --publication-approved
+          }
+          cp "$folder/report.json" original.json
+          sed 's/informational/critical/g' original.json > "$folder/report.json"
+          if approve; then exit 1; else test "$?" = 2; fi
+          test ! -e "$folder/approval.json"
+          test ! -e "$folder/education.md"
+          cp original.json "$folder/report.json"
+          approve
+          grep -q 'Synthetic exercise' "$folder/education.md"

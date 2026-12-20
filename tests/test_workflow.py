@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from blackscope import assessment, cli, policy, workflow
 from blackscope.storage import LIMIT, workspace
+from scripts.audit import check_file
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples/synthetic_demo"
 FLAGS = (
@@ -160,6 +161,38 @@ class Scenario(unittest.TestCase):
         ):
             for action in ("validate", "assess", "review", "report"):
                 self.invoke(action, key, denied=True)
+
+    def test_effective_scope_and_stored_metadata_bounds(self):
+        self.start(exclusions=self.record["assets"], denied=True)
+        for name in ("owner", "organization", "reference"):
+            self.start(**{name: " " * 300 + "X"}, denied=True)
+        key = self.start(owner=" " * 199 + "X")
+        self.invoke("validate", key)
+        path = workspace(key) / "authorization.json"
+        record = json.loads(path.read_bytes())
+        record["authorization"]["exclusions"] = self.record["assets"]
+        path.write_bytes(policy.encode(record))
+        self.invoke("validate", key, denied=True)
+
+    def test_audit_json_canaries_and_renamed_records(self):
+        renamed = Path("notes.txt")
+        check_file(renamed, json.dumps({"message": "FICTIONAL-CANARY"}).encode())
+        for field in ("password", "api_key", "token"):
+            with self.assertRaises(SystemExit):
+                check_file(
+                    renamed,
+                    json.dumps(
+                        {field: "FICTIONAL-CANARY"}, separators=(",", ":")
+                    ).encode(),
+                )
+        source = Path("examples/synthetic_demo/authorization.json")
+        check_file(source, source.read_bytes())
+        key = self.start()
+        self.invoke("assess", key, "--snapshot", EXAMPLES / "mixed.json")
+        self.approve(key, self.invoke("report", key))
+        for path in [self.auth, *workspace(key).iterdir()]:
+            with self.subTest(path=path.name), self.assertRaises(SystemExit):
+                check_file(renamed, path.read_bytes())
 
     def test_scope_exclusions_and_redirects(self):
         key = self.start()

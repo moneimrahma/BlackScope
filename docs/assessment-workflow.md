@@ -8,7 +8,9 @@
    `YYYY-MM-DDTHH:MM:SSZ`, inclusive start, exclusive expiry. Use 1–32 exact
    lowercase ASCII DNS names, up to 32 exact exclusions (which always win),
    `["snapshot-review"]`, `approved` and either `private` or `separate-approval`.
-   No wildcards, URLs, IPs, ports or inherited subdomains. Conditions not
+   At least one asset must remain after exclusions. Organization, owner and
+   reference must each contain nonblank printable text, at most 200 characters
+   including spaces. No wildcards, URLs, IPs, ports or inherited subdomains. Conditions not
    expressible here must be enforced by the operator; stop if unsure.
 3. Prepare one snapshot. Both files must be regular, single-link UTF-8 JSON
    files up to 64 KiB. Do not use symlinks. The authorization file must be
