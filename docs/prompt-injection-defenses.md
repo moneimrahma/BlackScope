@@ -20,5 +20,20 @@ directly. There is no dynamic provider loading, model usage or tool dispatch.
 The tests submit malformed and malicious alternatives; this is not
 proof of model robustness or immunity to prompt injection.
 
-Any future provider needs isolated execution, data review, explicit operator
-consent, usage accounting and independent evaluation before enabling transport.
+## Optional manual exchange
+
+`blackscope explain ID --provider exchange --rule hsts` requires an existing
+negative observation. It prints only `{"rule":"hsts","observed":false,
+"choices":["impact","limits","remedy"]}`. This still reveals a control gap:
+keep the request private. No automated handoff, endpoint, key or provider
+runtime is supported. During development use only synthetic responses.
+
+To simulate an external provider locally, place
+`{"rule":"hsts","choice":"remedy","tokens":"24"}` in a private 0600 file
+outside Git. Repeat the command adding `--response FILE`. An isolated provider
+can only choose which trusted explanation to show; no prose is imported.
+The CLI displays unverified token usage (canonical decimal string of up to
+eight digits or null if unavailable), not a billing record. Invalid, oversized
+or missing responses return deterministic limitations instead. A malformed
+internal mock still fails closed. Neither path changes the report. Any future
+transport requires separate consent, data review and independent evaluation.
