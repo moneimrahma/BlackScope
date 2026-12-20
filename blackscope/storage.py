@@ -1,6 +1,7 @@
 import os
 import re
 import stat
+import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -74,7 +75,8 @@ def load(path, *, private=True, canonical=True):
 def save(path, value):
     data = value.encode() if isinstance(value, str) else encode(value)
     require(len(data) <= LIMIT, "Output exceeds 64 KiB")
-    with os.fdopen(
-        os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "wb"
-    ) as stream:
+    with tempfile.NamedTemporaryFile(dir=path.parent) as stream:
         stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+        os.link(stream.name, path)

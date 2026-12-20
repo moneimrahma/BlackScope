@@ -1,6 +1,8 @@
+import os
 from uuid import uuid4
 
 from .assessment import demo, facts, report, synthetic
+from .collection import collect
 from .policy import authorize, digest, exact, now, require, stamp, timestamp
 from .reporting import markdown, outline
 from .storage import LIMIT, load, regular, save, workspace
@@ -13,39 +15,73 @@ ATTESTATIONS = (
 )
 
 
-def initialize(authorization=None):
+def pair(first, value, second, other):
+    save(first, value)
+    try:
+        save(second, other)
+    except BaseException:
+        first.unlink()
+        raise
+
+
+def initialize(authorization=None, *, live=False):
+    require(not live or authorization is not None)
     current = now()
     record = (
         demo(current) if authorization is None else load(authorization, canonical=False)
     )
-    authorize(record, current)
+    authorize(record, current, live=live)
     key = uuid4().hex
     folder = workspace(key, create=True)
-    save(
-        folder / "authorization.json",
-        {
-            "assessment_id": key,
-            "source": "synthetic" if authorization is None else "operator",
-            "authorization": record,
-        },
-    )
+    context = {
+        "assessment_id": key,
+        "source": "https"
+        if live
+        else ("synthetic" if authorization is None else "operator"),
+        "authorization": record,
+        "opened": stamp(current),
+    }
+    save(folder / "authorization.json", context | {"seal": digest(context)})
     return key
 
 
 def validate(key):
     folder = workspace(key)
+    require(not os.path.lexists(folder / "revoked.json"), "Authorization revoked")
     context = load(folder / "authorization.json")
-    exact(context, ("assessment_id", "source", "authorization"))
+    require(type(context) is dict)
+    live = context.get("source") == "https"
+    fields = ("assessment_id", "source", "authorization")
+    if live or "seal" in context or "opened" in context:
+        exact(context, (*fields, "opened", "seal"))
+        require(
+            context["seal"]
+            == digest({k: v for k, v in context.items() if k != "seal"}),
+            "Authorization changed",
+        )
+        opened = timestamp(context["opened"])
+        require(opened <= now())
+        authorize(context["authorization"], opened, live=live)
+    else:
+        exact(context, fields)
     require(
         context["assessment_id"] == key
-        and context["source"] in ("synthetic", "operator")
+        and context["source"] in ("synthetic", "operator", "https")
     )
-    authorize(context["authorization"], now())
+    authorize(context["authorization"], now(), live=live)
     return folder, context
+
+
+def revoke(key):
+    folder = workspace(key)
+    save(folder / "revoked.json", {"assessment_id": key, "revoked": stamp(now())})
 
 
 def assess(key, snapshot=None):
     folder, context = validate(key)
+    require(
+        context["source"] != "https", "Live assessments require explicit collection"
+    )
     require(
         (snapshot is None) == (context["source"] == "synthetic"),
         "Use the built-in fixture only for demo assessments; otherwise supply a snapshot",
@@ -56,23 +92,68 @@ def assess(key, snapshot=None):
         else load(snapshot, private=False, canonical=False)
     )
     controls = facts(data, context["authorization"])
-    current = now()
-    authorize(context["authorization"], current)
-    evidence = {
+    record_evidence(folder, context, data["asset"], controls)
+
+
+def collect_once(key, *, confirmed):
+    folder, context = validate(key)
+    require(
+        confirmed is True and context["source"] == "https",
+        "Separate HTTPS consent required",
+    )
+    require(
+        not any(
+            os.path.lexists(folder / name) for name in ("evidence.json", "receipt.json")
+        )
+    )
+    record = context["authorization"]
+    attempt = {
         "assessment_id": key,
-        "asset": data["asset"],
+        "authorization_sha256": digest(context),
+        "started": stamp(now()),
+    }
+    save(folder / "attempt.json", attempt)
+
+    def current():
+        require(validate(key)[1] == context, "Authorization changed during collection")
+
+    controls, transport = collect(record, current)
+    current()
+    record_evidence(
+        folder,
+        context,
+        record["assets"][0],
+        controls,
+        resource=record["resource"],
+        transport=transport,
+        attempt_sha256=digest(attempt),
+    )
+
+
+def record_evidence(folder, context, asset, controls, **metadata):
+    current = now()
+    authorize(context["authorization"], current, live=context["source"] == "https")
+    evidence = {
+        "assessment_id": context["assessment_id"],
+        "asset": asset,
         "timestamp": stamp(current),
         "source": context["source"],
         "authorization_sha256": digest(context),
         "controls": controls,
+        **metadata,
     }
-    save(folder / "evidence.json", evidence)
-    save(folder / "receipt.json", {"sha256": digest(evidence)})
+    pair(
+        folder / "evidence.json",
+        evidence,
+        folder / "receipt.json",
+        {"sha256": digest(evidence)},
+    )
 
 
-def review(key):
+def review(key, *, mock=False):
     folder, context = validate(key)
     evidence = load(folder / "evidence.json")
+    live = context["source"] == "https"
     exact(
         evidence,
         (
@@ -82,6 +163,7 @@ def review(key):
             "source",
             "authorization_sha256",
             "controls",
+            *(("transport", "attempt_sha256", "resource") if live else ()),
         ),
     )
     require(
@@ -93,18 +175,35 @@ def review(key):
     )
     observed = timestamp(evidence["timestamp"])
     require(observed <= now())
-    authorize(context["authorization"], observed)
+    authorize(context["authorization"], observed, live=live)
+    if live:
+        attempt = load(folder / "attempt.json")
+        exact(attempt, ("assessment_id", "authorization_sha256", "started"))
+        require(
+            attempt["assessment_id"] == key
+            and evidence["resource"] == context["authorization"]["resource"]
+            and digest(attempt) == evidence["attempt_sha256"]
+            and attempt["authorization_sha256"] == digest(context)
+            and timestamp(context["opened"])
+            <= timestamp(attempt["started"])
+            <= observed
+        )
+        transport = evidence["transport"]
+        exact(transport, ("protocol", "certificate_expires"))
+        require(
+            transport["protocol"] in ("TLSv1.2", "TLSv1.3")
+            and timestamp(transport["certificate_expires"]) > observed
+        )
     facts(
         {"asset": evidence["asset"], "controls": evidence["controls"]},
         context["authorization"],
     )
-    return folder, context, report(evidence)
+    return folder, context, report(evidence, mock=mock)
 
 
 def write_report(key):
     folder, _, result = review(key)
-    save(folder / "report.json", result)
-    save(folder / "report.md", markdown(result))
+    pair(folder / "report.json", result, folder / "report.md", markdown(result))
     return digest(result)
 
 
@@ -137,8 +236,13 @@ def approve(key, rule, fingerprint, **attestations):
         "verification": "observation",
         "timestamp": stamp(now()),
     }
-    save(folder / "approval.json", approval)
-    save(
+    pair(
+        folder / "approval.json",
+        approval,
         folder / "education.md",
-        outline(rule, synthetic=context["source"] == "synthetic"),
+        outline(
+            rule,
+            synthetic=context["source"] == "synthetic",
+            live=context["source"] == "https",
+        ),
     )

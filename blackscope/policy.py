@@ -70,7 +70,7 @@ def host(value):
     return value
 
 
-def authorize(record, at):
+def authorize(record, at, *, live=False):
     exact(
         record,
         (
@@ -84,6 +84,7 @@ def authorize(record, at):
             "expires",
             "disclosure",
             "status",
+            *(("resource",) if live else ()),
         ),
     )
     for name in ("organization", "owner", "reference"):
@@ -95,7 +96,11 @@ def authorize(record, at):
             and value.strip()
         )
     require(record["status"] == "approved", "Owner approval required")
-    require(record["activities"] == ["snapshot-review"], "Unsupported activity")
+    require(
+        record["activities"]
+        == (["public-https-metadata"] if live else ["snapshot-review"]),
+        "Unsupported activity",
+    )
     require(record["disclosure"] in ("private", "separate-approval"))
     for key in ("assets", "exclusions"):
         names = record[key]
@@ -110,6 +115,28 @@ def authorize(record, at):
         timestamp(record["starts"]) <= at < timestamp(record["expires"]),
         "Authorization not currently valid",
     )
+    if live:
+        require(len(record["assets"]) == 1, "One exact HTTPS asset required")
+        asset = record["assets"][0]
+        require(
+            record["resource"]
+            in (f"https://{asset}/", f"https://{asset}/.well-known/security.txt"),
+            "Unsupported HTTPS resource",
+        )
+        require(
+            not asset.endswith(
+                (
+                    ".local",
+                    ".localhost",
+                    ".internal",
+                    ".arpa",
+                    ".onion",
+                    ".invalid",
+                    ".test",
+                )
+            ),
+            "Public DNS name required",
+        )
 
 
 def scope(record, asset):

@@ -137,21 +137,32 @@ def interpretation(request, response):
     return IMPACT[RULES[request["rule"]][0]]
 
 
-def findings(evidence):
+def mock_provider(request):
+    return {"rule": request["rule"], "classification": "observation"}
+
+
+def findings(evidence, *, mock=False):
     for rule, observed in evidence["controls"].items():
         if observed:
             continue
         category, title, remedy = RULES[rule]
-        impact = interpretation(
-            {"rule": rule, "observed": False},
-            {"rule": rule, "classification": "observation"},
+        request = {"rule": rule, "observed": False}
+        impact = (
+            IMPACT[category]
+            if not mock
+            else interpretation(request, mock_provider(request.copy()))
         )
+        live = evidence["source"] == "https"
         yield {
             "id": f"{evidence['assessment_id']}-{rule}",
             "assessment_id": evidence["assessment_id"],
             "category": category,
             "title": title,
-            "description": "The supplied snapshot marks this control as not met. Applicability needs review.",
+            "description": (
+                "The expected marker was not observed consistently in this response. Applicability needs review."
+                if live
+                else "The supplied snapshot marks this control as not met. Applicability needs review."
+            ),
             "severity": "informational",
             "confidence": "low",
             "affected_component": evidence["asset"],
@@ -165,9 +176,9 @@ def findings(evidence):
         }
 
 
-def report(evidence):
-    items = list(findings(evidence))
-    return {
+def report(evidence, *, mock=False):
+    items = list(findings(evidence, mock=mock))
+    result = {
         "assessment_id": evidence["assessment_id"],
         "date": evidence["timestamp"],
         "scope": evidence["asset"],
@@ -177,3 +188,12 @@ def report(evidence):
         "limitations": "No live checks or independent verification. Omitted controls are unknown. A clean snapshot does not establish security.",
         "findings": items,
     }
+    if evidence["source"] == "https":
+        result.update(
+            scope=evidence["resource"],
+            transport=evidence["transport"],
+            summary=f"{len(items)} hardening observations from one HTTPS response. No verified findings.",
+            method="One authorized HTTPS GET. Header, cookie or security.txt marker presence only.",
+            limitations="One response and negotiated TLS connection, not an audit of policy effectiveness or supported versions. Missing markers are not proof of vulnerability.",
+        )
+    return result
