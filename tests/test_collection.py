@@ -326,6 +326,24 @@ class Collection(unittest.TestCase):
             with self.subTest(rule=absent):
                 self.assertNotIn(absent, collection.browser(fields))
 
+    def test_repeated_cookie_attributes(self):
+        for paths, scoped in (
+            (b"Path=/; Path=/", True),
+            (b"Path=/app; Path=/", True),
+            (b"Path=/; Path=/app", False),
+        ):
+            cookie = (
+                b"__Host-a=x; Secure; HttpOnly; SameSite=Lax; SameSite=Lax; " + paths
+            )
+            controls = collection.browser({b"set-cookie": [cookie]})
+            self.assertIs(controls["host_cookie_scope"], scoped)
+            self.assertTrue(controls["same_site"])
+        controls = collection.browser(
+            {b"set-cookie": [b"x=y; SameSite=None; SameSite=None"]}
+        )
+        self.assertTrue(controls["same_site"])
+        self.assertFalse(controls["none_secure"])
+
     def test_oversized_policy_denied_before_interpretation(self):
         key = self.start()
         self.exchange(

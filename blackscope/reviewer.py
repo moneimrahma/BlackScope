@@ -7,7 +7,9 @@ from .assessment import (
     LIVE_GAPS,
     OFFLINE_GAP,
     RULES,
+    consistent_cookies,
     reasoning,
+    report_context,
 )
 from .policy import digest, require, scope
 
@@ -20,6 +22,22 @@ def check_findings(context, evidence, result):
     resource = context["authorization"]["resource"] if live else asset
     key = context["assessment_id"]
     controls = evidence["controls"]
+    consistent_cookies(controls)
+    pending = {rule for rule, value in controls.items() if value is False}
+    expected_context = report_context(evidence) | {
+        "summary": (
+            f"{len(pending)} observations from one HTTPS response. No verified findings."
+            if live
+            else f"{len(pending)} observations across {len(controls)} supplied controls. No verified findings."
+        ),
+        "verification": "Neither independently verified findings nor verified remediation can be established from these observations.",
+    }
+    require(
+        type(result) is dict
+        and "findings" in result
+        and {k: v for k, v in result.items() if k != "findings"} == expected_context,
+        "Unsupported report claims",
+    )
     require(
         key == evidence["assessment_id"] == result["assessment_id"]
         and source == evidence["source"]
@@ -29,7 +47,6 @@ def check_findings(context, evidence, result):
         and result.get("declarations", []) == evidence.get("declarations", []),
         "Review scope or evidence mismatch",
     )
-    pending = {rule for rule, value in controls.items() if value is False}
     proposals = result["findings"]
     require(type(proposals) is list and len(proposals) == len(pending))
     for item in proposals:

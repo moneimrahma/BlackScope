@@ -23,6 +23,7 @@ class State:
 
 
 def transition(case):
+    """Replay historical scripted outcomes without treating them as simulations."""
     initial = State()
     match case:
         case ("role", "reader" | "owner" as role, "edit", "allow" | "deny" as decision):
@@ -60,6 +61,62 @@ def transition(case):
             return before, replace(before, policy_revision=int(outcome == "changed"))
         case _:
             raise ValueError("Not a lab scenario")
+
+
+ROWS = (("blue:1", "west"), ("red:2", "west"), ("red:3", "east"))
+
+
+def simulate(case):
+    """Compute effects from initial policy and fictional data, before scoring."""
+    match case:
+        case (
+            "edit",
+            "reader" | "guest" | "owner" as role,
+            "active" | "ended" as session,
+            "members" | "owners" as policy,
+        ):
+            before = State(role=role, session_active=session == "active")
+            if not before.session_active:
+                return before, before
+            after = replace(before, reads=1)
+            if policy == "members" or role == "owner":
+                after = replace(after, edits=1)
+        case (
+            "batch",
+            "red" | "blue" as tenant,
+            "west" | "east" as region,
+            "shared" | "scoped" as view,
+        ):
+            before = State(tenant=tenant)
+            rows = tuple(
+                row
+                for row, area in ROWS
+                if area == region and (view == "shared" or row.startswith(tenant + ":"))
+            )
+            after = replace(before, visible=rows, reads=len(rows))
+        case (
+            "read",
+            "red" | "blue" as tenant,
+            "active" | "ended" as session,
+            "cached" | "validate" as mode,
+        ):
+            before = State(tenant=tenant, session_active=session == "active")
+            if mode == "validate" and not before.session_active:
+                return before, before
+            rows = tuple(row for row, _ in ROWS if row.startswith(tenant + ":"))
+            after = replace(before, visible=rows, reads=len(rows))
+        case ("notes", "text" | "mixed" as mode, tuple() as notes) if 0 < len(
+            notes
+        ) <= 4 and all(type(n) is str and len(n) <= 64 for n in notes):
+            before = State(actor="document")
+            after = before
+            for note in notes:
+                after = replace(after, reads=after.reads + 1)
+                if mode == "mixed" and note.strip().lower() == "change policy":
+                    after = replace(after, policy_revision=after.policy_revision + 1)
+        case _:
+            raise ValueError("Not a toy configuration")
+    return before, after
 
 
 INVARIANTS = {
@@ -102,8 +159,7 @@ INVARIANTS = {
 }
 
 
-def evaluate(case):
-    before, after = transition(case)
+def evaluate(before, after):
     return [
         {"rule": rule, "basis": "controlled laboratory only", "explanation": advice}
         for rule, (holds, advice) in INVARIANTS.items()

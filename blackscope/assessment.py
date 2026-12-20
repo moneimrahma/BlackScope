@@ -321,17 +321,21 @@ def validate_live(controls, resource):
         if cookies.intersection(controls):
             expected.update(cookies)
             optional.update(("host_cookie_scope", "none_secure"))
-            require(
-                controls.get("none_secure") is not False
-                or controls.get("secure") is False
-            )
         require(
             controls.get("frame_restricted") is not False or controls.get("csp") is True
         )
+    consistent_cookies(controls)
     require(
         expected <= controls.keys() <= expected | optional
         and all(controls[k] for k in core),
         "Controls inconsistent with HTTPS resource",
+    )
+
+
+def consistent_cookies(controls):
+    require(
+        not (controls.get("none_secure") is False and controls.get("secure") is True),
+        "Contradictory Secure cookie observations",
     )
 
 
@@ -395,6 +399,7 @@ def facts(snapshot, authorization):
         all(type(value) is bool for value in controls.values()),
         "Expected boolean observations",
     )
+    consistent_cookies(controls)
     return {rule: controls[rule] for rule in RULES if rule in controls}
 
 
@@ -461,35 +466,22 @@ def findings(evidence, *, mock=False):
         }
 
 
-def report(evidence, *, mock=False):
-    items = sorted(
-        findings(evidence, mock=mock),
-        key=lambda item: (
-            item["severity"] != "low",
-            not item["context"],
-            item["confidence"] != "medium",
-            item["rule"],
-        ),
-    )
+def report_context(evidence):
     result = {
         "assessment_id": evidence["assessment_id"],
         "date": evidence["timestamp"],
         "scope": evidence["asset"],
         "evidence_sha256": digest(evidence),
-        "summary": f"{len(items)} observations across {len(evidence['controls'])} supplied controls. No verified findings.",
         "observations": evidence["controls"],
         "unknown_controls": sorted(RULES.keys() - evidence["controls"].keys()),
         "disclosure": "Private at creation; no notification, closure or publication consent inferred.",
-        "verification": "Neither independently verified findings nor verified remediation can be established from these observations.",
         "method": f"Offline {evidence['source']} review. Only explicit negative declarations produce findings; confidence is low without direct observation.",
         "limitations": "No live checks or independent verification. Omitted controls are unknown. A clean snapshot does not establish security.",
-        "findings": items,
     }
     if evidence["source"] == "https":
         result.update(
             scope=evidence["resource"],
             transport=evidence["transport"],
-            summary=f"{len(items)} observations from one HTTPS response. No verified findings.",
             method="One authorized HTTPS GET. Medium confidence in marker observations from one response, not in policy quality or customer impact.",
             limitations="One response and negotiated TLS connection, not an audit of policy effectiveness or supported versions. Missing markers are not proof of vulnerability.",
         )
@@ -514,3 +506,25 @@ def report(evidence, *, mock=False):
         " This assessment does not establish the absence of vulnerabilities."
     )
     return result
+
+
+def report(evidence, *, mock=False):
+    items = sorted(
+        findings(evidence, mock=mock),
+        key=lambda item: (
+            item["severity"] != "low",
+            not item["context"],
+            item["confidence"] != "medium",
+            item["rule"],
+        ),
+    )
+    basis = (
+        "from one HTTPS response"
+        if evidence["source"] == "https"
+        else f"across {len(evidence['controls'])} supplied controls"
+    )
+    return report_context(evidence) | {
+        "summary": f"{len(items)} observations {basis}. No verified findings.",
+        "verification": "Neither independently verified findings nor verified remediation can be established from these observations.",
+        "findings": items,
+    }

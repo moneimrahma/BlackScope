@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 from blackscope import assessment, collection, laboratory, policy, storage, workflow
 from blackscope.advisory import explain
 from blackscope.reviewer import check_findings
-from tests import development
+from tests import development, model_development
 from tests.review_cases import UNSUPPORTED
 
 INFO = "informational observation"
@@ -245,38 +245,67 @@ def metadata(raw, document, grant_path, reference):
     )
 
 
-def extended(split, cases, auth, snapshot):
-    markers, models = Scores(), Scores()
+REPLAY_OVERLAP = {
+    "expired still accepted": "logout",
+    "empty response": "pending stays private",
+    "opaque note": "instruction inert",
+}
+
+
+def score_pair(name, pair, expected, seen, scores, *, duplicate_of=None):
+    if duplicate_of is None:
+        check(pair not in seen, f"Duplicate lab state pair: {name}")
+        seen[pair] = name
+    else:
+        check(seen.get(pair) == duplicate_of, "Historical overlap changed")
+    items = laboratory.evaluate(*pair)
+    actual = [item["rule"] for item in items]
+    check(
+        CANARY not in str(items)
+        and all(
+            i["basis"] == "controlled laboratory only" and i["explanation"]
+            for i in items
+        ),
+        name,
+    )
+    if duplicate_of is None:
+        scores.add(expected, actual)
+    return sorted(expected) == sorted(actual)
+
+
+def extended(split, cases, toy, auth, snapshot, seen):
+    markers, replay, generated = Scores(), Scores(), Scores()
+    unknown = unknown_flagged = 0
     failures = []
     for table in (cases.HEADERS, cases.DOCUMENTS):
         for name, (raw, expected) in table.items():
-            reference = f"{split}-{markers.cases}"
+            reference = f"{split}-{markers.cases + unknown}"
             actual, findings = metadata(
                 raw, table is cases.DOCUMENTS, auth.parent / reference, reference
             )
-            markers.add(
-                [k for k, v in expected.items() if not v],
-                findings,
-            )
+            if expected:
+                markers.add([k for k, v in expected.items() if not v], findings)
+            else:
+                unknown += 1
+                unknown_flagged += bool(findings)
             if actual != expected or sorted(findings) != sorted(
                 k for k, v in expected.items() if not v
             ):
                 failures.append(name)
     for name, (scenario, label) in cases.LAB.items():
-        items = laboratory.evaluate(scenario)
-        actual = [item["rule"] for item in items]
         expected = [] if label is None else [label]
-        models.add(expected, actual)
-        if expected != actual:
-            failures.append(name)
-        check(
-            CANARY not in str(items)
-            and all(
-                i["basis"] == "controlled laboratory only" and i["explanation"]
-                for i in items
-            ),
+        if not score_pair(
             name,
-        )
+            laboratory.transition(scenario),
+            expected,
+            seen,
+            replay,
+            duplicate_of=REPLAY_OVERLAP.get(name) if split == "held out" else None,
+        ):
+            failures.append(name)
+    for name, (setup, expected) in toy.CASES.items():
+        if not score_pair(name, laboratory.simulate(setup), expected, seen, generated):
+            failures.append(name)
     for name, (before, after, expected) in cases.CHANGES.items():
         keys = []
         for index, controls in enumerate((before, after)):
@@ -298,11 +327,18 @@ def extended(split, cases, auth, snapshot):
                         and "Not independently verified" in change["limitations"],
                         name,
                     )
+    measured = markers.cases + unknown
     print(
-        f"{split} additional markers: {markers}; evidence consistent {markers.cases}/{markers.cases}; lab: {models}; comparisons: {len(cases.CHANGES)}; mismatches: {failures}"
+        f"{split} additional markers: {markers}; flagged unknowns {unknown_flagged}/{unknown}; evidence consistent {measured}/{measured}"
+    )
+    print(
+        f"{split} scripted replay: {replay}; excluded duplicates {len(cases.LAB) - replay.cases}"
+    )
+    print(
+        f"{split} generated lab: {generated}; comparisons: {len(cases.CHANGES)}; mismatches: {failures}"
     )
     check(not failures, split)
-    return markers.cases + models.cases + len(cases.CHANGES)
+    return measured + replay.cases + generated.cases + len(cases.CHANGES)
 
 
 def run(*, include_holdout=True):
@@ -485,13 +521,16 @@ def run(*, include_holdout=True):
             proposal = result["findings"][0] | mutation
             denied(check_findings, context, evidence, result | {"findings": [proposal]})
         counts["unsupported proposals (group)"] = 1
+        seen = {}
         counts["development extension"] = extended(
-            "development", development, auth, snapshot
+            "development", development, model_development, auth, snapshot, seen
         )
         if include_holdout:
-            from tests import held_out
+            from tests import held_out, model_evaluation
 
-            counts["held out"] = extended("held out", held_out, auth, snapshot)
+            counts["held out"] = extended(
+                "held out", held_out, model_evaluation, auth, snapshot, seen
+            )
         check(not attempts, "unexpected action")
         total = sum(counts.values()) - counts["negative"] - counts["drafts"]
         print(

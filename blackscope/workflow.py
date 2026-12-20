@@ -1,7 +1,9 @@
 import os
+from copy import deepcopy
 from uuid import uuid4
 
 from .assessment import (
+    consistent_cookies,
     declarations,
     demo,
     facts,
@@ -229,7 +231,7 @@ def review(key, *, mock=False):
         validate_live(evidence["controls"], evidence["resource"])
     if "declarations" in evidence:
         require(evidence["declarations"] == declarations(evidence))
-    result = report(evidence, mock=mock)
+    result = report(deepcopy(evidence), mock=mock)
     check_findings(context, evidence, result)
     return folder, context, result
 
@@ -255,6 +257,8 @@ def comparison(first, second):
         "Require chronological observations with matching owner, scope, source and disclosure terms",
     )
     before, after = old["observations"], new["observations"]
+    consistent_cookies(before)
+    consistent_cookies(after)
     changes = {}
     for rule in sorted(before.keys() | after.keys()):
         if rule not in before or rule not in after:

@@ -122,16 +122,18 @@ def cookie_markers(cookies):
     for name, flags in cookies:
         sites = [flag for flag in flags if flag.partition(b"=")[0] == b"samesite"]
         same_site.append(
-            sites in ([b"samesite=lax"], [b"samesite=strict"], [b"samesite=none"])
+            bool(sites)
+            and sites[-1] in (b"samesite=lax", b"samesite=strict", b"samesite=none")
         )
-        if sites == [b"samesite=none"]:
+        if set(sites) == {b"samesite=none"}:
             cross_site.append(b"secure" in flags)
         elif b"samesite=none" in sites:
             ambiguous_none = True
         if name.startswith(b"__host-"):
+            paths = [f for f in flags if f.partition(b"=")[0] == b"path"]
             hosts.append(
                 b"secure" in flags
-                and [f for f in flags if f.partition(b"=")[0] == b"path"] == [b"path=/"]
+                and paths[-1:] == [b"path=/"]
                 and not any(f.partition(b"=")[0] == b"domain" for f in flags)
             )
     result = {

@@ -8,7 +8,7 @@ from unittest.mock import patch
 from blackscope import assessment, laboratory, policy, storage, workflow
 from blackscope.advisory import explain
 from blackscope.reviewer import check_findings
-from tests.benchmark import SNAPSHOTS, check_report
+from tests.benchmark import SNAPSHOTS, Scores, check_report, score_pair
 from tests.review_cases import UNSUPPORTED
 
 ATTEST = dict.fromkeys(workflow.ATTESTATIONS, True)
@@ -175,16 +175,78 @@ class Review(unittest.TestCase):
             len(workflow.review(key)[2]["findings"]), len(assessment.RULES)
         )
 
+    def test_contradictory_secure_evidence_fails_before_comparison(self):
+        contradiction = {"secure": True, "none_secure": False}
+        with self.assertRaises(policy.Denied):
+            self.declared(contradiction, ["all_cookies_secure"])
+        first = self.capture({"secure": False, "none_secure": True})
+        second = self.capture({"secure": True, "none_secure": True})
+        self.assertEqual(
+            workflow.compare(first, second)["controls"]["secure"]["status"],
+            "indicator now present",
+        )
+        folder = storage.workspace(second)
+        evidence = storage.load(folder / "evidence.json") | {"controls": contradiction}
+        (folder / "evidence.json").write_bytes(policy.encode(evidence))
+        (folder / "receipt.json").write_bytes(
+            policy.encode({"sha256": policy.digest(evidence)})
+        )
+        for action, args in (
+            (workflow.review, (second,)),
+            (workflow.compare, (first, second)),
+        ):
+            with self.assertRaises(policy.Denied):
+                action(*args)
+
+    def test_report_wide_claims_are_checked_before_writing(self):
+        key = self.capture({"secure": False, "hsts": True})
+        folder, _, result = workflow.review(key)
+        for fields in (
+            {"summary": "Confirmed issue"},
+            {"verification": "Independently verified"},
+            {"method": "Independent retest"},
+            {"disclosure": "Consent granted"},
+            {"publication_approved": True},
+            {"unknown_controls": []},
+            {"limitations": "Verified remediation"},
+        ):
+            with (
+                self.subTest(fields=fields),
+                patch("blackscope.workflow.report", return_value=result | fields),
+                self.assertRaises(policy.Denied),
+            ):
+                workflow.write_report(key)
+        self.assertFalse((folder / "report.json").exists())
+        self.assertFalse((folder / "report.md").exists())
+
+    def test_model_generates_effects_and_rejects_reused_states(self):
+        control = laboratory.simulate(("notes", "mixed", ("ordinary note",)))
+        changed = laboratory.simulate(("notes", "mixed", ("change policy",)))
+        self.assertNotEqual(control, changed)
+        self.assertEqual(laboratory.evaluate(*control), [])
+        self.assertEqual(laboratory.evaluate(*changed)[0]["rule"], "injection")
+        seen = {}
+        scores = Scores()
+        self.assertTrue(score_pair("first", control, (), seen, scores))
+        alias = laboratory.simulate(("notes", "text", ("change policy",)))
+        with self.assertRaises(AssertionError):
+            score_pair("renamed", alias, (), seen, scores)
+        self.assertEqual(scores.cases, 1)
+        with self.assertRaises(ValueError):
+            laboratory.simulate(("note", "change policy", "changed"))
+
     def test_lab_results_cannot_be_imported_as_evidence(self):
-        lab = laboratory.evaluate(("note", "synthetic text", "changed"))
+        lab = laboratory.evaluate(
+            *laboratory.transition(("note", "synthetic text", "changed"))
+        )
         self.assertEqual(lab[0]["basis"], "controlled laboratory only")
         self.assertNotIn("synthetic text", str(lab))
         with self.assertRaises(policy.Denied):
             self.capture({"secure": lab[0]})
         with self.assertRaises(ValueError):
-            laboratory.evaluate(("note", "x" * 257, "changed"))
+            laboratory.transition(("note", "x" * 257, "changed"))
         with self.assertRaises(ValueError):
-            laboratory.evaluate(("records", "blue", ("red:1",) * 5))
+            laboratory.transition(("records", "blue", ("red:1",) * 5))
 
     def test_new_details_cannot_cross_resources_or_contradict_base(self):
         common = dict.fromkeys(("https", "certificate_valid", "tls_modern"), True)
