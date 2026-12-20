@@ -232,6 +232,43 @@ class Collection(unittest.TestCase):
         self.lookup.assert_called_once()
         self.assertEqual(len(self.requests), 1)
 
+    def test_http10_cannot_use_transfer_encoding(self):
+        key = self.start()
+        self.exchange(b"HTTP/1.0 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n")
+        self.invoke(key, denied=True)
+        self.assertTrue((workspace(key) / "attempt.json").exists())
+        self.assertFalse((workspace(key) / "receipt.json").exists())
+
+    def test_cookie_attribute_whitespace(self):
+        key = self.start()
+        self.exchange(
+            b"HTTP/1.1 200 OK\r\nSet-Cookie: sample=x; SameSite = Lax; Secure; HttpOnly\r\n\r\n"
+        )
+        self.invoke(key)
+        controls = json.loads((workspace(key) / "evidence.json").read_bytes())[
+            "controls"
+        ]
+        self.assertTrue(controls["same_site"])
+        self.assertFalse(
+            collection.browser({b"set-cookie": [b"x=y; SameSite=La x"]})["same_site"]
+        )
+
+    def test_only_lf_or_crlf_separate_security_txt_lines(self):
+        key = self.start(resource=CONTACT)
+        body = "# comment\u2028Policy: https://demo.example/policy\r\nContact: mailto:contact@demo.example\n".encode()
+        self.exchange(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: "
+            + str(len(body)).encode()
+            + b"\r\n\r\n"
+            + body
+        )
+        self.invoke(key)
+        controls = json.loads((workspace(key) / "evidence.json").read_bytes())[
+            "controls"
+        ]
+        self.assertFalse(controls["disclosure_policy"])
+        self.assertTrue(controls["security_contact"])
+
     def test_denied_endpoints_and_mixed_answers(self):
         for ip in (
             "0.0.0.0",

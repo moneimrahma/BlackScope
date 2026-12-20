@@ -238,13 +238,16 @@ def approve(key, rule, fingerprint, **attestations):
     require(
         any(item["id"] == finding for item in result["findings"]), "No such observation"
     )
+    require(validate(key)[1] == context, "Authorization changed during review")
+    approved_at = now()
+    authorize(context["authorization"], approved_at, live=context["source"] == "https")
     approval = {
         "finding": finding,
         "report_sha256": fingerprint,
         **attestations,
         "remediation_status": "operator-confirmed-closed",
         "verification": "observation",
-        "timestamp": stamp(now()),
+        "timestamp": stamp(approved_at),
     }
     pair(
         folder / "approval.json",

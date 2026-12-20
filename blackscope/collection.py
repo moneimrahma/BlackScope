@@ -125,7 +125,8 @@ def headers(stream, deadline):
     require(
         b"transfer-encoding" not in fields
         or (
-            b"content-length" not in fields
+            status.startswith(b"HTTP/1.1 ")
+            and b"content-length" not in fields
             and fields[b"transfer-encoding"][0].lower() == b"chunked"
         ),
         "Ambiguous response framing",
@@ -152,7 +153,7 @@ def documentation(stream, deadline, fields, body):
     data = bytearray(body)
     while len(data) < size:
         data.extend(receive(stream, deadline, size - len(data)))
-    lines = data.decode("utf-8").splitlines()
+    lines = re.split(r"\r?\n", data.decode("utf-8"))
     return {
         "security_contact": any(
             re.fullmatch(r"Contact:[ \t]+(?:mailto:|https://)\S+", line, re.I)
@@ -179,7 +180,12 @@ def browser(fields):
     for value in fields.get(b"set-cookie", []):
         pair, *flags = value.split(b";")
         require(b"=" in pair and pair.split(b"=", 1)[0].strip(), "Malformed Set-Cookie")
-        cookies.append({flag.strip().lower() for flag in flags})
+        cookies.append(
+            {
+                b"=".join(part.strip().lower() for part in flag.split(b"=", 1))
+                for flag in flags
+            }
+        )
     if cookies:
         controls.update(
             secure=all(b"secure" in flags for flags in cookies),

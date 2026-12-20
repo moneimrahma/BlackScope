@@ -440,3 +440,35 @@ class Scenario(unittest.TestCase):
             check_file(
                 Path("notes.txt"), (workspace(key) / "revoked.json").read_bytes()
             )
+
+    def test_approval_rechecks_consent_after_markdown_comparison(self):
+        original = workflow.markdown
+        for change in ("expire", "revoke", "edit"):
+            with self.subTest(change=change):
+                key = self.demo()
+                fingerprint = self.invoke("report", key)
+                folder, context = workflow.validate(key)
+                expires = policy.timestamp(context["authorization"]["expires"])
+                with patch(
+                    "blackscope.workflow.now",
+                    return_value=expires - timedelta(seconds=1),
+                ) as clock:
+
+                    def during_review(result):
+                        if change == "expire":
+                            clock.return_value = expires
+                        elif change == "revoke":
+                            workflow.revoke(key)
+                        else:
+                            context["authorization"]["disclosure"] = "private"
+                            (folder / "authorization.json").write_bytes(
+                                policy.encode(context)
+                            )
+                        return original(result)
+
+                    with patch(
+                        "blackscope.workflow.markdown", side_effect=during_review
+                    ):
+                        self.approve(key, fingerprint, denied=True)
+                self.assertFalse((folder / "approval.json").exists())
+                self.assertFalse((folder / "education.md").exists())
