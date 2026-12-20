@@ -97,6 +97,7 @@ class Scenario(unittest.TestCase):
         self.assertFalse((folder / "education.md").exists())
         self.approve(key, fingerprint)
         draft = (folder / "education.md").read_text()
+        self.assertIn("Synthetic exercise", draft)
         self.assertIn("Strict Transport Security", draft)
         for private in (
             key,
@@ -318,6 +319,12 @@ class Scenario(unittest.TestCase):
         key = self.demo()
         self.approve(key, "unknown", denied=True)
         fingerprint = self.invoke("report", key)
+        with self.assertRaises(policy.Denied):
+            workflow.approve(key, "hsts", fingerprint)
+        with self.assertRaises(policy.Denied):
+            workflow.approve(
+                key, "hsts", fingerprint, **dict.fromkeys(workflow.ATTESTATIONS, False)
+            )
         self.approve(key, "stale", denied=True)
         self.approve(key, fingerprint, "https", denied=True)
         for flag in FLAGS:

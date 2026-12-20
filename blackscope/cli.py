@@ -35,13 +35,10 @@ def parse(argv):
         if name == "approve":
             command.add_argument("--rule", required=True)
             command.add_argument("--report-sha256", required=True)
-            for flag in (
-                "founder-notified",
-                "acknowledged",
-                "remediation-confirmed",
-                "publication-approved",
-            ):
-                command.add_argument("--" + flag, action="store_true", required=True)
+            for flag in workflow.ATTESTATIONS:
+                command.add_argument(
+                    "--" + flag.replace("_", "-"), action="store_true", required=True
+                )
     return parser.parse_args(argv)
 
 
@@ -62,7 +59,12 @@ def main(argv=None):
             case "report":
                 print(workflow.write_report(args.id))
             case "approve":
-                workflow.approve(args.id, args.rule, args.report_sha256)
+                workflow.approve(
+                    args.id,
+                    args.rule,
+                    args.report_sha256,
+                    **{name: getattr(args, name) for name in workflow.ATTESTATIONS},
+                )
                 print("Local education.md saved. Nothing published.")
         return 0
     except Denied as error:

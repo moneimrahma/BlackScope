@@ -34,10 +34,17 @@ Evidence: `{item["evidence"]}`. Private at report creation.
     return text
 
 
-def outline(rule):
+def outline(rule, *, synthetic):
     require(rule in RULES)
     category, title, remedy = RULES[rule]
+    context = (
+        "Synthetic exercise. All participation, consent and closure are simulated."
+        if synthetic
+        else "Operator-supplied snapshot."
+    )
     return f"""# Hacking Your Startup · {title}
+
+{context}
 
 1. Introduce the participating team without identifying it.
 2. Explain the authorized snapshot review. We did not test a live system.

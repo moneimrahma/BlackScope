@@ -3,7 +3,14 @@ from uuid import uuid4
 from .assessment import demo, facts, report, synthetic
 from .policy import authorize, digest, exact, now, require, stamp, timestamp
 from .reporting import markdown, outline
-from .storage import load, regular, save, workspace
+from .storage import LIMIT, load, regular, save, workspace
+
+ATTESTATIONS = (
+    "founder_notified",
+    "acknowledged",
+    "remediation_confirmed",
+    "publication_approved",
+)
 
 
 def initialize(authorization=None):
@@ -101,7 +108,12 @@ def write_report(key):
     return digest(result)
 
 
-def approve(key, rule, fingerprint):
+def approve(key, rule, fingerprint, **attestations):
+    exact(attestations, ATTESTATIONS)
+    require(
+        all(value is True for value in attestations.values()),
+        "Missing human attestation",
+    )
     folder, context, result = review(key)
     require(
         context["authorization"]["disclosure"] == "separate-approval",
@@ -112,7 +124,7 @@ def approve(key, rule, fingerprint):
         "Review the current report before approving",
     )
     with regular(folder / "report.md", private=True) as stream:
-        require(stream.read(65537) == markdown(result).encode(), "Report changed")
+        require(stream.read(LIMIT + 1) == markdown(result).encode(), "Report changed")
     finding = f"{key}-{rule}"
     require(
         any(item["id"] == finding for item in result["findings"]), "No such observation"
@@ -120,12 +132,13 @@ def approve(key, rule, fingerprint):
     approval = {
         "finding": finding,
         "report_sha256": fingerprint,
-        "founder_notified": True,
-        "acknowledged": True,
+        **attestations,
         "remediation_status": "operator-confirmed-closed",
         "verification": "observation",
-        "publication_approved": True,
         "timestamp": stamp(now()),
     }
     save(folder / "approval.json", approval)
-    save(folder / "education.md", outline(rule))
+    save(
+        folder / "education.md",
+        outline(rule, synthetic=context["source"] == "synthetic"),
+    )
