@@ -301,6 +301,8 @@ class Collection(unittest.TestCase):
     def test_timeouts_and_connection_failure(self):
         self.lookup.side_effect = socket.gaierror(CANARY)
         self.invoke(self.start(), denied=True)
+        with self.assertRaises(FileExistsError):
+            workflow.initialize(self.auth, live=True)
         self.lookup.side_effect = None
         with self.assertRaises(policy.Denied):
             collection.resolve(HOST, time.monotonic() - 1)
@@ -310,7 +312,7 @@ class Collection(unittest.TestCase):
             collection.headers(stream, time.monotonic() + 1)
         self.auth.unlink()
         self.connector.side_effect = ConnectionRefusedError(CANARY)
-        self.invoke(self.start(), denied=True)
+        self.invoke(self.start(reference="separate-synthetic-consent"), denied=True)
 
     def test_malformed_ambiguous_oversize_and_truncated_responses(self):
         for raw in (
@@ -318,6 +320,7 @@ class Collection(unittest.TestCase):
             b"HTTP/1.1 200 OK\r\n folded",
             b"HTTP/1.1 200 OK\r\nBad\x00: x",
             b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nContent-Length: 4",
+            b"HTTP/1.1 200 OK\r\nContent-Length: 1048577",
             b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nTransfer-Encoding: chunked",
             b"HTTP/1.1 200 OK\r\nX-Fill: " + b"A" * collection.HEADER_LIMIT,
         ):

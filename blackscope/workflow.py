@@ -24,6 +24,10 @@ def pair(first, value, second, other):
         raise
 
 
+def grant_id(record):
+    return digest({"https_grant": record["reference"]})[:32]
+
+
 def initialize(authorization=None, *, live=False):
     require(not live or authorization is not None)
     current = now()
@@ -31,7 +35,7 @@ def initialize(authorization=None, *, live=False):
         demo(current) if authorization is None else load(authorization, canonical=False)
     )
     authorize(record, current, live=live)
-    key = uuid4().hex
+    key = grant_id(record) if live else uuid4().hex
     folder = workspace(key, create=True)
     context = {
         "assessment_id": key,
@@ -41,7 +45,11 @@ def initialize(authorization=None, *, live=False):
         "authorization": record,
         "opened": stamp(current),
     }
-    save(folder / "authorization.json", context | {"seal": digest(context)})
+    try:
+        save(folder / "authorization.json", context | {"seal": digest(context)})
+    except BaseException:
+        folder.rmdir()
+        raise
     return key
 
 
@@ -69,6 +77,8 @@ def validate(key):
         and context["source"] in ("synthetic", "operator", "https")
     )
     authorize(context["authorization"], now(), live=live)
+    if live:
+        require(key == grant_id(context["authorization"]), "HTTPS grant mismatch")
     return folder, context
 
 

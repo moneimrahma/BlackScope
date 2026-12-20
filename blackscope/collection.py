@@ -84,7 +84,7 @@ def tls_context():
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.hostname_checks_common_name = False
-    context.load_verify_locations(cafile=ssl.get_default_verify_paths().openssl_cafile)
+    context.load_verify_locations(cafile="/etc/ssl/certs/ca-certificates.crt")
     return context
 
 
@@ -132,6 +132,9 @@ def headers(stream, deadline):
     )
     if b"content-length" in fields:
         require(re.fullmatch(rb"[0-9]{1,12}", fields[b"content-length"][0]))
+        require(
+            int(fields[b"content-length"][0]) <= 1048576, "Declared response too large"
+        )
     return fields, body
 
 
