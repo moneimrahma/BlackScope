@@ -1,3 +1,13 @@
+.blackscope/
+evidence.json
+receipt.json
+approval.json
+report.json
+report.md
+education.md
+authorization.json
+!examples/synthetic_demo/authorization.json
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
