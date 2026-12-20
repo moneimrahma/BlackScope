@@ -87,6 +87,65 @@ def check(value, case):
         raise AssertionError(case)
 
 
+def check_report(case, key, report, text):
+    controls, expected = SNAPSHOTS[case]
+    header, *sections = text.split("\n### ")
+    claims = {
+        "summary": (
+            "",
+            f"{len(expected)} observations across {len(controls)} supplied controls. No verified findings.",
+        ),
+        "method": (
+            "**Method:** ",
+            "Offline operator review. Only explicit negative declarations produce findings; confidence is low without direct observation.",
+        ),
+        "limitations": (
+            "**Limits:** ",
+            "No live checks or independent verification. Omitted controls are unknown. A clean snapshot does not establish security. This assessment does not establish the absence of vulnerabilities.",
+        ),
+        "verification": (
+            "**Verification:** ",
+            "Neither independently verified findings nor verified remediation can be established from these observations.",
+        ),
+    }
+    for field, (prefix, value) in claims.items():
+        check(report[field] == value and prefix + value in header.splitlines(), case)
+    check(
+        len(sections) == len(expected) == len(report["findings"])
+        and set(report["unknown_controls"])
+        == assessment.RULES.keys() - controls.keys(),
+        case,
+    )
+    for item, section in zip(report["findings"], sections, strict=True):
+        rule = item["rule"]
+        kind = expected[rule]
+        severity = "low" if kind == ISSUE else "informational"
+        local = f"{key}-{rule}"
+        stable = policy.digest(["operator", ASSET, rule])
+        pointer = f"evidence.json#/controls/{rule}"
+        _, title, remedy = assessment.RULES[rule]
+        check(
+            item["confidence"] == "low"
+            and item["severity"] == severity
+            and item["verification"] == "observation"
+            and item["classification"] == kind
+            and item["id"] == local
+            and item["finding_id"] == stable
+            and item["title"] == title
+            and item["evidence"] == pointer,
+            case,
+        )
+        lines = section.splitlines()
+        check(
+            lines[0] == title
+            and f"`{local}` · {severity} severity · low confidence · {kind}" in lines
+            and f"Stable ID: `{stable}` · awaiting human review" in lines
+            and f"**Next step (pending):** {remedy}" in lines
+            and f"Evidence: `{pointer}`. Private at report creation." in lines,
+            case,
+        )
+
+
 def denied(action, *args):
     try:
         action(*args)
@@ -152,20 +211,7 @@ def run():
                 ),
                 case,
             )
-            check(
-                f"{len(expected)} observations" in text
-                and text.count("### ") == len(expected)
-                and all(
-                    i["finding_id"] in text
-                    and i["classification"] in text
-                    and i["evidence"] in text
-                    for i in items
-                )
-                and "does not establish the absence" in text
-                and set(report["unknown_controls"])
-                == assessment.RULES.keys() - controls.keys(),
-                case,
-            )
+            check_report(case, key, report, text)
             check(
                 not (folder / "approval.json").exists()
                 and not (folder / "education.md").exists(),

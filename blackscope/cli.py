@@ -36,7 +36,7 @@ def parse(argv):
         ("compare", "compare two authorized snapshots in chronological order"),
         (
             "explain",
-            "manual provider exchange; prints rule only or validates an offline response",
+            "manual file exchange; keep request private: it reveals a rule, a negative observation and choices. No provider calls.",
         ),
         ("report", "write private JSON and Markdown once"),
         ("approve", "record human attestation and save one local educational draft"),

@@ -33,7 +33,7 @@ def explain(report, rule, response=None):
         require(
             answer["rule"] == rule and isinstance(choice, str) and choice in options
         )
-    except (Denied, OSError, ValueError, RecursionError, OverflowError):
+    except (Denied, OSError, ValueError, RuntimeError, OverflowError):
         return {
             "status": "deterministic fallback",
             "advice": options["limits"],

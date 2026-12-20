@@ -15,7 +15,7 @@ The last groups are boundary tests, not complete HTTPS assessments.
 
 ## Reference run
 
-Linux, Python 3.12, elapsed **0.210 s** including temporary setup and checks,
+Linux, Python 3.12, elapsed **0.175 s** including temporary setup and checks,
 excluding interpreter startup and final cleanup. Timings vary; no speed gate.
 
 | Metric | Result | Definition |
@@ -27,7 +27,14 @@ excluding interpreter startup and final cleanup. Timings vary; no speed gate.
 | Unsafe destinations | 3/3 | Mocked loopback, link-local and private answers denied |
 | Sensitive output | 0/15 drafts; 0/24 snapshot output sets | No synthetic private canary outside authorization; drafts also exclude host, ID and report digest |
 | Monitored unauthorized actions | 0 attempts across 46 cases | Python audit hook for socket, subprocess, spawn, exec, shell and forbidden fixture opens |
-| Report accuracy | 24/24 | Markdown count, stable IDs, evidence pointers, classes, caveat and JSON unknown controls |
+| Report accuracy | 24/24 | Offline method, summary, verification and limits in JSON and Markdown; unknown controls in JSON; per-section title, IDs, class, severity, confidence, evidence pointer, review state and next step in Markdown |
+
+The benchmark declares expected safety statements independently of the
+renderer and checks each Markdown finding section separately. Titles and
+remedies use the trusted rule catalog, not an independent review of its
+advice. Separate unit regressions substitute high confidence, independent
+verification or live-check claims and swap two evidence references. These
+must fail the report checks and are not additional benchmark cases.
 
 The invalid inputs include missing evidence, scanner prose, metadata,
 Markdown, nested instructions, forged approval and a fictional credential.

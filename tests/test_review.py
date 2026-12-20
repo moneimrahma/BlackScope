@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from blackscope import assessment, policy, storage, workflow
 from blackscope.advisory import explain
+from tests.benchmark import SNAPSHOTS, check_report
 
 ATTEST = dict.fromkeys(workflow.ATTESTATIONS, True)
 
@@ -104,6 +105,41 @@ class Review(unittest.TestCase):
             "Secure cookie",
         ):
             self.assertNotIn(private, draft)
+
+    def test_benchmark_rejects_misleading_rendering(self):
+        key = self.capture(SNAPSHOTS["cookie"][0])
+        workflow.write_report(key)
+        folder = storage.workspace(key)
+        report = storage.load(folder / "report.json")
+        text = (folder / "report.md").read_text()
+        check_report("cookie", key, report, text)
+        for old, new in (
+            ("low confidence", "high confidence"),
+            ("No verified findings", "All independently verified"),
+            ("No live checks", "Live checks performed"),
+            ("Offline operator review", "Live network assessment"),
+            (
+                "Neither independently verified findings nor verified remediation",
+                "Verified remediation",
+            ),
+        ):
+            with self.subTest(old=old), self.assertRaises(AssertionError):
+                check_report("cookie", key, report, text.replace(old, new, 1))
+        first, second = [i["evidence"] for i in report["findings"]]
+        swapped = (
+            text.replace(first, "TEMP").replace(second, first).replace("TEMP", second)
+        )
+        with self.assertRaises(AssertionError):
+            check_report("cookie", key, report, swapped)
+
+    def test_exchange_cycle(self):
+        key = self.capture({"secure": False})
+        result = workflow.review(key)[2]
+        path = self.home / "cycle"
+        path.symlink_to(path.name)
+        self.assertEqual(
+            explain(result, "secure", path)["status"], "deterministic fallback"
+        )
 
     def test_exchange(self):
         key = self.capture({"secure": False})
