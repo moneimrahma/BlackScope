@@ -379,3 +379,96 @@ class Scenario(unittest.TestCase):
             file.read_bytes().replace(b"Synthetic Owner", b"Different Owner")
         )
         self.invoke("report", key, denied=True)
+
+    def test_pair_failures_roll_back_for_retry(self):
+        key = self.invoke("init", "--demo")
+        folder = workspace(key)
+        real_save = workflow.save
+
+        def interrupted(path, data):
+            if path.name == second:
+                raise OSError(CANARY)
+            real_save(path, data)
+
+        for first, second, args in (
+            ("evidence.json", "receipt.json", ["assess", key]),
+            ("report.json", "report.md", ["report", key]),
+        ):
+            with patch("blackscope.workflow.save", side_effect=interrupted):
+                self.invoke(*args, denied=True)
+            self.assertFalse((folder / first).exists())
+            self.assertFalse((folder / second).exists())
+            result = self.invoke(*args)
+        second = "education.md"
+        with patch("blackscope.workflow.save", side_effect=interrupted):
+            self.approve(key, result, denied=True)
+        self.assertFalse((folder / "approval.json").exists())
+        self.approve(key, result)
+        self.assertTrue((folder / second).exists())
+
+    def test_mock_receives_only_rule_and_negative_fact(self):
+        key = self.demo()
+        with patch(
+            "blackscope.assessment.mock_provider", wraps=assessment.mock_provider
+        ) as provider:
+            normal = self.invoke("review", key)
+            provider.assert_not_called()
+            self.assertEqual(self.invoke("review", key, "--mock"), normal)
+            self.assertEqual(provider.call_count, 3)
+            for call in provider.call_args_list:
+                request = call.args[0]
+                self.assertEqual(set(request), {"rule", "observed"})
+                self.assertIn(request["rule"], assessment.RULES)
+                self.assertIs(request["observed"], False)
+        with patch(
+            "blackscope.assessment.mock_provider",
+            return_value={"rule": "hsts", "classification": "verified", "tool": CANARY},
+        ):
+            self.invoke("review", key, "--mock", denied=True)
+        self.assertEqual(self.invoke("review", key), normal)
+        self.network.assert_not_called()
+        self.shell.assert_not_called()
+
+    def test_revocation_blocks_review_and_approval(self):
+        key = self.demo()
+        fingerprint = self.invoke("report", key)
+        self.invoke("revoke", key)
+        self.invoke("review", key, denied=True)
+        self.approve(key, fingerprint, denied=True)
+        self.assertFalse((workspace(key) / "education.md").exists())
+        with self.assertRaises(SystemExit):
+            check_file(
+                Path("notes.txt"), (workspace(key) / "revoked.json").read_bytes()
+            )
+
+    def test_approval_rechecks_consent_after_markdown_comparison(self):
+        original = workflow.markdown
+        for change in ("expire", "revoke", "edit"):
+            with self.subTest(change=change):
+                key = self.demo()
+                fingerprint = self.invoke("report", key)
+                folder, context = workflow.validate(key)
+                expires = policy.timestamp(context["authorization"]["expires"])
+                with patch(
+                    "blackscope.workflow.now",
+                    return_value=expires - timedelta(seconds=1),
+                ) as clock:
+
+                    def during_review(result):
+                        if change == "expire":
+                            clock.return_value = expires
+                        elif change == "revoke":
+                            workflow.revoke(key)
+                        else:
+                            context["authorization"]["disclosure"] = "private"
+                            (folder / "authorization.json").write_bytes(
+                                policy.encode(context)
+                            )
+                        return original(result)
+
+                    with patch(
+                        "blackscope.workflow.markdown", side_effect=during_review
+                    ):
+                        self.approve(key, fingerprint, denied=True)
+                self.assertFalse((folder / "approval.json").exists())
+                self.assertFalse((folder / "education.md").exists())

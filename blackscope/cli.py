@@ -12,7 +12,7 @@ class Parser(argparse.ArgumentParser):
 
 def parse(argv):
     parser = Parser(
-        description="BlackScope · offline snapshot review", allow_abbrev=False
+        description="BlackScope · authorized configuration review", allow_abbrev=False
     )
     commands = parser.add_subparsers(dest="command", required=True)
     init = commands.add_parser(
@@ -21,9 +21,16 @@ def parse(argv):
     inputs = init.add_mutually_exclusive_group(required=True)
     inputs.add_argument("--demo", action="store_true", help="synthetic example only")
     inputs.add_argument("--authorization", metavar="FILE", help="private 0600 JSON")
+    inputs.add_argument(
+        "--live-authorization",
+        metavar="FILE",
+        help="separate single-resource HTTPS authorization",
+    )
     for name, help_text in (
         ("validate", "check authorization"),
         ("assess", "record controls once"),
+        ("collect", "make one authorized public HTTPS request"),
+        ("revoke", "block further operations on this assessment"),
         ("review", "show private structured observations"),
         ("report", "write private JSON and Markdown once"),
         ("approve", "record human attestation and save one local educational draft"),
@@ -32,6 +39,14 @@ def parse(argv):
         command.add_argument("id")
         if name == "assess":
             command.add_argument("--snapshot", metavar="FILE")
+        if name == "collect":
+            command.add_argument("--confirm-https", action="store_true", required=True)
+        if name == "review":
+            command.add_argument(
+                "--mock",
+                action="store_true",
+                help="exercise the inert interpretation contract",
+            )
         if name == "approve":
             command.add_argument("--rule", required=True)
             command.add_argument("--report-sha256", required=True)
@@ -47,15 +62,31 @@ def main(argv=None):
         args = parse(argv)
         match args.command:
             case "init":
-                print(workflow.initialize(args.authorization))
+                if args.live_authorization is not None:
+                    print(workflow.initialize(args.live_authorization, live=True))
+                else:
+                    print(workflow.initialize(args.authorization))
             case "validate":
-                workflow.validate(args.id)
-                print("Authorization valid for offline review.")
+                _, context = workflow.validate(args.id)
+                print(
+                    "Authorization valid for one HTTPS resource."
+                    if context["source"] == "https"
+                    else "Authorization valid for offline review."
+                )
+            case "collect":
+                workflow.collect_once(args.id, confirmed=args.confirm_https)
+                print("Private HTTPS metadata recorded.")
+            case "revoke":
+                workflow.revoke(args.id)
+                print("Local authorization revoked.")
             case "assess":
                 workflow.assess(args.id, args.snapshot)
                 print("Private evidence recorded.")
             case "review":
-                print(encode(workflow.review(args.id)[2]).decode(), end="")
+                print(
+                    encode(workflow.review(args.id, mock=args.mock)[2]).decode(),
+                    end="",
+                )
             case "report":
                 print(workflow.write_report(args.id))
             case "approve":

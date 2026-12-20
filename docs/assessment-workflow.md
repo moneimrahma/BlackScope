@@ -1,5 +1,8 @@
 # Private assessment workflow
 
+These input instructions are for offline mode. See [single-resource HTTPS](https.md)
+for its separate consent and response limits. Reporting and disclosure are shared.
+
 1. Agree scope, evidence retention and disclosure conditions **privately**.
    Complete the [authorization template](../templates/authorization.md). Store
    inputs outside Git, under a trusted account on a local filesystem. Never put
@@ -71,7 +74,11 @@ generic teaching points, no account details. Recheck consent and context before
 manually sharing; stop on withdrawal. Nothing is uploaded.
 
 Exit 2 means denied. Demo authorization lasts one day. Each ID supports one
-snapshot, one report pair and at most one approved draft. Writes do not
-overwrite; interrupted operations can leave partial private files. Do not rely
-on them or edit them to resume. Start a new authorized assessment. Delete
-private files and backups according to the agreed retention policy.
+assessment, one report pair and at most one approved draft. Files are staged
+privately and linked without overwriting; on a handled second-write failure
+the first file is removed. Retry an offline step only if its outputs are absent.
+A hard crash can still leave incomplete data. Never manually repair evidence
+or retry a live attempt. Start over only under valid new authority. Run
+`blackscope revoke "$id"` to record withdrawal; this blocks further operations
+but does not delete existing files. Delete private files and backups according
+to the agreed retention policy.

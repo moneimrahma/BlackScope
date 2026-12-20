@@ -10,6 +10,14 @@ PSF License Agreement and included licenses; retain applicable notices if redist
 | [flit_core 4.2.0](https://github.com/pypa/flit) | BSD-3-Clause | PEP 517 wheel build only | Retain copyright, conditions and disclaimer in source or accompanying binary materials; no endorsement. |
 | [tomli 1.2.3](https://github.com/hukkin/tomli) | MIT | Bundled inside the build backend wheel, not BlackScope | Retain copyright and permission notice in substantial copies. |
 | [Ruff 0.17.8](https://github.com/astral-sh/ruff) | MIT | Separately installed development formatter and linter | Retain copyright and license in substantial copies; review bundled components before redistributing binaries. |
+| [Gitleaks 8.30.1](https://github.com/gitleaks/gitleaks) | MIT | Optional development CLI only, pinned archive and binary | Retain copyright and license in substantial copies. |
+| [zizmor 1.33.1](https://github.com/zizmorcore/zizmor) | MIT | Optional offline workflow audit, pinned archive and binary | Retain copyright and license in substantial copies. |
+| [OpenSSL 3](https://github.com/openssl/openssl) | Apache-2.0 | OS-managed TLS via Python `ssl`; fixture tests use `/usr/bin/openssl req` (verified on Ubuntu 3.0.13-0ubuntu3.18) | Not distributed here. Retain license and relevant notices and mark changes when redistributing. |
+
+See [development audits](docs/audits.md) for source reviews, optional tool
+pins and limitations. Use a security-maintained system Python/OpenSSL and CA
+bundle; OS patch releases are not locked by BlackScope. Semgrep and Trivy
+were evaluated only; neither is bundled, integrated or required.
 
 CI pins the two direct tools and their Linux x86-64 wheel hashes in
 `requirements-ci.txt`. Both wheels declare no required Python dependencies.

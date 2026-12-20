@@ -2,7 +2,8 @@
 
 **Protect:** authorization, scope, operator identity, raw inputs, observations
 and consent. Assume a malicious snapshot, misleading model suggestion,
-untrusted contributor or accidental attempt to share a report.
+malicious HTTPS response, mixed DNS results, untrusted contributor or accidental
+attempt to share a report.
 
 **Trust:** the operator, authorization provenance, OS, interpreter, clock,
 installed package, local home and its ancestors, and private terminal. Use a
@@ -18,7 +19,16 @@ filesystem substitution or administrator can bypass local safeguards. Receipts
 detect inconsistency, not an attacker rewriting the entire store. Local records
 cannot prove identity, ongoing consent or the accuracy of observations.
 
+**Network:** offline consent never permits a network call. HTTPS mode assumes
+trusted routing, system resolver and CA bundle. A single public IPv4 peer is
+pinned after screening all returned addresses. No redirects, retries or proxy
+settings. Authorization is checked before resolution, connection, handshake,
+request and evidence creation. A concurrent revocation cannot undo in-flight
+I/O. Public IP classification does not prove ownership or exclude private
+routing, interception or a malicious public server. Use independent egress
+controls. See the [collection boundary](https.md).
+
 **Failure handling:** reject unknown data rather than silently accepting partial
-results. No active request path exists, so redirects, network timeouts and
-service failures cannot be exercised as live assessment cases. Input size is
-bounded, not total disk use or filesystem latency. No background jobs run.
+results. Pair rollback handles ordinary second-write errors, not power loss,
+directory durability or concurrent writers. A live attempt is consumed even if
+its evidence cannot be stored. Disk use and filesystem latency are not bounded.

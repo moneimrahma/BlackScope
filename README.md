@@ -3,17 +3,23 @@
 **You build it. I test it. You fix it.**
 
 BlackScope helps founders and authorized reviewers turn security configuration
-observations into a private, evidence-linked action list. It requires no source
-code, credentials, GPU, API key or network connection at runtime.
+observations into a private, evidence-linked action list. No source code,
+credentials, GPU or API key required.
 
-**v0.1 · Offline review only.** BlackScope evaluates a typed snapshot supplied
-by the operator, not a URL or raw HTTP response. It does not scan, verify
-vulnerabilities, call a model or publish anything. AI-assisted explanation is a
-future direction; this version uses deterministic language throughout.
+| Mode | What it does |
+| --- | --- |
+| **Offline · default** | Evaluate typed operator observations or run a synthetic assessment. No network. |
+| **HTTPS · opt-in** | With separate authorization, make one verified HTTPS GET to exactly `/` or `/.well-known/security.txt`. Observe TLS, certificate expiry, browser and cookie attributes or public contact and policy markers. |
+| **Experimental · mock** | `review --mock` sends only a rule ID and false observation to an inert local interpreter. No model calls. |
+| **Unsupported** | Discovery, redirects, crawling, authenticated requests, active vulnerability tests, external AI and automatic publication. |
+
+Phase 2 is a development build, tested with **isolated synthetic fixtures**,
+not real organizations. Absent markers are informational observations, not
+verified exploitable vulnerabilities.
 
 ## Try it
 
-Use Linux, Python 3.12+ with `venv` and pip, and a private user account. From a
+Use Ubuntu 24.04, Python 3.12+ with `venv` and pip, and a private user account. From a
 reviewed checkout:
 
 ```sh
@@ -33,6 +39,7 @@ id=$(blackscope init --demo)
 blackscope validate "$id"
 blackscope assess "$id"
 blackscope review "$id"
+blackscope review "$id" --mock
 fingerprint=$(blackscope report "$id")
 folder="$HOME/.blackscope/$id"
 cat "$folder/report.md"
@@ -59,18 +66,27 @@ This produces a **local draft**, not a public post. For a non-demo review,
 never attest to a step that did not happen. Authorization to review is not
 permission to publish. Follow the [private workflow](docs/assessment-workflow.md).
 
+### Separately authorized HTTPS metadata
+
+The [collection guide](docs/https.md) explains the explicit authorization
+contract, one-attempt limit and network safeguards. Neither `--demo` nor
+`--authorization` can enable HTTPS. A failed attempt never falls back to HTTP,
+ignores certificate errors or follows a link. Use `blackscope revoke "$id"`
+to block further operations on a local assessment.
+
 ## How it works
 
 | Stage | Boundary |
 | --- | --- |
 | Authorize | Check exact assets, exclusions, activity, time window and status. |
-| Assess | Accept only boolean observations about transport, browser, session and disclosure controls. |
+| Assess | Validate an offline snapshot or collect narrowly scoped metadata. Discard response text and cookie values. |
 | Review | Bind per-assessment evidence to authorization and check hashes before reporting. |
 | Explain | Generate private JSON and Markdown from a single set of observations. |
 | Disclose | Require separate human attestations for one observation and render only fixed educational copy. |
 
-Everything stays under `~/.blackscope/<id>/` except terminal output and
-operator-supplied inputs. Keep your terminal private. Permissions are not
+Records stay under `~/.blackscope/<id>/`. HTTPS mode exposes the requested
+host to DNS and the ordinary request and source IP to the server. Keep your
+inputs and terminal private. Permissions are not
 encryption, hashes are not signatures, and missing controls remain unknown.
 Read [architecture](docs/architecture.md), [threat model](docs/threat-model.md),
 [prompt injection defenses](docs/prompt-injection-defenses.md) and
@@ -82,7 +98,7 @@ Read [architecture](docs/architecture.md), [threat model](docs/threat-model.md),
   Issues → New issue. Share public information only. This is not authorization.
 - **Reviewers:** read [Responsible use](RESPONSIBLE_USE.md) and
   [Security and disclosure](SECURITY.md). Keep findings private.
-- **Contributors:** run `python -m unittest discover -s tests -v` and follow
+- **Contributors:** with system OpenSSL 3, run `python -m unittest discover -s tests -v` and follow
   [Contributing](CONTRIBUTING.md).
 
 [Apache License 2.0](LICENSE) · [Notice](NOTICE) · [Third-party inventory](THIRD_PARTY_LICENSES.md)

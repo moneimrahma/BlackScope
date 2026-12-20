@@ -1,1 +1,1 @@
-"""Offline configuration review. No network or provider transport."""
+"""Offline review and separately authorized single-resource HTTPS metadata."""

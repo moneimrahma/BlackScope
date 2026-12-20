@@ -4,8 +4,8 @@ build-backend = "flit_core.buildapi"
 
 [project]
 name = "blackscope"
-version = "0.1.0"
-description = "Offline, authorized security configuration snapshot review"
+version = "0.2.0.dev0"
+description = "Authorized configuration review and single-resource HTTPS metadata"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
@@ -20,3 +20,4 @@ select = ["E4", "E7", "E9", "F", "I", "S"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S"]
+"scripts/offline_checks.py" = ["S603"]

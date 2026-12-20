@@ -3,6 +3,12 @@ from .policy import require
 
 
 def markdown(report):
+    transport = report.get("transport")
+    details = (
+        f"\nNegotiated {transport['protocol']}; certificate expires {transport['certificate_expires']}.\n"
+        if transport
+        else ""
+    )
     text = f"""# BlackScope · Private review
 
 {report["summary"]}
@@ -13,7 +19,7 @@ def markdown(report):
 
 **Evidence SHA-256:** `{report["evidence_sha256"]}`
 
-{report["method"]}
+{report["method"]}{details}
 
 **Limits:** {report["limitations"]}
 
@@ -34,7 +40,7 @@ Evidence: `{item["evidence"]}`. Private at report creation.
     return text
 
 
-def outline(rule, *, synthetic):
+def outline(rule, *, synthetic, live=False):
     require(rule in RULES)
     category, title, remedy = RULES[rule]
     context = (
@@ -42,13 +48,25 @@ def outline(rule, *, synthetic):
         if synthetic
         else "Operator-supplied snapshot."
     )
+    if live:
+        context = "Single authorized HTTPS response. Presence checks only."
+    method = (
+        "Explain the limits of a single public response."
+        if live
+        else "Explain the authorized snapshot review. We did not test a live system."
+    )
+    observation = (
+        "the expected marker was not consistently observed"
+        if live
+        else "the snapshot marked this control as not met"
+    )
     return f"""# Hacking Your Startup · {title}
 
 {context}
 
 1. Introduce the participating team without identifying it.
-2. Explain the authorized snapshot review. We did not test a live system.
-3. Observation: the snapshot marked **{title}** as not met. This is not proof of compromise.
+2. {method}
+3. Observation: for **{title}**, {observation}. This is not proof of compromise.
 4. Why it matters: {IMPACT[category]}
 5. General guidance: {remedy}
 6. Founder response: use only separately cleared remarks; none included here.

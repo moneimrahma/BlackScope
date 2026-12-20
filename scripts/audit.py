@@ -14,11 +14,12 @@ SECRET = re.compile(
     rb"gh[pousr]_[a-zA-Z0-9]{36}|github_pat_[a-zA-Z0-9_]{70,}|"
     rb"sk-[a-zA-Z0-9_-]{30,}|(?i:(?:password|api_key|token)['\"]?\s*[:=]\s*['\"][^'\"\n]{12,})"
 )
-DEMO_AUTH_SHA256 = "8b0764a9da5fc5b3ccfd7377f7ba94d34114f0173ffec08dbf98ee10ab257a18"
+DEMO_DIGEST = "8b0764a9da5fc5b3ccfd7377f7ba94d34114f0173ffec08dbf98ee10ab257a18"
 PRIVATE_FIELDS = (
     {"owner", "reference", "assets", "activities"},
     {"assessment_id", "authorization"},
     {"assessment_id", "authorization_sha256"},
+    {"assessment_id", "revoked"},
     {"assessment_id", "evidence_sha256"},
     {"finding", "report_sha256"},
 )
@@ -34,7 +35,7 @@ def check_file(path, data):
     check(not SECRET.search(data), "Possible secret; inspect changes locally")
     if path == Path("examples/synthetic_demo/authorization.json"):
         check(
-            sha256(data).hexdigest() == DEMO_AUTH_SHA256,
+            sha256(data).hexdigest() == DEMO_DIGEST,
             "Review changed demo authorization",
         )
         return
