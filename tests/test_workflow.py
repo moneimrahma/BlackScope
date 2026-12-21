@@ -242,6 +242,25 @@ class Scenario(unittest.TestCase):
                         (workspace(key) / name).exists(), stage == "report.md"
                     )
 
+    def test_expiry_after_review_blocks_report_pair_and_fingerprint(self):
+        key = self.demo()
+        folder, context = workflow.validate(key)
+        expires = policy.timestamp(context["authorization"]["expires"])
+        review = workflow.review
+        with patch.object(
+            workflow, "now", return_value=expires - timedelta(seconds=1)
+        ) as clock:
+
+            def expire(*args):
+                result = review(*args)
+                clock.return_value = expires
+                return result
+
+            with patch.object(workflow, "review", side_effect=expire):
+                self.invoke("report", key, denied=True)
+        for name in ("report.json", "report.md"):
+            self.assertFalse((folder / name).exists())
+
     def test_missing_or_invalid_authorization(self):
         self.invoke("init", denied=True)
         self.invoke("init", "--authorization", self.auth, denied=True)

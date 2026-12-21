@@ -174,6 +174,9 @@ def _capture(key, source, *, confirmed=False, hardened=None):
         "authorization_sha256": digest(context),
         "started": stamp(now()),
     }
+    started = timestamp(attempt["started"])
+    require(timestamp(context["opened"]) <= started <= now())
+    check_grant(record, started, source)
 
     def current():
         revalidate(context)

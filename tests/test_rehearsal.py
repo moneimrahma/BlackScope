@@ -150,6 +150,40 @@ class Exercise(unittest.TestCase):
         observe.assert_not_called()
         self.assertTrue((storage.workspace(key) / "attempt.json").exists())
 
+    def test_invalid_attempt_second_denied_even_if_clock_recovers(self):
+        opened = policy.now()
+        validate = workflow.validate
+        for source in ("lab", "https"):
+            for offset in (-1, 86400):
+                with self.subTest(source=source, offset=offset):
+                    grant = workflow.lab_grant(opened, "lab-" + uuid4().hex)
+                    if source == "https":
+                        grant["activities"] = ["public-https-metadata"]
+                        grant["starts"] = policy.stamp(opened - timedelta(minutes=1))
+                    key = workflow.begin(grant, source, opened)
+                    started = opened + timedelta(seconds=offset)
+
+                    def jump(key):
+                        clock.return_value = opened
+                        result = validate(key)
+                        clock.return_value = started
+                        return result
+
+                    with (
+                        patch.object(workflow, "now", return_value=opened) as clock,
+                        patch.object(workflow, "validate", side_effect=jump),
+                        patch.object(rehearsal, "observe") as observe,
+                        patch.object(workflow, "collect") as collect,
+                        self.assertRaises(policy.Denied),
+                    ):
+                        if source == "lab":
+                            workflow._capture(key, source, hardened=False)
+                        else:
+                            workflow.collect_once(key, confirmed=True)
+                    observe.assert_not_called()
+                    collect.assert_not_called()
+                    self.assertFalse((storage.workspace(key) / "attempt.json").exists())
+
     def test_no_implicit_consent(self):
         changes = rehearsal.run(approve_outline=False)
         for stage in ("before", "after"):
