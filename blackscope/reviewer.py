@@ -16,7 +16,7 @@ from .policy import digest, require, scope
 
 def check_findings(context, evidence, result):
     source = context["source"]
-    live = source == "https"
+    live = source in ("https", "lab")
     asset = evidence["asset"]
     scope(context["authorization"], asset)
     resource = context["authorization"]["resource"] if live else asset
@@ -26,7 +26,7 @@ def check_findings(context, evidence, result):
     pending = {rule for rule, value in controls.items() if value is False}
     expected_context = report_context(evidence) | {
         "summary": (
-            f"{len(pending)} observations from one HTTPS response. No verified findings."
+            f"{len(pending)} marker gaps across {len(controls)} controls from one HTTPS response. No verified findings."
             if live
             else f"{len(pending)} observations across {len(controls)} supplied controls. No verified findings."
         ),

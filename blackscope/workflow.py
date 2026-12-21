@@ -1,4 +1,5 @@
 import os
+import re
 from copy import deepcopy
 from uuid import uuid4
 
@@ -36,6 +37,8 @@ def pair(first, value, second, other):
 
 
 def grant_id(record):
+    if record["activities"] == ["isolated-rehearsal"]:
+        return digest({"lab_grant": record["reference"]})[:32]
     return digest({"https_grant": record["reference"]})[:32]
 
 
@@ -45,14 +48,40 @@ def initialize(authorization=None, *, live=False):
     record = (
         demo(current) if authorization is None else load(authorization, canonical=False)
     )
-    authorize(record, current, live=live)
-    key = grant_id(record) if live else uuid4().hex
+    source = "https" if live else ("synthetic" if authorization is None else "operator")
+    return begin(record, source, current)
+
+
+def lab_grant(at, reference):
+    require(isinstance(reference, str) and re.fullmatch("lab-[0-9a-f]{32}", reference))
+    return demo(at) | {
+        "reference": reference,
+        "activities": ["isolated-rehearsal"],
+        "resource": "https://demo.example/",
+    }
+
+
+def check_grant(record, at, source):
+    if source == "lab":
+        require(type(record) is dict)
+        start = timestamp(record.get("starts"))
+        require(
+            record == lab_grant(start, record.get("reference")),
+            "Invalid isolated exercise",
+        )
+        require(start <= at < timestamp(record["expires"]), "Exercise expired")
+    else:
+        require(source in ("https", "synthetic", "operator"))
+        authorize(record, at, live=source == "https")
+
+
+def begin(record, source, current):
+    check_grant(record, current, source)
+    key = grant_id(record) if source in ("https", "lab") else uuid4().hex
     folder = workspace(key, create=True)
     context = {
         "assessment_id": key,
-        "source": "https"
-        if live
-        else ("synthetic" if authorization is None else "operator"),
+        "source": source,
         "authorization": record,
         "opened": stamp(current),
     }
@@ -69,9 +98,9 @@ def validate(key):
     require(not os.path.lexists(folder / "revoked.json"), "Authorization revoked")
     context = load(folder / "authorization.json")
     require(type(context) is dict)
-    live = context.get("source") == "https"
+    source = context.get("source")
     fields = ("assessment_id", "source", "authorization")
-    if live or "seal" in context or "opened" in context:
+    if source in ("https", "lab") or "seal" in context or "opened" in context:
         exact(context, (*fields, "opened", "seal"))
         require(
             context["seal"]
@@ -80,15 +109,12 @@ def validate(key):
         )
         opened = timestamp(context["opened"])
         require(opened <= now())
-        authorize(context["authorization"], opened, live=live)
+        check_grant(context["authorization"], opened, source)
     else:
         exact(context, fields)
-    require(
-        context["assessment_id"] == key
-        and context["source"] in ("synthetic", "operator", "https")
-    )
-    authorize(context["authorization"], now(), live=live)
-    if live:
+    require(context["assessment_id"] == key)
+    check_grant(context["authorization"], now(), source)
+    if source in ("https", "lab"):
         require(key == grant_id(context["authorization"]), "HTTPS grant mismatch")
     return folder, context
 
@@ -101,7 +127,7 @@ def revoke(key):
 def assess(key, snapshot=None):
     folder, context = validate(key)
     require(
-        context["source"] != "https", "Live assessments require explicit collection"
+        context["source"] in ("synthetic", "operator"), "Snapshot assessment required"
     )
     require(
         (snapshot is None) == (context["source"] == "synthetic"),
@@ -118,9 +144,17 @@ def assess(key, snapshot=None):
 
 
 def collect_once(key, *, confirmed):
+    _capture(key, "https", confirmed=confirmed)
+
+
+def _capture(key, source, *, confirmed=False, hardened=None):
     folder, context = validate(key)
     require(
-        confirmed is True and context["source"] == "https",
+        context["source"] == source
+        and (
+            (source == "https" and confirmed is True and hardened is None)
+            or (source == "lab" and type(hardened) is bool)
+        ),
         "Separate HTTPS consent required",
     )
     require(
@@ -139,7 +173,12 @@ def collect_once(key, *, confirmed):
     def current():
         require(validate(key)[1] == context, "Authorization changed during collection")
 
-    controls, transport = collect(record, current)
+    if source == "https":
+        controls, transport = collect(record, current)
+    else:
+        from .rehearsal import observe
+
+        controls, transport = observe(hardened, current)
     current()
     record_evidence(
         folder,
@@ -154,7 +193,7 @@ def collect_once(key, *, confirmed):
 
 def record_evidence(folder, context, asset, controls, **metadata):
     current = now()
-    authorize(context["authorization"], current, live=context["source"] == "https")
+    check_grant(context["authorization"], current, context["source"])
     evidence = {
         "assessment_id": context["assessment_id"],
         "asset": asset,
@@ -175,7 +214,7 @@ def record_evidence(folder, context, asset, controls, **metadata):
 def review(key, *, mock=False):
     folder, context = validate(key)
     evidence = load(folder / "evidence.json")
-    live = context["source"] == "https"
+    live = context["source"] in ("https", "lab")
     exact(
         evidence,
         (
@@ -204,7 +243,7 @@ def review(key, *, mock=False):
     require(
         timestamp(context.get("opened", evidence["timestamp"])) <= observed <= now()
     )
-    authorize(context["authorization"], observed, live=live)
+    check_grant(context["authorization"], observed, context["source"])
     if live:
         attempt = load(folder / "attempt.json")
         exact(attempt, ("assessment_id", "authorization_sha256", "started"))
@@ -277,13 +316,16 @@ def comparison(first, second):
         require(
             validate(result["assessment_id"])[1] == context, "Authorization changed"
         )
+    limitations = "Recorded control changes only. Not independently verified remediation or proof of reduced risk."
+    if old_context["source"] == "lab":
+        limitations = "Synthetic lab only. " + limitations
     return {
         "before": old["assessment_id"],
         "after": new["assessment_id"],
         "before_evidence": old["evidence_sha256"],
         "after_evidence": new["evidence_sha256"],
         "controls": changes,
-        "limitations": "Recorded control changes only. Not independently verified remediation or proof of reduced risk.",
+        "limitations": limitations,
     }
 
 
@@ -336,7 +378,7 @@ def approve(key, rule, fingerprint, *, after=None, after_sha256=None, **attestat
         )
     require(validate(key)[1] == context, "Authorization changed during review")
     approved_at = now()
-    authorize(context["authorization"], approved_at, live=context["source"] == "https")
+    check_grant(context["authorization"], approved_at, context["source"])
     approval = {
         "finding": finding,
         "report_sha256": fingerprint,
@@ -345,12 +387,14 @@ def approve(key, rule, fingerprint, *, after=None, after_sha256=None, **attestat
         "verification": "observation",
         "timestamp": stamp(approved_at),
     }
+    if context["source"] == "lab":
+        approval.update(simulated=True, remediation_status="simulated-closure")
     if after is not None:
         require(validate(after)[1] == follow_up[1], "Follow-up authorization changed")
-        authorize(
+        check_grant(
             follow_up[1]["authorization"],
             approved_at,
-            live=context["source"] == "https",
+            context["source"],
         )
         approval.update(after=after, after_sha256=after_sha256)
     pair(
@@ -359,8 +403,8 @@ def approve(key, rule, fingerprint, *, after=None, after_sha256=None, **attestat
         folder / "education.md",
         outline(
             rule,
-            synthetic=context["source"] == "synthetic",
-            live=context["source"] == "https",
+            synthetic=context["source"] in ("synthetic", "lab"),
+            live=context["source"] in ("https", "lab"),
             improved=after is not None,
         ),
     )

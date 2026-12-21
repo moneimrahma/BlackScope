@@ -13,7 +13,8 @@ world/group-writable homes, checks `.git` markers above the data directory
 and refuses existing outputs. Do not put the home under version control, in a
 synced folder or on a shared mount. A marker check cannot identify every VCS setup.
 
-**Limits:** no sandbox, encryption, file locking, immutable ledger or signature
+**Limits:** only the [lab application worker](rehearsal.md) is sandboxed.
+No general CLI sandbox, encryption, file locking, immutable ledger or signature
 verification. A compromised account, malicious Python module, concurrent
 filesystem substitution or administrator can bypass local safeguards. Receipts
 detect inconsistency, not an attacker rewriting the entire store. Local records

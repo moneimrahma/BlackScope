@@ -1,7 +1,7 @@
 # Architecture
 
 The installed `blackscope` entry point calls `cli.main`. `workflow` coordinates
-the following modules in one local process:
+the following modules locally:
 
 - `policy`: reject duplicate JSON keys, numbers, extra fields, non-boolean
   controls, expired or unapproved records and destinations outside exact scope.
@@ -34,5 +34,6 @@ Approval records the time and report digest. A separate dated revocation marker
 blocks subsequent operations. These records are not a signed consent ledger.
 
 CI and `scripts/` are development tools, not installed application code.
-The runtime has no subprocess, extension loading or external model adapter.
-Only the explicit `collect` path invokes network code.
+Only the explicit `collect` path invokes public network code. Only the
+[isolated rehearsal](rehearsal.md) launches subprocesses: system OpenSSL
+and a one-shot Python worker. No shell, plugin or model adapter.
