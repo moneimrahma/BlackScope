@@ -33,7 +33,9 @@ python -m pip check
 blackscope --help
 ```
 
-Installation fetches the pinned build backend and linter. See [Contributing](CONTRIBUTING.md).
+Installation fetches the pinned build backend and linter. Keep private files
+outside the checkout. For offline preflight and verified wheel and source
+builds from a reviewed commit, see [Contributing](CONTRIBUTING.md).
 
 ### Run the isolated application
 

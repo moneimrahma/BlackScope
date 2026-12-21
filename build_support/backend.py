@@ -1,0 +1,135 @@
+"""Guard the PEP 517 build, including local installs and sdist rebuilds."""
+
+import base64
+import csv
+import hashlib
+import io
+import stat
+import tarfile
+import tempfile
+import tomllib
+import zipfile
+from contextlib import chdir
+from pathlib import Path
+
+from flit_core import buildapi
+
+MODULES = {
+    f"blackscope/{name}.py"
+    for name in (
+        "__init__",
+        "_workshop",
+        "advisory",
+        "assessment",
+        "cli",
+        "collection",
+        "laboratory",
+        "markers",
+        "policy",
+        "rehearsal",
+        "reporting",
+        "reviewer",
+        "storage",
+        "workflow",
+    )
+}
+LICENSES = {"LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.md"}
+SOURCES = (
+    MODULES | LICENSES | {"README.md", "pyproject.toml", "build_support/backend.py"}
+)
+
+
+def require(ok):
+    if not ok:
+        raise ValueError(
+            "Unexpected package input or archive; review the build privately"
+        )
+
+
+def regular(path):
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1)
+    return path
+
+
+def sources():
+    for directory in ("blackscope", "build_support"):
+        require(stat.S_ISDIR(Path(directory).lstat().st_mode))
+    for path in Path("blackscope").iterdir():
+        if path.name == "__pycache__" and stat.S_ISDIR(path.lstat().st_mode):
+            continue
+        require(str(path) in MODULES)
+    return {name: regular(Path(name)).read_bytes() for name in SOURCES}
+
+
+def verify_sdist(path, prefix, files):
+    with tarfile.open(regular(path), "r:gz") as archive:
+        for member in archive:
+            require(member.isfile() and member.name.startswith(prefix + "/"))
+            name = member.name.removeprefix(prefix + "/")
+            require(
+                name in files and archive.extractfile(member).read() == files.pop(name)
+            )
+    require(not files)
+
+
+def verify_wheel(path, info, files):
+    record = f"{info}/RECORD"
+    rows = {record: ["", ""]}
+    for name, data in files.items():
+        digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=")
+        rows[name] = ["sha256=" + digest.decode(), str(len(data))]
+    with zipfile.ZipFile(regular(path)) as archive:
+        require(len(archive.infolist()) == len(rows))
+        for member in archive.infolist():
+            name = member.orig_filename
+            require(name == member.filename and name in rows)
+            require(stat.S_IFMT(member.external_attr >> 16) in (0, stat.S_IFREG))
+            if name != record:
+                require(name in files and archive.read(member) == files.pop(name))
+        require(not files)
+        for name, *fields in csv.reader(io.StringIO(archive.read(record).decode())):
+            require(name in rows and fields == rows.pop(name))
+    require(not rows)
+
+
+def build(destination, *, wheel):
+    inputs = sources()
+    version = tomllib.loads(inputs["pyproject.toml"].decode())["project"]["version"]
+    prefix = f"blackscope-{version}"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for name, data in inputs.items():
+            (root / name).parent.mkdir(exist_ok=True)
+            (root / name).write_bytes(data)
+        with chdir(root):
+            info = buildapi.prepare_metadata_for_build_wheel(tmp)
+            require(info == prefix + ".dist-info")
+            if wheel:
+                name = buildapi.build_wheel(tmp)
+                require(name == prefix + "-py3-none-any.whl")
+                files = {key: inputs[key] for key in MODULES}
+                for key in LICENSES:
+                    files[f"{info}/licenses/{key}"] = inputs[key]
+                for key in ("METADATA", "WHEEL", "entry_points.txt"):
+                    files[f"{info}/{key}"] = (root / info / key).read_bytes()
+                verify_wheel(root / name, info, files)
+            else:
+                name = buildapi.build_sdist(tmp)
+                require(name == prefix + ".tar.gz")
+                verify_sdist(
+                    root / name,
+                    prefix,
+                    inputs | {"PKG-INFO": (root / info / "METADATA").read_bytes()},
+                )
+        with (Path(destination) / name).open("xb") as output:
+            output.write((root / name).read_bytes())
+    return name
+
+
+def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
+    return build(wheel_directory, wheel=True)
+
+
+def build_sdist(sdist_directory, config_settings=None):
+    return build(sdist_directory, wheel=False)
