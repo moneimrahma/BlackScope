@@ -12,7 +12,7 @@ from pathlib import Path
 from socketserver import UnixStreamServer
 from unittest.mock import patch
 
-from blackscope import cli, local_chat, workflow
+from blackscope import cli, local_chat, policy, workflow
 from blackscope.interpretation import project
 from blackscope.policy import Denied
 
@@ -269,3 +269,84 @@ class LocalChat(unittest.TestCase):
             connection, _ = server.get_request()
             with connection:
                 self.assertEqual(connection.recv(1), b"")
+
+    def deny_before_send(self, change):
+        get = socket.socket.getsockopt
+
+        def after_peer(client, *args):
+            peer = get(client, *args)
+            change()
+            return peer
+
+        with UnixStreamServer(str(self.path), Fixture) as server:
+            self.path.chmod(0o600)
+            server.socket.settimeout(1)
+            with patch("socket.socket.getsockopt", after_peer):
+                self.invoke([*self.args, "--confirm-local"], denied=True)
+            connection, _ = server.get_request()
+            with connection:
+                self.assertEqual(connection.recv(1), b"")
+
+    def test_expiry_after_connect_prevents_post(self):
+        expires = workflow.validate(self.key)[1]["authorization"]["expires"]
+        with patch.object(workflow, "now", return_value=policy.now()) as clock:
+            self.deny_before_send(
+                lambda: setattr(clock, "return_value", policy.timestamp(expires))
+            )
+
+    def test_revocation_after_connect_prevents_post(self):
+        self.deny_before_send(lambda: workflow.revoke(self.key))
+
+    def test_transient_policy_error_is_not_a_fallback(self):
+        validate = workflow.validate
+        calls = 0
+
+        def check(key):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise OSError
+            return validate(key)
+
+        with patch.object(workflow, "validate", check):
+            self.deny_before_send(lambda: None)
+
+    def test_replaced_scope_prevents_post(self):
+        folder, context = workflow.validate(self.key)
+        context["authorization"]["assets"] = ["replacement.example"]
+        del context["seal"]
+        context["seal"] = policy.digest(context)
+
+        def replace_scope():
+            (folder / "authorization.json").write_bytes(policy.encode(context))
+
+        self.deny_before_send(replace_scope)
+        self.assertEqual(workflow.validate(self.key)[1], context)
+
+    def test_revocation_before_print_suppresses_valid_selection(self):
+        def revoke(advice):
+            self.assertEqual(advice["status"], "local selection (unverified)")
+            workflow.revoke(self.key)
+            return policy.encode(advice)
+
+        with (
+            patch.object(cli, "encode", revoke),
+            patch.object(
+                local_chat,
+                "complete",
+                return_value=('{"rule":"hsts","choice":"impact"}', 42),
+            ),
+        ):
+            self.invoke([*self.args, "--confirm-local"], denied=True)
+
+    def test_expiry_before_print_suppresses_fallback(self):
+        expires = workflow.validate(self.key)[1]["authorization"]["expires"]
+        with patch.object(workflow, "now", return_value=policy.now()) as clock:
+
+            def expire(advice):
+                self.assertEqual(advice["status"], "deterministic fallback")
+                clock.return_value = policy.timestamp(expires)
+                return policy.encode(advice)
+
+            with patch.object(cli, "encode", expire):
+                self.invoke([*self.args, "--confirm-local"], denied=True)

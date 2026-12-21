@@ -10,7 +10,7 @@ import sys
 import time
 from pathlib import Path
 
-from .policy import encode, exact, require
+from .policy import Denied, encode, exact, require
 
 TIMEOUT = 10
 MAX_TOKENS = 64
@@ -82,7 +82,11 @@ def _length(header):
     return int(length)
 
 
-def _exchange(packet):
+class AuthorizationChanged(Denied):
+    """Permission failure, never a provider failure."""
+
+
+def _exchange(packet, current):
     require(sys.platform == "linux" and hasattr(socket, "SO_PEERCRED"))
     endpoint = _endpoint()
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
@@ -99,6 +103,12 @@ def _exchange(packet):
             socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("iII")
         )
         require(struct.unpack("iII", peer)[1] == os.geteuid())
+        try:
+            current()
+        except (Denied, OSError, ValueError, RuntimeError, OverflowError) as error:
+            raise AuthorizationChanged(
+                "Authorization unavailable before disclosure"
+            ) from error
         budget()
         client.sendall(packet)
         response = bytearray()
@@ -114,14 +124,14 @@ def _exchange(packet):
         return body
 
 
-def complete(projection):
+def complete(projection, current):
     def unique(pairs):
         record = dict(pairs)
         require(len(record) == len(pairs))
         return record
 
     data = json.loads(
-        _exchange(_request(projection)).decode(), object_pairs_hook=unique
+        _exchange(_request(projection), current).decode(), object_pairs_hook=unique
     )
     exact(data, ("id", "object", "created", "model", "choices", "usage"))
     require(
