@@ -50,3 +50,7 @@ jobs:
           cp original.json "$folder/report.json"
           approve
           grep -q 'Synthetic exercise' "$folder/education.md"
+          python -c 'import json,sys; a=json.load(open(sys.argv[1])); assert a["source"]=="synthetic" and a["simulated"] is True' "$folder/approval.json"
+          blackscope revoke "$key"
+          if blackscope review "$key"; then exit 1; else test "$?" = 2; fi
+          blackscope retention "$key" | python -c 'import json,sys; r=json.load(sys.stdin); assert r["due"] and r["revoked"]'

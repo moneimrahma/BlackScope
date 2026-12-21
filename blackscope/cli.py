@@ -46,7 +46,7 @@ def parse(argv):
         ("delete", "unlink one reviewed assessment inventory; not secure erasure"),
         ("assess", "record controls once"),
         ("collect", "make one authorized public HTTPS request"),
-        ("revoke", "block further operations on this assessment"),
+        ("revoke", "block further use but allow private housekeeping"),
         ("review", "show private structured observations"),
         ("compare", "compare two authorized snapshots in chronological order"),
         (

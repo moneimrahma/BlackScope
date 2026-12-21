@@ -108,6 +108,29 @@ class Retention(unittest.TestCase):
             self.invoke("delete", key, *args, denied=True)
             self.assertEqual(storage.load(path), invalid)
 
+    def test_due_inventory_never_allows_explanation(self):
+        for revoked in (False, True):
+            key = workflow.initialize()
+            workflow.assess(key)
+            if revoked:
+                workflow.revoke(key)
+            at = policy.now() if revoked else self.at + timedelta(days=2)
+            folder = storage.workspace(key)
+            before = {p: p.read_bytes() for p in folder.iterdir()}
+            with (
+                patch.object(workflow, "now", return_value=at),
+                patch("blackscope.retention.now", return_value=at),
+                patch("socket.socket.connect", side_effect=AssertionError),
+            ):
+                self.assertTrue(self.inspect(key)["due"])
+                args = ("explain", key, "--rule", "hsts", "--provider")
+                self.invoke(*args, "exchange", denied=True)
+                self.invoke(*args, "local", "--confirm-local", denied=True)
+                self.assertEqual(before, {p: p.read_bytes() for p in folder.iterdir()})
+                self.invoke("delete", key, *self.confirmation(key))
+                self.invoke("retention", key, denied=True)
+                self.invoke(*args, "local", "--confirm-local", denied=True)
+
     def test_confirmation_binds_one_current_inventory(self):
         key, other = workflow.initialize(), workflow.initialize()
         args = self.confirmation(key)

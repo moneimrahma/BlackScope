@@ -299,17 +299,22 @@ class LocalChat(unittest.TestCase):
 
     def test_transient_policy_error_is_not_a_fallback(self):
         validate = workflow.validate
-        calls = 0
+        fail_next = False
+
+        def after_peer():
+            nonlocal fail_next
+            fail_next = True
 
         def check(key):
-            nonlocal calls
-            calls += 1
-            if calls == 2:
+            nonlocal fail_next
+            if fail_next:
+                fail_next = False
                 raise OSError
             return validate(key)
 
         with patch.object(workflow, "validate", check):
-            self.deny_before_send(lambda: None)
+            self.deny_before_send(after_peer)
+        self.assertFalse(fail_next)
 
     def test_replaced_scope_prevents_post(self):
         folder, context = workflow.validate(self.key)

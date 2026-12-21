@@ -3,7 +3,13 @@
 - Offline by default. [HTTPS mode](https.md) is opt-in and limited to a
   single approved public resource, TLS session and limited metadata checks.
   No discovery, scanning, redirect following, exploitation, full header
-  evaluation, browser emulation or AI calls.
+  evaluation, browser emulation or remote inference.
+- [Local selection](prompt-injection-defenses.md#optional-local-selection)
+  tests use a synthetic protocol fixture, not a verified LLM. The client
+  cannot enforce service isolation, prevent forwarding or verify deletion.
+- Withdrawal and expiry block use but not [private housekeeping](assessment-workflow.md#private-retention).
+  Checks are not atomic with I/O. Use one writer. Deletion can be interrupted,
+  retains the ID and does not erase backups or original inputs.
 - One asset per snapshot. No raw responses, scoring, automatic validation of
   claims, false-positive adjudication, SARIF, historical database or automatic retests.
   Comparisons use record times, not verified real-world observation times.

@@ -14,9 +14,11 @@ credentials, GPU or API key required.
 | **Experimental · advice** | Inert `review --mock`, manual `explain --provider exchange`, or [explicitly consented local selection](docs/prompt-injection-defenses.md#optional-local-selection) over a private Unix socket. No generated prose. |
 | **Unsupported** | Discovery, redirects, crawling, authenticated requests, active vulnerability tests, remote inference and automatic publication. |
 
-This is a development build, tested with **isolated synthetic data**,
-not real organizations. See the [benchmark and its limits](docs/benchmark.md).
-Configuration indicators are not verified vulnerabilities.
+This is a [development candidate](CHANGELOG.md), tested with **isolated
+synthetic data**, not real organizations. [Workshop member tests](docs/rehearsal.md#member-conformance)
+check only the fictional app's behavior. Neither those tests nor the
+[benchmark](docs/benchmark.md) demonstrate vulnerability discovery.
+No LLM is bundled or verified.
 
 ## Try it
 
@@ -101,7 +103,8 @@ blackscope approve "$id" --rule hsts --report-sha256 "$fingerprint" \
 cat "$folder/education.md"
 ```
 
-This produces a **local draft**, not a public post. For a non-demo review,
+This produces a **local draft**, not a public post. New demo and rehearsal
+receipts label consent and closure as simulated. For an operator or HTTPS review,
 never attest to a step that did not happen. Authorization to review is not
 permission to publish. Follow the [private workflow](docs/assessment-workflow.md).
 
@@ -120,7 +123,8 @@ to block further review and collection on a local assessment.
 | Authorize | Check exact assets, exclusions, activity, time window and status. |
 | Assess | Validate an offline snapshot or collect narrowly scoped metadata. Discard response text and cookie values. |
 | Review | Bind per-assessment evidence to authorization and check hashes before reporting. |
-| Explain | Generate private JSON and Markdown from a single set of observations. |
+| Explain | Optionally select fixed advisory text without changing evidence or reports. |
+| Report | Generate private JSON and Markdown from a single set of observations. |
 | Disclose | Require separate human attestations for one observation and render only fixed educational copy. |
 
 Records stay under `~/.blackscope/<id>/`. HTTPS mode exposes the requested
