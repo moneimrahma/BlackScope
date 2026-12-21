@@ -11,8 +11,8 @@ credentials, GPU or API key required.
 | **Offline · default** | Evaluate typed operator observations or run a synthetic assessment. No network. |
 | **Rehearsal · local only** | Run a fictional application twice over isolated HTTPS, compare private reports and optionally simulate consent. No listener, DNS or public network. |
 | **HTTPS · opt-in** | With separate authorization, make one verified HTTPS GET to exactly `/` or `/.well-known/security.txt`. Observe TLS, certificate expiry, browser and cookie attributes or public contact and policy markers. |
-| **Experimental · advice** | `review --mock` tests an inert interpreter. `explain --provider exchange` supports a manual, structured file exchange only. No model calls. |
-| **Unsupported** | Discovery, redirects, crawling, authenticated requests, active vulnerability tests, model transport and automatic publication. |
+| **Experimental · advice** | Inert `review --mock`, manual `explain --provider exchange`, or [explicitly consented local selection](docs/prompt-injection-defenses.md#optional-local-selection) over a private Unix socket. No generated prose. |
+| **Unsupported** | Discovery, redirects, crawling, authenticated requests, active vulnerability tests, remote inference and automatic publication. |
 
 This is a development build, tested with **isolated synthetic data**,
 not real organizations. See the [benchmark and its limits](docs/benchmark.md).

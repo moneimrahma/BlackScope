@@ -16,6 +16,8 @@ the following modules locally:
   the source, exact asset or resource and rule for comparison, not authorization.
   Nothing can transition to independently verified.
 - `advisory`: validate a manual provider selection separately from reporting.
+  `interpretation` projects one eligible observation and validates an advisory
+  selection. Only explicit local consent enables `local_chat` (Unix socket).
   No response can modify a finding, draft, approval or collector setting.
 - `reporting`: render Markdown from the same record as private JSON. Generate
   the separate educational outline from a validated rule, not report text.
@@ -36,4 +38,4 @@ blocks subsequent operations. These records are not a signed consent ledger.
 CI and `scripts/` are development tools, not installed application code.
 Only the explicit `collect` path invokes public network code. Only the
 [isolated rehearsal](rehearsal.md) launches subprocesses: system OpenSSL
-and a one-shot Python worker. No shell, plugin or model adapter.
+and a one-shot Python worker. No shell, plugin or model process is started.

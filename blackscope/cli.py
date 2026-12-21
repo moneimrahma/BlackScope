@@ -51,7 +51,7 @@ def parse(argv):
         ("compare", "compare two authorized snapshots in chronological order"),
         (
             "explain",
-            "manual file exchange; keep request private: it reveals a rule, a negative observation and choices. No provider calls.",
+            "Private advice: manual exchange or consented local selection for one negative hardening observation.",
         ),
         ("report", "write private JSON and Markdown once"),
         ("approve", "record human attestation and save one local educational draft"),
@@ -68,7 +68,14 @@ def parse(argv):
         if name == "compare":
             command.add_argument("after", help="later assessment ID")
         if name == "explain":
-            command.add_argument("--provider", choices=["exchange"], required=True)
+            command.add_argument(
+                "--provider", choices=["exchange", "local"], required=True
+            )
+            command.add_argument(
+                "--confirm-local",
+                action="store_true",
+                help="send one rule, negative observation and choices to your trusted offline ~/.blackscope-inference/chat.sock",
+            )
             command.add_argument("--rule", required=True)
             command.add_argument(
                 "--response",
@@ -179,9 +186,17 @@ def main(argv=None):
                 print(encode(workflow.compare(args.id, args.after)).decode(), end="")
             case "explain":
                 result = workflow.review(args.id)[2]
-                print(
-                    encode(explain(result, args.rule, args.response)).decode(), end=""
-                )
+                if args.provider == "local":
+                    from .interpretation import interpret
+
+                    if args.response is not None:
+                        raise Denied("Response files require manual exchange")
+                    advice = interpret(result, args.rule, consent=args.confirm_local)
+                else:
+                    if args.confirm_local:
+                        raise Denied("Local consent requires the local provider")
+                    advice = explain(result, args.rule, args.response)
+                print(encode(advice).decode(), end="")
             case "review":
                 result = workflow.review(args.id, mock=args.mock)[2]
                 print(result["summary"], result["limitations"], file=sys.stderr)
