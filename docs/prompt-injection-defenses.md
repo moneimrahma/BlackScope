@@ -1,7 +1,7 @@
 # Prompt injection defenses
 
-No model, prompt runner, plug-in, MCP client, shell or model transport is
-enabled. There is no free-text interpretation path. Treat even apparently
+No model transport is enabled by default. There is no free-text interpretation
+path, plug-in, MCP client or shell. Treat even apparently
 helpful model responses as hostile.
 
 Snapshot input permits only an exact scoped asset and a nonempty map of
@@ -25,9 +25,8 @@ proof of model robustness or immunity to prompt injection.
 `blackscope explain ID --provider exchange --rule hsts` requires an existing
 negative observation. It prints only `{"rule":"hsts","observed":false,
 "choices":["impact","limits","remedy"]}`. This still reveals a control gap:
-keep the request private. No automated handoff, endpoint, key or provider
-runtime is supported. Callable external provider adapters are deferred;
-transport stays disabled. During development use only synthetic responses.
+keep the request private. Exchange never connects to a provider. During
+development use only synthetic responses.
 
 To simulate an external provider locally, place
 `{"rule":"hsts","choice":"remedy","tokens":"24"}` in a private 0600 file
@@ -37,5 +36,62 @@ The CLI displays unverified token usage (canonical decimal string of up to
 eight digits or null if unavailable), not a billing record. Invalid, oversized
 or missing responses and unsafe response paths (including symlink cycles)
 return deterministic limitations instead. A malformed
-internal mock still fails closed. Neither path changes the report. Any future
-transport requires separate consent, data review and independent evaluation.
+internal mock still fails closed. Neither path changes the report.
+
+## Optional local selection
+
+Leave this disabled unless you have reviewed the service, model and logging
+policy, have permission to disclose the control gap, and can independently
+isolate the service from files, tools, networks, forwarding and paid backends.
+BlackScope does **not** install, start, authenticate or sandbox the service.
+Socket permissions and peer UID do not establish what software runs under
+your account. Use only fictional data in development.
+
+On trusted Linux, configure a private offline service with model alias `local`
+at exactly `~/.blackscope-inference/chat.sock`. Directory and socket must
+belong to the operator, be non-symlinks and have modes 0700 and 0600
+respectively. The connected peer UID must match. With those conditions met:
+
+```sh
+blackscope explain "$id" --provider local --rule hsts --confirm-local
+```
+
+Each invocation rechecks the assessment through normal review. Only existing
+negative **hardening recommendations** qualify. Missing controls, positive
+observations and other classifications do not. The only assessment-derived
+message is `{"rule":"hsts","observed":false,"choices":["impact","condition","limits"]}`.
+No identifier, asset, report text, declarations or raw inputs are sent. This
+is separate from manual exchange; `--response` is not accepted here.
+
+The fixed instruction asks for one JSON selection, for example
+`{"rule":"hsts","choice":"condition"}`. Only the matching rule and one of
+the three choices are accepted. The CLI shows the existing observation and
+missing evidence plus a local business-impact, risk-condition or limitations
+sentence. It prints no model text. Selection and token totals are unverified,
+not evidence or billing records. No state is written, and no selection affects
+verification, actions, reporting, approval or publication.
+
+**Strict OpenAI-compatible subset:** one HTTP/1.1 POST to `/v1/chat/completions`,
+fixed Host `localhost` over Unix only, no credentials, proxy, redirect, retry,
+streaming or tool calls. Request body ≤1024 bytes, temperature zero, 64 output
+tokens requested, 10 seconds total socket budget. Response requires `200 OK`,
+connection close, JSON content type, explicit content length, ≤4096 header
+bytes and ≤8192 body bytes. Only Date, Server and Connection: close may also
+appear. Exact response example:
+
+```json
+{
+  "id": "chatcmpl-fixture", "object": "chat.completion", "created": 1,
+  "model": "local",
+  "choices": [{"index": 0, "finish_reason": "stop",
+    "message": {"role": "assistant", "content": "{\"rule\":\"hsts\",\"choice\":\"condition\"}"}}],
+  "usage": {"prompt_tokens": 90, "completion_tokens": 12, "total_tokens": 102}
+}
+```
+
+Additional fields, duplicate keys, inconsistent usage, reported counts above
+1024 prompt or 64 completion tokens, malformed responses, unavailable sockets
+or timeouts yield deterministic limitations. This cannot cap the service's
+actual compute or prevent repeated operator invocations. The isolated HTTP
+fixture tests the protocol and rejection behavior, not model inference,
+quality or compatibility with any particular runtime.

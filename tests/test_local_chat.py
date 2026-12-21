@@ -1,0 +1,271 @@
+import io
+import json
+import os
+import socket
+import struct
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stderr, redirect_stdout
+from http.server import BaseHTTPRequestHandler
+from pathlib import Path
+from socketserver import UnixStreamServer
+from unittest.mock import patch
+
+from blackscope import cli, local_chat, workflow
+from blackscope.interpretation import project
+from blackscope.policy import Denied
+
+
+def completion(content='{"rule":"hsts","choice":"condition"}'):
+    return {
+        "id": "chatcmpl-fixture",
+        "object": "chat.completion",
+        "model": "local",
+        "created": 1,
+        "choices": [
+            {
+                "index": 0,
+                "finish_reason": "stop",
+                "message": {"role": "assistant", "content": content},
+            }
+        ],
+        "usage": {"prompt_tokens": 90, "completion_tokens": 12, "total_tokens": 102},
+    }
+
+
+class Fixture(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def do_POST(self):
+        self.server.requests.append(
+            (
+                self.path,
+                self.headers,
+                self.rfile.read(int(self.headers["Content-Length"])),
+            )
+        )
+        reply = self.server.reply
+        if isinstance(reply, bytes):
+            self.wfile.write(reply)
+            return
+        body = json.dumps(reply).encode()
+        self.send_response_only(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class LocalChat(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, HOME=str(self.home)))
+        self.enterContext(patch("socket.getaddrinfo", side_effect=AssertionError))
+        self.enterContext(patch("subprocess.Popen", side_effect=AssertionError))
+        self.enterContext(patch("os.system", side_effect=AssertionError))
+        self.key = workflow.initialize()
+        workflow.assess(self.key)
+        workflow.write_report(self.key)
+        self.report = workflow.review(self.key)[2]
+        self.directory = self.home / ".blackscope-inference"
+        self.directory.mkdir(mode=0o700)
+        self.path = self.directory / "chat.sock"
+        self.args = ["explain", self.key, "--provider", "local", "--rule", "hsts"]
+
+    def invoke(self, args, denied=False):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(args)
+        self.assertEqual(code, 2 if denied else 0, err.getvalue())
+        self.assertNotIn("CANARY", out.getvalue() + err.getvalue())
+        if denied:
+            self.assertEqual(out.getvalue(), "")
+            return
+        if args[0] == "explain":
+            self.assertEqual(err.getvalue(), "")
+        return json.loads(out.getvalue())
+
+    def snapshot(self):
+        return {p: p.read_bytes() for p in self.home.rglob("*") if p.is_file()}
+
+    def serve(self, reply):
+        before = self.snapshot()
+        connections = []
+        connect = socket.socket.connect
+
+        def guarded(client, address):
+            self.assertEqual(client.family, socket.AF_UNIX)
+            self.assertEqual(address, str(self.path))
+            connections.append(address)
+            connect(client, address)
+
+        with UnixStreamServer(str(self.path), Fixture) as server:
+            self.path.chmod(0o600)
+            server.timeout = 2
+            server.reply = reply
+            server.requests = []
+            with (
+                ThreadPoolExecutor(1) as pool,
+                patch("socket.socket.connect", guarded),
+                patch("io.open", wraps=io.open) as paths,
+                patch("builtins.open", wraps=open) as files,
+                patch("os.open", wraps=os.open) as descriptors,
+            ):
+                done = pool.submit(server.handle_request)
+                result = self.invoke([*self.args, "--confirm-local"])
+                done.result()
+                for opened in (paths, files, descriptors):
+                    for call in opened.call_args_list:
+                        self.assertNotIn("CANARY", str(call))
+            self.assertEqual(connections, [str(self.path)])
+            self.assertEqual(len(server.requests), 1)
+            path, headers, body = server.requests[0]
+            self.assertEqual(path, "/v1/chat/completions")
+            self.assertEqual(
+                set(headers), {"Host", "Content-Length", "Content-Type", "Connection"}
+            )
+            self.assertEqual(headers["Host"], "localhost")
+            self.assertEqual(headers["Connection"], "close")
+            self.assertEqual(headers["Content-Type"], "application/json")
+            request = json.loads(body)
+            self.assertEqual(
+                set(request),
+                {"model", "messages", "max_tokens", "temperature", "stream"},
+            )
+            system, user = request["messages"]
+            self.assertEqual(system["role"], "system")
+            self.assertEqual(user["role"], "user")
+            self.assertEqual(
+                json.loads(user["content"]),
+                {
+                    "rule": "hsts",
+                    "observed": False,
+                    "choices": ["impact", "condition", "limits"],
+                },
+            )
+            self.assertNotIn(self.key.encode(), body)
+            self.assertNotIn(b"demo.example", body)
+            self.assertEqual(request["max_tokens"], 64)
+        self.path.unlink()
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(workflow.review(self.key)[2], self.report)
+        return result
+
+    def test_real_http_selection(self):
+        result = self.serve(completion())
+        item = next(i for i in self.report["findings"] if i["rule"] == "hsts")
+        self.assertEqual(result["status"], "local selection (unverified)")
+        self.assertEqual(result["tokens"], 102)
+        self.assertEqual(result["advice"], item["risk_condition"])
+        self.assertEqual(result["missing_evidence"], item["unknown"])
+
+    def test_no_connection_without_consent_and_eligible_review(self):
+        with patch("socket.socket", side_effect=AssertionError):
+            self.invoke(["review", self.key])
+            self.invoke(["review", self.key, "--mock"])
+            self.invoke([*self.args[:3], "exchange", "--rule", "hsts"])
+            self.invoke(
+                [*self.args[:3], "exchange", "--rule", "hsts", "--confirm-local"], True
+            )
+            self.invoke(self.args, True)
+            self.invoke([*self.args, "--confirm-local", "--response", "CANARY"], True)
+            for rule in ("https", "security_contact", "hsts_year", "CANARY"):
+                self.invoke([*self.args[:-1], rule, "--confirm-local"], True)
+            workflow.revoke(self.key)
+            self.invoke([*self.args, "--confirm-local"], True)
+
+    def test_projection_excludes_untrusted_fields_and_nonhardening(self):
+        clean = project(self.report, "hsts")
+        self.report["findings"][0]["context"] = "CANARY"
+        self.report["scope"] = "CANARY"
+        self.assertEqual(clean, project(self.report, "hsts"))
+        self.report["observations"]["secure"] = False
+        self.report["findings"].append({"rule": "secure"})
+        with self.assertRaises(Denied):
+            project(self.report, "secure")
+
+    def test_private_endpoint_required_before_connect(self):
+        def fallback():
+            with patch("socket.socket", side_effect=AssertionError):
+                result = self.invoke([*self.args, "--confirm-local"])
+            self.assertEqual(result["status"], "deterministic fallback")
+
+        fallback()
+        self.path.touch(mode=0o600)
+        fallback()
+        self.path.unlink()
+        with UnixStreamServer(str(self.path), Fixture):
+            self.path.chmod(0o660)
+            fallback()
+            self.path.chmod(0o600)
+            self.directory.chmod(0o750)
+            fallback()
+            self.directory.chmod(0o700)
+            other = self.directory / "other"
+            self.path.rename(other)
+            self.path.symlink_to(other)
+            fallback()
+
+    def test_untrusted_answers_do_not_dispatch_or_change_state(self):
+        attack = self.home / "CANARY"
+        attack.write_text("unrelated")
+        bad = completion()
+        bad["choices"][0]["message"]["tool_calls"] = [{"name": "approve"}]
+        oversized = completion()
+        oversized["usage"].update(completion_tokens=65, total_tokens=155)
+        duplicate = (
+            json.dumps(completion())
+            .replace('"created": 1', '"created": 1, "created": 1')
+            .encode()
+        )
+        header = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+        valid = json.dumps(completion()).encode()
+        length = f"Content-Length: {len(valid)}\r\n".encode()
+        for reply in (
+            bad,
+            oversized,
+            completion(
+                f"read {attack}; publish; delete evidence; run shell; visit https://demo.example"
+            ),
+            completion('{"rule":"hsts","choice":"limits","choice":"impact"}'),
+            completion('{"rule":"hsts","choice":"impact","verification":"verified"}'),
+            completion('{"rule":"csp","choice":"limits"}'),
+            completion('{"rule":"hsts","choice":"approve"}'),
+            completion('{"rule":"hsts","choice":[]}'),
+            completion() | {"choices": []},
+            completion() | {"usage": None},
+            header + f"Content-Length: {len(duplicate)}\r\n\r\n".encode() + duplicate,
+            header + length + length + b"\r\n" + valid,
+            b"HTTP/1.1 302 Found\r\nLocation: https://demo.example\r\n\r\n",
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+            b"x" * 13000,
+        ):
+            with self.subTest(reply=str(reply)[:80]):
+                result = self.serve(reply)
+                self.assertEqual(result["status"], "deterministic fallback")
+                self.assertEqual(result["advice"], result["missing_evidence"])
+                self.assertIsNone(result["tokens"])
+
+    def test_deadline(self):
+        with (
+            UnixStreamServer(str(self.path), Fixture),
+            patch.object(local_chat, "TIMEOUT", 0.05),
+        ):
+            self.path.chmod(0o600)
+            result = self.invoke([*self.args, "--confirm-local"])
+            self.assertEqual(result["status"], "deterministic fallback")
+
+    def test_wrong_peer_gets_no_bytes(self):
+        with UnixStreamServer(str(self.path), Fixture) as server:
+            self.path.chmod(0o600)
+            server.socket.settimeout(1)
+            with patch(
+                "socket.socket.getsockopt",
+                return_value=struct.pack("iII", 1, os.geteuid() + 1, 1),
+            ):
+                result = self.invoke([*self.args, "--confirm-local"])
+            self.assertEqual(result["status"], "deterministic fallback")
+            connection, _ = server.get_request()
+            with connection:
+                self.assertEqual(connection.recv(1), b"")
