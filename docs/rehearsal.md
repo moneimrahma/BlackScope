@@ -45,9 +45,9 @@ without checking requirements and staging changes.
 
 ## Boundaries
 
-The fictional app has in-memory one-use invitations, account-specific
-orders, privacy preferences and logout. These are covered by unit tests;
-the single public page does not expose sign-in or order endpoints. The
+The guest worker accepts only the single page request. A separate
+[member conformance test](#member-conformance) exercises account behavior
+without extending the guest channel or the assessment. The
 assessment neither signs in nor tests session revocation, backend behavior
 or the content of the policy. An original fixture avoids the intentionally
 vulnerable runtimes, installation trees and redistribution review of
@@ -79,11 +79,46 @@ and close, FIONBIO, memory management, entropy, clocks, process ID, futex,
 signal return and exit are permitted. New sockets, connects, filesystem
 opens, spawning and exec are denied. Both file and socket denials are
 checked inside the worker. Limits: 128 MiB address space, 3 CPU seconds,
-8-second alarm, 16 FD limit, no core or file growth, one exact request
-within 1 KiB, 10-second client socket timeout and bounded response parser.
+8-second alarm, 16 FD limit, no core or file growth, one exact guest request
+within 1 KiB, 10-second client socket timeout and bounded guest response parser.
 The parent closes the channel and kills/reaps an unfinished worker on
 handled failure. Missing prerequisites, isolation failures or unsupported
 responses fail closed; never disable the filter or substitute a host port.
 A failed run may leave private partial records. Use a fresh rehearsal, not
 an edited record. Treat outputs under `~/.blackscope` like other private
 records; remove them according to your retention plan.
+
+## Member conformance
+
+From the checkout, run `python -m unittest -v tests.test_workshop tests.test_rehearsal`.
+This is first-party application testing, not independent discovery, an
+assessment or a remediation score. It writes no member evidence or reports.
+
+Only the private test supervisor selects the hardened member worker at
+startup. After confinement and TLS setup the worker gives that supervisor
+three fresh single-use invitations (16 random bytes each, Ivy, Reed, Fern)
+in a binary preamble, not an HTTP route. The supervisor represents all
+three fictional members; this is not an invitation delivery service or
+browser simulation. The guest worker never sends the preamble.
+
+The same connected pair then carries at most 24 sequential HTTP exchanges,
+each request at most 1 KiB, with exact host and origin, zero body, no
+pipelining support and no configurable destinations. The original alarm
+and resource limits cover the entire worker lifetime after confinement.
+
+- `POST /sign-in` exchanges an invitation for a fresh host-only, Secure,
+  HttpOnly, SameSite=Strict session cookie. Missing or stale authentication
+  returns 401.
+- `GET /orders/{member}` returns only that member's order and privacy
+  setting. `GET /summary/{tenant}` returns only an order count for the
+  tenant's steward (Ivy for Pine, Reed for Oak). Fern belongs to Pine but
+  has no summary permission. Forbidden reads return 403 without records.
+- `POST /sharing/on` and `/sharing/off` change the current account's
+  preference, initially off. Nothing is transmitted to a sharing service.
+  `POST /sign-out` retires that session and expires the cookie. All state
+  disappears at worker exit.
+
+Tests check actual status, headers, bodies, closure at the request limit,
+fresh worker state and reaping after interruption. The guest suite also
+checks kernel denials and the memory ceiling. Neither suite demonstrates
+that a separate analyzer can detect defects.

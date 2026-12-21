@@ -16,8 +16,10 @@ from .policy import Denied, now, require, stamp
 
 
 @contextmanager
-def _channel(hardened):
+def _channel(hardened, *, lifecycle=False):
     require(type(hardened) is bool)
+    require(type(lifecycle) is bool and (not lifecycle or hardened))
+    profile = "hardened" if hardened else "initial"
     require(
         sys.platform == "linux" and os.uname().machine == "x86_64",
         "Lab requires Linux x86-64 with seccomp",
@@ -81,7 +83,7 @@ def _channel(hardened):
                         str(Path(__file__).with_name("_workshop.py")),
                         str(server.fileno()),
                         *map(str, files),
-                        "hardened" if hardened else "initial",
+                        "lifecycle" if lifecycle else profile,
                     ],
                     pass_fds=(server.fileno(), *files),
                     **isolated,

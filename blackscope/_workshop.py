@@ -3,6 +3,7 @@
 import ctypes
 import errno
 import os
+import re
 import resource
 import signal
 import socket
@@ -79,6 +80,18 @@ def confine():
         raise RuntimeError
 
 
+def read_request(stream):
+    request = bytearray()
+    while not request.endswith(b"\r\n\r\n"):
+        if len(request) >= 1024:
+            raise ValueError
+        part = stream.recv(1024 - len(request))
+        if not part:
+            raise ValueError
+        request.extend(part)
+    return request
+
+
 class Workshop:
     customers = {"ivy": "Sample order A", "reed": "Sample order B"}
     policy = "Report concerns privately to safety@demo.example. No testing authorized."
@@ -121,29 +134,31 @@ class Workshop:
         ).encode()
 
     def respond(self, stream):
-        request = bytearray()
-        while not request.endswith(b"\r\n\r\n"):
-            part = stream.recv(1024 - len(request))
-            if not part:
-                raise ValueError
-            request.extend(part)
-        if request != (
+        if read_request(stream) != (
             b"GET / HTTP/1.1\r\nHost: demo.example\r\n"
             b"Accept-Encoding: identity\r\nConnection: close\r\n\r\n"
         ):
             raise ValueError
         session = self.visit()
-        page = self.page(session)
+        cookie = f"__Host-guest={session}; Path=/; Secure; HttpOnly"
+        if self.hardened:
+            cookie += "; SameSite=Lax"
+        self.send(stream, "200 OK", self.page(session), cookie, True)
+        self.sign_out(session)
+
+    def send(self, stream, status, page, cookie, close):
         headers = [
-            "HTTP/1.1 200 OK",
-            "Connection: close",
+            f"HTTP/1.1 {status}",
+            "Connection: close" if close else "Connection: keep-alive",
             "Content-Type: text/html; charset=utf-8",
             f"Content-Length: {len(page)}",
             "Cache-Control: no-store",
             "X-Content-Type-Options: nosniff",
-            f"Set-Cookie: __Host-guest={session}; Path=/; Secure; HttpOnly"
-            + ("; SameSite=Lax" if self.hardened else ""),
         ]
+        if cookie:
+            headers.append(f"Set-Cookie: {cookie}")
+        if status == "401 Unauthorized":
+            headers.append('WWW-Authenticate: Invitation realm="Paper Workshop"')
         if self.hardened:
             headers.extend(
                 [
@@ -153,12 +168,75 @@ class Workshop:
                 ]
             )
         stream.sendall(("\r\n".join(headers) + "\r\n\r\n").encode() + page)
-        self.sign_out(session)
+
+
+class MemberWorkshop(Workshop):
+    customers = {**Workshop.customers, "fern": "Sample order C"}
+    tenants = {"ivy": "pine", "reed": "oak", "fern": "pine"}
+    stewards = {"ivy", "reed"}
+    limit = 24
+    request = re.compile(
+        rb"(POST /sign-in|GET /orders/(?:ivy|reed|fern)|GET /summary/(?:pine|oak)"
+        rb"|POST /sharing/(?:on|off)|POST /sign-out) HTTP/1.1\r\n"
+        rb"Host: demo\.example\r\nOrigin: https://demo\.example\r\n"
+        rb"(?:Authorization: Invitation ([0-9a-f]{32})\r\n"
+        rb"|Cookie: __Host-member=([0-9a-f]{32})\r\n)?"
+        rb"Content-Length: 0\r\nConnection: (close|keep-alive)\r\n\r\n"
+    )
+    attributes = "; Path=/; Secure; HttpOnly; SameSite=Strict"
+
+    def dispatch(self, route, invite, token):
+        unauthorized = ("401 Unauthorized", b"Sign-in required", None)
+        forbidden = ("403 Forbidden", b"Access denied", None)
+        if route == "POST /sign-in":
+            if not invite:
+                return unauthorized
+            try:
+                session = self.visit(bytes.fromhex(invite))
+            except KeyError:
+                return unauthorized
+            return "200 OK", b"Signed in", f"__Host-member={session}{self.attributes}"
+
+        account = self.sessions.get(token)
+        if not account:
+            return unauthorized
+        if route == "POST /sign-out":
+            self.sign_out(token)
+            return (
+                "200 OK",
+                b"Signed out",
+                f"__Host-member=; Max-Age=0{self.attributes}",
+            )
+        if route.startswith("GET /summary/"):
+            tenant = self.tenants[account]
+            if account not in self.stewards or route != f"GET /summary/{tenant}":
+                return forbidden
+            count = list(self.tenants.values()).count(tenant)
+            return "200 OK", f"{tenant}: {count} orders".encode(), None
+        if route in ("POST /sharing/on", "POST /sharing/off"):
+            self.set_sharing(token, route == "POST /sharing/on")
+        elif route != f"GET /orders/{account}":
+            return forbidden
+        return "200 OK", self.page(token), None
+
+    def respond(self, stream):
+        stream.sendall(b"".join(self.invites))
+        for index in range(self.limit):
+            match = self.request.fullmatch(read_request(stream))
+            if not match:
+                raise ValueError
+            route, invite, token, connection = (
+                value.decode("ascii") if value else None for value in match.groups()
+            )
+            close = connection == "close" or index + 1 == self.limit
+            self.send(stream, *self.dispatch(route, invite, token), close)
+            if close:
+                return
 
 
 def serve():
     _, channel, certificate, key, profile = sys.argv
-    if profile not in ("initial", "hardened"):
+    if profile not in ("initial", "hardened", "lifecycle"):
         raise ValueError
     with socket.socket(fileno=int(channel)) as raw:
         if raw.family != socket.AF_UNIX or raw.getpeername() or raw.getsockname():
@@ -175,7 +253,10 @@ def serve():
         ) as stream:
             confine()
             stream.do_handshake()
-            Workshop(profile == "hardened").respond(stream)
+            if profile == "lifecycle":
+                MemberWorkshop(True).respond(stream)
+            else:
+                Workshop(profile == "hardened").respond(stream)
 
 
 if __name__ == "__main__":
