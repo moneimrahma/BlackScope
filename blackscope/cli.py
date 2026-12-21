@@ -185,18 +185,29 @@ def main(argv=None):
             case "compare":
                 print(encode(workflow.compare(args.id, args.after)).decode(), end="")
             case "explain":
-                result = workflow.review(args.id)[2]
+                _, context, result = workflow.review(args.id)
+
+                def current():
+                    require(
+                        workflow.validate(args.id)[1] == context,
+                        "Authorization changed during explanation",
+                    )
+
                 if args.provider == "local":
                     from .interpretation import interpret
 
                     if args.response is not None:
                         raise Denied("Response files require manual exchange")
-                    advice = interpret(result, args.rule, consent=args.confirm_local)
+                    advice = interpret(
+                        result, args.rule, consent=args.confirm_local, current=current
+                    )
                 else:
                     if args.confirm_local:
                         raise Denied("Local consent requires the local provider")
                     advice = explain(result, args.rule, args.response)
-                print(encode(advice).decode(), end="")
+                output = encode(advice).decode()
+                current()
+                print(output, end="")
             case "review":
                 result = workflow.review(args.id, mock=args.mock)[2]
                 print(result["summary"], result["limitations"], file=sys.stderr)

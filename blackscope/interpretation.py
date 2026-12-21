@@ -21,7 +21,7 @@ def project(report, rule):
     }
 
 
-def interpret(report, rule, *, consent):
+def interpret(report, rule, *, consent, current):
     require(consent is True, "Explicit private local inference consent required")
     request = project(report, rule)
     item = next(item for item in report["findings"] if item["rule"] == rule)
@@ -39,11 +39,13 @@ def interpret(report, rule, *, consent):
         "tokens": None,
     }
     try:
-        content, tokens = local_chat.complete(request)
+        content, tokens = local_chat.complete(request, current)
         answer = decode(content.encode())
         exact(answer, ("rule", "choice"))
         choice = answer["choice"]
         require(answer["rule"] == rule and type(choice) is str and choice in options)
+    except local_chat.AuthorizationChanged:
+        raise
     except (Denied, OSError, ValueError, RuntimeError, OverflowError):
         return result
     return result | {

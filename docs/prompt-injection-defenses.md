@@ -57,7 +57,11 @@ respectively. The connected peer UID must match. With those conditions met:
 blackscope explain "$id" --provider local --rule hsts --confirm-local
 ```
 
-Each invocation rechecks the assessment through normal review. Only existing
+Each invocation rechecks the assessment through normal review. Authorization
+and scope must remain valid and unchanged after peer validation before the
+POST and again before output, even on fallback. Loss of permission denies
+output rather than returning advice. Checks cannot retract in-flight I/O.
+Only existing
 negative **hardening recommendations** qualify. Missing controls, positive
 observations and other classifications do not. The only assessment-derived
 message is `{"rule":"hsts","observed":false,"choices":["impact","condition","limits"]}`.
