@@ -1,10 +1,21 @@
 import os
+from copy import deepcopy
 from uuid import uuid4
 
-from .assessment import demo, facts, identity, report, synthetic, validate_live
+from .assessment import (
+    consistent_cookies,
+    declarations,
+    demo,
+    facts,
+    identity,
+    report,
+    synthetic,
+    validate_live,
+)
 from .collection import collect
 from .policy import authorize, digest, exact, now, require, stamp, timestamp
 from .reporting import markdown, outline
+from .reviewer import check_findings
 from .storage import LIMIT, load, regular, save, workspace
 
 ATTESTATIONS = (
@@ -102,7 +113,8 @@ def assess(key, snapshot=None):
         else load(snapshot, private=False, canonical=False)
     )
     controls = facts(data, context["authorization"])
-    record_evidence(folder, context, data["asset"], controls)
+    metadata = {"declarations": declarations(data)} if "declarations" in data else {}
+    record_evidence(folder, context, data["asset"], controls, **metadata)
 
 
 def collect_once(key, *, confirmed):
@@ -173,6 +185,11 @@ def review(key, *, mock=False):
             "source",
             "authorization_sha256",
             "controls",
+            *(
+                ("declarations",)
+                if context["source"] == "operator" and "declarations" in evidence
+                else ()
+            ),
             *(("transport", "attempt_sha256", "resource") if live else ()),
         ),
     )
@@ -212,7 +229,11 @@ def review(key, *, mock=False):
     )
     if live:
         validate_live(evidence["controls"], evidence["resource"])
-    return folder, context, report(evidence, mock=mock)
+    if "declarations" in evidence:
+        require(evidence["declarations"] == declarations(evidence))
+    result = report(deepcopy(evidence), mock=mock)
+    check_findings(context, evidence, result)
+    return folder, context, result
 
 
 def comparison(first, second):
@@ -236,6 +257,8 @@ def comparison(first, second):
         "Require chronological observations with matching owner, scope, source and disclosure terms",
     )
     before, after = old["observations"], new["observations"]
+    consistent_cookies(before)
+    consistent_cookies(after)
     changes = {}
     for rule in sorted(before.keys() | after.keys()):
         if rule not in before or rule not in after:

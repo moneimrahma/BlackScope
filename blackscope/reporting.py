@@ -51,6 +51,8 @@ Stable ID: `{item["finding_id"]}` · {item["review_status"]}
 
 {item["description"]}
 
+{item["assessment_level"]}. {item["context"]}
+
 **Business impact:** {item["business_impact"]} {item["risk_condition"]}
 
 **Unknown:** {item["unknown"]}
@@ -71,7 +73,9 @@ def outline(rule, *, synthetic, live=False, improved=False):
         else "Operator-supplied snapshot."
     )
     if live:
-        context = "Single authorized HTTPS response. Presence checks only."
+        context = (
+            "Single authorized HTTPS response. Limited configuration markers only."
+        )
     method = (
         "Explain the limits of a single public response."
         if live

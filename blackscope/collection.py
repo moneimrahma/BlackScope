@@ -9,6 +9,7 @@ import threading
 import time
 from datetime import UTC, datetime
 
+from .markers import cookie_markers, expiry, policies
 from .policy import Denied, authorize, now, require, stamp
 
 TIMEOUT = 10
@@ -155,6 +156,7 @@ def documentation(stream, deadline, fields, body):
         data.extend(receive(stream, deadline, size - len(data)))
     lines = re.split(r"\r?\n", data.decode("utf-8"))
     return {
+        **expiry(lines, now()),
         "security_contact": any(
             re.fullmatch(r"Contact:[ \t]+(?:mailto:|https://)\S+", line, re.I)
             for line in lines
@@ -167,6 +169,7 @@ def documentation(stream, deadline, fields, body):
 
 def browser(fields):
     controls = {
+        **policies(fields),
         "hsts": any(value for value in fields.get(b"strict-transport-security", [])),
         "csp": any(value for value in fields.get(b"content-security-policy", [])),
         "referrer_policy": any(value for value in fields.get(b"referrer-policy", [])),
@@ -181,20 +184,16 @@ def browser(fields):
         pair, *flags = value.split(b";")
         require(b"=" in pair and pair.split(b"=", 1)[0].strip(), "Malformed Set-Cookie")
         cookies.append(
-            {
-                b"=".join(part.strip().lower() for part in flag.split(b"=", 1))
-                for flag in flags
-            }
+            (
+                pair.partition(b"=")[0].strip().lower(),
+                [
+                    b"=".join(part.strip().lower() for part in flag.split(b"=", 1))
+                    for flag in flags
+                ],
+            )
         )
     if cookies:
-        controls.update(
-            secure=all(b"secure" in flags for flags in cookies),
-            http_only=all(b"httponly" in flags for flags in cookies),
-            same_site=all(
-                flags & {b"samesite=lax", b"samesite=strict", b"samesite=none"}
-                for flags in cookies
-            ),
-        )
+        controls.update(cookie_markers(cookies))
     return controls
 
 
