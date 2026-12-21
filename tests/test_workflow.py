@@ -36,6 +36,11 @@ class Scenario(unittest.TestCase):
         self.auth = self.home / "private.json"
         self.record = json.loads((EXAMPLES / "authorization.json").read_text())
         self.snapshot = self.home / "snapshot.json"
+        self.snapshot.touch(mode=0o600)
+
+    def example(self, name):
+        self.snapshot.write_bytes((EXAMPLES / name).read_bytes())
+        return self.snapshot
 
     def invoke(self, *args, denied=False):
         out, err = io.StringIO(), io.StringIO()
@@ -109,9 +114,11 @@ class Scenario(unittest.TestCase):
             fingerprint,
         ):
             self.assertNotIn(private, draft)
-        self.assertTrue(
-            json.loads((folder / "approval.json").read_bytes())["publication_approved"]
-        )
+        approval = json.loads((folder / "approval.json").read_bytes())
+        self.assertTrue(approval["publication_approved"])
+        self.assertEqual(approval["source"], "synthetic")
+        self.assertIs(approval["simulated"], True)
+        self.assertEqual(approval["remediation_status"], "simulated-closure")
         self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
         self.assertTrue(
             all(file.stat().st_mode & 0o777 == 0o600 for file in folder.iterdir())
@@ -120,21 +127,120 @@ class Scenario(unittest.TestCase):
 
     def test_operator_snapshot(self):
         key = self.start(owner=CANARY, reference=CANARY)
-        self.invoke("assess", key, "--snapshot", EXAMPLES / "mixed.json")
+        self.invoke("assess", key, "--snapshot", self.example("mixed.json"))
         result = json.loads(self.invoke("review", key))
         self.assertEqual(len(result["findings"]), 4)
         self.approve(key, self.invoke("report", key))
+        approval = json.loads((workspace(key) / "approval.json").read_bytes())
+        self.assertEqual(approval["source"], "operator")
+        self.assertIs(approval["simulated"], False)
+        self.assertEqual(approval["remediation_status"], "operator-confirmed-closed")
+        self.assertIn(
+            "Operator-supplied snapshot", (workspace(key) / "education.md").read_text()
+        )
         for path in workspace(key).iterdir():
             if path.name != "authorization.json":
                 self.assertNotIn(CANARY, path.read_text())
 
     def test_partial_positive_is_not_security_claim(self):
         key = self.start()
-        self.invoke("assess", key, "--snapshot", EXAMPLES / "positive.json")
+        self.invoke("assess", key, "--snapshot", self.example("positive.json"))
         result = json.loads(self.invoke("review", key))
         self.assertEqual(result["findings"], [])
         self.assertIn("does not establish security", result["limitations"])
         self.approve(key, self.invoke("report", key), denied=True)
+
+    def test_operator_snapshot_requires_private_owner_and_mode(self):
+        key = self.start()
+        path = self.example("mixed.json")
+        path.chmod(0o644)
+        self.invoke("assess", key, "--snapshot", path, denied=True)
+        path.chmod(0o600)
+        inode = path.stat().st_ino
+        fstat = os.fstat
+
+        def foreign_snapshot(fd):
+            info = fstat(fd)
+            if info.st_ino != inode:
+                return info
+            return os.stat_result((*info[:4], info.st_uid + 1, *info[5:]))
+
+        with patch("os.fstat", side_effect=foreign_snapshot):
+            self.invoke("assess", key, "--snapshot", path, denied=True)
+        for name in ("evidence.json", "receipt.json"):
+            self.assertFalse((workspace(key) / name).exists())
+        self.invoke("assess", key, "--snapshot", path)
+
+    def test_snapshot_authority_changes_after_validation(self):
+        for change in ("revoke", "replace"):
+            with self.subTest(change=change):
+                key = self.start()
+                folder = workspace(key)
+
+                def change_authority(*args):
+                    controls = assessment.facts(*args)
+                    if change == "revoke":
+                        workflow.revoke(key)
+                    else:
+                        path = folder / "authorization.json"
+                        context = json.loads(path.read_bytes())
+                        del context["seal"]
+                        context["authorization"]["owner"] = "Another owner"
+                        path.write_bytes(
+                            policy.encode(context | {"seal": policy.digest(context)})
+                        )
+                    return controls
+
+                with patch.object(workflow, "facts", side_effect=change_authority):
+                    self.invoke(
+                        "assess",
+                        key,
+                        "--snapshot",
+                        self.example("mixed.json"),
+                        denied=True,
+                    )
+                for name in ("evidence.json", "receipt.json"):
+                    self.assertFalse((folder / name).exists())
+                if change == "replace":
+                    self.invoke("validate", key)
+
+    def test_withdrawal_after_review_or_rendering(self):
+        for action, stage in (
+            ("review", "check_findings"),
+            ("report", "check_findings"),
+            ("report", "markdown"),
+        ):
+            with self.subTest(action=action, stage=stage):
+                key = self.demo()
+                original = getattr(workflow, stage)
+
+                def withdraw(*args):
+                    result = original(*args)
+                    workflow.revoke(key)
+                    return result
+
+                with patch.object(workflow, stage, side_effect=withdraw):
+                    self.invoke(action, key, denied=True)
+                for name in ("report.json", "report.md"):
+                    self.assertFalse((workspace(key) / name).exists())
+
+    def test_withdrawal_between_report_writes_or_before_fingerprint(self):
+        save = workflow.save
+        for stage in ("report.json", "report.md"):
+            with self.subTest(stage=stage):
+                key = self.demo()
+
+                def withdraw(path, value):
+                    save(path, value)
+                    if path.name == stage:
+                        workflow.revoke(key)
+
+                with patch.object(workflow, "save", side_effect=withdraw):
+                    self.invoke("report", key, denied=True)
+                for name in ("report.json", "report.md"):
+                    self.assertEqual(
+                        (workspace(key) / name).exists(), stage == "report.md"
+                    )
 
     def test_missing_or_invalid_authorization(self):
         self.invoke("init", denied=True)
@@ -188,7 +294,7 @@ class Scenario(unittest.TestCase):
         source = Path("examples/synthetic_demo/authorization.json")
         check_file(source, source.read_bytes())
         key = self.start()
-        self.invoke("assess", key, "--snapshot", EXAMPLES / "mixed.json")
+        self.invoke("assess", key, "--snapshot", self.example("mixed.json"))
         self.approve(key, self.invoke("report", key))
         for path in [self.auth, *workspace(key).iterdir()]:
             with self.subTest(path=path.name), self.assertRaises(SystemExit):
@@ -210,14 +316,14 @@ class Scenario(unittest.TestCase):
             )
             self.invoke("assess", key, "--snapshot", self.snapshot, denied=True)
         self.invoke(
-            "assess", key, "--snapshot", EXAMPLES / "redirect.json", denied=True
+            "assess", key, "--snapshot", self.example("redirect.json"), denied=True
         )
         self.invoke("assess", key, denied=True)
         self.invoke(
             "assess",
             self.invoke("init", "--demo"),
             "--snapshot",
-            EXAMPLES / "mixed.json",
+            self.example("mixed.json"),
             denied=True,
         )
         self.assertFalse((workspace(key) / "evidence.json").exists())
@@ -247,7 +353,7 @@ class Scenario(unittest.TestCase):
         key = self.start()
         before = (workspace(key) / "authorization.json").read_bytes()
         self.invoke(
-            "assess", key, "--snapshot", EXAMPLES / "injection.json", denied=True
+            "assess", key, "--snapshot", self.example("injection.json"), denied=True
         )
         for field in (
             "website",
@@ -368,7 +474,7 @@ class Scenario(unittest.TestCase):
 
     def test_private_only_forbids_even_explicit_approval(self):
         key = self.start(disclosure="private")
-        self.invoke("assess", key, "--snapshot", EXAMPLES / "mixed.json")
+        self.invoke("assess", key, "--snapshot", self.example("mixed.json"))
         self.approve(key, self.invoke("report", key), denied=True)
         self.assertFalse((workspace(key) / "approval.json").exists())
 
@@ -440,6 +546,18 @@ class Scenario(unittest.TestCase):
             check_file(
                 Path("notes.txt"), (workspace(key) / "revoked.json").read_bytes()
             )
+
+    def test_revocation_during_authorization_read(self):
+        key = self.demo()
+        load = workflow.load
+
+        def withdraw(path):
+            context = load(path)
+            workflow.revoke(key)
+            return context
+
+        with patch.object(workflow, "load", side_effect=withdraw):
+            self.invoke("validate", key, denied=True)
 
     def test_approval_rechecks_consent_after_markdown_comparison(self):
         original = workflow.markdown

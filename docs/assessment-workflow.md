@@ -16,8 +16,9 @@ for its separate consent and response limits. Reporting and disclosure are share
    including spaces. No wildcards, URLs, IPs, ports or inherited subdomains. Conditions not
    expressible here must be enforced by the operator; stop if unsure.
 3. Prepare one snapshot. Both files must be regular, single-link UTF-8 JSON
-   files up to 64 KiB. Do not use symlinks. The authorization file must be
-   owned by you and mode 0600. Use the same protection for private snapshots.
+   files up to 64 KiB. Do not use symlinks. Both files must be owned by you
+   and mode 0600, even when supplying fictional inputs. The built-in demo
+   takes no snapshot file.
 
 ## Repeatable example with operator inputs
 
@@ -27,9 +28,10 @@ The files in `examples/synthetic_demo/` are fictional. From the checkout:
 example=examples/synthetic_demo
 private=$(mktemp -d)
 install -m 600 "$example/authorization.json" "$private/scope.json"
+install -m 600 "$example/mixed.json" "$private/mixed.json"
 id=$(blackscope init --authorization "$private/scope.json")
 blackscope validate "$id"
-blackscope assess "$id" --snapshot "$example/mixed.json"
+blackscope assess "$id" --snapshot "$private/mixed.json"
 blackscope review "$id"
 blackscope report "$id"
 ```
@@ -101,7 +103,8 @@ For the fictional example above, retain the first ID. From the checkout:
 ```sh
 sleep 1
 later=$(blackscope init --authorization "$private/scope.json")
-blackscope assess "$later" --snapshot "$example/positive.json"
+install -m 600 "$example/positive.json" "$private/positive.json"
+blackscope assess "$later" --snapshot "$private/positive.json"
 blackscope compare "$id" "$later"
 later_sha=$(blackscope report "$later")
 ```
@@ -132,6 +135,13 @@ BlackScope. Use the README approval command only with that rule and fingerprint.
 generic teaching points, no account details. Recheck consent and context before
 manually sharing; stop on withdrawal. Nothing is uploaded.
 
+New approval receipts include `source` and `simulated`. For `synthetic` (demo)
+and `lab`, all attestations, including `publication_approved`, are simulated;
+the closure status is `simulated-closure`. For `operator` and `https`, the
+receipt records operator assertions, not independent proof. The mode, not
+the hostname or sample content, determines this label. Earlier receipts are
+unchanged; a missing simulation label does not establish real consent.
+
 Exit 2 means denied. Demo authorization lasts at most one day. Each ID supports one
 assessment, one report pair and at most one approved draft. Files are staged
 privately and linked without overwriting; on a handled second-write failure
@@ -141,6 +151,14 @@ or retry a live attempt. Start over only under valid new authority. Run
 `blackscope revoke "$id"` to record withdrawal; this blocks further assessment
 and disclosure but does not delete existing files. Never remove or restore an
 assessment directory to reset a spent or revoked grant.
+
+Use one writer at a time. BlackScope rechecks the original authorization and
+withdrawal marker before each paired write and before returning review results
+or report fingerprints. These checks are not atomic with writes, output or
+checks of a second grant. Withdrawal cannot undo in-flight I/O. A completed
+pair may remain even if the final check withholds the fingerprint.
+For HTTPS and lab evidence the certificate must expire strictly after the
+recording second; failure leaves the attempt consumed without an evidence pair.
 
 ## Private retention
 

@@ -378,6 +378,7 @@ def run(*, include_holdout=True):
         auth = home / "grant"
         storage.save(auth, grant)
         snapshot = home / "input"
+        snapshot.touch(mode=0o600)
         for case, (controls, expected) in SNAPSHOTS.items():
             key = workflow.initialize(auth)
             folder = storage.workspace(key)

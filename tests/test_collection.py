@@ -169,6 +169,10 @@ class Collection(unittest.TestCase):
         workflow.approve(
             key, "hsts", fingerprint, **dict.fromkeys(workflow.ATTESTATIONS, True)
         )
+        approval = json.loads((folder / "approval.json").read_bytes())
+        self.assertEqual(approval["source"], "https")
+        self.assertIs(approval["simulated"], False)
+        self.assertEqual(approval["remediation_status"], "operator-confirmed-closed")
         draft = (folder / "education.md").read_text()
         self.assertIn("Single authorized HTTPS", draft)
         self.assertNotIn(HOST, draft)
