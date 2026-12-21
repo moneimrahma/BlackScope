@@ -7,11 +7,12 @@ from hashlib import sha256
 from . import workflow
 from .assessment import demo, synthetic
 from .policy import Denied, digest, exact, now, require, timestamp
-from .reporting import markdown
+from .reporting import markdown, outline
 from .storage import LIMIT, RETIRED, load, locked, regular, workspace
 
 
 def _check_draft(folder, context, result, end):
+    require(context["authorization"]["disclosure"] == "separate-approval")
     approval = load(folder / "approval.json")
     require(type(approval) is dict)
     approved = timestamp(approval.get("timestamp"))
@@ -27,28 +28,47 @@ def _check_draft(folder, context, result, end):
             and isinstance(fingerprint, str)
             and re.fullmatch("[a-f0-9]{64}", fingerprint)
         )
-    for item in result["findings"]:
-        if item["id"] == approval.get("finding"):
-            expected, draft = workflow._approval_records(
-                context,
-                item["rule"],
-                digest(result),
-                approved,
-                after,
-                fingerprint,
-                dict.fromkeys(workflow.ATTESTATIONS, True),
-            )
-            require(approval == expected)
-            with regular(folder / "education.md", private=True) as stream:
-                require(stream.read(LIMIT + 1) == draft.encode())
-            return
-    raise Denied("Draft not tied to a recorded observation")
+    finding = next(
+        (item for item in result["findings"] if item["id"] == approval.get("finding")),
+        None,
+    )
+    require(finding is not None, "Draft not tied to a recorded observation")
+    source = context["source"]
+    simulated = source in ("synthetic", "lab")
+    expected = {
+        "finding": finding["id"],
+        "report_sha256": digest(result),
+        **dict.fromkeys(workflow.ATTESTATIONS, True),
+        "verification": "observation",
+        "timestamp": approval["timestamp"],
+        "remediation_status": "operator-confirmed-closed",
+    }
+    if after is not None:
+        expected.update(after=after, after_sha256=fingerprint)
+    if "source" in approval:
+        expected.update(source=source, simulated=simulated)
+        if simulated:
+            expected["remediation_status"] = "simulated-closure"
+    elif source == "lab":
+        expected.update(simulated=True, remediation_status="simulated-closure")
+    require(approval == expected)
+    draft = outline(
+        finding["rule"],
+        synthetic=simulated,
+        live=source in ("https", "lab"),
+        improved=after is not None,
+    )
+    with regular(folder / "education.md", private=True) as stream:
+        require(stream.read(LIMIT + 1) == draft.encode())
 
 
 def _check_records(folder, key, names):
     context = workflow._stored_context(folder, key)
     source = context["source"]
-    require(source in ("synthetic", "lab") and "seal" in context, "Synthetic only")
+    require(
+        source in ("synthetic", "lab", "operator", "https") and "seal" in context,
+        "Sealed assessments only",
+    )
     opened = timestamp(context["opened"])
     grant = context["authorization"]
     deadline = timestamp(grant["expires"])
@@ -66,7 +86,7 @@ def _check_records(folder, key, names):
         require(opened <= timestamp(record["revoked"]) <= end)
         end = timestamp(record["revoked"])
         expected.add("revoked.json")
-    if source == "lab" and "attempt.json" in names:
+    if source in ("lab", "https") and "attempt.json" in names:
         attempt = load(folder / "attempt.json")
         exact(attempt, ("assessment_id", "authorization_sha256", "started"))
         started = timestamp(attempt["started"])
@@ -94,6 +114,7 @@ def _check_records(folder, key, names):
     require(names == expected, "Unexpected or incomplete inventory")
     return {
         "assessment_id": key,
+        "source": source,
         "delete_by": grant["expires"],
         "due": revoked or now() >= deadline,
         "revoked": revoked,

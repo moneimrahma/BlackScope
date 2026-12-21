@@ -83,10 +83,10 @@ Use `blackscope explain "$id" --provider exchange --rule hsts` to inspect
 the minimal request locally. Nothing is sent. See the [exchange contract](docs/prompt-injection-defenses.md).
 For a second demo, [compare two synthetic snapshots](docs/assessment-workflow.md#compare-two-snapshots).
 
-Run `blackscope retention "$id"` privately to see the synthetic files and
+Run `blackscope retention "$id"` privately to see the managed filenames and
 deletion deadline. **Nothing is automatically deleted.** Follow the
-[manual deletion procedure](docs/assessment-workflow.md#synthetic-retention)
-for each demo or rehearsal ID. This is not secure erasure.
+[manual deletion procedure](docs/assessment-workflow.md#private-retention)
+for each sealed demo, rehearsal, offline or HTTPS ID. This is not secure erasure.
 
 ### Simulate separate consent
 

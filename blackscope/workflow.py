@@ -394,24 +394,8 @@ def approve(key, rule, fingerprint, *, after=None, after_sha256=None, **attestat
     require(validate(key)[1] == context, "Authorization changed during review")
     approved_at = now()
     check_grant(context["authorization"], approved_at, context["source"])
-    if after is not None:
-        require(validate(after)[1] == follow_up[1], "Follow-up authorization changed")
-        check_grant(
-            follow_up[1]["authorization"],
-            approved_at,
-            context["source"],
-        )
-    approval, draft = _approval_records(
-        context, rule, fingerprint, approved_at, after, after_sha256, attestations
-    )
-    pair(folder / "approval.json", approval, folder / "education.md", draft)
-
-
-def _approval_records(
-    context, rule, fingerprint, approved_at, after, after_sha256, attestations
-):
     approval = {
-        "finding": f"{context['assessment_id']}-{rule}",
+        "finding": finding,
         "report_sha256": fingerprint,
         **attestations,
         "remediation_status": "operator-confirmed-closed",
@@ -421,9 +405,17 @@ def _approval_records(
     if context["source"] == "lab":
         approval.update(simulated=True, remediation_status="simulated-closure")
     if after is not None:
+        require(validate(after)[1] == follow_up[1], "Follow-up authorization changed")
+        check_grant(
+            follow_up[1]["authorization"],
+            approved_at,
+            context["source"],
+        )
         approval.update(after=after, after_sha256=after_sha256)
-    return (
+    pair(
+        folder / "approval.json",
         approval,
+        folder / "education.md",
         outline(
             rule,
             synthetic=context["source"] in ("synthetic", "lab"),

@@ -139,15 +139,21 @@ the first file is removed. Retry an offline step only if its outputs are absent.
 A hard crash can still leave incomplete data. Never manually repair evidence
 or retry a live attempt. Start over only under valid new authority. Run
 `blackscope revoke "$id"` to record withdrawal; this blocks further assessment
-and disclosure but does not delete existing files. Handle operator and HTTPS
-files and backups under the private agreement. Never remove or restore an
+and disclosure but does not delete existing files. Never remove or restore an
 assessment directory to reset a spent or revoked grant.
 
-## Synthetic retention
+## Private retention
 
-Only sealed built-in demos and isolated rehearsals qualify, **not** operator
-files (even fictional ones) or HTTPS assessments. Each ID's private, sealed
-grant expiry is its deletion deadline: one day after opening by default.
+Only sealed assessment records managed inside `~/.blackscope/<id>` qualify:
+built-in demos, isolated rehearsals, operator snapshots and HTTPS records
+(including a failed attempt without evidence). Original inputs are not
+managed. Legacy records without a seal and opening time cannot be bound to
+their original authorization window; arrange private manual disposition.
+
+Each ID's sealed grant expiry is its default deletion deadline (one day for
+demo and rehearsal). Agree retention before starting; if the agreement
+requires earlier deletion, track that separately and act at the earlier time.
+Stop if retention obligations conflict. The CLI cannot verify legal holds.
 At `init --demo` you can shorten both with `--delete-by YYYY-MM-DDTHH:MM:SSZ`
 (future UTC, no extension). Revocation makes deletion due immediately.
 At or after expiry or revocation only housekeeping remains available, not
@@ -156,7 +162,7 @@ The operator must track deadlines and act; early deletion is allowed.
 
 1. Stop other work on the store. In a private terminal run
    `blackscope retention "$id"`. Check the ID against your private records.
-   The JSON lists the deadline, due and revoked flags, managed filenames and
+   The JSON lists the source, deadline, due and revoked flags, managed filenames and
    an inventory fingerprint, not file contents. Keep this output private.
 2. If authorized to discard **all** listed records, including any local
    approval and draft, replace both placeholders manually:
@@ -171,7 +177,11 @@ The operator must track deadlines and act; early deletion is allowed.
    followed. Other drafts or approvals may still reference the deleted ID.
 3. On success only the private ID directory and an empty `.retired` marker
    remain, including filesystem metadata such as timestamps. Keep both to
-   prevent local reuse. Deletion is not transactional: after the marker is
+   prevent local ID reuse, including the deterministic HTTPS and lab grant
+   IDs. The original offline workflow allows separate IDs for the same input;
+   local retirement covers only the selected ID, not other assessments or
+   an external authorization register. Never reuse withdrawn permission.
+   Deletion is not transactional: after the marker is
    created, interruption may leave some or all records, blocked from use.
    On denial, interruption, unknown entries, changed permissions or inconsistent
    records, do not assume cleanup, edit the evidence or remove the marker.
