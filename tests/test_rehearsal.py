@@ -1,10 +1,12 @@
 import errno
+import io
 import os
 import socket
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -92,6 +94,31 @@ class Exercise(unittest.TestCase):
         (folder / "attempt.json").write_bytes(policy.encode({}))
         with self.assertRaises(policy.Denied):
             workflow.compare(before, after)
+
+    def test_withdrawal_after_draft_withholds_comparison_and_paths(self):
+        for follow_up in (False, True):
+            out, err = io.StringIO(), io.StringIO()
+            withdrawn = []
+
+            def withdraw(path, value):
+                storage.save(path, value)
+                if path.name == "education.md":
+                    approval = storage.load(path.parent / "approval.json")
+                    key = approval["after"] if follow_up else path.parent.name
+                    workflow.revoke(key)
+                    withdrawn.append(key)
+
+            with (
+                self.subTest(follow_up=follow_up),
+                patch.object(workflow, "save", side_effect=withdraw),
+                redirect_stdout(out),
+                redirect_stderr(err),
+            ):
+                code = cli.main(["rehearse", "--approve-synthetic-outline"])
+                self.assertEqual(len(withdrawn), 1)
+                self.assertEqual(code, 2)
+                self.assertEqual(out.getvalue(), "")
+                self.assertEqual(err.getvalue(), "Denied: Authorization revoked\n")
 
     def test_certificate_must_outlast_recording_second(self):
         at = policy.now()

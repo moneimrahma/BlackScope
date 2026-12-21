@@ -24,7 +24,7 @@ proof of model robustness or immunity to prompt injection.
 ## Optional manual exchange
 
 `blackscope explain ID --provider exchange --rule hsts` requires an existing
-negative observation. It prints only `{"rule":"hsts","observed":false,
+negative observation of any classification. It prints only `{"rule":"hsts","observed":false,
 "choices":["impact","limits","remedy"]}`. This still reveals a control gap:
 keep the request private. Exchange never connects to a provider. During
 development use only synthetic responses.
@@ -47,6 +47,11 @@ isolate the service from files, tools, networks, forwarding and paid backends.
 BlackScope does **not** install, start, authenticate or sandbox the service.
 Socket permissions and peer UID do not establish what software runs under
 your account. Use only fictional data in development.
+
+`--confirm-local` attests that you have separate permission to send this
+observation to this service. A `private` grant does not establish that
+permission. BlackScope cannot verify your attestation. No request is sent
+automatically or by manual exchange.
 
 On trusted Linux, configure a private offline service with model alias `local`
 at exactly `~/.blackscope-inference/chat.sock`. Directory and socket must

@@ -98,6 +98,11 @@ list with your private run notes. Time or directory order alone is not proof.
 If you cannot identify the run unambiguously, or inspection fails, preserve
 the records for private disposition. Never feed a listing into `delete`.
 
+After simulated approval, the rehearsal checks both original authorizations
+again before returning the comparison and paths. A late withdrawal can
+withhold output even when the draft and receipt are already saved. Checks
+are not atomic with writes or terminal output.
+
 ## Member conformance
 
 From the checkout, run `python -m unittest -v tests.test_workshop tests.test_rehearsal`.

@@ -51,7 +51,7 @@ def parse(argv):
         ("compare", "compare two authorized snapshots in chronological order"),
         (
             "explain",
-            "Private advice: manual exchange or consented local selection for one negative hardening observation.",
+            "Manual exchange accepts any recorded negative observation and sends nothing. Local selection requires a negative hardening recommendation and separate permission.",
         ),
         ("report", "write private JSON and Markdown once"),
         ("approve", "record human attestation and save one local educational draft"),
@@ -74,7 +74,12 @@ def parse(argv):
             command.add_argument(
                 "--confirm-local",
                 action="store_true",
-                help="send one rule, negative observation and choices to your trusted offline ~/.blackscope-inference/chat.sock",
+                help=(
+                    "attest you have separate permission to send one rule, negative "
+                    "observation and choices to the offline service at "
+                    "~/.blackscope-inference/chat.sock; a private grant alone "
+                    "does not give that permission"
+                ),
             )
             command.add_argument("--rule", required=True)
             command.add_argument(

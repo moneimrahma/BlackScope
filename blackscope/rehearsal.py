@@ -140,7 +140,8 @@ def run(*, approve_outline):
         ids.append(key)
         if not hardened:
             time.sleep(1)
-    changes = workflow.compare(*ids)
+    before, after = (workflow.review(key) for key in ids)
+    changes = workflow.comparison(before, after)
     if approve_outline:
         workflow.approve(
             ids[0],
@@ -150,4 +151,5 @@ def run(*, approve_outline):
             after_sha256=hashes[1],
             **dict.fromkeys(workflow.ATTESTATIONS, True),
         )
+        workflow.revalidate(before[1], after[1])
     return changes
