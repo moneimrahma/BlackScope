@@ -73,6 +73,41 @@ class Retention(unittest.TestCase):
         self.assertEqual(list(folder.iterdir()), [folder / ".retired"])
         self.assertEqual((folder / ".retired").read_bytes(), b"")
 
+    def test_only_exact_legacy_or_source_labeled_demo_approval(self):
+        key = workflow.initialize()
+        workflow.assess(key)
+        workflow.approve(
+            key,
+            "hsts",
+            workflow.write_report(key),
+            **dict.fromkeys(workflow.ATTESTATIONS, True),
+        )
+        path = storage.workspace(key) / "approval.json"
+        legacy = storage.load(path)
+        legacy.pop("source", None)
+        legacy.pop("simulated", None)
+        legacy["remediation_status"] = "operator-confirmed-closed"
+        labeled = legacy | {
+            "source": "synthetic",
+            "simulated": True,
+            "remediation_status": "simulated-closure",
+        }
+        for record in (legacy, labeled):
+            path.write_bytes(policy.encode(record))
+            self.inspect(key)
+        args = self.confirmation(key)
+        for invalid in (
+            legacy | {"simulated": True},
+            labeled | {"source": "operator"},
+            labeled | {"simulated": False},
+            labeled | {"remediation_status": "operator-confirmed-closed"},
+            labeled | {"acknowledged": False},
+        ):
+            path.write_bytes(policy.encode(invalid))
+            self.invoke("retention", key, denied=True)
+            self.invoke("delete", key, *args, denied=True)
+            self.assertEqual(storage.load(path), invalid)
+
     def test_confirmation_binds_one_current_inventory(self):
         key, other = workflow.initialize(), workflow.initialize()
         args = self.confirmation(key)
@@ -100,9 +135,13 @@ class Retention(unittest.TestCase):
         self.invoke("validate", key, denied=True)
         self.invoke("validate", other)
 
-    def test_operator_and_https_are_never_managed(self):
+    def test_operator_and_https_inputs_are_never_managed(self):
+        self.enterContext(patch("socket.socket", side_effect=AssertionError))
+        self.enterContext(
+            patch("blackscope.workflow.collect", side_effect=AssertionError)
+        )
         for live in (False, True):
-            grant = workflow.demo(self.at)
+            grant = workflow.demo(self.at) | {"owner": "CANARY"}
             if live:
                 grant.update(
                     activities=["public-https-metadata"],
@@ -119,11 +158,18 @@ class Retention(unittest.TestCase):
                 grant["expires"],
                 denied=True,
             )
+            folder, context = workflow.validate(key)
             if live:
-                with patch("blackscope.workflow.collect", side_effect=OSError):
-                    self.invoke("collect", key, "--confirm-https", denied=True)
+                self.write_attempt(folder, context)
+            else:
+                snapshot = self.home / "snapshot"
+                facts = {"asset": "demo.example", "controls": {"hsts": False}}
+                storage.save(snapshot, facts)
+                workflow.assess(key, snapshot)
+                workflow.write_report(key)
             workflow.revoke(key)
-            self.invoke("retention", key, denied=True)
+            self.invoke("review", key, denied=True)
+            self.assertTrue(self.inspect(key)["due"])
             self.invoke(
                 "delete",
                 key,
@@ -133,11 +179,92 @@ class Retention(unittest.TestCase):
                 "0" * 64,
                 denied=True,
             )
+            if live:
+                self.assertTrue((folder / "attempt.json").exists())
+            self.invoke("delete", key, *self.confirmation(key))
+            self.assertEqual(list(folder.iterdir()), [folder / ".retired"])
+            self.invoke("validate", key, denied=True)
             self.assertEqual(storage.load(path), grant)
             if live:
-                self.assertTrue((storage.workspace(key) / "attempt.json").exists())
                 with self.assertRaises(FileExistsError):
                     workflow.initialize(path, live=True)
+            else:
+                self.assertEqual(storage.load(snapshot), facts)
+
+    def write_attempt(self, folder, context):
+        attempt = {
+            "assessment_id": context["assessment_id"],
+            "authorization_sha256": policy.digest(context),
+            "started": context["opened"],
+        }
+        storage.save(folder / "attempt.json", attempt)
+        return attempt
+
+    def test_expired_https_report_and_spent_reference_without_collection(self):
+        self.enterContext(patch("socket.socket", side_effect=AssertionError))
+        self.enterContext(
+            patch("blackscope.workflow.collect", side_effect=AssertionError)
+        )
+        grant = workflow.demo(self.at) | {
+            "activities": ["public-https-metadata"],
+            "resource": "https://demo.example/.well-known/security.txt",
+        }
+        key = workflow.begin(grant, "https", self.at)
+        folder, context = workflow.validate(key)
+        attempt = self.write_attempt(folder, context)
+        workflow.record_evidence(
+            folder,
+            context,
+            "demo.example",
+            dict(
+                https=True,
+                tls_modern=True,
+                certificate_valid=True,
+                security_contact=False,
+                disclosure_policy=False,
+            ),
+            resource=grant["resource"],
+            transport={"protocol": "TLSv1.3", "certificate_expires": grant["expires"]},
+            attempt_sha256=policy.digest(attempt),
+        )
+        fingerprint = workflow.write_report(key)
+        workflow.approve(
+            key,
+            "security_contact",
+            fingerprint,
+            **dict.fromkeys(workflow.ATTESTATIONS, True),
+        )
+        expiry = policy.timestamp(grant["expires"])
+        with (
+            patch("blackscope.workflow.now", return_value=expiry),
+            patch("blackscope.retention.now", return_value=expiry),
+        ):
+            self.invoke("review", key, denied=True)
+            self.assertTrue(self.inspect(key)["due"])
+            self.invoke("delete", key, *self.confirmation(key))
+        with self.assertRaises(FileExistsError):
+            workflow.begin(grant, "https", self.at)
+        self.invoke("validate", key, denied=True)
+
+    def test_unsealed_operator_or_mismatched_attempt_denied(self):
+        grant = workflow.demo(self.at)
+        key = workflow.begin(grant, "operator", self.at)
+        folder, context = workflow.validate(key)
+        args = self.confirmation(key)
+        del context["opened"], context["seal"]
+        (folder / "authorization.json").write_bytes(policy.encode(context))
+        self.invoke("retention", key, denied=True)
+        self.invoke("delete", key, *args, denied=True)
+        grant.update(
+            activities=["public-https-metadata"], resource="https://demo.example/"
+        )
+        live = workflow.begin(grant, "https", self.at)
+        folder, context = workflow.validate(live)
+        args = self.confirmation(live)
+        self.write_attempt(folder, context | {"assessment_id": key})
+        self.invoke("retention", live, denied=True)
+        self.invoke("delete", live, *args, denied=True)
+        self.assertTrue((folder / "attempt.json").exists())
 
     def test_lab_pair_and_replay(self):
         changes = rehearsal.run(approve_outline=True)

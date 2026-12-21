@@ -42,8 +42,8 @@ def parse(argv):
     )
     for name, help_text in (
         ("validate", "check authorization"),
-        ("retention", "inspect private demo or rehearsal inventory and deadline"),
-        ("delete", "unlink one synthetic inventory; not secure erasure"),
+        ("retention", "inspect one private assessment inventory and deadline"),
+        ("delete", "unlink one reviewed assessment inventory; not secure erasure"),
         ("assess", "record controls once"),
         ("collect", "make one authorized public HTTPS request"),
         ("revoke", "block further operations on this assessment"),
@@ -153,7 +153,7 @@ def main(argv=None):
                     args.id, args.confirm_delete[0], args.inventory_sha256[0]
                 )
                 print(
-                    "Synthetic records unlinked. Retired ID retained. Not secure erasure."
+                    "Assessment records unlinked. Retired ID retained. Not secure erasure."
                 )
             case "validate":
                 _, context = workflow.validate(args.id)

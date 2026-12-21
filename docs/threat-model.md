@@ -15,7 +15,7 @@ synced folder or on a shared mount. A marker check cannot identify every VCS set
 
 **Limits:** only the [lab application worker](rehearsal.md) is sandboxed.
 No general CLI sandbox, encryption, immutable ledger or signature
-verification. Synthetic inventory and deletion take an exclusive advisory
+verification. Private inventory and deletion take an exclusive advisory
 directory lock against cooperating saves, not a lock across whole workflows.
 Use one operator and one command at a time. A compromised account, malicious Python module, concurrent
 filesystem substitution or administrator can bypass local safeguards. Receipts

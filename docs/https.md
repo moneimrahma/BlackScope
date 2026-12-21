@@ -38,6 +38,11 @@ success, use the same `review`, `report`, and separate `approve` process as
 offline. `revoke` records a local stop; it cannot retract a request or copy
 already sent. Stop immediately on external withdrawal.
 
+For [private retention](assessment-workflow.md#private-retention), inspect
+and explicitly retire one sealed assessment at a time. Preserve its ID
+directory and retirement marker even after failure or withdrawal: they
+reserve the grant reference locally. Original inputs are outside this cleanup.
+
 ## What counts as evidence
 
 | Resource | Stored facts | Not inferred |
