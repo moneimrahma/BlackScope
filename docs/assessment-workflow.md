@@ -132,12 +132,53 @@ BlackScope. Use the README approval command only with that rule and fingerprint.
 generic teaching points, no account details. Recheck consent and context before
 manually sharing; stop on withdrawal. Nothing is uploaded.
 
-Exit 2 means denied. Demo authorization lasts one day. Each ID supports one
+Exit 2 means denied. Demo authorization lasts at most one day. Each ID supports one
 assessment, one report pair and at most one approved draft. Files are staged
 privately and linked without overwriting; on a handled second-write failure
 the first file is removed. Retry an offline step only if its outputs are absent.
 A hard crash can still leave incomplete data. Never manually repair evidence
 or retry a live attempt. Start over only under valid new authority. Run
-`blackscope revoke "$id"` to record withdrawal; this blocks further operations
-but does not delete existing files. Delete private files and backups according
-to the agreed retention policy.
+`blackscope revoke "$id"` to record withdrawal; this blocks further assessment
+and disclosure but does not delete existing files. Handle operator and HTTPS
+files and backups under the private agreement. Never remove or restore an
+assessment directory to reset a spent or revoked grant.
+
+## Synthetic retention
+
+Only sealed built-in demos and isolated rehearsals qualify, **not** operator
+files (even fictional ones) or HTTPS assessments. Each ID's private, sealed
+grant expiry is its deletion deadline: one day after opening by default.
+At `init --demo` you can shorten both with `--delete-by YYYY-MM-DDTHH:MM:SSZ`
+(future UTC, no extension). Revocation makes deletion due immediately.
+At or after expiry or revocation only housekeeping remains available, not
+review, reporting or approval. There is no timer, automatic cleanup or reminder.
+The operator must track deadlines and act; early deletion is allowed.
+
+1. Stop other work on the store. In a private terminal run
+   `blackscope retention "$id"`. Check the ID against your private records.
+   The JSON lists the deadline, due and revoked flags, managed filenames and
+   an inventory fingerprint, not file contents. Keep this output private.
+2. If authorized to discard **all** listed records, including any local
+   approval and draft, replace both placeholders manually:
+
+   ```sh
+   blackscope delete "$id" --confirm-delete REENTER_ID --inventory-sha256 REVIEWED_DIGEST
+   ```
+
+   The confirmation is an operator action, not proof of identity. Do not
+   automate it. A changed inventory requires fresh inspection. Process each
+   rehearsal ID separately; a reference to another assessment is never
+   followed. Other drafts or approvals may still reference the deleted ID.
+3. On success only the private ID directory and an empty `.retired` marker
+   remain, including filesystem metadata such as timestamps. Keep both to
+   prevent local reuse. Deletion is not transactional: after the marker is
+   created, interruption may leave some or all records, blocked from use.
+   On denial, interruption, unknown entries, changed permissions or inconsistent
+   records, do not assume cleanup, edit the evidence or remove the marker.
+   Restrict access and arrange private operator review and disposition.
+
+Unlinking is **not secure erasure**. Separately manage backups, snapshots,
+open handles, shell history, terminal logs, exports, external consent records
+and underlying storage under your retention agreement. Use encrypted storage
+and document disposition privately. A copied or rolled-back store is not
+protected by the local marker. See the [trust limits](threat-model.md).

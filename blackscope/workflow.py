@@ -17,7 +17,7 @@ from .collection import collect
 from .policy import authorize, digest, exact, now, require, stamp, timestamp
 from .reporting import markdown, outline
 from .reviewer import check_findings
-from .storage import LIMIT, load, regular, save, workspace
+from .storage import LIMIT, RETIRED, load, regular, require_absent, save, workspace
 
 ATTESTATIONS = (
     "founder_notified",
@@ -42,13 +42,17 @@ def grant_id(record):
     return digest({"https_grant": record["reference"]})[:32]
 
 
-def initialize(authorization=None, *, live=False):
+def initialize(authorization=None, *, live=False, delete_by=None):
     require(not live or authorization is not None)
     current = now()
     record = (
         demo(current) if authorization is None else load(authorization, canonical=False)
     )
     source = "https" if live else ("synthetic" if authorization is None else "operator")
+    if delete_by is not None:
+        require(source == "synthetic", "Custom deadline requires --demo")
+        require(current < timestamp(delete_by) <= timestamp(record["expires"]))
+        record["expires"] = delete_by
     return begin(record, source, current)
 
 
@@ -95,7 +99,14 @@ def begin(record, source, current):
 
 def validate(key):
     folder = workspace(key)
-    require(not os.path.lexists(folder / "revoked.json"), "Authorization revoked")
+    require_absent(folder / RETIRED, "Assessment retired")
+    require_absent(folder / "revoked.json", "Authorization revoked")
+    context = _stored_context(folder, key)
+    check_grant(context["authorization"], now(), context["source"])
+    return folder, context
+
+
+def _stored_context(folder, key):
     context = load(folder / "authorization.json")
     require(type(context) is dict)
     source = context.get("source")
@@ -113,10 +124,9 @@ def validate(key):
     else:
         exact(context, fields)
     require(context["assessment_id"] == key)
-    check_grant(context["authorization"], now(), source)
     if source in ("https", "lab"):
         require(key == grant_id(context["authorization"]), "HTTPS grant mismatch")
-    return folder, context
+    return context
 
 
 def revoke(key):
@@ -213,6 +223,11 @@ def record_evidence(folder, context, asset, controls, **metadata):
 
 def review(key, *, mock=False):
     folder, context = validate(key)
+    return folder, context, _checked_result(folder, context, mock=mock)
+
+
+def _checked_result(folder, context, *, mock=False):
+    key = context["assessment_id"]
     evidence = load(folder / "evidence.json")
     live = context["source"] in ("https", "lab")
     exact(
@@ -272,7 +287,7 @@ def review(key, *, mock=False):
         require(evidence["declarations"] == declarations(evidence))
     result = report(deepcopy(evidence), mock=mock)
     check_findings(context, evidence, result)
-    return folder, context, result
+    return result
 
 
 def comparison(first, second):
@@ -379,8 +394,24 @@ def approve(key, rule, fingerprint, *, after=None, after_sha256=None, **attestat
     require(validate(key)[1] == context, "Authorization changed during review")
     approved_at = now()
     check_grant(context["authorization"], approved_at, context["source"])
+    if after is not None:
+        require(validate(after)[1] == follow_up[1], "Follow-up authorization changed")
+        check_grant(
+            follow_up[1]["authorization"],
+            approved_at,
+            context["source"],
+        )
+    approval, draft = _approval_records(
+        context, rule, fingerprint, approved_at, after, after_sha256, attestations
+    )
+    pair(folder / "approval.json", approval, folder / "education.md", draft)
+
+
+def _approval_records(
+    context, rule, fingerprint, approved_at, after, after_sha256, attestations
+):
     approval = {
-        "finding": finding,
+        "finding": f"{context['assessment_id']}-{rule}",
         "report_sha256": fingerprint,
         **attestations,
         "remediation_status": "operator-confirmed-closed",
@@ -390,17 +421,9 @@ def approve(key, rule, fingerprint, *, after=None, after_sha256=None, **attestat
     if context["source"] == "lab":
         approval.update(simulated=True, remediation_status="simulated-closure")
     if after is not None:
-        require(validate(after)[1] == follow_up[1], "Follow-up authorization changed")
-        check_grant(
-            follow_up[1]["authorization"],
-            approved_at,
-            context["source"],
-        )
         approval.update(after=after, after_sha256=after_sha256)
-    pair(
-        folder / "approval.json",
+    return (
         approval,
-        folder / "education.md",
         outline(
             rule,
             synthetic=context["source"] in ("synthetic", "lab"),
