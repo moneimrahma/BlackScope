@@ -83,6 +83,11 @@ Use `blackscope explain "$id" --provider exchange --rule hsts` to inspect
 the minimal request locally. Nothing is sent. See the [exchange contract](docs/prompt-injection-defenses.md).
 For a second demo, [compare two synthetic snapshots](docs/assessment-workflow.md#compare-two-snapshots).
 
+Run `blackscope retention "$id"` privately to see the synthetic files and
+deletion deadline. **Nothing is automatically deleted.** Follow the
+[manual deletion procedure](docs/assessment-workflow.md#synthetic-retention)
+for each demo or rehearsal ID. This is not secure erasure.
+
 ### Simulate separate consent
 
 Read the report first. **Only for the built-in demo**, simulate notification,
@@ -104,7 +109,7 @@ The [collection guide](docs/https.md) explains the explicit authorization
 contract, one-attempt limit and network safeguards. Neither `--demo` nor
 `--authorization` can enable HTTPS. A failed attempt never falls back to HTTP,
 ignores certificate errors or follows a link. Use `blackscope revoke "$id"`
-to block further operations on a local assessment.
+to block further review and collection on a local assessment.
 
 ## How it works
 

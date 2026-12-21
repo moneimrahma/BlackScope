@@ -1,9 +1,9 @@
 import argparse
 import sys
 
-from . import workflow
+from . import retention, workflow
 from .advisory import explain
-from .policy import Denied, encode
+from .policy import Denied, encode, require
 
 
 class Parser(argparse.ArgumentParser):
@@ -29,6 +29,11 @@ def parse(argv):
     )
     inputs = init.add_mutually_exclusive_group(required=True)
     inputs.add_argument("--demo", action="store_true", help="synthetic example only")
+    init.add_argument(
+        "--delete-by",
+        action="append",
+        help="shorten demo expiry (UTC YYYY-MM-DDTHH:MM:SSZ); manual deletion only",
+    )
     inputs.add_argument("--authorization", metavar="FILE", help="private 0600 JSON")
     inputs.add_argument(
         "--live-authorization",
@@ -37,6 +42,8 @@ def parse(argv):
     )
     for name, help_text in (
         ("validate", "check authorization"),
+        ("retention", "inspect private demo or rehearsal inventory and deadline"),
+        ("delete", "unlink one synthetic inventory; not secure erasure"),
         ("assess", "record controls once"),
         ("collect", "make one authorized public HTTPS request"),
         ("revoke", "block further operations on this assessment"),
@@ -53,6 +60,11 @@ def parse(argv):
             name, help=help_text, description=help_text, allow_abbrev=False
         )
         command.add_argument("id", help="private assessment ID from init")
+        if name == "delete":
+            command.add_argument(
+                "--confirm-delete", metavar="ID", action="append", required=True
+            )
+            command.add_argument("--inventory-sha256", action="append", required=True)
         if name == "compare":
             command.add_argument("after", help="later assessment ID")
         if name == "explain":
@@ -122,10 +134,27 @@ def main(argv=None):
                         file=sys.stderr,
                     )
             case "init":
+                if args.delete_by is not None:
+                    require(args.demo and len(args.delete_by) == 1)
                 if args.live_authorization is not None:
                     print(workflow.initialize(args.live_authorization, live=True))
                 else:
-                    print(workflow.initialize(args.authorization))
+                    print(
+                        workflow.initialize(
+                            args.authorization,
+                            delete_by=args.delete_by[0] if args.delete_by else None,
+                        )
+                    )
+            case "retention":
+                print(encode(retention.inspect(args.id)).decode(), end="")
+            case "delete":
+                require(len(args.confirm_delete) == len(args.inventory_sha256) == 1)
+                retention.delete(
+                    args.id, args.confirm_delete[0], args.inventory_sha256[0]
+                )
+                print(
+                    "Synthetic records unlinked. Retired ID retained. Not secure erasure."
+                )
             case "validate":
                 _, context = workflow.validate(args.id)
                 print(

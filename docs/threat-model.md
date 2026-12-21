@@ -14,8 +14,10 @@ and refuses existing outputs. Do not put the home under version control, in a
 synced folder or on a shared mount. A marker check cannot identify every VCS setup.
 
 **Limits:** only the [lab application worker](rehearsal.md) is sandboxed.
-No general CLI sandbox, encryption, file locking, immutable ledger or signature
-verification. A compromised account, malicious Python module, concurrent
+No general CLI sandbox, encryption, immutable ledger or signature
+verification. Synthetic inventory and deletion take an exclusive advisory
+directory lock against cooperating saves, not a lock across whole workflows.
+Use one operator and one command at a time. A compromised account, malicious Python module, concurrent
 filesystem substitution or administrator can bypass local safeguards. Receipts
 detect inconsistency, not an attacker rewriting the entire store. Local records
 cannot prove identity, ongoing consent or the accuracy of observations.

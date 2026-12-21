@@ -1,3 +1,4 @@
+import fcntl
 import os
 import re
 import stat
@@ -5,9 +6,31 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
-from .policy import decode, encode, require
+from .policy import Denied, decode, encode, require
 
 LIMIT = 65536
+RETIRED = ".retired"
+
+
+def require_absent(path, reason, *, dir_fd=None):
+    try:
+        os.stat(path, dir_fd=dir_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return
+    raise Denied(reason)
+
+
+@contextmanager
+def locked(folder, *, exclusive=False):
+    fd = os.open(folder, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+        fcntl.flock(fd, mode | fcntl.LOCK_NB)
+        require(os.path.samestat(os.fstat(fd), folder.lstat()))
+        require_absent(RETIRED, "Assessment retired", dir_fd=fd)
+        yield fd
+    finally:
+        os.close(fd)
 
 
 def trusted(directory):
@@ -75,7 +98,7 @@ def load(path, *, private=True, canonical=True):
 def save(path, value):
     data = value.encode() if isinstance(value, str) else encode(value)
     require(len(data) <= LIMIT, "Output exceeds 64 KiB")
-    with tempfile.NamedTemporaryFile(dir=path.parent) as stream:
+    with locked(path.parent), tempfile.NamedTemporaryFile(dir=path.parent) as stream:
         stream.write(data)
         stream.flush()
         os.fsync(stream.fileno())

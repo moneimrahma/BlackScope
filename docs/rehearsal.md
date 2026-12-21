@@ -86,4 +86,5 @@ handled failure. Missing prerequisites, isolation failures or unsupported
 responses fail closed; never disable the filter or substitute a host port.
 A failed run may leave private partial records. Use a fresh rehearsal, not
 an edited record. Treat outputs under `~/.blackscope` like other private
-records; remove them according to your retention plan.
+records; follow [synthetic retention](assessment-workflow.md#synthetic-retention)
+for each ID. Never remove an ID directory to repeat a grant.

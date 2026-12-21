@@ -1,0 +1,154 @@
+"""Local housekeeping only. Never authorize review or traverse a follow-up ID."""
+
+import os
+import re
+from hashlib import sha256
+
+from . import workflow
+from .assessment import demo, synthetic
+from .policy import Denied, digest, exact, now, require, timestamp
+from .reporting import markdown
+from .storage import LIMIT, RETIRED, load, locked, regular, workspace
+
+
+def _check_draft(folder, context, result, end):
+    approval = load(folder / "approval.json")
+    require(type(approval) is dict)
+    approved = timestamp(approval.get("timestamp"))
+    require(timestamp(result["date"]) <= approved <= end)
+    workflow.check_grant(context["authorization"], approved, context["source"])
+    after = approval.get("after")
+    fingerprint = approval.get("after_sha256")
+    if after is not None:
+        require(
+            isinstance(after, str)
+            and re.fullmatch("[a-f0-9]{32}", after)
+            and after != context["assessment_id"]
+            and isinstance(fingerprint, str)
+            and re.fullmatch("[a-f0-9]{64}", fingerprint)
+        )
+    for item in result["findings"]:
+        if item["id"] == approval.get("finding"):
+            expected, draft = workflow._approval_records(
+                context,
+                item["rule"],
+                digest(result),
+                approved,
+                after,
+                fingerprint,
+                dict.fromkeys(workflow.ATTESTATIONS, True),
+            )
+            require(approval == expected)
+            with regular(folder / "education.md", private=True) as stream:
+                require(stream.read(LIMIT + 1) == draft.encode())
+            return
+    raise Denied("Draft not tied to a recorded observation")
+
+
+def _check_records(folder, key, names):
+    context = workflow._stored_context(folder, key)
+    source = context["source"]
+    require(source in ("synthetic", "lab") and "seal" in context, "Synthetic only")
+    opened = timestamp(context["opened"])
+    grant = context["authorization"]
+    deadline = timestamp(grant["expires"])
+    if source == "synthetic":
+        original = demo(opened)
+        require(deadline <= timestamp(original["expires"]))
+        require(grant == original | {"expires": grant["expires"]})
+    expected = {"authorization.json"}
+    end = now()
+    revoked = "revoked.json" in names
+    if revoked:
+        record = load(folder / "revoked.json")
+        exact(record, ("assessment_id", "revoked"))
+        require(record["assessment_id"] == key)
+        require(opened <= timestamp(record["revoked"]) <= end)
+        end = timestamp(record["revoked"])
+        expected.add("revoked.json")
+    if source == "lab" and "attempt.json" in names:
+        attempt = load(folder / "attempt.json")
+        exact(attempt, ("assessment_id", "authorization_sha256", "started"))
+        started = timestamp(attempt["started"])
+        require(
+            attempt["assessment_id"] == key
+            and attempt["authorization_sha256"] == digest(context)
+            and opened <= started <= end
+            and started < deadline
+        )
+        expected.add("attempt.json")
+    if "evidence.json" in names:
+        result = workflow._checked_result(folder, context)
+        require(timestamp(result["date"]) <= end)
+        if source == "synthetic":
+            require(result["observations"] == synthetic()["controls"])
+        expected.update(("evidence.json", "receipt.json"))
+        if "report.json" in names:
+            require(load(folder / "report.json") == result)
+            with regular(folder / "report.md", private=True) as stream:
+                require(stream.read(LIMIT + 1) == markdown(result).encode())
+            expected.update(("report.json", "report.md"))
+            if "approval.json" in names:
+                _check_draft(folder, context, result, end)
+                expected.update(("approval.json", "education.md"))
+    require(names == expected, "Unexpected or incomplete inventory")
+    return {
+        "assessment_id": key,
+        "delete_by": grant["expires"],
+        "due": revoked or now() >= deadline,
+        "revoked": revoked,
+        "files": sorted(expected),
+    }
+
+
+def _identity(fd, name):
+    info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+    return info.st_dev, info.st_ino, info.st_ctime_ns
+
+
+def _inventory(folder, fd, key):
+    names = set(os.listdir(fd))
+    identities = {name: _identity(fd, name) for name in names}
+    summary = _check_records(folder, key, names)
+    hashes = {}
+    for name in summary["files"]:
+        with regular(folder / name, private=True) as stream:
+            hashes[name] = sha256(stream.read(LIMIT + 1)).hexdigest()
+    require(os.path.samestat(os.fstat(fd), folder.lstat()))
+    require(identities == {name: _identity(fd, name) for name in os.listdir(fd)})
+    summary["inventory_sha256"] = digest(
+        {"id": key, "files": hashes, "identities": identities}
+    )
+    return summary, identities
+
+
+def inspect(key):
+    folder = workspace(key)
+    with locked(folder, exclusive=True) as fd:
+        return _inventory(folder, fd, key)[0]
+
+
+def delete(key, confirmation, fingerprint):
+    require(confirmation == key, "Repeat the exact assessment ID")
+    folder = workspace(key)
+    with locked(folder, exclusive=True) as fd:
+        summary, identities = _inventory(folder, fd, key)
+        require(summary["inventory_sha256"] == fingerprint, "Inspect inventory again")
+        marker = os.open(
+            RETIRED,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o600,
+            dir_fd=fd,
+        )
+        try:
+            os.close(marker)
+            os.fsync(fd)
+            for name in summary["files"]:
+                require(_identity(fd, name) == identities[name])
+                os.unlink(name, dir_fd=fd)
+            os.fsync(fd)
+            require(os.listdir(fd) == [RETIRED])
+        except (Denied, OSError, KeyboardInterrupt) as error:
+            raise Denied(
+                "Deletion incomplete or uncertain; preserve retirement marker and check privately"
+            ) from error
