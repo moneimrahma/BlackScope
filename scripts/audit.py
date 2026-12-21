@@ -1,10 +1,15 @@
-"""CI only: check tracked files, workflow invariants and direct PyPI advisories."""
+"""Offline privacy preflight, reviewed builds and opt-in PyPI checks."""
 
+import argparse
 import http.client
 import json
 import re
-import sys
+import runpy
+import stat
+import subprocess
+import tempfile
 import tomllib
+from contextlib import chdir
 from hashlib import sha256
 from pathlib import Path
 
@@ -22,6 +27,9 @@ PRIVATE_FIELDS = (
     {"assessment_id", "revoked"},
     {"assessment_id", "evidence_sha256"},
     {"finding", "report_sha256"},
+    {"before_evidence", "after_evidence"},
+    {"rule", "observed", "choices"},
+    {"status", "advice", "tokens"},
 )
 
 
@@ -48,7 +56,7 @@ def check_file(path, data):
         ),
         "Possible private Markdown export",
     )
-    if data.lstrip().startswith(b"{"):
+    if data.removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"{"):
         try:
             record = json.loads(data)
         except (UnicodeError, ValueError):
@@ -61,17 +69,64 @@ def check_file(path, data):
             )
 
 
-def files():
-    tracked = sys.stdin.buffer.read().rstrip(b"\0").split(b"\0")
-    check(b"pyproject.toml" in tracked, "Pipe git ls-files -z to this script")
-    for name in tracked:
+def git(*args):
+    return subprocess.check_output(
+        ["/usr/bin/git", "--no-replace-objects", *args],
+        env={
+            "PATH": "/usr/bin:/bin",
+            "GIT_ALLOW_PROTOCOL": "",
+            "GIT_NO_LAZY_FETCH": "1",
+        },
+        stdin=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=10,
+    )
+
+
+def blobs(commit=None):
+    if commit is None:
+        entries = git("ls-files", "--stage", "-z")
+    else:
+        entries = git("ls-tree", "-rz", "--full-tree", commit)
+    for entry in entries.split(b"\0"):
+        if not entry:
+            continue
+        metadata, name = entry.split(b"\t", 1)
+        mode, second, third = metadata.split()
+        check(mode in (b"100644", b"100755"), "Unexpected Git file type")
+        check(
+            third == b"0" if commit is None else second == b"blob",
+            "Unexpected Git entry",
+        )
+        oid = second if commit is None else third
         path = Path(name.decode())
-        check(not path.is_symlink() and path.is_file(), "Unexpected file type")
+        check(not path.is_absolute() and ".." not in path.parts, "Unexpected path")
+        data = git("cat-file", "blob", oid.decode())
+        check_file(path, data)
+        yield path, data
+
+
+def files():
+    check(not git("rev-parse", "--show-prefix").strip(), "Run from repository root")
+    tracked = {path for path, _ in blobs()}
+    check(Path("pyproject.toml") in tracked, "Missing project configuration")
+    others = git("ls-files", "-z", "--others", "--exclude-standard")
+    for path in tracked | {Path(name.decode()) for name in others.split(b"\0") if name}:
+        try:
+            for parent in reversed(path.parents):
+                check(stat.S_ISDIR(parent.lstat().st_mode), "Unexpected directory type")
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        check(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "Unexpected file type")
         check_file(path, path.read_bytes())
+    for directory in (Path(".github"), Path(".github/workflows")):
+        check(stat.S_ISDIR(directory.lstat().st_mode), "Unexpected workflow directory")
     workflows = list(Path(".github/workflows").iterdir())
     check(
         workflows == [Path(".github/workflows/checks.yml")], "Review workflow inventory"
     )
+    check(stat.S_ISREG(workflows[0].lstat().st_mode), "Unexpected workflow file")
     text = workflows[0].read_text()
     for required in ("permissions: {}", "runs-on: ubuntu-24.04", "timeout-minutes: 5"):
         check(required in text, "Missing workflow restriction")
@@ -87,11 +142,37 @@ def files():
         check(forbidden not in text.lower(), "Workflow privilege review required")
 
 
+def build(commit, destination):
+    check(
+        commit == git("rev-parse", "--verify", "HEAD").decode().strip(),
+        "Expected full reviewed HEAD ID",
+    )
+    destination = Path(destination).absolute()
+    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as stage:
+        root = Path(tmp)
+        for path, data in blobs(commit):
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_bytes(data)
+        with chdir(root):
+            backend = runpy.run_path("build_support/backend.py")
+            wheel = backend["build_wheel"](stage)
+            sdist = backend["build_sdist"](stage)
+        destination.mkdir(mode=0o700)
+        for name in (wheel, sdist):
+            with (destination / name).open("xb") as output:
+                output.write((Path(stage) / name).read_bytes())
+
+
 def packages():
     config = tomllib.loads(Path("pyproject.toml").read_text())
     check(config["project"]["dependencies"] == [], "Audit new runtime dependencies")
     check(
-        config["build-system"]["requires"] == ["flit_core==" + PINS["flit_core"]],
+        config["build-system"]
+        == {
+            "requires": ["flit_core==" + PINS["flit_core"]],
+            "build-backend": "backend",
+            "backend-path": ["build_support"],
+        },
         "Review backend",
     )
     requirements = Path("requirements-ci.txt").read_text().splitlines()
@@ -120,5 +201,21 @@ def packages():
 
 
 if __name__ == "__main__":
-    files()
-    packages()
+    parser = argparse.ArgumentParser(description=__doc__)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--pypi", action="store_true", help="also check public tool pins online"
+    )
+    group.add_argument("--build", nargs=2, metavar=("REVIEWED_HEAD", "NEW_DIRECTORY"))
+    args = parser.parse_args()
+    try:
+        if args.build:
+            build(*args.build)
+        else:
+            files()
+            if args.pypi:
+                packages()
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        raise SystemExit(
+            f"Audit failed ({type(error).__name__}); inspect privately"
+        ) from None
