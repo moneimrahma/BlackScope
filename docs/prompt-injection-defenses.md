@@ -4,8 +4,9 @@ No model, prompt runner, plug-in, MCP client, shell or model transport is
 enabled. There is no free-text interpretation path. Treat even apparently
 helpful model responses as hostile.
 
-Snapshot input permits only an exact scoped asset and a nonempty map of
-known boolean controls. Scanner prose, website content, redirect instructions,
+Snapshot input permits only an exact scoped asset, a nonempty map of
+known boolean controls and optional [allowlisted declarations](assessment-workflow.md#snapshot-contract).
+Scanner prose, website content, redirect instructions,
 credentials, proposed policy changes and extra fields invalidate the snapshot.
 The separate HTTPS path only recognizes fixed metadata patterns. It discards
 prose, cookie values and links, never dispatching response instructions.

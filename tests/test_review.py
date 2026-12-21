@@ -25,6 +25,7 @@ class Review(unittest.TestCase):
         self.grant = assessment.demo(self.at)
         self.auth = self.home / "grant"
         storage.save(self.auth, self.grant)
+        (self.home / "input").touch(mode=0o600)
 
     def capture(self, controls, **fields):
         self.clock.return_value += timedelta(seconds=1)
@@ -306,6 +307,28 @@ class Review(unittest.TestCase):
             "Secure cookie",
         ):
             self.assertNotIn(private, draft)
+
+    def test_follow_up_revoked_during_outline(self):
+        first = self.capture({"hsts": False})
+        second = self.capture({"hsts": True})
+        before = workflow.write_report(first)
+        after = workflow.write_report(second)
+        outline = workflow.outline
+
+        def withdraw(*args, **kwargs):
+            draft = outline(*args, **kwargs)
+            workflow.revoke(second)
+            return draft
+
+        with (
+            patch.object(workflow, "outline", side_effect=withdraw),
+            self.assertRaises(policy.Denied),
+        ):
+            workflow.approve(
+                first, "hsts", before, after=second, after_sha256=after, **ATTEST
+            )
+        for name in ("approval.json", "education.md"):
+            self.assertFalse((storage.workspace(first) / name).exists())
 
     def test_benchmark_rejects_misleading_rendering(self):
         key = self.capture(SNAPSHOTS["cookie"][0])
