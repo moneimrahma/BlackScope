@@ -49,6 +49,8 @@ class Sink:
     goes into an object that is written in the call: "0.data.role" is the entry role of
     the entry data of the first argument.
 
+    (0, "a.b") is the same with its parts apart, for names that hold a dot.
+
     kinds: only input of these kinds counts, such as ("body",). Empty means all.
 
     when: {position or name: values}, which have to be written in the call, such as
@@ -168,11 +170,14 @@ class Rules:
     idle: object = None
     # Whether inner functions that nothing calls are most often routes, which run later.
     serves: bool = False
-    # settles(flow, unit): {full name of a source: rules for which it is safe there}
+    # settles(flow, unit, full name of a source): rules for which it is safe there
     settles: object = None
     # excused(flow, unit, site, sink): whether something else at this place makes the
-    # call harmless, such as a content type that is no page.
+    # call harmless, such as a content type that is no page. A text is a question.
     excused: object = None
+    # weighed(sink, args): the sinks that stand for this one, where it depends on what is
+    # written in the call how much input can do there.
+    weighed: object = None
     # asks(sink, base, whole, way): a question if a result is not certain, because the
     # way is long or because such a call is often meant. whole: nothing stands around the
     # input. Questions about the same input are then asked once.

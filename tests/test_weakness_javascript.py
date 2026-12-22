@@ -1,5 +1,6 @@
 """Input flow through fictional JavaScript and TypeScript projects."""
 
+import json
 import unittest
 from unittest.mock import patch
 
@@ -177,6 +178,579 @@ class Express(Flow):
         result = scan({"app.js": "const a = {}\na.b['*'] = 1\na['*'].c = 2\n"})
         self.assertEqual(result["files"]["partly_examined"], 0)
 
+    def routes(self, text, *expected, **more):
+        """Routes of an app with a mongoose model. Expected: (certainty, line)"""
+        head = EXPRESS + "const { User } = require('./user')\n"
+        entries = found(
+            {
+                "user.js": (
+                    "const mongoose = require('mongoose')\n"
+                    "exports.User = mongoose.model('User', new mongoose.Schema({ a: String }))\n"
+                ),
+                "app.js": head + text,
+                **more,
+            }
+        )
+        self.assertEqual(
+            sorted(
+                (e["certainty"], e["path"], e["line"] - 3 * (e["path"] == "app.js"))
+                for e in entries
+            ),
+            sorted(expected),
+        )
+
+    def test_a_check_before_the_handler(self):
+        text = (
+            "const { body } = require('express-validator')\n"
+            "const { find } = require('./find')\n"
+            "app.route('/a').post(body('a').isEmail().withMessage('No'), find)\n"
+        )
+        test = "if (!validationResult(req).isEmpty()) return res.sendStatus(400)"
+        for asked, expected in ((test, []), ("", [("found", "find.js", 6)])):
+            find = (
+                "const { validationResult } = require('express-validator')\n"
+                "const { User } = require('./user')\n"
+                "const find = async (req, res) => {\n"
+                f"  const {{ a }} = req.body\n  {asked}\n"
+                "  res.json(await User.findOne({ token: a }))\n}\n"
+                "module.exports = { find }\n"
+            )
+            with self.subTest(asked=asked):
+                self.routes(text, *expected, **{"find.js": find})
+
+    def test_what_middleware_writes_into_the_request(self):
+        tools = {
+            "tools.js": (
+                "const jwt = require('jsonwebtoken')\n"
+                "function text(value) {\n"
+                "  if (typeof value !== 'string') throw new Error('No text')\n"
+                "  return value.trim()\n}\n"
+                "exports.texts = (req, _, next) => { req.body = { a: text(req.body.a) }; next() }\n"
+                "exports.signedIn = (req, res, next) => {\n"
+                "  req.body.id = jwt.verify(req.headers.token, process.env.KEY).id\n"
+                "  next()\n}\n"
+                "exports.same = (req, res, next) => { req.body.a = req.body.a; next() }\n"
+            )
+        }
+        self.routes(
+            "const { texts, signedIn, same } = require('./tools')\n"
+            "app.post('/a', texts, async (req, res) => {\n"
+            "  res.json(await User.findOne({ token: req.body.a }))\n})\n"
+            "app.post('/b', signedIn, async (req, res) => {\n"
+            "  await User.findOne({ token: req.body.id })\n"
+            "  res.json(await User.findOne({ token: req.body.a }))\n})\n"
+            "app.post('/c', same, async (req, res) => {\n"
+            "  res.json(await User.findOne({ token: req.body.a }))\n})\n",
+            ("found", "app.js", 7),
+            ("found", "app.js", 10),
+            **tools,
+        )
+
+    def test_a_check_that_is_not_understood_is_a_question(self):
+        tools = {
+            "tools.js": (
+                "exports.validate = (schema) => (req, res, next) => {\n"
+                "  const { error } = schema.validate(req.body)\n"
+                "  if (error) return res.status(400).json({ error })\n"
+                "  next()\n}\n"
+                "exports.logged = (req, res, next) => { console.log(req.body); next() }\n"
+                "exports.clean = (req, res, next) => { req.body.a = String(req.body.a); next() }\n"
+            ),
+            "more.js": (
+                "const router = require('express').Router()\n"
+                "const { User } = require('./user')\n"
+                "router.post('/a', async (req, res) => {\n"
+                "  await User.findOne({ token: req.body.a })\n"
+                "  res.json(await User.findOne({ code: req.body.b }))\n})\n"
+                "module.exports = router\n"
+            ),
+        }
+        self.routes(
+            "const { celebrate } = require('celebrate')\n"
+            "const { validate, logged, clean } = require('./tools')\n"
+            "app.post('/a', validate(schema), async (req, res) => {\n"
+            "  res.json(await User.findOne({ token: req.body.a }))\n})\n"
+            "app.post('/b', celebrate({ body: schema }), async (req, res) => {\n"
+            "  res.json(await User.findOne({ token: req.body.a }))\n})\n"
+            "app.post('/c', logged, async (req, res) => {\n"
+            "  res.json(await User.findOne({ token: req.body.a }))\n})\n"
+            "app.use('/more', clean, require('./more'))\n"
+            "app.post('/d', async (req, res) => {\n"
+            "  res.json(await User.findOne({ token: req.body.a }))\n})\n",
+            ("check", "app.js", 4),
+            ("check", "app.js", 7),
+            ("found", "app.js", 10),
+            ("found", "app.js", 14),
+            ("found", "more.js", 5),
+            **tools,
+        )
+
+    def test_errors_that_a_chain_only_notes(self):
+        chain = "query('name').isAlphanumeric()"
+        run = "exec('ls ' + req.query.name)"
+        test = "if (!validationResult(req).isEmpty()) return res.sendStatus(400)"
+        old = "req.checkQuery('name').isAlphanumeric(); const errors = req.validationErrors()"
+        steps = (
+            f"const answers = (req, res, next) => {{ {test}; next() }}\n"
+            "const tells = (req, res, next) => {\n"
+            "  if (!validationResult(req).isEmpty()) console.log('odd')\n  next()\n}\n"
+            "const later = (req, res, next) => {\n"
+            f"  {test}\n  setImmediate(() => next())\n}}\n"
+            "const validate = (chains) => async (req, res, next) => {\n"
+            "  await Promise.all(chains.map((one) => one.run(req)))\n"
+            "  const errors = validationResult(req)\n"
+            "  if (errors.isEmpty()) return next()\n"
+            "  res.status(400).json(errors.array())\n}\n"
+            "const refuse = (req, res) => {\n"
+            "  if (validationResult(req).isEmpty()) return false\n"
+            "  res.sendStatus(400)\n  return true\n}\n"
+        )
+        cases = (
+            (chain, run, "found"),
+            (f"{chain}, tells", run, "found"),
+            (f"answers, {chain}", run, "found"),
+            (f"{chain}, answers", run, None),
+            (f"[{chain}, answers]", run, None),
+            (f"validate([{chain}])", run, None),
+            (f"{chain}, later", run, "check"),
+            (chain, f"{test}; {run}", None),
+            (chain, f"{run}; {test}", "found"),
+            (chain, f"if (validationResult(req).isEmpty()) {run}", None),
+            (chain, f"if (validationResult(req).isEmpty()) go(); {run}", "check"),
+            (chain, f"if (refuse(req, res)) return; {run}", "check"),
+            (
+                chain,
+                "const errors = validationResult(req).array(); "
+                f"if (errors.length > 0) return res.end(); {run}",
+                None,
+            ),
+            ("signedIn", f"await {chain}.run(req); {test}; {run}", None),
+            ("signedIn", f"await {chain}.run(req); {run}", "found"),
+            (
+                "signedIn",
+                f"await {chain}.run(req); const errors = validationResult(req); "
+                f"res.json(errors.array()); {run}",
+                "check",
+            ),
+            ("signedIn", f"await {chain}.run(req); {run}; {test}", "found"),
+            (
+                chain,
+                f"if (validationResult(req).isEmpty()) return res.end(); {run}",
+                "check",
+            ),
+            ("signedIn", f"{old}; if (errors) return res.end(); {run}", None),
+            ("signedIn", f"{old}; if (errors) console.log(errors); {run}", "found"),
+            ("signedIn", f"{old}; {run}; if (errors) return res.end()", "found"),
+            (f"oneOf([{chain}, query('id').isInt()]), answers", run, "check"),
+            ("query('name').not().isAlphanumeric(), answers", run, "check"),
+            ("query('other').isAlphanumeric(), answers", run, "found"),
+            ("query('name').notEmpty(), answers", run, "found"),
+        )
+        for before, body, expected in cases:
+            text = (
+                f"{EXPRESS}const {{ exec }} = require('child_process')\n"
+                "const { query, oneOf, validationResult } = require('express-validator')\n"
+                f"{steps}app.get('/a', {before}, async (req, res) => {{ {body} }})\n"
+            )
+            with self.subTest(before=before, body=body):
+                entries = [
+                    entry["certainty"]
+                    for entry in found({"app.js": text})
+                    if entry["class"] == "command-injection"
+                ]
+                self.assertEqual(entries, [expected] if expected else [])
+
+    def test_a_check_of_the_project_before_the_handler(self):
+        self.routes(
+            "const { exec } = require('child_process')\n"
+            "const stops = (req, res, next) => {\n"
+            "  if (!/^[a-z0-9]{1,20}$/.test(req.query.a)) return res.sendStatus(400)\n"
+            "  next()\n}\n"
+            "const half = (req, res, next) => {\n"
+            "  if (req.query.fast) return next()\n"
+            "  if (!/^[a-z0-9]{1,20}$/.test(req.query.a)) return res.sendStatus(400)\n"
+            "  next()\n}\n"
+            "app.get('/a', stops, (req, res) => exec('ls ' + req.query.a))\n"
+            "app.get('/b', stops, (req, res) => exec('ls ' + req.query.b))\n"
+            "app.get('/c', half, (req, res) => exec('ls ' + req.query.a))\n"
+            "app.use('/rooms', stops, require('./rooms'))\n",
+            ("found", "app.js", 12),
+            ("found", "app.js", 13),
+            ("found", "rooms.js", 4),
+            **{
+                "rooms.js": (
+                    "const { exec } = require('child_process')\n"
+                    "const router = require('express').Router()\n"
+                    "router.get('/a', (req, res) => exec('ls ' + req.query.a))\n"
+                    "router.get('/b', (req, res) => exec('ls ' + req.query.b))\n"
+                    "module.exports = router\n"
+                )
+            },
+        )
+
+    def test_routers_and_later_writes(self):
+        answer = "async (req, res) => {\n  res.json(await User.findOne({ token: req.body.a }))\n}"
+        self.routes(
+            "const express = require('express')\n"
+            "const texts = (req, res, next) => { req.body.a = String(req.body.a); next() }\n"
+            "const back = (req, res, next) => { req.body.a = req.body.raw; next() }\n"
+            "const four = express.Router()\nconst five = express.Router()\n"
+            "four.use(texts)\n"
+            f"four.post('/a', {answer})\n"
+            f"five.post('/a', {answer})\n"
+            f"app.post('/b', texts, back, {answer})\n"
+            f"app.post('/c', back, texts, {answer})\n"
+            "const six = express.Router()\n"
+            f"six.post('/a', {answer})\n"
+            "app.use('/six', texts, six)\n",
+            ("found", "app.js", 11),
+            ("found", "app.js", 14),
+        )
+
+    def test_middleware_that_lets_some_values_pass(self):
+        test = "!/^[a-z]+$/.test(req.body.a)"
+        for middleware, expected in (
+            (f"if ({test}) return res.sendStatus(400); next()", []),
+            (f"if ({test}) res.status(400); next()", ["found"]),
+            (
+                f"if ({test}) return res.sendStatus(400); "
+                "req.body.a = req.body.b; next()",
+                ["found"],
+            ),
+            ("if (req.query.x) req.body.a = String(req.body.a); next()", ["found"]),
+            ("if (!req.body.a) req.body.a = 'x'; next()", ["found"]),
+            ("if (req.body.a) req.body.a = String(req.body.a); next()", []),
+            ("next(); req.body.a = 'x'", ["found"]),
+            ("req.body.a.trim(); next()", []),
+            ("req.body.a.trim?.(); next()", ["found"]),
+            ("if (req.query.x) req.body.a = req.body.b; next()", ["found"]),
+            ("req.body.a = String(req.body.a); next()", []),
+        ):
+            text = (
+                f"{EXPRESS}const {{ User }} = require('./user')\n"
+                f"const before = (req, res, next) => {{ {middleware} }}\n"
+                "app.post('/a', before, async (req, res) => {\n"
+                "  res.json(await User.findOne({ token: req.body.a }))\n})\n"
+            )
+            user = "exports.User = require('mongoose').model('User', {})\n"
+            with self.subTest(middleware=middleware):
+                entries = found({"app.js": text, "user.js": user})
+                self.assertEqual([e["certainty"] for e in entries], expected)
+
+    def test_a_parser_that_the_app_chooses(self):
+        for line, expected in (("", []), ("app.set('query parser', 'extended')", [6])):
+            files = {
+                "package.json": json.dumps({"dependencies": {"express": "5.1.0"}}),
+                "user.js": "exports.User = require('mongoose').model('User', {})\n",
+                "app.js": (
+                    f"{EXPRESS}const {{ User }} = require('./user')\n{line}\n"
+                    "app.get('/a', async (req, res) => {\n"
+                    "  res.json(await User.findOne({ token: req.query.a }))\n})\n"
+                ),
+            }
+            with self.subTest(line=line):
+                entries = scan(files)["entries"]
+                lines = [e["line"] for e in entries if e["class"] == "sql-injection"]
+                self.assertEqual(lines, expected)
+
+    def test_a_version_that_is_not_written_down(self):
+        settings = {"peerDependencies": {"express": "^4"}, "dependencies": {"pg": "8"}}
+        entries = scan(
+            {
+                "package.json": json.dumps(settings),
+                "user.js": "exports.User = require('mongoose').model('User', {})\n",
+                "app.js": (
+                    f"{EXPRESS}const {{ User }} = require('./user')\n"
+                    "app.get('/a', async (req, res) => {\n"
+                    "  res.json(await User.findOne({ token: req.query.a }))\n})\n"
+                ),
+            }
+        )["entries"]
+        lines = [e["line"] for e in entries if e["class"] == "sql-injection"]
+        self.assertEqual(lines, [5])
+
+    def test_a_host_and_a_table_that_prove_nothing(self):
+        guard = "if (!new RegExp(`^https://${%s}/`).test(req.body.url)) return\n"
+        for host, line in (("req.body.host", ("ssrf", 2)), ("process.env.HOST", None)):
+            body = guard % host + "await fetch(req.body.url)"
+            with self.subTest(host=host):
+                self.handler(body, *([line] if line else []))
+        for pattern, safe in (
+            (r"/^https:\/\/a\.com\//", True),
+            (r"/^https:\/\/a\.com\/|^https:\/\/b\.com\//", True),
+            (r"/^https:\/\/a\.com\/|x/", False),
+            (r"/^https:\/\/a\.com\//m", False),
+            ("new RegExp(`^https://${process.env.HOST}/|x`)", False),
+            ("new RegExp(`^https://${process.env.HOST}/`, 'm')", False),
+        ):
+            body = (
+                f"if (!{pattern}.test(req.body.url)) return\nawait fetch(req.body.url)"
+            )
+            with self.subTest(pattern=pattern):
+                self.handler(body, *([] if safe else [("ssrf", 2)]))
+        for flag in ("", "m"):
+            body = f"if (!/^[a-z]+$/{flag}.test(req.body.a)) return\nexec('ls ' + req.body.a)"
+            with self.subTest(flag=flag):
+                self.handler(
+                    body,
+                    *([("command-injection", 2)] if flag else []),
+                    head="const { exec } = require('child_process')\n",
+                )
+        for signs, expected in (
+            ("{ '<': '&lt;', '>': '&gt;' }", []),
+            ("{ '<': '<', '>': '&gt;' }", ["found"]),
+            ("require('far-away')", ["check"]),
+        ):
+            text = (
+                f"{EXPRESS}const SIGNS = {signs}\n"
+                "const safe = (t) => t.replace(/[&<>\"']/g, (c) => SIGNS[c])\n"
+                "app.get('/a', (req, res) => { res.send(`<p>${safe(req.query.a)}`) })\n"
+            )
+            with self.subTest(signs=signs):
+                entries = found({"app.js": text})
+                self.assertEqual([e["certainty"] for e in entries], expected)
+
+    def test_a_schema_before_the_handler(self):
+        self.routes(
+            "const { exec } = require('child_process')\n"
+            "const { z } = require('zod')\n"
+            "const { validate } = require('./validate')\n"
+            "const schema = z.object({ a: z.string(), n: z.number() })\n"
+            "app.post('/a', validate(schema), async (req, res) => {\n"
+            "  await User.findOne({ token: req.body.a })\n"
+            "  await User.findOne({ token: req.body.other })\n"
+            "  exec('ls ' + req.body.n)\n"
+            "  exec('ls ' + req.body.a)\n"
+            "  res.json(1)\n})\n",
+            ("check", "app.js", 7),
+            ("found", "app.js", 9),
+            **{
+                "validate.js": (
+                    "exports.validate = (schema) => async (req, res, next) => {\n"
+                    "  try {\n    const parsed = schema.parse(req.body)\n"
+                    "    req.body = parsed\n    next()\n"
+                    "  } catch (error) { next(error) }\n}\n"
+                )
+            },
+        )
+
+    def test_what_an_operator_can_do(self):
+        self.routes(
+            "app.post('/a', async (req, res) => {\n"
+            "  const { email, id, code, zipCode, name } = req.body\n"
+            "  await User.findOne({ email })\n"
+            "  await User.findOne({ _id: id })\n"
+            "  await User.findOne({ 'reset.code': code })\n"
+            "  await User.findOne({ $or: [{ zipCode }, { password: code }] })\n"
+            "  await User.find({ owner_id: id })\n"
+            "  await User.find({ zipCode })\n"
+            "  await User.deleteMany({ post: id })\n"
+            "  await User.deleteMany({ post: id, by: req.user.id })\n"
+            "  await User.findOne(req.body)\n"
+            "  if (!/^\\S+@\\S+$/.test(email)) return\n"
+            "  await User.findOne({ email })\n"
+            "  if (NAMES.includes(name.toLowerCase())) return\n"
+            "  res.json(await User.findOne({ name, userName: name }))\n})\n",
+            ("check", "app.js", 3),
+            ("found", "app.js", 5),
+            ("found", "app.js", 6),
+            ("check", "app.js", 7),
+            ("found", "app.js", 9),
+            ("found", "app.js", 11),
+        )
+
+    def test_the_query_of_a_request_by_version(self):
+        text = (
+            "app.get('/a', async (req, res) => {\n"
+            "  res.json(await User.findOne({ token: req.query.token }))\n})\n"
+        )
+        user = "exports.User = require('mongoose').model('User', {})\n"
+        for version, expected in (
+            ("^4.18.2", [5]),
+            ("^5.1.0", []),
+            ("latest", [5]),
+            ("^5 || ^4", [5]),
+        ):
+            files = {
+                "package.json": json.dumps({"dependencies": {"express": version}}),
+                "user.js": user,
+                "app.js": f"{EXPRESS}const {{ User }} = require('./user')\n{text}",
+            }
+            entries = scan(files)["entries"]
+            lines = [e["line"] for e in entries if e["class"] == "sql-injection"]
+            self.assertEqual(lines, expected, version)
+
+    def test_calls_that_never_come_back(self):
+        for name in ("a.js", "a.ts"):
+            self.check(
+                {
+                    name: (
+                        "import { notFound, redirect } from 'next/navigation'\n"
+                        "import { exec } from 'child_process'\n"
+                        "import express from 'express'\nconst app = express()\n"
+                        "app.get('/a', (req, res) => {\n  const id = req.query.id\n"
+                        "  if (!/^[a-z]+$/.test(id)) notFound()\n  exec(`a ${id}`)\n})\n"
+                        "app.get('/b', (req, res) => {\n  const id = req.query.id\n"
+                        "  if (!/^[a-z]+$/.test(id)) console.log('no')\n  exec(`a ${id}`)\n})\n"
+                    )
+                },
+                ("command-injection", name, 13),
+            )
+
+    def test_values_that_are_known(self):
+        self.routes(
+            "const { exec } = require('child_process')\n"
+            "app.post('/a', async (req, res) => {\n"
+            "  const { name, id, other } = req.body\n"
+            "  const known = (await stored()).find((one) => one.name === name)\n"
+            "  if (!known) return\n"
+            "  exec(`rm ${name}`)\n"
+            "  const row = await prisma.user.findUnique({ where: { id } })\n"
+            "  if (!row) return\n"
+            "  exec(`rm ${id}`)\n"
+            "  exec(`rm ${other}`)\n})\n",
+            ("check", "app.js", 9),
+            ("found", "app.js", 10),
+        )
+
+    def test_a_look_up_that_refuses(self):
+        self.check(
+            {
+                "a.ts": (
+                    "import fs from 'fs'\nimport { spawn, exec } from 'child_process'\n"
+                    "import express from 'express'\nconst app = express()\n"
+                    "const findKnown = async (id: string) => {\n"
+                    "  const row = (await rows()).find((one) => one.id === id)\n"
+                    "  if (!row) throw new Error('No')\n  return row\n}\n"
+                    "async function loadRow(id: string) { return await findKnown(id) }\n"
+                    "app.post('/a', async (req, res) => {\n"
+                    "  const row = await loadRow(req.body.id)\n"
+                    "  fs.rmSync('/a/' + req.body.id)\n"
+                    "  fs.rmSync('/a/' + req.body.other)\n})\n"
+                    "const running = globalThis.all ?? (globalThis.all = new Map())\n"
+                    "app.post('/b', (req, res) => {\n"
+                    "  const child = spawn('a', ['b', req.body.c])\n"
+                    "  running.set(req.body.id, { child, pid: child.pid })\n"
+                    "  exec(`kill ${running.get(req.body.id).pid}`)\n})\n"
+                )
+            },
+            ("path-traversal", "a.ts", 14),
+        )
+
+    def test_a_raw_answer_without_a_type_is_a_question(self):
+        text = (
+            "const http = require('http')\nhttp.createServer((req, res) => {\n"
+            "  const a = new URL(req.url, 'http://a.example').searchParams.get('a')\n"
+            "  if (req.headers.raw) return res.end(a)\n"
+            "  res.end(`<p>${a}`)\n})\n"
+        )
+        found_here = [(e["certainty"], e["line"]) for e in found({"a.js": text})]
+        self.assertEqual(sorted(found_here), [("check", 4), ("found", 5)])
+
+    def test_a_hash_stays_on_the_page(self):
+        self.check(
+            {
+                "a.ts": (
+                    "const hash = window.location.hash\n"
+                    "if (hash.startsWith('#row-')) window.location.replace(hash)\n"
+                    "window.location.replace(window.location.search)\n"
+                    "window.location.replace(window.location.hash.slice(1))\n"
+                )
+            },
+            ("open-redirect", "a.ts", 4),
+        )
+
+    def test_the_key_in_a_map_is_not_its_value(self):
+        self.handler(
+            "const { id, name } = req.body\n"
+            "running.set(id, { pid: start().pid, name })\n"
+            "exec(`kill ${running.get(id).pid}`)\n"
+            "exec(`kill ${running.get(id).name}`)",
+            ("command-injection", 4),
+            head="const { exec } = require('child_process')\nconst running = new Map()",
+        )
+
+    def test_patterns_with_a_choice_or_a_length(self):
+        self.handler(
+            "const { host, disk, any } = req.body\n"
+            "if (!/^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$/.test(host)) return\n"
+            "if (!/^\\/dev\\/(?:sd[a-z]+|nvme\\d+n\\d+)$/.test(disk)) return\n"
+            "if (!/^[a-z]+$|b/.test(any)) return\n"
+            "exec(`a ${host} ${disk}`)\n"
+            "fs.readdirSync(`/sys/${disk}/${host}`)\n"
+            "exec(`a ${any}`)",
+            ("command-injection", 7),
+            head="const { exec } = require('child_process')\nconst fs = require('fs')",
+        )
+
+    def test_checks_with_what_no_visitor_chooses(self):
+        self.check(
+            {
+                "app.ts": (
+                    "import fs from 'fs'\nimport path from 'path'\n"
+                    "import express from 'express'\nconst app = express()\n"
+                    "function serve(folder: string, name: string) {\n"
+                    "  const root = path.resolve(folder)\n"
+                    "  const full = path.resolve(root, name)\n"
+                    "  if (!full.startsWith(root + path.sep) && full !== root) return\n"
+                    "  return fs.readFileSync(full)\n}\n"
+                    "app.get('/a', (req, res) => { serve('/a', req.query.a) })\n"
+                    "function own(next: string) {\n"
+                    "  return /^\\/(?!\\/|\\\\)/.test(next) ? next : '/'\n}\n"
+                    "app.get('/b', (req, res) => res.redirect(own(req.query.a)))\n"
+                    "const SIGNS = { '&': '&amp;', '<': '&lt;', '>': '&gt;' }; "
+                    "const escaped = (t: string) => t.replace(/[&<>\"']/g, (c) => SIGNS[c])\n"
+                    "app.get('/c', (req, res) => { res.send(`<p>${escaped(req.query.a)}`) })\n"
+                    "app.get('/d', (req, res) => { res.send(`<p>${req.query.a}`) })\n"
+                )
+            },
+            ("xss", "app.ts", 18),
+        )
+
+    def test_names_of_uploads_and_objects_as_answers(self):
+        head = (
+            "const fs = require('fs')\nconst path = require('path')\n"
+            "const upload = require('multer')()\n"
+        )
+        body = (
+            "fs.writeFileSync(path.join('/a', req.file.originalname), 'x')\n"
+            "const page = { title: req.body.title }\n"
+            "if (req.body.b) return res.send(page)\n"
+            "res.send(req.body.html)"
+        )
+        self.handler(body, ("xss", 4), head=head)
+        self.handler(
+            body,
+            ("path-traversal", 1),
+            ("xss", 4),
+            head=head.replace("()", "({ preservePath: true })"),
+        )
+
+    def test_text_of_a_model(self):
+        entries = found(
+            {
+                "a.tsx": (
+                    "import { marked } from 'marked'\n"
+                    "import { useCompletion } from 'ai/react'\n"
+                    "export function A() {\n"
+                    "  const { completion } = useCompletion({ api: '/a' })\n"
+                    "  return <p dangerouslySetInnerHTML={{ __html: marked(completion) }} />\n}\n"
+                )
+            }
+        )
+        self.assertEqual([(e["certainty"], e["line"]) for e in entries], [("check", 5)])
+
+    def test_a_pattern_with_the_own_host_in_it(self):
+        self.handler(
+            "const url = String(req.query.url)\n"
+            "if (new RegExp(`^https://(?:[a-z0-9-]+\\\\.)?${HOST}/`, 'i').test(url)) await fetch(url)\n"
+            "if (new RegExp(`^https://${HOST}`).test(url)) await fetch(url)\n"
+            "if (new RegExp(HOST).test(url)) await fetch(url)",
+            ("ssrf", 3),
+            ("ssrf", 4),
+            head="const HOST = process.env.HOST",
+        )
+
     def test_every_part_of_a_new_function(self):
         self.handler(
             "const rule = new Function('price', `return ${req.body.rule}`)\n"
@@ -311,9 +885,9 @@ class Inside(Flow):
     def test_what_input_can_get_to_comes_first(self):
         first, settle = [], weakness_flow.Flow.settle
 
-        def watched(flow, units):
+        def watched(flow, units, **more):
             first.append([flow.units[key].name for key in units])
-            return settle(flow, units)
+            return settle(flow, units, **more)
 
         with (
             patch.object(weakness_flow, "MANY", 0),
@@ -702,7 +1276,7 @@ class Quiet(Flow):
         head = (
             "const mongoose = require('mongoose')\n"
             "const User = mongoose.model('User', new mongoose.Schema({}))\n"
-            "const find = (id) => User.findOne({ 'plan.id': id })\n"
+            "const find = (id) => User.findOne({ 'plan.token': id })\n"
             "const page = (res, data) => res.render('users', data)"
         )
         self.handler(
@@ -720,7 +1294,7 @@ class Quiet(Flow):
             "const OFF = process.env.OFF === 'true'\n"
             "async function handle(body) {\n"
             "  if (!OFF) { await verifyWebhook(body) }\n"
-            "  const { id } = body\n  await User.findOne({ id })\n}\n"
+            "  const { token } = body\n  await User.findOne({ token })\n}\n"
             "app.post('/hook', async (req, res) => handle(req.body))\n"
         )
         (entry,) = scan({"app.js": text})["entries"]

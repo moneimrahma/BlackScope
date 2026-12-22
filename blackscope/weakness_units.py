@@ -95,6 +95,7 @@ NAMES = "**"
 FILLS = frozenset(
     "append add push extend insert unshift update set setdefault appendleft".split()
 )
+KEYED = frozenset(("insert", "set", "setdefault"))  # the first argument is the place
 # What a loop over an object gives in Python: the entries of a list, but the names in a
 # dictionary, and whoever wrote those chose them.
 KEYS = "*keys"
@@ -111,6 +112,8 @@ ADDRESSES = {
 }
 WORKED_OUT = "no dots left"  # a label: path.join and the like took .. away
 OAUTH = "address of a client"  # a label for redirect_uri
+MODEL = "model"  # the kind of input that a language model wrote
+DOUBT = "checked before"  # something looked at it that is not understood
 HOSTED = frozenset(("ssrf", "open-redirect"))
 # Input that is safe for every rule once its origin was compared.
 POSTED = "Input: message of another window"
@@ -185,16 +188,38 @@ CUTS = re.compile(
     r"(?i)(?:remove|strip|drop|cut)_?(?:prefix|suffix|slash|space|white|leading|trailing)"
 )
 WRAPS = frozenset("str Path PurePath realpath abspath normpath String".split())
+# Methods that only a text has in JavaScript. Behind such a call, x is no object.
+TEXTUAL = frozenset(
+    "toLowerCase toUpperCase trim trimStart trimEnd split startsWith endsWith replace "
+    "replaceAll padStart padEnd localeCompare charAt charCodeAt substring normalize".split()
+)
+# Functions that often refuse what they get, although their result is used.
+REFUSES = re.compile(
+    r"(?:assert|ensure|validate|check|verify|require|must|find|get|load|fetch|resolve)[A-Z]"
+)
+# Of express-validator. Up to version 5, no errors were nothing instead of an object.
+RESULT = "validationResult"
+ERRORS = frozenset(("validationErrors", "asyncValidationErrors"))
+ASKED, SEEN, STOPS, INSIDE, GOES = "asked", "seen", "stops", "inside", "goes"
+# Among the variables: whether it had errors. met() keeps these if all ways have them.
+VALID, FAULTY = "valid(", "faulty("
+NOTES = re.compile(r"(?i)^(?:console|log|logger)\b")
 # Behind the name of a parameter: what the caller gave, before url = url.strip().
 FIRST = " at first"
+SCRIPTS = ("javascript", "typescript")
 # Methods whose result a framework uses itself, as if they had a decorator.
 ANSWERS = frozenset(
     "get post put patch delete get_redirect_url get_success_url".split()
 )
 # Calls that never come back.
 ENDS = {
-    "python": {"abort", "exit", "quit", "sys.exit", "os._exit", "flask.abort"},
-    "javascript": {"process.exit", "notFound", "redirect", "permanentRedirect"},
+    "python": frozenset("abort exit quit sys.exit os._exit flask.abort".split()),
+    **dict.fromkeys(
+        SCRIPTS,
+        frozenset(
+            "process.exit notFound redirect permanentRedirect unauthorized forbidden".split()
+        ),
+    ),
 }
 
 
@@ -250,12 +275,13 @@ def tidy(unit, same):
         for name, value in table.items():
             table[name] = ordered(value)
     unit.words = one(unit.words)
-    for table in (unit.done, unit.holds):
+    for table in (unit.done, unit.holds, unit.passes, unit.kept):
         for key, labels in table.items():
             table[key] = one(labels)
     for number, values in unit.marks.items():
         unit.marks[number] = [ordered(value) for value in values]
-    for name in ("defaults", "types", "vars", "holds", "done", "lines", "marks"):
+    names = "defaults types vars holds done lines marks passes kept"
+    for name in names.split():
         if not getattr(unit, name):
             setattr(unit, name, same.setdefault("nothing", {}))
 
@@ -313,6 +339,23 @@ def later(place, key):
     if place[:1] != "+" or not key.isdecimal() or not place[1:].isdecimal():
         return False
     return len(key) > 2 or int(key) >= int(place[1:])
+
+
+def written_pattern(args):
+    """new RegExp(`^https://${HOST}/`, "i") as /^https:\\/\\/\\0\\//i"""
+    parts = [
+        [
+            one.value if isinstance(one, Const) else UNKNOWN
+            for one in (node.items if isinstance(node, Join) else [node])
+        ]
+        for node in args[:2]
+    ]
+    if not parts or not all(isinstance(p, str) for part in parts for p in part):
+        return None
+    text, flags = ("".join(part) for part in (*parts, [])[:2])
+    if not text.replace(UNKNOWN, "") or UNKNOWN in flags:
+        return None
+    return "/" + re.sub(r"\\?/", r"\\/", text)[:MAX_TEXT] + "/" + flags
 
 
 def read(value, key):
@@ -383,13 +426,14 @@ def put_path(value, path, item):
 PIECE = re.compile(r"(\[(?:[^\]\\]|\\.)*\]|\\[wd]|[\w-])([*?]|\{0)?(.*)", re.DOTALL)
 
 
-NOT_NEXT = re.compile(r"\(\?!(\[(?:[^\]\\]|\\.)*\]|/)\)")
+NOT_NEXT = re.compile(r"\(\?!(\[(?:[^\]\\]|\\.)*\]|/(?:\|\\\\)?|\\\\\|/)\)")
 
 
 def own_path(pattern):
     """What a regular expression without its ^ says about an address: /[a-z]+ is a path
     of the same site. //host and /\\host are not, so the second character decides."""
-    if not pattern.startswith("/") or "|" in re.sub(r"\[[^\]]*\]", "", pattern):
+    whole = re.sub(r"\[[^\]]*\]|^/\(\?![^()]*\)", "", pattern)
+    if not pattern.startswith("/") or "|" in whole:
         return NOTHING
     rest, found = pattern[1:], {"begins with /"}
     if rest in ("$", "\\Z"):
@@ -532,6 +576,15 @@ class Unit:
     outer: tuple | None = None  # the id of the unit around it
     gives: tuple = ()  # names of the type that is written for its result
     plain: bool = False  # a static method, which does not get its object
+    # {(number of a parameter, *path): labels that hold wherever middleware calls next()}
+    passes: dict = field(default_factory=dict)
+    # What it does with the result of express-validator: ASKED if it looks at it, SEEN if
+    # that was understood, and STOPS if next() or the end is only reached without errors.
+    # INSIDE if something else happens only then, and ("loose", part, field) for what is
+    # used elsewhere. GOES if it calls next() itself.
+    valid: frozenset = NOTHING
+    # The same as passes for what middleware sets, where it is still what the visitor sent
+    kept: dict = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -632,6 +685,7 @@ class Body:
         self.exits = []  # values of the parameters where the function returns
         self.results = {True: [], False: []}
         self.leaving = []  # variables where a loop is left early
+        self.passing = []  # variables where next() is called
         self.owner = None
         self.sites = {}
         self.nexts = {}
@@ -654,6 +708,7 @@ class Body:
             values = [e.get(name + FIRST, e.get(name)) for e in self.exits]
             unit.done[number] = self.common(values, base)
         self.parts(unit.done, self.exits)
+        self.handed_on()
         for result, found in self.results.items():
             if not found:
                 continue
@@ -664,6 +719,54 @@ class Body:
                 labels = self.common(values, base)
                 if labels:
                     unit.holds[number, result] = labels
+
+    def handed_on(self):
+        """What is known about a request where middleware lets it pass."""
+        unit, rows = self.unit, []
+        for env in self.passing:
+            rows.append({})
+            for value in env.values():
+                for at, base, path, *_ in value:
+                    if (
+                        base[:2] != ("param", unit.id)
+                        or not path
+                        or at not in ((), path)
+                    ):
+                        continue
+                    here = value
+                    for key in at:  # with what it is where nothing looked at it
+                        here = read(here, key)
+                    labels = [e[5] for e in here if e[:3] == ((), base, path)]
+                    if len(labels) == len(here):
+                        clean = frozenset.intersection(*labels)
+                        place = base[2], *path
+                        rows[-1][place] = rows[-1].get(place, NOTHING) | clean
+        for place in set.intersection(*map(set, rows)) if rows else ():
+            if labels := frozenset.intersection(*(row[place] for row in rows)):
+                unit.passes[place] = labels
+        if self.passing:
+            unit.valid |= {GOES}
+        ends = self.passing or self.exits
+        for target, path, _ in unit.effects:
+            for at, base, inner, *_ in target:
+                if not at and base[:2] == ("param", unit.id):
+                    self.still(ends, base, (*inner, *path))
+        if ends and all(VALID in env for env in ends):
+            unit.valid |= {STOPS}
+
+    def still(self, ends, base, path):
+        """What holds for a field that is set, but not on all ways to these places."""
+        for env in ends:
+            here = (
+                NOTHING if env is None else env.get(self.unit.params[base[2]], NOTHING)
+            )
+            for key in path:
+                here = read(here, key)
+            for item in here:
+                if item[:3] == ((), base, path):
+                    place = base[2], *path
+                    known = self.unit.kept.get(place, item[5])
+                    self.unit.kept[place] = known & item[5]
 
     def parts(self, table, exits, *result):
         """The same for { url, base } as a parameter, and for data["url"]."""
@@ -773,6 +876,8 @@ class Body:
             self.within_folder(node, ("done", self.unit.id, number, -1))
         if VERIFIES.search((dotted(node.func) or "").rpartition(".")[2]):
             self.vouched()
+        if isinstance(node.func, Attr) and node.func.name == "throw":
+            self.accepted(node.func, True)
         if dotted(node.func) in ENDS.get(self.builder.language, ()):
             self.thrown += 1
             self.env = None
@@ -784,6 +889,51 @@ class Body:
         for source in sources:
             if self.key(source):
                 self.label(source, frozenset((label,)))
+
+    def judged(self, node):
+        """The functions this is a result of, such as validationResult."""
+        if isinstance(node, Name):
+            numbers = {
+                e[1][2] for e in self.env.get(node.name, ()) if e[1][0] == "call"
+            }
+        else:
+            numbers = {self.sites.get(id(node))} - {None}
+        for number in [*numbers]:  # const errors = validationResult(req).array()
+            if (site := self.unit.sites[number]).name == "array":
+                numbers |= {e[1][2] for e in site.func if e[1][0] == "call"}
+        sites = [self.unit.sites[number] for number in numbers]
+        names = {site.name for site in sites} | {
+            str(key).rpartition(".")[2]
+            for site in sites
+            for _, base, path, *_ in site.func
+            for key in (base[1], *path)
+        }
+        return names
+
+    def errors(self, node, holds):
+        """const errors = req.validationErrors(); if (errors) return"""
+        if isinstance(node, (Name, Call)) and self.judged(node) & ERRORS:
+            self.unit.valid |= {SEEN}
+            self.env[FAULTY if holds else VALID] = NOTHING
+
+    def accepted(self, node, holds):
+        """errors.isEmpty(), errors.array().length and errors.throw()"""
+        name, base = node.name, node.base
+        if name == "length":
+            name, holds = "isEmpty", not holds
+        if name in ("isEmpty", "throw") and RESULT in self.judged(base):
+            self.unit.valid |= {SEEN}
+            self.env[VALID if holds else FAULTY] = NOTHING
+
+    def counts(self, node, holds):
+        """errors.length > 0"""
+        left, right = node.items[:2]
+        if isinstance(left, Attr) and left.name == "length":
+            test = node.operators[0], getattr(right, "value", None)
+            if test in ((">", 0), ("!=", 0), (">=", 1)):
+                self.accepted(left, holds)
+            elif test in (("==", 0), ("<", 1), ("<=", 0)):
+                self.accepted(left, not holds)
 
     def vouched(self):
         """A signature or a secret is right. Everything that came with it is, too."""
@@ -1400,6 +1550,8 @@ class Body:
         node = self.test(node)
         if self.env is None or node is None:
             return
+        if self.builder.language in SCRIPTS:
+            self.errors(node, holds)
         if isinstance(node, Not):
             self.assume(node.item, not holds)
         elif isinstance(node, Assign):
@@ -1422,13 +1574,20 @@ class Body:
                 self.env = self.met(*ends)
         elif isinstance(node, Compare) and len(node.items) == 2:
             self.compared(node, holds)
+            self.counts(node, holds)
         elif isinstance(node, Call):
             number = self.sites.get(id(node))
+            if isinstance(node.func, Attr):
+                self.accepted(node.func, holds)
             if dotted(node.func) in ("any", "all") and len(node.args) == 1:
                 some = node.args[0]
                 if isinstance(some, Listing) and (holds or node.func.name == "any"):
                     self.assume(some.items[-1], holds)
-            if isinstance(node.func, Attr) and node.func.name in ("some", "every"):
+            if isinstance(node.func, Attr) and node.func.name in (
+                "some",
+                "every",
+                "find",
+            ):
                 self.each(node, holds)
             if dotted(node.func) == "len" and len(node.args) == 1:
                 inner = node.args[0]
@@ -1453,12 +1612,17 @@ class Body:
                 if self.builder.language == "python" and node.func.name in FOLDERS:
                     if not self.key(node.func.base):
                         self.within_folder(node, *self.tested(number, -1, holds))
+        elif isinstance(node, Attr) and node.name == "length":
+            self.accepted(node, holds)
         elif isinstance(node, Attr) and node.name in HOSTS:
             if not holds:
                 self.hosted(node)
         elif isinstance(node, Attr) and node.name in ADDRESSES:
             if holds == ADDRESSES[node.name]:
                 self.hosted(node)
+        elif isinstance(node, Attr) and self.builder.language in SCRIPTS:
+            if not holds and self.key(node):
+                self.label(node, frozenset(("*", "text")), 3)  # nothing is in it
         elif self.key(node) and isinstance(node, Name):
             if not holds:
                 self.label(node, frozenset(("*",)), 3)  # nothing is in it
@@ -1500,8 +1664,12 @@ class Body:
         """(name, value) of the variables in an object that is written in a call."""
         node = node.value if isinstance(node, Typed) else node
         for key, item in node.pairs if isinstance(node, Table) else ():
-            if isinstance(key, Const) and self.key(item):
+            if not isinstance(key, Const):
+                continue
+            if self.key(item):
                 yield str(key.value), item
+            for _, inner in self.fields(item):
+                yield str(key.value), inner
 
     def hosted(self, node):
         """The host in an address is empty, or one that is known."""
@@ -2156,8 +2324,18 @@ class Body:
             # Only once, or a long a().b().c() would take twice the time at each dot.
             before = self.value(node.func.base)
             func = self.part(node.func, before)
+            if node.func.name in TEXTUAL and self.builder.language in SCRIPTS:
+                if not node.func.maybe:
+                    self.label(node.func.base, frozenset(("text",)))
         else:
             func = self.value(node.func)
+        if isinstance(node.func, Name) and node.func.name == "RegExp":
+            if text := written_pattern(node.args):
+                base = "pattern", text
+                if UNKNOWN in text:  # with the call, which says what is put in
+                    made = [(self.value(item), False) for item in node.args[:1]]
+                    base += next(iter(self.site(node, func, made, {})))[1][1:]
+                return frozenset((entry(base),))
         args, named = [], {}
         for item in node.args:
             if isinstance(item, Pairs):
@@ -2175,6 +2353,10 @@ class Body:
         if isinstance(node, Awaited):
             self.unit.sites[next(iter(result))[1][2]].awaited = True
         self.handed(node, args, result)
+        if self.builder.language in SCRIPTS:
+            self.watched(node, args)
+        if REFUSES.match((dotted(node.func) or "").rpartition(".")[2]):
+            self.returned(node, next(iter(result), None))
         if self.repeats and (same := self.repeated(node)) in self.env:
             return self.env[same]
         python = self.builder.language == "python"
@@ -2190,7 +2372,8 @@ class Body:
             and not self.hashes(node.func.base)
             and not (python and self.stores(node, args))
         ):
-            values = [v for v, _ in args] + [*named.values()]
+            put = args[1:] if node.func.name in KEYED and len(args) > 1 else args
+            values = [v for v, _ in put] + [*named.values()]
             if node.func.name == "update" and python:
                 for name, value in named.items():
                     if name != NAMES:
@@ -2230,6 +2413,34 @@ class Body:
             places = [int(e[0][0]) for e in base if e[0] and e[0][0].isdecimal()]
             self.nexts[id(node)] = str(max(places) + 1) if places else EVERY
         return self.nexts[id(node)]
+
+    def watched(self, node, args):
+        """Where middleware goes on, and where it asks for the errors of a check."""
+        name, params = dotted(node.func) or "", self.unit.params
+        last = name.rpartition(".")[2]
+        if last in (RESULT, "getValidationResult", *ERRORS):
+            self.unit.valid |= {ASKED}
+        elif self.env is not None:
+            if len(params) > 2 and name == params[-1] and not node.args:
+                self.passing.append(dict(self.env))
+            if VALID in self.env:
+                self.unit.valid |= {INSIDE}
+            elif not NOTES.match(name):
+                self.unit.valid |= {
+                    ("loose", *path[:2])
+                    for value, _ in args
+                    for _, base, path, *_ in value
+                    if base[0] == "param" and len(path) > 1
+                }
+
+    def returned(self, node, result):
+        """const row = findRow(id) ends here, too, if the function refuses the id."""
+        if self.env is None or result is None:
+            return
+        for index, item in enumerate(node.args):
+            if self.key(item):
+                label = "done", self.unit.id, result[1][2], index
+                self.label(item, frozenset((label,)))
 
     def handed(self, node, args, result):
         """fill(box, x): what the function puts into a list or an object made here."""

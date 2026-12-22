@@ -47,6 +47,7 @@ PARTS = {
     "java-settings": "settings of Java applications",
     "java-shapes": "Java code that is a problem by its shape",
     "names": "names across files",
+    "routes": "the routes at which input comes in",
     "settings": "settings of containers, workflows and databases",
     "unsafe": "secrets and unsafe settings in the code",
     **{key: f"the way of input through {name} code" for key, name in LANGUAGES.items()},
