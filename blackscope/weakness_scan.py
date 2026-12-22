@@ -25,6 +25,8 @@ class Project:
         self.parts = {}
         self.paths = tuple(sorted(paths))
         self.names = weakness_names.Names(self.facts(weakness_names.NAME))
+        for path in self.names.left:
+            self.partial(path, "too-complex")
         self._linked = {}
 
     def facts(self, name):

@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 ANY = "any"  # anywhere in the text
 HOST = "host"  # a fixed scheme and host in front of the input make it safe
 START = "start"  # any fixed text in front of the input makes it safe
+FOLDER = "folder"  # anywhere, and two dots alone do harm as well
+TEXT = "text"  # as it is or in a longer text, not only handed to some library
 WHOLE = "whole"  # only the value itself, such as an object used as a query
 ALL = frozenset(("*",))  # in clean: for every rule
 
@@ -32,6 +34,7 @@ class Source:
 
     what: str
     kind: str = "input"
+    clean: frozenset = frozenset()  # rules for which this input is harmless
 
 
 @dataclass(slots=True, frozen=True)
@@ -101,8 +104,19 @@ class Rules:
     kinds: dict = field(default_factory=dict)
     assigned: dict = field(default_factory=dict)
     drops: frozenset = frozenset()
+    # Beginnings of names whose results never hold input as text, such as query builders.
+    builders: tuple = ()
     # Decorators by full name. The arguments of the function below are input.
     handlers: dict = field(default_factory=dict)
+    # {decorator: Sink} for what the function below gives back to the visitor. when
+    # and unless are about the arguments of the decorator.
+    views: dict = field(default_factory=dict)
+    # Methods of unknown objects whose arguments come out again. None means all.
+    carries: frozenset | None = None
+    # Beginnings of names of functions that give back the text they get, or a part of it.
+    texts: tuple = ()
+    # Objects that an operator keeps, such as the path in Path(x) / y.
+    keeps: frozenset = frozenset()
     # {name of a parameter: (library that the file imports, what the parameter is)}
     params: dict = field(default_factory=dict)
     # Calls that call a function they get, by its position, and give back its result.

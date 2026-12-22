@@ -89,6 +89,7 @@ MODULES = {
         "weakness_javascript",
         "weakness_javascript_rules",
         "weakness_names",
+        "weakness_python",
         "weakness_python_rules",
         "weakness_registry",
         "weakness_rules",
