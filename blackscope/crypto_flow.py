@@ -30,7 +30,6 @@ MAX_REPEATS = 12
 MAX_LASTS = 3
 MAX_ROUNDS = 3
 MAX_EARLY = 6
-MAX_PLAIN = 200
 MAX_SCOPES = 40
 MAX_BASES = 20
 MAX_NAME = 200
@@ -228,12 +227,6 @@ class Return(Node):
     value: Node = None
 
 
-# What a function can consist of that keeps nothing from one call to the next.
-PLAIN = {Assign, Block, Branch, Call, Const, Either, Exit, Join, Name, Other, Return}
-# Calls that the readers of Java and Go put around a value. They only look at it.
-AROUND = {"$.quiet", ":compared", ":same"}
-
-
 @dataclass(slots=True, frozen=True)
 class Lit:
     """place: the call that passed it to a function of this file, if one did.
@@ -319,8 +312,6 @@ class Local:
     outside: bool = False
     # Whether it, or what it calls, reads objects that it neither made nor got.
     looks: bool = False
-    # Whether its result is made only of what the same call passed, if that is known.
-    plain: bool | None = None
     # The calls of it, by their id.
     calls: set = field(default_factory=set)
     # The objects for which a value came in, by the id of its place. Empty means any.
@@ -1785,56 +1776,7 @@ class Flow:
             return value
         self._changed()
         self._affect(local, node, passed)
-        if local.plain is None:
-            local.plain = self._is_plain(local.node)
-        value = local.result
-        if local.plain:
-            value = self._here_only(value, local, node, passed)
-        return self._results(value, local, node, passed)
-
-    def _is_plain(self, function):
-        """Whether a function uses nothing but its parameters, its own names and fixed
-        values. Any other one can return what an earlier call of it has left."""
-        found, waiting = [], [*function.body]
-        while waiting:
-            node = waiting.pop()
-            self.steps += 1
-            if type(node) not in PLAIN or len(found) > MAX_PLAIN:
-                return False
-            found.append(node)
-            if isinstance(node, Assign):
-                waiting += (node.target, node.value)
-                if not isinstance(node.target, Name):
-                    return False
-            elif isinstance(node, Call):
-                func = node.func
-                if isinstance(func, Name) and func.name in AROUND:
-                    waiting += [*node.args, *node.named.values()]
-                elif isinstance(func, Attr) and not node.named:
-                    # Such as name.lower() or name.replace("-", "").
-                    if not all(isinstance(arg, Const) for arg in node.args):
-                        return False
-                    waiting.append(func.base)
-                else:
-                    return False
-            elif isinstance(node, Other) and not node.quiet:
-                return False
-            elif isinstance(node, Return):
-                waiting += [node.value] if node.value is not None else []
-            elif isinstance(node, Branch):
-                waiting += [*node.first, *(n for path in node.paths for n in path)]
-            elif isinstance(node, Block):
-                waiting += [*node.body, *node.orelse]
-            elif isinstance(node, (Either, Join, Other)):
-                waiting += node.items
-        outward = self.rules.assigns_outward or self.rules.implicit
-        own = {name for name, _ in function.parameters}
-        own |= {
-            node.target.name
-            for node in found
-            if isinstance(node, Assign) and (node.declares or not outward)
-        }
-        return all(node.name in own for node in found if isinstance(node, Name))
+        return self._results(local.result, local, node, passed)
 
     def _short(self, local, passed):
         """Follow a function that only gets a field with the object it is for."""
