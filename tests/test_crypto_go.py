@@ -736,13 +736,18 @@ again:
 		rsa.GenerateKey(rand.Reader, three) //= RSA qo ?
 		for { three = 1024; continue again }
 	}
-	four := 1024
+	four := 512
 choice:
 	switch n {
-	case 1: for { four = 4096; break choice }
+	case 1: for { four = 1024; break choice }
 	default: four = 3072
 	}
-	rsa.GenerateKey(rand.Reader, four) //= RSA q ?
+	rsa.GenerateKey(rand.Reader, four) //= RSA qo ?
+next:
+	for five := 4096; ; five = 1024 {
+		rsa.GenerateKey(rand.Reader, five) //= RSA qo ?
+		for i := 0; ; i++ { continue next }
+	}
 }
 """)
 
@@ -757,7 +762,12 @@ func f(x bool) {
 	for bits := 4096; ; bits = 1024 {
 		rsa.GenerateKey(rand.Reader, bits) //= RSA qo ?
 		if x { continue }
-		bits = 3072
+		break
+	}
+	for bits := 4096; ; bits = 1024 {
+		rsa.GenerateKey(rand.Reader, bits) //= RSA qo ?
+		switch n { case 1: continue }
+		break
 	}
 }
 """)
@@ -773,8 +783,18 @@ func f(x bool) {
 func g(x bool) error {
 	two := 1024
 	defer func() { rsa.GenerateKey(rand.Reader, two) }() //= RSA qo ?
-	if x { return nil }
+	if x {
+		defer func() { close() }()
+		return nil
+	}
 	two = 4096
+	return nil
+}
+func l(x bool) error {
+	bits := 1024
+	defer func() { rsa.GenerateKey(rand.Reader, bits) }() //= RSA q ?
+	bits = 3072
+	if x { defer func() { close() }(); return nil }
 	return nil
 }
 func h(x bool) error {
@@ -882,7 +902,6 @@ func f(x bool) {
 	var c *ecdh.PrivateKey
 	c, err := load()
 	c.ECDH(peer) //= ECDH q exchange
-	if x { c, err := load(); c.ECDH(peer) }
 	var d *ecdh.PrivateKey
 	d, err = load()
 	d.ECDH(peer) //= ECDH q exchange
@@ -892,6 +911,7 @@ func f(x bool) {
 """)
         self.check("""
 type server struct { key *ecdh.PrivateKey }
+func g(x bool, key *ecdh.PrivateKey) { if x { key, err := load(); key.ECDH(peer) } }
 func f() { a := &server{key: load()}; a.key.ECDH(peer) } //= ECDH q exchange
 """)
 

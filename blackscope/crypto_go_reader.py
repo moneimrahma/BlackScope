@@ -497,9 +497,7 @@ class Reader:
             given.append((own, self.typed(shape)))
         self.results.append([n for n, _ in results])
         self.leaving.append((self.depth + 1, []))
-        outer, self.around = self.around, []
         body = self.within(self.statements) or []
-        self.around = outer
         body = self.last(body, self.leaving.pop()[1])
         self.results.pop()
         # What is written about the results counts where the values are not visible.
@@ -867,8 +865,8 @@ class Reader:
         self.around.pop()
         if last:
             body = [Block(body=body, always=True, label=inner), *last]
-        always = not test or isinstance(test[0], Const) and test[0].value is True
-        loop = Block(body=body, always=always, loop=True, label=label, endless=always)
+        endless = not test or isinstance(test[0], Const) and test[0].value is True
+        loop = Block(body=body, loop=True, label=label, endless=endless)
         heading = [*first, *test] if rest else first
         return [Block(body=[*heading, loop], scoped=True, always=True)]
 
