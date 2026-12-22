@@ -70,6 +70,7 @@ def scan_arguments(add, target="directory of the code to read"):
 
 def root(text):
     """The real directory a person named. Links in what they typed are fine."""
+    require(text, "Name the directory to read")
     try:
         path = Path(text).resolve(strict=True)
     except (OSError, RuntimeError, ValueError):

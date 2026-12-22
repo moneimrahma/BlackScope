@@ -30,6 +30,7 @@ REASON_TEXT = {
     "broken-syntax": "with broken syntax",
     "nested-too-deeply": "nested too deeply",
     "too-complex": "too complex",
+    "examination-failed": "on which BlackScope itself failed",
     "binary": "binary content",
     "too-deep": "in folders that are too deep",
     "file-limit": "after the file limit",
@@ -292,7 +293,7 @@ def findings(report):
         same = item["path"], name
         seen[same] = seen.get(same, 0) + 1
         advice = [steps[key] for key in item["recommendations"] if key in steps]
-        path = item["path"] if len(item["path"]) <= 1000 else item["id"]
+        path = item["path"]
         meaning = " and ".join(CLASS_TEXT[name] for name in item["classes"])
         entry = {
             "source_id": f"{path} / {name} / {seen[same]}",

@@ -185,6 +185,10 @@ REASONS = {
         "There is no directory you can open at the path you gave.",
         "Check the path, then repeat the command.",
     ),
+    "Name the directory to read": (
+        "The name of the directory is empty. BlackScope does not guess which one you mean.",
+        "Give the directory that holds the code.",
+    ),
     "That is not a directory you can read": (
         "A scan needs a directory, not a single file.",
         "Give the directory that holds the code.",
@@ -204,10 +208,6 @@ REASONS = {
     "The scan report is too large": (
         "One file of a scan is limited to 128 MiB.",
         "Scan one part of the code at a time.",
-    ),
-    "Repository addresses are not supported yet": (
-        "This version scans directories on this computer only.",
-        "Give the directory that holds the code.",
     ),
     "The permission file is not valid JSON": (
         "The file could not be read as one JSON object.",
@@ -480,6 +480,26 @@ REASONS = {
     "Record is in use": (
         "Another command is using this record.",
         "Wait for it to finish, then repeat this one.",
+    ),
+    "The scanner is not a program": (
+        "The path after --scanner is not a file that can be run.",
+        "Give the path of the opengrep program, as printed by: command -v opengrep",
+    ),
+    "The scanner is inside the code to be checked": (
+        "A program that comes with the code would be run, and nothing from that code is ever run.",
+        "Install Opengrep elsewhere, and leave the code's own folders out of PATH.",
+    ),
+    "The rules folder is not a folder": (
+        "--general-rules takes a folder on this computer, not a name or an address.",
+        "Give the path of the folder that holds your rules.",
+    ),
+    "The rules folder holds no rules": (
+        "It has no file that ends in .yml or .yaml.",
+        "Give the path of the folder that holds your rules.",
+    ),
+    "The rules folder is too big": (
+        "The limits are 20,000 rule files and 64 MiB.",
+        "Give a folder with only the rules you need.",
     ),
     "That address is not accepted": (
         "Only a repository on github.com can be downloaded, without a login, branch or file in its address.",

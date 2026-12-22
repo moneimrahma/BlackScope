@@ -4,6 +4,7 @@ import io
 import itertools
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -13,7 +14,16 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from blackscope import check, cli, crypto_store, crypto_walk, general_check
+from blackscope import (
+    check,
+    cli,
+    crypto_registry,
+    crypto_scan,
+    crypto_store,
+    crypto_walk,
+    general_check,
+)
+from blackscope.crypto_analysis import Analysis, Hint, Use
 
 CRASH = Path(__file__).with_name("crash.py")
 WEAK = "import hashlib\nhashlib.md5(b'fictional')\n"
@@ -103,6 +113,7 @@ class Records(Code):
         for args, reason in (
             ((self.home / "none",), "The directory is missing or cannot be read"),
             ((self.code / "app.py",), "That is not a directory you can read"),
+            (("",), "Name the directory to read"),
             ((self.code, "--delete-by", "soon"), "The deletion time is not accepted"),
             (
                 (self.code, "--delete-by", "2020-01-01T00:00:00Z"),
@@ -185,6 +196,7 @@ class Records(Code):
 
     def test_findings_can_be_imported(self):
         self.write("b.py", WEAK * 3)
+        self.write("/".join(["long-folder-name"] * 50) + "/c.py", WEAK)
         key = self.scan()["record_id"]
         grant = self.home / "grant.json"
         example = Path(__file__).parents[1] / "examples/findings/permission.json"
@@ -197,8 +209,9 @@ class Records(Code):
         held = self.call("findings", "init", "--authorization", grant).strip()
         path = self.root / key / crypto_store.FINDINGS
         result = json.loads(self.call("findings", "import", held, path, "--json"))
-        self.assertEqual((result["new_items"], result["exact_duplicates"]), (4, 0))
+        self.assertEqual((result["new_items"], result["exact_duplicates"]), (5, 0))
         self.assertEqual(result["redactions"], {})
+        self.assertEqual(result["possible_secrets"], [])
 
 
 class General(Code):
@@ -262,8 +275,159 @@ class Checkout(Code):
         os.mkfifo(self.code / ".git/HEAD")
         self.assertIsNone(self.scan()["source"])
 
+    def test_a_link_inside_the_git_folder_leads_nowhere(self):
+        token = "ab" * 20
+        outside = self.home / "private"
+        outside.mkdir()
+        (outside / "token").write_text(token)
+        (outside / "HEAD").write_text(token)
+        git = self.code / ".git"
+        self.write(".git/HEAD", "ref: refs/heads/token\n")
+        (git / "refs").mkdir()
+        (git / "refs/heads").symlink_to(outside)
+        self.assertNotIn(token, self.call("check", self.code, "--confirm-permission"))
+        self.assertIsNone(self.scan()["source"])
+        shutil.rmtree(git)
+        git.symlink_to(outside)
+        self.assertIsNone(self.scan()["source"])
+
+
+class Fictional:
+    """An analyzer that does what a test needs."""
+
+    def __init__(self, **members):
+        vars(self).update(members)
+
+
+class Failures(Code):
+    """One file, or an analyzer that fails, never ends a scan and never looks clean."""
+
+    def test_files_that_no_rule_expects(self):
+        self.write("old.py", b'import hashlib\nprint(f"caf\xe9 {hashlib.md5()}")\n')
+        self.write(
+            "curve.py",
+            "import hashlib\n"
+            "from cryptography.hazmat.primitives.asymmetric import ec\n"
+            "hashlib.new(ec.SECP256R1())\n",
+        )
+        self.write(
+            "number.py",
+            f"from Crypto.PublicKey import RSA\nRSA.generate(0x{'f' * 5000})\n",
+        )
+        report = self.scan()
+        self.assertEqual(
+            self.places(report),
+            [
+                ("app.py", 2, "MD5"),
+                ("curve.py", 3, "unknown"),
+                ("number.py", 2, "RSA"),
+                ("old.py", 2, "MD5"),
+            ],
+        )
+        self.assertEqual(self.reasons(report), {"old.py": "broken-syntax"})
+
+    def test_an_error_in_any_analyzer_is_listed(self):
+        failed = {"zz.fictional": "examination-failed"}
+        self.write("zz.fictional", "x")
+        for method, error in (
+            ("wants", KeyError),
+            ("analyze", KeyError),
+            ("analyze", AssertionError),
+        ):
+            with self.subTest(method=method, error=error):
+                analyzer = Fictional(
+                    LANGUAGE="python",
+                    wants=lambda path, head: path in failed,
+                    analyze=lambda path, content: Analysis("python"),
+                )
+
+                def broken(*args, error=error):
+                    if args[0] in failed:
+                        raise error("fictional")
+                    return False
+
+                setattr(analyzer, method, broken)
+                if method == "wants":
+                    analyzer.analyze = broken
+                known = (analyzer, *crypto_registry.ANALYZERS)
+                with patch.object(crypto_registry, "ANALYZERS", known):
+                    report = self.scan()
+                self.assertEqual(self.reasons(report), failed)
+                self.assertEqual(self.places(report), [("app.py", 2, "MD5")])
+
+    def test_what_cannot_be_written_down_is_listed(self):
+        self.write("zz.fictional", "x")
+        for use in (
+            Use("fictional", "no such algorithm"),
+            Use("fictional \ud800", "RSA"),
+            Use("fictional", "RSA", parameters={"key_bits": 1 << 20_000}),
+        ):
+            analyzer = Fictional(
+                LANGUAGE="python",
+                wants=lambda path, head: path.endswith(".fictional"),
+                analyze=lambda path, content, use=use: Analysis("python", [use]),
+            )
+            known = (analyzer, *crypto_registry.ANALYZERS)
+            with patch.object(crypto_registry, "ANALYZERS", known):
+                report = self.scan()
+            self.assertEqual(
+                self.reasons(report), {"zz.fictional": "examination-failed"}
+            )
+
+    def test_an_error_while_files_are_joined_keeps_what_was_found(self):
+        self.write("zz.fictional", "x")
+
+        def connect(analyses):
+            raise KeyError("fictional")
+
+        analyzer = Fictional(
+            LANGUAGE="python",
+            wants=lambda path, head: path.endswith(".fictional"),
+            analyze=lambda path, content: Analysis("python", [Use("fictional", "RSA")]),
+            connect=connect,
+        )
+        known = (analyzer, *crypto_registry.ANALYZERS)
+        with patch.object(crypto_registry, "ANALYZERS", known):
+            report = self.scan()
+        self.assertEqual(self.reasons(report), {"zz.fictional": "examination-failed"})
+        self.assertEqual(report["summary"]["files"]["partly_examined"], 1)
+        self.assertEqual(
+            self.places(report), [("app.py", 2, "MD5"), ("zz.fictional", 1, "RSA")]
+        )
+
+    def test_what_waits_to_be_joined_is_limited(self):
+        for number in range(9):
+            self.write(f"{number}.fictional", "x")
+        uses = [Use("fictional", "RSA")] * 3
+        hints = [Hint("fictional", "import")] * 3
+        analyzer = Fictional(
+            LANGUAGE="python",
+            wants=lambda path, head: path.endswith(".fictional"),
+            analyze=lambda path, content: Analysis("python", uses, hints),
+            connect=lambda analyses: None,
+        )
+        known = (analyzer, *crypto_registry.ANALYZERS)
+        with (
+            patch.object(crypto_registry, "ANALYZERS", known),
+            patch.object(crypto_scan, "MAX_USES", 10),
+            patch.object(crypto_scan, "MAX_HINTS", 5),
+        ):
+            report = self.scan()
+        self.assertFalse(report["complete"])
+        self.assertEqual(report["skipped"]["counts"], {"result-limit": 8})
+        self.assertEqual((len(report["hints"]), report["summary"]["hints"]), (5, 6))
+
 
 class Walk(Code):
+    def test_many_packages_are_all_counted(self):
+        for number in range(600):
+            self.write(f"node_modules/p{number}/lib/a.js")
+            self.write(f"node_modules/p{number}/b.js")
+        counts = self.scan()["skipped"]["counts"]
+        self.assertEqual(counts, {"dependency-folder": 1200})
+        with patch.object(crypto_walk, "MAX_LEVELS", 2):
+            self.assertFalse(self.scan()["complete"])
+
     def test_links_and_special_files_are_not_opened(self):
         outside = self.home / "outside"
         outside.mkdir()

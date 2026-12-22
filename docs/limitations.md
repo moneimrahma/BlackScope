@@ -4,8 +4,9 @@ This page lists the important limits in one place. Each links to the detail.
 
 ## What it is not
 
-- It does not look for vulnerabilities. There is no scanning, discovery, login,
-  exploit or code review, and no result shows that a service is secure.
+- It does not look for vulnerabilities in general. [`check`](crypto-scan.md) reads code
+  for its use of cryptography only. There is no discovery, login or exploit, and no
+  result shows that a service or its code is secure.
 - It cannot confirm who owns a service, whether permission is real, or whether a
   fix works. Those are your statements, and it records them as such.
 - It has not been used on a real organization. All development used fictional data.
@@ -59,6 +60,15 @@ This page lists the important limits in one place. Each links to the detail.
 - [Suggestions for findings](findings.md#decide-what-to-look-at-next) use fixed rules
   and trust the severity a source reported. "Nothing flagged" does not make a claim true.
 - Common model servers do not work without an adapter.
+
+## Other weaknesses
+
+- BlackScope has no rules for them. [Opengrep](general-check.md) runs only if you install
+  it and name rules. What it misses, BlackScope does not know.
+- In [one small trial](general-check.md#what-one-trial-found) it reported 12 of 23 planted
+  weaknesses and no missing access check.
+- Tests use a stand-in for the program. The real one was run by hand, version 2.2.0 only.
+- It is not a sandbox: the program can read what you can read.
 
 ## GitHub repositories
 

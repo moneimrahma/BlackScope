@@ -20,6 +20,9 @@ DRAFT = "A version from before the final standard. Move to the final ML-KEM or M
 NOT_NIST = "Post-quantum, but not a NIST standard. mlkem768x25519 is built on one."
 FALLBACK = "It may be a fallback for older clients. Keep the hybrid first, and remove this when clients allow it."
 BOTH = "The same setting also allows it for signatures."
+NEWER_TOO = (
+    "This is the lowest version. Newer versions that are outdated are allowed as well."
+)
 UNMARKED = "The author may not mean this for security. The code does not say so."
 WEAK_MAC = "HMAC with this hash is not a finding. New designs use SHA-2."
 NOT_SECURITY = "The code marks this use as not for security."
@@ -46,14 +49,17 @@ ALGORITHMS = {
         (
             *("DES", "3DES", "RC2", "RC4", "Blowfish", "CAST5", "IDEA"),
             *("GOST 28147-89", "Skipjack", "MISTY1", "KASUMI", "XTEA"),
-            *("SSL 2.0", "SSL 3.0", "TLS 1.0", "TLS 1.1"),
+            *("SSL 2.0", "SSL 3.0", "TLS 1.0", "TLS 1.1", "NULL cipher"),
         ),
         ((OUTDATED,), EXCHANGE),
     ),
     **dict.fromkeys(
         (
             *("ML-KEM", "Kyber", "X25519MLKEM768", "SecP256r1MLKEM768"),
-            *("SecP384r1MLKEM1024", "ML-KEM hybrid", "sntrup761x25519"),
+            *("SecP384r1MLKEM1024", "mlkem768x25519-sha256"),
+            *("mlkem768nistp256-sha256", "mlkem1024nistp384-sha384"),
+            *("MLKEM768-X25519", "MLKEM768-P256", "MLKEM1024-P384", "X-Wing"),
+            *("sntrup761x25519", "sntrup761x25519-sha512", "ML-KEM hybrid"),
         ),
         ((POST_QUANTUM,), EXCHANGE),
     ),
@@ -112,7 +118,7 @@ def note(algorithm, purpose=None):
         return DRAFT
     if algorithm in WEAK_HASHES and purpose is None:
         return UNMARKED
-    return NOT_NIST if algorithm == "sntrup761x25519" else None
+    return NOT_NIST if algorithm.startswith("sntrup761x25519") else None
 
 
 def plain(text):
@@ -225,14 +231,22 @@ HYBRIDS = {
     "p256mlkem768": "SecP256r1MLKEM768",
     "secp384r1mlkem1024": "SecP384r1MLKEM1024",
     "p384mlkem1024": "SecP384r1MLKEM1024",
+    "mlkem768x25519sha256": "mlkem768x25519-sha256",
+    "mlkem768nistp256sha256": "mlkem768nistp256-sha256",
+    "mlkem1024nistp384sha384": "mlkem1024nistp384-sha384",
+    "sntrup761x25519sha512": "sntrup761x25519-sha512",
+    "mlkem768x25519": "MLKEM768-X25519",
+    "mlkem768p256": "MLKEM768-P256",
+    "mlkem1024p384": "MLKEM1024-P384",
+    "xwing": "X-Wing",
 }
 
 
 def post_quantum(text):
     """A post-quantum algorithm or hybrid by its name, or None."""
-    name = plain(text)
+    name = plain(text.removesuffix("@openssh.com"))
     if name in HYBRIDS:
-        return Named(HYBRIDS[name], EXCHANGE)
+        return Named(HYBRIDS[name], EXCHANGE, note=note(HYBRIDS[name]))
     if match := re.fullmatch(r"(?:idalg)?mlkem(512|768|1024)?", name):
         return Named("ML-KEM", EXCHANGE, _set("ML-KEM", match[1]))
     if match := re.fullmatch(r"(?:id)?(?:hash)?mldsa(44|65|87)?(?:withsha512)?", name):
@@ -444,7 +458,7 @@ def spoken(text):
 
 
 PLAIN_SUITE = re.compile(
-    r"(?:AES(?:128|256)?|CAMELLIA(?:128|256)?|ARIA(?:128|256)|DES-CBC3?|RC4|SEED|IDEA-CBC)"
+    r"(?:AES(?:128|256)?|CAMELLIA(?:128|256)?|ARIA(?:128|256)|DES-CBC3?|RC4|SEED|IDEA-CBC|NULL)"
     r"-(?:GCM-|CCM8?-?|CBC-)?(?:(?:SHA|MD5)[0-9]*)?"
 )
 
@@ -458,15 +472,18 @@ def suites(text):
     found, signed, removed = [], [], set()
     for part in re.split(r"[:, ;\s]+", text):
         if part[:1] in ("!", "-"):
-            removed.add(cipher(part[1:]))
+            word = part[1:].upper()
+            removed.add("NULL cipher" if word in ("NULL", "ENULL") else cipher(word))
         if not part or part[0] in "!-+@":
             continue
         name = part.upper().replace("_", "-")
         if len(name) > 80:
             continue
         words = set(re.split("[-+]", name))
-        if words & {"NULL", "ANULL", "ENULL"}:
+        if "ANULL" in words:
             continue
+        if words & {"NULL", "ENULL"}:
+            found.append(Named("NULL cipher", EXCHANGE))
         if words & {"RC4", "ARCFOUR"}:
             found.append(Named("RC4", EXCHANGE))
         if "3DES" in words or "DES-CBC3" in name:
