@@ -320,24 +320,33 @@ class Killed(Store):
             for key in self.keys():
                 self.settle(key)
 
-    def test_a_signal_during_any_poll_of_a_child_never_hangs(self):
-        """A signal just after Popen takes its lock leaves the lock taken."""
+    def test_a_signal_while_waiting_for_a_child_never_hangs(self):
+        """A signal just after Popen polls for its lock leaves the lock taken.
+
+        Newer Python waits without polling, unless the system lacks pidfd_open.
+        Both ways are tried there. A run that never sent its signal proves nothing.
+        """
         script = """
 import os, subprocess, sys
+from pathlib import Path
 from blackscope import cli
-turn, number = int(sys.argv[1]), int(sys.argv[2])
-create = subprocess.Popen.__init__
+point, turn, number = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+create, wait = subprocess.Popen.__init__, subprocess.Popen._wait
+
+def reached(here):
+    global turn
+    turn -= here == point
+    if here == point and turn == 0:
+        Path.home().joinpath("sent").touch()
+        os.kill(os.getpid(), number)
 
 class Lock:
     def __init__(self, lock):
         self.lock = lock
 
     def acquire(self, *args):
-        global turn
         taken = self.lock.acquire(*args)
-        turn -= 1
-        if turn == 0:
-            os.kill(os.getpid(), number)
+        reached("poll")
         return taken
 
     def release(self):
@@ -353,19 +362,27 @@ def created(self, *args, **options):
     create(self, *args, **options)
     self._waitpid_lock = Lock(self._waitpid_lock)
 
-subprocess.Popen.__init__ = created
+def waiting(self, timeout):
+    reached("wait")
+    return wait(self, timeout)
+
+if point == "poll":
+    subprocess._CAN_USE_PIDFD_OPEN = False
+subprocess.Popen.__init__, subprocess.Popen._wait = created, waiting
 sys.exit(cli.main(["rehearse"]))
 """
-        for turn in (1, 2, 5):
+        for point, turn in (("poll", 1), ("poll", 5), ("wait", 1), ("wait", 3)):
             for number in (signal.SIGINT, signal.SIGTERM):
-                with self.subTest(turn=turn, number=number):
+                with self.subTest(point=point, turn=turn, number=number):
                     self.fresh()
                     done = subprocess.run(
-                        [sys.executable, "-B", "-c", script, str(turn), str(number)],
-                        env=os.environ | {"PYTHONPATH": str(Path(CRASH).parents[1])},
+                        [sys.executable, "-B", "-c", script]
+                        + [point, str(turn), str(int(number))],
+                        env=os.environ | {"PYTHONPATH": str(CRASH.parents[1])},
                         capture_output=True,
                         timeout=20,
                     )
+                    self.assertTrue((self.root.parent / "sent").exists(), "unsent")
                     self.assertEqual(done.returncode, 128 + number, done.stderr)
                     self.assertTrue(done.stderr.startswith(b"Interrupted: "))
                     for key in self.keys():
