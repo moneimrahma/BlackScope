@@ -2706,6 +2706,102 @@ class Decided(Case):
                     *expected,
                 )
 
+    def test_middleware_is_read_and_not_only_its_name(self):
+        text = """
+        const app = require("express")();
+        const User = require("./models/user");
+        const { first } = require("./first");
+        app.patch("/people/:id", first, async (req, res) => {
+          await User.findByIdAndUpdate(req.params.id, { isAdmin: req.body.isAdmin });
+          res.sendStatus(204);
+        });
+        """
+        chief = """
+        exports.first = (req, res, next) => {
+          if (req.user.role !== "admin") return res.sendStatus(403);
+          next();
+        };
+        """
+        counts = """
+        exports.first = (req, res, next) => {
+          if (req.user.role === "admin") console.log("one of us");
+          next();
+        };
+        """
+        for files, expected in (
+            ({"first.js": chief}, ()),
+            ({"first.js": counts}, ((DECIDES, "found", 5),)),
+            ({}, ((DECIDES, "check", 5),)),
+        ):
+            with self.subTest(files):
+                base = {"models/user.js": MONGOOSE_USER, **files}
+                self.found(base, "app.js", text, *expected)
+
+    def test_decorator_is_read_and_not_only_its_name(self):
+        text = """
+        from functools import wraps
+        from flask import Flask, abort, request
+        from flask_login import current_user
+        from models import User, db
+        app = Flask(__name__)
+        def first(view):
+            @wraps(view)
+            def inner(*args, **kwargs):
+                if current_user.role WRONG "admin":
+                    abort(403)
+                return view(*args, **kwargs)
+            return inner
+        @app.post("/people/<int:key>")
+        @first
+        def change(key):
+            person = db.session.get(User, key)
+            person.is_admin = request.get_json()["is_admin"]
+            db.session.commit()
+            return "", 204
+        """
+        made = "\nfrom flask_sqlalchemy import SQLAlchemy\ndb = SQLAlchemy()\n"
+        for wrong, expected in (("!=", ()), ("==", ((DECIDES, "found", 18),))):
+            with self.subTest(wrong):
+                self.found(
+                    {"models.py": SQLALCHEMY + made},
+                    "app.py",
+                    text.replace("WRONG", wrong),
+                    *expected,
+                )
+
+    def test_amount_without_a_stored_price(self):
+        text = """
+        const app = require("express")();
+        const stripe = require("stripe")(process.env.KEY);
+        app.post("/pay", async (req, res) => {
+          const made = await stripe.paymentIntents.create({ amount: req.body.amount });
+          res.json({ secret: made.client_secret });
+        });
+        """
+        item = """
+        const mongoose = require("mongoose");
+        module.exports = mongoose.model("Item", new mongoose.Schema({ price: Number }));
+        """
+        self.found({}, "app.js", text, (DECIDES, "check", 4))
+        self.found({"models/item.js": item}, "app.js", text, (DECIDES, "found", 4))
+
+    def test_update_of_a_collection_by_its_id(self):
+        self.found(
+            {},
+            "app.js",
+            """
+            const app = require("express")();
+            const PocketBase = require("pocketbase");
+            const db = new PocketBase(process.env.HOST);
+            app.post("/people", async (req, res) => {
+              await db.collection("people").update(req.body, { news: true });
+              await db.collection("people").update(req.body.id, req.body);
+              res.sendStatus(204);
+            });
+            """,
+            (DECIDES, "check", 6),
+        )
+
     def test_field_that_is_not_loaded(self):
         text = """
         import { Controller, Patch, Req } from "@nestjs/common";
