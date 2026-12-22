@@ -3025,8 +3025,8 @@ class Flow:
                 inner = option.values
             elif isinstance(option, Rows):
                 inner = [row[0] for row in option.values.values()]
-            self.steps += 1 + len(inner)
-            for item in inner if depth < MAX_INNER else ():
+            self.steps += len(inner) // 4
+            for item in inner if depth < 1 else ():
                 self._bring(item, depth + 1)
 
     def _pass(self, local, name, value, node):
