@@ -364,6 +364,24 @@ import org.springframework.web.bind.annotation.*;
                 [e["class"] for e in entries], ["open-redirect"] * count, answer
             )
 
+    def test_overloads_for_files(self):
+        entries = found(
+            {
+                "A.java": """import java.io.*; import java.util.*;
+import org.springframework.web.multipart.MultipartFile; import org.springframework.web.bind.annotation.*;
+@RestController class A {
+  @PostMapping("/a") void a(@RequestParam List<MultipartFile> files) {
+    files.forEach(file -> { Store.save(file); });
+  } }
+class Store {
+  static void save(MultipartFile file) { }
+  static void save(File file) throws IOException { new FileInputStream(file); }
+}
+"""
+            }
+        )
+        self.assertEqual(entries, [])
+
     def test_broken_and_odd_code_is_read(self):
         for text in (
             "class A { void x() { a.b(",

@@ -2,19 +2,19 @@
 
 import re
 
-DANGEROUS = "/\\'\"`;&|$<>(){}[]!*?#%=,.: \n-@+~^"
+DANGEROUS = "/\\'\"`;&|$<>(){}[]!*?#%=,.: \t\r\n-@+~^"
 WORD = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
 ALL = WORD | frozenset(DANGEROUS)
 CLASSES = {
     "w": WORD,
     "d": frozenset("0123456789"),
-    "s": frozenset(" \n"),
+    "s": frozenset(" \t\r\n"),
     "W": ALL - WORD,
     "D": ALL - frozenset("0123456789"),
-    "S": ALL - frozenset(" \n"),
+    "S": ALL - frozenset(" \t\r\n"),
     "n": frozenset("\n"),
-    "r": frozenset("\n"),
-    "t": frozenset(" "),
+    "r": frozenset("\r"),
+    "t": frozenset("\t"),
 }
 MARKS = frozenset("bBAzZG")
 NAMED = re.compile(r"\{(\w+)\}")
@@ -30,8 +30,8 @@ NAMES = {
 # A text without these signs cannot do harm in such a place.
 NEEDS = {
     "path-traversal": "/\\",
-    "command-injection": " \n;&|$`<>()'\"\\*?{}!",
-    "sql-injection": " \n'\"`;()*/\\#",
+    "command-injection": " \t\r\n;&|$`<>()'\"\\*?{}!",
+    "sql-injection": " \t\r\n'\"`;()*/\\#",
     "code-injection": " .(){}[]$#%'\"\\<>`;=",
     "xss": "<>\"'&",
     "ssrf": "/\\.:@?#",
@@ -140,11 +140,12 @@ def _set(text, at):
         else:
             signs, at = frozenset(text[at]), at + 1
         if text[at] == "-" and text[at + 1] != "]" and len(signs) == 1:
-            last = text[at + 1]
-            at += 2
-            if last == "\\":
-                last, at = text[at], at + 1
-            low, high = ord(next(iter(signs))), ord(last)
+            last, at = frozenset(text[at + 1]), at + 2
+            if last == {"\\"}:
+                last, at = _escape(text, at)
+            if len(last) != 1:
+                raise ValueError("Not a known range")
+            low, high = ord(next(iter(signs))), ord(next(iter(last)))
             signs = signs | {c for c in ALL if low <= ord(c) <= high}
         found |= signs
     return (ALL - found if other else found), at + 1

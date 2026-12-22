@@ -234,7 +234,11 @@ class Reader(Shared):
                 self.noted.append(self.note(end))
                 continue
             before, noted = self.at, self.noted
-            found |= super().modifiers(end)
+            stop = self.at  # private @Name String name
+            while stop < end and self.kinds[stop] == "w" and stop < before + 12:
+                stop += 1
+            stop = stop if stop < end and self.texts[stop] == "@" else end
+            found |= super().modifiers(stop)
             self.noted = noted
             if self.at == before:
                 break

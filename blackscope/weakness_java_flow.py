@@ -715,6 +715,8 @@ class Flow(weakness_flow.Flow):
         """
         last = name.rpartition(".")[2]
         before, whole = self.receiver, WHOLE_TEXT.search(last)
+        if last in ("getKey", "keySet"):
+            labels = labels | {"key"}
         if last in AFTER:
             before = {}
         for item, trail in before.items():
@@ -727,8 +729,6 @@ class Flow(weakness_flow.Flow):
             keeps = exact and last in weakness_flow.READS
             place = at[1:] if keeps else ()
             add(result, (place, base, path, keeps, lead, clean | labels), trail)
-        if last in ("getKey", "keySet"):
-            labels |= {"key"}
         given = [value for value, _ in args]
         if not self.passing:
             given = [{i: t for i, t in v.items() if i[1][0] == "unit"} for v in given]
@@ -926,8 +926,10 @@ class Flow(weakness_flow.Flow):
         """Whether what an XML file can pull in from elsewhere is switched off for the
         parser of this call, here, in a helper that makes it or for a field."""
         own, helpers = self.made_from(unit, self.object(site))
-        if any(self.locks(unit, one, own) for one in unit.sites):
-            return True
+        end = next((n for n, one in enumerate(unit.sites) if one is site), None)
+        for number, one in enumerate(unit.sites[:end]):
+            if self.locks(unit, one, own) and not self.late(unit, own, number):
+                return True
         for key in helpers:
             helper = self.units[key]
             if any(self.locks(helper, one, None) for one in helper.sites):
@@ -942,6 +944,17 @@ class Flow(weakness_flow.Flow):
             self.locks(self.units[key], one, fields)
             for key in near
             for one in self.units[key].sites
+        )
+
+    def late(self, unit, own, number):
+        """Whether the factory had made the parser before this switch was set. A parser
+        keeps the switches of the time when it was made."""
+        held = {e[1] for e in self.object(unit.sites[number]) if e[1][0] == "call"}
+        return any(
+            base[0] == "call"
+            and base[2] < number
+            and any(e[1] in held for e in self.object(unit.sites[base[2]]))
+            for base in own
         )
 
     def made_from(self, unit, value):

@@ -71,6 +71,82 @@ class JavaMappers(unittest.TestCase):
             )
 
 
+class JavaMapperParts(unittest.TestCase):
+    CODE = """import org.springframework.web.bind.annotation.*;
+@RestController class A { NoteMapper mapper;
+  @PostMapping("/a") Object a(@RequestBody Query q) { return mapper.list(q); } }
+class Query { private String sort; private java.util.List<String> filter; }
+interface NoteMapper { Object list(Query q); }
+"""
+
+    def lines(self, text):
+        file = (
+            '<mapper namespace="NoteMapper">\n<sql id="part">\n'
+            + text
+            + '\n</sql>\n<select id="list">select * from notes\n'
+            '<include refid="part"><property name="filter" value="filter"/></include>\n'
+            "</select></mapper>"
+        )
+        entries = found({"A.java": self.CODE, "NoteMapper.xml": file})
+        return [e["line"] for e in entries if e["class"] == "sql-injection"]
+
+    def test_what_is_only_asked_is_no_part_of_the_command(self):
+        self.assertEqual(self.lines("order by ${sort}"), [3])
+        self.assertEqual(self.lines('<if test="${sort} != null and 2 > 1">x</if>'), [])
+
+    def test_what_the_file_itself_fills_in(self):
+        self.assertEqual(self.lines("order by ${filter}"), [])
+
+
+class JavaPromises(unittest.TestCase):
+    CODE = """import org.springframework.web.bind.annotation.*; import java.util.*;
+@RestController class A { java.sql.Statement s;
+  @PostMapping("/a") void a(MARK @RequestBody Query q) throws Exception {
+    s.execute("select * from notes order by " + VALUE);
+  } }
+class Query { private RULE String sort; private Map<RULE String, String> sorts;
+  String getSort() { return sort; } Map<String, String> getSorts() { return sorts; } }
+"""
+    WORD = '@Pattern(regexp = "^[A-Za-z]+$")'
+
+    def certainty(self, mark, rule, value="q.getSort()"):
+        code = self.CODE.replace("MARK", mark).replace("RULE", rule)
+        entries = found({"A.java": code.replace("VALUE", value)})
+        return [e["certainty"] for e in entries]
+
+    def test_a_rule_on_a_field(self):
+        self.assertEqual(self.certainty("@Valid", self.WORD), [])
+        self.assertEqual(self.certainty("@Validated", self.WORD), [])
+        self.assertEqual(self.certainty("", self.WORD), ["found"])
+        self.assertEqual(
+            self.certainty("@Validated(Later.class)", self.WORD), ["found"]
+        )
+        self.assertEqual(self.certainty("@Valid", '@Pattern(regexp = ".+")'), ["found"])
+
+    def test_a_rule_on_the_keys_of_a_map(self):
+        key = "q.getSorts().entrySet().iterator().next().getKey()"
+        self.assertEqual(self.certainty("@Valid", self.WORD, key), [])
+        text = key.replace("getKey", "getValue")
+        self.assertEqual(self.certainty("@Valid", self.WORD, text), ["check"])
+
+
+class JavaXStream(unittest.TestCase):
+    def test_listed_classes(self):
+        code = """import com.thoughtworks.xstream.XStream; import org.springframework.web.bind.annotation.*;
+@RestController class A { static final XStream X = new XStream();
+  static { LIST }
+  @PostMapping("/a") Object a(@RequestBody String q) { return X.fromXML(q); } }
+"""
+        for listed, count in (
+            ("", 1),
+            ("X.allowTypes(new Class[] {Note.class});", 0),
+            ("X.addPermission(AnyTypePermission.ANY);", 1),
+            ('X.allowTypesByWildcard(new String[] {"**"});', 1),
+        ):
+            entries = found({"A.java": code.replace("LIST", listed)})
+            self.assertEqual(len(entries), count, listed)
+
+
 class JavaXml(unittest.TestCase):
     CODE = """import org.springframework.web.bind.annotation.*; import javax.xml.parsers.*; import java.io.*; import org.xml.sax.InputSource;
 @RestController class A {
@@ -102,6 +178,34 @@ class JavaXml(unittest.TestCase):
         entities = '"http://xml.org/sax/features/external-general-entities"'
         self.assertEqual(self.lines(f"factory.setFeature({entities}, false);"), [])
         self.assertEqual(self.lines(f"factory.setFeature({entities}, true);"), [7])
+
+    def test_a_factory_that_the_constructor_makes(self):
+        code = """import javax.xml.stream.*; import javax.servlet.http.*;
+class A extends HttpServlet { final XMLInputFactory f;
+  A() { f = XMLInputFactory.newInstance(); f.setProperty(XMLInputFactory.SUPPORT_DTD, VALUE); }
+  protected void doPost(HttpServletRequest request, HttpServletResponse r) throws Exception {
+    f.createXMLStreamReader(request.getInputStream());
+  } }
+"""
+        for value, count in (("Boolean.FALSE", 0), ("false", 0), ("true", 1)):
+            entries = found({"A.java": code.replace("VALUE", value)})
+            self.assertEqual(len(entries), count, value)
+
+    def test_a_switch_that_comes_too_late(self):
+        late = 'factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);'
+        code = """import javax.xml.parsers.*; import javax.servlet.http.*;
+class A extends HttpServlet {
+  protected void doPost(HttpServletRequest request, HttpServletResponse r) throws Exception {
+    DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance(); FIRST
+    DocumentBuilder builder = factory.newDocumentBuilder(); SECOND
+    builder.parse(request.getInputStream()); THIRD
+  } }
+"""
+        for place, count in (("FIRST", 0), ("SECOND", 1), ("THIRD", 1)):
+            text = code.replace(place, late)
+            for other in ("FIRST", "SECOND", "THIRD"):
+                text = text.replace(other, "")
+            self.assertEqual(len(found({"A.java": text})), count, place)
 
     def test_a_factory_from_a_helper(self):
         code = self.CODE.replace("SWITCH", "").replace(
@@ -150,6 +254,16 @@ class JavaPatterns(unittest.TestCase):
                 with self.subTest(pattern=pattern, test=test):
                     self.assertEqual(self.certainty(pattern, test), expected)
 
+    def test_signs_that_are_written_in_another_way(self):
+        test = "P.matcher(q).matches()"
+        for pattern, expected in (
+            (r"[\\x7a-\\x7e]+", ["found"]),
+            (r"[\\x61-\\x7a]+", []),
+            (r"[^\\t;&|$`<>()'\\\"\\\\*?{}!\\n\\r]+", ["found"]),
+            (r"[^\\s;&|$`<>()'\\\"\\\\*?{}!]+", []),
+        ):
+            self.assertEqual(self.certainty(pattern, test), expected, pattern)
+
     def test_only_a_part_has_to_fit(self):
         test = "P.matcher(q).find()"
         self.assertEqual(self.certainty("[a-z]+", test), ["found"])
@@ -193,6 +307,8 @@ class A extends HttpServlet {
         self.assertEqual(self.certainty(page + link), ["found"])
         kind = 'response.setHeader("Content-Type", "application/json");'
         self.assertEqual(self.certainty(kind), [])
+        unknown = "response.setContentType(kind());"
+        self.assertEqual(self.certainty(unknown), ["check"])
         saved = 'response.setHeader("Content-Disposition", "attachment; filename=a");'
         self.assertEqual(self.certainty(saved), [])
 

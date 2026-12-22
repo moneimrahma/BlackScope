@@ -1057,7 +1057,10 @@ Body.value, Body.statement = _value, _statement
 
 
 def build(path, code):
-    return Builder(path, code).facts()
+    weakness_units.LEFT_OUT.clear()
+    found = Builder(path, code).facts()
+    found.cut = found.cut or bool(weakness_units.LEFT_OUT)
+    return found
 
 
 __all__ = ["Class", "Facts", "Function", "Logic", "Not", "Shape", "Task", "build"]
