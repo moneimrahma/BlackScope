@@ -281,6 +281,7 @@ class Body:
         # Units around this one, from the inside, with the names they define.
         self.scopes = scopes
         self.derived = {}
+        self.answers = {}  # tests whose result a variable holds
         self.thrown = 0
         self.outward = set()
         self.exits = []  # values of the parameters where the function returns
@@ -490,10 +491,13 @@ class Body:
         if self.unit.returns and self.unit.id not in self.unit.lines:
             self.unit.lines[self.unit.id] = node.line or self.unit.line
         if node.value is not None:
-            fixed = constants(value)
-            always = len(value) == 1 and next(iter(fixed), None)
-            if value and always in (True, False) and fixed:
-                self.results[bool(always)].append(self.env)
+            last = value
+            if isinstance(node.value, Group) and node.value.items:
+                # Of several results the last one says whether it went well.
+                last = read(value, str(len(node.value.items) - 1))
+            always = next(iter(constants(last)), None) if len(last) == 1 else None
+            if isinstance(always, bool):
+                self.results[always].append(self.env)
             else:
                 before = self.env
                 for result in (True, False):
@@ -690,6 +694,10 @@ class Body:
         elif self.key(node) and isinstance(node, Name):
             if not holds:
                 self.label(node, frozenset(("*",)), 3)  # nothing is in it
+            if node.name in self.answers:
+                answer = self.answers.pop(node.name)
+                self.assume(answer, holds)
+                self.answers[node.name] = answer
             for source in self.derived.get(node.name, ()):
                 if isinstance(source, Call):
                     self.assume(source, holds)
@@ -742,8 +750,10 @@ class Body:
                 self.label(item, frozenset(labels.get(one, ())))
 
     def about_host(self, node):
-        if isinstance(node, Attr) and node.name in HOSTS:
-            self.hosted(node)
+        """A test of a host, also inside f"{url.scheme}://{url.netloc}"."""
+        for part in node.items if isinstance(node, Join) else (node,):
+            if isinstance(part, Attr) and part.name in HOSTS:
+                self.hosted(part)
 
     @staticmethod
     def apart(value, others):
@@ -787,6 +797,9 @@ class Body:
         if isinstance(target, Name):
             self.set_name(target.name, value)
             self.derived[target.name] = self.origins(node, target.name)
+            self.answers.pop(target.name, None)
+            if isinstance(node, (Compare, Logic, Not)):
+                self.answers[target.name] = node
         elif isinstance(target, (Attr, Index)):
             self.set_field(target, value)
             if self.builder.language != "python":

@@ -27,7 +27,7 @@ from .crypto_flow import (
     Typed,
 )
 from .crypto_javascript_reader import TypeImport
-from .weakness_code import PYTHON, Decorated, Export, names
+from .weakness_code import LINK, PYTHON, Decorated, Export, names
 
 NAME = "names"
 SETTINGS = re.compile(r"(?:package|[jt]sconfig(?:\.[\w.-]+)?)\.json")
@@ -97,6 +97,8 @@ def wants(path, head):
 def read(file):
     if file.language is None:
         return _settings(file)
+    if file.language in LINK:
+        return None
     code = file.code()
     found = Module(file.language)
     _statements(found, code.body, "")
