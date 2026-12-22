@@ -1,0 +1,1060 @@
+"""Read Python with the standard ast module, and know its cryptography libraries."""
+
+import ast
+import re
+import warnings
+
+from . import crypto_catalog as catalog
+from .crypto_analysis import BROKEN, Analysis
+from .crypto_catalog import CERTIFICATE, EXCHANGE, SIGNATURE, UNKNOWN, Named
+from .crypto_flow import (
+    Assign,
+    Attr,
+    Block,
+    Call,
+    Class,
+    Const,
+    Either,
+    Flow,
+    Function,
+    Group,
+    Import,
+    Index,
+    Join,
+    Lit,
+    Name,
+    Other,
+    Ref,
+    Return,
+    Rules,
+    Seq,
+    Table,
+    Thing,
+    fixed,
+    key,
+    options,
+    result,
+)
+
+LANGUAGE = "python"
+SUFFIXES = (".py", ".pyw", ".pyi")
+SHEBANG = re.compile(rb"#![^\n]{0,80}python")
+OPERATORS = {ast.Add: "+", ast.Mult: "*", ast.LShift: "<<", ast.Sub: "-"}
+BRANCHES = (
+    ast.If,
+    ast.For,
+    ast.AsyncFor,
+    ast.While,
+    ast.Try,
+    ast.TryStar,
+    ast.Match,
+)
+
+
+class Reader:
+    """Turn a syntax tree into the nodes that crypto_flow follows."""
+
+    def __init__(self, source):
+        # The same line ends as Python uses, so that line numbers agree.
+        text = source.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+        self.lines = text.split(b"\n")
+
+    def place(self, line, offset):
+        """Count characters. The syntax tree counts bytes."""
+        if not 0 < line <= len(self.lines):
+            return line, offset + 1
+        return line, len(self.lines[line - 1][:offset].decode("utf-8", "replace")) + 1
+
+    def at(self, node):
+        return self.place(node.lineno, node.col_offset)
+
+    def called(self, node):
+        """Where a call is written: its start, or the name if a chain spans lines."""
+        func = node.func
+        if isinstance(func, ast.Attribute) and func.end_lineno != node.lineno:
+            offset = func.end_col_offset - len(func.attr.encode())
+            return self.place(func.end_lineno, offset)
+        return self.at(node)
+
+    def many(self, nodes):
+        return [self.read(node) for node in nodes if node is not None]
+
+    def parts(self, node):
+        return self.many(ast.iter_child_nodes(node))
+
+    def read(self, node):
+        method = getattr(self, f"_{type(node).__name__}", None)
+        if method:
+            return method(node)
+        if isinstance(node, BRANCHES):
+            return Block(body=self._branch(node))
+        return Other(items=self.parts(node))
+
+    def _branch(self, node):
+        body = []
+        if isinstance(node, (ast.For, ast.AsyncFor)):
+            each = Index(base=self.read(node.iter))
+            body.append(Assign(target=self.read(node.target), value=each))
+            return body + self.many([*node.body, *node.orelse])
+        return self.parts(node)
+
+    def _Expr(self, node):
+        return self.read(node.value)
+
+    _Await = _Starred = _Expr
+
+    def _Constant(self, node):
+        return Const(*self.at(node), node.value)
+
+    def _Name(self, node):
+        return Name(*self.at(node), node.id)
+
+    def _Attribute(self, node):
+        return Attr(*self.at(node), self.read(node.value), node.attr)
+
+    def _Subscript(self, node):
+        return Index(*self.at(node), self.read(node.value), self.read(node.slice))
+
+    def _Call(self, node):
+        named = {k.arg: self.read(k.value) for k in node.keywords if k.arg}
+        spread = [self.read(k.value) for k in node.keywords if not k.arg]
+        call = Call(
+            *self.called(node), self.read(node.func), self.many(node.args), named
+        )
+        return Either(items=[call, Other(items=spread)]) if spread else call
+
+    def _List(self, node):
+        return Group(*self.at(node), self.many(node.elts))
+
+    _Tuple = _Set = _List
+
+    def _Dict(self, node):
+        pairs = []
+        for name, value in zip(node.keys, node.values, strict=True):
+            pairs.append((self.read(name) if name else Other(), self.read(value)))
+        return Table(*self.at(node), pairs)
+
+    def _IfExp(self, node):
+        chosen = Either(items=self.many([node.body, node.orelse]))
+        return Either(items=[Other(items=[self.read(node.test)]), chosen])
+
+    def _BoolOp(self, node):
+        return Either(items=self.many(node.values))
+
+    def _BinOp(self, node):
+        operator = OPERATORS.get(type(node.op))
+        if operator is None:
+            return Other(items=self.many([node.left, node.right]))
+        items = []
+        while isinstance(node, ast.BinOp) and OPERATORS.get(type(node.op)) == operator:
+            items.append(node.right)
+            node = node.left
+        return Join(*self.at(node), operator, self.many([node, *reversed(items)]))
+
+    def _JoinedStr(self, node):
+        if all(isinstance(value, ast.Constant) for value in node.values):
+            return Join(items=self.many(node.values))
+        return Other(items=self.many(node.values))
+
+    def _NamedExpr(self, node):
+        return Assign(target=self.read(node.target), value=self.read(node.value))
+
+    def _Lambda(self, node):
+        body = [Return(value=self.read(node.body))]
+        return Function(*self.at(node), None, self.parameters(node.args), body)
+
+    def _Assign(self, node):
+        value = self.read(node.value)
+        targets = self.many(node.targets)
+        for target in targets:
+            value = Assign(target=target, value=value)
+        return value
+
+    def _AnnAssign(self, node):
+        if node.value is None:
+            return Other()
+        return Assign(target=self.read(node.target), value=self.read(node.value))
+
+    def _AugAssign(self, node):
+        return Other(items=[self.read(node.value)])
+
+    def _With(self, node):
+        body = []
+        for item in node.items:
+            value = self.read(item.context_expr)
+            if item.optional_vars is not None:
+                value = Assign(target=self.read(item.optional_vars), value=value)
+            body.append(value)
+        return Other(items=body + self.many(node.body))
+
+    _AsyncWith = _With
+
+    def _Import(self, node):
+        found = []
+        for alias in node.names:
+            name = alias.asname or alias.name.partition(".")[0]
+            target = alias.name if alias.asname else name
+            found.append(Import(*self.at(node), name, target, alias.name))
+        return Other(items=found)
+
+    def _ImportFrom(self, node):
+        found = []
+        for alias in node.names if node.module and not node.level else ():
+            star = alias.name == "*"
+            target = node.module if star else f"{node.module}.{alias.name}"
+            name = None if star else alias.asname or alias.name
+            found.append(Import(*self.at(node), name, target, target))
+        return Other(items=found)
+
+    def parameters(self, args):
+        positional = [*args.posonlyargs, *args.args]
+        missing = [None] * (len(positional) - len(args.defaults))
+        pairs = [
+            *zip(positional, [*missing, *args.defaults], strict=True),
+            *zip(args.kwonlyargs, args.kw_defaults, strict=True),
+            *((extra, None) for extra in (args.vararg, args.kwarg) if extra),
+        ]
+        return [(arg.arg, self.read(value) if value else None) for arg, value in pairs]
+
+    def _FunctionDef(self, node):
+        static = any(
+            isinstance(d, ast.Name) and d.id == "staticmethod"
+            for d in node.decorator_list
+        )
+        function = Function(
+            *self.at(node),
+            node.name,
+            self.parameters(node.args),
+            self.many(node.body),
+            method=not static,
+        )
+        return Other(items=[*self.many(node.decorator_list), function])
+
+    _AsyncFunctionDef = _FunctionDef
+
+    def _ClassDef(self, node):
+        before = self.many([*node.decorator_list, *node.bases])
+        body = Class(*self.at(node), node.name, self.many(node.body))
+        return Other(items=[*before, body])
+
+    def _Return(self, node):
+        return Return(value=self.read(node.value) if node.value else None)
+
+
+def parse(source):
+    """Return the syntax tree and the first line that could not be read, if any.
+
+    After a syntax error the lines before the broken statement are still read.
+    """
+    with warnings.catch_warnings():
+        # A warning would print part of the scanned file.
+        warnings.simplefilter("ignore")
+        try:
+            return ast.parse(source), None
+        except SyntaxError as error:
+            line = error.lineno or 1
+        lines = source.split(b"\n")
+        for _ in range(3):
+            line = min(line, len(lines))
+            while line > 1 and (
+                not lines[line - 1].strip() or lines[line - 1][:1] in b" \t)]}#@"
+            ):
+                line -= 1
+            try:
+                return ast.parse(b"\n".join(lines[: line - 1])), line
+            except SyntaxError as error:
+                line = min(line - 1, error.lineno or 1)
+            if line < 2:
+                break
+    return ast.Module([], []), 1
+
+
+# Rules. Each function reads one call. Names are the full names of the library.
+
+
+def _security(asked):
+    """False if the call says that the hash is not for security."""
+    value = asked.value(name="usedforsecurity")
+    return not (isinstance(value, Lit) and value.value is False)
+
+
+def _hashed(asked, algorithm):
+    if algorithm in ("MD5", "SHA-1") and not _security(asked):
+        algorithm += ", not for security"
+    asked.report(algorithm)
+    return Thing("hashlib.hash", algorithm)
+
+
+def _hashlib(algorithm):
+    return lambda asked: _hashed(asked, algorithm)
+
+
+def _new_hash(index):
+    def rule(asked):
+        for algorithm in asked.hashes(index, "name") or [UNKNOWN]:
+            _hashed(asked, algorithm)
+        return Thing("hashlib.hash")
+
+    return rule
+
+
+def _file_digest(asked):
+    for algorithm in asked.hashes(1, "digest") or [UNKNOWN]:
+        asked.report(algorithm)
+
+
+def takes_hash(algorithm, *places):
+    """HMAC and key derivation. The hash function inside is part of them."""
+
+    def rule(asked):
+        for index, name in places:
+            asked.hashes(index, name)
+        asked.report(algorithm)
+
+    return rule
+
+
+def _tls(asked, values, *, outdated_only=False, place=None):
+    """Protocol versions that a call or setting names."""
+    for name in asked.names(values):
+        if not outdated_only or catalog.ALGORITHMS[name][0]:
+            asked.report(name, place=place)
+
+
+def _context(asked):
+    names = asked.names(asked.value(0, "protocol")) or ["TLS"]
+    for name in names:
+        asked.report(name)
+    return Thing("ssl.SSLContext")
+
+
+def _wrap_socket(asked):
+    _tls(asked, asked.value(None, "ssl_version"))
+    for text in asked.texts(asked.value(None, "ciphers")):
+        for named in catalog.suites(text):
+            asked.found(named)
+
+
+def _setting(asked):
+    _tls(asked, asked.value(0))
+
+
+def _ciphers(asked):
+    for text in asked.texts(asked.value(0)):
+        for named in catalog.suites(text):
+            asked.found(named)
+
+
+def _groups(asked):
+    for text in asked.texts(asked.value(0)):
+        for named in catalog.groups(text) or [Named(UNKNOWN, EXCHANGE)]:
+            asked.found(named)
+
+
+PYCA = "cryptography.hazmat.primitives"
+ASYMMETRIC = f"{PYCA}.asymmetric"
+PYCA_KEY = "cryptography.key"
+CLASSES = {
+    "RSA": f"{ASYMMETRIC}.rsa.RSAPrivateKey",
+    "DSA": f"{ASYMMETRIC}.dsa.DSAPrivateKey",
+    "DH": f"{ASYMMETRIC}.dh.DHPrivateKey",
+    "ECDSA": f"{ASYMMETRIC}.ec.EllipticCurvePrivateKey",
+    "ECDH": f"{ASYMMETRIC}.ec.EllipticCurvePrivateKey",
+    "Ed25519": f"{ASYMMETRIC}.ed25519.Ed25519PrivateKey",
+    "Ed448": f"{ASYMMETRIC}.ed448.Ed448PrivateKey",
+    "X25519": f"{ASYMMETRIC}.x25519.X25519PrivateKey",
+    "X448": f"{ASYMMETRIC}.x448.X448PrivateKey",
+}
+
+
+def used_for(thing, purpose):
+    """Tell the call that made a key what the key is used for."""
+    for use in thing.uses if isinstance(thing, Thing) else ():
+        use.purposes.add(purpose)
+
+
+def _things(asked, kind):
+    values = [*asked.args, *asked.named.values()]
+    return [
+        o for v in values for o in options(v) if isinstance(o, Thing) and o.kind == kind
+    ]
+
+
+def _pyca_key(purpose, verb):
+    """sign, verify, encrypt, decrypt and exchange on a key object."""
+
+    def rule(asked):
+        owner = asked.owner if isinstance(asked.owner, Thing) else None
+        schemes = _things(asked, "cryptography.scheme")
+        algorithm = owner.algorithm if owner else None
+        if schemes:
+            algorithm = schemes[0].algorithm
+        if algorithm == "EC":
+            algorithm = "ECDSA" if purpose == SIGNATURE else "ECDH"
+        if algorithm is None:
+            used_for(owner, purpose)
+            return None
+        hashed = [h for scheme in schemes for h in scheme.data.get("hashes", ())]
+        for value in _things(asked, "cryptography.hash"):
+            hashed += asked.names(value)
+        if owner and owner.algorithm is None:
+            for use in owner.uses:
+                use.absorbed = True
+        used_for(owner, purpose)
+        if algorithm in CLASSES:
+            asked.api = f"{CLASSES[algorithm]}.{verb}"
+        use = asked.signed(algorithm, purpose, hashed if purpose == SIGNATURE else [])
+        if purpose == EXCHANGE and verb == "exchange":
+            return Thing("secret", algorithm, (use, *(owner.uses if owner else ())))
+        return None
+
+    return rule
+
+
+def _scheme(algorithm, *places):
+    """padding.PSS, ec.ECDSA and similar objects that go into a key's method."""
+
+    def rule(asked):
+        hashed = [h for index, name in places for h in asked.hashes(index, name)]
+        return Thing("cryptography.scheme", algorithm, data={"hashes": hashed})
+
+    return rule
+
+
+def _curve_key(index):
+    def rule(asked):
+        names = asked.names(asked.value(index, "curve"))
+        use = asked.report("EC", curve=next(iter(names), None))
+        return Thing(PYCA_KEY, "EC", (use,))
+
+    return rule
+
+
+def _loaded(asked):
+    """A key from a file or variable. Its later use may show the algorithm."""
+    use = asked.found(Named(UNKNOWN))
+    return Thing(PYCA_KEY, None, (use,))
+
+
+def _same_key(asked):
+    return asked.owner
+
+
+def _digest_object(algorithm):
+    def rule(asked):
+        use = asked.found(Named(algorithm), loose=True)
+        return Thing("cryptography.hash", algorithm, (use,))
+
+    return rule
+
+
+def _hash_context(asked):
+    for algorithm in asked.hashes(0, "algorithm") or [UNKNOWN]:
+        asked.report(algorithm)
+
+
+def _signed_certificate(asked):
+    """A certificate or request is signed. The key decides the algorithm."""
+    keys = [k for k in options(asked.value(0, "private_key")) if isinstance(k, Thing)]
+    algorithm = keys[0].algorithm if keys else None
+    for owner in keys:
+        used_for(owner, CERTIFICATE)
+    algorithm = "ECDSA" if algorithm == "EC" else algorithm or UNKNOWN
+    asked.signed(algorithm, CERTIFICATE, asked.hashes(1, "algorithm"))
+
+
+def _kem_key(family):
+    def rule(asked):
+        named = catalog.post_quantum(family)
+        return Thing(PYCA_KEY, named.algorithm, (asked.found(named),))
+
+    return rule
+
+
+def _encapsulate(asked):
+    asked.api = f"{ASYMMETRIC}.mlkem public key encapsulate"
+    use = asked.report("ML-KEM", EXCHANGE)
+    return Seq([Thing("secret", "ML-KEM", (use,)), None])
+
+
+def _decapsulate(asked):
+    asked.api = f"{ASYMMETRIC}.mlkem private key decapsulate"
+    use = asked.report("ML-KEM", EXCHANGE)
+    return Thing("secret", "ML-KEM", (use,))
+
+
+def _jose(index, name, default=None):
+    """Algorithm names of JSON Web Tokens, as one name or a list."""
+
+    def rule(asked):
+        value = asked.value(index, name)
+        if value is None:
+            value = asked.option("alg")[0] or asked.option("alg", None)[0]
+        found = [catalog.jose(text) for text in asked.texts(value)]
+        found = catalog.distinct([item for item in found if item])
+        if not found and not asked.given(index, name):
+            found = [default] if default else []
+        elif not found:
+            found = [Named(UNKNOWN, SIGNATURE)]
+        for named in found:
+            asked.found(named)
+
+    return rule
+
+
+def _jwk(asked):
+    """jwcrypto: JWK.generate(kty="RSA", size=2048) or crv="P-256"."""
+    for text in asked.texts(asked.value(0, "kty")):
+        named = catalog.key(text)
+        crv = next(iter(asked.texts(asked.value(None, "crv"))), "")
+        special = catalog.key(crv)
+        if special:
+            asked.found(special)
+        elif named:
+            asked.report(
+                named.algorithm,
+                key_bits=asked.number(asked.value(None, "size")),
+                curve=catalog.curve(crv),
+            )
+
+
+def _curve_text(kind, index, name):
+    """A key made for a curve that is given as text or as an object."""
+
+    def rule(asked):
+        value = asked.value(index, name)
+        texts = asked.texts(value)
+        special = next((k for t in texts if (k := catalog.key(t))), None)
+        if special:
+            return Thing(kind, special.algorithm, (asked.found(special),))
+        curves = [c for t in texts if (c := catalog.curve(t))] + asked.names(value)
+        use = asked.report("EC", curve=next(iter(curves), None))
+        return Thing(kind, "EC", (use,))
+
+    return rule
+
+
+def _with_key(purpose, default, *, elliptic="ECDSA"):
+    """PyCryptodome objects that take a key as their first argument."""
+
+    def rule(asked):
+        algorithm = default
+        for owner in options(asked.value(0, "rsa_key")) + options(
+            asked.value(None, "key")
+        ):
+            used_for(owner, purpose)
+            if isinstance(owner, Thing) and owner.algorithm and default is None:
+                algorithm = elliptic if owner.algorithm == "EC" else owner.algorithm
+        for index, name in ((1, "hashAlgo"), (1, "mask_func")):
+            asked.hashes(index, name)
+        asked.report(algorithm or UNKNOWN, purpose)
+
+    return rule
+
+
+def _rsa_pair(asked):
+    use = asked.report("RSA", key_bits=asked.number(asked.value(0, "nbits")))
+    return Seq([Thing("rsa.key", "RSA", (use,)), Thing("rsa.key", "RSA", (use,))])
+
+
+def _rsa_package(purpose, hashed=None):
+    def rule(asked):
+        for owner in [o for value in asked.args for o in options(value)]:
+            used_for(owner, purpose)
+        weak = asked.hashes(*hashed) if hashed else []
+        asked.signed("RSA", purpose, weak)
+
+    return rule
+
+
+def _named_key(index, name, thing, bits=(None, None)):
+    """A key whose kind is given as text or as a known constant."""
+
+    def rule(asked):
+        value = asked.value(index, name)
+        known = [
+            k for t in asked.texts(value) if (k := catalog.ssh_key(t) or catalog.key(t))
+        ]
+        known += [Named(name) for name in asked.names(value)]
+        use = None
+        for named in known or [Named(UNKNOWN)]:
+            size = asked.number(asked.value(*bits))
+            more = {"key_bits": size} if size else {}
+            use = asked.found(named._replace(parameters=dict(named.parameters) | more))
+        return Thing(thing, use.algorithm, (use,))
+
+    return rule
+
+
+def _openssl_key(asked):
+    known = asked.names(asked.value(0, "type"))
+    size = asked.number(asked.value(1, "bits"))
+    for algorithm in known or [UNKNOWN]:
+        use = asked.report(algorithm, key_bits=size)
+        if isinstance(asked.owner, Thing):
+            asked.owner.algorithm = use.algorithm
+            asked.owner.uses = (use,)
+
+
+def _openssl_certificate(asked):
+    keys = [k for k in options(asked.value(0, "pkey")) if isinstance(k, Thing)]
+    for owner in keys:
+        used_for(owner, CERTIFICATE)
+    algorithm = keys[0].algorithm if keys else None
+    asked.signed(algorithm or UNKNOWN, CERTIFICATE, asked.hashes(1, "digest"))
+
+
+def _ecdsa(index):
+    def rule(asked):
+        curves = asked.names(asked.value(index, "curve"))
+        asked.report("ECDSA", SIGNATURE, curve=next(iter(curves), None))
+
+    return rule
+
+
+def _oqs(purpose):
+    def rule(asked):
+        texts = asked.texts(asked.value(0, "alg_name"))
+        known = [k for t in texts if (k := catalog.post_quantum(t))]
+        for named in known or [Named(UNKNOWN, purpose)]:
+            asked.found(named)
+
+    return rule
+
+
+def _getattr(asked):
+    found = []
+    for base in options(asked.value(0)):
+        for text in asked.texts(asked.value(1)):
+            found.append(asked.flow._field(base, text, asked.node))
+    return next((value for value in found if value is not None), None)
+
+
+def _module(asked):
+    texts = asked.texts(asked.value(0))
+    return Ref(RULES.proper(texts[0])) if texts else None
+
+
+def _joined(asked):
+    """b"".join([classical, post_quantum]) combines two secrets."""
+    return asked.flow.combined(asked.args[0]) if asked.args else None
+
+
+CIPHER_CLASSES = {
+    "TripleDES": "3DES",
+    "ARC4": "RC4",
+    "RC2": "RC2",
+    "Blowfish": "Blowfish",
+    "CAST5": "CAST5",
+    "IDEA": "IDEA",
+    "SEED": "SEED",
+    "SM4": "SM4",
+    "Camellia": "Camellia",
+    "AES": "AES",
+    "AES128": "AES",
+    "AES256": "AES",
+    "ChaCha20": "ChaCha20",
+}
+AEAD = {
+    **dict.fromkeys(("AESGCM", "AESCCM", "AESSIV", "AESOCB3", "AESGCMSIV"), "AES"),
+    "ChaCha20Poly1305": "ChaCha20",
+}
+PYCA_HASHES = {
+    "MD5": "MD5",
+    "SHA1": "SHA-1",
+    **dict.fromkeys(
+        ("SHA224", "SHA256", "SHA384", "SHA512", "SHA512_224", "SHA512_256"), "SHA-2"
+    ),
+    **dict.fromkeys(
+        ("SHA3_224", "SHA3_256", "SHA3_384", "SHA3_512", "SHAKE128", "SHAKE256"),
+        "SHA-3",
+    ),
+    "BLAKE2b": "BLAKE2",
+    "BLAKE2s": "BLAKE2",
+    "SM3": "SM3",
+}
+PYCA_CURVES = {
+    **{f"SECP{n}R1": f"P-{n}" for n in (192, 224, 256, 384, 521)},
+    "SECP256K1": "secp256k1",
+    **{f"BrainpoolP{n}R1": f"brainpoolP{n}r1" for n in (256, 384, 512)},
+}
+HASHLIB = {
+    "md5": "MD5",
+    "sha1": "SHA-1",
+    **dict.fromkeys(("sha224", "sha256", "sha384", "sha512"), "SHA-2"),
+    **dict.fromkeys(
+        ("sha3_224", "sha3_256", "sha3_384", "sha3_512", "shake_128", "shake_256"),
+        "SHA-3",
+    ),
+    **dict.fromkeys(("blake2b", "blake2s"), "BLAKE2"),
+}
+PYCRYPTODOME = {
+    **{
+        f"Crypto.Cipher.{name}.new": algorithm
+        for name, algorithm in (
+            ("DES", "DES"),
+            ("DES3", "3DES"),
+            ("ARC2", "RC2"),
+            ("ARC4", "RC4"),
+            ("Blowfish", "Blowfish"),
+            ("CAST", "CAST5"),
+            ("AES", "AES"),
+            ("ChaCha20", "ChaCha20"),
+            ("ChaCha20_Poly1305", "ChaCha20"),
+            ("Salsa20", "Salsa20"),
+        )
+    },
+    **{
+        f"Crypto.Hash.{name}.new": algorithm
+        for name, algorithm in (
+            ("MD2", "MD2"),
+            ("MD4", "MD4"),
+            ("MD5", "MD5"),
+            ("SHA", "SHA-1"),
+            ("SHA1", "SHA-1"),
+            *((f"SHA{n}", "SHA-2") for n in (224, 256, 384, 512)),
+            *((f"SHA3_{n}", "SHA-3") for n in (224, 256, 384, 512)),
+            ("RIPEMD160", "RIPEMD-160"),
+            ("BLAKE2b", "BLAKE2"),
+            ("BLAKE2s", "BLAKE2"),
+        )
+    },
+    "Crypto.Hash.CMAC.new": "CMAC",
+    "Crypto.Protocol.KDF.scrypt": "scrypt",
+    "Crypto.Protocol.KDF.bcrypt": "bcrypt",
+}
+KEM_SIZES = ("768", "1024")
+DSA_SIZES = ("44", "65", "87")
+
+CALLS = {
+    "builtins.getattr": _getattr,
+    "importlib.import_module": _module,
+    "builtins.__import__": _module,
+    "text.join": _joined,
+    # Standard library
+    **{f"hashlib.{name}": _hashlib(a) for name, a in HASHLIB.items()},
+    "hashlib.new": _new_hash(0),
+    "hashlib.file_digest": _file_digest,
+    "hashlib.pbkdf2_hmac": takes_hash("PBKDF2", (0, "hash_name")),
+    "hashlib.scrypt": fixed("scrypt"),
+    "hmac.new": takes_hash("HMAC", (2, "digestmod")),
+    "hmac.HMAC": takes_hash("HMAC", (2, "digestmod")),
+    "hmac.digest": takes_hash("HMAC", (2, "digest")),
+    "ssl.SSLContext": _context,
+    "ssl.create_default_context": fixed("TLS", thing="ssl.SSLContext"),
+    "ssl._create_unverified_context": fixed("TLS", thing="ssl.SSLContext"),
+    "ssl._create_stdlib_context": fixed("TLS", thing="ssl.SSLContext"),
+    "ssl.wrap_socket": _wrap_socket,
+    "ssl.get_server_certificate": _wrap_socket,
+    "ssl.SSLContext.minimum_version": _setting,
+    "ssl.SSLContext.maximum_version": _setting,
+    "ssl.SSLContext.set_ciphers": _ciphers,
+    "ssl.SSLContext.set_cipher_list": _ciphers,
+    "ssl.SSLContext.set_ecdh_curve": _groups,
+    "ssl.SSLContext.set_groups": _groups,
+    # cryptography
+    f"{ASYMMETRIC}.rsa.generate_private_key": key(
+        "RSA", PYCA_KEY, bits=1, name="key_size"
+    ),
+    **{
+        f"{ASYMMETRIC}.rsa.{name}": fixed("RSA", thing=PYCA_KEY)
+        for name in ("RSAPublicNumbers", "RSAPrivateNumbers")
+    },
+    f"{ASYMMETRIC}.dsa.generate_private_key": key(
+        "DSA", PYCA_KEY, bits=0, name="key_size"
+    ),
+    f"{ASYMMETRIC}.dsa.generate_parameters": key(
+        "DSA", PYCA_KEY, bits=0, name="key_size"
+    ),
+    f"{ASYMMETRIC}.dh.generate_parameters": key(
+        "DH", PYCA_KEY, bits=1, name="key_size"
+    ),
+    f"{ASYMMETRIC}.dh.DHParameterNumbers": fixed("DH", thing=PYCA_KEY),
+    f"{ASYMMETRIC}.ec.generate_private_key": _curve_key(0),
+    f"{ASYMMETRIC}.ec.derive_private_key": _curve_key(1),
+    **{
+        f"{ASYMMETRIC}.{module}.{proper}{half}Key.{maker}": fixed(
+            proper, thing=PYCA_KEY
+        )
+        for module, proper in (
+            ("ed25519", "Ed25519"),
+            ("ed448", "Ed448"),
+            ("x25519", "X25519"),
+            ("x448", "X448"),
+        )
+        for half, maker in (
+            ("Private", "generate"),
+            ("Private", "from_private_bytes"),
+            ("Public", "from_public_bytes"),
+        )
+    },
+    **{
+        f"{ASYMMETRIC}.mlkem.MLKEM{size}{half}Key.{maker}": _kem_key(f"ML-KEM-{size}")
+        for size in KEM_SIZES
+        for half, maker in (
+            ("Private", "generate"),
+            ("Private", "from_seed_bytes"),
+            ("Public", "from_public_bytes"),
+        )
+    },
+    **{
+        f"{ASYMMETRIC}.mldsa.MLDSA{size}{half}Key.{maker}": _kem_key(f"ML-DSA-{size}")
+        for size in DSA_SIZES
+        for half, maker in (
+            ("Private", "generate"),
+            ("Private", "from_seed_bytes"),
+            ("Public", "from_public_bytes"),
+        )
+    },
+    f"{ASYMMETRIC}.padding.PSS": _scheme("RSA"),
+    f"{ASYMMETRIC}.padding.PKCS1v15": _scheme("RSA"),
+    f"{ASYMMETRIC}.padding.OAEP": _scheme("RSA", (0, "mgf"), (1, "algorithm")),
+    f"{ASYMMETRIC}.padding.MGF1": _scheme("RSA", (0, "algorithm")),
+    f"{ASYMMETRIC}.ec.ECDSA": _scheme("ECDSA", (0, "signature_algorithm")),
+    f"{ASYMMETRIC}.ec.ECDH": _scheme("ECDH"),
+    **{
+        f"{ASYMMETRIC}.ec.{name}": result("cryptography.curve", known)
+        for name, known in PYCA_CURVES.items()
+    },
+    **{
+        f"{PYCA}.serialization.{name}": _loaded
+        for name in (
+            "load_pem_private_key",
+            "load_der_private_key",
+            "load_ssh_private_key",
+            "load_pem_public_key",
+            "load_der_public_key",
+            "load_ssh_public_key",
+        )
+    },
+    f"{PYCA_KEY}.sign": _pyca_key(SIGNATURE, "sign"),
+    f"{PYCA_KEY}.verify": _pyca_key(SIGNATURE, "verify"),
+    f"{PYCA_KEY}.encrypt": _pyca_key(EXCHANGE, "encrypt"),
+    f"{PYCA_KEY}.decrypt": _pyca_key(EXCHANGE, "decrypt"),
+    f"{PYCA_KEY}.exchange": _pyca_key(EXCHANGE, "exchange"),
+    f"{PYCA_KEY}.encapsulate": _encapsulate,
+    f"{PYCA_KEY}.decapsulate": _decapsulate,
+    f"{PYCA_KEY}.public_key": _same_key,
+    f"{PYCA_KEY}.generate_private_key": _same_key,
+    f"{PYCA_KEY}.parameters": _same_key,
+    f"{PYCA_KEY}.private_key": _same_key,
+    **{f"{PYCA}.hashes.{n}": _digest_object(a) for n, a in PYCA_HASHES.items()},
+    f"{PYCA}.hashes.Hash": _hash_context,
+    f"{PYCA}.hmac.HMAC": takes_hash("HMAC", (1, "algorithm")),
+    f"{PYCA}.cmac.CMAC": fixed("CMAC"),
+    **{
+        f"{PYCA}.kdf.{name}": takes_hash(algorithm, (0, "algorithm"))
+        for name, algorithm in (
+            ("pbkdf2.PBKDF2HMAC", "PBKDF2"),
+            ("hkdf.HKDF", "HKDF"),
+            ("hkdf.HKDFExpand", "HKDF"),
+            ("concatkdf.ConcatKDFHash", "Key derivation"),
+            ("concatkdf.ConcatKDFHMAC", "Key derivation"),
+            ("x963kdf.X963KDF", "Key derivation"),
+            ("scrypt.Scrypt", "scrypt"),
+            ("argon2.Argon2id", "Argon2"),
+        )
+    },
+    **{
+        f"{PYCA}.ciphers.algorithms.{name}": fixed(algorithm)
+        for name, algorithm in CIPHER_CLASSES.items()
+    },
+    **{f"{PYCA}.ciphers.aead.{n}": fixed(a) for n, a in AEAD.items()},
+    "cryptography.fernet.Fernet": fixed("Fernet"),
+    "cryptography.fernet.MultiFernet": fixed("Fernet"),
+    "cryptography.x509.CertificateBuilder": result("cryptography.x509.Builder"),
+    "cryptography.x509.CertificateSigningRequestBuilder": result(
+        "cryptography.x509.Builder"
+    ),
+    "cryptography.x509.CertificateRevocationListBuilder": result(
+        "cryptography.x509.Builder"
+    ),
+    "cryptography.x509.Builder.sign": _signed_certificate,
+    # PyCryptodome and PyCrypto
+    **{name: fixed(algorithm) for name, algorithm in PYCRYPTODOME.items()},
+    "Crypto.Hash.HMAC.new": takes_hash("HMAC", (2, "digestmod")),
+    "Crypto.Protocol.KDF.PBKDF2": takes_hash("PBKDF2", (5, "hmac_hash_module")),
+    "Crypto.Protocol.KDF.HKDF": takes_hash("HKDF", (3, "hashmod")),
+    "Crypto.PublicKey.RSA.generate": key("RSA", "Crypto.key", bits=0, name="bits"),
+    **{
+        f"Crypto.PublicKey.RSA.{name}": fixed("RSA", thing="Crypto.key")
+        for name in ("import_key", "importKey", "construct")
+    },
+    "Crypto.PublicKey.DSA.generate": key("DSA", "Crypto.key", bits=0, name="bits"),
+    "Crypto.PublicKey.DSA.import_key": fixed("DSA", thing="Crypto.key"),
+    "Crypto.PublicKey.DSA.construct": fixed("DSA", thing="Crypto.key"),
+    "Crypto.PublicKey.ElGamal.generate": key("ElGamal", "Crypto.key", bits=0),
+    "Crypto.PublicKey.ECC.generate": _curve_text("Crypto.key", None, "curve"),
+    "Crypto.PublicKey.ECC.construct": _curve_text("Crypto.key", None, "curve"),
+    "Crypto.PublicKey.ECC.import_key": fixed("EC", thing="Crypto.key"),
+    **{
+        f"Crypto.key.{name}": _same_key
+        for name in ("public_key", "publickey", "has_private")
+    },
+    "Crypto.Cipher.PKCS1_OAEP.new": _with_key(EXCHANGE, "RSA"),
+    "Crypto.Cipher.PKCS1_v1_5.new": _with_key(EXCHANGE, "RSA"),
+    "Crypto.Signature.pkcs1_15.new": _with_key(SIGNATURE, "RSA"),
+    "Crypto.Signature.PKCS1_v1_5.new": _with_key(SIGNATURE, "RSA"),
+    "Crypto.Signature.pss.new": _with_key(SIGNATURE, "RSA"),
+    "Crypto.Signature.PKCS1_PSS.new": _with_key(SIGNATURE, "RSA"),
+    "Crypto.Signature.DSS.new": _with_key(SIGNATURE, None),
+    "Crypto.Signature.eddsa.new": _with_key(SIGNATURE, "EdDSA"),
+    "Crypto.Protocol.DH.key_agreement": fixed("ECDH", EXCHANGE),
+    # JSON Web Tokens
+    "jwt.encode": _jose(2, "algorithm", Named("HMAC")),
+    "jwt.decode": _jose(2, "algorithms"),
+    "jose.jwt.encode": _jose(2, "algorithm", Named("HMAC")),
+    "jose.jwt.decode": _jose(2, "algorithms"),
+    "jose.jws.sign": _jose(3, "algorithm", Named("HMAC")),
+    "jose.jws.verify": _jose(2, "algorithms"),
+    "jose.jwe.encrypt": _jose(3, "algorithm", Named("AES")),
+    "authlib.jose.jwt.encode": _jose(None, "alg"),
+    "authlib.jose.JsonWebSignature": _jose(0, "algorithms"),
+    "authlib.jose.JsonWebToken": _jose(0, "algorithms"),
+    "jwcrypto.jwk.JWK.generate": _jwk,
+    "jwcrypto.jwk.JWK": _jwk,
+    "jwcrypto.jwt.JWT": _jose(None, "alg"),
+    # Other packages
+    "rsa.newkeys": _rsa_pair,
+    "rsa.encrypt": _rsa_package(EXCHANGE),
+    "rsa.decrypt": _rsa_package(EXCHANGE),
+    "rsa.sign": _rsa_package(SIGNATURE, (2, "hash_method")),
+    "rsa.verify": _rsa_package(SIGNATURE),
+    **{
+        f"rsa.{half}.{maker}": fixed("RSA", thing="rsa.key")
+        for half in ("PublicKey", "PrivateKey")
+        for maker in ("load_pkcs1", "load_pkcs1_openssl_pem")
+    },
+    "ecdsa.SigningKey.generate": _ecdsa(0),
+    "ecdsa.SigningKey.from_pem": fixed("ECDSA", SIGNATURE),
+    "ecdsa.SigningKey.from_string": _ecdsa(1),
+    "ecdsa.SigningKey.from_secret_exponent": _ecdsa(1),
+    "ecdsa.VerifyingKey.from_pem": fixed("ECDSA", SIGNATURE),
+    "ecdsa.VerifyingKey.from_string": _ecdsa(1),
+    "ecdsa.ECDH": fixed("ECDH", EXCHANGE),
+    "nacl.public.PrivateKey.generate": fixed("X25519", EXCHANGE),
+    "nacl.public.PrivateKey": fixed("X25519", EXCHANGE),
+    "nacl.public.Box": fixed("X25519", EXCHANGE),
+    "nacl.public.SealedBox": fixed("X25519", EXCHANGE),
+    "nacl.signing.SigningKey.generate": fixed("Ed25519", SIGNATURE),
+    "nacl.signing.SigningKey": fixed("Ed25519", SIGNATURE),
+    "nacl.signing.VerifyKey": fixed("Ed25519", SIGNATURE),
+    "nacl.secret.SecretBox": fixed("Salsa20"),
+    "paramiko.RSAKey.generate": key(
+        "RSA", "paramiko.key", bits=0, name="bits", purpose=SIGNATURE
+    ),
+    "paramiko.DSSKey.generate": key("DSA", "paramiko.key", bits=0, name="bits"),
+    "paramiko.ECDSAKey.generate": fixed("ECDSA", thing="paramiko.key"),
+    **{
+        f"paramiko.{name}{maker}": fixed(algorithm, SIGNATURE, thing="paramiko.key")
+        for name, algorithm in (
+            ("RSAKey", "RSA"),
+            ("DSSKey", "DSA"),
+            ("ECDSAKey", "ECDSA"),
+            ("Ed25519Key", "Ed25519"),
+        )
+        for maker in ("", ".from_private_key", ".from_private_key_file")
+    },
+    "asyncssh.generate_private_key": _named_key(
+        0, "alg_name", "asyncssh.key", (None, "key_size")
+    ),
+    "OpenSSL.crypto.PKey": result("OpenSSL.crypto.PKey"),
+    "OpenSSL.crypto.PKey.generate_key": _openssl_key,
+    "OpenSSL.crypto.X509": result("OpenSSL.crypto.X509"),
+    "OpenSSL.crypto.X509.sign": _openssl_certificate,
+    "OpenSSL.crypto.X509Req": result("OpenSSL.crypto.X509"),
+    "OpenSSL.SSL.Context": _context,
+    "M2Crypto.RSA.gen_key": key("RSA", "M2Crypto.key", bits=0, name="bits"),
+    "M2Crypto.RSA.load_key": fixed("RSA"),
+    "oqs.KeyEncapsulation": _oqs(EXCHANGE),
+    "oqs.Signature": _oqs(SIGNATURE),
+    "oqs.StatefulSignature": _oqs(SIGNATURE),
+    "bcrypt.hashpw": fixed("bcrypt"),
+    "bcrypt.checkpw": fixed("bcrypt"),
+    "argon2.PasswordHasher": fixed("Argon2"),
+    "argon2.low_level.hash_secret": fixed("Argon2"),
+}
+
+
+VERSIONS = {
+    "ssl.PROTOCOL_SSLv2": "SSL 2.0",
+    "ssl.PROTOCOL_SSLv3": "SSL 3.0",
+    "ssl.PROTOCOL_TLSv1": "TLS 1.0",
+    "ssl.PROTOCOL_TLSv1_1": "TLS 1.1",
+    "ssl.PROTOCOL_TLSv1_2": "TLS 1.2",
+    "ssl.TLSVersion.SSLv3": "SSL 3.0",
+    "ssl.TLSVersion.TLSv1": "TLS 1.0",
+    "ssl.TLSVersion.TLSv1_1": "TLS 1.1",
+    "ssl.TLSVersion.TLSv1_2": "TLS 1.2",
+    "ssl.TLSVersion.TLSv1_3": "TLS 1.3",
+    "OpenSSL.SSL.SSLv2_METHOD": "SSL 2.0",
+    "OpenSSL.SSL.SSLv3_METHOD": "SSL 3.0",
+    "OpenSSL.SSL.TLSv1_METHOD": "TLS 1.0",
+    "OpenSSL.SSL.TLSv1_1_METHOD": "TLS 1.1",
+    "OpenSSL.SSL.TLSv1_2_METHOD": "TLS 1.2",
+}
+NAMES = {
+    **VERSIONS,
+    **{f"hashlib.{name}": algorithm for name, algorithm in HASHLIB.items()},
+    **{f"{PYCA}.hashes.{name}": a for name, a in PYCA_HASHES.items()},
+    **{f"{ASYMMETRIC}.ec.{name}": curve for name, curve in PYCA_CURVES.items()},
+    **{
+        name.removesuffix(".new"): algorithm
+        for name, algorithm in PYCRYPTODOME.items()
+        if ".Hash." in name
+    },
+    "ecdsa.NIST192p": "P-192",
+    "ecdsa.NIST224p": "P-224",
+    "ecdsa.NIST256p": "P-256",
+    "ecdsa.NIST384p": "P-384",
+    "ecdsa.NIST521p": "P-521",
+    "ecdsa.SECP256k1": "secp256k1",
+    "OpenSSL.crypto.TYPE_RSA": "RSA",
+    "OpenSSL.crypto.TYPE_DSA": "DSA",
+}
+METHODS = {
+    verb: CALLS[f"{PYCA_KEY}.{verb}"]
+    for verb in ("sign", "verify", "encrypt", "decrypt", "exchange")
+}
+RULES = Rules(
+    calls=CALLS,
+    names=NAMES,
+    bare={
+        **{f"hashlib.{name}": Named(a) for name, a in HASHLIB.items()},
+        **{f"{PYCA}.hashes.{name}": Named(a) for name, a in PYCA_HASHES.items()},
+        **{
+            name: Named(version)
+            for name, version in VERSIONS.items()
+            if catalog.ALGORITHMS[version][0]
+        },
+    },
+    libraries=(
+        *("hashlib", "hmac", "ssl", "cryptography", "Crypto", "jwt", "jose"),
+        *("authlib", "jwcrypto", "rsa", "ecdsa", "nacl", "paramiko"),
+        *("asyncssh", "OpenSSL", "M2Crypto", "oqs", "bcrypt", "argon2"),
+        *("passlib", "gnupg", "pgpy", "tlslite"),
+    ),
+    methods=METHODS,
+    fluent=("cryptography.x509.Builder",),
+    builtins={"getattr": "builtins.getattr", "__import__": "builtins.__import__"},
+    renamed=(
+        ("Cryptodome", "Crypto"),
+        ("cryptography.hazmat.decrepit", PYCA),
+        ("jwt.api_jwt", "jwt"),
+        ("jose.backends", "jose"),
+    ),
+    explicit_self=True,
+)
+
+
+def wants(path, head):
+    return path.endswith(SUFFIXES) or (
+        "." not in path.rpartition("/")[2] and SHEBANG.match(head) is not None
+    )
+
+
+def analyze(path, content):
+    tree, broken = parse(content)
+    flow = Flow(RULES)
+    uses = flow.run(Reader(content).many(tree.body))
+    return Analysis(LANGUAGE, uses, flow.hints(), BROKEN if broken else None)
