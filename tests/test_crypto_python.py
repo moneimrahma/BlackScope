@@ -245,6 +245,7 @@ curve.exchange(ec.ECDH(), peer)
         )
         self.assertEqual(found, [(4, "unknown", ["unknown"], "unknown")])
         self.assertIn("MD5, SHA-2", entries[0]["note"])
+        self.assertEqual(entries[0]["api"], "Crypto.Hash")
 
     def test_a_used_field_is_no_hint(self):
         found, _, hints, _ = scan(

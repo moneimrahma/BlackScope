@@ -8,7 +8,7 @@ arithmetic is on small whole numbers and short strings that are written in the f
 
 from collections import deque
 from dataclasses import dataclass, field, replace
-from itertools import islice
+from itertools import islice, takewhile
 
 from .crypto_analysis import COMPLEX, IMPORT, UNUSED, Hint, Use
 from .crypto_catalog import (
@@ -423,23 +423,29 @@ class Flow:
 
     def report(self, api, named, place, *, picked=False):
         picked = picked or self.picking
-        key = api, None if picked else named.algorithm, place.line, place.column
+        key = api, named.algorithm, place.line, place.column
+        if picked:
+            key = None if self.picking else api, None, place.line, place.column
         use = self.uses.get(key) or self.earlier.get(key)
         if use is None:
             use = Use(api, named.algorithm, None, {}, None, place.line, place.column)
         if key not in self.uses:
             use.purpose, use.parameters = named.purpose, dict(named.parameters)
             use.note = named.note or note(named.algorithm, named.purpose)
-            use.algorithm, use.possible = named.algorithm, {}
+            use.api, use.algorithm, use.possible = api, named.algorithm, {}
         if picked:
-            self._possible(use, named)
+            self._possible(use, api, named)
         self.uses[key] = use
         self.reached.add(api)
         return use
 
     @staticmethod
-    def _possible(use, named):
+    def _possible(use, api, named):
         """One use that is chosen at run time stands for every possible algorithm."""
+        if api != use.api:
+            pairs = zip(use.api.split("."), api.split("."), strict=False)
+            same = [a for a, b in takewhile(lambda pair: pair[0] == pair[1], pairs)]
+            use.api = ".".join(same) or "chosen at run time"
         use.possible[named.algorithm] = None
         if len(use.possible) > 1:
             if named.purpose != use.purpose:
