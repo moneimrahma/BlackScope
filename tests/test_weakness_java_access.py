@@ -134,6 +134,14 @@ public class LoginInterceptor implements HandlerInterceptor {
             + '\n  @PostMapping("/four") void four(@RequestParam Long id) {\n    notes.deleteById(id); }',
             ("missing-role-check", 8, "found"),
         )
+        body += "\n" + body.splitlines()[0].replace("one", "none")
+        for name, *expected in (
+            ("rebuild", ("missing-role-check", 9, "check")),
+            ("checkName",),
+        ):
+            four = f'  @PostMapping("/four") boolean {name}(@RequestParam String text)'
+            four += " {\n    return Names.work(text); }"
+            self.notes(body + "\n" + four, *expected)
 
 
 if __name__ == "__main__":

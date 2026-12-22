@@ -100,6 +100,10 @@ USER_TYPES = frozenset(
     "KeycloakAuthenticationToken OAuth2AuthenticationToken JwtAuthenticationToken".split()
 )
 USER_MARKS = re.compile(r"(?i)user|login|principal|member|auth|session|account|admin")
+ASKS = re.compile(
+    r"(?:check|valid|is|has|exist|next|preview|count|list|get|find|query|search|select)"
+    r"(?![a-z])|validate"
+)
 STAFF = "Routes beside this one look at who asks for such records. May everybody who is signed in do this?"
 REFUSED = "The project opens this address to everybody on purpose. Is that right for what it does?"
 
@@ -441,6 +445,8 @@ def connect(project):
     for result in access.judge(every, finder.owned, known):
         if result.rule not in RULES:
             continue
+        if len(result.steps) < 2 and ASKS.match(names.get(result.place, "")):
+            continue  # nothing is known of it but its name, and that only asks
         certainty, question = result.certainty, result.question
         if result.rule == access.OWNER and roles:
             # Here roles decide who may do what, and staff see the records of others.
