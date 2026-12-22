@@ -920,6 +920,14 @@ class Rulings(Case):
             self.found(code), [(4, "RSA", "signature"), (5, "ECDSA", "signature")]
         )
 
+    def test_a_key_type_that_stands_for_two_curves(self):
+        entry = self.one(
+            "Jwts.parser().decryptWith((XECPrivateKey) load());",
+            "import java.security.interfaces.*; import io.jsonwebtoken.Jwts;\n",
+        )
+        self.assertEqual((entry["algorithm"], entry["purpose"]), ("X25519", EXCHANGE))
+        self.assertIn("X448", entry["note"])
+
     def test_21_a_suite_without_encryption(self):
         code = inside('x.setCipherSuites(new String[] {"TLS_RSA_WITH_NULL_SHA256"});')
         self.assertEqual(

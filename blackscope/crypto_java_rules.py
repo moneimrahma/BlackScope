@@ -1093,6 +1093,8 @@ def _by_key(asked, keys, purpose):
     found = [
         Named(symmetric)
         if key.algorithm == SYMMETRIC
+        else read_key("XDH")
+        if key.algorithm == "XDH"
         else Named(curved if key.algorithm == "EC" else key.algorithm, purpose)
         for key in keys
         if key.algorithm
@@ -1194,7 +1196,8 @@ def curve_key(kind, default="EC"):
         for text in names(asked, asked.value(0)):
             data = describe(text)
             if "algorithm" in data:
-                return make(kind, [asked.report(data["algorithm"])])
+                note = XDH if text == "XDH" else None
+                return make(kind, [asked.report(data["algorithm"], note=note)])
             if data:
                 return make(kind, [asked.report("EC", curve=data["curve"])])
         note = HIDDEN if default == UNKNOWN else None
@@ -2018,7 +2021,7 @@ KEY_TYPES = {
     **dict.fromkeys(("ECPublicKey", "ECPrivateKey", "ECKey"), "EC"),
     **dict.fromkeys(("DSAPublicKey", "DSAPrivateKey"), "DSA"),
     **dict.fromkeys(("EdECPublicKey", "EdECPrivateKey"), "EdDSA"),
-    **dict.fromkeys(("XECPublicKey", "XECPrivateKey"), "X25519"),
+    **dict.fromkeys(("XECPublicKey", "XECPrivateKey"), "XDH"),
 }
 OBJECTS = {
     **{
