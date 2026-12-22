@@ -109,6 +109,11 @@ VOCABULARY = frozenset(
     "jwt kubernetes ldap linux mysql nginx node npm oauth openssl php postgres python redis "
     "ruby saml scrypt sqlite ssh ssl sudo tls windows xml yaml".split()
 )
+NUMBERED = frozenset(
+    "angular argon bootstrap centos chapter debian drupal example fedora figure finding "
+    "group host issue level method monitor openssl option page phase python release score "
+    "section server spring stage struts table tenant ubuntu version windows worker".split()
+)
 ENDING = re.compile(
     r"[a-z]{2,}(?:ing|ed|tions?|sions?|able|ible|ments?|ly|ness|ity|ities|ized?|izes|ised?|"
     r"ifies|ified|less|ful|ship|ware|word|words)"
@@ -266,8 +271,10 @@ def _kind(token):
         return ODD
     if HOST.fullmatch(token):
         return KNOWN
-    if re.fullmatch(r"[A-Za-z]{2,10}-?[0-9]{1,3}", token) and len(token) < 9:
-        return PLAIN
+    if numbered := re.fullmatch(r"([A-Za-z]{2,12})-?[0-9]{1,3}", token):
+        # db1 and python3 are names. Summer12 is how people write a password.
+        short = len(numbered[1]) < 5
+        return PLAIN if short or numbered[1].lower() in NUMBERED else ODD
     parts = [part for part in re.split(r"[-+&,=:|()\[\]]", token) if part]
     if len(parts) > 1 and all(
         WORD.fullmatch(part) or NUMBER.fullmatch(part) or STRONG.fullmatch(part)

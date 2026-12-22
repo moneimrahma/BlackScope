@@ -38,8 +38,9 @@ CLASSES = (
     "phone",
 )
 UNSUPPORTED = (
-    "Redaction does not recognize personal names, postal addresses, "
-    "free-form confidential facts, encoded secrets or secrets described in prose."
+    "Redaction removes only the secret formats that docs/findings.md lists. It does not "
+    "recognize personal names, postal addresses, confidential facts or encoded secrets. "
+    "Other secrets can remain, also in items that are not marked."
 )
 HIDDEN = {"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"}
 INVISIBLE = re.compile(
@@ -113,7 +114,7 @@ SEPARATOR = (
 )
 # Every key word contains one of these. Text without any skips the slow passes.
 HEADER_HINTS = ("authorization", "cookie")
-HINTS = ("pass", "pwd", "secret", "token", "cred", "key", "psk")
+HINTS = ("pass", "pwd", "secret", "token", "cred", "key", "psk", "bearer")
 KEY = re.compile(
     rf"(?i)(?P<word>{SENSITIVE})"
     r"(?P<tail>[a-z0-9_-]{0,40}(?:\.[a-z0-9_-]{1,40}){0,3})"
@@ -292,6 +293,16 @@ SOURCE_FILES = frozenset(
 LITERALS = frozenset(
     "disabled empty enabled false missing n/a nil no none null optional required true "
     "undefined unknown unset yes".split()
+)
+WEAK = frozenset(
+    "admin administrator changeit changeme default guest letmein password qwerty root "
+    "secret test toor welcome".split()
+)
+# Single words a table may hold in a password column without being one.
+CELL_WORDS = LITERALS | frozenset(
+    "absent active bad fail failed good hashed high inactive invalid info "
+    "low medium n/a ok owner partial pass passed present rejected salted severity strong "
+    "unused user valid value weak".split()
 )
 MARKER = re.compile(r"\[redacted:[a-z-]{1,20}\]")
 QUOTE = re.compile(r"(\\{0,3})([\"'`])")
@@ -949,8 +960,12 @@ class Scan:
         rated = [label(cell) if len(cell.split()) < 5 else None for cell in cells]
         return rated if any(rate is not None for rate in rated) else None
 
-    def plain_cell(self, start, end, strength):
+    def plain_cell(self, start, end, strength, exact=True):
         value = self.plain[start:end]
+        if not re.search(r"\w", value):
+            return True
+        if exact and strength == LOOSE and re.fullmatch(r"[\w@.-]+", value):
+            return value.lower() in CELL_WORDS or location(value)
         if strength == TOPIC and not any(kind(word) == ODD for word in words(value)):
             return True
         if strength == LOOSE and re.fullmatch(r"[0-9]{4,}", value):
@@ -1000,9 +1015,17 @@ class Scan:
     def pairs(self, rows):
         """A cell that names a secret, followed by a cell with its value."""
         for row in rows:
+            if self.header(row) and len(rows) > 1 and row is rows[0]:
+                continue
             for (first, last), (start, end) in zip(row, row[1:], strict=False):
-                strength = label(self.plain[first:last])
-                if strength is not None and not self.plain_cell(start, end, strength):
+                name = self.plain[first:last]
+                if name.endswith(":"):
+                    continue
+                exact = LABEL.fullmatch(name.strip(" :*`")) is not None
+                strength = label(name)
+                if strength is not None and not self.plain_cell(
+                    start, end, strength, exact
+                ):
                     yield start, end
 
     def aligned(self, lines):
@@ -1187,6 +1210,7 @@ class Scan:
                 or name.lower() in ("requirepass", "passwd")
                 or CONFIGURES.search(before + head)
             )
+            login = re.fullmatch(rf"(?i){LOGIN_WORDS}", match["word"])
             led = again = False
             tokens = re.compile(r"\S+").finditer(
                 text, match.end(), _line(text, match.end())
@@ -1200,7 +1224,8 @@ class Scan:
                     or word in ("or", "and", "=")
                     or not re.search(r"\w", raw)
                 ):
-                    led = led or word in ("is", "to", "now", "equals", "was")
+                    led = led or word in ("to", "now", "equals")
+                    led = led or login and word in ("is", "was")
                     again = again or word in ("or", "and")
                     continue
                 if setting and re.fullmatch("[0-9]", raw):
@@ -1215,7 +1240,15 @@ class Scan:
                     hit = last and (led or setting) and not re.search(r"[(\[]", raw)
                     hit = hit and not topic(match["tail"])
                 else:
-                    hit = False
+                    pair = re.fullmatch(r"[\w.@-]{2,60}[/:][^\s/]{2,60}", bare(raw))
+                    hit = last and (
+                        (led or setting)
+                        and (word in WEAK or re.fullmatch("[0-9]{4,5}", word))
+                        or (led or not count)
+                        and match["word"].lower() in ("credential", "creds", "cred")
+                        and pair
+                        and not location(bare(raw))
+                    )
                 if not hit:
                     break
                 size = len(raw.rstrip(".,;:!?)\"'"))
@@ -1421,6 +1454,9 @@ def possible_secret(text):
     if random_looking(bared):
         return True
     for match in NEAR.finditer(text):
+        before = text[max(0, match.start() - 60) : match.start()].split()[-3:]
+        if any(map(_doubtful, map(bare, before))) and "as" in before:
+            return True
         window = text[match.end() : match.end() + 120]
         for token in window.split()[:6]:
             if MARKER.search(token):
@@ -1431,6 +1467,9 @@ def possible_secret(text):
     return False
 
 
+SEASONED = re.compile(r"[A-Za-z]{5,}[0-9]{1,4}[!@#$%*]?")
+
+
 def _doubtful(word):
     """Unexplained, and neither code nor a link nor a version."""
     if len(word) < 6 or kind(word) != ODD:
@@ -1439,6 +1478,8 @@ def _doubtful(word):
         return False
     if word.isalpha():
         return word.islower() and not LABEL.search(word)
+    if SEASONED.fullmatch(word):
+        return True
     return any(
         switches(part) > 1
         and not re.fullmatch(
