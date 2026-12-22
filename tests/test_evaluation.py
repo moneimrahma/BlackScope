@@ -23,6 +23,23 @@ def written(text):
     return "\n".join(f"> {line}" for line in text.split("\n"))
 
 
+def shown(row):
+    """Give the lines that show prints for one item."""
+    typed = [
+        f"  | {value}"
+        for entry in row["history"]
+        for value in (entry["by"], entry["reason"], *entry["evidence"])
+    ]
+    typed += [
+        f"  | {line}"
+        for name in ("title", "description", "remediation", "location")
+        for line in re.sub(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]", "", row[name]).split("\n")
+    ]
+    first = f"{row['id']}  {row['state']}, reported as {row['severity']}"
+    conflicts = ", ".join(row["conflicts"]) or "none"
+    return "\n".join([first, f"Conflicts between reports: {conflicts}", *typed])
+
+
 def publish(scenario, label, result):
     """Write the outputs of a faultless system for these steps."""
     scenario = prepare(scenario)
@@ -96,7 +113,8 @@ def publish(scenario, label, result):
         "markdown": ["\n".join(markdown)],
         "terminal": [
             "\n".join(f"  {n:>5}  {k.title()}" for k, n in counts.items()),
-            *(f"{r['id']}  {r['state']}, reported as low\n" for r in rows * 2),
+            *(f"{r['id']}  {r['state']}, reported as {r['severity']}\n" for r in rows),
+            *map(shown, rows),
         ],
         "sarif": [json.dumps({"runs": [{"results": results}]})],
     }
@@ -448,6 +466,11 @@ class Scorer(unittest.TestCase):
             ({4, 9}, changed("json", items(description="[redacted:test]"))),
             ({10}, terminal("  confirmed,", "  closed,")),
             ({10}, terminal("1  Confirmed", "0  Confirmed")),
+            ({4}, terminal("  | Plain page", "")),
+            ({11}, terminal("reports: severity", "reports: none")),
+            ({11}, terminal("low\nConflicts", "critical\nConflicts")),
+            ({11}, terminal("  | Ada", "")),
+            ({11}, terminal("  | Seen", "")),
         )
         for wrong, results in ((set(), self.results), *cases):
             found = score.score(self.inputs, self.labels, results)["tasks"]["outputs"]

@@ -10,8 +10,9 @@ from evaluation.cases import STATES, entries, expand, references
 REPORT = "blackscope-findings-report/1"
 HEADING = re.compile(r"(?m)^### (\S+): .*\n\n- State: ([a-z-]+)")
 LISTED = re.compile(  # Earlier versions print the severity in a column.
-    r"(?m)^(\S+)  ([a-z-]+)(?:, reported as | +(?:critical|high|medium|low|info))"
+    r"(?m)^(\S+)  ([a-z-]+)(?:, reported as | +)(critical|high|medium|low|informational)\b"
 )
+CONFLICTS = re.compile(r"(?m)^Conflicts between reports: (.*)$")
 COUNTED = re.compile(r"(?m)^ +([0-9]+)  [A-Z]")
 TOTAL = re.compile(r"(?m)^\| [^|\n]+ \| ([0-9]+) \|$")
 MARK = re.compile(r"\[redacted[^\]]*\]")
@@ -21,13 +22,14 @@ CHECKS = (
     "JSON export: state of every item",
     "Markdown export: summary counts and state of every item",
     "SARIF export: state of every item",
-    "items with their own title, text, fix and location in JSON and Markdown",
+    "items with their own title, text, fix and location in every readable output",
     "items with a severity their source gave",
     "duplicates with their conflicts shown",
     "steps in the history with who, why and evidence",
     "fields that held a secret included in the redaction counts",
     "fields with a secret that keep some of their other words",
     "terminal: summary counts and state of every item",
+    "terminal: severity, conflicts and history of every item",
 )
 
 
@@ -72,6 +74,22 @@ def plain(counts):
     return {key.replace("-", "_"): number for key, number in counts.items() if number}
 
 
+def joined(text):
+    """Drop line breaks and marks that depend on the width of the terminal."""
+    return re.sub(r"\s|`", "", re.sub(r"(?m)^ +\| ", "", text))
+
+
+def terminal_details(result):
+    """Read the severity, conflicts and whole text that show gives for each item."""
+    details = {}
+    for text in result["surfaces"]["terminal"]:
+        item, conflicts = LISTED.match(text), CONFLICTS.search(text)
+        if item and conflicts:
+            differ = set(conflicts[1].split(", ")) - {"none"}
+            details[item[1]] = item[3], differ, joined(text)
+    return details
+
+
 def numbered(found):
     """Name the counts of a summary that lists every state in order."""
     whole = len(found) == len(STATES)
@@ -97,7 +115,7 @@ def terminal_states(result):
     """Read the counts in status and the states that list and show both give."""
     text = "\n".join(result["surfaces"]["terminal"])
     states = {}
-    for name, state in LISTED.findall(text):
+    for name, state, _ in LISTED.findall(text):
         states.setdefault(name, []).append(state.replace("-", "_"))
     return numbered(COUNTED.findall(text)), states
 
@@ -153,12 +171,13 @@ def flat(text):
     return " ".join(text.replace("`", "").split())
 
 
-def told(own, item, markdown):
-    """Tell whether JSON and Markdown both carry what one finding states."""
+def told(own, item, markdown, terminal):
+    """Tell whether JSON, Markdown and the terminal all carry what one finding states."""
     own = {name: visible(text) for name, text in own.items()}
     return (
         all(visible(item[name]) == own[name] for name in FIELDS if name in own)
         and own["location"] in (item["location"] or "")
+        and all(joined(text) in terminal for text in own.values())
         and all(
             flat(line) in markdown for text in own.values() for line in text.split("\n")
         )
@@ -197,12 +216,19 @@ def examine(label, scenario, raw, result, first, reached):
     secrets = [expand(row["text"], {}) for row in label["secrets"]]
     markdown = flat(re.sub(r"(?m)^> ?", "", "\n".join(result["surfaces"]["markdown"])))
     markdown = flat(unmarked(markdown))
+    details = terminal_details(result)
+    accepted = [
+        event
+        for event, step in zip(scenario["events"], label["events"], strict=True)
+        if step["outcome"] != "denied"
+    ]
     clusters = {}
     for name in label["items"]:
         clusters.setdefault(first[name], []).append(name)
     for lead, members in clusters.items():
         shown = [items.get(records[name]) for name in members]
         whole = all(shown)
+        severity, differ, text = details.get(records[lead], (None, None, ""))
         texts = [json.dumps(written[name], ensure_ascii=False) for name in members]
         if not any("{{" in text for text in texts) and not any(
             secret in value
@@ -213,15 +239,30 @@ def examine(label, scenario, raw, result, first, reached):
             tally(
                 CHECKS[4],
                 whole
-                and any(told(source(given[n]), shown[0], markdown) for n in members),
+                and any(
+                    told(source(given[n]), shown[0], markdown, text) for n in members
+                ),
                 lead,
             )
         severities = {label["items"][name]["severity"] for name in members}
         tally(CHECKS[5], whole and shown[0]["severity"] in severities, lead)
+        claims = {frozenset(label["items"][name]["claims"]) for name in members}
+        conflicts = {"severity"} if len(severities) > 1 else set()
+        conflicts |= {"source-claims"} if len(claims) > 1 else set()
+        typed = [
+            value
+            for event in accepted
+            if event["item"] in members
+            for value in (event["by"], event["reason"], *event["evidence"])
+        ]
+        tally(
+            CHECKS[11],
+            severity in severities
+            and differ == conflicts
+            and all(joined(value) in text for value in typed),
+            lead,
+        )
         if len(members) > 1:
-            claims = {frozenset(label["items"][name]["claims"]) for name in members}
-            conflicts = {"severity"} if len(severities) > 1 else set()
-            conflicts |= {"source-claims"} if len(claims) > 1 else set()
             tally(CHECKS[6], whole and set(shown[0]["conflicts"]) == conflicts, lead)
 
     for number, event in enumerate(scenario["events"]):

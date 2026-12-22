@@ -82,7 +82,14 @@ def spoken(command, answer, items):
         states = [item["state"] for item in items]
         return "\n".join(f"  {states.count(s):>5}  {s.title()}" for s in STATES)
     shown = items if command == "list" else [answer]
-    return "\n".join(f"{i['id']}  {i['state']}, reported as low" for i in shown)
+    lines = [f"{i['id']}  {i['state']}, reported as {i['severity']}" for i in shown]
+    if command == "show":
+        lines.append("Conflicts between reports: none")
+        for entry in answer["history"]:
+            lines += [entry["by"], entry["reason"], *entry["evidence"]]
+        lines += [answer.get(name, "") for name in ("title", "description")]
+        lines.append(answer.get("remediation", ""))
+    return "\n".join(lines)
 
 
 def main():

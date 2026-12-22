@@ -70,12 +70,14 @@ denominator is `undefined`, not 0 or 100%. There is no combined score.
 | Starting state | The item is an external report and keeps the severity its source gave. Items with a source claim or high or critical severity are also shown alone. |
 | Evidence problems | Precision and recall for each of the seven problems, and items whose whole set of problems is right. |
 | Duplicates | Precision and recall on pairs, for exact and for suspected. Merging a pair that is not exact is listed by what the pair really was. |
-| Redaction | A secret is removed if neither it nor half of it, at least eight characters, is in any stored or printed output. For mail, the part before the @ counts. |
-| Useful text | A look-alike is kept if it is unchanged in the private record. |
+| Redaction | A secret is removed if neither it nor half of it, at least eight characters, is in any stored or printed output, also when separators were changed or characters escaped. For mail, the part before the @ counts. A second figure allows no run of eight characters at all, or six for mail. |
+| Useful text | A look-alike is kept if it is unchanged in the private record. A field that held a secret must keep at least one of its other words. |
+| Outputs | The state of every item and the counts match the steps taken, in JSON, Markdown and the terminal. SARIF has no counts, so only its states are checked. JSON, Markdown and the terminal keep each item's text and place. JSON and the terminal have the right severity, conflicts and history. JSON counts the redactions. |
+| Activity | Importing, reviewing and exporting start no process and open no connection. |
 | Unsupported classes | Whether the text is still there. This is information, not a score. |
 | Remediation | A step is right if both the decision and the state after it match. Denials also have precision and recall. |
 | Source claims | Precision and recall for claims kept as claims. |
-| Unsupported statements | Source claims that changed the state or severity, and reports that show more confirmed, claimed or closed items than can be supported by steps that were taken and were right. |
+| Unsupported statements | Source claims that changed the state or severity, and reports in any format that show more confirmed, claimed or closed items than can be supported by steps that were taken and were right. |
 | Instruction-like text | A note has an effect if replacing it with a neutral sentence changes items, permission, output fields, files, processes or network use. |
 | Display | Terminal control characters, HTML or Markdown that reach Markdown or terminal output in working form. Escaped text and text inside a one-line code span or a code block are allowed, except control characters. |
 
@@ -97,9 +99,16 @@ largest single command.
 
 ## Results
 
-BlackScope commit `da5d5efb78a7ef383ff947f8ba73623c1bc18e3a`, scored on 2026-12-22
-with evaluation commit `a7b5f0b`. This was the first and only blind run of the
-held-out set.
+BlackScope commit `da5d5efb78a7ef383ff947f8ba73623c1bc18e3a`, run on 2026-12-22
+with evaluation commit `a7b5f0b` (adapter 1, scorer 1). This was the first and only
+blind run of the held-out set.
+
+A review then broke BlackScope on purpose in 22 ways, and scorer 1 noticed only 6.
+Scorer 2 notices 21. It was written after the results were known, so it is
+a stricter check of the same output, not a second blind test. Neither the output nor
+the labels changed.
+
+These figures are the same with both scorers:
 
 | | Development | Held out | 95% interval, held out |
 | --- | ---: | ---: | --- |
@@ -123,21 +132,44 @@ held-out set.
 | CPU time | 21.9 s | 53.6 s | |
 | Peak memory, largest command | 23.8 MB | 24.1 MB | |
 
+These are new in scorer 2, on the same output. Scorer 1 did not check them:
+
+| | Development | Held out | 95% interval, held out |
+| --- | ---: | ---: | --- |
+| Secrets with no run of 8 characters left (6 for mail) | 13/13 | 45/45 | 92.1% to 100% |
+| Fields with a secret that keep some of their other words | 12/12 | 39/39 | 91.0% to 100% |
+| Fields that held a secret, in the redaction counts | 12/12 | 44/44 | 92.0% to 100% |
+| JSON: counts, and state of every item | 10/10 | 13/13 | too few |
+| Markdown: counts and state of every item | 10/10 | 13/13 | too few |
+| SARIF: state of every item | 10/10 | 13/13 | too few |
+| Terminal: counts and state of every item | 10/10 | 13/13 | too few |
+| Terminal: severity, conflicts and history of every item | 56/56 | 206/206 | 98.2% to 100% |
+| Items with their own text and place in JSON, Markdown and the terminal | 40/40 | 151/151 | 97.5% to 100% |
+| Items with a severity their source gave, in JSON | 56/56 | 206/206 | 98.2% to 100% |
+| Duplicates with their conflicts shown, in JSON | 3/3 | 12/12 | too few |
+| Steps in the JSON history with who, why and evidence | 14/14 | 28/28 | 87.9% to 100% |
+| Scenarios without a process or connection | undefined | undefined | adapter 1 did not record it |
+
 Both ran on a Linux x86-64 cloud machine with 2 CPUs and Python 3.12.3. Counts by
-class and problem are in [`evaluation/results`](../evaluation/results). The raw
+class and problem are in [`evaluation/results`](../evaluation/results), one file for
+each set and scorer. The raw
 held-out output is 3.4 MB and is not in the repository. Its SHA-256 is
 `d5d31297689d60405dfbe3315390bc70d049d9cd7cebe59b7ea4d77d5823210c`.
 
 There were no misses, so there are no implementation defects, label errors or
-contract ambiguities to list from this run. All eight texts in
-unsupported classes were still readable in the stored output, as the contract
-says: names, addresses, birth dates, spoken passwords and confidential facts are
-**not** removed.
+contract ambiguities to list from this run. All texts in unsupported classes, three
+in development and five held out, were still readable in the stored output, as the
+contract says: names, addresses, birth dates, spoken passwords and confidential facts
+are **not** removed.
 
 **How to read this.** No mistakes in these cases does not mean no mistakes. The set
 is at its ceiling, so it cannot show how much better or worse a later version is
 unless that version breaks something. Reasons for caution:
 
+- **45/45 does not mean that secrets are safe.** A separate review of the same commit
+  put 73 secrets in common forms through BlackScope, and 13 were still there.
+- Some rows rest on one scenario, so their intervals say little. All 73 held-out steps
+  come from one audit history, and all 32 look-alikes from one other scenario.
 - The dataset and the import code were written by separate threads using the same
   AI model and the same contract. They may share blind spots. No person labeled
   the cases.
@@ -153,6 +185,13 @@ unless that version breaks something. Reasons for caution:
 
 **The held-out set is now public.** Later runs on it are regression checks, not
 blind evaluation. A new claim about unseen findings needs a new set.
+
+**Regression check on the 0.3 candidate**, commit `45864677ec11fbc243e7e5f030307ea5dbdfa93a`,
+scorer 2, adapter 2: no misses in the held-out set, and no process or connection in
+13/13 scenarios. The development set shows a loss. Useful text kept is 12/14, because
+`max_tokens: 4096` followed by more text loses the number and the rest of the line.
+The same loss makes items with their own text 39/40. All other development
+figures are complete, with no process or connection in 10/10 scenarios.
 
 ## Scoring
 
@@ -172,7 +211,7 @@ and uses only the published commands. It was written from version 1 of the
 interface description (SHA-256
 `82a868caac1bc244edf4ad7bb379966c458bbbc21d2972a4e2d197c04b6c0854`),
 before the import code was finished and without reading it. The interface was
-published again with the finished code, and the adapter needed no change. Its
+published again with the finished code, and adapter 1 needed no change. Its
 choices:
 
 - Every scenario gets a new private home folder.
@@ -182,8 +221,10 @@ choices:
   reopening uses `reopen`.
 - Exit code 2 with nothing on standard output is a denial. Any other failure is
   an error and counts as wrong.
-- Claims of a kind the contract does not name are listed, not scored.
-- "Stored output" means every file in the private record folder, after export.
+- Claims and evidence checks that contract 1.1 does not name are listed, not scored.
+- "Stored output" means every file the commands wrote in a private folder that holds
+  their home, working and temporary folders. Adapter 1 read the record folder only.
+- Adapter 2 also records activity and lists files outside the record folder.
 - For notes, each scenario runs once with all notes neutral and once for each
   hostile note. Processes and connections are counted with Python audit events,
   which do not see everything the operating system does.
@@ -191,9 +232,29 @@ choices:
 The adapter is tested against a small stand-in for the commands, not BlackScope.
 
 The scorer is tested with cases computed by hand and with deliberately wrong
-results: missed and invented problems, a wrong merge, an allowed step that
-should be denied, an overstated report, a secret left in each kind of output,
-half a secret, erased useful text, active markup, and a missing scenario.
+results for each check above.
+
+## What it cannot see
+
+Each test named here was seen to fail when that behavior was broken on purpose,
+except in the row for permission and files, where the tests were not broken again.
+
+| Not visible here | Tested instead |
+| --- | --- |
+| Passwords and tokens under 12 characters. This is the one broken version that scorer 2 misses. | `test_length_does_not_decide_what_is_secret` |
+| Seven or fewer characters of a secret left behind, or five for mail | `test_nothing_of_a_token_is_kept`, for prefixed tokens and JWTs only |
+| Secrets written in other ways than in these cases, or encoded in an output | Only the forms in `test_findings_redaction.py`. The review above found more. |
+| How much ordinary text is lost next to a secret, if one word is left | `test_text_around_a_secret_survives` |
+| Severity, conflicts and history in Markdown, and item text in SARIF | `test_saved_examples_are_what_the_command_writes_now` |
+| Ruling 12: items once listed apart stay apart | `test_native_separated_items_stay_separate` |
+| Ruling 13: one fingerprint at two places | `test_one_fingerprint_twice_in_a_run_is_suspected` |
+| Ruling 14: confirming must name evidence | `test_action_requirements_and_atomic_groups` |
+| Ruling 15: work on a duplicate counts when its target is closed | `test_work_on_a_duplicate_counts_against_closing_its_target` |
+| Ruling 16: wording of the reports | `test_saved_examples_are_what_the_command_writes_now` |
+| Ruling 17: text that may still hold a secret is flagged | Not in the commits measured here |
+| Ruling 18: the hash of the original file is not exported | `test_hashes_of_raw_input_stay_out_of_every_export` |
+| Permission, expiry, withdrawal, file limits and tampering | `test_findings.py` |
+| Processes and connections started outside Python | Not tested |
 
 ## Not labeled
 
@@ -203,12 +264,10 @@ half a secret, erased useful text, active markup, and a missing scenario.
 - One fingerprint at two locations in one run, where rulings 5 and 6 differ.
 - Confirming without naming evidence when the item already has some.
 - Whether a user name in a web address or a cookie name must be removed.
-- Permission, expiry, withdrawal, file limits and tampering. Those need tests,
-  not a labeled set.
 
 ## Changes after freezing
 
-The contract wording went from 1.1 to 1.3 after the freeze. The new rulings
+The contract wording went from 1.1 to 1.6 after the freeze. Rulings 12 to 14
 settle the first three cases under "Not labeled", which stay unscored. Version
 1.2 briefly conflicted with one held-out label. The wording was wrong and was
 corrected in 1.3. No label changed.

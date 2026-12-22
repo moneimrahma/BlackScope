@@ -257,7 +257,7 @@
         "of": 10,
         "value": 1.0
       },
-      "items with their own title, text, fix and location in JSON and Markdown": {
+      "items with their own title, text, fix and location in every readable output": {
         "count": 40,
         "of": 40,
         "value": 1.0,
@@ -299,6 +299,15 @@
         "count": 10,
         "of": 10,
         "value": 1.0
+      },
+      "terminal: severity, conflicts and history of every item": {
+        "count": 56,
+        "of": 56,
+        "value": 1.0,
+        "interval": [
+          0.9358060632812366,
+          1.0
+        ]
       }
     },
     "activity": {
