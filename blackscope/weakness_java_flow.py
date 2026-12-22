@@ -1,6 +1,7 @@
 """The flow engine for Java: what a call reaches is found by the types that are written."""
 
 import re
+import string
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -10,6 +11,7 @@ from .weakness import Step
 from .weakness_flow import HOST, PASSED, add, longer
 from .weakness_java_calls import Calls, between
 from .weakness_java_rules import CHOSEN, KIND, KINDS, LOCATION, MARKUP, RULES, SENT, SQL
+from .weakness_java_sure import Ways
 from .weakness_java_units import EQUAL, plain, textual
 from .weakness_rules import Sink
 from .weakness_units import EVERY, NOTHING, UNKNOWN, entry
@@ -24,6 +26,23 @@ CHECKING = re.compile(
     re.IGNORECASE,
 )
 CHECKED = frozenset(("checked",))
+NOT_NULL = ("requireNonNull", "checkNotNull", "requireNotNull")
+VOUCHED = frozenset(("*",))
+REPLACES = frozenset(("replace", "replaceAll", "replaceFirst"))
+# replaceAll("[^a-z0-9]", "") leaves nothing but these letters.
+ONLY = re.compile(r"\[\^(?:[\w .,:/@+*-]|\\[wsd.\\/-])+\][+*]?")
+RISKY = frozenset(map(chr, range(128))) - {
+    *string.ascii_letters,
+    *string.digits,
+    *"_-,",
+}
+HARMFUL = re.compile(r"\.\.|\\\.|[/'\"`;<>&|$:(){}%\n\r]")
+CHANGED = frozenset(("changed",))
+# Two dashes begin a comment in SQL, and one an option of a program.
+DASHES = CHANGED | {"path-traversal", "ssrf", "open-redirect", "xss"}
+CHANGED_QUESTION = (
+    "A part of this value is replaced first. Is everything harmful gone after that?"
+)
 FITS = frozenset(("matches", "find", "lookingAt"))
 COMPILE = "java.util.regex.Pattern.compile"
 CHECKED_QUESTION = "A helper looks at this value first. Does it stop harmful input?"
@@ -67,6 +86,15 @@ HANDS_ON = ("java.lang.", "java.util.", "java.io.", "java.net.", "java.nio.")
 HANDS_ON += ("java.text.", "file.", "org.springframework.web.util.")
 HANDS_ON += ("javax.ws.rs.core.UriBuilder", "org.json.", "com.alibaba.fastjson")
 HANDS_ON += ("com.google.gson.", "com.fasterxml.jackson.", "cn.hutool.core.")
+# Libraries that hand a text on as it is, apart from calls that the rules name.
+KNOWN = (*HANDS_ON, "javax.", "jakarta.", "org.apache.commons.")
+KNOWN += tuple(
+    f"org.springframework.{part}."
+    for part in ("web", "util", "http", "core", "beans", "ui", "jdbc", "data")
+)
+KNOWN += ("com.google.common.", "cn.hutool.", "org.apache.http.", "okhttp3.")
+PACKAGE = re.compile(r"[a-z]\w*(?:\.\w+)+")
+READS = re.compile(r"(?:get|is|as|to|read|value|trim|sub|name|file|path|url)(?![a-z])")
 SILENT = (
     "java.util.logging",
     "org.slf4j",
@@ -75,8 +103,6 @@ SILENT = (
 )
 # Short names of rules for objects that send, store or run something.
 LOOKS_UP = frozenset(KINDS.values()) - {"file", "archive", "upload", "wrapper", "page"}
-FOREIGN = ("?", "java.util.", "java.lang.reflect.", "reactor.core.")
-FOREIGN += tuple(name + "." for name in LOOKS_UP)
 # Texts made of an object with all its fields.
 WHOLE_TEXT = re.compile(r"(?i)json|xml|valueOf|^format$|^to(?:String|Bytes)$|^write")
 # A path that was made plain, so that a comparison of its beginning means something.
@@ -99,6 +125,7 @@ STREAMS = (
 )
 # Browsers write these with %, so no markup arrives, and the host is the own one.
 ADDRESS = ("getRequestURL()", "getRequestURI()", "getQueryString()")
+SAYS = frozenset(("setContentType", "setHeader", "addHeader"))
 QUIET_PAGES = ("json", "plain", "csv", "octet", "image", "pdf", "zip", "excel", "xml")
 QUIET_PAGES += ("javascript", "css", "audio", "video", "download", "event-stream")
 # In a chain of Reactor, only what these are given goes on.
@@ -115,6 +142,10 @@ ACCESS = re.compile(r"accessExternalDTD|ACCESS_EXTERNAL_DTD")
 EVERYTHING = re.compile(r"\bAny|\.ANY|\*\*|\.\*")
 OPEN_KINDS = frozenset(("Object", "Serializable", "Comparable"))
 SAFE_CLIENT = re.compile(r"(?i)secur|safe|ssrf|guard|private|block|allow")
+# Many programs fetch any address on purpose, and the code does not show who may ask.
+ANY_ADDRESS = (
+    "May the visitor choose any address here, also one inside your own network?"
+)
 CLIENT_QUESTION = (
     "The project makes this client itself. Does it refuse addresses of the own network?"
 )
@@ -123,14 +154,17 @@ SHELLS = frozenset("sh bash zsh cmd cmd.exe powershell powershell.exe pwsh ksh".
 WORDS_QUESTION = "Can more words in this command make the program do harm?"
 PATH_QUESTION = "Can this part of the address contain a slash or two dots here?"
 FRONT_QUESTION = (
-    "The name begins with fixed text. Is the path made plain before it is used, or "
-    "does this run on Windows?"
+    "The name begins with fixed text. Can the rest hold a slash, and is there a folder "
+    "whose name begins with this text?"
 )
 OWN_COMMAND = (
     "The visitor writes the whole command. Is this a tool that is meant for that, and "
     "who can use it?"
 )
-HEADER_QUESTION = "Can another site make a visitor send this header or cookie?"
+FOREIGN_QUESTION = "A library that is not known here handles this value. Does harmful input still arrive?"
+CLASS_QUESTION = (
+    "Can the caller name any class? A fixed list of allowed classes is safe."
+)
 BESIDE_QUESTION = (
     "The test also lets through a folder beside this one whose name begins with the same "
     "letters. Is there one? A slash at the end of the compared text closes this."
@@ -170,7 +204,7 @@ class Flow(weakness_flow.Flow):
     def __init__(self, project, space, handlers, extra=None):
         self.space = space
         self.handlers = {one.unit.id: one for one in handlers}
-        self.valid = {}
+        self.valid, self.ways, self.headers = {}, None, {}
         for one in handlers:
             place = one.unit.id[0], one.unit.line
             for number in one.inputs:
@@ -244,9 +278,14 @@ class Flow(weakness_flow.Flow):
         """Only methods that lie behind a known input are looked at here."""
         return ()
 
-    def first_needed(self):
+    def reached(self):
         """Nothing is left aside here: wanted already says which methods matter."""
         return {*self.units}
+
+    first_needed = reached
+
+    def wake_for(self, key):
+        """Only tests wait, and their turn comes when all others are done."""
 
     def language(self, unit):
         return self.table
@@ -355,7 +394,8 @@ class Flow(weakness_flow.Flow):
             at, base, path, exact, lead, clean = item
             if at:
                 continue
-            last = path[-1] if path else self.last(site)
+            # What was made from something else does not say what is called on it.
+            last = path[-1] if path and exact else self.last(site)
             if not exact or base[0] in ("input", "param"):
                 if base[0] in ("input", "param", "name"):
                     found.setdefault(("name", "?." + last), item)
@@ -380,8 +420,7 @@ class Flow(weakness_flow.Flow):
                 found[base] = None
         own = any(t[0] != "name" for t in found)
         # The project has this method, so it is not one of a collection or a query.
-        weak = FOREIGN if own else ("?",)
-        sure = [t for t in found if t[0] != "name" or not t[1].startswith(weak)]
+        sure = [t for t in found if t[0] != "name" or not own and t[1][0] != "?"]
         if sure:
             found = {t: found[t] for t in sure}
         if len(found) > weakness_flow.MAX_TARGETS:
@@ -741,8 +780,13 @@ class Flow(weakness_flow.Flow):
 
         A field of an object stays a field of it, unless a text is made of the whole.
         """
-        last = name.rpartition(".")[2]
+        front, _, last = name.rpartition(".")
         before, whole = self.receiver, WHOLE_TEXT.search(last)
+        given = [value for value, _ in args]
+        if last in REPLACES and given:
+            labels = labels | self.taken_out(last, given)
+        if PACKAGE.match(front) and not (name.startswith(KNOWN) or READS.match(last)):
+            labels = labels | {"foreign"}
         if last in ("getKey", "keySet"):
             labels = labels | {"key"}
         if last in AFTER:
@@ -757,11 +801,10 @@ class Flow(weakness_flow.Flow):
             keeps = exact and last in weakness_flow.READS
             place = at[1:] if keeps else ()
             add(result, (place, base, path, keeps, lead, clean | labels), trail)
-        given = [value for value, _ in args]
         if not self.passing:
             given = [{i: t for i, t in v.items() if i[1][0] == "unit"} for v in given]
         front = UNKNOWN if last in INSIDE else ""
-        if last in ("replace", "replaceAll", "replaceFirst") and len(given) == 2:
+        if last in REPLACES and len(given) == 2:
             front = self.ahead(before, given[0])
             given = given[1:]  # what is looked for does not stay in the text
         for value in given:
@@ -772,6 +815,31 @@ class Flow(weakness_flow.Flow):
                     new = place, base, path, False, front + lead, clean | labels
                     add(result, new, trail)
         self.callbacks(unit, site, before, given, result)
+
+    @staticmethod
+    def taken_out(last, given):
+        """What a text is safe for after a part of it was replaced."""
+        if len(given) == 1:  # by a pattern that is not known here
+            return CHANGED
+        texts = [
+            [i[1][1] for i in value if i[1][0] == "const" and not i[0]]
+            for value in given[:2]
+        ]
+        if any(len(t) != 1 or len(v) != 1 for t, v in zip(texts, given, strict=False)):
+            return CHANGED
+        wanted, new = (str(text[0]) for text in texts)
+        if last == "replaceAll" and ONLY.fullmatch(wanted) and "--" not in wanted:
+            try:
+                taken = re.compile(wanted.rstrip("+*"), re.ASCII)
+            except re.error:
+                return CHANGED
+            left = [c for c in map(chr, range(128)) if not taken.fullmatch(c)]
+            if RISKY & {*left, *new}:
+                return CHANGED
+            return DASHES if "-" in (*left, *new) else VOUCHED
+        if last != "replaceFirst" and wanted in ("<", ">"):
+            return CHANGED | {"xss"}
+        return CHANGED if HARMFUL.search(wanted) else NOTHING
 
     @staticmethod
     def ahead(text, wanted):
@@ -813,9 +881,16 @@ class Flow(weakness_flow.Flow):
             if all(t[0] == "name" for t, _ in targets):
                 return NOTHING
         found = super().tested(label, depth)
-        if not found and CHECKING.match(self.name_of(unit, site)):
+        name = self.name_of(unit, site)
+        if not found and CHECKING.match(name) and not name.startswith(NOT_NULL):
             return CHECKED
         return found
+
+    def doubts(self, target, rules, kind):
+        """Those that CHECKING knows are left to tested()."""
+        name = super().doubts(target, rules, kind)
+        known = name and (CHECKING.match(name) or name.startswith(NOT_NULL))
+        return None if known else name
 
     def is_plain(self, unit, value):
         """Whether the method itself makes this path plain. This is known from the
@@ -1167,26 +1242,34 @@ class Flow(weakness_flow.Flow):
     def no_page(self, unit):
         """Whether the method says that its answer is not a page. None: it says
         something that is not known here."""
+        return {"quiet": True, "unknown": None}.get(self.kind(unit), False)
+
+    def kind(self, unit, line=None):
+        """What a method says about its answer, up to a line: quiet, unknown or page,
+        and nothing if it does not say it."""
         said, unknown = [], False
-        for site in unit.sites:
-            names = {e[2][-1] for e in site.func if e[2]}
-            if (
-                not names & {"setContentType", "setHeader", "addHeader"}
-                or not site.args
-            ):
+        if unit.id not in self.headers:
+            self.headers[unit.id] = [
+                (site, names)
+                for site in unit.sites
+                if site.args and (names := {e[2][-1] for e in site.func if e[2]} & SAYS)
+            ]
+        for site, names in self.headers[unit.id]:
+            if line is not None and site.line > line:
                 continue
             value = self.said(unit, site.args[-1][0]).lower()
             if "setContentType" not in names:
                 header = self.said(unit, site.args[0][0]).lower()
                 if "disposition" in header and "attachment" in value:
-                    return True
+                    return "quiet"
                 if not re.search(r"content.?type", header):
                     continue
             unknown |= not value
             said.append(value)
-        if any(word in text for text in said for word in QUIET_PAGES):
-            return True
-        return None if unknown else False
+        quiet = [any(word in text for word in QUIET_PAGES) for text in said]
+        if any(quiet) and (line is None or all(quiet)):
+            return "quiet"
+        return "unknown" if unknown or any(quiet) else "page" if said else ""
 
     def answered(self, unit, site):
         """What the method of a route returns."""
@@ -1255,10 +1338,20 @@ class Flow(weakness_flow.Flow):
                 return
             if source.endswith(ADDRESS) and sink.rule in ("xss", "open-redirect"):
                 return
-            if sink.rule == "xss" and base[1] in ("file", "body"):
-                return
-            if sink.api == KIND and (item[4] or base[1] == "header"):
+            if sink.rule == "xss" and base[1] in ("file", "body", "header", "cookie"):
+                return  # another site cannot make a visitor send these
+            if sink.api == KIND and (item[4] or base[1] == "header" or steps[1:]):
                 return  # the kind begins with fixed text, or is what a browser asks for
+            if sink.rule == "xss" and sink.api != KIND:
+                if self.ways is None:
+                    self.ways = Ways(self.project, self)
+                way = self.ways.of((*trail, *steps))
+                kinds = [self.kind(self.units[k], way[k]) for k in reversed(way)]
+                kind = next(filter(None, kinds), "")  # what is said last counts
+                if kind == "quiet":
+                    return
+                if kind == "unknown" and not sink.check:
+                    sink = replace(sink, check=KIND_QUESTION)
             if "checked" in item[5]:
                 sink = replace(sink, check=CHECKED_QUESTION)
             elif sink.rule == "path-traversal" and "beside" in item[5]:
@@ -1266,12 +1359,20 @@ class Flow(weakness_flow.Flow):
             elif sink.rule == "path-traversal" and base[1] == "path":
                 sink = replace(sink, check=PATH_QUESTION)
             elif sink.rule == "path-traversal" and item[4][-1:] not in SLASHED:
-                # There is no folder "copy_..", so the system does not find the way up.
+                # The way up is only found if there is a folder that begins like this.
                 sink = replace(sink, check=FRONT_QUESTION)
             if sink.rule == "xss" and "json" in item[5]:
                 sink = replace(sink, check=JSON_QUESTION)
-            if sink.rule == "xss" and base[1] in ("header", "cookie"):
-                sink = replace(sink, check=HEADER_QUESTION)
+            if "changed" in item[5] and not sink.check:
+                sink = replace(sink, check=CHANGED_QUESTION)
+            if "foreign" in item[5] and not sink.check:
+                sink = replace(sink, check=FOREIGN_QUESTION)
+            if sink.rule == "ssrf" and not sink.check:
+                sink = replace(sink, check=ANY_ADDRESS)
+            if sink.api == "java.Class.forName" and not sink.check:
+                sink = replace(sink, check=CLASS_QUESTION)
+        elif len(steps) > 1:  # every method on the way can hold a check
+            steps = longer(trail, *steps)
         super().hit(item, sink, place, trail, steps)
 
 

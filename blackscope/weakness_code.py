@@ -121,9 +121,12 @@ class Aimed(Call):
 
     targets: Target objects of weakness_names, several for an interface. The engine
     then follows these and does not look at the name.
+    again: a name for the call if it gives the same each time, such as a.Value(). It
+    begins with the name of the variable, and what a test says of one counts for all.
     """
 
     targets: tuple = ()
+    again: str | None = None
 
 
 @dataclass(slots=True, eq=False)

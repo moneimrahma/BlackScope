@@ -6,15 +6,18 @@ matter for this are known by name. Everything else is not known, and nothing is 
 from it.
 """
 
+import gc
 import re
 import time
 from dataclasses import dataclass, field, replace
 
+from . import crypto_registry
 from . import weakness_models as models
 
 MAX_CALLS = 7  # functions of the project inside each other
 MAX_STEPS = 40_000_000  # for the whole project
 MAX_EACH = 40_000  # for one function and all that it calls
+MEMORY = 400 * 1024**2  # after which less is kept. A detector may have 1 GiB.
 EACH_SECONDS = 10  # for the same, where single steps are slow
 MAX_PARTS = 60
 MAX_LEVELS = 80
@@ -415,6 +418,8 @@ class Reader:
         self.until, self.cut = MAX_EACH, False
         self.end = time.process_time() + EACH_SECONDS
         self.results, self.stopped = {}, 0  # of functions, and how many were cut off
+        used = crypto_registry._memory()
+        self.enough, self.most = used + MEMORY, used + 2 * MEMORY
         self.modules, self.running = {}, set()
         self.g, self.g_records = None, {}  # what Flask keeps for one request
         self.signs = {}  # {(id of a value, depth): (the value, its sign)}
@@ -433,6 +438,10 @@ class Reader:
         """Begin with a new function, which gets its own share of the steps."""
         self.entries.clear()
         self.signs.clear()
+        if crypto_registry._memory() > self.enough:
+            self.results.clear()  # They only save time, and gather over a project.
+            gc.collect()
+            self.enough = max(self.enough, crypto_registry._memory() + MEMORY // 4)
         self.cut = self.steps >= MAX_STEPS
         self.until = min(self.steps + each, MAX_STEPS)
         self.end = time.process_time() + EACH_SECONDS
@@ -442,6 +451,9 @@ class Reader:
         self.steps += 1
         if not self.steps % 64 and time.process_time() > self.end:
             self.until = self.steps  # Nothing more for this function.
+        if not self.steps % 4096 and crypto_registry._memory() > self.most:
+            self.results.clear()
+            self.until = self.steps
         return self.steps > self.until
 
     # Names
