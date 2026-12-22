@@ -255,6 +255,7 @@ SIGNER_MORE = {
 }
 BROWSER_PARTS = ("next-auth/", "better-auth/react", "better-auth/client")
 COOKIE_NAMES = frozenset("SessionMiddleware login_user set_cookie setCookie".split())
+NO_COOKIE = "Does this server know its visitors by a cookie? None was seen here."
 VISITS = frozenset("req request res response resp reply ctx context headers".split())
 COOKIE_MODULES = (
     "express-session", "cookie-parser", "cookie-session", "next-auth", "better-auth",
@@ -2469,7 +2470,8 @@ def connect(project):
         path = key[0]
         api = seen.api or RULES[seen.rule][2]
         if api == "cors.any-origin" and not cookies:
-            continue  # Without a cookie another site gets nothing of a visitor.
+            # Without a cookie another site gets nothing of a visitor.
+            seen = replace(seen, certainty=CHECK, text=NO_COOKIE)
         if seen.text == DEBUGGER and posixpath.basename(path) not in started:
             seen = replace(seen, certainty=CHECK, text=STARTED)
         if len(kinds) > MAX_KINDS and api in kinds:
@@ -2479,6 +2481,7 @@ def connect(project):
             "secret.private-key": posixpath.dirname(path),
             "secret.browser-client": "",
             "secret.address-with-password": "",
+            "cors.any-origin": "",
         }.get(api)
         if group is not None and seen.certainty == CHECK:
             told[api, group] += 1

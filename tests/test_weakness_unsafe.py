@@ -700,7 +700,9 @@ class Settings(Case):
         self.silent(view.format("change(request.body)"), "a.py")
 
     def test_any_origin_with_cookies(self):
-        self.silent("cors({ origin: true, credentials: true });")
+        self.one(
+            "cors({ origin: true, credentials: true });", "cors.any-origin", "check"
+        )
         read = "read(req.cookies);\n"
         self.one(read + "cors({ origin: true, credentials: true });", "cors.any-origin")
         self.one(
