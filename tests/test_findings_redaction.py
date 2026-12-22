@@ -512,7 +512,7 @@ class Doubt(test_findings.Findings):
                 code, text, _ = self.raw("findings", *args)
                 self.assertEqual(code, 0)
                 self.assertIn(f"may still contain a secret: {doubtful}", text)
-                self.assertIn("import it into a new record", " ".join(text.split()))
+                self.assertIn("start a new record without it", " ".join(text.split()))
         for form, lines in (("json", 3), ("markdown", 4), ("sarif", 6)):
             with self.subTest(form=form):
                 code, text, _ = self.raw(
@@ -520,6 +520,23 @@ class Doubt(test_findings.Findings):
                 )
                 top = "\n".join(text.split("\n")[:lines])
                 self.assertIn(f"may still contain a secret: {doubtful}", top)
+
+    def test_the_notice_fits_how_many_items_it_names(self):
+        words = "Recovery code: Kp4vTelegraph8Rz"
+        self.start(native({"description": f"{words}0"}))
+        code, one, _ = self.raw("findings", "status", self.key)
+        self.assertIn("Read it. If a secret is there", " ".join(one.split()))
+        many = [
+            {"source_id": f"B-{n}", "description": f"{words}{n}"} for n in range(12)
+        ]
+        self.ok("import", self.key, self.private(native(*many)))
+        text = " ".join(self.raw("findings", "status", self.key)[1].split())
+        self.assertIn(
+            f"and 3 more, marked in blackscope findings list {self.key}. Read them.",
+            text,
+        )
+        rows = self.raw("findings", "list", self.key)[1]
+        self.assertEqual(rows.count("May still contain a secret"), 13)
 
     def test_nothing_flagged_is_not_called_clean(self):
         self.start(native({}))
