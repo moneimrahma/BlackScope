@@ -258,6 +258,8 @@ class Walk:
                         total += 1
                     elif len(levels) < MAX_LEVELS:
                         enter(entry.name, fd)
+                    else:
+                        self.complete = False
                 except OSError:
                     continue
         except OSError:

@@ -425,6 +425,8 @@ class Walk(Code):
             self.write(f"node_modules/p{number}/b.js")
         counts = self.scan()["skipped"]["counts"]
         self.assertEqual(counts, {"dependency-folder": 1200})
+        with patch.object(crypto_walk, "MAX_LEVELS", 2):
+            self.assertFalse(self.scan()["complete"])
 
     def test_links_and_special_files_are_not_opened(self):
         outside = self.home / "outside"
