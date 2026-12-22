@@ -8,10 +8,11 @@ It looks for **cryptography only**. It does not look for other weaknesses, such 
 missing access checks or injection.
 
 **It misses most uses that reach cryptography through the project's own classes, constants
-or files.** That is what happened when it was tried on real projects. It follows names
-inside one file only. If your project has, for example, its own class for encryption, look
-at that class and at the places that use it yourself. A short or empty result does not mean
-that there is little to change.
+or files.** That is what happened when it was tried on
+[real projects](../README.md#what-was-measured). It follows names inside one file only. If
+your project has, for example, its own class for encryption, look at that class and at the
+places that use it yourself. A short or empty result does not mean that there is little to
+change.
 
 It has rules for these files:
 
@@ -75,9 +76,10 @@ example that a classical group may be a fallback for older clients beside a hybr
 Results in test code have `test_code` set to true.
 
 One `note` needs a person: "This is a possible value. The file does not show which object is
-used, so it may belong to another object of the same class." For example, your code goes
-through a list of two keys, one with 1024 bits and one with 4096, and uses only the second.
-BlackScope cannot tell which one is used at this place, so it reports the weak one. This can
+used, so it may belong to another object of the same class." For example, a Python file makes
+two objects of its class `Key`, one with 1024 bits and one with 4096. The function
+`make(key: Key)` creates the real key from the object it gets, but only another file calls
+it. BlackScope cannot tell which object arrives there, so it reports the weak one. This can
 be a false alarm. Look up which one is used there before you change anything.
 
 The number of `findings` counts the first two classes only. `hints` are never findings.
@@ -159,11 +161,25 @@ never sets another state. Then, for each item:
 The severity in this file is a rough order for the list, not a rating of your risk. If
 there are too many results for one file, `findings_left_out` says how many are missing.
 
+Two things can confuse here:
+
+- `findings list` shows no file names, so two results can look the same.
+  `blackscope findings show FINDINGS_ID ITEM` names the file and the line, and so does
+  `findings list` with `--json`.
+- Equal uses in one file are counted from the top. If a file has two and you fix the first,
+  the next import marks the **second** item as not present, and the first one now stands for
+  the use that is left. The number of open uses is right. Go by the line in the newest scan.
+
 ## What is not found
 
 - Code in other languages than Python, JavaScript, TypeScript, Go and Java. This version has
   no rules for them, and also none for `.vue` and `.svelte` files. Such files are counted as
   `unsupported-language`, or as `not-code-or-settings`.
+- Old TLS versions that are given to the Java clients OkHttp, Apache HttpClient or Netty.
+  The report shows no sign of them, not even a hint.
+- SHA-256 used alone for stored passwords. It is in the `inventory` only, because quantum
+  computers are no reason to replace it. For passwords it is still the wrong tool: use a
+  password hashing function such as scrypt or Argon2id.
 - Servers other than nginx, Apache, OpenSSL and OpenSSH, and settings kept by a cloud
   service. Files with certificates, keys and lists of packages are read as well. The
   content of key stores such as `.p12` and `.jks` is not.
@@ -203,6 +219,8 @@ A weak value **can be missed**, or a stronger one named in its place, when:
 - one entry of a list is replaced, as in `sizes[0] = 1024`.
 - a loop replaces an object with a copy of itself, and the copy is then changed through a
   second name.
+- a variable of the whole file is weak at first, is used through a function, and is set to a
+  strong value later in the file. Often only a hint is left.
 
 A weak value **can be reported although it is not used** when:
 
@@ -212,8 +230,9 @@ A weak value **can be reported although it is not used** when:
   earlier setting can be reported, even if your code replaced it at the start of the chain.
 - two values go through the same helper function, such as one that trims a name. What the
   helper returns can stand for both of them.
-- a value is shared by the whole file. A function sets it and then calls another function
-  that sets it again. The earlier value can be reported.
+- a value is shared by the whole file, and a function sets it. The earlier value can be
+  reported, even if that function always runs before the value is used.
+- a Java method sets a weak size on a path that returns before it makes the key.
 - a JavaScript class adds its own defaults to the options it gets, as in
   `this.o = { bits: 2048, ...o }`. The values of several objects of that class can be mixed.
 

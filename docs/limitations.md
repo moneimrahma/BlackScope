@@ -9,7 +9,8 @@ This page lists the important limits in one place. Each links to the detail.
   result shows that a service or its code is secure.
 - It cannot confirm who owns a service, whether permission is real, or whether a
   fix works. Those are your statements, and it records them as such.
-- It has not been used on a real organization. All development used fictional data.
+- Reviews and imported findings were developed and tested with fictional data only. The
+  code scan was also tried on public projects. Use in a real organization was not measured.
 - There is no published or signed release, and no response time for support.
 
 ## Reviews and reports
@@ -27,9 +28,17 @@ This page lists the important limits in one place. Each links to the detail.
 
 ## Code scan
 
+- It misses most uses that go through a project's own classes, constants or files. In
+  [real public projects](../README.md#what-was-measured) it found 0 of 41 uses in Python that
+  a quantum computer could break, 40 of them in one project. A short report proves nothing.
+- [What is not found](crypto-scan.md#what-is-not-found) and
+  [when a value is read wrongly](crypto-scan.md#when-a-value-is-read-wrongly) list the known gaps.
+- It reads what the code names. It does not check whether the cryptography is used correctly
+  or whether a fix works.
 - One file may take about 20 seconds of processor time and 1 GiB of memory. BlackScope then
   gives up on it, lists it as `too-complex` and goes on. **A slow computer can give up on a
-  file that a fast one reads**, so two reports on the same code can differ.
+  file that a fast one reads**, so two reports on the same code can differ. A file of 1 MiB
+  that was written to be slow took up to 20 seconds.
 - Python cannot stop in the middle of one of its own steps, such as reading the syntax of a
   Python file. One step can go beyond these limits before BlackScope notices.
 - A scan ends after 15 minutes and counts the rest as skipped. The file it is reading then
@@ -40,7 +49,7 @@ This page lists the important limits in one place. Each links to the detail.
 - BlackScope does not test them. It records what the source and your reviewers say.
 - Names are not authenticated. One person can use two names, and an evidence
   reference is text that is never opened. "Closed" means that another name was given.
-- A confirmation cannot be taken back in 0.3.
+- A confirmation cannot be taken back in 0.4.
 - Redaction is a safety net. It removes [listed formats](findings.md#removed) only, with
   [exceptions](findings.md#exceptions-in-these-formats). Some other text is flagged as
   `possible-secret`, but an item without the flag can still hold a secret.
@@ -128,6 +137,9 @@ This page lists the important limits in one place. Each links to the detail.
   public. It measures handling of imported findings, not finding them. Its 45 of 45
   removed secrets need the [harder reviews](capabilities.md#how-far-redaction-goes)
   beside them, where some stayed.
+- The [evaluation of the code scan](quantum-evaluation.md#limits) uses fictional code by the
+  same AI model that wrote the scanner. Its 190 of 198 needs the
+  [results on real projects](../README.md#what-was-measured) beside it.
 - The [benchmark](benchmark.md) is a regression check on fictional cases.
 - Nobody has timed a person on the ten-minute demo, or watched a newcomer use it.
 - CI scans the current commit for secrets, not the history. The advisory check
