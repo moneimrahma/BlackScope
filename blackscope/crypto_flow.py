@@ -158,13 +158,17 @@ class Outward(Node):
     module: bool = False
 
 
-class Snapshot(dict):
-    """What a path has set so far, for a function that is written in it. places: the
-    scope that each name belongs to."""
+class Scope(dict):
+    """The names of a function. places: for a name that stands for one outside, the
+    scope where that was found."""
 
     def __init__(self):
         super().__init__()
         self.places = {}
+
+
+class Snapshot(Scope):
+    """What a path has set so far, for a function that is written in it."""
 
 
 @dataclass(slots=True, eq=False)
@@ -854,7 +858,8 @@ class Flow:
     def _start(self, scopes, owner):
         """Begin with the module or a function. Scopes from base on are its own."""
         self.scopes, self.base, self.type = scopes, len(scopes) - 1, owner
-        self.changes, self.loops, self.outer = [], [], {}
+        self.changes, self.loops = [], []
+        self.outer = scopes[-1].places if isinstance(scopes[-1], Scope) else {}
         # Names that this function sets outside itself although assigning is local, and
         # whether they are names of the module.
         self.outward = {}
@@ -1236,7 +1241,7 @@ class Flow:
 
     def _body(self, local, defaults):
         scopes, owner = local.scope
-        names = {}
+        names = Scope()
         for name, value in defaults.items():
             known = local.given.get(name, {})
             given = [item for item, old in known.items() if not old]
@@ -1832,7 +1837,9 @@ class Flow:
     @staticmethod
     def _real(scope, name):
         """The scope that a name found in this one belongs to."""
-        return scope.places.get(name) if isinstance(scope, Snapshot) else scope
+        while isinstance(scope, Scope) and name in scope.places:
+            scope = scope.places[name]
+        return scope
 
     def _sets(self, name, scope, value):
         """This function stores a value in a name of one of the scopes around it."""
@@ -1863,10 +1870,10 @@ class Flow:
             self._sets(name, scope, value)
             scope[name] = joined([scope.get(name), value])
             for one in self.scopes[: self.base]:
-                if isinstance(one, Snapshot) and one.places.get(name) is scope:
+                if one is not scope and name in one and self._real(one, name) is scope:
                     one[name] = joined([one[name], value])
             own = self.scopes[self.base]
-            if name in own and self._real(self.outer.get(name), name) is scope:
+            if name in own and self._real(own, name) is scope:
                 self._put(own, name, joined([own[name], value]))
 
     def _short(self, local, passed):
@@ -2151,8 +2158,11 @@ class Flow:
                 outer = self.outer[name]
                 old = outer.get(name)
                 outer[name] = merged(value, old)
+                while isinstance(outer, Scope) and name in outer.places:
+                    outer = outer.places[name]
+                    outer[name] = merged(value, outer.get(name))
                 if self.current is not None and value is not None:
-                    self._sets(name, self._real(outer, name), value)
+                    self._sets(name, outer, value)
         elif top is self.scopes[self.base]:
             self.outer.pop(name, None)
         self._put(scope, name, value, old)

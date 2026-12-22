@@ -158,6 +158,17 @@ class Outside(unittest.TestCase):
                 ("read outside", script + shadow % "" + "\ncreateHash(k);", BOTH),
             ),
         )
+        for name, inner in (
+            ("before", 'const g = () => { k = "sha512"; }; g(); k = "md5";'),
+            (
+                "in try",
+                "try { const g = () => { k = k; }; g(); } finally {} k = 'md5';",
+            ),
+            ("inside", 'k = "sha512"; const g = () => { k = "md5"; }; g();'),
+        ):
+            code = script + f"f(); use();\nfunction f() {{ {inner} }}\n"
+            code += "function use() { createHash(k); }"
+            self.check("a.mjs", ((name, code, BOTH),))
         inner = "bits := 3072; c := func(n int) { bits = n }; c(1024)"
         self.check("a.go", (("inner function", GO % (4096, "", inner), [1024]),))
 
