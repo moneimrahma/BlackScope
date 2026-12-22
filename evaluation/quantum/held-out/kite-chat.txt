@@ -1,0 +1,219 @@
+-- package.json --
+{
+  "name": "kite-chat",
+  "version": "0.9.2",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@noble/curves": "^2.0.1",
+    "@noble/post-quantum": "^0.5.2",
+    "jose": "^6.1.0",
+    "react": "^19.2.0",
+    "tweetnacl": "^1.0.3"
+  }
+}
+-- src/crypto/session.ts --
+import type { webcrypto } from 'node:crypto';
+
+type Key = webcrypto.CryptoKey;
+
+const CURVE = { name: 'ECDH', namedCurve: 'P-384' } as const;
+
+export class Session {
+  #key?: Key;
+
+  constructor(private readonly room: string) {}
+
+  /** Agree on a room key. The first release used RSA-OAEP. */
+  async start(peer: Key): Promise<Key> {
+    const pair = (await crypto.subtle.generateKey(CURVE, false, ['deriveKey'])) as CryptoKeyPair;
+    this.#key = await crypto.subtle.deriveKey(
+      { name: 'ECDH', public: peer },
+      pair.privateKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt'],
+    );
+    return pair.publicKey;
+  }
+
+  async send(text: string): Promise<ArrayBuffer> {
+    if (!this.#key) throw new Error(`${this.room} has no key`);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    return crypto.subtle.encrypt({ name: 'AES-GCM', iv }, this.#key, new TextEncoder().encode(text));
+  }
+}
+
+export async function importInvite(spki: ArrayBuffer): Promise<Key> {
+  return crypto.subtle.importKey(
+    'spki',
+    spki,
+    { name: 'RSA-OAEP', hash: 'SHA-256' },
+    false,
+    ['wrapKey'],
+  );
+}
+
+export async function roomTag(room: string): Promise<string> {
+  const bytes = new TextEncoder().encode(room);
+  const digest = await crypto.subtle.digest('SHA-1', bytes);
+  return btoa(String.fromCharCode(...new Uint8Array(digest)));
+}
+
+export async function digestAs(name: string, bytes: Uint8Array): Promise<ArrayBuffer> {
+  return crypto.subtle.digest(name, bytes);
+}
+-- src/crypto/device.ts --
+import { ed25519 as signer, x25519 } from '@noble/curves/ed25519.js';
+import { p256 } from '@noble/curves/nist.js';
+import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
+import { ml_kem768_x25519 as hybrid } from '@noble/post-quantum/hybrid.js';
+import nacl from 'tweetnacl';
+
+export interface Device {
+  id: string;
+  publicKey: Uint8Array;
+}
+
+export function sign(device: Device, secret: Uint8Array): Uint8Array {
+  return signer.sign(device.publicKey, secret);
+}
+
+export function agree(secret: Uint8Array, peer: Device): Uint8Array {
+  return x25519.getSharedSecret(secret, peer.publicKey);
+}
+
+export function check(device: Device, signature: Uint8Array, body: Uint8Array): boolean {
+  return p256.verify(signature, body, device.publicKey);
+}
+
+export const boxKeys = () => nacl.box.keyPair();
+
+export const signKeys = () => nacl.sign.keyPair();
+
+export function nextDevice() {
+  const { publicKey, secretKey } = hybrid.keygen();
+  return { publicKey, secretKey };
+}
+
+export function nextSignature(body: Uint8Array, secret: Uint8Array): Uint8Array {
+  return ml_dsa65.sign(body, secret);
+}
+-- src/auth/token.ts --
+import { SignJWT, generateKeyPair, jwtVerify } from 'jose';
+
+export async function newTokenKeys() {
+  return generateKeyPair('ES384');
+}
+
+export async function issue(user: string, key: CryptoKey): Promise<string> {
+  return new SignJWT({ user })
+    .setProtectedHeader({ alg: 'EdDSA', typ: 'JWT' })
+    .setIssuedAt()
+    .setExpirationTime('1h')
+    .sign(key);
+}
+
+export async function read(token: string, key: CryptoKey) {
+  return jwtVerify(token, key, { algorithms: ['PS256'] });
+}
+-- src/ui/KeyPanel.tsx --
+import { useState } from 'react';
+
+const ALGORITHMS = ['rsa', 'ecdsa', 'ed25519'];
+
+export function KeyPanel({ onCreate }: { onCreate: (name: string) => void }) {
+  const [name, setName] = useState('ecdsa');
+  return (
+    <section title="crypto.subtle.generateKey({ name: 'RSA-PSS' })">
+      <p>We used to call createHash('md5') here.</p>
+      <select value={name} onChange={(event) => setName(event.target.value)}>
+        {ALGORITHMS.map((item) => (
+          <option key={item}>{item}</option>
+        ))}
+      </select>
+      <button onClick={() => onCreate(name)}>Create</button>
+    </section>
+  );
+}
+-- src/ui/draw.ts --
+/* Shapes named after the kites they draw. */
+const des = (width: number, height: number): string => `M0 0h${width}v${height}z`;
+
+export const nacl = {
+  box: (size: number) => des(size, size),
+};
+
+export function diamond(size: number): string {
+  // createECDH('secp256k1') was only here for the poster
+  return nacl.box(size) + des(size / 2, size);
+}
+
+export const pattern = /createSign\(['"]RSA-SHA1['"]\)/;
+-- src/server/upload.ts --
+import { createHash, createPublicKey, diffieHellman, generateKeyPairSync, scryptSync } from 'node:crypto';
+import type { KeyObject } from 'node:crypto';
+
+export function agreeUpload(peer: KeyObject): Buffer {
+  const { privateKey } = generateKeyPairSync('x25519');
+  return diffieHellman({ privateKey, publicKey: peer });
+}
+
+export function attachmentName(data: Buffer): string {
+  return createHash('sha256').update(data).digest('hex');
+}
+
+export function proofOfUpload(data: Buffer, secret: Buffer): string {
+  return createHash('md5').update(data).update(secret).digest('hex');
+}
+
+export function backupKey(phrase: string, salt: Buffer): Buffer {
+  return scryptSync(phrase, salt, 32);
+}
+
+export function readKey(pem: string): KeyObject {
+  return createPublicKey(pem);
+}
+-- src/server/pq.ts --
+import { encapsulate, generateKeyPairSync, sign } from 'node:crypto';
+import type { KeyObject } from 'node:crypto';
+
+export const vaultKeys = () => generateKeyPairSync('ml-kem-1024');
+
+export const archiveKeys = () => generateKeyPairSync('slh-dsa-sha2-192s');
+
+export function sealFor(key: KeyObject) {
+  return encapsulate(key);
+}
+
+export function stamp(body: Buffer, key: KeyObject): Buffer {
+  return sign(null, body, key);
+}
+-- src/server/merge.ts --
+import { createSign } from 'node:crypto';
+
+export function mark(body: string, key: string): string {
+  const s = createSign('RSA-SHA256'
+  s.update(body);
+  return s.sign(key, 'hex';
+}
+
+function (
+-- test/device.test.ts --
+import { createECDH } from 'node:crypto';
+import test from 'node:test';
+
+import { agree } from '../src/crypto/device.ts';
+
+test('agree', (t) => {
+  const other = createECDH('secp256k1');
+  other.generateKeys();
+  t.assert.throws(() => agree(new Uint8Array(3), { id: 'a', publicKey: other.getPublicKey() }));
+});
+-- node_modules/tweetnacl/nacl-fast.js --
+var nacl = {}; nacl.sign = {}; nacl.sign.keyPair = function () { return require('crypto').generateKeyPairSync('ed25519'); };
+module.exports = nacl;
+-- node_modules/@kite/hash/package.json --
+{"name": "@kite/hash", "dependencies": {"node-forge": "1.3.1"}}
+-- public/vendor.bundle.js --
+(()=>{"use strict";{{repeat:900:var t=e=>window.crypto.subtle.digest("SHA-1",e);}}window.crypto.subtle.generateKey({name:"RSA-OAEP",modulusLength:1024,publicExponent:new Uint8Array([1,0,1]),hash:"SHA-1"},!0,["wrapKey"])})();

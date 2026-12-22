@@ -1,0 +1,598 @@
+{
+ "version": 1,
+ "split": "held-out",
+ "contract": {
+  "version": "1.1",
+  "sha256": "06b4c91ef55e75af9e14a24f162c5b501cbcc25d0f77d5d5966249bc2702e83b"
+ },
+ "origin": "Written for this dataset, fictional",
+ "license": "Apache-2.0",
+ "id": "museum-tickets",
+ "items": [
+  {
+   "file": "build.gradle",
+   "line": 6,
+   "lines": [
+    6
+   ],
+   "language": "Dependency manifests",
+   "algorithm": "bcprov",
+   "kind": "hint"
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/TicketMint.java",
+   "line": 36,
+   "lines": [
+    36,
+    37
+   ],
+   "language": "Java",
+   "algorithm": "EC-P-256",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature",
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose",
+    "ml-dsa"
+   ],
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/TicketMint.java",
+   "line": 42,
+   "lines": [
+    42
+   ],
+   "language": "Java",
+   "algorithm": "Ed25519",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/TicketMint.java",
+   "line": 46,
+   "lines": [
+    46,
+    47
+   ],
+   "language": "Java",
+   "algorithm": "DH-1024",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable",
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/TicketMint.java",
+   "line": 52,
+   "lines": [
+    52
+   ],
+   "language": "Java",
+   "algorithm": null,
+   "kind": "cryptography",
+   "classes": [
+    "unknown"
+   ],
+   "finding": null,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [
+    "variable"
+   ]
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/TicketMint.java",
+   "line": 59,
+   "lines": [
+    22,
+    59
+   ],
+   "language": "Java",
+   "algorithm": "RSA-SHA1",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable",
+    "outdated"
+   ],
+   "unknown_accepted": true,
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [
+    "variable"
+   ]
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/TicketMint.java",
+   "line": 66,
+   "lines": [
+    66
+   ],
+   "language": "Java",
+   "algorithm": "ECDSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/TicketMint.java",
+   "line": 73,
+   "lines": [
+    73
+   ],
+   "language": "Java",
+   "algorithm": "RSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose"
+   ],
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/TicketMint.java",
+   "line": 80,
+   "lines": [
+    80,
+    81,
+    82
+   ],
+   "language": "Java",
+   "algorithm": "MD5",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [
+    "multiline"
+   ]
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/TicketMint.java",
+   "line": 88,
+   "lines": [
+    88
+   ],
+   "language": "Java",
+   "algorithm": "SHA3-256",
+   "kind": "inventory"
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/Gates.java",
+   "line": 24,
+   "lines": [
+    24
+   ],
+   "language": "Java",
+   "algorithm": "TLS-1.1",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": null,
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/Gates.java",
+   "line": 32,
+   "lines": [
+    32
+   ],
+   "language": "Java",
+   "algorithm": "TLS-1.0",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": null,
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/Gates.java",
+   "line": 37,
+   "lines": [
+    37
+   ],
+   "language": "Java",
+   "algorithm": "RC4",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption",
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/Gates.java",
+   "line": 43,
+   "lines": [
+    43
+   ],
+   "language": "Java",
+   "algorithm": "DES",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption",
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/Gates.java",
+   "line": 55,
+   "lines": [
+    55
+   ],
+   "language": "Java",
+   "algorithm": "RSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/Gates.java",
+   "line": 61,
+   "lines": [
+    61
+   ],
+   "language": "Java",
+   "algorithm": "AES",
+   "kind": "inventory"
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/Gates.java",
+   "line": 67,
+   "lines": [
+    67
+   ],
+   "language": "Java",
+   "algorithm": "HMAC-SHA-256",
+   "kind": "inventory"
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/Gates.java",
+   "line": 80,
+   "lines": [
+    80
+   ],
+   "language": "Java",
+   "algorithm": "PBKDF2",
+   "kind": "inventory"
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/Loans.java",
+   "line": 15,
+   "lines": [
+    15
+   ],
+   "language": "Java",
+   "algorithm": "SLH-DSA",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/Loans.java",
+   "line": 19,
+   "lines": [
+    19
+   ],
+   "language": "Java",
+   "algorithm": "ML-DSA-65",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/Loans.java",
+   "line": 26,
+   "lines": [
+    26
+   ],
+   "language": "Java",
+   "algorithm": "LMS",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/Unfinished.java",
+   "line": 7,
+   "lines": [
+    7
+   ],
+   "language": "Java",
+   "algorithm": "DSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": [
+    "broken"
+   ]
+  },
+  {
+   "file": "src/test/java/example/museum/tickets/TicketMintTest.java",
+   "line": 11,
+   "lines": [
+    11
+   ],
+   "language": "Java",
+   "algorithm": "SHA-1",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": null,
+   "test": true,
+   "tags": []
+  }
+ ],
+ "negatives": [
+  {
+   "file": "src/main/java/example/museum/tickets/TicketMint.java",
+   "line": 19,
+   "kind": "comment",
+   "language": "Java"
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/TicketMint.java",
+   "line": 92,
+   "kind": "string",
+   "language": "Java"
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/Gates.java",
+   "line": 19,
+   "kind": "string",
+   "language": "Java"
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/Rooms.java",
+   "line": 19,
+   "kind": "name",
+   "language": "Java"
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/Rooms.java",
+   "line": 23,
+   "kind": "comment",
+   "language": "Java"
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/Rooms.java",
+   "line": 24,
+   "kind": "name",
+   "language": "Java"
+  },
+  {
+   "file": "src/test/java/example/museum/tickets/TicketMintTest.java",
+   "line": 12,
+   "kind": "name",
+   "language": "Java"
+  }
+ ],
+ "unscored": [
+  {
+   "file": "src/main/java/example/museum/tickets/TicketMint.java",
+   "line": 25,
+   "question": "algorithm-in-data"
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/TicketMint.java",
+   "line": 26,
+   "question": "algorithm-in-data"
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/TicketMint.java",
+   "line": 55,
+   "question": "later-use"
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/TicketMint.java",
+   "line": 62,
+   "question": "later-use"
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/TicketMint.java",
+   "line": 69,
+   "question": "later-use"
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/TicketMint.java",
+   "line": 74,
+   "question": "later-use"
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/Gates.java",
+   "line": 28,
+   "question": "library-default"
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/Gates.java",
+   "line": 49,
+   "question": "old-cipher-not-listed"
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/Gates.java",
+   "line": 73,
+   "question": "hmac-with-outdated-hash"
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/Loans.java",
+   "line": 22,
+   "question": "later-use"
+  }
+ ],
+ "skipped": [
+  {
+   "path": "src/main/java/example/museum/tickets/Unfinished.java",
+   "reason": "broken-syntax",
+   "expect": "skipped or found"
+  },
+  {
+   "path": "build/generated/sources/annotationProcessor/Index.java",
+   "reason": "generated",
+   "expect": "skipped"
+  },
+  {
+   "path": "scripts/Report.scala",
+   "reason": "unsupported-language",
+   "expect": "skipped"
+  }
+ ]
+}

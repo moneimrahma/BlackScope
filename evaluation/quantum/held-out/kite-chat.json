@@ -1,0 +1,697 @@
+{
+ "version": 1,
+ "split": "held-out",
+ "contract": {
+  "version": "1.1",
+  "sha256": "06b4c91ef55e75af9e14a24f162c5b501cbcc25d0f77d5d5966249bc2702e83b"
+ },
+ "origin": "Written for this dataset, fictional",
+ "license": "Apache-2.0",
+ "id": "kite-chat",
+ "items": [
+  {
+   "file": "package.json",
+   "line": 7,
+   "lines": [
+    7
+   ],
+   "language": "Dependency manifests",
+   "algorithm": "@noble/curves",
+   "kind": "hint"
+  },
+  {
+   "file": "package.json",
+   "line": 8,
+   "lines": [
+    8
+   ],
+   "language": "Dependency manifests",
+   "algorithm": "@noble/post-quantum",
+   "kind": "hint"
+  },
+  {
+   "file": "package.json",
+   "line": 9,
+   "lines": [
+    9
+   ],
+   "language": "Dependency manifests",
+   "algorithm": "jose",
+   "kind": "hint"
+  },
+  {
+   "file": "package.json",
+   "line": 11,
+   "lines": [
+    11
+   ],
+   "language": "Dependency manifests",
+   "algorithm": "tweetnacl",
+   "kind": "hint"
+  },
+  {
+   "file": "src/crypto/session.ts",
+   "line": 14,
+   "lines": [
+    5,
+    14
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "ECDH-P-384",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": [
+    "variable"
+   ]
+  },
+  {
+   "file": "src/crypto/session.ts",
+   "line": 15,
+   "lines": [
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "ECDH",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": [
+    "multiline"
+   ]
+  },
+  {
+   "file": "src/crypto/session.ts",
+   "line": 28,
+   "lines": [
+    28
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "AES-GCM",
+   "kind": "inventory"
+  },
+  {
+   "file": "src/crypto/session.ts",
+   "line": 33,
+   "lines": [
+    33,
+    34,
+    35,
+    36,
+    37,
+    38,
+    39
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "RSA-OAEP",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": [
+    "multiline"
+   ]
+  },
+  {
+   "file": "src/crypto/session.ts",
+   "line": 44,
+   "lines": [
+    44
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "SHA-1",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/crypto/session.ts",
+   "line": 49,
+   "lines": [
+    49
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": null,
+   "kind": "cryptography",
+   "classes": [
+    "unknown"
+   ],
+   "finding": null,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [
+    "variable"
+   ]
+  },
+  {
+   "file": "src/crypto/device.ts",
+   "line": 13,
+   "lines": [
+    13
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "Ed25519",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": [
+    "alias"
+   ]
+  },
+  {
+   "file": "src/crypto/device.ts",
+   "line": 17,
+   "lines": [
+    17
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "X25519",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/crypto/device.ts",
+   "line": 21,
+   "lines": [
+    21
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "ECDSA-P-256",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/crypto/device.ts",
+   "line": 24,
+   "lines": [
+    24
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "X25519",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/crypto/device.ts",
+   "line": 26,
+   "lines": [
+    26
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "Ed25519",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/crypto/device.ts",
+   "line": 29,
+   "lines": [
+    29
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "ML-KEM-768+X25519",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [
+    "hybrid"
+   ]
+  },
+  {
+   "file": "src/crypto/device.ts",
+   "line": 34,
+   "lines": [
+    34
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "ML-DSA-65",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/auth/token.ts",
+   "line": 4,
+   "lines": [
+    4
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "ES384",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/auth/token.ts",
+   "line": 9,
+   "lines": [
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "EdDSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/auth/token.ts",
+   "line": 16,
+   "lines": [
+    16
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "PS256",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/server/upload.ts",
+   "line": 5,
+   "lines": [
+    5
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "X25519",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/server/upload.ts",
+   "line": 10,
+   "lines": [
+    10
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "SHA-256",
+   "kind": "inventory"
+  },
+  {
+   "file": "src/server/upload.ts",
+   "line": 14,
+   "lines": [
+    14
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "MD5",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/server/upload.ts",
+   "line": 18,
+   "lines": [
+    18
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "scrypt",
+   "kind": "inventory"
+  },
+  {
+   "file": "src/server/pq.ts",
+   "line": 4,
+   "lines": [
+    4
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "ML-KEM-1024",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/server/pq.ts",
+   "line": 6,
+   "lines": [
+    6
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "SLH-DSA",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/server/merge.ts",
+   "line": 4,
+   "lines": [
+    4
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "RSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": [
+    "broken"
+   ]
+  },
+  {
+   "file": "test/device.test.ts",
+   "line": 7,
+   "lines": [
+    7
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "ECDH-secp256k1",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": null,
+   "test": true,
+   "tags": []
+  }
+ ],
+ "negatives": [
+  {
+   "file": "src/crypto/session.ts",
+   "line": 12,
+   "kind": "comment",
+   "language": "JavaScript and TypeScript"
+  },
+  {
+   "file": "src/ui/KeyPanel.tsx",
+   "line": 3,
+   "kind": "string",
+   "language": "JavaScript and TypeScript"
+  },
+  {
+   "file": "src/ui/KeyPanel.tsx",
+   "line": 6,
+   "kind": "string",
+   "language": "JavaScript and TypeScript"
+  },
+  {
+   "file": "src/ui/KeyPanel.tsx",
+   "line": 8,
+   "kind": "string",
+   "language": "JavaScript and TypeScript"
+  },
+  {
+   "file": "src/ui/KeyPanel.tsx",
+   "line": 9,
+   "kind": "string",
+   "language": "JavaScript and TypeScript"
+  },
+  {
+   "file": "src/ui/draw.ts",
+   "line": 5,
+   "kind": "name",
+   "language": "JavaScript and TypeScript"
+  },
+  {
+   "file": "src/ui/draw.ts",
+   "line": 9,
+   "kind": "comment",
+   "language": "JavaScript and TypeScript"
+  },
+  {
+   "file": "src/ui/draw.ts",
+   "line": 10,
+   "kind": "name",
+   "language": "JavaScript and TypeScript"
+  },
+  {
+   "file": "src/ui/draw.ts",
+   "line": 13,
+   "kind": "string",
+   "language": "JavaScript and TypeScript"
+  }
+ ],
+ "unscored": [
+  {
+   "file": "src/server/upload.ts",
+   "line": 6,
+   "question": "later-use"
+  },
+  {
+   "file": "src/server/upload.ts",
+   "line": 22,
+   "question": "key-of-unknown-type"
+  },
+  {
+   "file": "src/server/pq.ts",
+   "line": 9,
+   "question": "key-of-unknown-type"
+  },
+  {
+   "file": "src/server/pq.ts",
+   "line": 13,
+   "question": "key-of-unknown-type"
+  },
+  {
+   "file": "test/device.test.ts",
+   "line": 8,
+   "question": "later-use"
+  },
+  {
+   "file": "test/device.test.ts",
+   "line": 9,
+   "question": "wrapper-call"
+  }
+ ],
+ "skipped": [
+  {
+   "path": "src/server/merge.ts",
+   "reason": "broken-syntax",
+   "expect": "skipped or found"
+  },
+  {
+   "path": "node_modules/tweetnacl/nacl-fast.js",
+   "reason": "dependencies",
+   "expect": "skipped"
+  },
+  {
+   "path": "node_modules/@kite/hash/package.json",
+   "reason": "dependencies",
+   "expect": "skipped"
+  },
+  {
+   "path": "public/vendor.bundle.js",
+   "reason": "minified",
+   "expect": "skipped"
+  }
+ ]
+}

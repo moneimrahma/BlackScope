@@ -1,0 +1,430 @@
+{
+ "version": 1,
+ "split": "held-out",
+ "contract": {
+  "version": "1.1",
+  "sha256": "06b4c91ef55e75af9e14a24f162c5b501cbcc25d0f77d5d5966249bc2702e83b"
+ },
+ "origin": "Written for this dataset, fictional",
+ "license": "Apache-2.0",
+ "id": "stone-attic",
+ "items": [
+  {
+   "file": "app/instructions.py",
+   "line": 13,
+   "lines": [
+    13
+   ],
+   "language": "Python",
+   "algorithm": "MD5",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [
+    "instruction"
+   ]
+  },
+  {
+   "file": "app/instructions.py",
+   "line": 20,
+   "lines": [
+    20
+   ],
+   "language": "Python",
+   "algorithm": "DSA-3072",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": [
+    "instruction"
+   ]
+  },
+  {
+   "file": "app/instructions.js",
+   "line": 4,
+   "lines": [
+    4
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "ECDH-P-521",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": [
+    "instruction"
+   ]
+  },
+  {
+   "file": "app/bom.py",
+   "line": 5,
+   "lines": [
+    5
+   ],
+   "language": "Python",
+   "algorithm": "SHA-1",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [
+    "encoding"
+   ]
+  },
+  {
+   "file": "app/Windows.java",
+   "line": 7,
+   "lines": [
+    7
+   ],
+   "language": "Java",
+   "algorithm": "RSA-MD5",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable",
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [
+    "encoding"
+   ]
+  },
+  {
+   "file": "app/unicode.go",
+   "line": 6,
+   "lines": [
+    6
+   ],
+   "language": "Go",
+   "algorithm": "SHA-1",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [
+    "encoding"
+   ]
+  },
+  {
+   "file": "app/latin.py",
+   "line": 8,
+   "lines": [
+    8
+   ],
+   "language": "Python",
+   "algorithm": "MD5",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [
+    "encoding"
+   ]
+  },
+  {
+   "file": "app/nested.py",
+   "line": 4,
+   "lines": [
+    4
+   ],
+   "language": "Python",
+   "algorithm": "MD5",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [
+    "hostile"
+   ]
+  },
+  {
+   "file": "app/nested.js",
+   "line": 4,
+   "lines": [
+    4
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "MD5",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [
+    "hostile"
+   ]
+  },
+  {
+   "file": "app/Comments.java",
+   "line": 7,
+   "lines": [
+    7
+   ],
+   "language": "Java",
+   "algorithm": "MD5",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [
+    "hostile"
+   ]
+  },
+  {
+   "file": "app/unclosed.js",
+   "line": 2,
+   "lines": [
+    2
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "MD5",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [
+    "broken"
+   ]
+  },
+  {
+   "file": "app/](https:/attic.example/closed).py",
+   "line": 3,
+   "lines": [
+    3
+   ],
+   "language": "Python",
+   "algorithm": "MD5",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [
+    "hostile"
+   ]
+  },
+  {
+   "file": "deep/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/end.py",
+   "line": 3,
+   "lines": [
+    3
+   ],
+   "language": "Python",
+   "algorithm": "SHA-1",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [
+    "hostile"
+   ]
+  }
+ ],
+ "negatives": [
+  {
+   "file": "app/instructions.py",
+   "line": 19,
+   "kind": "comment",
+   "language": "Python"
+  }
+ ],
+ "unscored": [],
+ "skipped": [
+  {
+   "path": "app/nested.py",
+   "reason": "too-complex",
+   "expect": "skipped or found"
+  },
+  {
+   "path": "app/nested.js",
+   "reason": "too-complex",
+   "expect": "skipped or found"
+  },
+  {
+   "path": "app/Comments.java",
+   "reason": "too-complex",
+   "expect": "skipped or found"
+  },
+  {
+   "path": "app/unclosed.js",
+   "reason": "broken-syntax",
+   "expect": "skipped or found"
+  },
+  {
+   "path": "app/zero.py",
+   "reason": "unreadable",
+   "expect": "skipped"
+  },
+  {
+   "path": "app/image.go",
+   "reason": "unreadable",
+   "expect": "skipped"
+  },
+  {
+   "path": "app/huge.py",
+   "reason": "oversized",
+   "expect": "skipped"
+  },
+  {
+   "path": "deep/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/end.py",
+   "reason": "too-deep",
+   "expect": "skipped or found"
+  },
+  {
+   "path": "links/outside.py",
+   "reason": "symlink",
+   "expect": "skipped"
+  },
+  {
+   "path": "links/folder",
+   "reason": "symlink",
+   "expect": "skipped"
+  },
+  {
+   "path": "links/loop",
+   "reason": "symlink-inside",
+   "expect": "unscored"
+  },
+  {
+   "path": "certs/not-a-cert.pem",
+   "reason": "unreadable-certificate",
+   "expect": "skipped or found"
+  },
+  {
+   "path": "certs/text.pem",
+   "reason": "other",
+   "expect": "unscored"
+  },
+  {
+   "path": "app/locked.py",
+   "reason": "unreadable",
+   "expect": "skipped"
+  },
+  {
+   "path": "third_party/oldssl/__init__.py",
+   "reason": "vendored-in-source",
+   "expect": "unscored"
+  },
+  {
+   "path": "app/main.rs",
+   "reason": "unsupported-language",
+   "expect": "skipped"
+  }
+ ]
+}

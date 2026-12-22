@@ -1,0 +1,284 @@
+-- pom.xml --
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>example.copper</groupId>
+  <artifactId>bank</artifactId>
+  <version>7.1.0</version>
+  <description>Moves RSA and MD5 out of the bank</description>
+  <dependencies>
+    <dependency>
+      <groupId>io.jsonwebtoken</groupId>
+      <artifactId>jjwt-api</artifactId>
+      <version>0.13.0</version>
+    </dependency>
+    <dependency>
+      <groupId>org.bouncycastle</groupId>
+      <artifactId>bcpkix-jdk18on</artifactId>
+      <version>1.83</version>
+    </dependency>
+  </dependencies>
+</project>
+-- src/main/java/example/copper/bank/crypto/CryptoService.java --
+package example.copper.bank.crypto;
+
+import java.security.GeneralSecurityException;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.PrivateKey;
+import java.security.PublicKey;
+import java.security.SecureRandom;
+import java.security.Signature;
+import java.util.Map;
+import java.util.function.Supplier;
+import javax.crypto.Cipher;
+import javax.crypto.KEM;
+import javax.crypto.KeyAgreement;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+
+/** One place for the cryptography of the bank. */
+public class CryptoService {
+    private static final int BITS = 2048;
+
+    private final Map<String, String> settings;
+    private final SecureRandom random = new SecureRandom();
+
+    public CryptoService(Map<String, String> settings) {
+        this.settings = settings;
+    }
+
+    public KeyPair customerKeys() {
+        return quietly(
+                () -> {
+                    KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+                    generator.initialize(BITS, random);
+                    return generator.generateKeyPair();
+                });
+    }
+
+    public KeyPair branchKeys() {
+        return quietly(() -> KeyPairGenerator.getInstance("X448").generateKeyPair());
+    }
+
+    public KeyPair auditKeys() {
+        return quietly(() -> KeyPairGenerator.getInstance("Ed448").generateKeyPair());
+    }
+
+    public byte[] agree(PrivateKey mine, PublicKey theirs) {
+        return quietly(
+                () -> {
+                    KeyAgreement agreement = KeyAgreement.getInstance("ECDH");
+                    agreement.init(mine);
+                    agreement.doPhase(theirs, true);
+                    return agreement.generateSecret();
+                });
+    }
+
+    public byte[] forBranch(PublicKey branch, byte[] key) {
+        return quietly(
+                () -> {
+                    Cipher cipher = Cipher.getInstance("RSA/ECB/PKCS1Padding");
+                    cipher.init(Cipher.ENCRYPT_MODE, branch);
+                    return cipher.doFinal(key);
+                });
+    }
+
+    public byte[] seal(SecretKey key, byte[] text) {
+        byte[] nonce = random.generateSeed(12);
+        return quietly(
+                () -> {
+                    Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+                    cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, nonce));
+                    return cipher.doFinal(text);
+                });
+    }
+
+    public Signature signer() {
+        return quietly(() -> Signature.getInstance(settings.get("bank.signature")));
+    }
+
+    public Signature transferSigner() {
+        return quietly(() -> Signature.getInstance("SHA512withRSA/PSS"));
+    }
+
+    public KEM.Encapsulated vault(PublicKey key) {
+        return quietly(() -> KEM.getInstance("ML-KEM-1024").newEncapsulator(key).encapsulate());
+    }
+
+    public KeyPair vaultSigner() {
+        return quietly(() -> KeyPairGenerator.getInstance("ML-DSA-87").generateKeyPair());
+    }
+
+    private interface Action<T> {
+        T run() throws GeneralSecurityException;
+    }
+
+    private static <T> T quietly(Action<T> action) {
+        try {
+            return action.run();
+        } catch (GeneralSecurityException error) {
+            throw new IllegalStateException(error);
+        }
+    }
+
+    static <T> T first(Supplier<T> one) {
+        return one.get();
+    }
+}
+-- src/main/java/example/copper/bank/web/Tokens.java --
+package example.copper.bank.web;
+
+import io.jsonwebtoken.Jwts;
+import java.security.KeyPair;
+import java.security.PrivateKey;
+import javax.crypto.SecretKey;
+
+public class Tokens {
+    public KeyPair newKeys() {
+        return Jwts.SIG.ES256.keyPair().build();
+    }
+
+    public String issue(String customer, PrivateKey key) {
+        return Jwts.builder().subject(customer).signWith(key, Jwts.SIG.RS384).compact();
+    }
+
+    public String internal(String service, SecretKey key) {
+        return Jwts.builder().subject(service).signWith(key, Jwts.SIG.HS512).compact();
+    }
+
+    public String describe() {
+        return "Tokens use Jwts.SIG.RS256 until June";
+    }
+}
+-- src/main/java/example/copper/bank/web/Certificates.java --
+package example.copper.bank.web;
+
+import java.math.BigInteger;
+import java.security.KeyPair;
+import java.security.cert.CertificateFactory;
+import java.security.cert.X509Certificate;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.Date;
+import javax.security.auth.x500.X500Principal;
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
+import org.bouncycastle.operator.ContentSigner;
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
+
+public class Certificates {
+    /** The root of the bank, valid for thirty years. */
+    public X509Certificate root(KeyPair keys) throws Exception {
+        X500Principal name = new X500Principal("CN=Copper Root");
+        Instant now = Instant.now();
+        ContentSigner signer = new JcaContentSignerBuilder("SHA256withECDSA").build(keys.getPrivate());
+        JcaX509v3CertificateBuilder builder =
+                new JcaX509v3CertificateBuilder(
+                        name,
+                        BigInteger.ONE,
+                        Date.from(now),
+                        Date.from(now.plus(10950, ChronoUnit.DAYS)),
+                        name,
+                        keys.getPublic());
+        return new JcaX509CertificateConverter().getCertificate(builder.build(signer));
+    }
+
+    public CertificateFactory reader() throws Exception {
+        return CertificateFactory.getInstance("X.509");
+    }
+}
+-- src/main/java/example/copper/bank/ledger/Ledger.java --
+package example.copper.bank.ledger;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.Map;
+
+public class Ledger {
+    /** Codes of branches. DES is Desborough and RSA is Rosa Square. */
+    private static final Map<String, Integer> BRANCHES = Map.of("DES", 14, "RSA", 22);
+
+    /** Each row holds the digest of the row before it. */
+    public String chain(String before, String row) throws NoSuchAlgorithmException {
+        MessageDigest digest = MessageDigest.getInstance("SHA-1");
+        digest.update(before.getBytes(StandardCharsets.UTF_8));
+        return HexFormat.of().formatHex(digest.digest(row.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    public String chainNow(String before, String row) throws NoSuchAlgorithmException {
+        MessageDigest digest = MessageDigest.getInstance("SHA-512/256");
+        digest.update(before.getBytes(StandardCharsets.UTF_8));
+        return HexFormat.of().formatHex(digest.digest(row.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    public byte[] named(String name, byte[] row) throws NoSuchAlgorithmException {
+        return MessageDigest.getInstance(name).digest(row);
+    }
+
+    public int branch(String code) {
+        return BRANCHES.getOrDefault(code, 0) + rc4(code);
+    }
+
+    private int rc4(String regionCode) {
+        return regionCode.length() > 4 ? 4 : 0;
+    }
+}
+-- src/main/java/example/copper/bank/ledger/Terminal.java --
+package example.copper.bank.ledger;
+
+import javax.crypto.Cipher;
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.DESedeKeySpec;
+import javax.net.ssl.SSLContext;
+
+public class Terminal {
+    public byte[] pinBlock(byte[] key, byte[] pin) throws Exception {
+        var factory = SecretKeyFactory.getInstance("DESede");
+        Cipher cipher = Cipher.getInstance("DESede/ECB/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, factory.generateSecret(new DESedeKeySpec(key)));
+        return cipher.doFinal(pin);
+    }
+
+    public SSLContext link() throws Exception {
+        SSLContext context = SSLContext.getInstance("TLSv1");
+        context.init(null, null, null);
+        return context;
+    }
+}
+-- src/main/resources/application.properties --
+bank.signature=SHA256withRSA
+server.ssl.enabled-protocols=TLSv1.2
+-- src/test/java/example/copper/bank/crypto/CryptoServiceTest.java --
+package example.copper.bank.crypto;
+
+import java.security.KeyPairGenerator;
+import java.util.Map;
+
+public class CryptoServiceTest {
+    public void sealsForBranch() throws Exception {
+        var generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(1024);
+        new CryptoService(Map.of()).forBranch(generator.generateKeyPair().getPublic(), new byte[16]);
+    }
+
+    public void agrees() throws Exception {
+        KeyPairGenerator.getInstance("XDH").generateKeyPair();
+    }
+}
+-- src/main/java/example/copper/bank/wsdl/BankPort.java --
+package example.copper.bank.wsdl;
+
+/**
+ * This class was generated by Apache CXF 4.1.4
+ * Generated source version: 4.1.4
+ * DO NOT EDIT
+ */
+@jakarta.annotation.Generated("org.apache.cxf.tools.wsdlto.WSDLToJava")
+public class BankPort {
+    byte[] id(byte[] body) throws Exception {
+        return java.security.MessageDigest.getInstance("MD5").digest(body);
+    }
+}
