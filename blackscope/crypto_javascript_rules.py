@@ -692,8 +692,10 @@ def tls_inside(*names):
     """TLS settings in a field of the options, such as {connect: {...}}."""
 
     def rule(asked):
+        api = asked.api
         for value in asked.args:
             for name in names:
+                asked.api = f"{api}.{name}"
                 tls_options(asked, row(value, name)[0])
 
     return rule

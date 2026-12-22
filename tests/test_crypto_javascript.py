@@ -856,6 +856,10 @@ class Details(unittest.TestCase):
         self.assertEqual(entry["api"], "https.createServer.minVersion")
         self.assertEqual(entry["language"], "javascript")
 
+    def test_a_setting_inside_other_options_is_named_with_its_path(self):
+        code = 'const pg = require("pg"); new pg.Pool({ ssl: { minVersion: "TLSv1" } });'
+        self.assertEqual(self.one(code, "a.js")["api"], "pg.Pool.ssl.minVersion")
+
     def test_every_line_end_counts_once(self):
         code = 'const c = require("crypto");\r\n\r// two\n  c.createHash("md5")'
         entry = self.one(code.encode(), "a.cjs")
