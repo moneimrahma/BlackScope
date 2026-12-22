@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from blackscope import weakness_fields, weakness_scan
+from blackscope import weakness_fields, weakness_meaning, weakness_scan
 
 DECIDES, EXPOSED, UPLOAD = "client-decides", "private-data-exposed", "unsafe-upload"
 
@@ -2584,6 +2584,14 @@ app.post("/users", async (req, res) => {{
             result = scan({**base, "app.js": text})
         self.assertTrue(result["complete"], result["skipped"])
         self.assertEqual([e["class"] for e in result["entries"]], [DECIDES])
+
+    def test_little_memory_costs_time_and_no_results(self):
+        files = {"models/user.js": MONGOOSE_USER, "app.js": self.APP}
+        with mock.patch.object(weakness_meaning, "MEMORY", -(1024**4)):
+            result = scan({**files, "b.js": "function f(a) { return g(a); }\n"})
+        self.assertEqual(result["failed"], [])
+        self.assertTrue(result["complete"])
+        self.assertEqual([e["path"] for e in result["entries"]], ["app.js"])
 
     def test_entry_with_an_empty_name(self):
         old = "function P() { this.kept = []; this.kept[''] = { a: 1 }; this.kept['*'] = 1; }\n"

@@ -368,6 +368,8 @@ class Judge:
     def begin(self, each=MAX_EACH):
         """Every function gets its own share, so that one cannot use up everything."""
         self.reader.fresh(each)
+        if self.end is not None:
+            self.reader.end = min(self.reader.end, self.end + 2)
         if self.end is not None and time.process_time() > self.end:
             self.reader.cut = True
         self.walks = 0
