@@ -15,20 +15,27 @@ blackscope crypto show ID
 ```
 
 `--confirm-permission` is your statement that you own the code or may review it. Without
-it the scan is refused. The scan prints a short summary that starts with the record ID
-and leaves these private files in `~/.blackscope/ID/`:
+it the scan is refused. The scan prints a short summary that starts with the record ID,
+which is `ID` in all commands here. `show` prints it again.
+
+`blackscope check DIRECTORY --confirm-permission` makes the same scan and the same files.
+Its summary also has the part "Other weaknesses", which says whether anything besides
+cryptography was checked.
+
+These private files are in `~/.blackscope/ID/`:
 
 | File | Use |
 | --- | --- |
 | `crypto-report.md` | Read this one |
-| `crypto-report.json` | The same for programs. `--json` prints it |
+| `crypto-report.json` | The same for programs. All three commands print it with `--json` |
 | `brief.txt` | The whole plan as plain text for a coding assistant or a developer |
 | `brief-NAME.txt` | One recommendation as plain text |
 | `crypto-findings.json` | For the [findings workflow](#track-a-fix) |
 
-The record is kept and deleted [like every other](assessment-workflow.md#private-retention).
-`--delete-by TIME` sets when it is due for deletion. The files name paths and lines, so
-treat them as private.
+The files name paths and lines, so treat them as private. The record is due for deletion
+after 30 days, or at the time you give with `--delete-by TIME`. Nothing is deleted by
+itself. `retention` and `delete` work
+[as for every other record](assessment-workflow.md#private-retention).
 
 ## Read a result
 
@@ -45,8 +52,14 @@ AES, SHA-2, SHA-3, ChaCha20, HMAC and password hashing are in the `inventory` of
 report. They are not findings and need no replacement because of quantum computers.
 
 `purpose` says what the code uses the algorithm for: `key-exchange-or-encryption`,
-`signature`, `certificate` or `unknown`. `hints` are dependencies and imports without a
-visible use. They are never findings. Results in test code have `test_code` set to true.
+`signature`, `certificate` or `unknown`. `note` adds what the class cannot say, for
+example that a classical group may be a fallback for older clients beside a hybrid.
+Results in test code have `test_code` set to true.
+
+The number of `findings` counts the first two classes only. `hints` are never findings.
+They point to places worth a look where no algorithm or no use is visible: a listed
+package, an import, a loaded key, a name that nothing uses, or a setting left to the
+default of the library.
 
 ### The order
 
@@ -58,6 +71,7 @@ visible use. They are never findings. Results in test code have `test_code` set 
 | 4 | Other signatures and certificates | They are at risk only once a large quantum computer exists |
 | 5 | No rank | Something must be found out first, or a draft algorithm should move to the final one |
 
+The readable report counts only the ranks that occur, so its "Step 2" can be `order` 4.
 Entries with the same `order` are ties, listed in `tied_with`. Their sequence in the
 report means nothing. One place can be in two recommendations: RSA with 1024 bits is too
 short today and also needs a post-quantum replacement.
@@ -86,6 +100,7 @@ recommendation, not the whole plan. A brief holds places, what to change, what m
 change, what else must move and how to test it. It holds no line of your code. It tells
 the assistant to ask you before it changes a protocol, stored data, keys or a dependency.
 
+- For a place where the algorithm is chosen at run time, the brief names the possible ones.
 - Read what the assistant proposes before you accept it. BlackScope does not check it.
 - File names come from the scanned code, and somebody could write an instruction into a
   name. A brief marks names as data and leaves out unusual or very long ones. You find
@@ -104,22 +119,30 @@ blackscope findings import FINDINGS_ID ~/.blackscope/ID/crypto-findings.json
 blackscope findings list FINDINGS_ID
 ```
 
-Every result starts as `external-report`. A person confirms or rejects it. The scan never
-sets another state. After a change, scan again and import the new file. A result that is
-gone is shown as not present in that file, never as fixed. Somebody else than the person
-who confirmed or fixed it then closes it with new evidence, such as the output of the
-test in `check`.
+`init` prints the `FINDINGS_ID`. Every result starts as `external-report`, and the scan
+never sets another state. Then, for each item:
+
+1. A person decides with `findings confirm` or `findings reject`.
+2. After the change, that person or another one records it with `findings claim-fixed`.
+3. Scan again and import the new file into the same findings record. A result that is gone
+   is shown as not present in that file, never as fixed.
+4. Somebody who neither confirmed nor fixed it uses `findings close` with new evidence,
+   such as the output of the test in `check`.
+
+The severity in this file is a rough order for the list, not a rating of your risk. If
+there are too many results for one file, `findings_left_out` says how many are missing.
 
 ## What is not found
 
-- Languages other than Python, JavaScript, TypeScript, Go and Java, and settings other
-  than those of nginx, Apache, OpenSSL and OpenSSH.
+- Code in other languages than Python. This version has no rules for them yet. Such files
+  are counted as `unsupported-language`, or as `not-code-or-settings`.
 - Folders of dependencies, generated and minified files, links, and files that are too
-  large, damaged or unreadable. The report counts them under `skipped`. A skipped file was
-  **not examined**.
+  large, damaged or unreadable. The report counts them under `skipped`, with the reason. A
+  skipped file was **not examined**.
+- What spans several files. Names are followed inside one file only.
 - What a library, load balancer, cloud service or device does by itself. The default of a
   library depends on the installed version, which the code does not show.
-- Algorithms chosen by a setting outside the code. They appear as `unknown`.
+- Algorithms chosen by a setting outside the code. They appear as `unknown` or not at all.
 - Cryptography that somebody wrote without a known library.
 - Whether an algorithm is used correctly: nonces, random numbers, key storage and
   certificate checks are not examined.

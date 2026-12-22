@@ -1,13 +1,28 @@
 """The fixed recommendations and the fix briefs, on fictional scan results."""
 
+import io
 import itertools
 import json
+import os
 import re
+import shlex
+import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
-from blackscope import crypto_brief, crypto_catalog, crypto_recommend
+from blackscope import (
+    cli,
+    crypto_brief,
+    crypto_catalog,
+    crypto_recommend,
+    crypto_report,
+    crypto_scan,
+    crypto_store,
+)
 from blackscope.crypto_catalog import (
     ALGORITHMS,
     CERTIFICATE,
@@ -22,6 +37,7 @@ from blackscope.crypto_catalog import (
 from blackscope.crypto_recommend import LANGUAGES, RULES, SOURCES, recommend
 
 APIS = ("hashlib.md5", "ssl.SSLContext.set_ecdh_curve", "jwt.encode", "paramiko.key")
+OLD_CIPHER = "Crypto.Cipher.DES3.new"
 PARAMETERS = (
     {},
     {"key_bits": 1024},
@@ -305,7 +321,7 @@ class Order(unittest.TestCase):
                 setting,
             ),
             (
-                item("3DES", EXCHANGE, api="Crypto.Cipher.DES3.new"),
+                item("3DES", EXCHANGE, api=OLD_CIPHER),
                 "replace-old-cipher",
             ),
             (item("SHA-1", api="hashlib.sha1"), "replace-old-hash"),
@@ -333,6 +349,23 @@ class Order(unittest.TestCase):
                 "hybrid-key-exchange-tls": [alone["id"]],
                 "keep-hybrid-drop-fallback": [beside["id"]],
             },
+        )
+
+    def test_scanned_settings_reach_the_fallback_advice(self):
+        code = b"""import ssl
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.set_groups("X25519MLKEM768:X25519")
+other = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+other.set_groups("X25519")
+"""
+        entries, _, problem = crypto_scan.examine("src/app.py", code)
+        self.assertIsNone(problem)
+        lines = {entry["id"]: entry["line"] for entry in entries}
+        found = {
+            r["id"]: [lines[name] for name in r["items"]] for r in recommend(entries)[0]
+        }
+        self.assertEqual(
+            found, {"keep-hybrid-drop-fallback": [3], "hybrid-key-exchange-tls": [5]}
         )
 
     def test_a_hybrid_made_by_hand_is_checked_first(self):
@@ -451,6 +484,12 @@ class Briefs(unittest.TestCase):
             "100 more places are not listed here.", texts["brief-replace-old-hash.txt"]
         )
 
+    def test_a_choice_at_run_time_names_the_possible_algorithms(self):
+        note = "Chosen at run time from: MD5, SHA-256."
+        entry = item(UNKNOWN, note=note)
+        texts = crypto_brief.briefs(report([entry]))
+        self.assertIn(note, texts["brief-find-out-algorithm.txt"])
+
     def test_nothing_found_is_not_praise(self):
         texts = crypto_brief.briefs(report([], complete=False))
         self.assertEqual(set(texts), {"brief.txt"})
@@ -470,6 +509,68 @@ class Guide(unittest.TestCase):
         self.assertIn(f"Checked on {crypto_recommend.CHECKED}", self.page)
         for order in sorted({rule.order for rule in RULES.values()}):
             self.assertIn(f"\n| {order} | ", self.page)
+
+    def test_every_command_file_and_field_of_the_guide_is_real(self):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.dict(os.environ, HOME=str(home)))
+        code = home / "app"
+        code.mkdir()
+        (code / "app.py").write_text("import hashlib\nhashlib.md5(b'fictional')\n")
+        example = Path(__file__).parents[1] / "examples/findings/permission.json"
+        start = datetime.now(UTC)
+        times = (start, start + timedelta(days=20))
+        starts, expires = (at.strftime("%Y-%m-%dT%H:%M:%SZ") for at in times)
+        grant = home / "permission.json"
+        grant.write_text(
+            json.dumps(
+                json.loads(example.read_text()) | {"starts": starts, "expires": expires}
+            )
+        )
+        grant.chmod(0o600)
+        words = {"DIRECTORY": str(code), "permission.json": str(grant)}
+        blocks = re.findall(r"```sh\n(.*?)```", self.page, re.DOTALL)
+        commands = "".join(blocks).splitlines()
+        self.assertEqual(len(commands), 5)
+        commands.append("blackscope check DIRECTORY --confirm-permission")
+        self.assertIn(commands[-1], self.page)
+        for command in commands:
+            for name, value in words.items():
+                command = re.sub(rf"\b(?<!_){re.escape(name)}\b", value, command)
+            command = command.replace("~", str(home))
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                status = cli.main(shlex.split(command)[1:])
+            self.assertEqual(status, 0, (command, err.getvalue()))
+            if " scan " in command:
+                words["ID"] = out.getvalue().split()[0]
+            elif " init " in command:
+                words["FINDINGS_ID"] = out.getvalue().strip()
+        folder = home / ".blackscope" / words["ID"]
+        listed = set(re.findall(r"^\| `([\w.-]+\.\w+)` \|", self.page, re.MULTILINE))
+        files = {
+            re.sub("^brief-.*", "brief-NAME.txt", p.name) for p in folder.iterdir()
+        }
+        self.assertEqual(listed, files - {"authorization.json", crypto_store.RECEIPT})
+        stored = json.loads((folder / crypto_store.REPORT).read_text())
+        fields = set()
+
+        def collect(value):
+            if isinstance(value, dict):
+                fields.update(value)
+                value = list(value.values())
+            if isinstance(value, list):
+                for entry in value:
+                    collect(entry)
+
+        collect(stored)
+        states = {"show", "retention", "delete", "unknown", "outdated"}
+        purposes = {"signature", "certificate"}
+        named = set(re.findall("`([a-z_]+)`", self.page))
+        self.assertLessEqual(named - states - purposes, fields | {"init", "brief"})
+        for reason in re.findall("as `([a-z-]+)`", self.page):
+            self.assertIn(
+                reason, {*crypto_report.REASON_TEXT, UNKNOWN, "external-report"}
+            )
 
     def test_the_guide_and_the_sources_agree_on_drafts(self):
         rows = [line for line in self.page.splitlines() if "| Draft" in line]

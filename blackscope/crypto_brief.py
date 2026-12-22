@@ -9,6 +9,8 @@ The same report always gives the same text.
 import json
 import re
 
+from .crypto_catalog import UNKNOWN
+
 PLAN = "brief.txt"
 MOST_IN_PLAN = 50
 MOST_IN_BRIEF = 200
@@ -74,10 +76,13 @@ def _place(item):
     ]
     if item["test_code"]:
         details.append("test code")
-    return (
+    text = (
         f"{item['id']}  {shown(item['path']) or HIDDEN}"
         f"  line {item['line']}, column {item['column']}  {', '.join(details)}"
     )
+    if item["algorithm"] == UNKNOWN and item["note"]:
+        text += f". {item['note']}"
+    return text
 
 
 def _places(recommendation, items, most):
