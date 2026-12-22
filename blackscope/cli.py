@@ -1,10 +1,7 @@
-import argparse
 import difflib
 import os
-import re
 import signal
 import sys
-import textwrap
 import threading
 import traceback
 from contextlib import contextmanager
@@ -24,65 +21,8 @@ from .policy import Denied, encode, require
 
 # Command groups from other modules, one line each: (heading, name, register).
 # register(commands) adds its parser and calls set_defaults(run=function(args)).
+# A record ID argument must be called id, so that refusals and hints can use it.
 EXTENSIONS = (("Track findings from elsewhere", "findings", findings_cli.register),)
-
-EXIT_CODES = """exit codes:
-  0    done
-  1    doctor found something to fix
-  2    refused; the message says why and what was changed
-  3    stopped unexpectedly, or the result could not be delivered
-  130  interrupted with Ctrl-C (143: terminated, 129: terminal closed)
-"""
-
-
-class Parser(argparse.ArgumentParser):
-    def error(self, message):
-        raise errors.Usage(self._safe(message), f"{self.prog} --help")
-
-    def _safe(self, message):
-        """Never repeat what was typed. argparse quotes it in most messages."""
-        if message == "the following arguments are required: command":
-            return "Choose a command."
-        if message.startswith("the following arguments are required: "):
-            return f"This command also needs: {message.partition(': ')[2]}."
-        match = re.match(
-            r"argument ([a-zA-Z0-9/, -]+): (expected|not allowed|invalid)", message
-        )
-        if match and match[2] == "expected":
-            return f"{match[1]} needs a value."
-        if match and match[2] == "not allowed":
-            return f"{match[1]} cannot be combined with another option you gave."
-        if match and match[1] == "command":
-            return "That is not a BlackScope command."
-        if match:
-            return f"{match[1]} has a value that is not accepted."
-        if message.startswith("one of the arguments "):
-            return "Choose one of: " + message[21:].removesuffix(" is required") + "."
-        return "An argument is not recognized here."
-
-
-class Main(Parser):
-    commands = None
-
-    def format_help(self):
-        text = "BlackScope: private, authorized configuration review\n\nusage: blackscope COMMAND [options]\n"
-        listed = [*GROUPS, *((title, (name,)) for title, name, _ in EXTENSIONS)]
-        for title, names in listed:
-            text += f"\n{title}\n"
-            for name in names:
-                command = self.commands.choices[name]
-                text += f"  {name:<10} {command.get_default('summary') or command.description or ''}\n"
-                example = command.get_default("example")
-                if example:
-                    first, *more = example.splitlines()
-                    first = first.removesuffix(" \\") + (" ..." if more else "")
-                    text += f"             $ {first}\n"
-        return (
-            text
-            + "\nID is the 32-character record ID that init prints. status lists them.\n"
-            "Nothing contacts a network except collect, after separate permission.\n"
-            "More on one command: blackscope COMMAND --help\n\n" + EXIT_CODES
-        )
 
 
 def show(data):
@@ -94,17 +34,8 @@ def run_doctor(args):
     if args.json:
         show(report)
     else:
-        styled(doctor.render(report))
+        console.styled(doctor.render(report))
     return 0 if all(c["passed"] for c in report["checks"]) else 1
-
-
-def styled(lines):
-    console.result(
-        "\n".join(
-            console.paint(text, style, sys.stdout) if style else text
-            for text, style in lines
-        )
-    )
 
 
 def run_rehearse(args):
@@ -141,17 +72,17 @@ def run_init(args):
 def run_validate(args):
     _, context = workflow.validate(args.id)
     console.result(
-        "Authorization valid for one HTTPS resource."
-        if context["source"] == "https"
-        else "Authorization valid only for the isolated exercise."
-        if context["source"] == "lab"
-        else "Authorization valid for offline review."
+        {
+            "https": "Authorization valid for one HTTPS resource.",
+            "lab": "Authorization valid only for the isolated exercise.",
+            "findings": "Authorization valid for holding imported findings. It permits no review or request.",
+        }.get(context["source"], "Authorization valid for offline review.")
     )
 
 
 def run_assess(args):
     workflow.assess(args.id, args.snapshot)
-    console.result("Offline snapshot checked. Private evidence recorded. Next: review.")
+    console.result("Offline snapshot checked. Private evidence recorded.")
 
 
 def run_collect(args):
@@ -226,7 +157,7 @@ def run_status(args):
     if args.json:
         show(view)
     else:
-        styled(status.render(view))
+        console.styled(status.render(view))
 
 
 def run_recover(args):
@@ -267,7 +198,7 @@ def run_retention(args):
 def run_delete(args):
     require(
         len(args.confirm_delete) == len(args.inventory_sha256) == 1,
-        "Repeat the exact assessment ID",
+        "Repeat the exact record ID",
     )
     retention.delete(
         args.id,
@@ -276,7 +207,7 @@ def run_delete(args):
         accept_unverified=args.unverified,
     )
     console.result(
-        "Assessment records unlinked. Retired ID retained. Not secure erasure."
+        "Record files deleted. The ID stays reserved. This is not secure erasure."
     )
 
 
@@ -403,6 +334,7 @@ USES_PERMISSION = (
     "compare",
     "explain",
     "approve",
+    "findings",
 )
 
 
@@ -543,36 +475,39 @@ def arguments(name, command):
 
 
 def parse(argv):
-    parser = Main(prog="blackscope", allow_abbrev=False)
+    parser = console.Parser(prog="blackscope", allow_abbrev=False)
     parser.add_argument(
         "--version", action="version", version=f"blackscope {doctor.version()}"
     )
-    commands = parser.add_subparsers(dest="command", required=True, parser_class=Parser)
-    parser.commands = commands
+    commands = parser.add_subparsers(
+        dest="command", required=True, parser_class=console.Parser
+    )
     for name, (run, summary, example, details) in COMMANDS.items():
-        command = commands.add_parser(
-            name,
-            help=summary,
-            description=textwrap.fill(
-                f"{summary[0].upper()}{summary[1:]}. {details}", 78
-            ),
-            epilog=f"example:\n  {example}\n\n{EXIT_CODES}",
-            formatter_class=argparse.RawDescriptionHelpFormatter,
-            allow_abbrev=False,
-        )
-        command.set_defaults(run=run, summary=summary, example=example)
+        command = console.add_command(commands, name, summary, example, details)
+        command.set_defaults(run=run)
         arguments(name, command)
     for _, _, register in EXTENSIONS:
         register(commands)
+    parser.overview = console.Overview(
+        "BlackScope: private, authorized configuration review",
+        [*GROUPS, *((title, (name,)) for title, name, _ in EXTENSIONS)],
+        commands.choices,
+        "ID is the 32-character record ID that init prints. status lists them.\n"
+        "Nothing contacts a network except collect, after separate permission.\n"
+        "More on one command: blackscope COMMAND --help\n",
+    )
     return parser.parse_args(argv)
 
 
 def suggestion(argv):
     """Name a close command. The typed text itself is never repeated."""
-    words = [word for word in argv if not word.startswith("-")][:1]
-    if words and words[0] not in COMMANDS:
-        near = difflib.get_close_matches(words[0], COMMANDS, n=1)
-        return near[0] if near else None
+    words = [word for word in argv if not word.startswith("-")]
+    names, prefix = [*COMMANDS, *(name for _, name, _ in EXTENSIONS)], ""
+    if words[:1] == ["findings"]:
+        words, names, prefix = words[1:], findings_cli.COMMANDS, "findings "
+    if words and words[0] not in names:
+        near = difflib.get_close_matches(words[0], names, n=1)
+        return prefix + near[0] if near else None
     return None
 
 
@@ -607,9 +542,11 @@ def stoppable():
 def hint(args):
     """Suggest one next step, for a person at a terminal only."""
     key = getattr(args, "created", None) or getattr(args, "id", None)
-    if not console.terminal(sys.stderr) or args.command not in COMMANDS:
+    if not console.terminal(sys.stderr):
         return
     if args.command in ("doctor", "status", "explain", "compare"):
+        return
+    if getattr(args, "action", None) in findings_cli.NO_HINT:
         return
     if args.command == "recover" and args.confirm is None:
         return
@@ -640,7 +577,7 @@ def execute(args):
         return args.run(args) or 0
     with recovery.activity(create=args.command in ("init", "rehearse")):
         if args.command in USES_PERMISSION:
-            for key in (args.id, getattr(args, "after", None)):
+            for key in (getattr(args, "id", None), getattr(args, "after", None)):
                 if key is not None:
                     recovery.require_no_pending_withdrawal(key)
         return args.run(args) or 0
@@ -680,8 +617,6 @@ def failed(args, argv, error, before, received):
             refuse(errors.reason(error), ["Next: blackscope --help"])
             return 2
         title, lines = errors.explain(args, error, before)
-        if args is not None and args.command not in COMMANDS:
-            lines = []
         near = None
         if args is None:
             near = suggestion(sys.argv[1:] if argv is None else argv)

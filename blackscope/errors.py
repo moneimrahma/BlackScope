@@ -10,11 +10,13 @@ import re
 
 from . import status
 from .assessment import RULES, demo
-from .policy import Denied, authorize, decode, now
+from .findings_store import EXPORTS, is_event
+from .policy import Denied, authorize, decode, now, permit_findings
 from .recovery import BUSY, FILES
-from .storage import LIMIT, regular, store
+from .storage import LIMIT, RETIRED, regular, store
 
 GENERIC = "Invalid or incomplete record"
+FINDINGS_ACTIVITY = "hold-imported-findings"
 MISSING = object()
 
 STATUS = "blackscope status"
@@ -25,8 +27,8 @@ KEEP = "Keep the record unchanged and private. Check it with: blackscope status 
 
 # reason: (why, next step). {id} becomes the record ID the operator typed.
 REASONS = {
-    "Invalid assessment ID": (
-        "A record ID is exactly 32 characters, using 0-9 and a-f.",
+    "Invalid record ID": (
+        "The record ID comes first. It is exactly 32 characters, using 0-9 and a-f.",
         "Copy the ID from: blackscope status",
     ),
     "Authorization revoked": (
@@ -95,8 +97,8 @@ REASONS = {
         "Set its mode with chmod 600, then repeat the command.",
     ),
     "Indirect paths denied": (
-        "The path passes through a symbolic link.",
-        "Give the real path of the file.",
+        'The path contains ".." or passes through a symbolic link.',
+        "Give the full path, as printed by: realpath FILE",
     ),
     "Regular files only": (
         "The path is a folder, pipe or device.",
@@ -152,7 +154,123 @@ REASONS = {
     ),
     "This permission does not cover holding imported findings": (
         "The permission file must list exactly one activity, hold-imported-findings.",
-        "See docs/findings.md",
+        "The owner must agree to it. See blackscope findings init --help",
+    ),
+    "This record does not permit holding imported findings": (
+        "This record is for a configuration review. Findings need their own record and permission.",
+        "Start one with: blackscope findings init --authorization FILE",
+    ),
+    "This command does not apply to imported findings": (
+        "This record holds findings that somebody else prepared. This command works on configuration reviews.",
+        "blackscope findings status {id}",
+    ),
+    "The permission file is not valid JSON": (
+        "The file could not be read as one JSON object.",
+        "Correct the file. Its fields are listed in: blackscope findings init --help",
+    ),
+    "The input file is not a private regular file": (
+        'The input must be a regular file you own with mode 0600, not a link, and its path must not contain a link or "..".',
+        "Make a private copy: install -m 600 SOURCE PRIVATE_COPY",
+    ),
+    "The input file is missing or cannot be read": (
+        "There is no readable file at the path you gave.",
+        "Check the path, then repeat the command.",
+    ),
+    "The result is too large to store": (
+        "One change to a findings record is limited to 48 MiB.",
+        "Import fewer findings at a time, or name fewer items.",
+    ),
+    "The export is too large": (
+        "One export is limited to 256 MiB.",
+        "Start a new record for the next files. This record stays usable.",
+    ),
+    "This record has reached its history limit": (
+        "A record holds at most 5,000 changes and 128 MiB of history.",
+        "Start a new record: blackscope findings init --authorization FILE",
+    ),
+    "This record has reached its import limit": (
+        "A record holds at most 64 imports and 20,000 reported findings.",
+        "Start a new record: blackscope findings init --authorization FILE",
+    ),
+    "Findings history is inconsistent": (
+        "Files in this record were changed, removed or damaged outside BlackScope.",
+        KEEP,
+    ),
+    "The system clock is earlier than the last recorded action": (
+        "Actions are recorded in time order.",
+        "Correct this computer's clock, then repeat the command.",
+    ),
+    "--stdout needs one --format": (
+        "Only one document can be printed at a time.",
+        "Add --format json, --format markdown or --format sarif.",
+    ),
+    "That item is not in this record": (
+        "Item IDs belong to one record and differ between records.",
+        "Copy the ID from: blackscope findings list {id}",
+    ),
+    "The --of item is not in this record": (
+        "Item IDs belong to one record and differ between records.",
+        "Copy the ID from: blackscope findings list {id}",
+    ),
+    "Item IDs look like F- followed by 16 hexadecimal characters": (
+        "One of the item IDs is not in that form. The record ID comes first, then the item.",
+        "Copy the ID from: blackscope findings list {id}",
+    ),
+    "Name an item": (
+        "An action needs one to 5,000 items.",
+        "Copy an ID from: blackscope findings list {id}",
+    ),
+    "An item is named twice": (
+        "Each item can be named once in a command.",
+        "Remove the repeated ID, then repeat the command.",
+    ),
+    "Name at least two items that are distinct": (
+        "distinct records that items differ from each other.",
+        "Give both IDs of the pair from: blackscope findings duplicates {id}",
+    ),
+    "An item cannot be a duplicate of itself": (
+        "The item and --of name the same ID.",
+        "Give the item to keep after --of. See blackscope findings duplicates {id}",
+    ),
+    "confirm needs at least one evidence reference": (
+        "Confirming means naming what you looked at.",
+        "Add --evidence REFERENCE.",
+    ),
+    "A name is required": (
+        "--by is blank.",
+        "Give your own name after --by.",
+    ),
+    "The name is longer than 200 characters": (
+        "--by takes a short name.",
+        "Give a shorter name after --by.",
+    ),
+    "Use a plain name without contact details or secrets": (
+        "--by looks like it contains an address, a number or a secret, which would be removed.",
+        "Give only a name after --by.",
+    ),
+    "A reason is required": (
+        "--reason is blank.",
+        "Say why, in your own words, after --reason.",
+    ),
+    "The reason is longer than 5000 characters": (
+        "--reason takes a short explanation.",
+        "Shorten it, and name longer notes with --evidence.",
+    ),
+    "Too many evidence references": (
+        "One action takes at most 20 references.",
+        "Name the most important ones.",
+    ),
+    "An evidence reference is too long": (
+        "A reference has at most 2,000 characters.",
+        "Give a file name or a short pointer, not the evidence itself.",
+    ),
+    "An evidence reference is blank or contains control characters": (
+        "Such a reference points to nothing.",
+        "Give a file name or another pointer after --evidence.",
+    ),
+    "An evidence reference repeats": (
+        "Two references are the same, or look the same after secrets were removed.",
+        "Name each reference once.",
     ),
     "Separate HTTPS consent required": (
         "This record's permission does not cover an HTTPS request.",
@@ -203,7 +321,7 @@ REASONS = {
     ),
     "Review the current report before approving": (
         "The fingerprint does not match the saved report.",
-        "Read the report, then copy its Report ID from: blackscope status {id}",
+        "Read the report, then copy its fingerprint from: blackscope status {id}",
     ),
     "No such observation": (
         "The report has no finding for that rule.",
@@ -265,7 +383,7 @@ REASONS = {
         "The record changed after you inspected it, or the fingerprint is wrong.",
         "Look again before deleting: blackscope retention {id}",
     ),
-    "Repeat the exact assessment ID": (
+    "Repeat the exact record ID": (
         "The confirmation does not match the record you named.",
         "Type the same ID after --confirm-delete.",
     ),
@@ -316,6 +434,109 @@ REASONS = {
     ),
 }
 
+FINDINGS_FORMATS = (
+    "See the accepted formats in docs/findings.md, then import a corrected file."
+)
+# The same for reasons that name an item or a position, as (pattern, why, next).
+# {item} becomes the item the reason starts with. The first match is used.
+PATTERNS = tuple(
+    (re.compile(pattern), why, following)
+    for pattern, why, following in (
+        (
+            r"(?P<item>F-\S+) is duplicate\. ",
+            "A marked duplicate is not worked on separately.",
+            "Work on the item it repeats, shown by: blackscope findings show {id} {item}. If they are separate, use split.",
+        ),
+        (
+            r"(?P<item>F-\S+) is \S+\. split ",
+            "Only an item marked as a duplicate can be split.",
+            "blackscope findings show {id} {item}",
+        ),
+        (
+            r"(?P<item>F-\S+) is (external-report|needs-evidence)\. (claim-fixed|close) ",
+            "Only a confirmed issue can be fixed and closed.",
+            "Confirm the issue first: blackscope findings confirm {id} {item} --by NAME --reason TEXT --evidence REFERENCE",
+        ),
+        (
+            r"(?P<item>F-\S+) is confirmed\. close ",
+            "Only a claimed fix can be closed.",
+            "Record the fix first: blackscope findings claim-fixed {id} {item} --by NAME --reason TEXT",
+        ),
+        (
+            r"(?P<item>F-\S+) is (remediation-claimed|closed|false-positive)\. (?!reopen)",
+            "The item has already moved past this step.",
+            "To change that decision: blackscope findings reopen {id} {item} --by NAME --reason TEXT",
+        ),
+        (
+            r"(?P<item>F-\S+) is \S+\. ",
+            "This step does not apply to an item in that state.",
+            "blackscope findings show {id} {item}",
+        ),
+        (
+            r"(?P<item>F-\S+) needs a different reviewer",
+            "Whoever confirmed an issue or claimed its fix cannot also close it. Names are compared, not verified.",
+            "Ask somebody else to check the fix and close it under their own name.",
+        ),
+        (
+            r"(?P<item>F-\S+) needs an evidence reference",
+            "Closing needs something new, not what the item already lists.",
+            "Give --evidence for the new check, such as the retest notes.",
+        ),
+        (
+            r"F-\S+ is not in this record",
+            "Item IDs belong to one record and differ between records.",
+            "Copy the ID from: blackscope findings list {id}",
+        ),
+        (
+            r"(?P<item>F-\S+) is itself a duplicate",
+            "A duplicate must point to an item that is kept.",
+            "Use the item it repeats, shown by: blackscope findings show {id} {item}",
+        ),
+        (
+            r"Other items are marked as duplicates of (?P<item>F-\S+)",
+            "An item that others point to cannot become a duplicate itself.",
+            "Split them first. They are listed by: blackscope findings show {id} {item}",
+        ),
+        (
+            r"Nothing imported\. (findings|runs)\[",
+            "That entry is not in the accepted form. Positions count from 0, so [1] is the second. One bad entry stops the whole file.",
+            FINDINGS_FORMATS,
+        ),
+        (
+            r"Nothing imported\. The file is not in the requested format",
+            "--format names another format than the file has.",
+            "Leave out --format to detect it.",
+        ),
+        (
+            r"Nothing imported\. |The input file is larger than ",
+            "The file cannot be accepted as it is.",
+            FINDINGS_FORMATS,
+        ),
+        (
+            r"Input exceeds [0-9]+ KiB",
+            "A stored file is larger than BlackScope writes.",
+            KEEP,
+        ),
+    )
+)
+
+
+def guidance(title):
+    """Return (why, next step) for a reason, or None."""
+    if title in REASONS:
+        return REASONS[title]
+    for pattern, why, following in PATTERNS:
+        if match := pattern.match(title):
+            item = match.groupdict().get("item") or ""
+            return why, following.replace("{item}", item)
+    return None
+
+
+DELETE_BY = (
+    "--delete-by must be a future UTC time before the demo ends, within one day.",
+    "Write it like 2030-01-31T18:00:00Z, with today's or tomorrow's date.",
+)
+
 
 class Usage(Denied):
     """Bad arguments. why names only BlackScope's own options."""
@@ -352,16 +573,25 @@ def reason(error):
 
 
 def snapshot(key=None):
-    """Names only, to say truthfully what a stopped command changed."""
+    """Names and file identities, to say truthfully what a stopped command changed."""
     try:
         root = store()
         if key is None:
-            return set(os.listdir(root))
+            return dict.fromkeys(os.listdir(root))
         if not re.fullmatch("[0-9a-f]{32}", key):
-            return set()
-        return set(os.listdir(root / key)) & (FILES | {".retired"})
+            return {}
+        names = {
+            name
+            for name in os.listdir(root / key)
+            if name in FILES
+            or name == RETIRED
+            or name in EXPORTS.values()
+            # A numbered event is one whole change. Its index is not worth naming.
+            or is_event(name)
+        }
+        return {name: (root / key / name).lstat().st_ino for name in names}
     except (Denied, OSError, RuntimeError):
-        return set()
+        return {}
 
 
 SETTLED = (
@@ -369,7 +599,7 @@ SETTLED = (
     "Record is in use",
     "Disk is full",
     "Inspect inventory again",
-    "Repeat the exact assessment ID",
+    "Repeat the exact record ID",
     "Deletion incomplete or uncertain; preserve retirement marker and check privately",
 )
 WRITERS = (
@@ -383,11 +613,24 @@ WRITERS = (
     "revoke",
     "delete",
 )
+REVIEW_ONLY = (
+    "assess",
+    "collect",
+    "review",
+    "report",
+    "compare",
+    "explain",
+    "approve",
+)
+READERS = ("status", "list", "show", "duplicates")
 
 
 def changes(args, before):
     """One line for commands that write. Read-only commands change nothing."""
-    if before is None or args.command not in WRITERS:
+    writes = args.command in WRITERS
+    if args.command == "findings":
+        writes = args.action == "init" or args.action not in READERS and "id" in args
+    if before is None or not writes:
         return []
     return [_changes(getattr(args, "id", None), before)]
 
@@ -395,11 +638,12 @@ def changes(args, before):
 def _changes(key, before):
     after = snapshot(key)
     if key is None:
-        new = len(after - before)
+        new = len(after.keys() - before.keys())
         if not new:
             return "No record was created."
         return f"{new} private record{'s were' if new > 1 else ' was'} created before it stopped. List with: blackscope status"
-    saved, gone = sorted(after - before), sorted(before - after)
+    saved = sorted(name for name in after if after[name] != before.get(name))
+    gone = sorted(before.keys() - after.keys())
     if not saved and not gone:
         return "Nothing in the record was changed."
     parts = []
@@ -415,7 +659,7 @@ def _read(path):
         return decode(stream.read(LIMIT + 1))
 
 
-def _grant_problem(path, live):
+def _grant_problem(path, live, *, findings=False):
     """Find the first authorization field that fails, by name only."""
     at = now()
     good = demo(at) | (
@@ -423,9 +667,19 @@ def _grant_problem(path, live):
         if live
         else {}
     )
+    if findings:
+        good["activities"] = [FINDINGS_ACTIVITY]
+        del good["assets"], good["exclusions"]
     record = _read(path)
     if type(record) is not dict:
         return "The file must contain one JSON object."
+    if findings and record.keys() & {"schema", "runs"}:
+        return "This is a findings file, not a permission file."
+    for_findings = record.get("activities") == [FINDINGS_ACTIVITY]
+    if for_findings and not findings:
+        return "This permission is for imported findings, not for a review."
+    if findings and "activities" in record and not for_findings:
+        return "This permission is not for imported findings. activities must be exactly hold-imported-findings."
     missing = sorted(good.keys() - record.keys())
     if missing:
         return f"Missing fields: {', '.join(missing)}."
@@ -438,7 +692,8 @@ def _grant_problem(path, live):
         )
         return f"The file has {extra} field(s) that are not accepted.{hint}"
     groups = [(name,) for name in good if name not in ("assets", "resource")]
-    groups.append(("assets", "resource") if live else ("assets",))
+    if not findings:
+        groups.append(("assets", "resource") if live else ("assets",))
     for group in groups:
         candidate = good | {name: record[name] for name in group}
         if group == ("exclusions",):
@@ -446,7 +701,10 @@ def _grant_problem(path, live):
             if live:
                 candidate["resource"] = "https://unused.example/"
         try:
-            authorize(candidate, at, live=live)
+            if findings:
+                permit_findings(candidate, at)
+            else:
+                authorize(candidate, at, live=live)
         except (Denied, TypeError, ValueError):
             return f"Check this field: {' and '.join(group)}."
     return None
@@ -479,7 +737,15 @@ def _input_problem(args):
             problem = _grant_problem(
                 args.live_authorization or args.authorization, live
             )
+            if problem and "imported findings" in problem:
+                return problem, "blackscope findings init --authorization FILE"
             return problem and (problem, GRANT_FILE)
+        if args.command == "findings" and args.action == "init":
+            problem = _grant_problem(args.authorization, False, findings=True)
+            return problem and (
+                problem,
+                f"{GRANT_FILE} Its fields are listed in: blackscope findings init --help",
+            )
         if args.command == "assess" and args.snapshot is not None:
             return _snapshot_problem(args.snapshot), "blackscope assess --help"
     except FileNotFoundError:
@@ -496,6 +762,8 @@ def _record_problem(args, record):
     """Explain a refusal from the present state of the record."""
     if record is None:
         return None
+    if record["source"] == "findings" and args.command in REVIEW_ONLY:
+        return guidance("This command does not apply to imported findings")
     if record["condition"] != "normal":
         return record["detail"], record["next"][0]["command"] if record[
             "next"
@@ -518,7 +786,7 @@ def _record_problem(args, record):
         if args.command == "report" and record["report"] == "recorded":
             return (
                 "This record already has a report. Reports are written once.",
-                "Read the report and its Report ID with: blackscope status {id}",
+                "Read the report. Its fingerprint is in: blackscope status {id}",
             )
         if args.command == "approve" and record["report"] == "none":
             return "This record has no report yet.", first
@@ -555,7 +823,10 @@ def explain(args, error, before):
     if isinstance(error, Usage):
         return str(error), [f"Why:  {error.why}", f"Next: {error.help_command}"]
     title = reason(error)
-    found = REASONS.get(title)
+    command = f"blackscope {args.command}"
+    if getattr(args, "action", None):
+        command += f" {args.action}"
+    found = guidance(title)
     known, record, problem = _find_problem(args)
     if record is MISSING:
         title = "No such record"
@@ -575,13 +846,18 @@ def explain(args, error, before):
         detail = f" {found[0]}" if found else ""
         found = (spent + detail, "Do not try again. See blackscope status {id}")
     elif title in ("Already written", GENERIC) or found is None:
+        wrong_file = None if problem else _input_problem(args)
+        if wrong_file and title == GENERIC and args.command != "assess":
+            title = "The permission file is not accepted"
+        if args.command == "init" and args.delete_by and not problem:
+            wrong_file = DELETE_BY
         found = (
             problem
-            or _input_problem(args)
+            or wrong_file
             or found
             or (
                 "The request does not meet a safety rule for this command.",
-                f"blackscope {args.command} --help",
+                f"{command} --help",
             )
         )
     if (
@@ -603,10 +879,11 @@ def explain(args, error, before):
             "Find that record with: blackscope status. A new record needs a new reference from the owner.",
         )
     why, following = found
-    following = following.replace("{command}", args.command)
+    following = following.replace("blackscope {command}", command)
     following = following.replace(" {id}", f" {known}" if known else "")
+    changed = [] if title.startswith("Nothing imported") else changes(args, before)
     return title, [
-        *changes(args, before),
+        *changed,
         f"Why:  {why}",
         f"Next: {following}",
     ]

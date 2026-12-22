@@ -131,6 +131,16 @@ def validate(key):
     return folder, context
 
 
+def _review_record(key):
+    """Validate a record that holds a configuration review, not findings."""
+    folder, context = validate(key)
+    require(
+        context["source"] != "findings",
+        "This command does not apply to imported findings",
+    )
+    return folder, context
+
+
 def _stored_context(folder, key):
     context = load(folder / "authorization.json")
     require(type(context) is dict)
@@ -160,7 +170,7 @@ def revoke(key):
 
 
 def assess(key, snapshot=None):
-    folder, context = validate(key)
+    folder, context = _review_record(key)
     require(
         context["source"] in ("synthetic", "operator"), "Snapshot assessment required"
     )
@@ -179,7 +189,7 @@ def collect_once(key, *, confirmed):
 
 
 def _capture(key, source, *, confirmed=False, hardened=None):
-    folder, context = validate(key)
+    folder, context = _review_record(key)
     require(
         context["source"] == source
         and (
@@ -274,7 +284,7 @@ def check_observation(folder, context, evidence):
 
 
 def review(key, *, mock=False):
-    folder, context = validate(key)
+    folder, context = _review_record(key)
     result = _checked_result(folder, context, mock=mock)
     revalidate(context)
     return folder, context, result

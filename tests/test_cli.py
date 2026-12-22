@@ -308,8 +308,6 @@ class Messages(Home):
         for path in (ROOT / "blackscope").glob("*.py"):
             if path.stem in ("_workshop", "collection", "local_chat", "laboratory"):
                 continue
-            if path.stem.startswith("findings"):
-                continue
             for node in ast.walk(ast.parse(path.read_text())):
                 if isinstance(node, ast.Call):
                     name = getattr(node.func, "id", "")
@@ -318,9 +316,16 @@ class Messages(Home):
                         reason = node.args[index]
                         if isinstance(reason, ast.Constant):
                             found.add(reason.value)
+                        elif isinstance(reason, ast.JoinedStr):
+                            parts = [getattr(p, "value", "") for p in reason.values]
+                            texts = [
+                                "".join(p if type(p) is str else fill for p in parts)
+                                for fill in ("F-0", "0")
+                            ]
+                            self.assertTrue(any(map(errors.guidance, texts)), texts)
         found.discard("Stopped")
         self.assertGreater(len(found), 40)
-        self.assertEqual(found - errors.REASONS.keys(), set())
+        self.assertEqual({r for r in found if errors.guidance(r) is None}, set())
 
     def test_bad_arguments_are_explained_without_repeating_them(self):
         key = self.demo()
@@ -437,9 +442,9 @@ class Messages(Home):
         entry = ("Track findings from elsewhere", "findings", register)
         with patch.object(cli, "EXTENSIONS", (entry,)):
             self.assertEqual(self.call("findings", "list"), (0, "listed\n", ""))
-            self.assertEqual(
-                self.call("findings", "fail"), (2, "", "Denied: New reason\n")
-            )
+            err = self.refused("findings", "fail")
+            self.assertTrue(err.startswith("Denied: New reason\n"), err)
+            self.assertIn("Next: blackscope findings fail --help", err)
             self.refused("findings")
             self.assertIn("Track findings from elsewhere", self.help())
 

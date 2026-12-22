@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from blackscope import cli, findings_import, findings_store, policy, storage
-from blackscope.findings_state import ACTIONS, STATES, TRANSITIONS
+from blackscope.findings_state import ACTIONS, STATES, TRANSITIONS, Record
 from scripts import audit
 from tests.test_findings_matching import native, result, sarif
 
@@ -74,7 +74,10 @@ class Findings(unittest.TestCase):
     def denied(self, *args, reason=""):
         code, out, err = self.raw("findings", *args)
         self.assertEqual((code, out), (2, ""))
-        self.assertRegex(err, r"\ADenied: [^\n]+\n(  (Why|Next): [^\n]+\n)*\Z")
+        self.assertRegex(
+            err,
+            r"\ADenied: [^\n]+\n(  [A-Z][^\n:]+\n)?  Why:  [^\n]+\n  Next: [^\n]+\n\Z",
+        )
         self.assertIn(reason, err)
         return err
 
@@ -233,6 +236,60 @@ class Workflow(Findings):
         self.act("split", first)
         moved = self.act("reject", first, second, third)
         self.assertEqual([e["to"] for e in moved["items"]], ["false-positive"] * 3)
+
+    def test_work_on_a_duplicate_counts_against_closing_its_target(self):
+        """Contract ruling 15: also after a split, and for every barred action."""
+        documents = native(*({"source_id": f"EX-{n}"} for n in range(6)))
+        kept, confirmed, claimed, reopened, untouched, other = self.start(documents)
+        self.act("confirm", confirmed, evidence=["a"], by="Ann Lee")
+        self.act("confirm", claimed, evidence=["b"], by="Bo Kim")
+        self.act("claim-fixed", claimed, by="Cy Fox")
+        self.act("reopen", claimed, by="Di Roe")
+        self.act("confirm", reopened, evidence=["c"], by="Ed Poe")
+        for item in (confirmed, claimed, reopened, untouched):
+            self.act("duplicate", item, of=kept, by="Gus Orr")
+        self.act("split", reopened, by="Gus Orr")
+        self.act("confirm", other, evidence=["d"], by="Hal Ito")
+        self.act("reject", untouched, by="Ida Moe", denied="is duplicate")
+        self.act("confirm", kept, evidence=["e"], by="Jo Lind")
+        self.act("claim-fixed", kept, by="Jo Lind")
+        for name in ("Ann Lee", " ann  LEE", "Bo Kim", "Cy Fox", "Di Roe", "Ed Poe"):
+            self.act("close", kept, by=name, evidence=["f"], denied="its duplicate")
+        self.act("close", kept, by="Jo Lind", evidence=["f"], denied="different")
+        self.act("close", kept, by="Hal Ito", evidence=["f"])
+        self.act("reopen", kept, by="Jo Lind")
+        self.act("claim-fixed", kept, by="Jo Lind")
+        self.act("close", kept, by="Gus Orr", evidence=["g"])
+        self.act("claim-fixed", other, by="Hal Ito")
+        self.act("close", other, by="Ann Lee", evidence=["h"])
+
+    def test_duplicate_confirmed_after_a_split_still_counts(self):
+        kept, other = self.start(native({}, {"source_id": "EX-2"}))
+        self.act("duplicate", other, of=kept)
+        self.act("split", other)
+        self.act("confirm", other, evidence=["a"], by="Cy Fox")
+        self.act("confirm", kept, evidence=["b"])
+        self.act("claim-fixed", kept)
+        self.act("close", kept, by="Cy Fox", evidence=["c"], denied="its duplicate")
+        self.assertEqual(self.state(kept), "remediation-claimed")
+
+    def test_closures_stored_before_ruling_15_still_open(self):
+        kept, other = self.start(native({}, {"source_id": "EX-2"}))
+        self.act("confirm", other, evidence=["a"], by="Cy Fox")
+        self.act("duplicate", other, of=kept, by="Cy Fox")
+        self.act("confirm", kept, evidence=["b"])
+        self.act("claim-fixed", kept)
+        apply = Record.apply
+
+        def earlier(record, event, fingerprint, **_):
+            apply(record, event, fingerprint)
+
+        with patch.object(Record, "apply", earlier):
+            self.act("close", kept, by="Cy Fox", evidence=["c"])
+        self.assertEqual(self.state(kept), "closed")
+        self.act("reopen", kept)
+        self.act("claim-fixed", kept)
+        self.act("close", kept, by="Cy Fox", evidence=["d"], denied="its duplicate")
 
     def test_distinct_decision_changes_no_state(self):
         (first,) = self.start(native({}))

@@ -35,7 +35,7 @@ MALFORMED = (
     AttributeError,
     RecursionError,
 )
-BUSY = "Another command is using this record. Nothing was changed; try again"
+BUSY = "Record is in use"
 
 
 def event_name(sequence):
@@ -47,9 +47,10 @@ def is_event(name):
 
 
 def limit(name):
+    """The largest size this file may have. Other names keep the usual limit."""
     if name == PARTIAL or name in EXPORTS.values():
         return MAX_EXPORT
-    return MAX_EVENT
+    return MAX_EVENT if is_event(name) else LIMIT
 
 
 def initialize(path):
@@ -68,10 +69,7 @@ def _input(path, size):
     except Denied as error:
         if str(error).startswith("Input exceeds"):
             raise Denied(f"The input file is larger than {size // 1024} KiB") from None
-        raise Denied(
-            "The input must be a regular file you own with mode 0600, not a link. "
-            "Try: install -m 600 SOURCE PRIVATE_COPY"
-        ) from None
+        raise Denied("The input file is not a private regular file") from None
     except (OSError, RuntimeError, ValueError):
         raise Denied("The input file is missing or cannot be read") from None
     return raw
@@ -183,18 +181,16 @@ def _head(folder, key, sequence, fingerprint):
 def _append(folder, context, record, event):
     """Validate against current state, then write. A refusal writes nothing."""
     data = encode(event)
-    require(
-        len(data) <= MAX_EVENT, "The result is too large to store. Nothing was changed"
-    )
+    require(len(data) <= MAX_EVENT, "The result is too large to store")
     used = sum(
         entry.stat().st_size for entry in folder.iterdir() if is_event(entry.name)
     )
     require(
         record.sequence < MAX_EVENTS and used + len(data) <= MAX_RECORD,
-        "This record has reached its history limit. Start a new record",
+        "This record has reached its history limit",
     )
     before = record.sequence, record.previous
-    record.apply(event, sha256(data).hexdigest())
+    record.apply(event, sha256(data).hexdigest(), new=True)
     require(_valid(record.key)[1] == context, "Authorization changed")
     if record.head != before[0]:
         _head(folder, record.key, *before)
@@ -216,7 +212,7 @@ def import_file(key, path, expected):
             len(record.imports) < MAX_IMPORTS
             and len(findings) + sum(entry["findings"] for entry in record.imports)
             <= MAX_OCCURRENCES,
-            "This record has reached its import limit. Start a new record",
+            "This record has reached its import limit",
         )
         same = next(
             (entry for entry in record.imports if entry["file_sha256"] == digest), None

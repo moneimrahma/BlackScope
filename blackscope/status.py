@@ -4,8 +4,8 @@ import os
 import re
 import stat
 
-from . import recovery, retention, workflow
-from .guidance import recorded
+from . import findings_store, recovery, retention, workflow
+from .guidance import many, recorded
 from .policy import Denied, digest, now, require, stamp, timestamp
 from .reporting import markdown
 from .storage import LIMIT, RETIRED, load, regular, store, workspace
@@ -17,10 +17,13 @@ KINDS = {
     "operator": "offline snapshot",
     "https": "single HTTPS resource",
 }
-# Records kept by other command groups, by source. Each function takes the
-# folder and a blank record, and returns the fields it knows, read-only.
-OTHER_KINDS = {}
 UNREADABLE = (Denied, OSError, ValueError, RecursionError, KeyError, TypeError)
+OPEN_FINDINGS = (
+    "external-report",
+    "needs-evidence",
+    "confirmed",
+    "remediation-claimed",
+)
 
 
 def _blank(key):
@@ -50,6 +53,13 @@ def _unverified_step(key):
         f"blackscope retention {key} --unverified",
         "to delete it, although this version cannot check its content",
     )
+
+
+def _housekeeping(key):
+    return _step(f"blackscope retention {key}", "check what is stored, then delete it")
+
+
+CLOCK = _step("Check this computer's clock", "permission has not started yet")
 
 
 def _permission(context, names, at):
@@ -86,13 +96,85 @@ def _other_kind(folder, record):
     }
 
 
+def _interrupted(key, plan):
+    return {
+        "condition": "interrupted",
+        "detail": plan.happened,
+        "next": [
+            _step(
+                f"blackscope recover {key}",
+                "see what would be done, before anything changes",
+            )
+        ],
+    }
+
+
+def _findings(folder, record):
+    """Describe a record of imported findings by counts only."""
+    key = record["assessment_id"]
+    plan = recovery.plan(key)
+    context = workflow._stored_context(folder, key)
+    permission = _permission(context, set(os.listdir(folder)), now())
+    due = permission["state"] in ("withdrawn", "ended")
+    record = {
+        "source": "findings",
+        "opened": context["opened"],
+        "permission": permission,
+        **dict.fromkeys(("attempt", "evidence", "report", "draft"), "not used"),
+        "retention": {"delete_by": permission["expires"], "due": due},
+    }
+    if plan is not None:
+        return record | _interrupted(key, plan)
+    history = findings_store._load(folder, context)
+    states = [item["state"] for item in history.items.values()]
+    counts = {state: states.count(state) for state in OPEN_FINDINGS}
+    record |= {
+        "condition": "normal",
+        "findings": {
+            "imports": len(history.imports),
+            "items": len(states),
+            "open": sum(counts.values()),
+        },
+    }
+    if due:
+        steps = [_housekeeping(key)]
+    elif permission["state"] == "not started":
+        steps = [CLOCK]
+    elif not history.imports:
+        steps = [
+            _step(
+                f"blackscope findings import {key} FILE",
+                "add findings that somebody else prepared",
+            )
+        ]
+    else:
+        steps = [
+            _step(f"blackscope findings list {key} --state {state}", why)
+            for state, why in (
+                ("external-report", "decide what each reported item is"),
+                ("confirmed", "record a fix with claim-fixed once it is made"),
+                ("remediation-claimed", "a second person checks the fix, then close"),
+                ("needs-evidence", "get the missing evidence"),
+            )
+            if counts[state]
+        ][:2] or [
+            _step(f"blackscope findings export {key}", "write private copies to keep")
+        ]
+    return record | {"next": steps}
+
+
+# Records kept by other command groups, by source. Each function takes the
+# folder and a blank record, and returns the fields it knows, read-only.
+OTHER_KINDS = {"findings": _findings}
+
+
 def _pair_state(names, pair):
     count = len(names & set(pair))
     return ("none", "incomplete", "recorded")[count]
 
 
 def _verify(folder, context, record):
-    """Check stored evidence and report the same way review and approval do."""
+    """Check stored evidence, report and draft as review and retention do."""
     if record["evidence"] != "recorded":
         return None
     result = workflow._checked_result(folder, context)
@@ -109,22 +191,34 @@ def _verify(folder, context, record):
             record["detail"] = (
                 "The saved report was changed, or another version wrote it. It cannot be approved."
             )
-        else:
-            record["report_sha256"] = digest(document)
+            return result
+        record["report_sha256"] = digest(document)
+        if record["draft"] == "recorded":
+            try:
+                end = now()
+                if record["permission"]["state"] == "withdrawn":
+                    end = timestamp(load(folder / "revoked.json")["revoked"])
+                retention.check_draft(folder, context, document, end)
+            except UNREADABLE:
+                record["draft"] = "cannot be checked"
+                record["detail"] = (
+                    "The approval or education.md was changed, or another version wrote it. Do not share it."
+                )
     return result
 
 
 def _next(record, context, result):
     key, source = record["assessment_id"], record["source"]
+    unchecked = "cannot be checked" in (record["report"], record["draft"])
     housekeeping = (
-        _step(f"blackscope retention {key}", "check what is stored, then delete it")
-        if "seal" in context
+        _housekeeping(key)
+        if "seal" in context and not unchecked
         else _unverified_step(key)
     )
     if record["permission"]["state"] in ("withdrawn", "ended"):
         return [housekeeping]
     if record["permission"]["state"] == "not started":
-        return [_step("Check this computer's clock", "permission has not started yet")]
+        return [CLOCK]
     if record["evidence"] == "none":
         if record["attempt"] == "spent":
             again = (
@@ -153,10 +247,10 @@ def _next(record, context, result):
             ]
         flag = " --snapshot FILE" if source == "operator" else ""
         return [_step(f"blackscope assess {key}{flag}", "record evidence once")]
-    if record["report"] == "cannot be checked":
+    if unchecked:
         return [
             _step(f"blackscope review {key}", "read the observations again"),
-            _unverified_step(key),
+            housekeeping,
         ]
     if record["report"] == "none":
         return [
@@ -183,7 +277,7 @@ def _next(record, context, result):
 
 def describe(key, at=None):
     """Never raises for a damaged record. A missing one raises FileNotFoundError."""
-    require(re.fullmatch("[0-9a-f]{32}", key), "Invalid assessment ID")
+    require(re.fullmatch("[0-9a-f]{32}", key), "Invalid record ID")
     at = now() if at is None else at
     record = _blank(key)
     try:
@@ -232,16 +326,7 @@ def describe(key, at=None):
                     "due": record["permission"]["state"] in ("withdrawn", "ended"),
                 }
         if plan is not None:
-            return record | {
-                "condition": "interrupted",
-                "detail": plan.happened,
-                "next": [
-                    _step(
-                        f"blackscope recover {key}",
-                        "see what would be done, before anything changes",
-                    )
-                ],
-            }
+            return record | _interrupted(key, plan)
         result = _verify(folder, context, record)
         return record | {
             "condition": "normal",
@@ -343,6 +428,13 @@ def headline(record):
         return "other kind of record", None
     if record["retention"]["due"]:
         return "DELETE DUE", "yellow"
+    if record["source"] == "findings":
+        held = record["findings"]
+        if not held["imports"]:
+            return "waiting for findings", "bold"
+        if held["open"]:
+            return many(held["open"], "open finding"), "bold"
+        return "no open findings", "green"
     if record["evidence"] == "none":
         if record["attempt"] == "spent":
             return "no result, attempt spent", "yellow"
@@ -351,13 +443,17 @@ def headline(record):
         return "ready to report", "green"
     if record["report"] == "cannot be checked":
         return "report cannot be checked", "yellow"
+    if record["draft"] == "cannot be checked":
+        return "draft cannot be checked", "yellow"
     return "report written", "green"
 
 
 def lines(record, at):
     """Text for one record as (text, style) pairs."""
     title, style = headline(record)
-    kind = KINDS.get(record["source"], "kind unknown")
+    kind = (KINDS | {"findings": "imported findings"}).get(
+        record["source"], "kind unknown"
+    )
     yield f"{record['assessment_id']}  {title}", style
     if record["condition"] == "retired":
         return
@@ -367,8 +463,10 @@ def lines(record, at):
     permission = record["permission"]
     if permission["expires"]:
         yield f"  Record:     {kind}, opened {_clock(record['opened'])}", None
-        until = f"{_clock(permission['expires'])} ({_span(permission['expires'], at)})"
-        yield f"  Permission: {permission['state']}, window ends {until}", None
+        window = f", window ends {_clock(permission['expires'])} ({_span(permission['expires'], at)})"
+        if permission["state"] == "withdrawn":
+            window = ""
+        yield f"  Permission: {permission['state']}{window}", None
         if record["attempt"] != "not used":
             yield f"  Request:    one attempt, {record['attempt']}", None
         due = (
@@ -377,13 +475,19 @@ def lines(record, at):
             else f"by {_clock(permission['expires'])}"
         )
         yield f"  Delete:     {due}, by hand. Nothing is deleted automatically.", None
-    if record["evidence"] != "unknown":
+    if "findings" in record:
+        held = record["findings"]
+        yield (
+            f"  Findings:   {many(held['items'], 'item')} from {many(held['imports'], 'file')}, {held['open']} open",
+            None,
+        )
+    elif record["evidence"] not in ("unknown", "not used"):
         yield (
             f"  Files:      evidence {record['evidence']}, report {record['report']}, draft {record['draft']}",
             None,
         )
     if record["report_sha256"]:
-        yield f"  Report ID:  {record['report_sha256']}", None
+        yield f"  Fingerprint: {record['report_sha256']}", None
     for index, step in enumerate(record["next"]):
         label = "  Next:       " if not index else "  Then:       "
         yield label + step["command"], "bold"

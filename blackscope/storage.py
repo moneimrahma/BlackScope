@@ -62,7 +62,7 @@ def store(*, create=False):
 
 
 def workspace(key, *, create=False):
-    require(re.fullmatch("[0-9a-f]{32}", key), "Invalid assessment ID")
+    require(re.fullmatch("[0-9a-f]{32}", key), "Invalid record ID")
     folder = store(create=create) / key
     if create:
         folder.mkdir(mode=0o700)

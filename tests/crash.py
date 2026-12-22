@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from blackscope import cli, policy, workflow
 
-WRITES = {"os.mkdir", "os.link", "os.remove", "os.rmdir"}
+WRITES = {"os.mkdir", "os.link", "os.remove", "os.rename", "os.rmdir"}
 FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT
 CONTROLS = {
     "https": True,

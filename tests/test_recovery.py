@@ -101,8 +101,6 @@ class Store(unittest.TestCase):
             self.assertEqual("approval.json" in after, "education.md" in after)
         return view
 
-
-class Killed(Store):
     def each_kill(self, prepare, *command):
         """Yield once per write boundary, after a real SIGKILL at that boundary."""
         stop = 0
@@ -116,6 +114,8 @@ class Killed(Store):
                 return
             yield key
 
+
+class Killed(Store):
     def demo(self):
         return self.call("init", "--demo")
 
@@ -417,6 +417,32 @@ class Status(Store):
         view = status.describe(key)
         self.assertEqual(view["permission"]["state"], "withdrawn")
         self.call(*view["next"][0]["command"].split()[1:])
+
+    def test_an_edited_draft_is_noticed_as_retention_does(self):
+        for name in ("education.md", "approval.json"):
+            with self.subTest(name=name):
+                self.fresh()
+                key = self.call("init", "--demo")
+                self.call("assess", key)
+                self.call("report", key)
+                fingerprint = status.describe(key)["report_sha256"]
+                self.call(
+                    *("approve", key, "--rule", "hsts"),
+                    *("--report-sha256", fingerprint, *FLAGS),
+                )
+                self.assertEqual(status.describe(key)["draft"], "recorded")
+                path = self.root / key / name
+                path.write_bytes(path.read_bytes().replace(b"hsts", b"csp") + b" ")
+                view = status.describe(key)
+                self.assertEqual(view["draft"], "cannot be checked")
+                self.assertEqual(status.headline(view)[0], "draft cannot be checked")
+                self.assertIn("Do not share it", self.call("status", key))
+                self.call("retention", key, code=2)
+                for step in view["next"]:
+                    self.call(*step["command"].split()[1:])
+                self.call("revoke", key)
+                (step,) = status.describe(key)["next"]
+                self.call(*step["command"].split()[1:])
 
     def test_changes_nothing_and_counts_other_items(self):
         with self.assertRaises(SystemExit):

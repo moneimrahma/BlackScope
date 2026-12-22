@@ -6,14 +6,17 @@ from collections import Counter
 
 from .findings_checks import CHECKS, shown_occurrence, view
 from .findings_dedup import suspected
+from .findings_import import SEVERITIES
 from .findings_redact import UNSUPPORTED
 from .findings_state import STATES
+from .guidance import many
 from .policy import now, stamp
 
 LIMITS = (
     "Imported findings are reports from their source. BlackScope did not discover, test or reproduce them.",
+    "BlackScope records evidence references as typed. It does not open them or check that they exist.",
     "Reviewer names are local attestations, not authenticated identities.",
-    "Closure records a different named reviewer's decision, not proof that a fix works.",
+    "Closure records a decision under a second name. It does not prove that a fix works or that two people were involved.",
     "An item missing from a later file is not present in that file. It is not fixed.",
     "The history detects accidental or partial changes. It is not tamper proof.",
     UNSUPPORTED,
@@ -21,11 +24,27 @@ LIMITS = (
 LABELS = {
     "external-report": "External reports awaiting review",
     "needs-evidence": "Needs evidence",
-    "confirmed": "Human-confirmed issues",
-    "remediation-claimed": "Remediation claims awaiting independent review",
-    "closed": "Independently reviewed closures",
+    "confirmed": "Confirmed by a named reviewer",
+    "remediation-claimed": "Fixes claimed, waiting for a second person",
+    "closed": "Closed after review under a second name",
     "false-positive": "Rejected as false positive",
     "duplicate": "Marked as duplicates",
+}
+GAPS = {
+    "no-evidence": "the source gave no evidence",
+    "reference-malformed": "an evidence reference is unusable",
+    "digest-malformed": "an evidence digest is not a SHA-256",
+    "reference-digest-conflict": "one reference has different digests",
+    "claim-without-evidence": "the source claims a result without evidence",
+    "severity-without-evidence": "rated high or critical without evidence",
+    "contradictory-claims": "the source contradicts itself",
+}
+NO_GAPS = "no gaps in the listed references (BlackScope did not open them)"
+OPEN = {
+    "confirmed": "Fix",
+    "remediation-claimed": "Ask a second person to check the fix for",
+    "needs-evidence": "Get evidence for",
+    "external-report": "Decide whether this is real:",
 }
 SARIF_LEVELS = {
     "critical": "error",
@@ -34,6 +53,17 @@ SARIF_LEVELS = {
     "low": "note",
     "informational": "none",
 }
+
+
+def urgency(item):
+    """Open items first, then by the severity their source gave."""
+    order = [*OPEN, *(state for state in STATES if state not in OPEN)]
+    return (
+        item["state"] not in OPEN,
+        SEVERITIES.index(item["severity"]),
+        order.index(item["state"]),
+        item["id"],
+    )
 
 
 def views(record):
@@ -149,9 +179,9 @@ def _item(item):
         lines.append(f"- Location: {inline(item['location'])}")
     sources = sorted({entry["source"] for entry in item["occurrences"]})
     lines += [
-        f"- Reported by: {', '.join(map(inline, sources))}, {len(item['occurrences'])} time(s)",
+        f"- Reported by: {', '.join(map(inline, sources))}, {many(len(item['occurrences']), 'time')}",
         f"- Source claims, not verified: {', '.join(item['source_claims']) or 'none'}",
-        f"- Evidence checks: {', '.join(item['checks']) or 'nothing flagged'}",
+        f"- Missing information: {', '.join(GAPS[name] for name in item['checks']) or NO_GAPS}",
     ]
     if item["conflicts"]:
         lines.append(f"- Conflicts between reports: {', '.join(item['conflicts'])}")
@@ -185,6 +215,24 @@ def _item(item):
     return [*lines, ""]
 
 
+def _start(items):
+    """Name one action first. Severity is the source's rating, not BlackScope's."""
+    waiting = sorted((i for i in items if i["state"] in OPEN), key=urgency)
+    if not waiting:
+        return ["No open items. This does not show that the service is secure."]
+    first = waiting[0]
+    why = f"Its source rates it {first['severity']}"
+    if "severity-without-evidence" in first["checks"]:
+        why += " but supplied no usable evidence"
+    count = len(waiting)
+    return [
+        f'**First action:** {OPEN[first["state"]]} "{inline(first["title"])}" ({first["id"]}). {why}.',
+        "",
+        f"**Still open:** {many(count, 'item')}. "
+        "**Unknown:** BlackScope has not tested any of these.",
+    ]
+
+
 def markdown(report):
     totals = report["summary"]
     lines = [
@@ -194,11 +242,17 @@ def markdown(report):
         "",
         f"Record {report['record_id']}, generated {report['generated']}. Delete by {report['expires']}.",
         "",
+        "## Start here",
+        "",
+        *_start(report["items"]),
+        "",
         "## Summary",
         "",
         "| Kind | Items |",
         "| --- | --- |",
         *(f"| {LABELS[state]} | {totals['counts'][state]} |" for state in STATES),
+        "",
+        "Names were typed, not verified. One person can use two names.",
         "",
         "Claims made by the sources themselves (never treated as verified): "
         + (
@@ -209,11 +263,15 @@ def markdown(report):
         )
         + ".",
         "",
-        "## Evidence gaps",
+        "## Missing information",
         "",
     ]
-    gaps = [f"- {name}: {count}" for name, count in totals["checks"].items() if count]
-    lines += gaps or ["Nothing flagged. This does not mean the findings are correct."]
+    gaps = [
+        f"- {GAPS[name]}: {count}" for name, count in totals["checks"].items() if count
+    ]
+    lines += gaps or [
+        f"{NO_GAPS[0].upper()}{NO_GAPS[1:]}. This does not mean the findings are correct."
+    ]
     lines += ["", "## Suspected duplicates awaiting a decision", ""]
     pairs = report["suspected_duplicates"]
     lines += [
@@ -232,7 +290,9 @@ def markdown(report):
         "duplicate",
     )
     for state in order:
-        chosen = [item for item in report["items"] if item["state"] == state]
+        chosen = sorted(
+            (item for item in report["items"] if item["state"] == state), key=urgency
+        )
         if chosen:
             lines += ["", f"## {LABELS[state]}", ""]
             for item in chosen:

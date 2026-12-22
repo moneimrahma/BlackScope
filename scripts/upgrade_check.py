@@ -50,6 +50,12 @@ sys.exit(cli.main(sys.argv[1:-1]))
 """
 
 
+SCHEMA = "blackscope-report/2"
+ADDED = ("schema", "executive_summary", "recheck")
+ADDED_TO_FINDINGS = ("confidence_basis", "may_not_apply", "verify_change")
+APART = f"apart from fields added by {SCHEMA}"
+
+
 def check(ok, reason):
     if not ok:
         raise SystemExit(f"Upgrade check failed: {reason}")
@@ -263,9 +269,23 @@ def create(store, kinds):
     return stages
 
 
+def unversioned(result):
+    """Remove exactly what blackscope-report/2 added. All else must be equal."""
+    if "schema" not in result:
+        return result
+    check(result["schema"] == SCHEMA, "unknown report schema")
+    check({*ADDED} <= result.keys(), "incomplete report schema")
+    findings = []
+    for item in result["findings"]:
+        check({*ADDED_TO_FINDINGS} <= item.keys(), "incomplete finding schema")
+        findings.append({k: v for k, v in item.items() if k not in ADDED_TO_FINDINGS})
+    kept = {k: v for k, v in result.items() if k not in ADDED}
+    return kept | {"findings": findings}
+
+
 def reviews(store, stages, *, rules_only=False):
     results = {
-        key: json.loads(store.ok("review", key))
+        key: unversioned(json.loads(store.ok("review", key)))
         for key, stage in stages.items()
         if stage not in ("open", "revoked")
     }
@@ -277,8 +297,8 @@ def reviews(store, stages, *, rules_only=False):
     return results
 
 
-def retire(store, key):
-    inventory = json.loads(store.ok("retention", key))
+def retire(store, key, *flags):
+    inventory = json.loads(store.ok("retention", key, *flags))
     check(
         set(inventory["files"]) == set(os.listdir(store.records / key)),
         "incomplete inventory",
@@ -290,6 +310,7 @@ def retire(store, key):
         key,
         "--inventory-sha256",
         inventory["inventory_sha256"],
+        *flags,
     )
     check(os.listdir(store.records / key) == [".retired"], "records remain")
     store.refused("retired", "review", key)
@@ -331,14 +352,15 @@ def upgrade(folder, commit, old, new):
     for key in stages:
         if unsealed:
             store.refused("Sealed assessments only", "retention", key)
+            retire(store, key, "--unverified")
         else:
             retire(store, key)
     print(
         f"{commit[:7]} to HEAD: {len(stages)} records unchanged and revocable; "
         + (
-            f"{len(seen)} reviews keep the same observations; removal refused (unsealed)"
+            f"{len(seen)} reviews keep the same observations; all removable with --unverified"
             if unsealed
-            else f"{len(seen)} reviews identical; all removable"
+            else f"{len(seen)} reviews unchanged {APART}; all removable"
         )
     )
 
@@ -364,7 +386,7 @@ def downgrade(folder, commit, old, new):
     store.install(new)
     check(reviews(store, stages) == seen, "records unreadable after returning to HEAD")
     print(
-        f"HEAD to {commit[:7]}: {read} of {len(seen)} reviews identical, "
+        f"HEAD to {commit[:7]}: {read} of {len(seen)} reviews the same {APART}, "
         f"{len(seen) - read} refused, withdrawn and retired records refused, "
         "nothing changed"
     )
