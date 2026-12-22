@@ -132,6 +132,19 @@ class Rules:
     proofs: dict = field(default_factory=dict)
     # {name of a call: what the function gets that it is given, by position}
     hands: dict = field(default_factory=dict)
+    # Methods whose result can hold their arguments. If it is empty, all can. Functions
+    # of a library always can, but a method of an object that a call made, such as
+    # client.get(x), or of an unknown one, only if it is listed here.
+    passes: frozenset = frozenset()
+    # proves(flow, unit, kind): the rules that a function of the project settles by its
+    # name or by what it calls, such as isPrivateAddress. kind is "test" where its
+    # result was tested, "done" where it returned, and "" for the result itself.
+    proves: object = None
+    # settles(flow, unit): {full name of a source: rules for which it is safe there}
+    settles: object = None
+    # excused(flow, unit, site, sink): whether something else at this place makes the
+    # call harmless, such as a content type that is no page.
+    excused: object = None
 
 
 # A detector can add to the rules of the engine without a flow of its own. It has a dict

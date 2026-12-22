@@ -483,6 +483,11 @@ class Markup(Tokens):
         return self.again(position)
 
 
+@dataclass(slots=True, eq=False)
+class Awaited(Call):
+    """await f(x). What an unknown f gives then is an answer from somewhere else."""
+
+
 class JavaScriptReader(crypto_javascript.Reader):
     def __init__(self, tokens):
         super().__init__(tokens)
@@ -539,6 +544,8 @@ class JavaScriptReader(crypto_javascript.Reader):
         while self.what[start + denied] == "!":
             denied += 1
         node = super().operand(end, keys)
+        if self.what[start] == "await" and type(node) is Call:
+            return Awaited(node.line, node.column, node.func, node.args, node.named)
         mark = MARKS.get(self.what[start])
         if mark and isinstance(node, Other) and len(node.items) == 1:
             place = self.at(start)
