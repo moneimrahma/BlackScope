@@ -84,7 +84,8 @@ Input can be SARIF 2.1.0 or BlackScope findings JSON. The second is described by
 [a JSON Schema](findings-import.schema.json) and
 [an example](../examples/findings/review.json). A file may have up to 5 MiB,
 5,000 findings and 32 levels of nesting. If one finding is invalid nothing is
-imported, and the message gives its position, such as `findings[2]`.
+imported, and the message gives its position, such as `Finding 2` for the
+second one.
 
 From SARIF, BlackScope reads the tool name and version, rules, and each result's
 rule, level, kind, message text, locations, fingerprints, suppressions and

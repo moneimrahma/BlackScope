@@ -528,8 +528,8 @@ PATTERNS = tuple(
             "Split them first. They are listed by: blackscope findings show {id} {item}",
         ),
         (
-            r"Nothing imported\. (findings|runs)\[",
-            "That entry is not in the accepted form. Positions count from 0, so [1] is the second. One bad entry stops the whole file.",
+            r"Nothing imported\. (Finding|Run|Result|Rule) [0-9]",
+            "That entry is not in the accepted form. Entries are counted from 1, in file order. One bad entry stops the whole file.",
             FINDINGS_FORMATS,
         ),
         (

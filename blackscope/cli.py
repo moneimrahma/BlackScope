@@ -1,6 +1,11 @@
+import signal
+
+if __name__ == "__main__":
+    # Until stoppable() takes over, Ctrl-C ends the program without a traceback.
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+
 import difflib
 import os
-import signal
 import sys
 import threading
 import traceback
@@ -44,13 +49,18 @@ def run_rehearse(args):
     changes = run(
         approve_outline=args.approve_synthetic_outline, progress=console.progress
     )
-    show(changes)
+    if not console.terminal(sys.stdout):
+        show(changes)
     console.message("Synthetic lab only. Workers stopped; nothing published.")
     for stage in ("before", "after"):
         console.message(f"{stage}: ~/.blackscope/{changes[stage]}/report.md")
     if args.approve_synthetic_outline:
         console.message(
             f"Synthetic draft: ~/.blackscope/{changes['before']}/education.md"
+        )
+    if console.terminal(sys.stdout):
+        console.result(
+            f"See what changed: blackscope compare {changes['before']} {changes['after']}"
         )
 
 

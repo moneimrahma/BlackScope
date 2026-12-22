@@ -1,6 +1,7 @@
 """The findings command group: arguments and text for people. JSON is unchanged."""
 
 import shutil
+import sys
 import textwrap
 import unicodedata
 
@@ -283,6 +284,12 @@ def _gaps_text(item):
     return ", ".join(findings_export.GAPS[name] for name in item["checks"])
 
 
+COLUMNS = (
+    ("Item                State, severity its source reported", "bold"),
+    "  | Title, as the source wrote it",
+)
+
+
 def _list_text(item):
     yield _heading(item)
     yield from _block(item["title"], lines=1)
@@ -418,4 +425,6 @@ def run(args):
     elif args.json:
         console.result(encode(result).decode())
     else:
+        if args.action == "list" and result["items"] and console.terminal(sys.stdout):
+            lines = [*COLUMNS, *lines]
         console.styled(lines)
