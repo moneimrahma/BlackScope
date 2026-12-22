@@ -9,7 +9,7 @@ import posixpath
 import re
 from dataclasses import replace
 
-from .weakness_javascript_routes import KNOWN, Routes
+from .weakness_javascript_routes import KNOWN, WROTE, Routes
 from .weakness_javascript_rules import (
     ARGUMENT,
     BODY,
@@ -934,7 +934,7 @@ def matched(flow, unit, site, argument, holds, depth):
     ]
     # An object is tested as the text "[object Object]".
     plain = ANY_TEXT if texts and all(map(refuses, texts)) else NOTHING
-    return _settled(texts) | plain
+    return (_settled(texts) | plain) - _put_in(flow, unit, site.func, depth)
 
 
 def matches(flow, unit, site, argument, holds, depth):
@@ -942,7 +942,18 @@ def matches(flow, unit, site, argument, holds, depth):
     if argument != -1 or not holds:
         return NOTHING
     texts = [i[1][1] for i in _given(flow, unit, site, depth) if i[1][0] == "pattern"]
-    return _settled(texts)
+    return _settled(texts) - _put_in(flow, unit, site.args[0][0], depth)
+
+
+def _put_in(flow, unit, value, depth):
+    """What new RegExp(`^https://${host}/`) does not prove if a visitor names the host."""
+    for _, base, *_ in flow.solve(unit, value, depth + 1):
+        if base[0] == "pattern" and len(base) > 2:
+            maker = flow.units[base[2]]
+            part = maker.sites[base[3]].args[0][0]
+            if _chosen(flow, flow.solve(maker, part, depth + 1)):
+                return AWAY
+    return NOTHING
 
 
 # Functions that say in their name that they check an address or a path. What they do
@@ -1073,6 +1084,10 @@ BACK = {
     for start in ("node.request.query", "node.request.body", "koa.context.query")
     for name in ("redirect_uri", "redirectUri")
 }
+CONVERTS = frozenset(
+    "toInt toFloat toBoolean toDate toString escape trim ltrim rtrim normalizeEmail "
+    "toLowerCase toUpperCase whitelist blacklist stripLow".split()
+)
 NARROW = frozenset(
     "isUUID isInt isNumeric isAlphanumeric isAlpha isMongoId isIn isBoolean isDecimal "
     "isFloat isHexadecimal isISO8601 isDate isEmail toInt toFloat toBoolean toDate "
@@ -1093,8 +1108,10 @@ def settles(flow, unit, name):
         found |= ANY_TEXT
     while before and "." in name:
         found |= before.get(name, NOTHING)
+        if WROTE in found:
+            break
         name = name.rpartition(".")[0]
-    return found - {DOUBT, KNOWN} if KNOWN in found else found
+    return found - ({DOUBT, KNOWN, WROTE} if KNOWN in found else {WROTE})
 
 
 # Libraries for uploads cut the folders from the name of a file.
@@ -1129,13 +1146,19 @@ def _flat(flow, path):
         while folder:
             folder = posixpath.dirname(folder)
             found += [needs[folder]] if folder in needs else []
-        nested = "qs" in {name for one in found for name in one}
+        names = {name for one in found for name in one}
+        nested = "qs" in names or not names & FLAT.keys()
         for one in found:
             for name in FLAT.keys() & one.keys():
                 number = re.search(r"\d+", one[name])
                 nested |= not number or int(number[0]) < FLAT[name]
-        known[posixpath.dirname(path)] = any(found) and not nested
+        known[posixpath.dirname(path)] = not nested
     return known[posixpath.dirname(path)]
+
+
+ERRORS = frozenset(
+    "validationErrors asyncValidationErrors getValidationResult validationResult".split()
+)
 
 
 def _own_checks(flow, unit):
@@ -1144,7 +1167,8 @@ def _own_checks(flow, unit):
     if found is not None:
         return found
     found = flow.notes["settled", unit.id] = dict(BACK)
-    for site in unit.sites:
+    names = {site.name or _last(site) for site in unit.sites}
+    for site in unit.sites if names & ERRORS else ():
         for start, names in _chain(flow, unit, site):
             for name in names if start in CHECKED else ():
                 field = f"{CHECKED[start]}.{name}"
@@ -1156,6 +1180,14 @@ def _narrow(method):
     if method in NARROW:
         return ALWAYS
     return frozenset(("xss",)) if method == "escape" else NOTHING
+
+
+def _does(method):
+    if method in CONVERTS:
+        return _narrow(method) | ANY_TEXT, False
+    if method in ("matches", "custom"):
+        return frozenset((DOUBT,)), True
+    return ANY_TEXT if method == "isString" else _narrow(method), True
 
 
 def _chain(flow, unit, site):
@@ -1174,17 +1206,20 @@ def _chain(flow, unit, site):
 
 
 def checks(flow, unit, base):
-    """(part, field, rules) for each check in body("a").trim().isInt()"""
+    """(part, field, rules, waits) for each check in body("a").trim().isInt(). waits:
+    the request goes on after an error, until somebody asks for the errors."""
+    found, turned = [], False
     while base[0] == "call" and base[1] == unit.id:
         step = unit.sites[base[2]]
+        turned |= step.name in ("not", "if")
         for start, names in _chain(flow, unit, step):
             for name in names if start in PLACES else ():
                 for part in PLACES[start]:
-                    yield part, name, _narrow(step.name)
+                    found.append((part, name, *_does(step.name)))
         inner = [e[1] for e in flow.object(step) if e[1][0] == "call"]
-        if len(inner) != 1:
-            return
-        base = inner[0]
+        base = inner[0] if len(inner) == 1 else ("none",)
+    for part, name, labels, waits in found:
+        yield part, name, frozenset((DOUBT,)) if turned else labels, waits
 
 
 # Answers. What is sent as JSON, as a stream of events or as an image is no page.
@@ -1405,6 +1440,15 @@ ESCAPING = re.compile(r"/\(?\[(?=[^\]^]*<)(?=[^\]]*[\"&])[^\]^]*\]\)?/g[a-z]*")
 OPENING = re.compile(r"</?|/(?:<|\[[^\]^]*<[^\]]*\])/g[a-z]*")
 
 
+def _signs(flow, unit):
+    """replace(/[&<>"]/g, (sign) => SIGNS[sign]) with what stands in that table"""
+    given = [item[1] for item in flow.solve(unit, unit.returns)]
+    texts = [str(base[1]) for base in given if base[0] == "const"]
+    if any(re.search("[<>\"']", text) for text in texts):
+        return NOTHING
+    return frozenset(("xss" if texts and len(texts) == len(given) else DOUBT,))
+
+
 def replaced(flow, unit, site, receiver, args, named):
     """x.replace(/[^a-z0-9]/g, "") and x.replace(/</g, "&lt;")"""
     if len(args) < 2:
@@ -1413,8 +1457,8 @@ def replaced(flow, unit, site, receiver, args, named):
     texts = [i[1][1] for i in args[1][0] if i[1][0] == "const"]
     labels = ANY_TEXT
     if len(patterns) == 1 and ESCAPING.fullmatch(str(patterns[0])):
-        if any(i[1][0] == "unit" for i in args[1][0]):
-            labels |= {"xss"}  # replace(/[&<>"]/g, (sign) => SIGNS[sign])
+        for one in [i[1][1] for i in args[1][0] if i[1][0] == "unit"][:1]:
+            labels |= _signs(flow, flow.units[one])
     if len(patterns) == 1 and len(texts) == 1 and isinstance(texts[0], str):
         listed = WHITELIST.fullmatch(str(patterns[0]))
         if listed and "g" in patterns[0].rpartition("/")[2]:

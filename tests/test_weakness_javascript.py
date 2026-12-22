@@ -200,20 +200,23 @@ class Express(Flow):
         )
 
     def test_a_check_before_the_handler(self):
-        self.routes(
+        text = (
             "const { body } = require('express-validator')\n"
             "const { find } = require('./find')\n"
-            "app.route('/a').post(body('a').isEmail().withMessage('No'), find)\n",
-            **{
-                "find.js": (
-                    "const { User } = require('./user')\n"
-                    "const find = async (req, res) => {\n"
-                    "  const { a } = req.body\n"
-                    "  res.json(await User.findOne({ token: a }))\n}\n"
-                    "module.exports = { find }\n"
-                )
-            },
+            "app.route('/a').post(body('a').isEmail().withMessage('No'), find)\n"
         )
+        test = "if (!validationResult(req).isEmpty()) return res.sendStatus(400)"
+        for asked, expected in ((test, []), ("", [("found", "find.js", 6)])):
+            find = (
+                "const { validationResult } = require('express-validator')\n"
+                "const { User } = require('./user')\n"
+                "const find = async (req, res) => {\n"
+                f"  const {{ a }} = req.body\n  {asked}\n"
+                "  res.json(await User.findOne({ token: a }))\n}\n"
+                "module.exports = { find }\n"
+            )
+            with self.subTest(asked=asked):
+                self.routes(text, *expected, **{"find.js": find})
 
     def test_what_middleware_writes_into_the_request(self):
         tools = {
@@ -281,6 +284,132 @@ class Express(Flow):
             ("found", "more.js", 5),
             **tools,
         )
+
+    def test_errors_that_a_chain_only_notes(self):
+        chain = "query('name').isAlphanumeric()"
+        run = "exec('ls ' + req.query.name)"
+        test = "if (!validationResult(req).isEmpty()) return res.sendStatus(400)"
+        steps = (
+            f"const answers = (req, res, next) => {{ {test}; next() }}\n"
+            "const tells = (req, res, next) => {\n"
+            "  if (!validationResult(req).isEmpty()) console.log('odd')\n  next()\n}\n"
+            "const later = (req, res, next) => {\n"
+            f"  {test}\n  setImmediate(() => next())\n}}\n"
+            "const validate = (chains) => async (req, res, next) => {\n"
+            "  await Promise.all(chains.map((one) => one.run(req)))\n"
+            "  const errors = validationResult(req)\n"
+            "  if (errors.isEmpty()) return next()\n"
+            "  res.status(400).json(errors.array())\n}\n"
+            "const refuse = (req, res) => {\n"
+            "  if (validationResult(req).isEmpty()) return false\n"
+            "  res.sendStatus(400)\n  return true\n}\n"
+        )
+        cases = (
+            (chain, run, "found"),
+            (f"{chain}, tells", run, "found"),
+            (f"answers, {chain}", run, "found"),
+            (f"{chain}, answers", run, None),
+            (f"[{chain}, answers]", run, None),
+            (f"validate([{chain}])", run, None),
+            (f"{chain}, later", run, "check"),
+            (chain, f"{test}; {run}", None),
+            (chain, f"{run}; {test}", "found"),
+            (chain, f"if (validationResult(req).isEmpty()) {run}", None),
+            (chain, f"if (validationResult(req).isEmpty()) go(); {run}", "check"),
+            (chain, f"if (refuse(req, res)) return; {run}", "check"),
+            (
+                chain,
+                "const errors = validationResult(req).array(); "
+                f"if (errors.length > 0) return res.end(); {run}",
+                None,
+            ),
+            ("signedIn", f"await {chain}.run(req); {test}; {run}", None),
+            ("signedIn", f"await {chain}.run(req); {run}", "found"),
+            (f"oneOf([{chain}, query('id').isInt()]), answers", run, "check"),
+            ("query('name').not().isAlphanumeric(), answers", run, "check"),
+            ("query('other').isAlphanumeric(), answers", run, "found"),
+            ("query('name').notEmpty(), answers", run, "found"),
+        )
+        for before, body, expected in cases:
+            text = (
+                f"{EXPRESS}const {{ exec }} = require('child_process')\n"
+                "const { query, oneOf, validationResult } = require('express-validator')\n"
+                f"{steps}app.get('/a', {before}, async (req, res) => {{ {body} }})\n"
+            )
+            with self.subTest(before=before, body=body):
+                entries = [
+                    entry["certainty"]
+                    for entry in found({"app.js": text})
+                    if entry["class"] == "command-injection"
+                ]
+                self.assertEqual(entries, [expected] if expected else [])
+
+    def test_a_check_of_the_project_before_the_handler(self):
+        self.routes(
+            "const { exec } = require('child_process')\n"
+            "const stops = (req, res, next) => {\n"
+            "  if (!/^[a-z0-9]{1,20}$/.test(req.query.a)) return res.sendStatus(400)\n"
+            "  next()\n}\n"
+            "const half = (req, res, next) => {\n"
+            "  if (req.query.fast) return next()\n"
+            "  if (!/^[a-z0-9]{1,20}$/.test(req.query.a)) return res.sendStatus(400)\n"
+            "  next()\n}\n"
+            "app.get('/a', stops, (req, res) => exec('ls ' + req.query.a))\n"
+            "app.get('/b', stops, (req, res) => exec('ls ' + req.query.b))\n"
+            "app.get('/c', half, (req, res) => exec('ls ' + req.query.a))\n"
+            "app.use('/rooms', stops, require('./rooms'))\n",
+            ("found", "app.js", 12),
+            ("found", "app.js", 13),
+            ("found", "rooms.js", 4),
+            **{
+                "rooms.js": (
+                    "const { exec } = require('child_process')\n"
+                    "const router = require('express').Router()\n"
+                    "router.get('/a', (req, res) => exec('ls ' + req.query.a))\n"
+                    "router.get('/b', (req, res) => exec('ls ' + req.query.b))\n"
+                    "module.exports = router\n"
+                )
+            },
+        )
+
+    def test_routers_and_later_writes(self):
+        answer = "async (req, res) => {\n  res.json(await User.findOne({ token: req.body.a }))\n}"
+        self.routes(
+            "const express = require('express')\n"
+            "const texts = (req, res, next) => { req.body.a = String(req.body.a); next() }\n"
+            "const back = (req, res, next) => { req.body.a = req.body.raw; next() }\n"
+            "const four = express.Router()\nconst five = express.Router()\n"
+            "four.use(texts)\n"
+            f"four.post('/a', {answer})\n"
+            f"five.post('/a', {answer})\n"
+            f"app.post('/b', texts, back, {answer})\n"
+            f"app.post('/c', back, texts, {answer})\n"
+            "const six = express.Router()\n"
+            f"six.post('/a', {answer})\n"
+            "app.use('/six', texts, six)\n",
+            ("found", "app.js", 11),
+            ("found", "app.js", 14),
+        )
+
+    def test_a_host_and_a_table_that_prove_nothing(self):
+        guard = "if (!new RegExp(`^https://${%s}/`).test(req.body.url)) return\n"
+        for host, line in (("req.body.host", ("ssrf", 2)), ("process.env.HOST", None)):
+            body = guard % host + "await fetch(req.body.url)"
+            with self.subTest(host=host):
+                self.handler(body, *([line] if line else []))
+        for signs, expected in (
+            ("{ '<': '&lt;', '>': '&gt;' }", []),
+            ("{ '<': '<', '>': '&gt;' }", ["found"]),
+            ("require('far-away')", ["check"]),
+        ):
+            text = (
+                f"{EXPRESS}const SIGNS = {signs}\n"
+                "const safe = (t) => t.replace(/[&<>\"']/g, (c) => SIGNS[c])\n"
+                "app.get('/a', (req, res) => { res.send(`<p>${safe(req.query.a)}`) })\n"
+            )
+            with self.subTest(signs=signs):
+                entries = found({"app.js": text})
+                self.assertEqual([e["certainty"] for e in entries], expected)
 
     def test_a_schema_before_the_handler(self):
         self.routes(
@@ -465,6 +594,7 @@ class Express(Flow):
                     "function own(next: string) {\n"
                     "  return /^\\/(?!\\/|\\\\)/.test(next) ? next : '/'\n}\n"
                     "app.get('/b', (req, res) => res.redirect(own(req.query.a)))\n"
+                    "const SIGNS = { '&': '&amp;', '<': '&lt;', '>': '&gt;' }; "
                     "const escaped = (t: string) => t.replace(/[&<>\"']/g, (c) => SIGNS[c])\n"
                     "app.get('/c', (req, res) => { res.send(`<p>${escaped(req.query.a)}`) })\n"
                     "app.get('/d', (req, res) => { res.send(`<p>${req.query.a}`) })\n"

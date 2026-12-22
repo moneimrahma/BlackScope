@@ -8,7 +8,17 @@ other input than the visitor sent.
 import re
 
 from .weakness_javascript_rules import ROUTED, TEXT
-from .weakness_units import DOUBT, EVERY, NOTHING, read
+from .weakness_units import (
+    ASKED,
+    DOUBT,
+    EVERY,
+    GOES,
+    INSIDE,
+    NOTHING,
+    SEEN,
+    STOPS,
+    read,
+)
 
 ALWAYS = frozenset(("*", TEXT))
 PARTS = ("body", "query", "params")
@@ -27,12 +37,15 @@ QUIET = re.compile(
 
 PARSES = re.compile(r"(?:safe)?parse(?:Async)?|spa|cast|assert|attempt")
 KNOWN = "known"  # a label for a field that a schema describes
+WROTE = "wrote"  # for one that middleware set, so what held before is over
 
 
 class Routes:
     def __init__(self, flow):
         self.flow = flow
-        self.found = {}  # {unit of a handler: [what runs before it, for each route]}
+        # {unit of a handler: [(router, what runs before it), for each route]}
+        self.found = {}
+        self.mounts = {}  # {router: what runs before its routes}
         self.files = {}  # {file: what runs before all of its routes}
         self.touched = {}
         self.known = {}
@@ -168,7 +181,7 @@ class Routes:
             if facts.language not in ("javascript", "typescript"):
                 continue
             for unit in facts.units:
-                earlier = []
+                before = {}
                 for site in unit.sites:
                     if site.name not in ROUTED or not site.args:
                         continue
@@ -178,20 +191,49 @@ class Routes:
                         for item in sorted(value, key=repr)
                         if item[1][0] in ("unit", "var", "name", "call")
                     ]
+                    root = self.root(site)
+                    earlier = before.setdefault(root, [])
                     if site.name == "use":
                         for place, one in enumerate(chain):
                             for path in self.routers(*one):
                                 handed.append((path, (*earlier, *chain[:place])))
+                            for inner in self.local(*one):
+                                way = root, (*earlier, *chain[:place])
+                                self.mounts.setdefault(inner, []).append(way)
                         everywhere = all(e[1][0] != "const" for e in site.args[0][0])
                         if everywhere and len(earlier) < MAX_BEFORE:
                             earlier += chain
                         continue
                     for place, one in enumerate(chain):
                         for key in self.functions(*one):
-                            way = (*earlier, *chain[:place])
+                            way = root, (*earlier, *chain[:place])
                             self.found.setdefault(key, []).append(way)
         for path, way in handed:
             self.files.setdefault(path, []).append(way)
+
+    def root(self, site):
+        """The router of router.get() and of router.route("/a").get().post()."""
+        for _ in range(12):
+            for _, base, path, *_ in sorted(site.func, key=repr):
+                if base[0] != "call" or base[1] not in self.flow.units:
+                    return base, path[:-1]
+                inner = self.flow.units[base[1]].sites[base[2]]
+                if inner.name != "route" and inner.name not in ROUTED:
+                    return base, path[:-1]
+                site = inner
+                break
+            else:
+                return None
+        return None
+
+    def local(self, owner, item):
+        """app.use("/users", users) with a router of the same file"""
+        waiting = [item]
+        if item[1][0] == "var":
+            waiting = self.flow.units[item[1][1]].vars.get(item[1][2], ())
+        for _, base, path, *_ in waiting:
+            if base[0] == "call":
+                yield base, path
 
     def routers(self, owner, item):
         """app.use("/users", users): the file in which that router gets its routes."""
@@ -210,34 +252,116 @@ class Routes:
         while unit.id not in self.found and unit.outer:
             unit = self.flow.units[unit.outer]
         outside = self.files.get(unit.id[0]) or [()]
-        return [
-            (*before, *own)
-            for own in self.found.get(unit.id, ())
-            for before in outside[:4]
-        ]
+        found = []
+        for root, own in self.found.get(unit.id, ()):
+            for _, inner in self.mounts.get(root, [(None, ())])[:4]:
+                found += [(*before, *inner, *own) for before in outside[:4]]
+        return found
 
     # What it does to the request
 
     def settled(self, unit, checks):
         """{full name of a field: rules for which it is safe when the handler runs}"""
         ways = self.ways(unit)[:MAX_BEFORE]
-        if not ways:
+        if not ways and not any(site.name == "run" for site in unit.sites):
             return {}
-        rows = [self.after(way, checks) for way in ways]
+        rows = [self.after(way, checks, unit) for way in ways or [()]]
         found = {}
         for name in {name for row in rows for name in row}:
             found[name] = frozenset.intersection(
                 *(row.get(name, NOTHING) for row in rows)
             )
+            if any(WROTE in row.get(name, ()) for row in rows):
+                found[name] |= {WROTE}
         return found
 
-    def after(self, way, checks):
-        row = {}
+    def after(self, way, checks, unit):
+        """{full name of a field: rules} after these functions, when unit begins."""
+        row, waiting = {}, {}
+
+        def put(found):
+            for name, labels, waits in found:
+                if WROTE in labels:
+                    for table in (row, waiting):
+                        for key in [*table]:
+                            if key == name or key.startswith(name + "."):
+                                del table[key]
+                table = waiting if waits else row
+                table[name] = table.get(name, NOTHING) | labels
+
+        def judge(verdict, loose=()):
+            for name, labels in waiting.items() if verdict else ():
+                if verdict != STOPS or name in loose:
+                    labels = frozenset((DOUBT,))
+                row[name] = row.get(name, NOTHING) | labels
+            if verdict:
+                waiting.clear()
+
         for owner, item in way:
             for maker, end in self.ends(owner, item):
-                for name, labels in self.does(maker, end, checks):
-                    row[name] = row.get(name, NOTHING) | labels
+                put(self.does(maker, end, checks))
+                if waiting:
+                    judge(self.gate(maker, end))
+        put(self.ran(unit, checks))
+        while waiting and unit:
+            used = [e[1:] for e in unit.valid if e[0] == "loose"]
+            loose = {".".join(("~node.request", *place)) for place in used}
+            judge(self.verdict(unit, INSIDE), loose)
+            unit = unit.outer and unit.outer[1] and self.flow.units[unit.outer]
         return row
+
+    def gate(self, owner, item):
+        """Whether this function ends a request for which a check noted an error."""
+        _, base, path, *_ = item
+        keys = [base[1]] if base[0] == "unit" and not path else []
+        if base[0] == "call" and base[1] in self.flow.units:
+            keys = self.made(owner, self.flow.units[base[1]].sites[base[2]])
+        found = set()
+        for one in (self.flow.units[key] for key in keys):
+            found.add(self.verdict(one))
+            if ASKED in one.valid and GOES not in one.valid:
+                found.add(ASKED)  # next() is called somewhere inside
+        return STOPS if STOPS in found else ASKED if ASKED in found else None
+
+    def verdict(self, unit, enough=STOPS):
+        """STOPS, ASKED if its way with the errors was not understood, or None."""
+        if enough in unit.valid:
+            return STOPS
+        helpers = [
+            self.flow.units[end[1][1]].valid
+            for site in unit.sites
+            for item in site.func
+            for _, end in self.ends(unit, item)
+            if end[1][0] == "unit" and not end[2]
+        ]
+        if any(STOPS in valid for valid in helpers):
+            return STOPS
+        if ASKED in unit.valid and SEEN not in unit.valid:
+            return ASKED
+        return ASKED if any(ASKED in valid for valid in helpers) else None
+
+    def ran(self, unit, checks):
+        """await body("a").isInt().run(req)"""
+        for site in unit.sites:
+            for _, base, *_ in self.flow.object(site) if site.name == "run" else ():
+                if base[0] == "call" and base[1] in self.flow.units:
+                    maker = self.flow.units[base[1]]
+                    yield from self.noted(checks(self.flow, maker, base))
+
+    def chains(self, owner, site, checks):
+        """The checks in validate([body("a").isInt()]), and in what a function gives."""
+        values = [(owner, value) for value, _ in site.args]
+        for one in site.func:
+            for _, end in self.ends(owner, one):
+                if end[1][0] == "unit" and not end[2]:
+                    inner = self.flow.units[end[1][1]]
+                    values.append((inner, inner.returns))
+        for unit, value in values:
+            for one in sorted(value, key=repr):
+                for _, end in self.ends(unit, one) if len(one[0]) < 2 else ():
+                    base = end[1]
+                    if base[0] == "call" and base[1] in self.flow.units:
+                        yield from checks(self.flow, self.flow.units[base[1]], base)
 
     def does(self, owner, item, checks):
         _, base, path, *_ = item
@@ -246,19 +370,24 @@ class Routes:
                 yield from self.doubted()
             return
         if base[0] == "unit" and not path:
-            yield from self.function(base[1])
+            yield from self.function(base[1], checks)
         if base[0] != "call":
             return
         site = self.flow.units[base[1]].sites[base[2]]
-        known = [*checks(self.flow, owner, base)]
+        known = [*checks(self.flow, self.flow.units[base[1]], base)]
         if known:
-            for part, name, labels in known:
-                yield f"~node.request.{part}.{name}", labels
+            yield from self.noted(known)
             return
+        inner = [*self.chains(owner, site, checks)]
+        if any("oneOf" in str(key) for e in site.func for key in (e[1][1], *e[2])):
+            inner = [
+                (part, name, frozenset((DOUBT,)), True) for part, name, *_ in inner
+            ]
+        yield from self.noted(inner)
         made = [*self.made(owner, site)]
         schema = self.schema(owner, site)
         for key in made:
-            yield from self.function(key)
+            yield from self.function(key, checks)
             for at, place in self.looks(self.flow.units[key]):
                 yield from self.fitted(schema, at, self.part(owner, site, place))
         names = [site.name or ""]
@@ -286,7 +415,8 @@ class Routes:
         for field, labels in schema.items():
             name = field[len(at) :]
             if place and name and field[: len(at)] == at and EVERY not in name:
-                yield ".".join(("~node.request", *place, *name)), labels | {KNOWN}
+                full = ".".join(("~node.request", *place, *name))
+                yield full, labels | {KNOWN}, False
 
     @staticmethod
     def part(owner, site, place):
@@ -298,25 +428,39 @@ class Routes:
         return (named[0], *place[1:]) if len(named) == 1 else ()
 
     @staticmethod
+    def noted(found):
+        """Checks of express-validator, which only note an error."""
+        for part, name, labels, waits in found:
+            yield f"~node.request.{part}.{name}", labels, waits
+
+    @staticmethod
     def doubted():
         for part in PARTS:
-            yield f"~node.request.{part}", frozenset((DOUBT,))
+            yield f"~node.request.{part}", frozenset((DOUBT,)), False
 
-    def function(self, key):
+    def function(self, key, checks):
         """What a middleware of the project writes into the request, and looks at."""
         unit = self.flow.units[key]
-        request = self.request(unit)
+        yield from self.ran(unit, checks)
+        request, wrote = self.request(unit), {}
         for target, path, value in unit.effects:
             for at, base, inner, *_ in target:
                 place = (*inner, *path)
                 if at or base != request or not place or place[0] not in PARTS:
                     continue
                 for name, labels in self.written(unit, value, len(place)).items():
-                    yield ".".join(("~node.request", *place, *name)), labels
+                    name = ".".join(("~node.request", *place, *name))
+                    wrote[name] = wrote.get(name, labels) & labels
+        for name, labels in sorted(wrote.items(), key=lambda e: e[0]):
+            yield name, labels | {WROTE}, False
         for _, place in self.looks(unit):
             for part in PARTS if place[0] == EVERY else place[:1]:
                 name = ".".join(("~node.request", part, *place[1:]))
-                yield name, frozenset((DOUBT,))
+                yield name, frozenset((DOUBT,)), False
+        for (number, *place), labels in unit.passes.items():
+            if number == request[2] and place[0] in PARTS:
+                name = ".".join(("~node.request", *place))
+                yield name, self.flow.labels(unit, labels, 0), False
 
     def written(self, unit, value, size):
         """{part of a value: rules for which it is safe}"""
@@ -364,4 +508,4 @@ class Routes:
         return self.touched[unit.id]
 
 
-__all__ = ["CHECKING", "KNOWN", "Routes"]
+__all__ = ["CHECKING", "KNOWN", "WROTE", "Routes"]
