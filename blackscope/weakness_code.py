@@ -14,10 +14,12 @@ from dataclasses import dataclass, field
 from . import crypto_javascript, crypto_python
 from .crypto_flow import (
     Assign,
+    Attr,
     Block,
     Branch,
     Call,
     Class,
+    Const,
     Exit,
     Function,
     Group,
@@ -30,11 +32,17 @@ from .crypto_flow import (
     Try,
     Typed,
 )
-from .crypto_javascript_reader import is_name
-from .crypto_javascript_tokens import Tokens
+from .crypto_javascript_reader import REGULAR, STRING, is_name
+from .crypto_javascript_tokens import CHILDREN as CONTENT
+from .crypto_javascript_tokens import CLOSING_TAG, IN_TAG, Tokens
 
+MAX_TAGS = 60  # tags inside each other
+MAX_PATTERN = 1000
+NO_TEXT = ("number", "boolean", "bigint")
 PYTHON, JAVASCRIPT, TYPESCRIPT = "python", "javascript", "typescript"
-JSX_NAME = 120
+# What stands for the parts of a tag in the tokens of JSX.
+TAG, ATTRIBUTE, WORDS = "tag ", "attribute ", "words "
+TAG_END, SELF_END, CLOSE = "tag-end ", "self-end ", "close "
 COMPARED = {
     ast.Eq: "==",
     ast.NotEq: "!=",
@@ -47,7 +55,10 @@ COMPARED = {
 
 @dataclass(slots=True, eq=False)
 class Compare(Node):
-    """operators has one entry less than items. === is ==, and !== is !=."""
+    """operators has one entry less than items. === is ==, and !== is !=.
+
+    In JavaScript < stands for <=, > for >=, and instanceof is an operator too.
+    """
 
     operators: list = field(default_factory=list)
     items: list = field(default_factory=list)
@@ -111,9 +122,22 @@ class Aimed(Call):
 
 @dataclass(slots=True, eq=False)
 class Element(Node):
-    """Markup in JSX. pairs: (name of the attribute, or None for content, value)."""
+    """Markup in JSX. pairs: (name of the attribute, or None for content, value).
+
+    tag: a Const with the name of an HTML tag, or the Name or Attr of a component. It is
+    None for <>...</>. An attribute without a value is True. Fixed text between tags is
+    left out.
+    """
 
     pairs: list = field(default_factory=list)
+    tag: Node = None
+
+
+@dataclass(slots=True, eq=False)
+class Pattern(Node):
+    """A regular expression, as it is written: /^[a-z]+$/i."""
+
+    text: str = ""
 
 
 @dataclass(slots=True, eq=False)
@@ -176,6 +200,8 @@ CHILDREN = {
 
 def children(node):
     """The nodes right below a node, in the order of the code."""
+    if isinstance(node, Element) and node.tag is not None:
+        yield node.tag
     if isinstance(node, (Table, Element)):
         for name, value in node.pairs:
             if isinstance(name, Node):
@@ -302,6 +328,73 @@ class PythonReader(crypto_python.Reader):
         return Other(items=found)
 
 
+EQUAL = {
+    **{"==": "==", "===": "==", "!=": "!=", "!==": "!=", "in": "in"},
+    **{"<": "<", "<=": "<", ">": ">", ">=": ">", "instanceof": "instanceof"},
+}
+# A mark in front of a value that says something about it, as a call.
+MARKS = {"typeof": "typeof", "+": "Number", "-": "Number", "~": "Number"}
+
+
+class Markup(Tokens):
+    """Tokens that also say which tags and attributes stand in JSX."""
+
+    def jsx(self, position, depth, in_tag, angles):
+        text, size = self.text, len(self.text)
+        while position < size:
+            start = position
+            if in_tag:
+                match = IN_TAG.match(text, position)
+                position = match.end()
+                if match["end"]:
+                    self.add(SELF_END, start)
+                    depth, in_tag = depth - 1, False
+                elif match["mark"] == "<":
+                    angles += 1
+                elif match["mark"] == ">" and angles:
+                    angles -= text[start - 1] != "="  # not for (a) => b
+                elif match["mark"] == ">":
+                    self.add(TAG_END, start)
+                    in_tag = False
+                elif angles:
+                    continue
+                elif match["mark"] == "{":
+                    self.push("{", start, (depth, True, 0))
+                    self.value = False
+                    return position
+                elif text[start] in "\"'" and position > start + 1:
+                    self.add(WORDS, start, text[start + 1 : position - 1])
+                elif text[start].isalpha() or text[start] in "$_":
+                    self.add(ATTRIBUTE, start, match[0])
+            else:
+                position = CONTENT.match(text, position).end()
+                if position >= size:
+                    break
+                start = position
+                if text[position] == "{":
+                    self.push("{", position, (depth, False, 0))
+                    self.value = False
+                    return position + 1
+                closing = CLOSING_TAG.match(text, position)
+                if closing:
+                    self.add(CLOSE, start)
+                    depth, position = depth - 1, closing.end()
+                else:
+                    match = IN_TAG.match(text, position + 1)
+                    named = match and (match[0][0].isalpha() or match[0][0] in "$_")
+                    self.add(TAG, start, match[0] if named else None)
+                    position = match.end() if named else position + 1
+                    depth, in_tag, angles = depth + 1, True, 0
+            if depth <= 0 and not in_tag:
+                index, _, _ = self.pop()
+                self.match[index] = len(self.what)
+                self.match[len(self.what)] = index
+                self.add("jsx>", position - 1)
+                self.value = True
+                return position
+        return self.again(position)
+
+
 class JavaScriptReader(crypto_javascript.Reader):
     def __init__(self, tokens):
         super().__init__(tokens)
@@ -314,9 +407,8 @@ class JavaScriptReader(crypto_javascript.Reader):
             return Logic(*place, "and", items)
         if used <= {"||", "??"}:
             return Logic(*place, "or" if "||" in used else "??", items)
-        equal = {"==": "==", "===": "==", "!=": "!=", "!==": "!=", "in": "in"}
-        if len(used) == 1 and len(items) == 2 and (mark := next(iter(used))) in equal:
-            return Compare(*place, [equal[mark]], items)
+        if len(used) == 1 and len(items) == 2 and (mark := next(iter(used))) in EQUAL:
+            return Compare(*place, [EQUAL[mark]], items)
         if used == {"%"}:
             return Other(*place, items)
         return crypto_javascript.Reader.joined(items, used)
@@ -359,6 +451,10 @@ class JavaScriptReader(crypto_javascript.Reader):
         while self.what[start + denied] == "!":
             denied += 1
         node = super().operand(end, keys)
+        mark = MARKS.get(self.what[start])
+        if mark and isinstance(node, Other) and len(node.items) == 1:
+            place = self.at(start)
+            return Call(*place, Name(*place, mark), node.items)
         if denied % 2 and isinstance(node, Other) and len(node.items) == 1:
             return Not(*self.at(start), node.items[0])
         return node
@@ -378,42 +474,85 @@ class JavaScriptReader(crypto_javascript.Reader):
     def tagged(self, node, text, height):
         return self.low(Tagged(node.line, node.column, node, text), height + 1)
 
-    def attribute(self, index):
-        """The name before ={ in a tag, or None for what stands between tags."""
-        start = self.tokens.starts[index]
-        before = self.tokens.text[max(0, start - JSX_NAME) : start].rstrip()
-        if not before.endswith("="):
+    def primary(self, end):
+        i = self.i
+        node = super().primary(end)
+        if self.what[i] == REGULAR and self.i == i + 1:
+            starts, text = self.tokens.starts, self.tokens.text
+            stop = starts[i + 1] if i + 1 < self.size else len(text)
+            stop = min(stop, starts[i] + MAX_PATTERN)
+            return Pattern(*self.at(i), text[starts[i] : stop].strip())
+        return node
+
+    def annotation(self, end):
+        """A number or boolean is kept as well: it holds no text."""
+        start = self.i + 1
+        found = super().annotation(end)
+        if found is None and self.i == start + 1 and self.what[start] in NO_TEXT:
+            return Name(*self.at(start), self.what[start])
+        return found
+
+    def tag(self, index):
+        name, place = self.tokens.values[index], self.at(index)
+        if name is None:
             return None
-        before = before[:-1].rstrip()
-        end = len(before)
-        while end and (before[end - 1].isalnum() or before[end - 1] in "_$:.-"):
-            end -= 1
-        return before[end:] or None
+        first, *rest = name.split(".")
+        if not rest and (first[0].islower() or "-" in first or ":" in first):
+            return Const(*place, first)
+        node = Name(*place, first)
+        for part in rest:
+            node = Attr(*place, node, part)
+        return node
 
     def element(self):
-        what, start, close = self.what, self.i, self.match[self.i]
+        """The tag with everything in it. Elements inside each other stay so."""
+        what, values, start = self.what, self.tokens.values, self.i
+        close = self.match[start]
         self.i += 1
-        pairs, height = [], 0
+        root = Element(*self.at(start))
+        stack, in_tag, height, levels = [root], False, 0, 0
         while self.i < close:
-            if what[self.i] != "{":
-                self.i = self.skip()
-                continue
-            name, end = self.attribute(self.i), self.match[self.i]
+            i, word = self.i, what[self.i]
+            pairs = stack[-1].pairs
             self.i += 1
-            spread = what[self.i] == "..."
-            self.i += spread
-            items = []
-            if self.i < end:
-                items.append(self.expression(end))
+            if word == TAG:
+                node = Element(*self.at(i), tag=self.tag(i))
+                # Too many levels are put side by side.
+                pairs.append((None, node))
+                stack.append(node if len(stack) < MAX_TAGS else stack[-1])
+                levels, in_tag = max(levels, len(stack)), True
+            elif word == ATTRIBUTE:
+                pairs.append((values[i], Const(*self.at(i), True)))
+            elif word == WORDS and pairs:
+                pairs[-1] = pairs[-1][0], Const(*self.at(i), values[i])
+            elif word == TAG_END:
+                in_tag = False
+            elif word in (SELF_END, CLOSE):
+                in_tag = False
+                if len(stack) > 1:
+                    stack.pop()
+            elif word == "{":
+                end = self.match[i]
+                spread = what[self.i] == "..."
+                self.i += spread
+                items = []
+                if self.i < end:
+                    items.append(self.expression(end))
+                    height = max(height, self.height)
+                self.rest(end, items)
                 height = max(height, self.height)
-            self.rest(end, items)
-            height = max(height, self.height)
-            for item in items:
-                if spread:
-                    item = Spread(item.line, item.column, item)
-                pairs.append((name, item))
+                for item in items:
+                    if spread:
+                        pairs.append((None, Spread(item.line, item.column, item)))
+                    elif in_tag and pairs and pairs[-1][0]:
+                        pairs[-1] = pairs[-1][0], item
+                    else:
+                        pairs.append((None, item))
+            else:
+                self.i = self.skip(i)
         self.i = min(close + 1, self.size)
-        return self.low(Element(*self.at(start), pairs), height + 1)
+        node = root.pairs[0][1] if len(root.pairs) == 1 else root
+        return self.low(node, height + levels + 1)
 
     # Decorators
 
@@ -476,7 +615,7 @@ class JavaScriptReader(crypto_javascript.Reader):
             return Export(*place, "default", None, None, self.expression(end))
         if after == "{" or after == "*":
             return self.passed_on(place, end)
-        if after == "type" and what[self.i + 2] in ("{", "*"):
+        if after == "as" or after == "type" and what[self.i + 2] in ("{", "*"):
             return super()._export(end)
         before = len(self.hoisted)
         self.i += 1
@@ -517,7 +656,7 @@ class JavaScriptReader(crypto_javascript.Reader):
                 self.i += 2
             found.append((name, "*"))
         target = None
-        if what[self.i] == "from" and self.i < end:
+        if what[self.i] == "from" and what[self.i + 1] == STRING:
             target = self.values[self.i + 1]
             self.i += 2
             if what[self.i] in ("with", "assert") and what[self.i + 1] == "{":
@@ -555,6 +694,11 @@ def names(target):
 
 # A language of its own thread: ending: (language, function that turns a File into Code).
 MORE = {}
+# language: function that gets ({path: Code or what MORE made}, {path: facts of others}) of
+# the whole project once, and yields (path, Code) with Aimed calls.
+LINK = {}
+# Endings of code that is read even if a program wrote it, because other code calls it.
+MADE = set()
 
 
 def language(path, head=b""):
@@ -585,7 +729,7 @@ def read(file):
     typed = path.endswith(crypto_javascript.TYPED)
     elements = not typed or path.endswith(".tsx")
     text = crypto_javascript.decode(file.content)
-    reader = JavaScriptReader(Tokens(text, typed=typed, elements=elements))
+    reader = JavaScriptReader(Markup(text, typed=typed, elements=elements))
     body = reader.read()
     return Code(file.language, body, reader.problem(), reader.marks)
 
@@ -607,6 +751,7 @@ __all__ = [
     "Listing",
     "Logic",
     "Not",
+    "Pattern",
     "Spread",
     "Tagged",
     "children",

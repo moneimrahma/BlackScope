@@ -73,12 +73,13 @@ class Clean:
 class Guard:
     """The call is a test. Where it holds, the argument is safe for these rules.
 
-    arg: position, or -1 for the object before the dot. holds: the result that is safe.
+    arg: position, or -1 for the object before the dot. name: of the argument. holds: the result that is safe.
     """
 
     rules: frozenset = ALL
     arg: int = 0
     holds: bool = True
+    name: str | None = None
 
 
 @dataclass(slots=True)
@@ -100,6 +101,21 @@ class Rules:
     kinds: dict = field(default_factory=dict)
     assigned: dict = field(default_factory=dict)
     drops: frozenset = frozenset()
+    # Decorators by full name. The arguments of the function below are input.
+    handlers: dict = field(default_factory=dict)
+    # {name of a parameter: (library that the file imports, what the parameter is)}
+    params: dict = field(default_factory=dict)
+    # Calls that call a function they get, by its position, and give back its result.
+    gives: dict = field(default_factory=dict)
+    # Types that make an argument of a handler harmless, or that are no input.
+    plain: frozenset = frozenset()
+    # Functions of the language: starts(flow) says which parameters hold input, special
+    # works out calls by name, proofs says what a test by such a call shows.
+    starts: object = None
+    special: dict = field(default_factory=dict)
+    proofs: dict = field(default_factory=dict)
+    # {name of a call: what the function gets that it is given, by position}
+    hands: dict = field(default_factory=dict)
 
 
 # A detector can add to the rules of the engine without a flow of its own. It has a dict
