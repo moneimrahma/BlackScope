@@ -12,6 +12,7 @@ from .weakness_code import children, dotted, walk
 from .weakness_java_code import Handed, Kind, Made, Method
 
 OPEN, SIGNED, ROLE, UNSURE = "open", "signed", "role", "unsure"
+ORDER = ROLE, SIGNED, UNSURE, OPEN
 MATCHERS = frozenset(
     "antMatchers requestMatchers mvcMatchers regexMatchers pathMatchers "
     "anyRequest anyExchange".split()
@@ -379,7 +380,7 @@ class Gates:
     def ask(self, method, address):
         """(OPEN, SIGNED, ROLE, UNSURE or None, whether that names this address)."""
         address = "/" + address.strip("/")
-        found = []
+        found, unclear = [], False
         for rules, scopes in self.chains:
             known = [s for s in scopes if s is not None]
             if known and not any(matches(address, s) for s in known):
@@ -390,6 +391,10 @@ class Gates:
                 if any(matches(address, pattern) for pattern in patterns):
                     exact = not {*patterns} & {"/**", "/*"}
                     found.append((decision, exact))
+                    break
+                if None in patterns and decision != OPEN:
+                    found.append((UNSURE, False))  # it may be meant for this one
+                    unclear = True
                     break
         for name, wanted, left in self.installs:
             guard = self.guard(name)
@@ -411,7 +416,7 @@ class Gates:
             if kind and name not in self.known and not interceptor and not self.chains:
                 if any(p is None or matches(address, p) for p in where):
                     found.append((kind, False))
-        for wanted in (ROLE, SIGNED, UNSURE, OPEN):
+        for wanted in (ROLE, UNSURE, SIGNED, OPEN) if unclear else ORDER:
             for decision, exact in found:
                 if decision == wanted:
                     return decision, exact

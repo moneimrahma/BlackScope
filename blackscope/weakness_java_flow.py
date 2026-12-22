@@ -966,12 +966,14 @@ class Flow(weakness_flow.Flow):
                     return True
         if any(key[0] == "call" for key in own):
             return False
-        # It was handed over, so whoever makes one for the project may have limited it.
-        return any(
-            self.limits(maker, call)
+        # It was handed over. Which one it is does not show, so all have to be limited.
+        makers = [
+            maker
             for maker in self.units.values()
-            if (maker.result or "").rpartition(".")[2] == "XStream"
-            for call in maker.sites
+            if (maker.result or "").rpartition(".")[2] == "XStream" and maker.sites
+        ]
+        return bool(makers) and all(
+            any(self.limits(maker, call) for call in maker.sites) for maker in makers
         )
 
     def limits(self, unit, call, depth=0):

@@ -175,6 +175,17 @@ class JavaXStream(unittest.TestCase):
             files = {"A.java": web, "Setup.java": setup.replace("LIST", listed)}
             self.assertEqual(len(found(files)), count, listed)
 
+    def test_one_of_two_that_are_handed_over(self):
+        web = """import com.thoughtworks.xstream.XStream; import org.springframework.web.bind.annotation.*;
+@RestController class A { @Autowired @Qualifier("open") XStream xs;
+  @PostMapping("/a") Object a(@RequestBody String q) { return xs.fromXML(q); } }
+"""
+        setup = """import com.thoughtworks.xstream.XStream; @Configuration class Setup {
+  @Bean XStream open() { return new XStream(); }
+  @Bean XStream strict() { XStream x = new XStream(); x.allowTypes(new Class[] {Note.class}); return x; } }
+"""
+        self.assertEqual(len(found({"A.java": web, "Setup.java": setup})), 1)
+
     def test_one_that_other_methods_prepare(self):
         code = """import com.thoughtworks.xstream.XStream; import org.springframework.web.bind.annotation.*;
 @RestController class A { private XStream kept;

@@ -77,6 +77,44 @@ class JavaAccess(unittest.TestCase):
     notes.deleteById(id); }"""
         )
 
+    def test_what_is_done_with_the_user(self):
+        for user, body, count in (
+            ("Principal user", "", 1),
+            ("Principal user", "log.info(user.getName());", 1),
+            (
+                "@AuthenticationPrincipal User user",
+                'log.info("by " + user.getId());',
+                1,
+            ),
+            ("Principal user", "guard.may(user, id);", 0),
+            (
+                "@AuthenticationPrincipal User user",
+                "if (notes.findById(id).get().getUserId() != user.getId()) { throw new Refused(); }",
+                0,
+            ),
+            (
+                "Principal user",
+                "notes.findById(id).filter(n -> n.getOwner().equals(user.getName())).orElseThrow();",
+                0,
+            ),
+        ):
+            with self.subTest(body):
+                text = f'  @DeleteMapping("/{{id}}") void delete(@PathVariable Long id, {user}) {{ {body}\n    notes.deleteById(id); }}'
+                self.notes(text, *[("missing-owner-check", 6, "found")] * count)
+
+    def test_addresses_that_are_not_understood(self):
+        rule = '.regexMatchers("/notes/.*").KIND'
+        for kind, *expected in (
+            ("authenticated()",),
+            ('hasRole("EDITOR")',),
+            ("permitAll()", ("missing-owner-check", 6, "found")),
+        ):
+            more = ".anyRequest().authenticated()"
+            chain = CHAIN.replace("RULE", rule.replace("KIND", kind) + more)
+            self.notes(self.DELETE, *expected, chain=chain)
+        chain = CHAIN.replace("RULE", rule.replace("KIND", "authenticated()"))
+        self.notes(self.DELETE, chain=chain)
+
     def test_roles(self):
         self.notes(self.DELETE, front="/admin/notes")
         self.notes("  @PreAuthorize(\"hasRole('ADMIN')\")\n" + self.DELETE)

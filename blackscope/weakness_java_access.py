@@ -94,6 +94,7 @@ SELF = re.compile(
 SELF_SHORT = re.compile(
     r"get(?:User|Member|Customer|Account|Admin|LoginUser)(?:Id|Name|Info|Dto|DTO)?"
 )
+LOGS = re.compile(r"trace|debug|info|warn|error|log|println|printf")
 SESSION = frozenset(("getAttribute", "getValue"))
 USER_TYPES = frozenset(
     "Principal Authentication UserDetails OAuth2User OidcUser Jwt SecurityContext "
@@ -282,6 +283,33 @@ class Finder:
 
     # Who comes here
 
+    def uses(self, unit, number):
+        """Whether a method does more with its user than to write the name to a log."""
+        told, used = set(), set()
+        for place, site in enumerate(unit.sites):
+            front = frozenset((a, b, p[:-1], *r) for a, b, p, *r in site.func if p)
+            parts = [front, *(value for value, _ in site.args)]
+            if not any(self.carries(unit, part, {number: "user"}) for part in parts):
+                continue
+            if LOGS.fullmatch(self.called(site)):
+                told |= {
+                    base[2]
+                    for v, _ in site.args
+                    for _, base, *_ in v
+                    if base[0] == "call"
+                }
+            else:
+                used.add(place)
+        name = "var", unit.id, unit.params[number]
+        within = any(
+            base[:3] == name or base[:3] == ("param", unit.id, number)
+            for inner in self.calls.inner.get(unit.id, ())
+            for site in self.calls.units[inner].sites
+            for value in (site.func, *(value for value, _ in site.args))
+            for _, base, *_ in value
+        )
+        return within or bool(used - told)
+
     def look(self, unit, params, method, found, deep=0):
         key = unit.id, frozenset(params.items())
         if key in found.seen or len(found.seen) > MAX_UNITS or deep > MAX_DEEP:
@@ -380,14 +408,16 @@ class Finder:
             elif ID.fullmatch(name) and one.framework != SERVLET:
                 params[number] = "id"
         self.look(unit, params, one.method, look)
+        known = False
         for number, name in enumerate(unit.params):
             kind = last(unit.types.get(number, ("",))[0])
             marks = [n for n in named(unit.given.get(name, ())) if USER_MARKS.search(n)]
             if kind in USER_TYPES or marks or re.match(r"(?i)(?:login|current)", name):
-                look.identity = True
+                known = True
+                look.identity = look.identity or self.uses(unit, number)
         facts.operations = [*look.operations.values()]
         facts.role = said == ROLE or gate == ROLE or look.role
-        facts.signed = facts.role or look.identity or SIGNED in (said, gate)
+        facts.signed = facts.role or look.identity or known or SIGNED in (said, gate)
         facts.owner = look.identity
         facts.verified = look.verified
         facts.unsure = UNSURE in (said, gate)
