@@ -1,0 +1,197 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from blackscope import weakness_scan
+
+
+def missing(files):
+    with tempfile.TemporaryDirectory() as folder:
+        for name, text in files.items():
+            path = Path(folder, name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        result = weakness_scan.scan(folder)
+    assert not result["failed"], result["failed"]
+    assert result["complete"], result["skipped"]
+    return result["entries"]
+
+
+WEB = "import org.springframework.web.bind.annotation.*;\n"
+NOTE = """package shop; import javax.persistence.*;
+@Entity public class Note { private Long id; private Long userId; private String text; }
+"""
+NOTES = """package shop; import org.springframework.data.jpa.repository.JpaRepository;
+public interface NoteRepository extends JpaRepository<Note, Long> { }
+"""
+CHAIN = """package shop; import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+@Configuration class Security {
+  @Bean SecurityFilterChain chain(HttpSecurity http) throws Exception {
+    http.authorizeHttpRequests(a -> a.requestMatchers("/open/**").permitAll()
+        .requestMatchers("/admin/**").hasRole("ADMIN")
+        RULE);
+    return http.build();
+  }
+}
+"""
+SIGNED = CHAIN.replace("RULE", ".anyRequest().authenticated()")
+
+
+class JavaAccess(unittest.TestCase):
+    def check(self, files, *expected):
+        entries = missing(files)
+        self.assertEqual(
+            sorted((e["class"], e["line"], e["certainty"]) for e in entries),
+            sorted(expected),
+            [(e["path"], e["steps"]) for e in entries],
+        )
+
+    def notes(self, body, *expected, chain=SIGNED, front="/notes", more=""):
+        """Lines of the body begin with 5."""
+        files = {
+            "shop/Note.java": NOTE,
+            "shop/NoteRepository.java": NOTES,
+            "shop/NoteController.java": "package shop;\n"
+            + WEB
+            + f'@RestController @RequestMapping("{front}") class NoteController {{\n'
+            + "  private NoteRepository notes;\n"
+            + body
+            + "\n}\n",
+        }
+        if chain:
+            files["shop/Security.java"] = chain
+        if more:
+            files["shop/More.java"] = more
+        self.check(files, *expected)
+
+    DELETE = '  @DeleteMapping("/{id}") void delete(@PathVariable Long id) {\n    notes.deleteById(id); }'
+
+    def test_record_of_others(self):
+        self.notes(self.DELETE, ("missing-owner-check", 6, "found"))
+
+    def test_the_user_is_asked_for(self):
+        self.notes(
+            """  @DeleteMapping("/{id}") void delete(@PathVariable Long id, Principal principal) {
+    Note note = notes.findById(id).get();
+    if (!note.getOwner().equals(principal.getName())) { throw new Refused(); }
+    notes.deleteById(id); }"""
+        )
+
+    def test_what_is_done_with_the_user(self):
+        for user, body, count in (
+            ("Principal user", "", 1),
+            ("Principal user", "log.info(user.getName());", 1),
+            (
+                "@AuthenticationPrincipal User user",
+                'log.info("by " + user.getId());',
+                1,
+            ),
+            ("Principal user", "guard.may(user, id);", 0),
+            (
+                "@AuthenticationPrincipal User user",
+                "if (notes.findById(id).get().getUserId() != user.getId()) { throw new Refused(); }",
+                0,
+            ),
+            (
+                "Principal user",
+                "notes.findById(id).filter(n -> n.getOwner().equals(user.getName())).orElseThrow();",
+                0,
+            ),
+        ):
+            with self.subTest(body):
+                text = f'  @DeleteMapping("/{{id}}") void delete(@PathVariable Long id, {user}) {{ {body}\n    notes.deleteById(id); }}'
+                self.notes(text, *[("missing-owner-check", 6, "found")] * count)
+
+    def test_addresses_that_are_not_understood(self):
+        rule = '.regexMatchers("/(notes|lists)/.*").KIND'
+        for kind, *expected in (
+            ("authenticated()",),
+            ('hasRole("EDITOR")',),
+            ("permitAll()", ("missing-owner-check", 6, "found")),
+        ):
+            more = ".anyRequest().authenticated()"
+            chain = CHAIN.replace("RULE", rule.replace("KIND", kind) + more)
+            self.notes(self.DELETE, *expected, chain=chain)
+        chain = CHAIN.replace("RULE", rule.replace("KIND", "authenticated()"))
+        self.notes(self.DELETE, chain=chain)
+        rule = '.regexMatchers("/ADDRESS/.*").hasRole("EDITOR")' + more
+        for address, *expected in (
+            ("notes",),
+            ("lists", ("missing-owner-check", 6, "found")),
+        ):
+            chain = CHAIN.replace("RULE", rule.replace("ADDRESS", address))
+            self.notes(self.DELETE, *expected, chain=chain)
+
+    def test_roles(self):
+        self.notes(self.DELETE, front="/admin/notes")
+        self.notes("  @PreAuthorize(\"hasRole('ADMIN')\")\n" + self.DELETE)
+
+    def test_open_on_purpose(self):
+        self.notes(
+            self.DELETE, ("missing-sign-in-check", 5, "check"), front="/open/notes"
+        )
+
+    def test_nothing_in_front(self):
+        chain = CHAIN.replace("RULE", '.requestMatchers("/account/**").authenticated()')
+        self.notes(self.DELETE, ("missing-sign-in-check", 5, "found"), chain=chain)
+
+    def test_interceptors(self):
+        guard = """package shop;
+public class LoginInterceptor implements HandlerInterceptor {
+  public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object o) {
+    if (request.getSession().getAttribute("user") == null) { response.sendRedirect("/login"); return false; }
+    return true; } }
+"""
+        config = """package shop;
+@Configuration class Web implements WebMvcConfigurer {
+  @Autowired private LoginInterceptor loginInterceptor;
+  public void addInterceptors(InterceptorRegistry registry) {
+    registry.addInterceptor(loginInterceptor).addPathPatterns("PATH"); } }
+"""
+        self.notes(
+            self.DELETE,
+            ("missing-sign-in-check", 5, "found"),
+            chain=config.replace("PATH", "/orders/**"),
+            more=guard,
+        )
+        self.notes(
+            self.DELETE,
+            ("missing-owner-check", 6, "found"),
+            chain=config.replace("PATH", "/**"),
+            more=guard,
+        )
+
+    def test_a_manager_that_is_not_known_says_nothing(self):
+        chain = CHAIN.replace(
+            "RULE",
+            ".anyRequest().access(own == null ? Managers.authenticated() : own)",
+        )
+        self.notes(self.DELETE, chain=chain)
+
+    def test_a_check_of_the_project_for_owners(self):
+        body = self.DELETE.replace("void", '@CheckOwner(id = "#id") void')
+        self.notes(body)
+
+    def test_neighbours_need_a_role(self):
+        guard = '  @RequiresPermissions("note:edit") '
+        body = "\n".join(
+            f'{guard}@PostMapping("/{n}") void {n}(@RequestParam Long id) {{ notes.deleteById(id); }}'
+            for n in ("one", "two", "three")
+        )
+        self.notes(
+            body
+            + '\n  @PostMapping("/four") void four(@RequestParam Long id) {\n    notes.deleteById(id); }',
+            ("missing-role-check", 8, "found"),
+        )
+        body += "\n" + body.splitlines()[0].replace("one", "none")
+        for name, *expected in (
+            ("rebuild", ("missing-role-check", 9, "check")),
+            ("checkName",),
+        ):
+            four = f'  @PostMapping("/four") boolean {name}(@RequestParam String text)'
+            four += " {\n    return Names.work(text); }"
+            self.notes(body + "\n" + four, *expected)
+
+
+if __name__ == "__main__":
+    unittest.main()

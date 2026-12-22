@@ -6,6 +6,7 @@ from . import (
     weakness_code,
     weakness_flow,
     weakness_java,
+    weakness_java_access,
     weakness_java_settings,
     weakness_names,
     weakness_settings,
@@ -22,6 +23,7 @@ DETECTORS = (
     weakness_settings,
     dependency_check,
     weakness_access,
+    weakness_java_access,
     weakness_unsafe,
 )
 # The module whose routes(project) lists the Routes. It is a detector as well.

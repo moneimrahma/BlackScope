@@ -163,6 +163,41 @@ class JavaXStream(unittest.TestCase):
             entries = found({"A.java": code.replace("LIST", listed)})
             self.assertEqual(len(entries), count, listed)
 
+    def test_one_that_is_handed_over(self):
+        web = """import com.thoughtworks.xstream.XStream; import org.springframework.web.bind.annotation.*;
+@RestController class A { @Autowired XStream xs;
+  @PostMapping("/a") Object a(@RequestBody String q) { return xs.fromXML(q); } }
+"""
+        setup = """import com.thoughtworks.xstream.XStream;
+@Configuration class Setup { @Bean XStream xstream() { XStream x = new XStream(); LIST return x; } }
+"""
+        for listed, count in (("", 1), ("x.allowTypes(new Class[] {Note.class});", 0)):
+            files = {"A.java": web, "Setup.java": setup.replace("LIST", listed)}
+            self.assertEqual(len(found(files)), count, listed)
+
+    def test_one_of_two_that_are_handed_over(self):
+        web = """import com.thoughtworks.xstream.XStream; import org.springframework.web.bind.annotation.*;
+@RestController class A { @Autowired @Qualifier("open") XStream xs;
+  @PostMapping("/a") Object a(@RequestBody String q) { return xs.fromXML(q); } }
+"""
+        setup = """import com.thoughtworks.xstream.XStream; @Configuration class Setup {
+  @Bean XStream open() { return new XStream(); }
+  @Bean XStream strict() { XStream x = new XStream(); x.allowTypes(new Class[] {Note.class}); return x; } }
+"""
+        self.assertEqual(len(found({"A.java": web, "Setup.java": setup})), 1)
+
+    def test_one_that_other_methods_prepare(self):
+        code = """import com.thoughtworks.xstream.XStream; import org.springframework.web.bind.annotation.*;
+@RestController class A { private XStream kept;
+  XStream own() { if (kept == null) { XStream x = new XStream(); begin(x); kept = x; } return kept; }
+  void begin(XStream x) { rules(x); x.registerConverter(new Dates()); }
+  static void rules(XStream x) { for (Class<?> c : Names.all()) { LIST } }
+  @PostMapping("/a") Object a(@RequestBody String q) { return own().fromXML(q); } }
+"""
+        for listed, count in (("x.allowTypeHierarchy(c);", 0), ("Log.write(c);", 1)):
+            entries = found({"A.java": code.replace("LIST", listed)})
+            self.assertEqual(len(entries), count, listed)
+
 
 class JavaXml(unittest.TestCase):
     CODE = """import org.springframework.web.bind.annotation.*; import javax.xml.parsers.*; import java.io.*; import org.xml.sax.InputSource;
@@ -355,14 +390,18 @@ class A { String resetToken() {
         code = """import java.util.Random; class TokenService {
   long NAME() { return 1000 + new Random().nextInt(100); } }
 """
-        for name, count in (
-            ("resetToken", 1),
-            ("generate", 1),
-            ("waitTime", 0),
-            ("pickServer", 0),
+        for name, *expected in (
+            ("resetToken", "found"),
+            ("generate", "check"),
+            ("waitTime",),
+            ("pickServer",),
         ):
             entries = found({"A.java": code.replace("NAME", name)})
-            self.assertEqual(len(entries), count, name)
+            self.assertEqual([e["certainty"] for e in entries], expected, name)
+        code = code.replace("TokenService", "CaptchaImage").replace("NAME", "token")
+        entries = found({"A.java": code})
+        self.assertEqual([e["certainty"] for e in entries], ["check"])
+        self.assertIn("picture", entries[0]["question"])
 
     def test_certificates(self):
         code = """import javax.net.ssl.*; class A implements X509TrustManager {
