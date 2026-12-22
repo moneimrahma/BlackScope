@@ -339,7 +339,9 @@ class Keys(unittest.TestCase):
                 _, entries, _, problem = scan("keys/server.key", pem(label, data))
                 self.assertIsNone(problem)
                 self.assertEqual([e["algorithm"] for e in entries], [expected])
-                self.assertEqual(entries[0]["api"], "private key")
+                # The advice for SSH is chosen by this name.
+                ssh = "SSH " * label.startswith("OPENSSH")
+                self.assertEqual(entries[0]["api"], f"{ssh}private key")
                 self.assertLessEqual(entries[0]["parameters"].keys(), {"set"})
         for data in (private(), curve):
             self.assertEqual(len(scan("keys/server.der", data)[1]), 1)
@@ -675,7 +677,6 @@ class OpenSSL(unittest.TestCase):
             found,
             {
                 (7, "TLS 1.0", OUTDATED, EXCHANGE),
-                (7, "TLS 1.1", OUTDATED, EXCHANGE),
                 (8, "RSA", VULNERABLE, EXCHANGE),
                 (9, "ECDH", VULNERABLE, EXCHANGE),
                 (11, "RSA", f"{VULNERABLE}+{OUTDATED}", "certificate"),
@@ -705,11 +706,14 @@ class OpenSSL(unittest.TestCase):
 
     def test_versions(self):
         for text, expected in (
-            ("MinProtocol = SSLv3\nMaxProtocol = TLSv1", {"SSL 3.0", "TLS 1.0"}),
+            ("MinProtocol = SSLv3\nMaxProtocol = TLSv1", {"SSL 3.0"}),
             ("MaxProtocol = TLSv1.1", {"TLS 1.1"}),
             ("a.MinProtocol = DTLSv1\nb.MinProtocol = TLSv1.2", {"TLS 1.1"}),
             ("Protocol = -ALL, TLSv1, TLSv1.2", {"TLS 1.0"}),
-            ("Protocol = ALL, -TLSv1", set()),
+            ("Protocol = ALL,-SSLv3", {"TLS 1.0", "TLS 1.1"}),
+            ("Protocol = ALL,-SSLv3,-TLSv1,-TLSv1.1", set()),
+            ("Protocol = ALL,-SSLv3,-TLSv1,-DTLSv1", {"TLS 1.1"}),
+            ("Protocol = -SSLv3", set()),
         ):
             with self.subTest(text):
                 found = names("openssl.cnf", "[tls]\n" + text)
@@ -723,6 +727,27 @@ class OpenSSL(unittest.TestCase):
             [h["name"] for h in hints],
             ["OpenSSL default cipher list", "OpenSSL default groups"],
         )
+
+    def test_a_lowest_version_is_one_result(self):
+        for text, note in (
+            ("MinProtocol = SSLv3", servers.NEWER),
+            ("MinProtocol = TLSv1", servers.NEWER),
+            ("MinProtocol = TLSv1\nMaxProtocol = TLSv1.2", servers.NEWER),
+            ("MinProtocol = TLSv1\nMaxProtocol = TLSv1", None),
+            ("MinProtocol = TLSv1.1", None),
+            ("MinProtocol = TLSv1.2", None),
+        ):
+            with self.subTest(text):
+                (entry,) = scan("openssl.cnf", "[tls]\n" + text)[1]
+                self.assertEqual(entry["note"], note)
+
+    def test_protocol_without_all_changes_the_default(self):
+        for value, count in (("-SSLv3", 1), ("TLSv1.2", 1), ("-ALL,TLSv1.2", 0)):
+            hints = scan("openssl.cnf", f"[tls]\nProtocol = {value}")[2]
+            self.assertEqual(
+                [h["name"] for h in hints],
+                ["OpenSSL default protocol versions"] * count,
+            )
 
     def test_a_database_file_with_the_same_ending(self):
         entries, hints, problem = scan("my.cnf", "[mysqld]\nport = 3306\n")[1:]
@@ -773,10 +798,17 @@ class OpenSSH(unittest.TestCase):
                 found = scan("sshd_config", text)[0]
                 self.assertEqual({classes for _, _, classes, _ in found}, {MODERN})
 
+    def test_the_hash_of_a_fingerprint(self):
+        text = "FingerprintHash md5\nFingerprintHash sha256"
+        found = scan("sshd_config.d/a.conf", text)[0]
+        self.assertEqual(found, {(1, "MD5", OUTDATED, "unknown")})
+        text = "FingerprintHash sha256\nFingerprintHash md5"
+        self.assertEqual(scan("sshd_config.d/a.conf", text)[0], set())
+
     def test_sntrup_is_not_a_nist_standard(self):
         text = "KexAlgorithms sntrup761x25519-sha512@openssh.com"
         found, entries, _, _ = scan("sshd_config", text)
-        self.assertEqual(found, {(1, "sntrup761x25519", MODERN, EXCHANGE)})
+        self.assertEqual(found, {(1, "sntrup761x25519-sha512", MODERN, EXCHANGE)})
         self.assertIn("not a NIST standard", entries[0]["note"])
 
     def test_lists_that_change_the_default(self):
@@ -923,7 +955,7 @@ class Rulings(unittest.TestCase):
                 self.assertEqual(scan(path, text)[3], "too-complex")
         long = "[a]\nMinProtocol = TLSv1\nx = " + "a" * (servers.MAX_LINE + 1)
         found, _, _, problem = scan("openssl.cnf", long)
-        self.assertEqual((len(found), problem), (2, "broken-syntax"))
+        self.assertEqual((len(found), problem), (1, "broken-syntax"))
 
     def test_a_value_that_is_too_long_to_follow_is_unknown(self):
         value = "x" * servers.MAX_VALUE
@@ -975,7 +1007,7 @@ class Together(unittest.TestCase):
             self.scan(files),
             {
                 "ssh/sshd_config": {"3DES"},
-                "ssh/sshd_config.d/10-tls.conf": {"ML-KEM hybrid"},
+                "ssh/sshd_config.d/10-tls.conf": {"mlkem768x25519-sha256"},
             },
         )
 
@@ -1019,6 +1051,43 @@ class Together(unittest.TestCase):
         with mock.patch.object(servers, "MAX_EVENTS", 10_000):
             self.assertEqual(self.scan(files), expected)
 
+    def test_files_that_are_not_joined_say_so(self):
+        files = {
+            "nginx.conf": "ssl_protocols TLSv1;\ninclude conf.d/*.conf;",
+            "conf.d/a.conf": "server { listen 443 ssl; ssl_protocols TLSv1.3; }",
+            "conf.d/b.conf": "ssl_session_timeout 5m;\n" * 50,
+        }
+
+        def problems():
+            found = {
+                p: crypto_settings.analyze(p, t.encode()) for p, t in files.items()
+            }
+            crypto_settings.connect(found)
+            return {path for path, one in found.items() if one.problem == "too-complex"}
+
+        self.assertEqual(problems(), set())
+        for module, limit, value in (
+            (crypto_settings, "MAX_WORK", 1),
+            (crypto_settings, "MAX_KEPT", 40),
+            (servers, "MAX_COMPARED", 1),
+            (servers, "MAX_INCLUDES", 0),
+            (servers, "MAX_EVENTS", 52),
+            (lists, "MAX_WORDS", 0),
+        ):
+            with self.subTest(limit), mock.patch.object(module, limit, value):
+                self.assertEqual(problems(), {"nginx.conf"})
+        with mock.patch.object(crypto_settings, "MAX_KEPT", 1):
+            self.assertEqual(self.scan(files)["nginx.conf"], {"TLS 1.0"})
+
+    def test_files_of_one_folder_can_include_each_other(self):
+        files = {
+            "conf/nginx.conf": "include *.x.conf;",
+            "conf/a.x.conf": "ssl_protocols TLSv1;\ninclude *.x.conf;",
+            "conf/b.x.conf": "ssl_ciphers RC4-SHA;\ninclude *.x.conf;",
+        }
+        found = self.scan(files)
+        self.assertEqual(found["conf/b.x.conf"], {"RC4", "RSA"})
+
     def test_joining_files_is_bounded(self):
         many = {
             "nginx.conf": "ssl_protocols TLSv1;\n" + "include conf.d/*.conf;\n" * 9000,
@@ -1045,7 +1114,7 @@ class Together(unittest.TestCase):
             "b/1.conf": "KexAlgorithms diffie-hellman-group14-sha1\nInclude 2.conf",
             "b/2.conf": "KexAlgorithms diffie-hellman-group1-sha1\nPermitRootLogin no",
         }
-        expected = {"sshd_config": {"ML-KEM hybrid"}, "b/1.conf": set()}
+        expected = {"sshd_config": {"mlkem768x25519-sha256"}, "b/1.conf": set()}
         self.assertEqual(self.scan(files), expected | {"b/2.conf": set()})
 
     def test_two_folders_with_the_same_name_are_not_guessed(self):
