@@ -320,8 +320,10 @@ def joined(values):
     """The values that a name can have, or a field of Rows with the node of its name."""
     fields = [value for value in values if isinstance(value, tuple)]
     if fields:
-        return merged(*(value for value, _ in fields), limit=MAX_GIVEN), fields[-1][1]
-    return merged(*values, limit=MAX_GIVEN)
+        return joined([value for value, _ in fields]), fields[-1][1]
+    # Only an argument with many callers has more options than usual. They all stay.
+    many = any(len(options(value)) > MAX_OPTIONS for value in values)
+    return merged(*values, limit=MAX_GIVEN if many else MAX_OPTIONS)
 
 
 @dataclass(slots=True, eq=False)
@@ -670,9 +672,16 @@ class Flow:
                 if first is not change:
                     first.seen += change.seen
         self.ended = not ends
+        left = {}
+        for end in ends:
+            for key, value in end.items():
+                left.setdefault(key, []).append(value)
         for key, change in found.items():
-            values = [end.get(key, change.old) for end in ends] or [change.old]
-            self.steps += len(values)
+            values = left.get(key, [])
+            if not ends or len(values) < len(ends):
+                # A path without a change leaves what was there before.
+                values = [*values, change.old]
+            self.steps += len(values) + sum(len(options(v)) // 8 for v in values)
             self._put(change.place, change.name, joined(values))
             if self.changes:
                 self.changes[-1][key].seen += change.seen
@@ -685,7 +694,9 @@ class Flow:
         else:
             self._run(node)
         if node.scoped:
-            self.scopes.pop()
+            gone = self.scopes.pop()
+            for name in gone if self.changes else ():
+                self.changes[-1].pop((id(gone), name), None)
 
     def _run(self, node):
         start = []

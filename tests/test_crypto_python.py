@@ -770,11 +770,25 @@ def f(a):
 
 
 class Hostile(unittest.TestCase):
+    def test_long_chains_are_read_completely(self):
+        cases = "".join(f" case {n}:\n  k{n} = 'n'\n" for n in range(4_000))
+        elifs = "".join(f"elif a: k{n} = 'n'\n" for n in range(600))
+        for chain in (f"match a:\n{cases}", f"if a: pass\n{elifs}"):
+            code = f"import hashlib\nk = 'md5'\n{chain}hashlib.new(k)\n"
+            found, _, _, problem = scan(code)
+            self.assertEqual(([entry[1] for entry in found], problem), (["MD5"], None))
+
+    def test_an_argument_keeps_every_caller_after_a_branch(self):
+        code = "import hashlib\ndef f(k):\n if a: k = 'sha256'\n hashlib.new(k)\n"
+        found, _, _, problem = scan(code + "f('md5')\n" * 300)
+        self.assertEqual((len(found), problem), (300, None))
+
     def test_many_paths_take_bounded_time(self):
         start = time.process_time()
         for text in (
             "k = 'md5'\n" + "if a: k = 'sha1'\nelse: k = 'sha256'\n" * 10_000,
             "while a:\n" + " if b:\n  k = 'md5'\n  break\n" * 10_000,
+            "k = 'n'\n" + "".join(f"if a: k = 'n{n}'\n" for n in range(20_000)),
             "\n".join(" " * n + "while a:" for n in range(90))
             + "\n"
             + " " * 90
