@@ -198,6 +198,65 @@ public class LoginInterceptor implements HandlerInterceptor {
             four += " {\n    return Names.work(text); }"
             self.notes(body + "\n" + four, *expected)
 
+    INTERCEPTOR = """package shop;
+class Rights implements HandlerInterceptor, WebMvcConfigurer {
+  public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
+    Needs needs = ((HandlerMethod) handler).getMethodAnnotation(Needs.class);
+    if (request.getSession().getAttribute("user") == null) return false;
+    return true;
+  }
+  public void addInterceptors(InterceptorRegistry registry) {
+    registry.addInterceptor(this).addPathPatterns("/**");
+  }
+}
+"""
+
+    def test_an_annotation_of_the_project_for_a_right(self):
+        """Its setting says whether it asks, and the class that reads it registers itself."""
+        route = '  @PostMapping("/{0}") {1} void {0}(@RequestParam Long id) {{ groups.remove(id); }}'
+        text = "\n".join(
+            [
+                "package shop;",
+                WEB.strip(),
+                "@RestController class GroupController { private Groups groups;",
+                route.format("one", "@Needs(admin = true)"),
+                route.format("two", "@Needs(admin = true)"),
+                "MARK " + route.format("three", "").strip(),
+                "  interface Groups { void remove(Long id); } }",
+            ]
+        )
+        role = "missing-role-check", 6, "found"
+        for mark, *expected in (
+            ("", role),
+            ("@Needs(admin = false)", role),
+            ("@Needs(admin = true)",),
+        ):
+            files = {
+                "shop/GroupController.java": text.replace("MARK", mark),
+                "shop/Rights.java": self.INTERCEPTOR,
+            }
+            self.check(files, *expected)
+
+    def test_a_stream_is_not_a_file_that_is_written(self):
+        servlet = """package shop; import jakarta.servlet.http.*; import java.io.*;
+class Page extends HttpServlet {
+  protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
+    InputStream in = Page.class.getResourceAsStream("/page.html");
+    in.transferTo(response.getOutputStream());
+  }
+}
+"""
+        self.check({"shop/Page.java": servlet})
+        written = servlet.replace(
+            "InputStream in = Page.class.getResourceAsStream",
+            "Part in = request.getPart",
+        )
+        written = written.replace(
+            "in.transferTo(response.getOutputStream())",
+            'in.transferTo(new File("/srv/a"))',
+        )
+        self.check({"shop/Page.java": written}, ("missing-sign-in-check", 3, "check"))
+
 
 if __name__ == "__main__":
     unittest.main()

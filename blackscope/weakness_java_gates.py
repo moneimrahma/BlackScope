@@ -47,7 +47,7 @@ ASKS = re.compile(
     r"(?i)get(?:Attribute|Header|Session|Cookies?|UserPrincipal|RemoteUser|Subject|"
     r"Authentication|Principal|LoginUser|CurrentUser|LoginId\w*|Token)|verify\w*|"
     r"check(?:Login|Token|Permission)|validate\w*|parse(?:Token|Claims?\w*|Signed\w*)|"
-    r"is(?:Authenticated|Login|Permitted|Valid)"
+    r"is(?:Authenticated|Login|Permitted|Valid)|if(?:Login|Auth\w*)"
 )
 SHIRO = re.compile(r"(?i)filterChain|chainDefinition|filterMap|filterRule")
 XML = re.compile(
@@ -93,7 +93,7 @@ def read(body):
             values = _constants(node)
             for method in node.body:
                 if isinstance(method, Method):
-                    _method(method, values, found)
+                    _method(method, values, found, node.name or "")
     some = found.chains or found.installs or found.guards or found.resolvers
     return found if some else None
 
@@ -158,7 +158,7 @@ def _events(node):
         yield from _events(item)
 
 
-def _method(method, values, found):
+def _method(method, values, found, owner):
     kinds = {
         t.type.name.rpartition(".")[2]
         for _, t in method.parameters
@@ -173,7 +173,7 @@ def _method(method, values, found):
     if kinds & CHAINS:
         _chain(method, values, found, "WebSecurity" in kinds)
     if "InterceptorRegistry" in kinds:
-        _interceptors(method, values, found)
+        _interceptors(method, values, found, owner)
     _registered(method, values, found)
     _shiro(method, values, found)
 
@@ -227,14 +227,15 @@ def _chain(method, values, found, ignoring):
         found.chains.append((rules, scopes))
 
 
-def _interceptors(method, values, found):
+def _interceptors(method, values, found, owner):
     one = None
     for name, call in _events(method.body):
         if not isinstance(call, Call):
             continue
         texts = [text for item in call.args for text in _texts(item, values)]
         if name == "addInterceptor" and call.args:
-            one = _object(call.args[0], method), [], []
+            name = _object(call.args[0], method)
+            one = owner if name == "this" else name, [], []
             found.installs.append(one)
         elif one and name in ("addPathPatterns", "excludePathPatterns", "order"):
             if name != "order":
