@@ -42,6 +42,7 @@ PARTS = {
     "dependencies": "packages with published advisories",
     "fields": "fields that a visitor may not set or see, and uploads",
     "flow": "the way of input through the code",
+    "java-access": "routes of Java applications and their checks",
     "java-settings": "settings of Java applications",
     "names": "names across files",
     "settings": "settings of containers, workflows and databases",
