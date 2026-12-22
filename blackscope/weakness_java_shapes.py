@@ -7,14 +7,17 @@ goes on as if it was not.
 
 import re
 from dataclasses import dataclass, field
+from itertools import islice
 
 from . import weakness_java
+from .crypto_analysis import COMPLEX
 from .crypto_flow import Assign, Attr, Block, Branch, Call, Const, Exit, Name, Return
 from .weakness import CHECK, FOUND, Weakness
 from .weakness_code import dotted, walk
 from .weakness_java_code import Kind, Made, Method
 
 NAME = "java-shapes"
+MAX_BEHIND = 20_000  # statements looked at behind the refusals of one method
 WANTED = re.compile(
     rb"readObject|readUnshared|forName|newTransformer|newTemplates|sendError|"
     rb"sendRedirect|UNAUTHORIZED|FORBIDDEN"
@@ -68,6 +71,7 @@ class Facts:
 
     spots: list = field(default_factory=list)
     streams: dict = field(default_factory=dict)
+    cut: bool = False
 
 
 def wants(path, head):
@@ -85,7 +89,7 @@ def read(file):
         elif isinstance(node, Method):
             Handed(node, found).run()
             _goes_on(node, found)
-    return found if found.spots or found.streams else None
+    return found if found.spots or found.streams or found.cut else None
 
 
 def _refuses(kind):
@@ -125,12 +129,18 @@ class Handed:
             for node in body:
                 if isinstance(node, Assign) and isinstance(node.target, Name):
                     self.assign(node.target.name, node.value)
-        if not names & LIMITING:
+        if not any(map(self.limits, calls)):
             self.objects(calls)
         if "newInstance" in names and not any(map(KNOWING.fullmatch, names)):
             self.classes(calls)
         if not names & {"setFeature", "setURIResolver"}:
             self.sheets(calls)
+
+    def limits(self, call):
+        """Whether a call says which classes may be read. Other things accept too."""
+        base = getattr(call.func, "base", None)
+        known = isinstance(base, Name) and base.name in self.streams
+        return _called(call) in LIMITING and (_called(call) != "accept" or known)
 
     def assign(self, name, value):
         if value is None or not _mentions(value, self.given):
@@ -195,7 +205,8 @@ class Handed:
 
 
 def _goes_on(method, found):
-    for list_, after in _lists(method.body, ()):
+    left = MAX_BEHIND
+    for list_, after in _lists(method.body, None):
         for number, node in enumerate(list_):
             if not isinstance(node, Branch) or len(node.paths) != 1 or node.complete:
                 continue
@@ -208,7 +219,12 @@ def _goes_on(method, found):
                 for part in walk(node.paths[0])
                 if isinstance(part, Assign) and isinstance(part.target, Name)
             }
-            certainty = _does([*list_[number + 1 :], *after], asked)
+            behind = [*islice(_after(list_, number, after), left)]
+            left -= len(behind)
+            if not left:
+                found.cut = True
+                return
+            certainty = _does(behind, asked)
             if certainty is None:
                 continue
             certainty = certainty if sure else CHECK
@@ -225,18 +241,27 @@ def _names(nodes):
 
 
 def _lists(body, after):
-    """Every list of statements of a method, with the statements that follow it."""
+    """Every list of statements of a method, with where it goes on behind the list: a
+    list, a place in it and the same for that list, or None."""
     body = [node for node in body if node is not None]
     yield body, after
     for number, node in enumerate(body):
-        follows = (*body[number + 1 :], *after)
+        follows = body, number, after
         if isinstance(node, Block):
-            yield from _lists(node.body, () if node.loop else follows)
+            yield from _lists(node.body, None if node.loop else follows)
         elif isinstance(node, Branch):
             for path in node.paths:
                 yield from _lists(path, follows)
         elif type(node).__name__ == "Try":
-            yield from _lists(node.body, ())
+            yield from _lists(node.body, None)
+
+
+def _after(body, number, after):
+    while True:
+        yield from body[number + 1 :]
+        if after is None:
+            return
+        body, number, after = after
 
 
 def _refusal(path):
@@ -323,6 +348,8 @@ def connect(project):
         if not project.is_test(path):
             streams.update(found.streams)
     for path, found in facts.items():
+        if found.cut:
+            project.partial(path, COMPLEX)
         for rule, line, column, certainty, api, question, what, stream in found.spots:
             if stream is not None:
                 refuses = REFUSING.search(stream) or not stream.endswith(STREAM)
