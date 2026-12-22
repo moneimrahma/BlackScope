@@ -30,7 +30,7 @@ PRIVATE = frozenset(
     "subscription billing card bank receipt refund message conversation chat thread "
     "inbox mail email note document doc file attachment upload patient appointment "
     "prescription diagnosis medical health employee salary payroll contract lead contact "
-    "address booking reservation cart wallet balance transfer credential secret token key "
+    "address booking reservation cart basket wallet balance transfer credential secret token key "
     "session notification invite invitation team organization organisation workspace tenant "
     "project report task todo ticket application candidate resume statement expense budget "
     "loan claim policy journal diary entry draft submission grade student enrollment profile "
@@ -40,7 +40,7 @@ PRIVATE = frozenset(
 OFTEN_PUBLIC = frozenset(
     "profile file upload attachment project team organization organisation document doc "
     "thread entry setting log contact address application report member chat task todo note "
-    "webhook key token policy".split()
+    "webhook key token policy notification".split()
 )
 KEPT = frozenset("session token log audit event migration".split())
 # One person's, as soon as people sign in.
@@ -93,7 +93,8 @@ class Operation:
     model: the name of the table or class. by_request: an id from the request chooses the
     record. tied: the signed-in user is part of the query. governed: rules in the database
     decide who may do this, as with a Supabase client that acts for the visitor. Without
-    asked, a neighbour that compares the owner is found by the model alone.
+    asked, a neighbour that compares the owner is found by the model alone. by_name: the
+    record is chosen by a name that everybody knows, such as a username.
     """
 
     kind: str
@@ -103,6 +104,7 @@ class Operation:
     tied: bool = False
     governed: bool = False
     asked: frozenset = frozenset()  # names under which the visitor sent the ids
+    by_name: bool = False
 
 
 @dataclass(slots=True)
@@ -150,6 +152,7 @@ class Facts:
     before: tuple = ()  # names of what stands in front, to compare it with neighbours
     partial: bool = False  # the user is looked up with an id, but not for every record
     handed: bool = False  # the whole request goes to something that is not shown
+    matched: bool = False  # what the visitor sent is compared with the stored record
 
 
 @dataclass(slots=True, frozen=True)
@@ -280,13 +283,13 @@ def _sign_in(facts, owned, has_sign_in, near=()):
                 level_open(operation.model) or not private(operation.model, owned)
             ):
                 continue
-            sure = level == 2
+            # Whoever knows several ids that belong together was given them, as in a link.
+            sure = level == 2 and not operation.by_name and not facts.matched
         else:
             sure = operation.kind != CREATE and (level or operation.by_request)
             # Reading a page may tidy up, but then nobody chooses what is changed.
-            sure = sure and (
-                operation.by_request or facts.method not in ("GET", "PAGE")
-            )
+            if facts.method in ("GET", "PAGE"):
+                sure = operation.by_request and (level or operation.kind == DELETE)
         sure = bool(sure and has_sign_in)
         rank = not sure, ORDER[operation.kind]
         if best is None or rank < best[0]:
@@ -330,12 +333,13 @@ def _compared(operation, near):
     )
 
 
-def _owner(facts, owned, many=False, near=()):
+def _owner(facts, owned, many=False, near=(), kept=()):
     if not facts.signed or facts.owner or facts.role or facts.secret or facts.unsure:
         return
     if SIGNING & {*words(facts.pattern), *words(facts.name)}:
         return  # here people show who they are
     seen = set()
+    around = any(o.tied and o.by_request for o in facts.operations)
     for operation in sorted(facts.operations, key=lambda o: ORDER[o.kind]):
         if operation.governed or operation.tied or not operation.by_request:
             continue
@@ -353,6 +357,8 @@ def _owner(facts, owned, many=False, near=()):
         # An app of some size without such a field has one user, or does not show it.
         sure = bool(operation.model in owned or not owned and mine and not many)
         sure |= beside and (operation.kind != READ or level > 0)
+        # The team is looked up here, and other routes look for the record in the team.
+        sure |= around and operation.kind != READ and operation.model in kept
         yield _result(
             OWNER,
             FOUND if sure and not (admin or facts.distant or facts.partial) else CHECK,
@@ -520,11 +526,11 @@ def _others(facts):
         )
 
 
-def _about(facts, others, owned, has_sign_in, many):
+def _about(facts, others, owned, has_sign_in, many, kept=()):
     """All results for one route."""
     role = _role(facts, others, owned)
     entrance = _sign_in(facts, owned, has_sign_in, others) or _beside(facts, others)
-    records = () if role else _owner(facts, owned, many, others)
+    records = () if role else _owner(facts, owned, many, others, kept)
     return [
         result
         for result in (entrance, _webhook(facts), role, *records, *_others(facts))
@@ -542,13 +548,16 @@ def judge(routes, owned=(), has_sign_in=None, failed=None):
     if has_sign_in is None:
         has_sign_in = any(facts.signed or facts.role for facts in routes)
     found, groups = {}, {}
+    kept = {o.model for f in routes for o in f.operations if o.tied and o.by_request}
     for facts in routes:
         groups.setdefault(facts.group or facts.place.path, []).append(facts)
     for facts in routes:
         near = groups[facts.group or facts.place.path]
         others = [f for f in near if f is not facts]
         try:
-            results = _about(facts, others, owned, has_sign_in, len(routes) > MANY)
+            results = _about(
+                facts, others, owned, has_sign_in, len(routes) > MANY, kept
+            )
         except Exception:
             if failed is None:
                 raise
@@ -556,8 +565,10 @@ def judge(routes, owned=(), has_sign_in=None, failed=None):
             continue
         for result in results:
             key = result.rule, result.place
-            if result.certainty == CHECK and result.method == "PAGE":
-                # Many pages that share one helper are one question.
+            shares = result.rule == SIGN_IN and result.severity == MEDIUM
+            if result.certainty == CHECK and (shares or result.method == "PAGE"):
+                # Many pages that share one helper are one question, and so are routes
+                # that all write down the same thing.
                 key = result.rule, result.steps[-1][0]
             if result.rule == SIGN_IN and not has_sign_in:
                 # Without any sign-in the app is one question, not one a route.

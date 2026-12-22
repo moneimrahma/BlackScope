@@ -1040,7 +1040,7 @@ export async function DELETE(req: Request, { params }) {
   await db.post.delete({ where: { id: params.postId } });
   return new Response(null, { status: 204 });
 }
-##### permission classes of the project|S O?
+##### permission classes of the project|S O
 === manage.py
 === requirements.txt
 django
@@ -1216,7 +1216,7 @@ def remove_own(key):
     allowed = invoice.owner_id == current_user.id
     if not allowed: abort(403)
     db.session.delete(invoice)
-##### the project is checked, the invoice is not|O?
+##### the project is checked, the invoice is not|O
 === app/api/route.ts
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
@@ -1701,7 +1701,7 @@ app.delete("/baskets/:id", async (req, res) => {
   res.json({ price });
 });
 
-##### another id that goes through a method|O? O?
+##### another id that goes through a method|O O?
 === app.js
 const express = require("express");
 const { requireAuth } = require("./auth");
@@ -1724,5 +1724,273 @@ app.delete("/c/:orderId", async (req, res) => {
   if (!order) return res.sendStatus(404);
   await prisma.invoice.deleteMany({ where: { orderId: req.params.orderId } });
   res.end();
+});
+##### a record that was found in the team first|
+=== package.json
+{"name":"notes","dependencies":{"next":"14","next-auth":"4","@prisma/client":"5"}}
+=== pages/api/auth/[...nextauth].ts
+import NextAuth from "next-auth";
+export const authOptions = { providers: [] };
+export default NextAuth(authOptions);
+=== pages/api/teams/[teamId]/notes/[id]/rename.ts
+import { getServerSession } from "next-auth/next";
+import prisma from "../../../../../../lib/prisma";
+import { authOptions } from "../../../../auth/[...nextauth]";
+export default async function handle(req, res) {
+  const session = await getServerSession(req, res, authOptions);
+  if (!session) return res.status(401).end();
+  const { teamId, id } = req.query as { teamId: string; id: string };
+  const member = await prisma.userTeam.findUnique({
+    where: { userId_teamId: { userId: session.user.id, teamId } },
+  });
+  if (!member) return res.status(403).end();
+  const note = await prisma.note.findUnique({ where: { id, teamId }, select: { id: true } });
+  if (!note) return res.status(404).end();
+  await prisma.note.update({ where: { id }, data: { title: req.body.title } });
+  const version = await prisma.version.findFirst({ where: { noteId: id } });
+  await prisma.version.update({ where: { id: version.id }, data: { file: req.body.file } });
+  return res.status(200).end();
+}
+=== pages/api/teams/[teamId]/notes/[id]/remove.ts
+import { getServerSession } from "next-auth/next";
+import prisma from "../../../../../../lib/prisma";
+import { authOptions } from "../../../../auth/[...nextauth]";
+export default async function handle(req, res) {
+  const session = await getServerSession(req, res, authOptions);
+  if (!session) return res.status(401).end();
+  const { teamId, id } = req.query as { teamId: string; id: string };
+  const member = await prisma.userTeam.findUnique({
+    where: { userId_teamId: { userId: session.user.id, teamId } },
+  });
+  if (!member) return res.status(403).end();
+  const note = await prisma.note.findUnique({ where: { id }, select: { id: true, teamId: true } });
+  if (!note || note.teamId !== teamId) return res.status(404).end();
+  await prisma.note.delete({ where: { id } });
+  return res.status(200).end();
+}
+##### one of three never looks whether the record is in the team|O
+=== package.json
+{"name":"notes","dependencies":{"next":"14","next-auth":"4","@prisma/client":"5"}}
+=== pages/api/auth/[...nextauth].ts
+import NextAuth from "next-auth";
+export const authOptions = { providers: [] };
+export default NextAuth(authOptions);
+=== pages/api/teams/[teamId]/notes/[id]/rename.ts
+import { getServerSession } from "next-auth/next";
+import prisma from "../../../../../../lib/prisma";
+import { authOptions } from "../../../../auth/[...nextauth]";
+export default async function handle(req, res) {
+  const session = await getServerSession(req, res, authOptions);
+  if (!session) return res.status(401).end();
+  const { teamId, id } = req.query as { teamId: string; id: string };
+  const member = await prisma.userTeam.findUnique({
+    where: { userId_teamId: { userId: session.user.id, teamId } },
+  });
+  if (!member) return res.status(403).end();
+  const note = await prisma.note.findUnique({ where: { id, teamId }, select: { id: true } });
+  if (!note) return res.status(404).end();
+  await prisma.note.update({ where: { id }, data: { title: req.body.title } });
+  const version = await prisma.version.findFirst({ where: { noteId: id } });
+  await prisma.version.update({ where: { id: version.id }, data: { file: req.body.file } });
+  return res.status(200).end();
+}
+=== pages/api/teams/[teamId]/notes/[id]/remove.ts
+import { getServerSession } from "next-auth/next";
+import prisma from "../../../../../../lib/prisma";
+import { authOptions } from "../../../../auth/[...nextauth]";
+export default async function handle(req, res) {
+  const session = await getServerSession(req, res, authOptions);
+  if (!session) return res.status(401).end();
+  const { teamId, id } = req.query as { teamId: string; id: string };
+  const member = await prisma.userTeam.findUnique({
+    where: { userId_teamId: { userId: session.user.id, teamId } },
+  });
+  if (!member) return res.status(403).end();
+  const note = await prisma.note.findUnique({ where: { id }, select: { id: true, teamId: true } });
+  if (!note || note.teamId !== teamId) return res.status(404).end();
+  await prisma.note.delete({ where: { id } });
+  return res.status(200).end();
+}
+=== pages/api/teams/[teamId]/notes/[id]/dark.ts
+import { getServerSession } from "next-auth/next";
+import prisma from "../../../../../../lib/prisma";
+import { authOptions } from "../../../../auth/[...nextauth]";
+export default async function handle(req, res) {
+  const session = await getServerSession(req, res, authOptions);
+  if (!session) return res.status(401).end();
+  const { teamId, id } = req.query as { teamId: string; id: string };
+  const member = await prisma.userTeam.findUnique({
+    where: { userId_teamId: { userId: session.user.id, teamId } },
+  });
+  if (!member) return res.status(403).end();
+  const version = await prisma.version.findFirst({ where: { noteId: id } });
+  if (!version) return res.status(404).end();
+  await prisma.version.updateMany({ where: { noteId: id }, data: { file: req.body.file } });
+  return res.status(200).end();
+}
+##### the folder is looked up inside the team|
+=== app/api/teams/[teamId]/rooms/[roomId]/route.ts
+import { auth } from "@/auth";
+import { prisma } from "@/lib/prisma";
+export async function PATCH(req: Request, { params }) {
+  const session = await auth();
+  if (!session) return new Response(null, { status: 401 });
+  const { folderId, name } = await req.json();
+  const team = await prisma.team.findUnique({
+    where: { id: params.teamId },
+    include: {
+      rooms: { where: { id: params.roomId } },
+      users: { where: { userId: session.user.id } },
+    },
+  });
+  if (!team || !team.users.length || !team.rooms.length) return new Response(null, { status: 403 });
+  await prisma.document.update({ where: { id: folderId, roomId: params.roomId }, data: { name } });
+  return new Response(null);
+}
+##### a record compared with its team in Python|O
+=== app.py
+from flask import Flask, abort, request
+from flask_login import current_user, login_required
+from .models import Invoice, Member, db
+app = Flask(__name__)
+def member(team_id):
+    if not Member.query.filter_by(user_id=current_user.id, team_id=team_id).first():
+        abort(403)
+@app.route("/t/<team_id>/a/<invoice_id>", methods=["DELETE"])
+@login_required
+def compared(team_id, invoice_id):
+    member(team_id)
+    invoice = Invoice.query.get_or_404(invoice_id)
+    if invoice.team_id != team_id:
+        abort(404)
+    Invoice.query.filter_by(id=invoice_id).delete()
+    return ""
+@app.route("/t/<team_id>/b/<invoice_id>", methods=["DELETE"])
+@login_required
+def open_to_all(team_id, invoice_id):
+    member(team_id)
+    Invoice.query.filter_by(id=invoice_id).delete()
+    return ""
+##### several ids from a link, and a field that is not stored|S?
+=== auth.ts
+export const { auth } = NextAuth({});
+=== app/api/links/index/route.ts
+import { prisma } from "@/lib/prisma";
+export async function POST(req: Request) {
+  const { linkId, viewId, roomId } = await req.json();
+  const visit = await prisma.order.findUnique({ where: { id: viewId, linkId }, include: { room: true } });
+  if (!visit || visit.roomId !== roomId) return new Response(null, { status: 404 });
+  visit.room.documents = visit.room.documents.filter((one) => one.open);
+  return Response.json(visit.room);
+}
+=== app/api/mine/route.ts
+import { auth } from "@/auth";
+import { prisma } from "@/lib/prisma";
+export async function GET() {
+  const session = await auth();
+  if (!session) return new Response(null, { status: 401 });
+  return Response.json(await prisma.order.findMany({ where: { userId: session.user.id } }));
+}
+##### a mongoose document is stored by save|S
+=== app.js
+const app = require("express")();
+const { requireAuth } = require("./auth");
+app.get("/mine", requireAuth, async (req, res) => res.json(await Invoice.find({ user: req.user.id })));
+app.post("/invoices/:id", async (req, res) => {
+  const invoice = await Invoice.findById(req.params.id);
+  invoice.paid = true;
+  await invoice.save();
+  res.end();
+});
+##### what a page keeps, a profile and news for everybody|S? S? S?
+=== app.py
+from flask import Flask, jsonify, request
+from flask_login import current_user, login_required
+from .models import Invoice, Installation, Notification, User, db
+app = Flask(__name__)
+@app.route("/mine")
+@login_required
+def mine():
+    return jsonify(Invoice.query.filter_by(user_id=current_user.id).all())
+@app.route("/updates")
+def updates():
+    Installation.query.filter_by(id=request.args["id"]).update({"seen": True})
+    return ""
+@app.route("/people/<username>")
+def person(username):
+    return jsonify(User.query.filter_by(username=username).first_or_404())
+@app.route("/news")
+def news():
+    return jsonify(Notification.query.all())
+##### a signature that is computed and compared, or only computed|S T
+=== app.js
+const app = require("express")();
+const { requireAuth } = require("./auth");
+app.get("/mine", requireAuth, async (req, res) => res.json(await Invoice.find({ user: req.user.id })));
+app.post("/webhooks/one", async (req, res) => {
+  const digest = crypto.createHmac("sha256", process.env.S).update(req.rawBody).digest("hex");
+  if (digest !== req.headers["x-signature"]) return res.sendStatus(401);
+  await Invoice.updateOne({ _id: req.body.id }, { paid: true });
+  res.end();
+});
+app.post("/webhooks/two", async (req, res) => {
+  const digest = crypto.createHmac("sha256", process.env.S).update(req.rawBody).digest("hex");
+  console.log(digest);
+  await Invoice.updateOne({ _id: req.body.id }, { paid: true });
+  res.end();
+});
+app.post("/coupon/:id", async (req, res) => {
+  const tag = crypto.createHmac("sha256", "tag").update("name").digest("hex");
+  if (req.body.coupon === "none") return res.end();
+  await Invoice.updateOne({ _id: req.params.id }, { tag });
+  res.end();
+});
+##### comparing the owner only to write it down|O O
+=== app.js
+const app = require("express")();
+const { isAuthorized } = require("./lib/security");
+const { solveIf } = require("./lib/tell");
+app.use("/basket", isAuthorized());
+app.get("/basket/mine", async (req, res) => res.json(await Basket.findOne({ where: { userId: req.auth.id } })));
+app.get("/basket/a/:id", async (req, res) => {
+  const basket = await Basket.findOne({ where: { id: req.params.id } });
+  if (basket.userId !== req.auth.id) console.log("somebody else");
+  res.json(basket);
+});
+app.get("/basket/b/:id", async (req, res) => {
+  const basket = await Basket.findOne({ where: { id: req.params.id } });
+  solveIf(() => { return basket.userId !== req.auth.id });
+  res.json(basket);
+});
+app.get("/basket/c/:id", async (req, res) => {
+  const basket = await Basket.findOne({ where: { id: req.params.id } });
+  if (basket.userId !== req.auth.id) deny(res);
+  res.json(basket);
+});
+app.get("/basket/d/:id", async (req, res) => {
+  const basket = await Basket.findOne({ where: { id: req.params.id } });
+  if (basket.userId !== req.auth.id) refuse();
+  res.json(basket);
+});
+function refuse() { throw new Error("no"); }
+=== lib/security.ts
+import expressJwt from 'express-jwt'
+export const isAuthorized = () => expressJwt(({ secret: publicKey }) as any)
+=== lib/tell.ts
+export const solveIf = function (criteria: () => any) { if (criteria()) { tell() } }
+function tell() { console.log("seen") }
+##### a price for members is no role|O
+=== app.js
+const app = require("express")();
+const { requireAuth } = require("./auth");
+app.delete("/orders/:id", requireAuth, async (req, res) => {
+  const order = await Order.findByPk(req.params.id);
+  const price = req.user.role === "gold" ? order.reduced : order.price;
+  await Order.destroy({ where: { id: req.params.id } });
+  res.json({ price });
+});
+app.get("/orders", requireAuth, async (req, res) => {
+  const where = req.user.role === "admin" ? {} : { userId: req.user.id };
+  res.json(await Order.findAll({ where }));
 });
 """

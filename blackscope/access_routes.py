@@ -105,6 +105,8 @@ BY_USER = re.compile(
 RIGHTS = re.compile("(?i)admin|role|permission|superuser")
 REFLECTS = frozenset(("get", "getAll", "getAllAndOverride", "getAllAndMerge"))
 SHORT = re.compile("_?(?:id|Id|ID)$")
+HANDLES = re.compile("(?i)(?:user|local|nick|screen|display)_?name|handle|slug|nick")
+PEOPLE = frozenset(("user", "account", "profile", "member", "person", "author"))
 KEPT_KINDS = (READ, CREATE, UPDATE, DELETE, FILE, PROGRAM)
 MAY_CHECK = re.compile(
     "(?i)with|guard|check|user|middleware|secure|private|only|auth|gate|protect|access|deny"
@@ -2271,6 +2273,8 @@ class App:
                     bool({USER, CRED} & query.marks),
                     query.governed,
                     query.asked,
+                    query.model.rpartition("_")[2] in PEOPLE
+                    and any(HANDLES.fullmatch(k.split("__")[0]) for k in query.keys),
                 )
                 noted.append((query, operation))
                 facts.operations.append(operation)
@@ -2280,13 +2284,23 @@ class App:
                     # nothing. That says something about this id only.
                     if REQ in query.marks:
                         scoped.append(query)
+        # An id that was looked up together with one that the visitor may use is his too.
+        allowed = {name for query in scoped for name in query.asked}
+        links = [q.asked for q in seen.queries if q.kind == READ] + [*seen.links]
+        for _ in links:
+            more = {name for link in links if link & allowed for name in link}
+            if more <= allowed:
+                break
+            allowed |= more
+        named = all(query.asked for query in scoped)
         for query, operation in noted:
             for other in scoped:
                 if operation.tied or not operation.by_request:
                     continue
                 if (
-                    query.model == other.model
-                    or query.asked & other.asked
+                    query.asked & allowed
+                    or query.model == other.model
+                    and not (query.asked and other.asked)
                     # The records of a class of views are chosen by its address.
                     or any(query is one for one in entry.extra)
                     # Reading is often how the other look-up gets what it needs.
@@ -2294,8 +2308,9 @@ class App:
                     and not (query.asked and other.asked)
                 ):
                     operation.tied = True
-        facts.partial = bool(scoped)
-        facts.handed = seen.handed
+            named &= bool(operation.tied or not operation.by_request or query.asked)
+        facts.partial = bool(scoped) and not named
+        facts.handed, facts.matched = seen.handed, bool(seen.links)
         facts.signed |= seen.signed or entry.signed
         facts.role |= seen.role or entry.role
         facts.secret, facts.owner = seen.secret, seen.owner or entry.owner
