@@ -7,6 +7,9 @@
 - [Local selection](prompt-injection-defenses.md#optional-local-selection)
   tests use a synthetic protocol fixture, not a verified LLM. The client
   cannot enforce service isolation, prevent forwarding or verify deletion.
+- [Suggestions](findings.md#decide-what-to-look-at-next) sort by what sources
+  reported. The one small local model tested did not beat the fixed rules at
+  ordering or recognizing duplicates, and missed most unsupported claims.
 - Withdrawal and expiry block use but not [private housekeeping](assessment-workflow.md#private-retention).
   Checks are not atomic with I/O. Use one writer. Deletion can be interrupted,
   retains the ID and does not erase backups or original inputs.

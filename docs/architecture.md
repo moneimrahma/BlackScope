@@ -19,6 +19,9 @@ the following modules locally:
   `interpretation` projects one eligible observation and validates an advisory
   selection. Only explicit local consent enables `local_chat` (Unix socket).
   No response can modify a finding, draft, approval or collector setting.
+- `findings_triage`: order items, compare pairs and check claims with fixed
+  rules. `findings_advice` builds one bounded request and turns a valid answer
+  into choices. `findings_suggest` prints both. None of them writes.
 - `reporting`: render Markdown from the same record as private JSON. Generate
   the separate educational outline from a validated rule, not report text.
 - `retention`: validate sealed records at their historical times for private

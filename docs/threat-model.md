@@ -36,6 +36,11 @@ allows a minimal request to a same-user Unix socket. Peer ownership does not
 authenticate service code. Independently ensure the service is offline and
 does not retain requests. No backend is launched or sandboxed by the client.
 
+For imported findings the same socket can receive facts about up to eight
+entries, and sanitized text after a second confirmation tied to the exact
+request. Assume the service and any text in a finding are hostile: the answer
+can only be a wrong choice among fixed ones, printed as unverified.
+
 **Failure handling:** reject unknown data rather than silently accepting partial
 results. Pair rollback handles ordinary second-write errors, not power loss,
 directory durability or concurrent writers. A live attempt is consumed even if

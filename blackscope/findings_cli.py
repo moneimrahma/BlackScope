@@ -2,7 +2,7 @@
 
 import sys
 
-from . import findings_export, findings_store
+from . import findings_export, findings_store, findings_suggest
 from .findings_checks import view
 from .findings_state import STATES, item_id
 from .policy import Denied, encode, require
@@ -75,6 +75,7 @@ def register(commands):
                 action="store_true",
                 help="print one format instead of writing files",
             )
+    findings_suggest.register(add)
     for name, text in ACTIONS.items():
         command = add(name, text)
         command.add_argument(
@@ -186,6 +187,8 @@ def _duplicates_text(result):
 
 def _execute(args):
     command = args.findings_command
+    if command == "suggest":
+        return findings_suggest.run(args), None
     if command == "init":
         key = findings_store.initialize(args.authorization)
         return {"record_id": key}, [key]
