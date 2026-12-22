@@ -400,10 +400,8 @@ def finish_signature(asked):
     algorithm = scheme(asked, None, key) if owner.algorithm is None else None
     if not known and not algorithm:
         return
-    for use in owner.uses:
-        asked.absorb(use, True)
     asked.api, hashed, place = owner.data[INSIDE]
-    operate(
+    found = operate(
         asked,
         key,
         SIGNATURE,
@@ -411,6 +409,9 @@ def finish_signature(asked):
         hashed=hashed,
         place=place,
     )
+    for use in owner.uses:
+        if use is not found:
+            asked.absorb(use, True)
 
 
 def same(asked):

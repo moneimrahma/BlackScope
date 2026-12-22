@@ -310,6 +310,27 @@ class Project(Code):
             },
         )
 
+    def test_a_signature_with_a_key_of_another_file_keeps_its_weak_hash(self):
+        found = self.found(
+            {
+                "keys.js": NODE + "export const pair = "
+                'generateKeyPairSync("rsa", { modulusLength: 3072 });\n',
+                "use.js": 'import { createSign, createVerify } from "node:crypto";\n'
+                'import { pair } from "./keys.js";\nexport const mark = (data) =>\n'
+                'createSign("RSA-SHA1").update(data).sign(pair.privateKey);\n'
+                "export const look = (data, given) =>\n"
+                'createVerify("SHA1").update(data).verify(pair.publicKey, given);\n',
+            }
+        )
+        self.assertEqual(
+            found,
+            {
+                ("keys.js", 2): [("RSA", 3072, LONG)],
+                ("use.js", 4): [("RSA", None, SHORT)],
+                ("use.js", 6): [("RSA", None, SHORT)],
+            },
+        )
+
     def test_a_key_that_is_only_handed_out_is_reported_once(self):
         found = self.found(
             {
