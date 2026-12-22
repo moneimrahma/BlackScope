@@ -6,9 +6,11 @@ from all files is judged together.
 """
 
 import pickle
+import time
 from collections import Counter
 
 from . import (
+    crypto_project,
     crypto_registry,
     crypto_settings,
     dependency_check,
@@ -20,7 +22,7 @@ from . import (
     workers,
 )
 from .crypto_analysis import FAILED, MAX_SOURCE, UNSUPPORTED
-from .crypto_scan import MAX_HINTS, MAX_USES, written
+from .crypto_scan import MAX_USES, Hints, Links, is_test, written
 from .crypto_walk import LANGUAGES, OTHER, Walk
 
 LIMIT = "result-limit"
@@ -69,11 +71,17 @@ def _numbers(chosen):
 
 
 def examine(path, content, analyzer, detectors):
-    """Everything one file shows alone: (analysis, written results, facts, problem)."""
-    analysis = result = None
+    """Everything one file shows alone: (analysis, written results, links, facts,
+    problem). links: what crypto_project needs to follow it together with others."""
+    analysis = result = links = None
     if analyzer is not None:
         chosen = crypto_registry.ANALYZERS[analyzer]
         analysis = crypto_registry.analyze(chosen, path, content)
+        links, _ = crypto_registry.guarded(
+            lambda: crypto_project.shows(path, analysis, content)
+        )
+        if links:
+            links = links[0], pickle.dumps(links[1], -1)
         if not hasattr(chosen, "connect"):
             analysis, result = None, written(path, analysis)
     facts, problem = {}, None
@@ -82,7 +90,7 @@ def examine(path, content, analyzer, detectors):
         facts, problem = weakness_scan.examine(path, chosen, content)
         # They stay packed until they are judged, which takes far less memory.
         facts = {name: pickle.dumps(value, -1) for name, value in facts.items()}
-    return analysis, result, facts, problem
+    return analysis, result, links, facts, problem
 
 
 class _Packed:
@@ -122,19 +130,17 @@ class _Outcome:
 
     def __init__(self):
         self.problems, self.learned, self.parts = {}, set(), Counter()
-        self.entries, self.hints, self.told, self.full = [], [], 0, False
+        self.entries, self.hints, self.full = [], Hints(), False
 
     def problem(self, path, reason):
         if reason:
             self.problems.setdefault(path, reason)
 
-    def cryptography(self, path, found, hints, problem):
+    def cryptography(self, path, found, problem):
         room = MAX_USES - len(self.entries)
         if len(found) > room:
             found, problem, self.full = found[:room], LIMIT, True
         self.entries += found
-        self.hints += hints[: MAX_HINTS - len(self.hints)]
-        self.told += len(hints)
         if found:
             self.learned.add(path)
         self.problem(path, problem)
@@ -156,6 +162,7 @@ class _Outcome:
 def _read(walk, jobs, progress):
     """Read every file. Return what it showed, apart for both kinds."""
     outcome, facts, paths, languages, together = _Outcome(), {}, [], {}, {}
+    alone, links, held = {}, Links(), 0
     with crypto_registry.keeping() as kept, workers.Crew(examine, jobs) as crew:
         batches = _batches(walk, languages, outcome.problems)
         for (path, _, analyzer, _), result in crew.results(batches):
@@ -166,7 +173,9 @@ def _read(walk, jobs, progress):
             if result is None:
                 outcome.problem(path, FAILED)
                 continue
-            analysis, found, some, problem = result
+            analysis, found, linked, some, problem = result
+            if linked:
+                links.add(path, linked, len(linked[1]))
             for name, value in some.items():
                 facts.setdefault(name, {})[path] = value
             if some:
@@ -175,7 +184,15 @@ def _read(walk, jobs, progress):
             if analysis is not None:
                 together.setdefault(analyzer, {})[path] = analysis
             elif found is not None:
-                outcome.cryptography(path, *found)
+                some, hints, problem = found
+                held += len(some)
+                alone[path] = ([], LIMIT) if held > MAX_USES else (some, problem)
+                outcome.hints.set(path, [] if held > MAX_USES else hints)
+    for path, (found, hints, problem) in _connect(links, jobs):
+        alone[path] = found, problem
+        outcome.hints.set(path, hints)
+    for path, found in alone.items():
+        outcome.cryptography(path, *found)
     for number, analyses in together.items():
         # Settings files can include each other, so they are judged together.
         _, wrong = crypto_registry.guarded(
@@ -185,8 +202,63 @@ def _read(walk, jobs, progress):
         for path, analysis in analyses.items():
             if wrong:
                 analysis.problem = analysis.problem or wrong
-            outcome.cryptography(path, *written(path, analysis))
-    return outcome, facts, paths, languages
+            found, hints, problem = written(path, analysis)
+            outcome.hints.set(path, hints)
+            outcome.cryptography(path, found, problem)
+    return outcome, facts, paths, languages, links.alone
+
+
+def _spread(jobs):
+    """For crypto_project.connect: follow the files in several processes."""
+
+    def begin(project):
+        spent = [0]
+
+        def work(number, names):
+            start = time.process_time()
+            found = crypto_project.examine(
+                project, crypto_registry.guarded, number, names
+            )
+            return found, time.process_time() - start
+
+        def run(todo):
+            late = []
+
+            def batches():
+                for number, names in todo:
+                    if spent[0] < crypto_project.MAX_SECONDS * jobs:
+                        yield [(number, names)]
+                    else:
+                        late.append(number)
+
+            with workers.Crew(work, jobs) as crew:
+                for (number, _), result in crew.results(batches()):
+                    found, seconds = result or (None, 0)
+                    spent[0] += seconds
+                    yield number, found
+            yield from ((number, None) for number in late)
+
+        return run
+
+    return begin
+
+
+def _connect(links, jobs):
+    """Follow cryptography from file to file. Yield (path, written results) of what that
+    changed. Files not followed with all that belongs to them go to links.alone."""
+    for language in links.languages():
+        packed = links.held.pop(language)
+        files = [workers.plain(data) for data in packed.values()]
+        known = {p: workers.plain(d) for p, d in links.known(language).items()}
+        known = {path: value for path, value in known.items() if value}
+        some, cut = crypto_project.connect(
+            language, files, known, crypto_registry.guarded, _spread(jobs), is_test
+        )
+        links.alone += cut
+        for file in some:
+            found = written(file.path, file.analysis)
+            if found[2] != FAILED:
+                yield file.path, found
 
 
 def _judge(facts, paths, unread, jobs):
@@ -229,7 +301,7 @@ def scan(directory, *, private=None, left_out=None, jobs=1, progress=lambda text
     walk = Walk(directory, private, _Both)
     if left_out:
         walk.add(left_out)
-    outcome, facts, paths, languages = _read(walk, jobs, progress)
+    outcome, facts, paths, languages, alone = _read(walk, jobs, progress)
     progress("Following values from file to file")
     unread = {entry["path"]: entry["reason"] for entry in walk.entries}
     found, failed, parts = _judge(facts, paths, unread | outcome.problems, jobs)
@@ -252,8 +324,9 @@ def scan(directory, *, private=None, left_out=None, jobs=1, progress=lambda text
         "cryptography_only": dict(sorted(only.items())),
         "advisories": dependency_check.ages(facts.get(dependency_check.NAME, ())),
         "entries": outcome.entries,
-        "hints": outcome.hints,
-        "hint_count": outcome.told,
+        "hints": outcome.hints.all(),
+        "hint_count": outcome.hints.count(),
+        "alone": sorted(alone),
         "read_in_part": dict(sorted(outcome.parts.items())),
         "files": {
             "found": walk.found,

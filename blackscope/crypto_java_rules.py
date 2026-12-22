@@ -12,6 +12,7 @@ from .crypto_analysis import COMPLEX, DEFAULT, LOADED_KEY
 from .crypto_catalog import CERTIFICATE, EXCHANGE, SIGNATURE, UNKNOWN, Named
 from .crypto_flow import (
     ANY_OBJECT,
+    ENOUGH,
     Attr,
     Lit,
     Many,
@@ -25,6 +26,7 @@ from .crypto_flow import (
     merged,
     options,
     result,
+    unseen,
 )
 from .crypto_java_syntax import CONCAT, HANDED, LISTED, QUIET, TYPED
 
@@ -456,9 +458,36 @@ def describe(text):
     return {}
 
 
+def _fitting(data, use):
+    """What a setting says, without sizes that came with the name of another algorithm.
+
+    A helper such as make(name, size) gets both in one call.
+    """
+    if use.caller is None or "sizes" not in data:
+        return data
+    others = data["siblings"](use.caller) - {id(use.caller)}
+    if not others:
+        return data
+    kept = [
+        o for o in options(data["sizes"]) if id(getattr(o, "place", 0)) not in others
+    ]
+    data = {k: v for k, v in data.items() if k not in ("key_bits", "curve")}
+    sizes = [o.value for o in kept if isinstance(o, Lit) and type(o.value) is int]
+    if sizes and (min(sizes) < ENOUGH or not unseen(merged(*kept))):
+        data |= _sized(min(sizes))
+    return data
+
+
+def _sized(size):
+    curve = {"curve": CURVE_SIZES[size]} if size in CURVE_SIZES else {}
+    return {"key_bits": size, **curve}
+
+
 def settle(uses, found, dropped=()):
     """Give a key the size, curve or set that it was set to. Of several, the weakest."""
+    every = found
     for use in uses:
+        found = [_fitting(data, use) for data in every]
         for name, known, rank in (
             ("key_bits", FINITE, None),
             ("curve", ("EC", "ECDSA", "ECDH"), catalog.CURVE_BITS.get),
@@ -483,9 +512,9 @@ def spec(asked, value):
     data = {}
     size = smallest(asked, value)
     if size is not None:
-        data = {"key_bits": size}
-        if size in CURVE_SIZES:
-            data["curve"] = CURVE_SIZES[size]
+        data = _sized(size)
+        if isinstance(value, Many):
+            data |= {"sizes": value, "siblings": asked.flow.siblings}
         return data
     for option in options(value):
         if isinstance(option, Thing) and option.kind == SPEC:
@@ -530,16 +559,23 @@ def initialize(asked):
             return owner
         owner.data["settings"] = [*kept, new]
         flow._put(owner.data, "now", new)
-        _settle(owner, dropped)
+        _settle(flow, owner, dropped)
     return owner
 
 
-def _settle(owner, dropped=()):
+def _settle(flow, owner, dropped=()):
     """Give the uses of a generator what its settings say, and say if one is unsure."""
     settings, noted = owner.data["settings"], owner.data.get("noted")
     for use in owner.uses if noted else ():
         use.note = (use.note or "").removesuffix(ANY_OBJECT).rstrip() or None
     settle(owner.uses, [s.data for s in settings], [s.data for s in dropped])
+    for use in owner.uses:
+        # The same call can run on several paths, and make a generator on each.
+        sizes = flow.sizes.setdefault(id(use), {})
+        sizes[id(owner)] = owner, use.parameters.get("key_bits")
+        least = min((s for _, s in sizes.values() if s), default=None)
+        if least is not None:
+            use.parameters["key_bits"] = least
     owner.data["noted"] = any(setting.unsure for setting in settings)
     for use in owner.uses if owner.data["noted"] else ():
         if not (use.note or "").endswith(ANY_OBJECT):
@@ -575,7 +611,7 @@ def generators(flow, value):
     return found
 
 
-def handed(owner):
+def handed(flow, owner):
     """A key is made, or something else gets the generator: its settings count now."""
     fresh = [s for s in options(owner.data.get("now")) if not s.used]
     known = owner.data.get("settings", ())
@@ -583,12 +619,12 @@ def handed(owner):
         setting.used = True
     if missing := [s for s in fresh if s not in known]:
         owner.data["settings"] = [*known, *missing]
-        _settle(owner)
+        _settle(flow, owner)
 
 
 def generates(asked):
     if isinstance(asked.owner, Thing):
-        handed(asked.owner)
+        handed(asked.flow, asked.owner)
     return same(PAIR)(asked)
 
 
@@ -603,6 +639,8 @@ def sized_spec(index):
     def rule(asked):
         size = smallest(asked, asked.value(index))
         data = {"key_bits": size, "unsure": asked.unsure}
+        if isinstance(asked.value(index), Many):
+            data |= {"sizes": asked.value(index), "siblings": asked.flow.siblings}
         return Thing(SPEC, data=data if size else {})
 
     return rule
@@ -870,19 +908,38 @@ def _known_lists(asked):
 
 
 def _add(asked):
+    """add(value) and add(place, value). Which entries were there before can depend on
+    a condition."""
     _mentioned(asked)
     for known in _known_lists(asked):
-        if len(known.values) < MAX_ITEMS:
-            known.values += asked.args[-1:]
-        else:
+        asked.flow.grow(known, asked.args[-1:], len(asked.args) > 1)
+        if known.added > MAX_ITEMS:
             asked.flow.problem = COMPLEX
+
+
+def _add_all(asked):
+    """addAll(list) and addAll(place, list)"""
+    more = asked.flow.listed(asked.value(len(asked.args) - 1))
+    for known in _known_lists(asked):
+        asked.flow.grow(known, more, len(asked.args) > 1)
+
+
+def _set(asked):
+    place = whole(asked.value(0))
+    for known in _known_lists(asked):
+        if len(asked.args) == 2:
+            known.values = [
+                merged(value, asked.args[1]) if place in (None, index) else value
+                for index, value in enumerate(known.values)
+            ]
 
 
 def _get(asked):
     """A known position gives its value. Any other is a choice made at run time."""
     lists, place = _known_lists(asked), whole(asked.value(0))
     if place is not None:
-        return merged(*[o.values[place] for o in lists if place < len(o.values)])
+        known = [o for o in lists if place < len(o.values) or o.own is not None]
+        return merged(*[o.values[min(place, len(o.values) - 1)] for o in known])
     found = merged(*[value for o in lists for value in o.values])
     return replace(found, picked=True) if isinstance(found, Many) else found
 
@@ -1179,7 +1236,7 @@ def _recipient(purpose):
     """A message for the holder of a key, whose type only the key can show."""
 
     def rule(asked):
-        if not any(key.uses for key in used_for(asked, purpose)):
+        if not asked.near(*used_for(asked, purpose)):
             asked.report(UNKNOWN, purpose, note=HIDDEN)
 
     return rule
@@ -1230,7 +1287,7 @@ def jose(purpose, *places, kind=None, texts=True):
 def _signed_token(asked):
     """signWith(key, algorithm), signWith(algorithm, key) or signWith(key)."""
     keys = used_for(asked, SIGNATURE)
-    found = [n for v in asked.args for t in asked.names(v) if (n := read_jose(t))]
+    found = _token_names(asked)
     if not found and isinstance(asked.owner, Thing):
         found = _by_key(asked, keys, SIGNATURE)
     for named in catalog.distinct(found):
@@ -1238,9 +1295,20 @@ def _signed_token(asked):
     return asked.owner
 
 
+def _token_names(asked):
+    """What the arguments name. Which object a key belongs to does not matter then."""
+    found = []
+    for value in asked.args:
+        before = asked.unsure
+        some = [named for t in asked.names(value) if (named := read_jose(t))]
+        asked.unsure = asked.unsure if some else before
+        found += some
+    return found
+
+
 def _by_key(asked, keys, purpose):
     """Without a named algorithm the key decides."""
-    if any(key.uses for key in keys):
+    if asked.near(*keys):
         return []
     curved, symmetric = ("ECDSA", "HMAC") if purpose == SIGNATURE else ("ECDH", "AES")
     found = [
@@ -1248,13 +1316,17 @@ def _by_key(asked, keys, purpose):
         if key.algorithm == SYMMETRIC
         else read_key("XDH")
         if key.algorithm == "XDH"
+        else Named(UNKNOWN, purpose, note=HIDDEN)
+        if key.algorithm == UNKNOWN
         else Named(curved if key.algorithm == "EC" else key.algorithm, purpose)
         for key in keys
         if key.algorithm
     ]
     if found:
         return found
+    before = asked.unsure
     if not keys and asked.texts(asked.value(0)):
+        asked.unsure = before  # every text is a key for HMAC
         return [Named("HMAC")]
     return [Named(UNKNOWN, purpose, note=HIDDEN)]
 
@@ -1273,7 +1345,7 @@ def _checked_token(purpose):
 
 def _encrypted_token(asked):
     keys = used_for(asked, EXCHANGE)
-    found = [n for v in asked.args for t in asked.names(v) if (n := read_jose(t))]
+    found = _token_names(asked)
     if not found and isinstance(asked.owner, Thing):
         found = _by_key(asked, keys, EXCHANGE)
     for named in catalog.distinct(found):
@@ -2232,6 +2304,8 @@ RULES = Rules(
             "signWith": _signed_token,
             "encryptWith": _encrypted_token,
             "add": _add,
+            "addAll": _add_all,
+            "set": _set,
             "get": _get,
             # Names of the JDK. The text must be known, because the object is not.
             "setEnabledProtocols": _on_any(_protocols),
