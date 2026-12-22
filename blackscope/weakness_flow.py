@@ -24,13 +24,13 @@ from .crypto_analysis import FAILED
 from .weakness import CHECK, FOUND, MAX_STEPS, Step, Weakness
 from .weakness_rules import (
     ANY,
-    COMMAND,
     FOLDER,
     HOST,
     START,
     TAGS,
     TEXT,
     WHOLE,
+    WORDED,
     Clean,
     Rules,
     Source,
@@ -45,6 +45,7 @@ from .weakness_units import (
     MADE,
     NO_DOTS,
     NOTHING,
+    OAUTH,
     PLACES,
     POSTED,
     SERVER_MADE,
@@ -68,11 +69,16 @@ MAX_CHAIN = 3
 # What only those who build or run the project start. They choose the values themselves.
 OWN = re.compile(
     r"(?i)(?:^|/)(?:migrations?|alembic|scripts?|tools?|bin|hack|dev|ci|build|benchmarks?|"
-    r"commands|vendor|libs?/js|js/libs?|third_party|examples?|docs?|\.[a-z][^/]*)/|"
+    r"commands|vendor|libs?/js|js/libs?|third_party|examples?|docs?|gulp|\.[a-z][^/]*)/|"
     r"(?:^|/)(?:setup|conftest|fabfile|noxfile|tasks|release)\.py$|\.stories\.[jt]sx?$|"
-    r"\.min\.js$"
+    r"(?:^|/)(?:gruntfile|gulpfile|build|[\w-]+\.config)\.[cm]?[jt]s$|\.min\.js$"
 )
 UNSEEN = "A value arrives here, and the code does not show from where"
+COMMAND = re.compile(
+    r"[\s(]*(?:select|insert\s+(?:into|or|ignore)|update|delete\s+from|with\s+\w+|"
+    r"replace\s+into|(?:create|drop|alter|truncate)\s+\w+|merge\s+into|call|exec)\s",
+    re.IGNORECASE,
+)
 WHO = "Who can set this value? If it is not only you, it has to be checked or escaped."
 ASKED = {
     "sql-injection": "A value becomes part of the text of an SQL command",
@@ -83,7 +89,8 @@ ASKED = {
 }
 LOADS = "unsafe-deserialization"  # all of the value counts, and not a part of a text
 # The scan stops a detector after 60. What was found until then is kept.
-SECONDS = 45
+SECONDS = 54
+FIRST = 42  # for the first turn, after which the results so far are worked out again
 # With more functions than this, those that nothing asks for are left aside.
 MANY = 4000
 MEMORY = crypto_registry.MEMORY * 3 // 4
@@ -98,12 +105,8 @@ KEPT = (
     "it has to be checked."
 )
 STORED = "Who can write this record? If it is not only you, check or escape the value."
-SQL = re.compile(
-    r"(?i)\s*\(?(?:select|insert\s+into|insert\s+or|update|delete\s+from|with|create|drop|"
-    r"alter|truncate|replace\s+into|merge\s+into|pragma|set|show|describe|explain|copy|"
-    r"grant|call|exec)\s"
-)
 MAX_KINDS = 6
+CLIENT = "Is this compared with the addresses that the client registered?"
 LEADS = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#\\]+[/?#]")
 # Reads one entry of what it is called on.
 READS = frozenset(("get", "pop", "getlist", "get_all", "getAll"))
@@ -116,6 +119,7 @@ CARRIES = frozenset(("input", "param", "unit"))
 CLEAN = Clean()
 # x.startsWith("/") && !x.startsWith("//")
 SLASHED = frozenset(("raw", "query", "body", "field", "input"))
+CALLED = "()"  # in the path of a parameter: what it gives if it is called
 # Parts of an address in which a framework lets no other text through.
 NUMBERS = frozenset(("int", "float", "uuid", "any"))
 # Between two slashes there is no slash, but there can be two dots.
@@ -187,6 +191,7 @@ def together(first, second):
     merged.passes = first.passes | second.passes
     merged.proves = first.proves or second.proves
     merged.member = first.member or second.member
+    merged.says = first.says or second.says
     merged.settles = first.settles or second.settles
     merged.excused = first.excused or second.excused
     merged.builders = first.builders + second.builders
@@ -255,7 +260,7 @@ class Flow:
     def __init__(self, project):
         self.project = project
         self.rules = rules()
-        self.start = time.process_time()
+        self.start, self.limit = time.process_time(), SECONDS
         self.used, self.looks, self.full_up = crypto_registry._memory(), 0, False
         self.files, self.linked = {}, {}
         for path, found in project.facts(NAME).items():
@@ -317,14 +322,18 @@ class Flow:
         self.order = {key: number for number, key in enumerate(units)}
         if len(units) > MANY:
             self.aside = set(units) - self.first_needed()
-        if self.settle([unit for unit in units if unit not in self.aside]):
-            self.aside = set()
+        self.limit = FIRST
+        done = self.settle([unit for unit in units if unit not in self.aside])
+        self.limit, self.aside = SECONDS, set()
+        if done:
             self.reporters |= {entry[0].id for entry in self.unclear()}
-            if self.reporters:
-                needed = self.behind_results()
-                self.forget()
-                if self.settle([unit for unit in units if unit in needed]):
-                    self.ask()
+        if self.reporters and not self.full_up:
+            needed, before = self.behind_results(), self.found
+            self.forget()
+            if not self.settle([unit for unit in units if unit in needed]):
+                self.found = {**before, **self.found}
+            elif done:
+                self.ask()
         return self.grouped([self.found[key] for key in sorted(self.found, key=repr)])
 
     @staticmethod
@@ -443,8 +452,10 @@ class Flow:
                 _, base, path, _, lead, clean = item
                 front = lead.replace(UNKNOWN, "").strip(" \"'`(")
                 if (
-                    sink.check
-                    or sink.part != ANY
+                    CALLED in path
+                    or sink.check
+                    or sink.part not in (ANY, WORDED)
+                    or not reaches(sink.part, True, lead)
                     or clean & {SIGNED, HANDLED}
                     or not front
                     and sink.rule != LOADS
@@ -581,7 +592,7 @@ class Flow:
         self.looks += 1
         if self.looks % 256 == 0 and crypto_registry._memory() > self.used + MEMORY:
             self.full_up = True
-        return self.full_up or time.process_time() - self.start > SECONDS
+        return self.full_up or time.process_time() - self.start > self.limit
 
     def settle(self, units):
         """Work on units until nothing changes. Returns whether the time was enough."""
@@ -1526,7 +1537,7 @@ class Flow:
                 item[1][0] != "new" or self.method(item[1][1:], name) != unit.id
             ):
                 continue  # not an object that has this method
-            for found in self.compose(((), None, path, True, "", NOTHING), item):
+            for found, _ in self.opened(((), None, path, True, "", NOTHING), item):
                 at, own, inner, exact, *_ = found
                 if at or not exact:
                     continue
@@ -1607,7 +1618,8 @@ class Flow:
                 before = None
                 if receiver is not None:
                     before = self.same(unit, site, target[1]) or {receiver: ()}
-                some = self.enter(unit, site, target[1], before, args, named)
+                own = self.called_back(unit, site, target, receiver)
+                some = self.enter(unit, site, target[1], before, args, named, own)
                 self.filled(unit, number, site, target[1], before, args, named)
                 proven = rules.proves and rules.proves(self, self.units[target[1]], "")
                 if proven:
@@ -1631,9 +1643,44 @@ class Flow:
             found[item] = trail
         return found
 
+    def called_back(self, unit, site, target, receiver):
+        """The entry for what a function gives that this one got as a parameter. Only
+        who handed it over knows that, as for fn in retry(fn)."""
+        if receiver is None or self.units[target[1]].owner:
+            return None
+        base = receiver[1]
+        if base[0] != "param" or base[1] != unit.id:
+            return None
+        for item in self.solve(unit, site.func):
+            at, own, path, exact, *_ = item
+            if own == base and exact and not at and target in self.handed(base, path):
+                return entry(base, (*path, CALLED)[: weakness_units.MAX_PATH])
+        return None
+
+    def opened(self, outer, inner, depth=0):
+        """(entry, way): compose, and what a function gives that was handed over."""
+        at, _, path, exact, lead, clean = outer
+        if CALLED not in path:
+            for one in self.compose(outer, inner):
+                yield one, ()
+            return
+        cut = path.index(CALLED)
+        for one in self.compose(((), None, path[:cut], True, "", NOTHING), inner):
+            if one[1][0] in ("param", "input"):
+                for found in self.compose((at, None, path[cut:], *outer[3:]), one):
+                    yield found, ()
+            elif one[1][0] == "unit" and not one[0] and not one[2] and depth < 4:
+                made, rest = one[1][1], (at, None, path[cut + 1 :], *outer[3:])
+                self.use("returns", made)
+                for known, trail in [*self.returns.get(made, {}).items()]:
+                    if known[1][:2] != ("param", made):
+                        for found, way in self.opened(rest, known, depth + 1):
+                            yield found, way or trail
+
     def bind(self, callee, receiver, args, named):
         """{number of the parameter: value}"""
         found, position = defaultdict(dict), 0
+        sure = True  # whether no list of unknown length came before
         if receiver is not None:
             found[0].update(receiver)
             position = 1
@@ -1645,17 +1692,25 @@ class Flow:
                         continue
                     if callee.params[number] in named:
                         continue
-                    if number == callee.rest:
+                    if sure and number == callee.rest == position:
+                        some = value  # one list becomes the other
+                    elif number == callee.rest:
                         some = self.remaining(value, number - position)
+                        if not sure:
+                            some = self.listed(self.inside(some), EVERY)
+                    elif sure:
+                        some = self.inside(value, str(number - position))
                     else:
-                        some = self.inside(value, number - position)
+                        some = self.inside(value)
                     for item, trail in some.items():
                         add(found[number], item, trail)
+                sure = sure and self.length(value) > 0
                 position += self.length(value)
                 continue
             number, lead = min(position, max(0, len(callee.params) - 1)), ()
             if callee.rest is not None and position >= callee.rest:
-                number, lead = callee.rest, (str(position - callee.rest),)
+                key = str(position - callee.rest) if sure else EVERY
+                number, lead = callee.rest, (key,)
             for item, trail in value.items() if callee.params else ():
                 item = ((*lead, *item[0])[: weakness_units.MAX_PATH], *item[1:])
                 add(found[number], item, trail)
@@ -1696,16 +1751,16 @@ class Flow:
         return {e: t for e, t in value.items() if not e[0] or e[0][0] not in parts}
 
     @classmethod
-    def inside(cls, value, place=None):
-        """What a list holds, or only what can stand at one place of it."""
+    def inside(cls, value, key=EVERY):
         found = {}
         for item, trail in cls.whole(value).items():
-            if place is not None and item[0] and item[0][0].isdecimal():
-                if item[0][0] != str(place):
-                    continue
-            for part in weakness_units.read(frozenset((item,)), EVERY):
+            for part in weakness_units.read(frozenset((item,)), key):
                 add(found, part, trail)
         return found
+
+    @staticmethod
+    def listed(value, key):
+        return {((key, *i[0])[:5], *i[1:]): trail for i, trail in value.items()}
 
     @classmethod
     def remaining(cls, value, place):
@@ -1728,8 +1783,9 @@ class Flow:
             return 0
         return max(map(int, places)) + 1
 
-    def enter(self, unit, site, target, receiver, args, named):
-        """A call of a function of the project."""
+    def enter(self, unit, site, target, receiver, args, named, own=None):
+        """A call of a function of the project. own: the entry that stands for its
+        result, except for what it makes of the arguments."""
         callee = self.units[target]
         if receiver is None and callee.owner and args and callee.params:
             receiver = None  # Class.method(object, ...)
@@ -1752,8 +1808,10 @@ class Flow:
                 if item[0]:
                     continue  # only a field of what goes into the dangerous call
                 self.hit(item, hit.sink, hit.place, longer(trail, step), hit.steps)
-        result = {}
+        result = {own: ()} if own else {}
         for item, trail in [*self.returns.get(target, {}).items()]:
+            if own and item[1][0] in CARRIES and item[1][:2] != ("param", target):
+                continue
             for found, before in self.replaced(target, item, bound).items():
                 way = longer(before, step, *trail) if before else trail
                 add(result, found, way)
@@ -1822,9 +1880,9 @@ class Flow:
             return {item: ()}
         found = {}
         for inner, trail in bound.get(base[2], {}).items():
-            for one in self.compose(item, inner):
+            for one, way in self.opened(item, inner):
                 for last in self.normal_name(one):
-                    add(found, last, trail)
+                    add(found, last, trail or way)
         return found
 
     def normal_name(self, item):
@@ -1936,6 +1994,8 @@ class Flow:
         """Input that goes into an unknown call comes out of it."""
         rules, last = self.language(unit), name.rpartition(".")[2]
         unknown = name.startswith("?")
+        if rules.says:
+            labels = labels | rules.says(last)
         kept = rules.passes and last not in rules.passes
         kept = kept and (site.awaited or "()" in name or name[:1] in "~?")
         before = dict(self.solve(unit, self.object(site)))
@@ -2146,12 +2206,12 @@ class Flow:
                 for value, spread in args:
                     if spread and position + self.length(value) <= number:
                         if not self.length(value):
-                            values.append(self.inside(value, number - position))
+                            values.append(self.inside(value, str(number - position)))
                             break
                         position += self.length(value)
                         continue
                     if spread:
-                        values.append(self.inside(value, number - position))
+                        values.append(self.inside(value, str(number - position)))
                         break
                     if position == number:
                         values.append(value)
@@ -2195,6 +2255,8 @@ class Flow:
             return
         if sink.rule == "path-traversal" and sink.part != FOLDER and SEGMENT in clean:
             return
+        if sink.part == WORDED and lead and not COMMAND.match(lead):
+            return
         if sink.part != WHOLE and FIELDS in clean:
             return
         if sink.part == HOST and clean >= SLASHES:
@@ -2232,7 +2294,11 @@ class Flow:
             return  # the own address, or its path, which begins with a slash
         if sink.part == HOST and lead == "/" and base[1] not in SLASHED:
             return  # a part of a path holds no slash of its own
+        if sink.rule == "open-redirect" and SIGNED in clean:
+            return  # whoever has the secret may choose where the visitor goes
         question = PARTNER if SIGNED in clean else KEPT if SUPPOSED in clean else None
+        if sink.rule == "open-redirect" and OAUTH in clean:
+            question = CLIENT
         self.report(base, sink, place, trail, steps, question)
 
     def report(self, base, sink, place, trail, steps, question=None):
@@ -2295,8 +2361,8 @@ def reaches(part, exact, lead):
         return True
     if part == TAGS:
         return "<" in lead
-    if part == COMMAND:
-        return SQL.match(lead) is not None
+    if part == WORDED:
+        return bool(COMMAND.match(lead))
     if part == HOST:
         if not lead:
             return True
