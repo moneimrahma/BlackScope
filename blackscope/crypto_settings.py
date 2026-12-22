@@ -80,6 +80,10 @@ SIGNS = (
 )
 
 
+# They say what the names in imports stand for. weakness_names reads them.
+PATHS = re.compile(r"(?:.*/)?[jt]sconfig(?:\.[\w.-]+)?\.json")
+
+
 def _base(path):
     path = path.lower()
     while match := TEMPLATE.search(path):
@@ -107,7 +111,7 @@ def _decoded(content):
 
 
 def wants(path, head):
-    if manifests.reader(path) or key_files.wants(path, head):
+    if manifests.reader(path) or key_files.wants(path, head) or PATHS.fullmatch(path):
         return True
     base = _base(path)
     if _by_name(base) or base.endswith(UNNAMED):
@@ -118,6 +122,8 @@ def wants(path, head):
 
 
 def analyze(path, content):
+    if PATHS.fullmatch(path):
+        return Analysis(LANGUAGE)
     if manifests.reader(path):
         return manifests.analyze(path, _decoded(content))
     if key_files.wants(path, content[:4096]):
@@ -141,7 +147,7 @@ def analyze(path, content):
         uses[:MAX_USES],
         hints[:MAX_USES],
         problem,
-        kept,
+        nodes=kept,
     )
 
 

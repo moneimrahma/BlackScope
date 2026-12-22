@@ -475,6 +475,7 @@ class TestPlanStore { Object read(String name) throws Exception {
             "class A { List<@Size(max = 3) String> a; int[] b = {1, 2}, c[]; }",
             'class A { Object x = switch (1) { case 1 -> "a"; default -> { yield 2; } }; }',
             "class A { { b.c(d -> { return e; }); } static { f(G::new); } }",
+            'class A { void f(String x) { switch (x) { case "a": break; default: } } }',
         ):
             with self.subTest(text):
                 try:

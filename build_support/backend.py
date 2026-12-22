@@ -48,6 +48,8 @@ MODULES = {
         "crypto_javascript_reader",
         "crypto_javascript_rules",
         "crypto_javascript_tokens",
+        "crypto_outline",
+        "crypto_project",
         "crypto_python",
         "crypto_recommend",
         "crypto_registry",

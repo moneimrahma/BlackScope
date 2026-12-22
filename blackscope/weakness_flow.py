@@ -52,6 +52,7 @@ from .weakness_units import (
     NO_DOTS,
     NOTHING,
     OAUTH,
+    OPAQUE,
     PLACES,
     POSTED,
     SERVER_MADE,
@@ -152,6 +153,7 @@ CLIENT = "Is this compared with the addresses that the client registered?"
 LEADS = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#\\]+[/?#]")
 # Reads one entry of what it is called on.
 READS = frozenset(("get", "pop", "getlist", "get_all", "getAll"))
+TABLE = READS | {"keys", "values", "items", "copy", "update", "setdefault"}
 LOOKUP = re.compile(
     r"_?(?:get|find|fetch|load|look|query|select|search|read|retrieve|list|count|has|is|"
     r"check|validate|save|add|delete|update|remove|create|insert|filter|open)(?:_|$)"
@@ -164,7 +166,6 @@ OWN_SIGN = re.compile(r"\.(?:hash|search)$")
 PARTNERS = ("redirect_uri",), ("redirectUri",)  # what OAuth calls it
 SLASHED = frozenset(("raw", "query", "body", "field", "input"))
 # A label: a library made something of the value, and nobody knows what.
-OPAQUE = "opaque "  # and the name of what the library has
 # What these make of a value is known. It can do the same harm.
 KEEPS = frozenset(
     "sub re.sub re.subn urllib.parse.urlunsplit json.dumps json.loads markdown.markdown markdown2.markdown copy.copy "
@@ -292,6 +293,7 @@ def together(first, second):
     merged.member = first.member or second.member
     merged.says = first.says or second.says
     merged.doubts = first.doubts or second.doubts
+    merged.idle = first.idle or second.idle
     merged.serves = first.serves or second.serves
     merged.settles = first.settles or second.settles
     merged.excused = first.excused or second.excused
@@ -578,18 +580,22 @@ class Flow:
 
     @staticmethod
     def grouped(found):
-        """One question for each stored value, check or library that is not known."""
+        """One question for each stored value, check or library that is not known, and
+        one for all that only administrators reach."""
         kept, same = [], defaultdict(list)
         for one in found:
             key = one.rule, one.subject, one.question
-            (same[key] if one.subject else kept).append(one)
+            if one.question == ADMIN:
+                same[one.rule, None, ADMIN].append(one)
+            else:
+                (same[key] if one.subject else kept).append(one)
         for entries in same.values():
             first = min(entries, key=lambda e: (len(e.steps), e.path, e.line, e.column))
             more = len({(e.path, e.line) for e in entries}) - 1
             note = f"The same value gets into such a call at {more} other places."
             if more == 1:
                 note = "The same value gets into such a call at one other place."
-            if first.question in (UNPROVEN, CHANGED):
+            if first.question in (UNPROVEN, CHANGED, ADMIN):
                 note = f"The same question stands at {more} other places."
                 if more == 1:
                     note = "The same question stands at one other place."
@@ -1303,6 +1309,8 @@ class Flow:
                     return  # something else was put there since
                 clean = frozenset(x for x in clean if x[0] != "not")
             if exact:
+                if at2 and clean and ("not", at2[0]) in clean:
+                    return  # outer has something else at this key
                 yield (
                     (*at, *at2)[: weakness_units.MAX_PATH] if at else at2,
                     base,
@@ -1316,6 +1324,8 @@ class Flow:
         for key in path:
             values = weakness_units.read(values, key)
         for at2, base, path2, exact2, lead2, clean2 in values:
+            if at2 and ("not", at2[0]) in clean:
+                continue
             place = (*at, *at2)[: weakness_units.MAX_PATH] if exact else at
             if not exact and base[0] in ("unit", "class"):
                 continue
@@ -1793,6 +1803,8 @@ class Flow:
         name = target[-1]  # of a library, or of a class: ("class", path, name)
         if target[0] == "unit":
             name = self.units[target[1]].name
+            if rules.idle and rules.idle(self.units[target[1]]):
+                return None
         elif not isinstance(name, str):
             return None
         last = name.rpartition(".")[2]
@@ -1893,6 +1905,7 @@ class Flow:
             return [*found.items()]
         plain = tuple((*e[:5], NOTHING) for e in site.func)
         keeps = self.language(unit).keeps
+        table = self.looked_up(unit, site, depth)
         for item in [*self.solve(unit, plain, depth)]:
             at, base, path, exact, lead, clean = item
             if at or not exact:
@@ -1905,6 +1918,8 @@ class Flow:
                     found["name", f"{base[1]}.{self.last(site)}"] = None
                 continue
             before = (at, base, path[:-1], exact, lead, clean)
+            if table and not path and base[0] in ("unit", "class", "new"):
+                continue
             if base[0] == "unit" and not path:
                 found[base] = None
             elif base[0] == "class":
@@ -1947,6 +1962,13 @@ class Flow:
         if known:
             found = {t: found[t] for t in known}
         return [*found.items()][:MAX_TARGETS]
+
+    def looked_up(self, unit, site, depth):
+        """TOOLS.get(name) in Python asks the table and calls none of its entries."""
+        if not self.language(unit).serves or self.last(site) not in TABLE:
+            return False
+        before = self.solve(unit, self.object(site), depth)
+        return any(e[0][:1] == (EVERY,) for e in before)
 
     @staticmethod
     def last(site):

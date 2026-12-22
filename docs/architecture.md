@@ -39,7 +39,8 @@ Each command starts, reads or writes files under `~/.blackscope`, and exits.
 | Read a directory without following links | `crypto_walk` |
 | Choose the reader for a file, build the report | `crypto_registry`, `crypto_scan`, `crypto_report` |
 | Names of algorithms and their classes | `crypto_catalog` |
-| Follow names and values through one file | `crypto_flow` |
+| Follow names and values through one file, or through parts of several | `crypto_flow` |
+| Choose the parts of other files that a file needs, and put the results together | `crypto_project`, `crypto_outline` |
 | Readers and rules for each language | `crypto_python`, `crypto_javascript`, `crypto_go`, `crypto_java`, `crypto_settings` |
 | What a reader takes and returns | `crypto_analysis` |
 | Recommendations and fix briefs, by fixed rules | `crypto_recommend`, `crypto_brief` |
@@ -101,6 +102,8 @@ Each rule below was broken on purpose, one at a time. The named test then failed
 | Scanned code is read, never run, and links in it are not followed | `crypto_walk` | `test_crypto_check`: `test_links_and_special_files_are_not_opened` |
 | Every file is examined, partly examined or skipped with a reason | `crypto_walk` | `test_crypto_check`: `test_every_file_is_counted_once` |
 | One file cannot hold up the scan | `crypto_registry.analyze` | `test_crypto_limits`: `test_a_file_that_takes_too_long_is_skipped_and_the_rest_is_not`<br>`test_crypto_limits`: `test_a_file_that_takes_too_much_memory_is_skipped` |
+| Names are followed only into files that were read | `crypto_project` | `test_crypto_project`: `test_files_that_are_not_part_of_the_project_are_never_read` |
+| Following several files ends, and a report says what was left out | `crypto_project` | `test_crypto_project`: `test_files_that_import_each_other_come_to_an_end`<br>`test_crypto_project`: `test_too_little_time_is_said` |
 | A process that dies or fails loses one file or one part, and the report says so | `workers.Crew`, `code_scan` | `test_check`: `test_a_process_that_dies_loses_one_file`<br>`test_check`: `test_a_judgement_that_dies_takes_no_other_with_it` |
 | The number of processes does not change the result | `code_scan` | `test_check`: `test_the_number_of_processes_changes_nothing` |
 | No reading process outlives BlackScope | `workers` | `test_check`: `test_every_process_ends_with_blackscope` |

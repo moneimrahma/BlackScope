@@ -1,6 +1,6 @@
 """What the web frameworks and libraries of Python do with input."""
 
-from .weakness_python import PROMISES, PROOFS, SPECIAL, doubts, proves, says
+from .weakness_python import PROMISES, PROOFS, SPECIAL, doubts, idle, proves, says
 from .weakness_python_calls import (
     ASSIGNED,
     BUILDERS,
@@ -268,6 +268,7 @@ RULES = Rules(
     proves=proves,
     says=says,
     doubts=doubts,
+    idle=idle,
     serves=True,
     refuses=frozenset(("*.relative_to", "uuid.UUID", "int", "float")),
     carries=TEXTS,
@@ -331,6 +332,7 @@ RULES = Rules(
             "*.query",
             *("*.connect", "*.cursor", "*.temporary_file_path"),
             "*.commit",
+            "*.get_absolute_url",
             "print",
             "flask.jsonify",
             "flask.render_template",
