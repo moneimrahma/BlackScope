@@ -59,8 +59,30 @@ finding, the recommendation, the step in the order, and whether it is test code.
 `finding` is `null` for post-quantum and unknown uses, because the contract does
 not say. The scorer checks their class only.
 
-[`questions.json`](../evaluation/quantum/questions.json) lists what the contract
-leaves open. Those lines are marked and never count for or against a scan.
+[`questions.json`](../evaluation/quantum/questions.json) lists what contract 1.1
+left open. Those lines are marked and never count for or against a scan in the
+frozen set.
+
+## Later rulings
+
+Contract 1.4 settled most of these questions after the freeze and before any scoring.
+The frozen labels did not change. The settled lines have their own labels in
+`evaluation/quantum/rulings`, frozen in
+[`rulings.sha256`](../evaluation/quantum/rulings.sha256), and are scored apart:
+
+| | Development | Held out |
+| --- | ---: | ---: |
+| Uses of cryptography to report | 1 | 24 |
+| Uses that belong in the inventory only | 0 | 3 |
+| Hints only | 1 | 9 |
+| Lines that are not items | 13 | 24 |
+| Files that must be listed as skipped | 2 | 7 |
+| Lines still open | 0 | 4 |
+| Frozen labels that a ruling contradicts or widens | 2 | 8 |
+
+A scan that follows contract 1.4 can therefore be marked wrong on some frozen
+labels although a later ruling calls it right. They stay in the frozen figures, and the scorer
+lists them by name below.
 
 ## Run it
 

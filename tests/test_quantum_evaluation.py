@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import unittest
+from hashlib import sha256
 from pathlib import Path
 
 from evaluation.quantum import adapter, projects, score
@@ -67,13 +68,13 @@ class BrokenScanners(unittest.TestCase):
         self.sets = [score.load(score.HERE / name) for name in SETS]
 
     def scored(self, change=lambda labels, answer: None):
+        reports = []
         for labels in self.sets:
             answer = copy.deepcopy(ideal(labels))
             change(labels, answer)
-            with self.subTest(split=labels[0]["split"]):
-                report = score.score(labels, answer)
-                score.printed(report)
-                yield report
+            reports.append(score.score(labels, answer))
+            self.assertIn(labels[0]["split"], score.printed(reports[-1]))
+        return reports
 
     def test_ideal_scanner_has_no_mistakes(self):
         for report in self.scored():
@@ -243,6 +244,69 @@ class BrokenScanners(unittest.TestCase):
             self.assertEqual(
                 set(report["false alarms by kind"]), {"in a file to skip, dependencies"}
             )
+
+
+class Rulings(unittest.TestCase):
+    def setUp(self):
+        self.pairs = [
+            [score.load(score.HERE / folder / name) for folder in ("", "rulings")]
+            for name in SETS
+        ]
+
+    def test_each_addition_names_the_labels_it_adds_to(self):
+        for labels, rulings in self.pairs:
+            self.assertEqual([x["id"] for x in labels], [x["id"] for x in rulings])
+            for label, ruling in zip(labels, rulings, strict=True):
+                path = score.HERE / ruling["addition_to"]["file"]
+                digest = sha256(path.read_bytes()).hexdigest()
+                self.assertEqual(ruling["addition_to"]["sha256"], digest)
+                changed = {(row["file"], row["line"]) for row in ruling["changed"]}
+                known = {(row["file"], row["line"]) for row in label["unscored"]}
+                for row in ruling["items"] + ruling["negatives"]:
+                    self.assertIn((row["file"], row["line"]), known | changed)
+
+    def test_an_answer_to_both_scores_fully_in_both(self):
+        for labels, rulings in self.pairs:
+            both = ideal(labels)
+            for name, project in ideal(rulings)["projects"].items():
+                both["projects"][name]["items"] += project["items"]
+                both["projects"][name]["skipped"] += project["skipped"]
+            report = score.complete(labels[0]["split"], both)
+            later = report["later rulings"]
+            self.assertEqual(report["frozen labels"]["items"]["found"]["value"], 1)
+            self.assertEqual(later["items"]["found"]["value"], 1)
+            self.assertEqual(later["false alarms"]["count"], 0)
+            self.assertEqual(later["skipped files reported"]["value"], 1)
+            alarms = report["frozen labels"]["false alarms"]["count"]
+            explained = report["mistakes that later rulings explain"]
+            self.assertEqual(len(explained), alarms)
+            self.assertGreater(alarms, 0)
+
+    def test_an_answer_to_the_first_labels_only_misses_the_later_ones(self):
+        for labels, _ in self.pairs:
+            report = score.complete(labels[0]["split"], ideal(labels))
+            self.assertEqual(report["frozen labels"]["lists"], {})
+            self.assertEqual(report["later rulings"]["items"]["missed"]["value"], 1)
+
+    def test_broken_scanners_show_in_the_later_part(self):
+        for labels, rulings in self.pairs:
+            split = labels[0]["split"]
+            answer = ideal(labels)
+            for name, files in projects.bundles(score.HERE / split):
+                answer["projects"][name] = {
+                    "skipped": [],
+                    "items": [
+                        item(path, line, classes=["post-quantum", "outdated"])
+                        for path, how, text in files
+                        for line in range(1, text.count("\n") + 1)
+                    ],
+                }
+            later = score.complete(split, answer)["later rulings"]
+            self.assertEqual(later["items"]["found"]["count"], 0)
+            self.assertGreater(later["items"]["wrong class"]["count"], 0)
+            self.assertEqual(later["skipped files reported"]["count"], 0)
+            for kind, value in later["look-alikes raised"].items():
+                self.assertEqual(value["value"], 1, kind)
 
 
 class Matching(unittest.TestCase):

@@ -6,6 +6,9 @@ purpose, recommendations, step and test. Its kind is "cryptography" for what the
 tool raises, "inventory" for cryptography it only lists, or "hint". A
 recommendation is ml-kem, ml-dsa, by-purpose or classical. A skipped entry has the
 path of a file or folder. There is no combined score.
+
+Lines that the first contract left open were labeled later, in rulings. They are
+scored apart and never change the figures of the frozen set.
 """
 
 import argparse
@@ -29,18 +32,19 @@ NEAR = 10
 
 
 def frozen():
-    """Refuse held-out files that differ from the frozen ones."""
-    listed = {}
-    for row in (HERE / "held-out.sha256").read_text().splitlines():
-        digest, name = row.split("  ")
-        listed[name] = digest
-    folder = HERE / "held-out"
-    actual = {
-        f"held-out/{path.name}": sha256(path.read_bytes()).hexdigest()
-        for path in folder.iterdir()
-    }
-    if actual != listed:
-        raise SystemExit("The held-out set differs from the frozen one")
+    """Refuse held-out files and later labels that differ from the frozen ones."""
+    for folder in ("held-out", "rulings"):
+        listed = {}
+        for row in (HERE / f"{folder}.sha256").read_text().splitlines():
+            digest, name = row.split("  ")
+            listed[name] = digest
+        actual = {
+            str(path.relative_to(HERE)): sha256(path.read_bytes()).hexdigest()
+            for path in (HERE / folder).rglob("*")
+            if path.is_file()
+        }
+        if actual != listed:
+            raise SystemExit(f"The files in {folder} differ from the frozen ones")
 
 
 def load(folder):
@@ -347,6 +351,60 @@ def score(labels, results):
     }
 
 
+def ruled(labels, rulings, results):
+    """Keep only results for lines and files that were labeled later."""
+    kept = {}
+    first = {label["id"]: label["items"] for label in labels}
+    for ruling in rulings:
+        name = ruling["id"]
+        if name not in results["projects"]:
+            continue
+        files = {row["path"] for row in ruling["skipped"]}
+        lines = {(row["file"], row["line"]) for row in ruling["negatives"]}
+        for row in ruling["items"]:
+            lines.update((row["file"], line) for line in row["lines"])
+        given = results["projects"][name]
+        items = []
+        for item in given["items"]:
+            known = any(
+                row["file"] == item["file"]
+                and row["kind"] == item["kind"] == "cryptography"
+                and placed(row, item)
+                and same_class(row, item)
+                for row in first[name]
+            )
+            here = (item["file"], item["line"]) in lines and not known
+            if here or covered(item["file"], files):
+                items.append(item)
+        kept[name] = {"items": items, "skipped": given["skipped"]}
+    return results | {"projects": kept}
+
+
+def explained(rulings, report):
+    """List mistakes on frozen labels that a later ruling calls right."""
+    found = []
+    for ruling in rulings:
+        for row in ruling["changed"]:
+            place = f"{ruling['id']}: {row['file']}:{row['line']} "
+            for name in (*OUTCOMES[1:], "false alarms"):
+                for entry in report["lists"].get(name, ()):
+                    if entry.startswith(place):
+                        found.append(f"{name}, {entry}: {row['why']}")
+    return found
+
+
+def complete(split, results):
+    """Score the frozen set, and apart from it the lines settled later."""
+    labels = load(HERE / split)
+    rulings = load(HERE / "rulings" / split)
+    report = score(labels, results)
+    return {
+        "frozen labels": report,
+        "later rulings": score(rulings, ruled(labels, rulings, results)),
+        "mistakes that later rulings explain": explained(rulings, report),
+    }
+
+
 def shown(value):
     text = f"{value['count']}/{value['of']}"
     if value["value"] is None:
@@ -394,8 +452,15 @@ def main():
     if args.set == "held-out":
         frozen()
     results = json.loads(args.results.read_text())
-    report = score(load(HERE / args.set), results)
-    print(json.dumps(report, indent=1) if args.json else printed(report))
+    report = complete(args.set, results)
+    if args.json:
+        print(json.dumps(report, indent=1))
+        return
+    print(printed(report["frozen labels"]))
+    print("\n\nOnly the lines settled by later rulings, not part of the above\n")
+    print(printed(report["later rulings"]))
+    print("\nMistakes above that later rulings explain:")
+    print("\n".join(report["mistakes that later rulings explain"]) or "none")
 
 
 if __name__ == "__main__":
