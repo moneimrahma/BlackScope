@@ -915,6 +915,20 @@ func g(x bool, key *ecdh.PrivateKey) { if x { key, err := load(); key.ECDH(peer)
 func f() { a := &server{key: load()}; a.key.ECDH(peer) } //= ECDH q exchange
 """)
 
+    def test_a_list_that_grows_in_branches(self):
+        grown = "\n".join(['\tif x { args = append(args, "-s") }'] * 60)
+        self.check(f"""
+func f(x bool) {{
+	list := []uint16{{tls.TLS_AES_128_GCM_SHA256}}
+	if x {{ list = append(list, tls.TLS_RSA_WITH_RC4_128_SHA) }}
+	list = append(list, tls.TLS_AES_256_GCM_SHA384)
+	server.TLSConfig.CipherSuites = list //= RC4 o exchange | RSA q exchange
+	args := []string{{"genrsa"}}
+{grown}
+	exec.Command("openssl", args...) //? openssl-program
+}}
+""")
+
     def test_a_loop_over_a_list_uses_every_entry(self):
         self.check("""
 var sums = map[string]crypto.Hash{"a": crypto.MD5, "b": crypto.SHA256}

@@ -1166,10 +1166,12 @@ def openpgp_use(purpose):
 
 def appended(asked):
     """append(list, more...)"""
-    items = []
+    items = {}
     for value in asked.args:
-        items += value.values if isinstance(value, Seq) else [value]
-    return Seq(items[:MAX_ITEMS])
+        for option in options(value) or (None,):
+            found = option.values if isinstance(option, Seq) else [option]
+            items.update(dict.fromkeys(found[:MAX_ITEMS]))
+    return Seq(list(items)[:MAX_ITEMS])
 
 
 def converted(asked):
