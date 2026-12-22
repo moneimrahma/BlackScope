@@ -101,6 +101,7 @@ MODULES = {
         "weakness_java_flow",
         "weakness_java_mappers",
         "weakness_java_names",
+        "weakness_java_patterns",
         "weakness_java_routes",
         "weakness_java_rules",
         "weakness_java_settings",

@@ -315,10 +315,19 @@ def _trusting(kind, found):
             found.spots.append((*row, None, CERTIFICATE))
     if above & {"HostnameVerifier", "X509HostnameVerifier"}:
         checks = [m for m in methods if m.name == "verify"]
-        if checks and all(_is_true(m.body) or _empty(m) for m in checks):
+        if checks and all(_accepts(m) for m in checks):
             line = checks[0].line or line
             row = "unsafe-transport", line, column, "java.HostnameVerifier"
             found.spots.append((*row, None, HOSTNAME))
+
+
+def _accepts(method):
+    """Every way through it ends with yes, and nothing is looked at."""
+    ends = [node.value for node in walk(method.body) if isinstance(node, Return)]
+    yes = all(isinstance(end, Const) and end.value is True for end in ends)
+    # The old interfaces refuse with an exception and return nothing.
+    void = method.returns is not None and method.returns.name == "void"
+    return _empty(method) and yes and (bool(ends) or void)
 
 
 def _empty(method):

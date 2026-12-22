@@ -151,6 +151,7 @@ return null;"""
             'b.append(" and n = \'").append(q);\nc.prepareStatement(b.toString());\n'
             'c.createStatement().executeQuery(String.format("select %s", q));',
             ("sql-injection", 7),
+            ("sql-injection", 8),
         )
 
     def test_commands(self):
@@ -294,6 +295,61 @@ return null;"""
             more="long size(File f) throws Exception { new FileInputStream(f); return 1; }"
             " long size(String text) { return text.length(); }",
         )
+
+    def test_every_dangerous_call_is_told(self):
+        entries = found(
+            {
+                "A.java": """import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.bind.annotation.*;
+@RestController class A { JdbcTemplate jdbc;
+  @GetMapping("/a") void a(@RequestParam String q) {
+    if (q.length() > 3) {
+      jdbc.queryForList("select * from notes where city = '" + q + "'");
+      jdbc.queryForList("select * from people where city = '" + q + "'");
+    } else {
+      jdbc.execute("delete from notes where city = '" + q + "'");
+    }
+  } }
+"""
+            }
+        )
+        self.assertEqual([e["line"] for e in entries], [6, 7, 9])
+
+    def test_a_static_field_by_its_short_name(self):
+        code = """import java.sql.*; import org.springframework.web.bind.annotation.*;
+@RestController class A { static Connection db;
+  @GetMapping("/a") void a(@RequestParam String q) throws SQLException {
+    db.createStatement().executeQuery("select * from notes where id = '" + q + "'");
+  } }
+"""
+        self.assertEqual([e["line"] for e in found({"A.java": code})], [4])
+
+    def test_answers_that_send_a_visitor_on(self):
+        code = """import java.net.URI; import org.springframework.http.*;
+import org.springframework.web.bind.annotation.*;
+@RestController class A {
+  @GetMapping("/a") ResponseEntity<Void> a(@RequestParam String q) {
+    return ANSWER;
+  } }
+"""
+        for answer, count in (
+            ("ResponseEntity.status(302).location(URI.create(q)).build()", 1),
+            ('ResponseEntity.status(302).header("Location", q).build()', 1),
+            ('ResponseEntity.status(302).header("X-Name", q).build()', 0),
+            ("ResponseEntity.status(201).location(URI.create(q)).build()", 0),
+            (
+                "ResponseEntity.status(HttpStatus.CREATED).location(URI.create(q)).build()",
+                0,
+            ),
+            (
+                'ResponseEntity.status(302).location(URI.create("/notes/" + q)).build()',
+                0,
+            ),
+        ):
+            entries = found({"A.java": code.replace("ANSWER", answer)})
+            self.assertEqual(
+                [e["class"] for e in entries], ["open-redirect"] * count, answer
+            )
 
     def test_broken_and_odd_code_is_read(self):
         for text in (

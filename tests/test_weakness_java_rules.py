@@ -90,6 +90,119 @@ class JavaXml(unittest.TestCase):
         off = 'factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);'
         self.assertEqual(found({"A.java": self.CODE.replace("SWITCH", off)}), [])
 
+    def lines(self, switch, more=""):
+        code = self.CODE.replace("SWITCH", switch).replace("  } }", "  }" + more + " }")
+        return [e["line"] for e in found({"A.java": code})]
+
+    def test_a_switch_that_does_not_close_the_parser(self):
+        feature = '"http://apache.org/xml/features/disallow-doctype-decl"'
+        self.assertEqual(self.lines(f"factory.setFeature({feature}, false);"), [7])
+        other = "DocumentBuilderFactory other = DocumentBuilderFactory.newInstance(); "
+        self.assertEqual(self.lines(f"{other}other.setFeature({feature}, true);"), [7])
+        entities = '"http://xml.org/sax/features/external-general-entities"'
+        self.assertEqual(self.lines(f"factory.setFeature({entities}, false);"), [])
+        self.assertEqual(self.lines(f"factory.setFeature({entities}, true);"), [7])
+
+    def test_a_factory_from_a_helper(self):
+        code = self.CODE.replace("SWITCH", "").replace(
+            "DocumentBuilderFactory.newInstance();", "make();"
+        )
+        for value, lines in (("true", []), ("false", [7])):
+            helper = (
+                " static DocumentBuilderFactory make() throws Exception {"
+                " DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();"
+                ' f.setFeature("http://apache.org/xml/features/disallow-doctype-decl", '
+                + value
+                + "); return f; }"
+            )
+            entries = found({"A.java": code.replace("  } }", "  }" + helper + " }")})
+            self.assertEqual([e["line"] for e in entries], lines, value)
+
+
+class JavaPatterns(unittest.TestCase):
+    CODE = """import org.springframework.web.bind.annotation.*; import java.util.regex.*; import java.sql.*;
+@RestController class A { Statement s; static final Pattern P = Pattern.compile("PATTERN");
+  @GetMapping("/x") void x(@RequestParam String q) throws Exception {
+    if (!TEST) { throw new IllegalArgumentException(); }
+    Runtime.getRuntime().exec(q);
+  } }
+"""
+
+    def certainty(self, pattern, test):
+        code = self.CODE.replace("PATTERN", pattern).replace("TEST", test)
+        return [e["certainty"] for e in found({"A.java": code})]
+
+    def test_what_a_pattern_lets_through(self):
+        for pattern, expected in (
+            ("[a-z0-9_-]+", []),
+            (".*", ["found"]),
+            ("[^/]+", ["found"]),
+            ("[a-z ;]+", ["found"]),
+            ("\\\\w{1,20}", []),
+            ("\\\\S+", ["found"]),
+            ("[a-z&&[^b]]+", ["found"]),
+        ):
+            for test in (
+                f'q.matches("{pattern}")',
+                f'Pattern.matches("{pattern}", q)',
+                "P.matcher(q).matches()",
+            ):
+                with self.subTest(pattern=pattern, test=test):
+                    self.assertEqual(self.certainty(pattern, test), expected)
+
+    def test_only_a_part_has_to_fit(self):
+        test = "P.matcher(q).find()"
+        self.assertEqual(self.certainty("[a-z]+", test), ["found"])
+        self.assertEqual(self.certainty("^[a-z]+$", test), [])
+        self.assertEqual(self.certainty("^[a-z]+|x$", test), ["found"])
+
+    def test_signs_that_are_refused(self):
+        code = self.CODE.replace("!TEST", "P.matcher(q).find()")
+        for pattern, expected in (("[^a-z0-9]", []), ("rm|sudo", ["check"])):
+            entries = found({"A.java": code.replace("PATTERN", pattern)})
+            self.assertEqual([e["certainty"] for e in entries], expected, pattern)
+
+    def test_parts_of_the_address(self):
+        code = """import org.springframework.web.bind.annotation.*; import java.sql.*;
+@RestController class A { Statement s;
+  @GetMapping("/x/{id:PATTERN}") void x(@PathVariable String id) throws Exception {
+    s.execute("select * from notes where id = " + id);
+  } }
+"""
+        for pattern, count in (("[a-z0-9]+", 0), (".{1,100}", 1), (".+", 1)):
+            entries = found({"A.java": code.replace("PATTERN", pattern)})
+            self.assertEqual(len(entries), count, pattern)
+
+
+class JavaPages(unittest.TestCase):
+    CODE = """import javax.servlet.http.*;
+class A extends HttpServlet {
+  protected void doGet(HttpServletRequest request, HttpServletResponse response) {
+    HEADERS
+    response.getWriter().write(TEXT);
+  } }
+"""
+
+    def certainty(self, headers, text='request.getParameter("q")'):
+        code = self.CODE.replace("HEADERS", headers).replace("TEXT", text)
+        return [e["certainty"] for e in found({"A.java": code})]
+
+    def test_other_headers_say_nothing(self):
+        link = 'response.addHeader("Link", "</app.css>; rel=preload; as=style");'
+        page = 'response.setContentType("text/html");'
+        self.assertEqual(self.certainty(page + link), ["found"])
+        kind = 'response.setHeader("Content-Type", "application/json");'
+        self.assertEqual(self.certainty(kind), [])
+        saved = 'response.setHeader("Content-Disposition", "attachment; filename=a");'
+        self.assertEqual(self.certainty(saved), [])
+
+    def test_json_is_no_escaping(self):
+        text = 'new com.google.gson.Gson().toJson(request.getParameter("q"))'
+        page = 'response.setContentType("text/html");'
+        self.assertEqual(self.certainty(page, text), ["check"])
+        kind = 'response.setContentType("application/json");'
+        self.assertEqual(self.certainty(kind, text), [])
+
 
 class JavaSettings(unittest.TestCase):
     def test_random(self):
@@ -117,6 +230,21 @@ class A { String resetToken() {
         )
         real = "own.checkServerTrusted(c, a);"
         self.assertEqual(found({"A.java": code.replace("BODY", real)}), [])
+
+    def test_names_of_servers(self):
+        code = """import javax.net.ssl.*; class A implements HostnameVerifier {
+  public boolean verify(String name, SSLSession session) { BODY }
+}
+"""
+        for body, count in (
+            ("return true;", 1),
+            ("return false;", 0),
+            ('return name.equals("a.example");', 0),
+            ("if (name == null) { return false; } return true;", 0),
+            ('System.out.println("asked"); return true;', 1),
+        ):
+            entries = found({"A.java": code.replace("BODY", body)})
+            self.assertEqual(len(entries), count, body)
 
 
 if __name__ == "__main__":

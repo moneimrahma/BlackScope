@@ -3,6 +3,7 @@
 import re
 from dataclasses import dataclass, field, replace
 
+from . import weakness_java_patterns as patterns
 from .weakness_java_rules import (
     BODY,
     COOKIE,
@@ -182,10 +183,10 @@ def _filled(space, unit, signed, framework, method, pattern, above, marks, all_a
         if source is PATH_PART:
             wanted = values(given, "PathVariable", "value", "name")
             wanted = wanted or values(given, "PathParam", "value") or [name]
-            if narrow(pattern, wanted[0]):
-                continue
             if framework == SPRING and "{*" not in pattern:
                 source = ONE_PART
+            clean = source.clean | narrow(pattern, wanted[0])
+            source = replace(source, clean=clean)
         if source is not None:
             one.inputs[number] = source
     if framework == SPRING:
@@ -202,11 +203,13 @@ def _filled(space, unit, signed, framework, method, pattern, above, marks, all_a
 
 
 def narrow(pattern, name):
-    """Whether the address says which signs this part can have, as {id: [a-z]+}."""
+    """The rules for which this part is safe, if the address says which signs it can
+    have, as in {id: [a-z]+}."""
     found = re.search(
         r"\{" + re.escape(name) + r"\s*:((?:[^{}]|\{[^{}]*\})*)\}", pattern
     )
-    return bool(found) and not re.search(r"\.[*+]|\[\^", found[1])
+    text = found[1].strip() if found else ""
+    return patterns.safe(patterns.allows(text), text) if text else frozenset()
 
 
 def _first(marks):

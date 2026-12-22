@@ -1,7 +1,5 @@
 """The detector for Java: input that reaches dangerous calls, over all files."""
 
-from bisect import bisect_right
-
 from . import (
     weakness_code,
     weakness_java_code,
@@ -64,21 +62,15 @@ def connect(project):
 
 
 def fewer(space, found):
-    """One result for one input in one method, however often the method uses it."""
-    starts, seen = {}, set()
+    """A command in a mapper file often has several places for one input. One is told."""
+    seen = set()
     for one in sorted(found, key=lambda w: (w.path, w.line, w.column)):
         if one.path not in space.files:
-            yield one
-            continue
-        if one.path not in starts:
-            units = space.files[one.path].units
-            starts[one.path] = sorted({u.line for u in units if u.id[1]})
-        method = bisect_right(starts[one.path], one.line)
-        first = (one.steps[0].path, one.steps[0].line) if one.steps else None
-        key = one.rule, one.path, method, first, one.certainty
-        if key not in seen:
-            seen.add(key)
-            yield one
+            way = tuple((step.path, step.line) for step in one.steps[:-1])
+            if (one.path, way) in seen:
+                continue
+            seen.add((one.path, way))
+        yield one
 
 
 weakness_code.MORE[weakness_java_code.SUFFIX] = (

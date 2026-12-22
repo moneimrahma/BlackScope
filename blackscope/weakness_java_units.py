@@ -628,13 +628,6 @@ class Body(weakness_units.Body):
                 return
             if name in HOLDS and args and self.contained(base, args, holds):
                 return
-            if name in ("matches", "find", "lookingAt") and not args:
-                if holds == (name == "matches"):
-                    self.label(base, ALL)
-                return
-            if name == "matches" and len(args) <= 2 and holds:
-                self.label(base if len(args) == 1 else args[1], ALL)
-                return
             if name in NUMBERS and args and holds:
                 self.label(args[0], ALL)
                 return

@@ -5,11 +5,12 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 from . import weakness_flow, weakness_units
+from . import weakness_java_patterns as patterns
 from .weakness import Step
 from .weakness_flow import HOST, PASSED, add, longer
 from .weakness_java_calls import Calls, between, siblings
-from .weakness_java_rules import KINDS, MARKUP, RULES, SENT, SQL
-from .weakness_java_units import EQUAL, plain
+from .weakness_java_rules import KINDS, LOCATION, MARKUP, RULES, SENT, SQL
+from .weakness_java_units import EQUAL, plain, textual
 from .weakness_rules import Sink
 from .weakness_units import EVERY, NOTHING, UNKNOWN, entry
 
@@ -23,6 +24,8 @@ CHECKING = re.compile(
     re.IGNORECASE,
 )
 CHECKED = frozenset(("checked",))
+FITS = frozenset(("matches", "find", "lookingAt"))
+COMPILE = "java.util.regex.Pattern.compile"
 CHECKED_QUESTION = "A helper looks at this value first. Does it stop harmful input?"
 MAX_NESTED = 8
 MANY = 12
@@ -95,12 +98,17 @@ STREAMS = (
 ADDRESS = ("getRequestURL()", "getRequestURI()", "getQueryString()")
 QUIET_PAGES = ("json", "plain", "csv", "octet", "image", "pdf", "zip", "excel", "xml")
 QUIET_PAGES += ("javascript", "css", "audio", "video", "download", "event-stream")
-LOCKS = frozenset(("setFeature", "setProperty", "setAttribute"))
-LOCKED = re.compile(
-    r"disallow-doctype|external-(?:general|parameter)|load-external|secure-processing|"
-    r"supportDTD|isSupportingExternal|accessExternalDTD|SUPPORT_DTD|SECURE_PROCESSING|"
-    r"IS_SUPPORTING_EXTERNAL|ACCESS_EXTERNAL|DISALLOW_DOCTYPE"
+# In a chain of Reactor, only what these are given goes on.
+AFTER = frozenset(("then", "thenReturn", "thenMany", "thenEmpty", "thenAccept"))
+LOCKS = frozenset(
+    "setFeature setProperty setAttribute setEntityResolver setXMLResolver".split()
 )
+LOCKED_ON = re.compile(r"disallow-doctype|secure-processing|SECURE_PROCESSING|DISALLOW")
+LOCKED_OFF = re.compile(
+    r"external-general|supportDTD|SUPPORT_DTD|isSupportingExternal|"
+    r"IS_SUPPORTING_EXTERNAL|EXTERNAL_GENERAL"
+)
+ACCESS = re.compile(r"accessExternalDTD|ACCESS_EXTERNAL_DTD")
 SHELLS = frozenset("sh bash zsh cmd cmd.exe powershell powershell.exe pwsh ksh".split())
 WORDS_QUESTION = "Can more words in this command make the program do harm?"
 PATH_QUESTION = "Can this part of the address contain a slash or two dots here?"
@@ -108,7 +116,12 @@ FRONT_QUESTION = (
     "The name begins with fixed text. Is the path made plain before it is used, or "
     "does this run on Windows?"
 )
+OWN_COMMAND = (
+    "The visitor writes the whole command. Is this a tool that is meant for that, and "
+    "who can use it?"
+)
 HEADER_QUESTION = "Can another site make a visitor send this header or cookie?"
+JSON_QUESTION = "JSON leaves < as it is. Can the type of this answer be HTML?"
 KIND_QUESTION = "Can the type of this answer be HTML?"
 VIEW = Sink("open-redirect", (0,), SENT, "spring.redirect", HOST)
 COMMAND = Sink("sql-injection", (0,), SQL, "mybatis.Mapper", cwe=89)
@@ -254,6 +267,17 @@ class Flow(weakness_flow.Flow):
         shape = target and target.path and self.space.shape((target.path, target.name))
         return bool(shape) and shape.kind == "enum"
 
+    def read_base(self, unit, base, path, depth, found):
+        """As in the engine, and static fields of a class are looked up as well."""
+        outer = (), None, path, True, "", NOTHING
+        for inner, trail in self.based(unit, base, depth).items():
+            for item in self.compose(outer, inner) if path else (inner,):
+                if item[1][0] in ("name", "new") or item[1][0] == "class" and item[2]:
+                    for last in self.normal(unit, item, depth):
+                        add(found, last, trail)
+                else:
+                    add(found, item, trail)
+
     def normal(self, unit, item, depth):
         at, base, path, exact, lead, clean = item
         if base[0] == "name":
@@ -344,6 +368,9 @@ class Flow(weakness_flow.Flow):
                     kinds.add(base[-1].removesuffix("()").rpartition(".")[2])
                 texts = texts or base[0] == "const" and isinstance(base[1], str)
                 texts = texts or base[0] == "input"
+                if base[0] == "param" and not texts:
+                    said = self.units[base[1]].types.get(base[2], ())
+                    texts = not exact or not path and any(map(textual, said))
             fits = []
             for target in targets:
                 if target[0] != "unit":
@@ -464,7 +491,11 @@ class Flow(weakness_flow.Flow):
         put = {
             ((*place[1:], *e[0]), *e[1:]): trail
             for e, trail in value.items()
-            if e[1][0] in ("input", "unit") or e[1][0] == "name" and not e[2]
+            if e[1][0] in ("input", "unit", "pattern")
+            or e[1][0] == "name"
+            and not e[2]
+            or e[1][0] == "const"
+            and isinstance(e[1][1], str)
         }
         self.grow(self.fields, key, put, "field", *key)
 
@@ -634,6 +665,9 @@ class Flow(weakness_flow.Flow):
             sinks = self.first(rules.sinks, [name])
             self.sink(unit, site, sinks, args, named)
             return {}
+        if name == COMPILE and args:
+            some = {i[1][1] for i in args[0][0] if i[1][0] == "const" and not i[0]}
+            return {entry(("pattern", text)): () for text in some}
         result = super().library(unit, site, name, receiver, args, named, rules)
         for value, _ in args:
             for item in value:
@@ -665,6 +699,8 @@ class Flow(weakness_flow.Flow):
         """
         last = name.rpartition(".")[2]
         before, whole = self.receiver, WHOLE_TEXT.search(last)
+        if last in AFTER:
+            before = {}
         for item, trail in before.items():
             at, base, path, exact, lead, clean = item
             if base[0] not in ("input", "param"):
@@ -699,6 +735,10 @@ class Flow(weakness_flow.Flow):
         unit = self.units[owner]
         site = unit.sites[number]
         last = self.last(site)
+        if last in FITS and kind == "test":
+            fits = self.fits(unit, site, last, argument, holds[0], depth)
+            if fits is not None:
+                return fits
         if last == "startsWith" and kind == "test":
             if argument == -1 and holds[0]:
                 for item in self.solve(unit, self.object(site), depth):
@@ -712,6 +752,41 @@ class Flow(weakness_flow.Flow):
         found = super().tested(label, depth)
         if not found and CHECKING.match(self.name_of(unit, site)):
             return CHECKED
+        return found
+
+    def fits(self, unit, site, last, argument, holds, depth):
+        """What a regular expression shows, or None if this is no such test."""
+        if any(t[0] != "name" for t, _ in self.targets(unit, site, depth)):
+            return None
+        whole, tested = last != "find", argument
+        if site.args:
+            # text.matches(PATTERN), Pattern.matches(PATTERN, text)
+            pattern = site.args[0][0]
+            tested = -1 if len(site.args) == 1 else 1
+        else:
+            pattern = [
+                item
+                for _, base, path, *_ in self.object(site)
+                if base[0] == "call" and base[1] == unit.id and not path
+                for item in self.object(unit.sites[base[2]])
+            ]
+        if argument != tested:
+            return NOTHING
+        texts = {
+            item[1][1]
+            for item in self.solve(unit, frozenset(pattern), depth)
+            if item[1][0] in ("const", "pattern") and not item[2]
+        }
+        if len(texts) != 1 or not isinstance(text := texts.pop(), str):
+            return CHECKED
+        if holds:
+            if last == "lookingAt" or not whole and not patterns.anchored(text):
+                return NOTHING
+            found = patterns.safe(patterns.allows(text), text)
+        elif whole:
+            return CHECKED if len(text) > 4 else NOTHING
+        else:
+            found = patterns.safe(patterns.only(text)) or CHECKED
         return found
 
     @staticmethod
@@ -764,35 +839,93 @@ class Flow(weakness_flow.Flow):
                 return
             if quiet is None:
                 sinks = tuple(replace(sink, check=KIND_QUESTION) for sink in sinks)
-        if sinks and sinks[0].api == "java.XmlParser" and self.closed(unit):
+        if sinks and sinks[0].api == "java.XmlParser" and self.closed(unit, site):
+            return
+        if sinks and sinks[0].api == LOCATION and not self.sends_on(unit, site):
             return
         if sinks and sinks[0].rule == "command-injection":
             self.command(unit, site, sinks[0], args)
             return
         super().sink(unit, site, sinks, args, named, sure)
 
-    def closed(self, unit):
-        """Whether this method, one that it calls or the constructor switches off what an
-        XML file can pull in from elsewhere."""
-        near = {unit.id, *self.calls.below(unit), (unit.id[0], 0)}
-        for key in siblings(self.calls, unit):
-            name = self.units[key].name
-            if name.endswith("<init>") or self.units[key].notes[:1] == [
-                ("PostConstruct", {})
-            ]:
-                near.add(key)
-        for key in near:
-            for site in self.units[key].sites:
-                names = {e[2][-1] for e in site.func if e[2]}
-                if "setEntityResolver" in names or "setXMLResolver" in names:
-                    return True
-                if not names & LOCKS:
-                    continue
-                for value, _ in site.args[:1]:
-                    for item in self.solve(self.units[key], value):
-                        if LOCKED.search(str(item[1][1])):
-                            return True
-        return False
+    def sends_on(self, unit, site):
+        """Whether this is the header Location of an answer that sends a visitor on."""
+        if (
+            len(site.args) > 1
+            and "location" not in self.said(unit, site.args[0][0]).lower()
+        ):
+            return False
+        made, _ = self.made_from(unit, self.object(site))
+        said = [
+            self.said(unit, value)
+            for base in made
+            if base[0] == "call"
+            for value, _ in unit.sites[base[2]].args[:1]
+        ]
+        # An answer about something new only names its place.
+        return not any(
+            re.match(r"2\d\d$|.*\b(?:CREATED|OK|ACCEPTED)$", s) for s in said
+        )
+
+    def closed(self, unit, site):
+        """Whether what an XML file can pull in from elsewhere is switched off for the
+        parser of this call, here, in a helper that makes it or for a field."""
+        own, helpers = self.made_from(unit, self.object(site))
+        if any(self.locks(unit, one, own) for one in unit.sites):
+            return True
+        for key in helpers:
+            helper = self.units[key]
+            if any(self.locks(helper, one, None) for one in helper.sites):
+                return True
+        fields = {key for key in own if key[0] == "field"}
+        near = [(unit.id[0], 0), *siblings(self.calls, unit)] if fields else ()
+        return any(
+            self.locks(self.units[key], one, fields)
+            for key in near
+            for one in self.units[key].sites
+        )
+
+    def made_from(self, unit, value):
+        """The calls and fields that an object comes from, and helpers that made it."""
+        found, helpers, waiting = set(), set(), [value]
+        while waiting and len(found) < 40:
+            for _, base, path, *_ in waiting.pop():
+                if base[0] == "call" and base[1] == unit.id:
+                    if base in found:
+                        continue
+                    found.add(base)
+                    made = unit.sites[base[2]]
+                    waiting.append(self.object(made))
+                    waiting += [value for value, _ in made.args]
+                    for target, _ in self.targets(unit, made):
+                        if target[0] == "unit":
+                            helpers.add(target[1])
+                elif base[0] in ("param", "class") and path:
+                    found.add(("field", path[0]))
+        return found, helpers
+
+    def locks(self, unit, site, wanted):
+        """wanted: where the parser comes from. None: any object will do."""
+        names = {e[2][-1] for e in site.func if e[2]}
+        if not names & LOCKS:
+            return False
+        if wanted is not None:
+            if wanted.isdisjoint(self.made_from(unit, self.object(site))[0]):
+                return False
+        if names & {"setEntityResolver", "setXMLResolver"}:
+            return True
+        if len(site.args) < 2:
+            return False
+        said, given = (self.said(unit, value) for value, _ in site.args[:2])
+        if LOCKED_ON.search(said):
+            return "true" in given.lower()
+        if ACCESS.search(said):
+            return given == ""
+        return bool(LOCKED_OFF.search(said)) and "false" in given.lower()
+
+    def said(self, unit, value):
+        """A setting as text, by its value or the name of the constant."""
+        return " ".join(str(item[1][1]) for item in self.solve(unit, value))
 
     def command(self, unit, site, sink, args):
         """A program is started with a list of words, or one text that Java splits."""
@@ -834,12 +967,20 @@ class Flow(weakness_flow.Flow):
         said, unknown = [], False
         for site in unit.sites:
             names = {e[2][-1] for e in site.func if e[2]}
-            if names & {"setContentType", "setHeader", "addHeader"} and site.args:
-                before = len(said)
-                for item in self.solve(unit, site.args[-1][0]):
-                    if item[1][0] in ("const", "name"):
-                        said.append(str(item[1][1]).lower())
-                unknown |= "setContentType" in names and len(said) == before
+            if (
+                not names & {"setContentType", "setHeader", "addHeader"}
+                or not site.args
+            ):
+                continue
+            value = self.said(unit, site.args[-1][0]).lower()
+            if "setContentType" not in names:
+                header = self.said(unit, site.args[0][0]).lower()
+                if "disposition" in header and "attachment" in value:
+                    return True
+                if not re.search(r"content.?type", header):
+                    continue
+            unknown |= not value
+            said.append(value)
         if any(word in text for text in said for word in QUIET_PAGES):
             return True
         return None if unknown else False
@@ -874,6 +1015,9 @@ class Flow(weakness_flow.Flow):
             source = base[3] if len(base) > 3 and isinstance(base[3], str) else ""
             if sink.rule == "path-traversal" and source.endswith(CONTENT):
                 return
+            whole = item[3] and not item[4] and sink is not COMMAND
+            if sink.rule == "sql-injection" and whole:
+                sink = replace(sink, check=OWN_COMMAND)
             if sink.rule == "open-redirect" and base[1] in ("header", "cookie"):
                 return
             if source.endswith(ADDRESS) and sink.rule in ("xss", "open-redirect"):
@@ -887,6 +1031,8 @@ class Flow(weakness_flow.Flow):
             elif sink.rule == "path-traversal" and item[4][-1:] not in SLASHED:
                 # There is no folder "copy_..", so the system does not find the way up.
                 sink = replace(sink, check=FRONT_QUESTION)
+            if sink.rule == "xss" and "json" in item[5]:
+                sink = replace(sink, check=JSON_QUESTION)
             if sink.rule == "xss" and base[1] in ("header", "cookie"):
                 sink = replace(sink, check=HEADER_QUESTION)
         super().hit(item, sink, place, trail, steps)

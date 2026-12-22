@@ -69,6 +69,7 @@ YAML = (
 ENTITIES = (Sink("unsafe-deserialization", ("*",), XML, "java.XmlParser", cwe=611),)
 SPRING = "org.springframework."
 SERVLET = "javax.servlet."
+LOCATION = "java.Location"  # the header that sends a visitor on
 KINDS = {
     **objects(
         "request",
@@ -554,6 +555,22 @@ SINKS = {
     SPRING + "web.servlet.view.RedirectView": (
         Sink("open-redirect", (0,), SENT, "spring.RedirectView", HOST),
     ),
+    **{
+        name: (Sink("open-redirect", (place,), SENT, LOCATION, HOST),)
+        for name, place in (
+            ("response.setHeader", 1),
+            ("response.addHeader", 1),
+            (SPRING + "http.ResponseEntity.status().location", 0),
+            (SPRING + "http.ResponseEntity.status().header", 1),
+            (SPRING + "http.HttpHeaders().setLocation", 0),
+            (SPRING + "http.HttpHeaders().set", 1),
+            (SPRING + "http.HttpHeaders().add", 1),
+            (JAXRS + "Response.seeOther", 0),
+            (JAXRS + "Response.temporaryRedirect", 0),
+            (JAXRS + "Response.status().location", 0),
+            (JAXRS + "Response.status().header", 1),
+        )
+    },
     # Objects from text or bytes
     **many(
         "objects", "readObject readUnshared", loads("java.ObjectInputStream", "this")
@@ -580,6 +597,19 @@ def each(names, clean):
 
 
 CLEANERS = {
+    **each(
+        (
+            "com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString",
+            "com.fasterxml.jackson.databind.ObjectMapper().writeValueAsBytes",
+            "com.alibaba.fastjson.JSON.toJSONString",
+            "com.alibaba.fastjson.JSONObject.toJSONString",
+            "com.alibaba.fastjson2.JSON.toJSONString",
+            "com.google.gson.Gson().toJson",
+            "cn.hutool.json.JSONUtil.toJsonStr",
+            "org.apache.commons.text.StringEscapeUtils.escapeJson",
+        ),
+        Clean(frozenset(("json",))),
+    ),
     **each(
         (
             "org.apache.commons.io.FilenameUtils.getName",
@@ -618,7 +648,6 @@ CLEANERS = {
             "org.apache.commons.text.StringEscapeUtils.escapeXml10",
             "org.apache.commons.text.StringEscapeUtils.escapeXml11",
             "org.apache.commons.text.StringEscapeUtils.escapeEcmaScript",
-            "org.apache.commons.text.StringEscapeUtils.escapeJson",
             "org.jsoup.Jsoup.clean",
             "org.owasp.encoder.Encode.forHtml",
             "org.owasp.encoder.Encode.forHtmlContent",
@@ -631,13 +660,6 @@ CLEANERS = {
             "cn.hutool.http.HtmlUtil.filter",
             "cn.hutool.http.HtmlUtil.cleanHtmlTag",
             "com.google.common.html.HtmlEscapers.htmlEscaper().escape",
-            "com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString",
-            "com.fasterxml.jackson.databind.ObjectMapper().writeValueAsBytes",
-            "com.alibaba.fastjson.JSON.toJSONString",
-            "com.alibaba.fastjson.JSONObject.toJSONString",
-            "com.alibaba.fastjson2.JSON.toJSONString",
-            "com.google.gson.Gson().toJson",
-            "cn.hutool.json.JSONUtil.toJsonStr",
             "org.owasp.esapi.ESAPI.encoder().encodeForHTML",
             "org.owasp.esapi.ESAPI.encoder().encodeForHTMLAttribute",
             "org.owasp.esapi.ESAPI.encoder().encodeForJavaScript",

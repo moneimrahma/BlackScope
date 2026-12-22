@@ -65,6 +65,13 @@ class Space:
                 if ":" not in name:
                     self.index.setdefault(front + name, (path, name))
                     lasts.setdefault(name.rpartition(".")[2], name)
+        for facts in files.values():
+            for shape in facts.classes.values():
+                for base, given in zip(shape.bases, shape.inner, strict=False):
+                    if base.rpartition(".")[2] == "ServiceImpl" and given:
+                        # MyBatis-Plus declares it there, with the first type.
+                        own = given[0], [], frozenset()
+                        shape.fields.setdefault("baseMapper", own)
         self.below = defaultdict(list)
         self.above = {}
         for path, facts in files.items():
