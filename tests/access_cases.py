@@ -1993,4 +1993,21 @@ app.get("/orders", requireAuth, async (req, res) => {
   const where = req.user.role === "admin" ? {} : { userId: req.user.id };
   res.json(await Order.findAll({ where }));
 });
+##### the cart of a guest who has a cookie|S?
+=== app.js
+const app = require("express")();
+const { requireAuth } = require("./auth");
+app.get("/mine", requireAuth, async (req, res) => res.json(await prisma.invoice.findMany({ where: { userId: req.user.id } })));
+app.post("/slots", async (req, res) => {
+  const uid = req.cookies?.uid || make();
+  const booking = await prisma.booking.findUnique({ where: { id: req.body.bookingId } });
+  if (booking.seats < 1) return res.sendStatus(409);
+  await prisma.selectedSlot.deleteMany({ where: { uid } });
+  res.end();
+});
+app.get("/me", async (req, res) => {
+  const session = await prisma.session.findUnique({ where: { token: req.cookies.token }, include: { user: true } });
+  if (!session) return res.sendStatus(401);
+  res.json(await prisma.invoice.findMany({ where: { userId: session.userId } }));
+});
 """

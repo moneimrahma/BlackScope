@@ -2279,7 +2279,9 @@ class App:
                 noted.append((query, operation))
                 facts.operations.append(operation)
                 if query.marks & {USER, CRED}:
-                    seen.signed = True
+                    # Looking up who has this cookie is a sign-in. Changing what belongs
+                    # to a cookie, such as the cart of a guest, is none.
+                    seen.signed |= USER in query.marks or query.kind == READ
                     # The user and the id together: whoever does not belong there gets
                     # nothing. That says something about this id only.
                     if REQ in query.marks:

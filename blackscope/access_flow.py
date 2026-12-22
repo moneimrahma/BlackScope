@@ -2299,6 +2299,8 @@ class Flow:
         kind = CHAIN.get(name)
         if kind is None and name in ("where", "filter_by", "filter"):
             kind = READ  # until a later call says something else
+        if name == "save" and query.kind == READ:
+            kind = UPDATE  # a record that was loaded before
         if kind and (
             query.kind is None
             or query.kind == READ

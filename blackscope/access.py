@@ -297,7 +297,7 @@ def _sign_in(facts, owned, has_sign_in, near=()):
     if best is None:
         return None
     (guess, _), operation = best
-    guess = guess or signs_up(facts)
+    guess = guess or signs_up(facts) or any(o.tied for o in facts.operations)
     if operation.kind == READ and near:
         # Nothing here asks for a sign-in: these records may be meant for everybody.
         guess |= not any(f.signed or f.role or f.secret or f.unsure for f in near)
