@@ -174,6 +174,7 @@ SUPPOSED = "kept by a library"
 # A label: a function whose name says that it checks was asked about the value, and
 # nobody knows what it refuses.
 UNSURE = "unsure "  # and the name of the function
+OPAQUE = "opaque "  # and the name of what the library has
 # What only writes the same thing in another way.
 SAME = frozenset(
     "lower upper strip casefold rstrip toLowerCase toUpperCase trim as_posix resolve "

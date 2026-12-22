@@ -48,6 +48,7 @@ from .weakness_units import (
     NO_DOTS,
     NOTHING,
     OAUTH,
+    OPAQUE,
     PLACES,
     POSTED,
     SERVER_MADE,
@@ -147,7 +148,6 @@ CLEAN = Clean()
 # x.startsWith("/") && !x.startsWith("//")
 SLASHED = frozenset(("raw", "query", "body", "field", "input"))
 # A label: a library made something of the value, and nobody knows what.
-OPAQUE = "opaque "  # and the name of what the library has
 # What these make of a value is known. It can do the same harm.
 KEEPS = frozenset(
     "sub re.sub re.subn urllib.parse.urlunsplit json.dumps json.loads markdown.markdown markdown2.markdown copy.copy "
@@ -273,6 +273,7 @@ def together(first, second):
     merged.member = first.member or second.member
     merged.says = first.says or second.says
     merged.doubts = first.doubts or second.doubts
+    merged.idle = first.idle or second.idle
     merged.serves = first.serves or second.serves
     merged.settles = first.settles or second.settles
     merged.excused = first.excused or second.excused
@@ -1720,6 +1721,8 @@ class Flow:
         name = target[-1]  # of a library, or of a class: ("class", path, name)
         if target[0] == "unit":
             name = self.units[target[1]].name
+            if rules.idle and rules.idle(self.units[target[1]]):
+                return None
         elif not isinstance(name, str):
             return None
         last = name.rpartition(".")[2]

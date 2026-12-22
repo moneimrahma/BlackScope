@@ -1459,6 +1459,288 @@ def c():
 def d():
     return str(OTHERS.get(request.args["kind"]))
 """
+DECODED = r"""import html
+import os
+from urllib.parse import unquote, unquote_plus
+
+from flask import Flask, abort, request
+from markupsafe import Markup, escape
+
+app = Flask(__name__)
+ROOT = "/srv/files"
+
+
+@app.route("/a")
+def a():
+    path = os.path.abspath(os.path.join(ROOT, request.args["n"]))
+    if not path.startswith(ROOT + "/"):
+        abort(404)
+    if not os.path.exists(path):
+        path = unquote(path)
+    return open(path).read()  # found
+
+
+@app.route("/b")
+def b():
+    path = os.path.abspath(os.path.join(ROOT, unquote(request.args["n"])))
+    if not path.startswith(ROOT + "/"):
+        abort(404)
+    return open(path).read()  # fine
+
+
+@app.route("/c")
+def c():
+    name = request.args["n"]
+    if ".." in name or name.startswith("/"):
+        abort(404)
+    return open(os.path.join(ROOT, unquote_plus(name))).read()  # check
+
+
+@app.route("/d")
+def d():
+    text = str(escape(request.args["n"]))
+    return "<p>" + html.unescape(text) + "</p>"  # found
+
+
+@app.route("/e")
+def e():
+    return "<p>" + str(escape(html.unescape(request.args["n"]))) + "</p>"  # fine
+
+
+@app.route("/f")
+def f():
+    count = int(request.args["n"])
+    return open(os.path.join(ROOT, unquote(str(count)))).read()  # fine
+
+
+@app.route("/g")
+def g():
+    name = request.args["n"]
+    if name not in ("a", "b"):
+        abort(404)
+    return open(os.path.join(ROOT, unquote(name))).read()  # fine
+
+
+@app.route("/h")
+def h():
+    return Markup("<p>" + unquote(str(escape(request.args["n"]))) + "</p>")  # found
+
+
+@app.route("/i/<name>")
+def i(name):
+    return open(os.path.join(ROOT, unquote(name))).read()  # found
+
+
+@app.route("/j/<name>")
+def j(name):
+    return open(os.path.join(ROOT, name)).read()  # fine
+"""
+IS_THERE = r"""import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from flask import Flask, request, send_file
+
+app = Flask(__name__)
+ROOT = Path("/srv/packs")
+
+
+def there(path):
+    return path.exists()
+
+
+def there_too(path):
+    path = path if isinstance(path, Path) else Path(path)
+    return path.exists()
+
+
+def known(path):
+    return path.resolve().parent == ROOT.resolve()
+
+
+@app.route("/a")
+def a():
+    path = ROOT / request.args["n"]
+    if not there(path):
+        raise ValueError("a")
+    return send_file(path)  # found
+
+
+@app.route("/b")
+def b():
+    path = ROOT / request.args["n"]
+    if not there_too(path):
+        raise ValueError("a")
+    return send_file(path)  # found
+
+
+@app.route("/c")
+def c():
+    path = str(ROOT / request.args["n"])
+    return send_file(path)  # found
+
+
+@app.route("/d")
+def d():
+    folder = Path(TemporaryDirectory().name) / "packs"
+    return send_file(str(folder / request.args["n"]))  # found
+
+
+@app.route("/e")
+def e():
+    path = ROOT / request.args["n"]
+    if not known(path):
+        raise ValueError("a")
+    return send_file(path)  # fine
+
+
+@app.route("/f/<name>")
+def f(name):
+    path = ROOT / name
+    return send_file(path)  # fine
+
+
+@app.route("/g/<path:name>")
+def g(name):
+    return send_file(ROOT / name)  # found
+
+
+@app.route("/h")
+def h():
+    path = ROOT / request.args["n"]
+    if not os.path.exists(path):
+        raise ValueError("a")
+    return send_file(path)  # found
+
+
+def is_own(path):
+    return path.exists() and path.parent == ROOT
+
+
+def is_listed(path):
+    return os.path.exists(path) and path in LISTED
+
+
+LISTED = {"/srv/packs/a.zip"}
+
+
+@app.route("/i")
+def i():
+    path = ROOT / request.args["n"]
+    if not is_own(path):
+        raise ValueError("a")
+    return send_file(path)  # fine
+
+
+@app.route("/j")
+def j():
+    path = request.args["n"]
+    if not is_listed(path):
+        raise ValueError("a")
+    return send_file(path)  # fine
+"""
+PACKS_API = r"""from fastapi import APIRouter, FastAPI, Path
+from fastapi.responses import FileResponse
+
+from store.packs import Packs
+from store.services import Services
+from wiring import Wiring
+
+app = FastAPI()
+router = APIRouter()
+own = Packs()
+services = Services(packs=own)
+
+
+@router.get("/a/{name:path}")
+async def a(name: str = Path(description="The pack")) -> FileResponse:
+    return FileResponse(own.get_path(name))  # found
+
+
+@router.get("/b/{name:path}")
+async def b(name: str = Path(description="The pack")) -> FileResponse:
+    return FileResponse(services.packs.get_path(name))  # found
+
+
+@router.get("/c/{name:path}")
+async def c(name: str = Path(description="The pack")) -> FileResponse:
+    try:
+        path = Wiring.runner.services.packs.get_path(name)
+        return FileResponse(path)  # found
+    except ValueError:
+        return FileResponse("none.zip")
+
+
+@router.get("/d/{name:path}")
+async def d(name: str) -> FileResponse:
+    return FileResponse(Wiring.runner.services.packs.get_path(name))  # found
+
+
+app.include_router(router)
+"""
+PACKS_BASE = r"""from abc import ABC, abstractmethod
+
+
+class PacksBase(ABC):
+    @abstractmethod
+    def get_path(self, name: str) -> str:
+        """Where the pack of this name is kept."""
+"""
+PACKS = r"""from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Union
+
+from store.base import PacksBase
+
+
+class Packs(PacksBase):
+    def __init__(self):
+        self._made = TemporaryDirectory()
+        self._folder = Path(self._made.name) / "packs"
+        self._folder.mkdir(parents=True, exist_ok=True)
+
+    def get_path(self, name: str) -> str:
+        path = str(self._folder / name)
+        if not self._is_there(path):
+            raise ValueError("no such pack")
+        return path
+
+    def _is_there(self, path: Union[str, Path]) -> bool:
+        path = path if isinstance(path, Path) else Path(path)
+        return path.exists()
+"""
+PACKS_SERVICES = r"""from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from store.base import PacksBase
+
+
+class Services:
+    def __init__(self, packs: "PacksBase"):
+        self.packs = packs
+
+
+class Runner:
+    services: Services
+
+    def __init__(self, services: Services):
+        self.services = services
+"""
+PACKS_WIRING = r"""from store.packs import Packs
+from store.services import Runner, Services
+
+
+class Wiring:
+    runner: Runner
+
+    @staticmethod
+    def start():
+        packs = Packs()
+        services = Services(packs=packs)
+        Wiring.runner = Runner(services)
+"""
 
 
 class Checks(unittest.TestCase):
@@ -1540,6 +1822,17 @@ class Checks(unittest.TestCase):
     def test_objects_that_took_no_input_over(self):
         for text in (OWN_ADDRESS, NO_LIST, MARKED):
             self.check({"app.py": text})
+
+    def test_checks_before_a_value_is_decoded(self):
+        with mock.patch.object(Flow, "grouped", staticmethod(list)):
+            self.check({"app.py": DECODED})
+
+    def test_functions_that_only_ask_whether_a_file_is_there(self):
+        self.check({"app.py": IS_THERE})
+        files = {"base": PACKS_BASE, "packs": PACKS, "services": PACKS_SERVICES}
+        store = {f"store/{name}.py": text for name, text in files.items()}
+        files = {"api.py": PACKS_API, "wiring.py": PACKS_WIRING}
+        self.check({"store/__init__.py": "", **files, **store})
 
     def test_tables_of_functions_and_classes(self):
         self.check({"app.py": DISPATCH})

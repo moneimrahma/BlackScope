@@ -151,6 +151,9 @@ class Rules:
     # doubts(name, holds): the labels of what a function out of sight was asked about,
     # if its result was holds.
     doubts: object = None
+    # idle(unit): whether a function of the project only asks if a file is there, so that
+    # its name says nothing about what it was given.
+    idle: object = None
     # Whether inner functions that nothing calls are most often routes, which run later.
     serves: bool = False
     # settles(flow, unit): {full name of a source: rules for which it is safe there}
