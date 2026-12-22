@@ -61,6 +61,26 @@ class Preflight(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "private JSON"):
             audit.files()
 
+    def test_only_the_guide_may_take_longer(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(chdir(root))
+        audit.git("init", "-q")
+        folder = Path(".github/workflows")
+        folder.mkdir(parents=True)
+        Path("pyproject.toml").touch()
+        other = "    name: Tests\n    runs-on: ubuntu-24.04\n    timeout-minutes: {}\n"
+        for guide, tests, fine in ((10, 5, True), (5, 10, False), (11, 5, False)):
+            (folder / "checks.yml").write_text(
+                f"permissions: {{}}\n{audit.GUIDE}{guide}\n{other.format(tests)}"
+            )
+            audit.git("add", ".")
+            with self.subTest(guide=guide, tests=tests):
+                if fine:
+                    audit.files()
+                else:
+                    with self.assertRaisesRegex(SystemExit, "workflow restriction"):
+                        audit.files()
+
 
 class Packaging(unittest.TestCase):
     def setUp(self):
