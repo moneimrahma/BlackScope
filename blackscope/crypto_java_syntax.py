@@ -276,7 +276,7 @@ class Reader:
         self.frames, self.classes = [], defaultdict(list)
         self.qualified, self.returns, self.called = [], [], set()
         self.method = None
-        self.side, self.chosen, self.breaks = [], [], []
+        self.side, self.chosen = [], []
         self.enums, self.words = set(), frozenset(self.texts)
         self.declared = {
             self.texts[i + 1]
@@ -1038,22 +1038,15 @@ class Reader:
             self.at += 1
             path = self.condition(end)
 
-    def loop(self, read, end):
-        """Read the part of a loop that repeats. A break in it leaves only the loop."""
-        self.breaks.append([])
-        body = read(end)
-        self.breaks.pop()
-        return body
-
     def _while(self, end):
         self.at += 1
         body = self.condition(end)
-        body += self.loop(self.body, end)
+        body += self.body(end)
         return [Block(body=body, scoped=True, loop=True)]
 
     def _do(self, end):
         self.at += 1
-        body = self.loop(self.body, end)
+        body = self.body(end)
         if self.accept("while", end):
             body += self.condition(end)
         self.semicolon(end)
@@ -1096,7 +1089,7 @@ class Reader:
                 repeated += [node] if node else []
                 self.at += self.at == start
         self.at = min(close + 1, end)
-        repeated += self.loop(self.body, end)
+        repeated += self.body(end)
         found.append(Block(body=repeated, scoped=True, loop=True))
         return [Block(body=found, scoped=True, always=True)]
 
@@ -1155,9 +1148,7 @@ class Reader:
         return [Other(items=[node] if node else []), Exit()]
 
     def _jump(self, end):
-        node = Exit(loop=True)
-        if self.text() == "break" and self.breaks:
-            self.breaks[-1].append(node)
+        node = Exit(loop=True, again=self.text() == "continue")
         self.at += 1
         self.at += self.word(self.at) and self.at < end
         self.semicolon(end)
@@ -1186,7 +1177,7 @@ class Reader:
         name = f"$.chosen{self.count}"
         found = [Assign(target=Name(name=name), declares=True)]
         branch = Branch(first=self.condition(end))
-        found.append(Block(body=[branch], scoped=True, always=True))
+        found.append(Block(body=[branch], scoped=True, always=True, leaves=True))
         whole = Either(items=[Block(body=found, always=True), Name(name=name)])
         if self.text() != "{" or self.at >= end:
             self.fail()
@@ -1194,7 +1185,6 @@ class Reader:
         close = self.closing(self.at, end)
         self.at += 1
         self.chosen.append(name)
-        self.breaks.append([])
         paths = []
         if self.enter(close):
             body = []
@@ -1217,9 +1207,7 @@ class Reader:
                     self.at += 1
         self.depth -= 1
         self.chosen.pop()
-        left = self.fall_through(paths, branch)
-        # A break further inside leaves the switch from there.
-        found[-1].loop = len(self.breaks.pop()) > left
+        branch.paths = self.fall_through(paths)
         self.at = min(close + 1, end)
         return whole
 
@@ -1230,25 +1218,20 @@ class Reader:
             at += 3
         return at < end and self.text(at) == "default"
 
-    def fall_through(self, paths, branch):
-        """Give each case what runs in it. Return how many break only end a case."""
-        left, following = 0, []
+    @staticmethod
+    def fall_through(paths):
+        """What runs in each case, with the cases below it until one ends."""
+        found, following = [], []
         for body, arrow in reversed(paths):
             last = body
             while last and isinstance(last[-1], Block) and last[-1].always:
                 last = last[-1].body
-            if last and isinstance(last[-1], Exit) and last[-1] in self.breaks[-1]:
-                last.pop()
-                left += 1
+            if arrow or last and isinstance(last[-1], (Exit, Return)):
                 following = []
-            elif arrow or last and isinstance(last[-1], (Exit, Return)):
-                following = []
-            whole = [body, *following][:MAX_FALLS]
             if body or not following:
-                branch.paths.append([node for part in whole for node in part])
-                following = whole
-        branch.paths.reverse()
-        return left
+                following = [body, *following][:MAX_FALLS]
+                found.append([node for part in following for node in part])
+        return found[::-1]
 
     def label(self, end, body):
         """Skip "case x, y ->". Return whether an arrow follows, not a colon."""
