@@ -281,7 +281,7 @@ page = environment.get_template("hello.html").render(name=name)
     },
     "keep-paths-in-their-folder": {
         "flask": fix(
-            "Use send_from_directory, which answers 404 for a path outside of the folder. A relative folder starts at the folder of the app, not where you start the program, so give a full path. Before you store a file, make the name yourself.",
+            "Use send_from_directory, which answers 404 for a path outside of the folder. A relative folder starts at the folder of the app, not where you start the program, so give a full path. The folder must be fixed: do not put input into the first argument. Before you store a file, make the name yourself.",
             """\
 @app.get("/files/<path:name>")
 def show_file(name):

@@ -158,6 +158,7 @@ NAMES = {
     "maven": "Maven",
     "mongoose": "MongoDB and Mongoose",
     "multer": "Multer",
+    "mybatis": "MyBatis",
     "mysql2": "MySQL2",
     "nestjs": "NestJS",
     "next": "Next.js",

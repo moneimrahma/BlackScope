@@ -74,6 +74,10 @@ SOURCES = {
     ),
     "java-uri": ("Java 25, URI", JAVA + "java.base/java/net/URI.html"),
     "spring-jdbc": ("Spring, JDBC", FRAMEWORK + "data-access/jdbc/core.html"),
+    "mybatis": (
+        "MyBatis, mapper files",
+        "https://mybatis.org/mybatis-3/sqlmap-xml.html",
+    ),
     "spring-expressions": (
         "Spring, expressions",
         FRAMEWORK + "core/expressions/evaluation.html",
@@ -261,6 +265,16 @@ List<Note> notes = jdbcClient.sql("SELECT id, title FROM notes WHERE title = :ti
 """,
             "spring-jdbc",
         ),
+        "mybatis": fix(
+            "Write #{ } in place of ${ }. MyBatis then uses a placeholder. ${ } puts the text into the command as it is. For a list use foreach. For the name of a column, choose from a fixed list with choose and when.",
+            """\
+<select id="findNotes" resultType="Note">
+  SELECT id, title FROM notes WHERE id IN
+  <foreach item="id" collection="ids" open="(" separator="," close=")">#{id}</foreach>
+</select>
+""",
+            "mybatis",
+        ),
         "java": fix(
             "Use PreparedStatement with ? and set the values. In JPA write :name and use setParameter.",
             """\
@@ -320,7 +334,7 @@ var value = parser.parseExpression(expression).getValue(context, order);
             "spring-expressions",
         ),
         "java": fix(
-            "Do not give input to a ScriptEngine or an expression language. Choose the action with a switch over fixed names.",
+            "Do not give input to a ScriptEngine or an expression language, and do not load a class by a name from input. Choose the action with a switch over fixed names.",
             """\
 double result = switch (name) {
     case "sum" -> first + second;
