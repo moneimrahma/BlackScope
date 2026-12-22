@@ -186,6 +186,13 @@ def _http(call):
     return None
 
 
+def _simple(pattern):
+    """A regular expression as an address with **, if it is that simple."""
+    if pattern is None or not re.fullmatch(r"\^?(?:[\w/-]|\\[./-]|\.\*)*\$?", pattern):
+        return None
+    return pattern.strip("^$").replace(".*", "**").replace("\\", "")
+
+
 def _chain(method, values, found, ignoring):
     rules, scopes, waiting = [], [], None
     for name, call in _events(method.body):
@@ -197,7 +204,7 @@ def _chain(method, values, found, ignoring):
             if name in ALL:
                 waiting = None, ["/**"]
             elif name == "regexMatchers":
-                waiting = None, [None]
+                waiting = None, [_simple(text) for text in texts] or [None]
             elif not texts and isinstance(call, Call) and _http(call):
                 waiting = _http(call), ["/**"]
             else:

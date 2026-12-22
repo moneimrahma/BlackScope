@@ -103,7 +103,7 @@ class JavaAccess(unittest.TestCase):
                 self.notes(text, *[("missing-owner-check", 6, "found")] * count)
 
     def test_addresses_that_are_not_understood(self):
-        rule = '.regexMatchers("/notes/.*").KIND'
+        rule = '.regexMatchers("/(notes|lists)/.*").KIND'
         for kind, *expected in (
             ("authenticated()",),
             ('hasRole("EDITOR")',),
@@ -114,6 +114,13 @@ class JavaAccess(unittest.TestCase):
             self.notes(self.DELETE, *expected, chain=chain)
         chain = CHAIN.replace("RULE", rule.replace("KIND", "authenticated()"))
         self.notes(self.DELETE, chain=chain)
+        rule = '.regexMatchers("/ADDRESS/.*").hasRole("EDITOR")' + more
+        for address, *expected in (
+            ("notes",),
+            ("lists", ("missing-owner-check", 6, "found")),
+        ):
+            chain = CHAIN.replace("RULE", rule.replace("ADDRESS", address))
+            self.notes(self.DELETE, *expected, chain=chain)
 
     def test_roles(self):
         self.notes(self.DELETE, front="/admin/notes")

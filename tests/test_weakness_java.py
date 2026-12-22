@@ -62,6 +62,20 @@ return new FileInputStream("/data/" + o.getFile());""",
             more=more,
         )
 
+    def test_what_was_looked_up(self):
+        """That nothing was found under a name does not make the name harmless."""
+        more = "static Map<String, Object> all = new HashMap<>(); static Object look(String n) { return all.get(n.substring(1)); }"
+        read = 'return new FileInputStream("/data/" + q);'
+        for body, *expected in (
+            (f"if (look(q) != null) {{ return 1; }} {read}", ("path-traversal", 1)),
+            (f"if (look(q) == null) {{ {read} }} return 1;", ("path-traversal", 1)),
+            (f"if (all.get(q) == null) {{ {read} }} return 1;", ("path-traversal", 1)),
+            (f"if (all.get(q) == null) {{ return 1; }} {read}",),
+            (f"if (q == null) {{ return 1; }} {read}", ("path-traversal", 1)),
+        ):
+            with self.subTest(body):
+                self.route(body, *expected, more=more)
+
     def test_last_part_of_a_name(self):
         more = """static String last(String name) {
   int one = name.lastIndexOf('/'); int two = name.lastIndexOf('\\\\');
