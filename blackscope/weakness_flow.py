@@ -1333,9 +1333,11 @@ class Flow:
                     for one, before in self.replaced(target, item, bound).items():
                         if one[0] and one[1][0] in ("input", "param"):
                             add(put, one, longer(before, step, *trail))
+            fields = defaultdict(dict)
             for (at, *rest), trail in put.items():
-                put_in = {(at[1:], *rest): trail}
-                self.effect(unit, given, at[:1], put_in, site.last)
+                fields[at[:1]][at[1:], *rest] = trail
+            for path, value in fields.items():
+                self.effect(unit, given, path, value, site.last)
             if site.last:
                 continue
             key = unit.id, (number, index)

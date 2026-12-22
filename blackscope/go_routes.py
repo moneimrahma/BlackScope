@@ -185,12 +185,23 @@ SLOTS = {
 }
 
 
+BACKWARDS = {kind: names[::-1] for kind, names in SLOTS.items()}
+
+
 def walk(nodes):
-    waiting = [*reversed([*flat(nodes)])]
+    """Every node, each before what is in it. This runs very often."""
+    waiting = [nodes]
     while waiting:
         node = waiting.pop()
-        yield node
-        waiting += reversed([*children(node)])
+        kind = type(node)
+        if kind is list or kind is tuple:
+            waiting += node[::-1]
+        elif (names := BACKWARDS.get(kind)) is not None:
+            yield node
+            for name in names:
+                value = getattr(node, name)
+                if value is not None and type(value) is not str:
+                    waiting.append(value)
 
 
 class Frame:
