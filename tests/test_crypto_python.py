@@ -429,12 +429,12 @@ class Scopes(unittest.TestCase):
                 PYCA
                 + """
 class Box:
-    key: x25519.X25519PrivateKey
+    inner: x25519.X25519PrivateKey
 def load() -> rsa.RSAPrivateKey: ...
 def use(a: "ec.EllipticCurvePrivateKey", b: ed25519.Ed25519PublicKey | None, c: Box):
     a.exchange(ec.ECDH(), other)
     b.verify(b"", b"")
-    c.key.exchange(other)
+    c.inner.exchange(other)
     load().decrypt(b"", padding.PKCS1v15())
 """
             )[0],
