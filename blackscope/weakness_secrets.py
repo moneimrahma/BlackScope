@@ -212,14 +212,17 @@ def real(text, kind):
         return False
     if re.fullmatch(r"[A-Za-z]+[0-9]{0,2}(?:[-_.:/][A-Za-z]+[0-9]{0,2})*", text):
         return False
-    return entropy(text) > 3
+    return entropy(text) > 3 and spoken(text) < 0.67
+
+
+def spoken(text):
+    """The part of a value that consists of words."""
+    return sum(len(w) for w in re.findall(r"[A-Z]?[a-z]{4,}", text)) / len(text)
 
 
 def drawn(text):
     """Whether a value looks drawn by a machine. Names and words do not."""
-    parts = re.split(r"[^A-Za-z0-9]+", text)
-    words = sum(len(w) for p in parts for w in re.findall(r"[A-Z]?[a-z]{4,}", p))
-    return len(text) >= 16 and entropy(text) > 3.2 and words < len(text) / 3
+    return len(text) >= 16 and entropy(text) > 3.2 and spoken(text) < 0.34
 
 
 def sure(text, kind):
@@ -327,7 +330,7 @@ READ_ELSEWHERE = (
 SAMPLE_FILE = re.compile(
     r"(?i)(?:.*/)?[^/]*(?:example|sample|template|swagger|openapi|postman|\.dist|\.defaults?|schema|\.lock|\block\b)[^/]*"
     r"|.*\.(?:md|mdx|rst|txt|adoc|html?(?:\.\w+)?|css|scss|less|svg|csv|tsv|po|pot|map|snap|ipynb)"
-    r"|(?:.*/)?(?:package|composer|tsconfig|bower|manifest)\.json"
+    r"|(?:.*/)?(?:package|composer|tsconfig|bower|manifest|strings|messages)\.json"
     r"|(?:.*/)?(?:locales?|i18n|lang|translations?|docs?|examples?|samples?)/.*"
 )
 PLAIN = re.compile(
@@ -350,12 +353,12 @@ BARE = re.compile(
 RUST_TESTS = re.compile(r"\s*#\[(?:cfg\(test\)|test|tokio::test)")
 COMMENT = re.compile(r"\s*(?:#|//|\*|/\*|<!--|--|;)")
 READS = re.compile(
-    r"\$[$({A-Za-z]|[$#%]\{|\{\{|!(?:Ref|Sub|vault|secret)|^(?:ENC|arn:|vault:|op://|ssm:)"
+    r"\$[$({A-Za-z]|[$#%]\{|\{\{|!(?:Ref|Sub|vault|secret)|^\[%|^(?:ENC|arn:|vault:|op://|ssm:)"
 )
 
 
 def pairs(path, text):
-    """Yield (offset, sure) where a name for a secret gets a fixed value."""
+    """Yield (offset, sure, name) where a name for a secret gets a fixed value."""
     if path.lower().endswith(READ_ELSEWHERE) or SAMPLE_FILE.fullmatch(path):
         return
     live = LIVE_ENV.fullmatch(path)
@@ -380,7 +383,11 @@ def pairs(path, text):
                     sure = _named(told["other"], told["value"])
                 if sure is not None:
                     # Elsewhere the name alone does not show that the value is used.
-                    yield offset + match.start("value"), sure and bool(live)
+                    yield (
+                        offset + match.start("value"),
+                        sure and bool(live),
+                        told["name"],
+                    )
         offset += len(line) + 1
 
 

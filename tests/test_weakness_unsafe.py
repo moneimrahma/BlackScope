@@ -28,6 +28,7 @@ VALUES = {
     "PATH": "e2e.random" + "Password",
     "RANGE": "work:" + "^0.7.18a",
     "SETTING": "SHOP_GRANT" + "_TOKEN_2",
+    "REFERENCE": "[%key:common::data" + "::password2%]",
     "FIELD": "current-" + "password",
 }
 STRIPE = "sk_" + "live_" + "4fQ9sVb2Lk8Rz1Xw7Tn3"
@@ -140,6 +141,9 @@ class Secrets(Case):
                 "package.json",
                 '{"dependencies": {"@shop/server-token": "@RANGE@"}}',
             ),
+            ("strings.json", '{"password": "@REFERENCE@"}'),
+            ("a.json", '{"password": "@REFERENCE@"}'),
+            ("app.ts", 'const o = { apiKey: "chargedYesterday1Total" };'),
             ("Rule.php", "$x = ['password' => 'required|string|min:8'];"),
             ("app.ts", 'const o = { forgotPassword: "Forgot?" };'),
             ("app.ts", 'const o = { RANDOM_PASSWORD: "@PATH@" };'),
@@ -170,6 +174,10 @@ class Secrets(Case):
         ):
             with self.subTest(text=text):
                 self.one(text, "secret.value", "check", path)
+
+    def test_a_list_in_a_settings_file_is_one_question(self):
+        rows = "".join(f"- token: @RANDOM@{i}\n" for i in range(4))
+        self.one(rows, "secret.value", "check", "a.yml", 1)
 
     def test_tests_and_remarks_in_other_languages(self):
         secret = 'x := map[string]string{"token": "@RANDOM@"}'

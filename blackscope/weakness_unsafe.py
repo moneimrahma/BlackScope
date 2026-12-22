@@ -1899,7 +1899,12 @@ def texts(text, path=""):
     )
     # A search key of Algolia is public, and its name does not say so.
     unsure = unsure or "algolia" in text.lower()
-    for offset, sure in secrets.pairs(path, text):
+    pairs, held = [*secrets.pairs(path, text)], {}
+    for offset, _, name in pairs:
+        held.setdefault(name, []).append(offset)
+    for offset, sure, name in pairs:
+        if len(held[name]) > 2 and offset != held[name][0]:
+            continue  # The same field three times is a list. One question is enough.
         if bisect_right(starts, offset) not in known:
             sure = sure and not unsure
             yield seen(offset, sure, "" if sure else SAMPLE)
