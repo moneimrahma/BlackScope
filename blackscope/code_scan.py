@@ -26,6 +26,8 @@ from .crypto_walk import LANGUAGES, OTHER, Walk
 LIMIT = "result-limit"
 # They look for secrets and a few settings in every language, also in one without rules.
 SIGNS = {weakness_settings, weakness_unsafe}
+# Python under names such as x.PY has no rules either. Two others are settings.
+UNJUDGED = (LANGUAGES | {"py", "pyw"}) - {"sql", "properties"}
 BATCH_FILES = 16
 BATCH_BYTES = 128 * 1024
 EVERY = 500
@@ -101,10 +103,11 @@ def _batches(walk, languages, unread):
     for path, chosen, content in walk.files():
         walk.waiting += 1
         if set(chosen[1] or ()) <= SIGNS:
-            if chosen[0] not in (None, crypto_settings):
+            if chosen[0] is None:
+                if path.lower().rpartition(".")[2] in UNJUDGED:
+                    unread[path] = UNSUPPORTED
+            elif chosen[0] is not crypto_settings:
                 languages[path] = chosen[0].LANGUAGE
-            elif chosen[1] and path.lower().rpartition(".")[2] in LANGUAGES - {"sql"}:
-                unread[path] = UNSUPPORTED
         batch.append((path, content, *_numbers(chosen)))
         size += len(content)
         if len(batch) == BATCH_FILES or size >= BATCH_BYTES:

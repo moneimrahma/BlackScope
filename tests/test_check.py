@@ -262,6 +262,7 @@ class Reading(Checked):
         self.assertEqual(len(report["items"]), 1)
         text = self.show(report)
         self.assertIn("Not judged: other. This part did not finish", text)
+        self.assertIn("to fix: 1 high.\n1 part of the check did not finish.", text)
         self.assertIn("1 Java file read for cryptography and secrets only", text)
         self.assertIn("read only in part", text)
         self.assertIn("Not all code and settings were read", text)
@@ -465,13 +466,43 @@ class Together(Checked):
         self.detect(weakness_settings, weakness_unsafe)
         self.write("a.go", "package a\n")
         self.write("a.kt", "fun a() {}\n")
+        self.write("b.PY", "import os\n")
+        self.write("settings.gradle", "include 'app'\n")
         report = self.scan()
         self.assertFalse(report["complete"])
         self.assertEqual(report["summary"]["cryptography_only"]["go"], 1)
-        self.assertEqual(report["skipped"]["counts"]["unsupported-language"], 1)
+        self.assertEqual(report["skipped"]["counts"]["unsupported-language"], 2)
         text = self.show(report)
         self.assertIn("1 Go file read for cryptography and secrets only", text)
-        self.assertIn("1 file read for secrets at most", text)
+        self.assertIn("2 files read for secrets at most", text)
+
+    def test_a_missing_part_stands_in_the_first_line(self):
+        def broken(project):
+            raise KeyError("fictional")
+
+        self.detect(Lines(connect=broken))
+        self.write("a.fictional", "\n")
+        report = self.scan()
+        line = "No problem was found, but 1 part of the check did not finish."
+        self.assertIn(line, self.show(report))
+        self.assertEqual(self.text(report).count(line), 2)
+        self.assertNotIn("that the code itself shows", self.text(report))
+
+    def test_names_from_the_code_are_written_out_once(self):
+        self.detect(Lines(read=lambda file: [r"found xss App\Order"]))
+        self.write("a.fictional", "\n")
+        report = self.scan()
+        once = r"App\\Order"
+        (item,) = report["items"]
+        self.assertEqual(item["subject"], once)
+        results = json.loads(self.show(report, "--sarif"))["runs"][0]["results"]
+        texts = [result["message"]["text"] for result in results]
+        self.assertTrue(any(text.startswith(f"{once}: ") for text in texts))
+        found = (
+            self.root / report["record_id"] / crypto_store.CHECK_FINDINGS
+        ).read_text()
+        self.assertIn(f"({once})", json.loads(found)["findings"][0]["title"])
+        self.assertIn(f"{once} in ", self.show(report))
 
     def test_names_from_the_code_cannot_act_on_a_terminal(self):
         name = "p\x1b[31m\u202eq"

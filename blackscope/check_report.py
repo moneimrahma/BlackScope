@@ -42,6 +42,7 @@ PARTS = {
     "dependencies": "packages with published advisories",
     "fields": "fields that a visitor may not set or see, and uploads",
     "flow": "the way of input through the code",
+    "java-settings": "settings of Java applications",
     "names": "names across files",
     "settings": "settings of containers, workflows and databases",
     "unsafe": "secrets and unsafe settings in the code",
@@ -190,7 +191,7 @@ def _packages(causes):
             result.append(together[level])
         joined, entries = together[level]
         entries += held
-        joined["packages"].append(shown(held[0]["subject"] or "a package"))
+        joined["packages"].append(held[0]["subject"] or "a package")
         if (count := len(joined["packages"])) > 1:
             joined["title"] = f"Update {count} packages with published advisories"
     return result
@@ -214,9 +215,14 @@ def headline(report):
     """What was found, in one or two sentences."""
     summary = report["summary"]
     found, check = summary["found"], summary["to_check"]
+    missing = f"{many(len(summary['failed']), 'part')} of the check did not finish."
     if total := sum(found.values()):
         problem = many(total, "likely problem")
         yield f"Found {problem} to fix: {_count(found)}."
+        if summary["failed"]:
+            yield missing
+    elif summary["failed"]:
+        yield f"No problem was found, but {missing}"
     else:
         yield "No problem was found that the code itself shows."
     if total := sum(check.values()):
@@ -277,7 +283,7 @@ def _detailed(number, step, held):
     if len(step.get("packages", ())) > 1:
         yield from _wrapped("Which:", _some(step["packages"], 6))
     elif item["subject"]:
-        places = f"{shown(item['subject'])} in {places}"
+        places = f"{item['subject']} in {places}"
     yield from _wrapped("Where:", places)
     way = _way(item, STEPS)
     if len(way) > 1:
@@ -429,7 +435,7 @@ def _place(item):
     """One result with its path, in Markdown."""
     text = f"- {escape(item['path'])}, line {item['line']}: "
     if item["subject"]:
-        text += f"**{escape(shown(item['subject']))}**. "
+        text += f"**{escape(item['subject'])}**. "
     text += f"{escape(item['what'])}. Severity {item['severity']}: {escape(item['severity_reason'])}"
     if item["test_code"]:
         text += " In test code."
@@ -487,7 +493,7 @@ def _fixes(report):
     text = "\n## Fix, the most serious first\n"
     found = causes(report, FOUND)
     if not found:
-        return text + "\nNo problem was found that the code itself shows.\n"
+        return text + f"\n{next(headline(report))}\n"
     for number, (step, held) in enumerate(found, 1):
         level = held[0]["severity"].capitalize()
         text += f"\n### {number}. {level}: {escape(step['title'])}\n\n"
@@ -561,7 +567,7 @@ def findings(report):
         ask = f" Question: {item['question']}" if item["question"] else ""
         kind = "Seen in the code" if item["certainty"] == FOUND else "To be checked"
         way = " Way: " + ", ".join(map(where, item["steps"])) if item["steps"] else ""
-        subject = f" ({shown(item['subject'])})" if item["subject"] else ""
+        subject = f" ({item['subject']})" if item["subject"] else ""
         advice = [steps[key] for key in item["recommendations"]]
         # Counted like in crypto_report, because an ID looks like a key to the import.
         same = item["path"], item["class"], subject
@@ -653,7 +659,7 @@ def sarif(report):
         asks = item["certainty"] == CHECK
         text = f"{item['what']}. {item['question'] or ''}".strip()
         if item["subject"]:
-            text = f"{shown(item['subject'])}: {text}"
+            text = f"{item['subject']}: {text}"
         level = "note" if asks else LEVELS[item["severity"]]
         result = _sarif_result(item, rule, level, text)
         result["properties"] = {"certainty": item["certainty"]}
