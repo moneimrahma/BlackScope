@@ -183,8 +183,10 @@ def shown(flow, unit, site, values, path, mark):
     line, column, way = mark
     end, handed = Step(path, line, WHAT), Step(unit.id[0], site.line, HANDED)
     for item, trail in values.items():
-        if not item[0] or item[0][0] not in (way[0], EVERY):
+        if item[0] and item[0][0] not in (way[0], EVERY):
             continue
+        if not item[0] and item[1][0] not in ("input", "param"):
+            continue  # only a whole dictionary, such as request.args
         some = frozenset((item,))
         for key in way:
             some = read(some, key)

@@ -601,6 +601,147 @@ PAGE_C = r"""{% autoescape off %}
 """
 PAGE_LEAF = r"""{{ leaf.menu|safe }}{{ leaf.safe_menu|safe }}
 """
+ALLOW = r"""import pickle
+
+from flask import Flask, abort, request
+
+import settings
+
+app = Flask(__name__)
+
+
+@app.post("/a")
+def a():
+    enabled = settings.ALLOW_PICKLE_FILES.get()
+    app.logger.info(enabled)
+    return pickle.loads(request.data)  # found
+
+
+@app.post("/b")
+def b():
+    if not settings.ALLOW_PICKLE_FILES.get():
+        abort(403)
+    return pickle.loads(request.data)  # fine
+
+
+@app.post("/c")
+def c():
+    if not settings.ALLOW_PICKLE_FILES.get():
+        app.logger.info("not allowed")
+    return pickle.loads(request.data)  # found
+
+
+@app.post("/d")
+def d():
+    if settings.ALLOW_PICKLE_FILES:
+        return pickle.loads(request.data)  # fine
+    return pickle.loads(request.data)  # found
+
+
+@app.post("/e")
+def e():
+    enabled = settings.ALLOW_PICKLE_FILES.get()
+    if not enabled and not settings.at_home():
+        raise ValueError
+    return pickle.loads(request.data)  # fine
+"""
+WHOLE = r"""import nh3
+from django.forms import CharField
+from django.shortcuts import render
+from django.utils.safestring import mark_safe
+from flask import Flask, render_template, request as asked
+
+app = Flask(__name__)
+
+
+@app.get("/a")
+def a():
+    return render_template("a.html", **asked.args)
+
+
+@app.get("/b")
+def b():
+    given = {"title": asked.args["title"]}
+    return render_template("b.html", **given)
+
+
+@app.get("/c")
+def c():
+    return render_template("c.html", note=asked.args["note"])
+
+
+def d(request):
+    return render(request, "d.html", request.GET)
+
+
+def shown(context):
+    return render_template("e.html", **context)
+
+
+@app.get("/e")
+def e():
+    return shown(asked.args)
+
+
+@app.get("/f")
+def f():
+    return shown({"name": asked.args["name"], "part": 3})
+
+
+def g(request):
+    return mark_safe(CharField().clean(request.GET["q"]))  # check
+
+
+def h(request):
+    return mark_safe(nh3.clean(request.GET["q"]))  # fine
+"""
+TWICE = r"""from flask import Flask, abort, request
+
+from shop import db
+
+app = Flask(__name__)
+
+
+@app.get("/a")
+def a():
+    try:
+        room = int(request.args["room"])
+    except ValueError:
+        room = request.args["room"]
+    return db.execute(f"SELECT * FROM rooms WHERE id = {room}").fetchall()  # found
+
+
+@app.get("/b")
+def b():
+    try:
+        room = int(request.args["room"])
+    except ValueError:
+        abort(400)
+    return db.execute(f"SELECT * FROM rooms WHERE id = {room}").fetchall()  # fine
+
+
+@app.get("/c")
+def c():
+    if request.args["room"].isdigit():
+        app.logger.info("a number")
+    room = request.args["room"]
+    return db.execute(f"SELECT * FROM rooms WHERE id = {room}").fetchall()  # found
+
+
+@app.get("/d")
+def d():
+    if not request.args["room"].isdigit():
+        abort(400)
+    room = request.args["room"]
+    return db.execute(f"SELECT * FROM rooms WHERE id = {room}").fetchall()  # fine
+"""
+WHOLE_PAGES = {
+    "a.html": "<b>{{ q|safe }}</b>{# found #}",
+    "b.html": "<b>{{ name|safe }}</b>{# fine #}",
+    "c.html": "<b>{{ name|safe }}</b>{# fine #}",
+    "d.html": "<b>{{ q|safe }}</b>{# found #}",
+    "e.html": "<b>{{ part|safe }}</b>{# found #}",
+}
 
 
 class Checks(unittest.TestCase):
@@ -655,6 +796,16 @@ class Checks(unittest.TestCase):
                 "templates/shop/leaf.html": PAGE_LEAF,
             }
         )
+
+    def test_a_setting_allows_only_what_stands_behind_it(self):
+        self.check({"app.py": ALLOW})
+
+    def test_a_check_on_one_of_two_ways(self):
+        self.check({"app.py": TWICE})
+
+    def test_templates_that_get_a_whole_dictionary(self):
+        pages = {f"templates/{name}": text for name, text in WHOLE_PAGES.items()}
+        self.check({"app.py": WHOLE, **pages})
 
 
 if __name__ == "__main__":

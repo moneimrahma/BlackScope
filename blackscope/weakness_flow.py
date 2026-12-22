@@ -1663,9 +1663,12 @@ class Flow:
                 self.writers[key].add(self.unit)
                 self.grow(self.fields, key, put, "field", *key)
             if base[0] == "param":
+                # What an inner function keeps of its request is for later requests.
+                later = base[1] != unit.id and not self.language(unit).unseen
                 put = {
                     ((*place, *e[0])[: weakness_units.MAX_PATH], *e[1:]): t
                     for e, t in value.items()
+                    if not (later and e[1][0] == "input")
                 }
                 key = base[1], base[2]
                 self.grow(self.effects, key, put, "effects", base[1])
