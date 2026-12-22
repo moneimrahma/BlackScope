@@ -26,6 +26,7 @@ SIZES = {
 PYTHON = "import hashlib, ssl\n"
 CIPHERS = "\nssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).set_ciphers(s)\n"
 KEY = "from cryptography.hazmat.primitives.asymmetric import rsa\n"
+MAKE = KEY + "make = rsa.generate_private_key\n"
 JAVA = (
     "import java.security.*;\nclass A { int b = 2048; String k = %s;\n"
     "void f(int x) throws Exception {\n"
@@ -84,39 +85,30 @@ class InPlace(unittest.TestCase):
                 code = 'import {createHash as h} from "node:crypto"; ' + body
                 self.assertEqual(self.names(path, code), ["MD5"])
 
-    def test_names_outside_fields_and_arguments(self):
+    def test_other_names_fields_and_arguments_are_unknown(self):
         for path, code in (
+            ("a.py", "d = {'bits': 2048}\nd['bits'] -= 1024\nmake(65537, d['bits'])"),
+            ("a.py", "def f(b):\n b -= 1024\n make(65537, b)\nf(2048)\nf(4096)"),
             (
                 "a.py",
-                "bits = 2048\ndef f():\n global bits\n bits -= 1024\nf()\n"
-                "rsa.generate_private_key(65537, bits)",
+                "bits = 2048\nfor x in y:\n bits = 4096\n bits -= x\n make(3, bits)",
             ),
+            ("a.py", "bits = 2048\nbits -= 512\nbits -= 512\nmake(65537, bits)"),
             (
                 "a.py",
-                "class K: bits = 2048\nK.bits -= 1024\n"
-                "rsa.generate_private_key(65537, K.bits)",
-            ),
-            (
-                "a.py",
-                "d = {'bits': 2048}\nd['bits'] -= 1024\n"
-                "rsa.generate_private_key(65537, d['bits'])",
-            ),
-            (
-                "a.py",
-                "def f(bits):\n bits -= 1024\n rsa.generate_private_key(65537, bits)\n"
-                "f(2048)\nf(4096)",
-            ),
-            (
-                "a.py",
-                "bits = 2048\nif x: bits -= 1024\nrsa.generate_private_key(65537, bits)",
+                "class C:\n def f(self):\n  self.b = 2048\n  self.b -= 1\n  make(3, self.b)",
             ),
             ("A.java", JAVA % ('""', "this.b -= 1024; g.initialize(this.b);")),
-            ("A.java", JAVA % ('""', "g.initialize(b); } void h() { b -= 1024;")),
-            ("A.java", JAVA % ('""', "int c = 2048; g.initialize(c -= 1024);")),
         ):
             with self.subTest(path=path, code=code):
-                code = KEY + code if path == "a.py" else code
-                self.assertEqual(self.sizes(path, code), [1024])
+                code = MAKE + code if path == "a.py" else code
+                self.assertEqual(self.sizes(path, code), [None])
+
+    def test_a_change_in_a_branch_or_an_argument_of_a_call(self):
+        code = MAKE + "bits = 2048\nif x: bits -= 1024\nmake(65537, bits)"
+        self.assertEqual(self.sizes("a.py", code), [1024])
+        code = JAVA % ('""', "int c = 2048; g.initialize(c -= 1024);")
+        self.assertEqual(self.sizes("A.java", code), [1024])
 
     def test_text_that_grows(self):
         for name, code, expected in (
@@ -132,19 +124,6 @@ class InPlace(unittest.TestCase):
                     self.assertIn("3DES", found)
                 else:
                     self.assertEqual(found, expected)
-        code = JAVA % ('"MD"', 'this.k += "5"; MessageDigest.getInstance(this.k);')
-        self.assertIn("MD5", self.names("A.java", code))
-
-    def test_changes_follow_each_other(self):
-        code = "bits = 2048\nbits -= 512\nbits -= 512\nrsa.generate_private_key(65537, bits)"
-        self.assertEqual(self.sizes("a.py", KEY + code), [1024])
-        code = (
-            "class C:\n def __init__(self): self.b = 2048\n"
-            " def one(self): self.b -= 512\n def two(self): self.b -= 512\n"
-            " def make(self): rsa.generate_private_key(65537, self.b)\n"
-            "c = C()\nc.one()\nc.two()\nc.make()"
-        )
-        self.assertEqual(self.sizes("a.py", KEY + code), [1024])
 
     def test_an_index_that_moves_in_a_loop_can_be_any_entry(self):
         script = (
@@ -163,24 +142,19 @@ class InPlace(unittest.TestCase):
                 self.assertNotIn("SHA-2", self.names(path, code))
         self.assertIn("SHA-2", self.names("a.mjs", script + "let i = 0; h(a[i++]);"))
 
-    def test_a_changed_argument_belongs_to_its_own_call(self):
-        made = "class P:\n def __init__(self, k, more=%s):\n  k %s more\n  self.k = k\n"
-        for default, operator, one, two, expected in (
-            ("''", "+=", "'md5'", "'sha256'", "SHA-2"),
-            ("'5'", "+=", "'md'", "'sha', '256'", "SHA-2"),
-            ("''", "+=", "'sha256'", "'md5'", "MD5"),
-        ):
-            code = made % (default, operator)
-            code += f"a = P({one})\nb = P({two})\nhashlib.new(b.k)"
-            with self.subTest(code=code):
-                self.assertEqual(self.names("a.py", PYTHON + code), [expected])
-        code = made % ("1024", "-=") + "a = P(2048)\nb = P(4096)\n"
-        for name, size in (("a", 1024), ("b", 3072)):
-            use = f"rsa.generate_private_key(65537, {name}.k)"
-            with self.subTest(name=name):
-                self.assertEqual(self.sizes("a.py", KEY + code + use), [size])
-        calls = "".join("P('sha256', '')\n" for _ in range(40))
-        code = made % ("''", "+=") + calls + "hashlib.new(P('md5').k)"
+    def test_a_changed_argument_is_unknown_and_leaves_a_hint(self):
+        code = "def f(k, more=''):\n k += more\n hashlib.new(k)\nf('sha256')\nf('md5')"
+        entries, hints, problem = crypto_scan.examine("a.py", (PYTHON + code).encode())
+        self.assertEqual([e["algorithm"] for e in entries], ["unknown"])
+        self.assertIn(("MD5", 6), [(h["name"], h["line"]) for h in hints])
+        self.assertIsNone(problem)
+
+    def test_a_helper_that_adds_to_an_entry_is_read_to_the_end(self):
+        code = (
+            "def record(stats, size):\n stats['bytes'] += size\n return stats\n"
+            "def old_id(data): return hashlib.md5(data).hexdigest()\n"
+            "first = record({'bytes': 0}, 512)\nsecond = record({'bytes': 100}, 1024)"
+        )
         self.assertEqual(self.names("a.py", PYTHON + code), ["MD5"])
 
     def test_many_counters_in_one_field_do_not_use_up_the_limit(self):
@@ -204,7 +178,7 @@ class InPlace(unittest.TestCase):
             (
                 "counter",
                 "a = ['sha256', 'md5']\ni = 0\nwhile i < 2:\n hashlib.new(a[i])\n i += 1",
-                ["MD5", "SHA-2"],
+                ["SHA-2"],
             ),
         ):
             with self.subTest(name=name):

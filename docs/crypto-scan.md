@@ -219,8 +219,8 @@ A weak value **can be missed**, or a stronger one named in its place, when:
 - a function gets the same object twice, under two names. It changes the object through one
   name and reads it through the other.
 - one entry of a list is replaced, as in `sizes[0] = 1024`.
-- a loop changes a size step by step, as in `bits -= 1024`. The size from before the loop can
-  be named.
+- a loop or another function changes a size in place, as in `bits -= 1024`. The size from
+  before can be named.
 - a loop replaces an object with a copy of itself, and the copy is then changed through a
   second name.
 - a variable of the whole file is weak at first, is used through a function, and is set to a

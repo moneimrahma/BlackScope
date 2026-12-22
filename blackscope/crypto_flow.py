@@ -29,10 +29,6 @@ MAX_GIVEN = 1000
 MAX_PASSES = 40
 MAX_REPEATS = 12
 MAX_LASTS = 3
-# Different results of one change in place, such as a counter in a loop.
-MAX_ADJUSTED = 16
-# Changes in place that follow each other.
-MAX_CHANGES = 200
 # A list such as DES-CBC3-SHA:AES128-SHA, or DES/ECB. It still names the same if unknown
 # text is added, but sha can become sha512.
 NAMES_MORE = re.compile(r"[:,;/\s]|-[A-Za-z]")
@@ -718,6 +714,7 @@ class Flow:
         self.problem = None
         # Constants, and the algorithms that texts name.
         self.literals, self.spoken = {}, {}
+        self.fixed = set()
         self._clear()
         self.handlers = {
             Const: self._const,
@@ -757,9 +754,6 @@ class Flow:
         self.facts, self.known, self.loosened = {}, {}, set()
         self.loosenings = 0
         self.rounds, self.mixed = {}, ({}, {})
-        # What came out where a value is changed in place. For each of these results: how
-        # many changes it went through, the last one, and the same for the value before.
-        self.adjusted, self.sources = {}, {}
         self.locals = {}
 
     def run(self, body):
@@ -2023,91 +2017,37 @@ class Flow:
         return value
 
     def _adjust(self, node):
-        """A number or text that cannot be worked out becomes unknown. What is in a list
-        or a table stays, and so does an object of a library, such as a set of flags."""
+        """Work out a change of a value that is written in the same function.
+
+        Any other number or text becomes unknown. What is in a list or a table stays, and
+        so does an object of a library, such as a set of flags.
+        """
         old, part = self.value(node.target), self.value(node.value)
-        found = self.adjusted.setdefault(id(node), {})
         plain = [option for option in options(old) if isinstance(option, Lit)]
-        if self.loops:
-            # A counter has many values. The first ones stay, but names[i++] can be any.
-            if node.value is None or len(found) > MAX_ADJUSTED:
-                return None if node.after and plain else old
-        else:
-            # Outside this function its own result can be there already.
-            plain = [o for o in plain if not self._went_through(o, node)]
+        if self.loops and node.value is None:
+            # A counter. Its first value stays, but names[i++] can be any entry.
+            return None if node.after and plain else old
         if not plain:
             return old
-        rest = [option for option in options(old) if not isinstance(option, Lit)]
-        changed = self._adjusted(node, plain, options(part), found)
-        value = merged(*rest, *changed, limit=MAX_GIVEN)
-        if isinstance(value, Many) and isinstance(old, Many):
-            value = replace(value, picked=old.picked, cut=old.cut or value.cut)
+        kept = [option for option in options(old) if not isinstance(option, Lit)]
+        if self._written(node.target, old) and id(part) in self.fixed:
+            kept.append(self._combined(node.operator, [old.value, part.value]))
+        elif node.operator == "+":
+            texts = [option for option in plain if isinstance(option.value, str)]
+            kept += [option for option in texts if NAMES_MORE.search(option.value)]
+        for option in plain:
+            if option.place and option not in kept:
+                self._mention(option, option.place)
+        value = merged(*kept)
         self._store(node.target, value, node)
         return old if node.after else value
 
-    def _went_through(self, option, node):
-        source = self.sources.get(id(option))
-        while source:
-            if source[1] is node:
-                return True
-            source = source[2]
-        return False
-
-    def _adjusted(self, node, old, part, found):
-        """The results that can be worked out. In a loop it is all of them or none."""
-        results = []
-        pairs = self._pairs(node, old, part)
-        for first, second in pairs:
-            if not isinstance(second, Lit):
-                grows = node.operator == "+" and isinstance(first.value, str)
-                if grows and NAMES_MORE.search(first.value):
-                    results.append(first)
-                continue
-            source = self.sources.get(id(first))
-            changes = source[0] + 1 if source else 1
-            origin = self._origin(first, second)
-            key = first.value, second.value, id(source), *map(id, origin.values())
-            if key not in found:
-                result = self._combined(node.operator, key[:2])
-                if result and changes <= MAX_CHANGES and len(found) < MAX_GIVEN:
-                    found[key] = result = replace(result, **origin)
-                    self.sources[id(result)] = changes, node, source
-                else:
-                    found[key] = None
-            if found[key]:
-                results.append(found[key])
-        return [] if self.loops and len(results) < len(pairs) else results
-
-    def _pairs(self, node, old, part):
-        """What can be there together. Two parameters have their values from one call."""
-        known = self.current.node.parameters if self.current else ()
-        names = [name for name, _ in known]
-        both = node.target, node.value
-        apart = all(isinstance(item, Name) and item.name in names for item in both)
-        by_call, pairs = {}, []
-        for second in part or (None,):
-            call = next(iter(origins(second)), None) if apart else None
-            by_call.setdefault(id(call), []).append(second)
-        for first in old:
-            call = next(iter(origins(first)), None) if apart else None
-            fits = part or (None,)
-            if call:
-                fits = [*by_call.get(id(call), ()), *by_call.get(id(None), ())]
-            if len(pairs) + len(fits) > MAX_GIVEN:
-                return []
-            pairs += [(first, second) for second in fits]
-        self.steps += len(pairs) - 1
-        return pairs
-
-    @staticmethod
-    def _origin(first, second):
-        """A result came with the call that passed one of its parts, or both."""
-        here, there = origins(first), origins(second)
-        if here and there and here[0] is not there[0]:
-            return {"place": None, "through": None, "default": None}
-        known = first if here or not there else second
-        default = first.default or second.default
-        return {"place": known.place, "through": known.through, "default": default}
+    def _written(self, target, value):
+        """Whether a name of this function has a value that is written in it."""
+        if self.loops or id(value) not in self.fixed or not isinstance(target, Name):
+            return False
+        here = any(target.name in scope for scope in self.scopes[self.base :])
+        return here and target.name not in self.outer
 
     def _store(self, target, value, node):
         if isinstance(target, Name):
@@ -2310,6 +2250,7 @@ class Flow:
         found = self.literals.get(id(node))
         if found is None:
             found = self.literals[id(node)] = Lit(node.value)
+            self.fixed.add(id(found))
         return found
 
     def _name(self, node):
