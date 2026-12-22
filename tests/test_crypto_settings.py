@@ -4,6 +4,7 @@ Keys and certificates are built here from made-up numbers, so no real key is in 
 """
 
 import base64
+import gc
 import json
 import shutil
 import subprocess
@@ -1110,7 +1111,7 @@ class Together(unittest.TestCase):
         nodes = [servers.Node("include", ["x/a.conf"], f"r{n}/b", 1, 1) for n in "12"]
         files = servers.Files(found)
         self.assertEqual([files.paths(node) for node in nodes], [["x/a.conf"]] * 2)
-        with mock.patch.object(servers, "MAX_COMPARED", 300):
+        with mock.patch.object(servers, "MAX_COMPARED", 600):
             files = servers.Files(found)
             self.assertEqual([files.paths(n) for n in nodes], [["x/a.conf"], []])
 
@@ -1259,6 +1260,95 @@ class Hostile(unittest.TestCase):
                     start = time.perf_counter()
                     crypto_scan.examine(path, content)
                     self.assertLess(time.perf_counter() - start, 5)
+
+    def test_work_does_not_multiply(self):
+        """Eight times the size may take eight times the work, not sixty-four times."""
+
+        def cost(path, content):
+            start = time.process_time()
+            crypto_settings.analyze(path, content)
+            return time.process_time() - start
+
+        long = "a" * 40
+        server = "server{listen 1 ssl;}"
+        host = "<VirtualHost a>\nSSLEngine on\n</VirtualHost>\n"
+        # The two repeated pieces fill half of the file each.
+        for name, path, start, first, between, second in (
+            ("names", "pyproject.toml", "[project]\n", "a.", "a=[", "'x',"),
+            ("tables", "pyproject.toml", "[", "a.", "a]\n", "b=1\n"),
+            ("table", "poetry.lock", "[[", long, "]]\n", "b='x'\n"),
+            (
+                "groups",
+                "pyproject.toml",
+                "[project.optional-dependencies]\n",
+                long,
+                "=[",
+                "'x',",
+            ),
+            ("word", "build.gradle", "", long, " ", "'a:b' "),
+            ("group", "build.gradle", "group:'", long, "',", "name:'b',"),
+            ("nginx", "nginx.conf", "http{", "ssl_ciphers DHE;", "", server),
+            ("command", "nginx.conf", "http{", "ssl_conf_command a b;", "", server),
+            (
+                "condition",
+                "httpd.conf",
+                "SSLProtocol TLSv1.3\n<If a>\n",
+                "SSLCipherSuite a\n",
+                "</If>\n",
+                host,
+            ),
+            ("section", "httpd.conf", "<a", " ", "", " x"),
+            ("comment", "openssl.cnf", "", "#\\\n", "", "#\\\n"),
+            ("setting", "openssl.cnf", "a", " ", "", " "),
+            ("spaces", "a.pub", "ssh-rsa", " ", "", " "),
+            ("json", "package.json", '{"a":' * 150, " ", "", '{"a":1,'),
+        ):
+
+            def content(size, parts=(start, first, between, second)):
+                start, first, between, second = parts
+                half = size // 2
+                text = start + first * (half // len(first))
+                return (text + between + second * (half // len(second))).encode()
+
+            with self.subTest(name):
+                small, large = content(1 << 16), content(1 << 19)
+                gc.collect()
+                gc.disable()
+                self.addCleanup(gc.enable)
+                before = min(cost(path, small) for _ in range(3))
+                after = min(cost(path, large) for _ in range(2))
+                gc.enable()
+                self.assertLess(after, 14 * max(before, 0.002))
+
+    def test_variables_cannot_multiply_a_file(self):
+        value = "P-256:" * 600
+        for path, text in (
+            (
+                "httpd.conf",
+                f"Define a '{value}'\n"
+                + "<Location a>\nSSLOpenSSLConfCmd Groups ${a}\n</Location>\n" * 400,
+            ),
+            (
+                "openssl.cnf",
+                f"a={value}\n"
+                + "".join(f"[{n}]\nGroups=$default::a\n" for n in range(400)),
+            ),
+        ):
+            with self.subTest(path):
+                found, _, _, problem = scan(path, text)
+                self.assertEqual(problem, "too-complex")
+                known = sum(name == "ECDH" for _, name, _, _ in found)
+                self.assertEqual(known, servers.MAX_GROWN // len(value))
+                self.assertEqual(len(found), 400)
+
+    def test_a_long_value_counts_for_more_than_one_directive(self):
+        counts = []
+        for size in (10, 16_000):
+            nodes, _ = servers.parse_nginx(
+                servers.Text("nginx.conf", f"ssl_ciphers {'a' * size};")
+            )
+            counts.append(servers.nginx(nodes).count)
+        self.assertEqual(counts, [1, 1001])
 
     def test_undecodable_bytes(self):
         text = "ssl_protocols TLSv1; # \xff\xfe\n".encode("latin-1")
