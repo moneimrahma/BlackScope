@@ -70,7 +70,7 @@ FILTERS = frozenset(
 )
 
 ROLES = re.compile(
-    r"(?i)role|perm(?!it)|admin|authorit|access(?!log)|privilege|\bscope|haspri"
+    r"(?i)role|perm(?!it)|admin|owner|authorit|access(?!log)|privilege|\bscope|haspri"
 )
 SIGNS = re.compile(r"(?i)login|logon|sign_?in|signed|auth|token|secured|subject|user")
 MARKS_ROLE = frozenset(

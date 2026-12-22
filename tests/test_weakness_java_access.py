@@ -123,6 +123,10 @@ public class LoginInterceptor implements HandlerInterceptor {
         )
         self.notes(self.DELETE, chain=chain)
 
+    def test_a_check_of_the_project_for_owners(self):
+        body = self.DELETE.replace("void", '@CheckOwner(id = "#id") void')
+        self.notes(body)
+
     def test_neighbours_need_a_role(self):
         guard = '  @RequiresPermissions("note:edit") '
         body = "\n".join(
