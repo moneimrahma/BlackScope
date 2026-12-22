@@ -52,6 +52,21 @@ MAX_GROWTH = 3  # times that a text goes through the same join
 MAX_APART = 20  # possible option objects of one call that are looked at alone
 
 
+# Rules for the language itself. They say nothing about cryptography.
+LANGUAGE_RULES = """list text promise Object Map Set Array String Buffer require import module
+util structuredClone TextEncoder __importDefault __importStar __toESM _interopDefault
+_interopRequireDefault _interopRequireWildcard _interopDefaultLegacy _interopNamespace
+global process""".split()
+
+
+def root(name):
+    return name.split("/")[0].split(".")[0]
+
+
+KNOWN = {root(name) for name in (*RULES.calls, *RULES.libraries)} - {*LANGUAGE_RULES}
+GLOBALS = {name for name, full in RULES.builtins.items() if root(full) in KNOWN}
+
+
 def plain(option):
     """A value without the call that it came through."""
     if isinstance(option, (Lit, Ref)):
@@ -70,6 +85,7 @@ class JavaScriptFlow(Flow):
         self.written = {}  # the scope in which a setting was written
         self.joins, self.growing = {}, set()  # how often a text went through each join
         self.turn, self.handed = 0, {}  # the pass, and the last one for each parameter
+        self.relevant = False  # whether a name or call has to do with known libraries
         self.whole = False  # whether a call takes several possible objects together
         self.others = {}  # places that write the same field of an object
 
@@ -95,6 +111,13 @@ class JavaScriptFlow(Flow):
             if named.parameters.get("signature_hash") in WEAK_HASHES:
                 use.parameters["signature_hash"] = named.parameters["signature_hash"]
         return use
+
+    def _matters(self):
+        """Whether the file has to do with something that the rules know."""
+        return self.relevant or any(
+            root(self.rules.proper(node.full or node.target)) in KNOWN
+            for node in self.imported.values()
+        )
 
     def some(self, values, limit=MAX_GIVEN):
         """As many values as are followed. The file says so if some are left out."""
@@ -198,6 +221,7 @@ class JavaScriptFlow(Flow):
 
     def _store(self, target, value, node):
         if isinstance(target, Attr) and target.name in TLS_SETTINGS:
+            self.relevant = True
             self.settings[id(target)] = value, target
             base = target.base
             if isinstance(base, Name) or (
@@ -273,6 +297,7 @@ class JavaScriptFlow(Flow):
                         self.replaced(rows, option.value, place)
                         self.written[id(place)] = self.scopes[-1]
                         self.settings[id(place)] = value, place
+                        self.relevant = True
                     rows[option.value] = value, place
         return Rows(rows)
 
@@ -314,6 +339,7 @@ class JavaScriptFlow(Flow):
     def _name(self, node):
         if node.name == "super" and self.type is not None:
             return self.type.names.get("super")
+        self.relevant = self.relevant or node.name in GLOBALS
         return super()._name(node)
 
     def _field(self, base, name, node):
@@ -321,6 +347,8 @@ class JavaScriptFlow(Flow):
             return Ref(f"promise.{name}", base)
         if isinstance(base, Seq):
             return Ref(f"list.{name}", base) if name in LIST else None
+        if name in GLOBALS and isinstance(base, Ref) and base.name == "global":
+            self.relevant = True
         return super()._field(base, name, node)
 
     def _join(self, node):

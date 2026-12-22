@@ -1554,6 +1554,30 @@ class Damaged(unittest.TestCase):
         self.assertIsNone(problem)
         self.assertEqual([e["algorithm"] for e in entries], ["unknown", "MD5"])
 
+    def test_values_through_many_functions_are_followed_for_every_library(self):
+        steps = "".join(f"function f{i}() {{ return f{i + 1}(); }}\n" for i in range(5))
+        for value, use, name in (
+            (
+                '"TLSv1"',
+                'import tls from "tls"; tls.connect({ minVersion: %s });',
+                "TLS 1.0",
+            ),
+            ('"TLSv1"', "options.minVersion = %s;", "TLS 1.0"),
+            (
+                "tls.connect",
+                'import tls from "tls"; %s({ minVersion: "TLSv1" });',
+                "TLS 1.0",
+            ),
+            ("crypto.subtle", '%s.digest("SHA-1", data);', "SHA-1"),
+            ("window.crypto", '%s.subtle.digest("SHA-1", data);', "SHA-1"),
+            ('"SHA-1"', "crypto.subtle.digest(%s, data);", "SHA-1"),
+        ):
+            with self.subTest(use):
+                code = f"{steps}function f5() {{ return {value}; }}\n{use % 'f0()'}"
+                entries, _, problem = scan(code, "a.mjs")
+                self.assertIsNone(problem)
+                self.assertEqual([e["algorithm"] for e in entries], [name])
+
     def test_objects_of_earlier_passes_do_not_fill_a_callback(self):
         # Each pass learns the result of one more function.
         steps = "".join(f"function f{i}() {{ return f{i + 1}(); }}" for i in range(9))
