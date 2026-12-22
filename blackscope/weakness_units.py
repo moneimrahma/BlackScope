@@ -16,6 +16,7 @@ entries. An entry says where something sits in the value and where it comes from
 """
 
 import re
+from collections import defaultdict
 from dataclasses import dataclass, field
 from functools import lru_cache
 
@@ -53,7 +54,9 @@ from .weakness_code import (
     Export,
     Listing,
     Logic,
+    More,
     Not,
+    Pairs,
     Pattern,
     Rest,
     Results,
@@ -78,6 +81,13 @@ WRITES = frozenset(
 )
 UNKNOWN = "\0"
 EVERY = "*"
+# A label: an entry of a list that is never its last one.
+AHEAD = "ahead"
+# A label: a library got the value, and nobody knows what it made of it.
+HANDLED = "handled"
+# The name of the arguments in f(**values), and of the place of an object whose fields
+# another one took over.
+NAMES = "**"
 # Methods that put an argument into the object they are called on.
 FILLS = frozenset(
     "append add push extend insert unshift update set setdefault appendleft".split()
@@ -224,8 +234,13 @@ def union(*values):
 
 def read(value, key):
     """The part of a value behind .key or [key]."""
-    found = set()
+    found, last = set(), key[:1] == "-" and key[1:].isdecimal()
+    whole, key = key, EVERY if last else key  # parts[-1]
     for at, base, path, exact, lead, clean in value:
+        if at and AHEAD in clean:
+            if last:
+                continue
+            clean -= {AHEAD}
         if not at and any(label[0] == "not" for label in clean):
             if ("not", key) in clean:
                 continue
@@ -234,7 +249,11 @@ def read(value, key):
             continue
         if not at and FIELDS in clean:
             clean -= {FIELDS}
-        if at:
+        if not at and HANDLED in clean and key.isidentifier():
+            continue  # nobody knows what a library keeps in a field of its object
+        if at and at[0] == NAMES:
+            found |= read(((at[1:], base, path, exact, lead, clean),), key)
+        elif at:
             if EVERY in (at[0], key) or at[0] == key:
                 clean = clean - {WITHIN} if WITHIN in clean else clean
                 found.add((at[1:], base, path, exact, lead, clean))
@@ -243,7 +262,7 @@ def read(value, key):
         ):
             continue
         elif exact and len(path) < MAX_PATH:
-            found.add((at, base, (*path, key), exact, lead, clean))
+            found.add((at, base, (*path, whole), exact, lead, clean))
         else:
             clean = clean | {MADE} if key in SERVER_MADE else clean
             found.add((at, base, path, False, lead, clean))
@@ -383,6 +402,7 @@ class Unit:
     marks: dict = field(default_factory=dict)
     words: frozenset = NOTHING  # "use server" and "use client"
     rest: int | None = None  # the parameter that takes all further arguments
+    more: int | None = None  # the one that takes all further named arguments
     again: bool = False  # whether a call can get the result of a later one
     outer: tuple | None = None  # the id of the unit around it
     gives: tuple = ()  # names of the type that is written for its result
@@ -767,6 +787,8 @@ class Body:
         for name, _ in node.parameters:
             if isinstance(name, Rest):
                 unit.rest = names.index(name)
+            elif isinstance(name, More):
+                unit.more = names.index(name)
         for name, marks in builder.marks.get(id(node), {}).items():
             if name in names:
                 unit.marks[names.index(name)] = [self.value(mark) for mark in marks]
@@ -1466,6 +1488,11 @@ class Body:
         return self.part(node, self.value(node.base))
 
     def part(self, node, value):
+        if self.builder.language == "python" and any(
+            e[0][:1] == (NAMES,) for e in value
+        ):
+            # What stands behind values["name"] does not stand behind values.name.
+            value = frozenset(e for e in value if e[0][:1] != (NAMES,))
         value = read(value, node.name)
         if self.builder.language == "python":
             safe = frozenset(("path-traversal",)) if self.last_part(node) else NOTHING
@@ -1719,6 +1746,10 @@ class Body:
             func = self.value(node.func)
         args, named = [], {}
         for item in node.args:
+            if isinstance(item, Pairs):
+                known = named.get(NAMES, NOTHING)
+                named[NAMES] = union(known, self.value(item.value))
+                continue
             spread = isinstance(item, Spread)
             args.append((self.value(item), spread))
         for name, item in node.named.items():
@@ -1736,6 +1767,19 @@ class Body:
             and not self.hashes(node.func.base)
         ):
             values = [v for v, _ in args] + [*named.values()]
+            if node.func.name == "update" and self.builder.language == "python":
+                for name, value in named.items():
+                    if name != NAMES:
+                        self.fill(node.func.base, (name,), value, before)
+                rows = defaultdict(set)  # {field: entries}
+                for one in union(*(v for v, _ in args), named.get(NAMES, NOTHING)):
+                    if one[0]:
+                        rows[one[0][0]].add((one[0][1:], *one[1:]))
+                    else:
+                        rows[NAMES].add(one)
+                for name, value in rows.items():
+                    self.fill(node.func.base, (name,), frozenset(value), before)
+                return result
             if node.func.name in ("extend", "update"):
                 values = [read(v, EVERY) for v in values]
             value = union(*values) if values else NOTHING

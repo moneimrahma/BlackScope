@@ -2,9 +2,14 @@
 
 import re
 
-from .weakness_units import EVERY, NOTHING, entry, own_path
+from .weakness_units import AHEAD, EVERY, NAMES, NOTHING, entry, own_path
 
 EVERYTHING = frozenset(("*",))
+FILES = frozenset(("path-traversal",))
+# What answers to get(x) in another way than a table of the project.
+OUTSIDE = re.compile(
+    r"(?i)^(?:requests|httpx|aiohttp|urllib3)\b|session|client|cache|redis"
+)
 PLAIN = frozenset(
     ("ssrf", "open-redirect", "xss", "sql-injection", "command-injection")
 )
@@ -215,6 +220,89 @@ def listed(flow, unit, site, receiver, args, named):
     return dict(args[0][0]) if args else {}
 
 
+def filled(flow, unit, site, receiver, args, named):
+    """dict(x, name=y)"""
+    found = listed(flow, unit, site, receiver, args, named)
+    for name, value in named.items():
+        place = () if name == NAMES else (name,)
+        for item, trail in value.items():
+            found[((*place, *item[0])[:5], *item[1:])] = trail
+    return found
+
+
+def copied(flow, unit, site, receiver, args, named):
+    """x.copy()"""
+    return None if args else dict(flow.solve(unit, flow.object(site)))
+
+
+def changed(first):
+    """meta._replace(title=x) and replace(meta, title=x): only these fields change."""
+
+    def give(flow, unit, site, receiver, args, named):
+        if first and not args:
+            return None
+        value = args[0][0] if first else flow.solve(unit, flow.object(site))
+        rows = {}
+        for name, some in named.items():
+            if name == "update" and not first:  # model_copy(update={...})
+                rows |= some
+                continue
+            for item, trail in some.items():
+                rows[((name, *item[0])[:5], *item[1:])] = trail
+        new = {item[0][0] for item in rows if item[0]}
+        kept = {i: t for i, t in value.items() if not i[0] or i[0][0] not in new}
+        return kept | rows
+
+    return give
+
+
+def parts(flow, unit, site, receiver, args, named):
+    """name.rsplit(".", 1): there is no dot in the last part."""
+    separators = constants(args[0][0]) if args else []
+    if separators != ["."] or named or not site.name:
+        return None
+    result, found, last = {}, {}, "2" if site.name == "rpartition" else "1"
+    flow.through(unit, site, "?.split", receiver, [], {}, NOTHING, result)
+    limited = len(args) > 1 or site.name == "rpartition"
+    for (at, *rest, clean), trail in result.items():
+        if at:
+            return None
+        if limited:
+            found[(("0",), *rest, clean | {AHEAD})] = trail
+        found[((last if limited else EVERY,), *rest, clean | FILES)] = trail
+    return found
+
+
+def ending(flow, unit, site, receiver, args, named):
+    """name, ending = os.path.splitext(x): the ending has no slash."""
+    result, found = {}, {}
+    flow.through(unit, site, "os.path.splitext", None, args, named, NOTHING, result)
+    for (_, *rest, clean), trail in result.items():
+        found[(("0",), *rest, clean | {AHEAD})] = trail
+        found[(("1",), *rest, clean | FILES)] = trail
+    return found
+
+
+def chained(flow, unit, site, receiver, args, named):
+    """ " ".join(x) is one text, and no list with a program in front."""
+    before = flow.solve(unit, flow.object(site))
+    if not any(e[1][0] == "const" for e in before):
+        return None
+    result, text = {}, frozenset(("text",))
+    flow.through(unit, site, "?.join", receiver, args, named, text, result)
+    return result
+
+
+def looked(flow, unit, site, argument, holds, depth):
+    """if table.get(x): x is one of the keys of a table that no visitor fills."""
+    if argument != 0 or not holds:
+        return NOTHING
+    for e in flow.solve(unit, flow.object(site), depth + 1):
+        if e[1][0] == "input" or e[1][0] == "name" and OUTSIDE.search(e[1][1]):
+            return NOTHING
+    return EVERYTHING
+
+
 def parsed(flow, unit, site, receiver, args, named):
     """json.loads(x): objects of the visitor, if x is the body of a request."""
     return (
@@ -295,12 +383,21 @@ SPECIAL = {
     "*.getlist": typed,
     "zip": paired,
     **dict.fromkeys(("list", "tuple", "set", "sorted", "reversed", "iter"), listed),
+    **dict.fromkeys(("copy.copy", "copy.deepcopy"), listed),
+    "dict": filled,
+    "*._replace": changed(False),
+    "*.model_copy": changed(False),
+    "dataclasses.replace": changed(True),
+    **{f"*.{name}": parts for name in ("split", "rsplit", "rpartition")},
+    "os.path.splitext": ending,
+    "*.copy": copied,
     "str": said,
     **{f"{n}.loads": parsed for n in ("json", "orjson", "simplejson", "ujson")},
     "httpx.Client": client("httpx"),
     "httpx.AsyncClient": client("httpx"),
 }
 PROOFS = {
+    "*.get": looked,
     "*.allowed_methods": routed,
     "*.startswith": begins,
     "re.fullmatch": matched(1, True),

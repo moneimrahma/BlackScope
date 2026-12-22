@@ -38,6 +38,7 @@ from .weakness_rules import (
 from .weakness_units import (
     EVERY,
     FIELDS,
+    HANDLED,
     MADE,
     NOTHING,
     SERVER_MADE,
@@ -99,8 +100,6 @@ CARRIES = frozenset(("input", "param", "unit"))
 CLEAN = Clean()
 # x.startsWith("/") && !x.startsWith("//")
 SLASHED = frozenset(("raw", "query", "body", "field", "input"))
-# A label for what some library made of the input. It may be markup or not.
-HANDLED = "handled"
 # Parts of an address in which a framework lets no other text through.
 NUMBERS = frozenset(("int", "float", "uuid"))
 # Between two slashes there is no slash, but there can be two dots.
@@ -294,16 +293,16 @@ class Flow:
 
     @staticmethod
     def grouped(found):
-        """One question for each field of a record, however often it is used."""
+        """One question for each stored value, however often it is used."""
         kept, same = [], defaultdict(list)
         for one in found:
             (same[one.rule, one.subject] if one.subject else kept).append(one)
         for entries in same.values():
             first = min(entries, key=lambda e: (len(e.steps), e.path, e.line, e.column))
             more = len({(e.path, e.line) for e in entries}) - 1
-            note = f"The same field gets into such a call at {more} other places."
+            note = f"The same value gets into such a call at {more} other places."
             if more == 1:
-                note = "The same field gets into such a call at one other place."
+                note = "The same value gets into such a call at one other place."
             kept.append(replace(first, note=note) if more else first)
         return kept
 
@@ -1021,7 +1020,13 @@ class Flow:
             return
         self.use("field", base[1], base[2], path[0])
         outer = (), None, path[1:], True, "", NOTHING
-        for inner in [*self.fields.get((base[1], base[2], path[0]), {})]:
+        poured = self.fields.get((base[1], base[2], weakness_units.NAMES), {})
+        if poured:
+            self.use("field", base[1], base[2], weakness_units.NAMES)
+        poured = [((weakness_units.NAMES, *e[0]), *e[1:]) for e in poured]
+        rows = [(outer, e) for e in self.fields.get((*base[1:3], path[0]), {})]
+        rows += [((*outer[:2], path, *outer[3:]), e) for e in poured]
+        for outer, inner in rows:
             for item in self.compose(outer, inner):
                 if item[1][0] not in ("new", "name") or not item[2]:
                     add(found, item, ())
@@ -1249,7 +1254,8 @@ class Flow:
             if one in seen:
                 continue
             seen.add(one)
-            own = self.files[one[0]].classes.get(one[1])
+            facts = self.files.get(one[0])
+            own = facts and facts.classes.get(one[1])
             own = own and own.methods.get(name)
             if own and own != found:
                 made[own] = None
@@ -1483,7 +1489,27 @@ class Flow:
         for name, value in named.items():
             if name in callee.params:
                 found[callee.params.index(name)].update(value)
+            elif callee.more is not None and name != weakness_units.NAMES:
+                for item, trail in value.items():
+                    item = ((name, *item[0])[: weakness_units.MAX_PATH], *item[1:])
+                    add(found[callee.more], item, trail)
+        if whole := named.get(weakness_units.NAMES):
+            self.poured(callee, position, named, whole, found)
         return found
+
+    @staticmethod
+    def poured(callee, position, named, whole, found):
+        """f(**whole): each parameter that is still free gets its own field."""
+        for number, name in enumerate(callee.params):
+            if number < position or number == callee.rest or name in named:
+                continue
+            for item, trail in whole.items():
+                if number == callee.more:
+                    if not item[0] or item[0][0] not in callee.params:
+                        add(found[number], item, trail)
+                    continue
+                for part in weakness_units.read(frozenset((item,)), name):
+                    add(found[number], part, trail)
 
     @staticmethod
     def whole(value):
@@ -1736,9 +1762,18 @@ class Flow:
             before[receiver] = ()
         texts = [e[1][1] for e in before if e[1][0] == "const" and not e[0]]
         known = any(e[1][0] == "name" and not e[0] for e in before)
+        keys = [*args[0][0]] if last in READS and args else ()
+        keys = [str(e[1][1]) for e in keys if e[1][0] == "const" and not e[0]]
+        if len(keys) != 1 or len(args[0][0]) != 1:
+            keys = ()
         for item, trail in before.items():
             at, base, path, exact, lead, clean = item
             if base[0] not in visitors:
+                continue
+            if keys and exact:  # values.get("name") is values["name"]
+                for part in weakness_units.read(frozenset((item,)), keys[0]):
+                    if not part[0] or not known:
+                        add(result, (*part[:5], part[5] - {FIELDS} | labels), trail)
                 continue
             if at and known and last not in READS:
                 continue  # request.POST is input, request.get_full_path() is not
@@ -1878,7 +1913,7 @@ class Flow:
             else:
                 value = named.get(key)
                 if value is None:
-                    rows = [v for v, _ in args]
+                    rows = [v for v, _ in args] + [named.get(weakness_units.NAMES, {})]
                     value = {}
                     for row in rows:
                         value |= {
@@ -1901,7 +1936,8 @@ class Flow:
                 for one in written(key)
             )
 
-        given = {*named, *(i[0][0] for value, _ in args for i in value if i[0])}
+        rows = [v for v, _ in args] + [named.get(weakness_units.NAMES, {})]
+        given = {*named, *(i[0][0] for value in rows for i in value if i[0])}
         if sink.missing and given.issuperset(sink.missing):
             return False
         if not all(fits(key, wanted) for key, wanted in sink.when.items()):
@@ -1934,6 +1970,11 @@ class Flow:
                     position += 1
             else:
                 values = [named[first]] if first in named else []
+                for item, trail in named.get(weakness_units.NAMES, {}).items():
+                    if values:
+                        break
+                    row = weakness_units.read(frozenset((item,)), first)
+                    values += [dict.fromkeys(row, trail)] if row else []
         found = {}
         for value in values:
             for item, trail in value.items():
@@ -1941,6 +1982,8 @@ class Flow:
                     continue  # only an operator that is written there
                 if path and sink.part == START and item[0][:1] == (EVERY,):
                     continue  # it stands behind something, or nobody knows where
+                if path and sink.part == START and not item[0] and "text" in item[5]:
+                    continue  # one text, and no list with a program in front
                 outer = (), None, tuple(path), True, "", NOTHING
                 for one in self.compose(outer, item):
                     if not one[0]:
@@ -2005,6 +2048,9 @@ class Flow:
         self.reporters.add(self.unit)
         key = sink.rule, end.path, end.line, column
         known = self.found.get(key)
+        subject = base[4] if len(base) > 4 else None
+        if subject is None and base[1] == "stored":
+            subject = f"{way[0].path}:{way[0].line}"
         question = PARTNER if signed and not sink.check else sink.check
         if base[1] == "stored" and not question:
             if OWN.search(end.path):
@@ -2030,7 +2076,7 @@ class Flow:
             framework=sink.framework,
             cwe=sink.cwe,
             key=sink.api,
-            subject=base[4] if len(base) > 4 else None,
+            subject=subject,
         )
 
     def place(self, trail, steps):

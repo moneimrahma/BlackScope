@@ -8,10 +8,10 @@ asks here what such an object has (member), what the parameters of such a method
 
 import re
 
-from .weakness_python import typed
+from .weakness_python import chained, typed
 from .weakness_python_calls import REDIRECTED, SHOWN
 from .weakness_rules import Source
-from .weakness_units import EVERY, NOTHING, constants, entry, put, read
+from .weakness_units import EVERY, NAMES, NOTHING, constants, entry, put, read
 
 SEGMENT = frozenset(("segment",))  # no slash, but it can be two dots
 ANSWER = "Input: part of the address of the request"
@@ -280,7 +280,7 @@ def excused(flow, unit, site, sink):
     """record.save() and record.save(**fields) keep no uploaded file."""
     if sink.api != "file.save":
         return False
-    if any(spread for _, spread in site.args[:1]):
+    if any(spread for _, spread in site.args[:1]) or NAMES in site.named:
         return True
     return any(
         e[1][0] in ("new", "class") and not e[0]
@@ -525,6 +525,12 @@ def narrowed(flow, unit, site, receiver, args, named):
     return many(kinds) if kinds else None
 
 
+def attached(flow, unit, site, receiver, args, named):
+    """Page.query.join(Author), and ", ".join(names)"""
+    found = narrowed(flow, unit, site, receiver, args, named)
+    return found or chained(flow, unit, site, receiver, args, named)
+
+
 def single(flow, unit, site, receiver, args, named):
     """Page.objects.first()"""
     kinds = rows(flow, unit, site, receiver)
@@ -591,7 +597,7 @@ OBJECTS = {
         for name in (
             *("filter", "exclude", "all", "order_by", "select_related", "distinct"),
             *("prefetch_related", "annotate", "only", "defer", "iterator", "using"),
-            *("filter_by", "where", "limit", "offset", "options", "join", "scalars"),
+            *("filter_by", "where", "limit", "offset", "options", "scalars"),
             *("outerjoin", "select_for_update", "with_for_update", "unique", "reverse"),
         )
     },
@@ -603,6 +609,7 @@ OBJECTS = {
             *("afirst", "alast", "one_or_404", "create", "acreate"),
         )
     },
+    "*.join": attached,
     "*.get_or_create": paired,
     "*.update_or_create": paired,
     "*.get": fetched,
