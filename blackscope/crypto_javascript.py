@@ -87,6 +87,7 @@ class JavaScriptFlow(Flow):
         self.relevant = False  # whether a name or call has to do with known libraries
         self.whole = False  # whether a call takes several possible objects together
         self.others = {}  # places that write the same field of an object
+        self.unreached = False  # after a statement that always goes somewhere else
 
     def run(self, body):
         """TLS settings count on any object, if no rule of a library took them."""
@@ -97,6 +98,33 @@ class JavaScriptFlow(Flow):
                     Asked(self, node, "tls", None, [value], {}, {}), node.name
                 )
         return [use for use in self.uses.values() if not use.absorbed]
+
+    def _start(self, scopes, owner):
+        super()._start(scopes, owner)
+        self.unreached = False
+
+    def statements(self, body):
+        """What follows a return or a break never runs, so it leads nowhere."""
+        before, ended = self.unreached, False
+        for node in body:
+            self.ended = False
+            self.value(node)
+            ended = ended or self.ended
+            self.unreached = before or ended
+        self.ended, self.unreached = ended, before
+
+    def _exit(self, node):
+        if self.unreached:
+            self.ended = True
+        else:
+            super()._exit(node)
+
+    def _return(self, node):
+        if self.unreached:
+            self._loose_reference(self.value(node.value), node.value)
+            self.ended = True
+        else:
+            super()._return(node)
 
     def report(self, api, named, place, **more):
         """One call can get several option objects. The weakest size and hash count."""

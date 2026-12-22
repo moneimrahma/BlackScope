@@ -1221,6 +1221,34 @@ class Details(unittest.TestCase):
             with self.subTest(code):
                 self.assertEqual(self.sizes(start + code + end), [size])
 
+    def test_what_follows_a_return_leads_nowhere(self):
+        code = """
+        const c = require("crypto");
+        function pick(x, a) {
+          let bits = 2048;
+          %s
+          c.generateKeyPairSync("rsa", { modulusLength: bits });
+        }
+        """
+        for body, size in (
+            ("switch (x) { case 1: bits = 512; return; break; default: }", 2048),
+            ("switch (x) { case 1: { bits = 512; throw a; } break; }", 2048),
+            (
+                "switch (x) { case 1: bits = 512; if (a) return; else throw a; case 2: }",
+                2048,
+            ),
+            ("for (;;) { if (a) { bits = 512; return; if (x) break; } break; }", 2048),
+            ("switch (x) { case 1: bits = 512; if (a) return; break; }", 512),
+            ("switch (x) { case 1: bits = 512; break; return; }", 512),
+        ):
+            with self.subTest(body):
+                self.assertEqual(self.sizes(code % body), [size])
+        dead = (
+            'const f = () => { return 2048; return 512; }; const c = require("crypto");'
+        )
+        use = 'c.generateKeyPairSync("rsa", { modulusLength: f() });'
+        self.assertEqual(self.sizes(dead + use), [2048])
+
     def test_each_object_of_a_class_has_its_own_fields(self):
         plan = """
         const c = require("crypto");
