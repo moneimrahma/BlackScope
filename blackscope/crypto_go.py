@@ -102,9 +102,9 @@ class Following(Flow):
     def _library(self, function, node, args, named, places):
         """web.Options{MinVersion: tls.VersionTLS10}. The name of the field is clear."""
         if function.name not in self.rules.calls:
-            for name in named.keys() & SETTINGS:
+            for name in named.keys() & SETTINGS.keys():
                 asked = Asked(self, places[name], "", None, [named[name]], {}, {})
-                METHODS[f":{name}"](asked)
+                SETTINGS[name](asked)
         found = super()._library(function, node, args, named, places)
         if function.name in TYPES and function.name not in self.rules.calls:
             return made_by_hand(function.name, args, named)
@@ -121,7 +121,7 @@ class Following(Flow):
 
 
 def analyze(path, content):
-    reader = Reader(content, PACKAGES, SETTINGS)
+    reader = Reader(content, PACKAGES)
     nodes = reader.file()
     flow = Following(RULES)
     uses = flow.run(nodes)
@@ -1930,10 +1930,12 @@ METHODS = {
     "SignedString": signed_token,
     "Alg": token_algorithm,
     "ListenAndServeTLS": served,
-    **{f":{field}": by_field(field, TLS) for field in TLS_FIELDS},
-    **{f":{field}": by_field(field, SSH_CONFIG) for field in SSH_FIELDS},
 }
-SETTINGS = frozenset((*TLS_FIELDS, *SSH_FIELDS))
+# A setting on such an object
+SETTINGS = {
+    **{field: by_field(field, TLS) for field in TLS_FIELDS},
+    **{field: by_field(field, SSH_CONFIG) for field in SSH_FIELDS},
+}
 PACKAGES = {
     "github.com/dgrijalva/jwt-go": "jwt",
     **dict.fromkeys(JOSE, "jose"),
@@ -1989,6 +1991,7 @@ RULES = Rules(
     },
     libraries=LIBRARIES,
     methods=METHODS,
+    settings=SETTINGS,
     builtins={
         TYPED: "go.typed",
         ASSERTED: "go.asserted",

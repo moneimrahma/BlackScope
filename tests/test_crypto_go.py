@@ -854,7 +854,7 @@ func f() {{
             "9" * size,
         ):
             started = time.process_time()
-            Reader((start + text).encode(), {}, set()).file()
+            Reader((start + text).encode(), {}).file()
             scan(start + text)
             self.assertLess(time.process_time() - started, 8, text[:60])
 

@@ -136,12 +136,10 @@ def module(path):
 
 
 class Reader:
-    """names maps an import path to the package name, if they differ. settings are
-    fields whose name alone says what they are.
-    """
+    """names maps an import path to the package name, if they differ."""
 
-    def __init__(self, content, names, settings):
-        self.packages, self.settings = names, settings
+    def __init__(self, content, names):
+        self.packages = names
         self.kinds, self.values, self.lines, self.columns = [], [], [], []
         self.partners, self.directives = {}, []
         text, valid = decode(content)
@@ -698,7 +696,7 @@ class Reader:
     def assigned(self, targets, values, declares):
         if len(targets) == len(values):
             if len(targets) == 1:
-                return self.stored(targets[0], values[0], declares)
+                return [Assign(target=targets[0], value=values[0], declares=declares)]
             return [
                 Assign(
                     target=Group(items=targets),
@@ -725,19 +723,6 @@ class Reader:
             part = Index(base=whole, key=Const(value=number))
             found.append(Assign(target=target, value=part, declares=declares))
         return found
-
-    def stored(self, target, value, declares):
-        if not isinstance(target, Attr) or target.name not in self.settings:
-            return [Assign(target=target, value=value, declares=declares)]
-        # The object may be out of sight. Then the name of the field has to do.
-        whole = self.temporary()
-        place = target.line, target.column
-        field = Attr(*place, target.base, ":" + target.name)
-        return [
-            Assign(target=whole, value=value, declares=True),
-            Assign(target=target, value=whole),
-            Call(*place, field, [whole]),
-        ]
 
     def ranged(self, targets, base, declares):
         values = [Other(), Index(base=base, key=Other())][: len(targets)]
