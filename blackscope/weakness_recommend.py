@@ -14,6 +14,7 @@ from . import weakness_fixes_python as python
 from .crypto_brief import shown
 from .weakness import CHECK, FOUND, HIGH, LOW, MEDIUM, SEVERITIES
 from .weakness_advice import ADVICE, ANSWER, CHECKED, SOURCES
+from .weakness_fix import in_framework
 
 SOURCES = SOURCES | javascript.SOURCES | python.SOURCES | others.SOURCES
 TABLES = {
@@ -81,6 +82,7 @@ SAME = {
     "@supabase/ssr": "supabase",
     "@clerk/nextjs": "clerk",
     "next.js": "next",
+    "nextjs": "next",
     "nextauth": "next-auth",
     "document": "browser",
     "dom": "browser",
@@ -117,12 +119,22 @@ SAME = {
     "puppeteer": "browser.sandbox",
     "playwright": "browser.sandbox",
 }
-# The library that small apps mostly use, shown as well if the code does not name one.
-USUAL = {"verify-webhook": "stripe"}
+# What to show as well if a fix stands under one of these names, because the code does not
+# say whether the app uses this library or has this need.
+USUAL = {
+    "verify-webhook": ("stripe", ("javascript", "python", "java", "go")),
+    "protect-session-cookie": ("express-session", ("express",)),
+    "tie-record-to-user": ("prisma", ("javascript",)),
+    "limit-addresses-the-server-calls": ("any-address", ("javascript", "python")),
+}
+# Causes that also occur in code for the browser, where the framework of the server does
+# not help.
+IN_THE_BROWSER = {"show-input-as-text", "limit-redirect-targets"}
 # What to try for a framework that is built on another one.
 BUILT_ON = {"next": "react", "nestjs": "express", "rest_framework": "django"}
 # Titles in a report. A library that is not here goes by its own name.
 NAMES = {
+    "any-address": "If visitors may name any address",
     "browser": "In the browser",
     "browser.sandbox": "Browser in a container",
     "bun": "Bun",
@@ -296,29 +308,65 @@ def advice(entry):
     return DEFAULT.get(rule, named[0])
 
 
-def _candidates(entry):
+def _framework(entry):
+    """The framework of an entry as the tables name it, or ""."""
+    name = (entry["framework"] or "").lower()
+    return SAME.get(name, name)
+
+
+def _language(entry):
+    """The language of an entry as the tables name it, or ""."""
+    language = entry["language"] or ""
+    return "javascript" if language == "typescript" else language
+
+
+def _candidates(entry, topic):
     """Names under which a fix may stand, the most exact one first."""
-    names, framework = _starts(entry["api"]), (entry["framework"] or "").lower()
+    names, framework = _starts(entry["api"]), _framework(entry)
     # Headers are best set where the framework of the app sets them.
     names.insert(0 if names[-1] == "headers" else len(names), framework)
-    language = entry["language"]
-    names.append("javascript" if language == "typescript" else language or "")
-    for name in names:
-        name = SAME.get(name, name)
-        yield name
+    for name in map(lambda name: SAME.get(name, name), names):
+        # Only a path is checked in the same way in every framework.
+        if name not in TABLES or topic == "keep-paths-in-their-folder":
+            yield name
         if name in BUILT_ON:
             yield BUILT_ON[name]
+    yield _language(entry)
 
 
 def fixes(entry, name):
     """Return (key, Fix) for one entry and the name of its advice, or None."""
     own = TABLES.get(entry["language"])
     tables = [own, others.FIXES] if own else EVERY
-    for key in _candidates(entry):
+    for key in _candidates(entry, name):
         for table in tables:
             if key in table.get(name, {}):
                 return key, table[name][key]
     return None
+
+
+def _examples(entry, name):
+    """Yield (heading, Fix) for one entry, in the way of its framework."""
+    key, one = fixes(entry, name) or (None, None)
+    if not one:
+        return
+    framework = _framework(entry)
+    usual, beside = USUAL.get(name, (None, ()))
+    both = [(key, one)]
+    if key in beside:
+        both += [
+            (usual, table[name][usual])
+            for table in EVERY
+            if key in table.get(name, {}) and usual in table[name]
+        ]
+    for key, one in both:
+        heading, own = NAMES.get(key, key), one
+        if key != framework:
+            own = in_framework(one, framework)
+        if own.code != one.code:
+            within = NAMES[framework]
+            heading = within if key in TABLES else f"{heading}, in {within}"
+        yield heading, own
 
 
 def severity(entry):
@@ -413,11 +461,7 @@ def _one(name, package, entries):
     rated = [severity(entry) for entry in entries]
     level, reason = min(rated, key=lambda pair: SEVERITIES.index(pair[0]))
     checks = [entry["id"] for entry in entries if entry["certainty"] == CHECK]
-    chosen = dict(filter(None, (fixes(entry, name) for entry in entries)))
-    usual = USUAL.get(name)
-    for key in set(chosen) & set(TABLES):
-        if usual in TABLES[key][name]:
-            chosen[usual] = TABLES[key][name][usual]
+    chosen = dict(shown for entry in entries for shown in _examples(entry, name))
     used = {source for one in chosen.values() for source in one.sources}
     identity, title = _named(name, package)
     return {
@@ -430,16 +474,14 @@ def _one(name, package, entries):
         "why": text.why,
         "could": text.harm,
         "replacement": text.replacement,
-        "libraries": [
-            f"{NAMES.get(key, key)}: {one.text}" for key, one in chosen.items()
-        ],
+        "libraries": [f"{heading}: {one.text}" for heading, one in chosen.items()],
         "examples": [
             {
-                "for": NAMES.get(key, key),
+                "for": heading,
                 "text": one.text,
                 "code": one.code.rstrip("\n"),
             }
-            for key, one in chosen.items()
+            for heading, one in chosen.items()
         ],
         "first_step": f"{ANSWER} {text.first_step}" if checks else text.first_step,
         "also_change": list(text.also_change),
@@ -457,15 +499,25 @@ def recommend(entries):
     One recommendation stands for one cause, for packages for one package, and each entry
     is in at most one. They are
     sorted by severity, then those with something found before those with questions only.
-    A result without a framework gets the fix for the one that others in its file name.
+    A result without a framework gets the fix for the one that others in its file name,
+    or else for the only one that the results in the same language name.
     sources holds what the recommendations cite.
     """
     groups = {}
-    frameworks = {e["path"]: e["framework"] for e in entries if e["framework"]}
+    frameworks, of_language = {}, {}
+    for entry in filter(wanted, filter(_framework, entries)):
+        frameworks[entry["path"]] = entry["framework"]
+        of_language.setdefault(_language(entry), set()).add(_framework(entry))
     for entry in filter(wanted, entries):
+        name = advice(entry)
         if not entry["framework"]:
-            entry = entry | {"framework": frameworks.get(entry["path"])}
-        groups.setdefault((advice(entry), _package(entry)), []).append(entry)
+            known = frameworks.get(entry["path"])
+            only = of_language.get(_language(entry), ())
+            one_only = _language(entry) and len(only) == 1
+            if not known and one_only and name not in IN_THE_BROWSER:
+                known = next(iter(only))
+            entry = entry | {"framework": known}
+        groups.setdefault((name, _package(entry)), []).append(entry)
     order = list(ADVICE)
     causes = sorted(groups, key=lambda cause: (order.index(cause[0]), cause[1]))
     result = [_one(*cause, groups[cause]) for cause in causes]

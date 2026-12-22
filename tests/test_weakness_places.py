@@ -576,6 +576,20 @@ def b():
         return ""
     subprocess.run("ring " + name, shell=True)  # problem
 """.replace("LONG", "a" * 210)
+CUT = """import subprocess
+
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.post("/a")
+def a():
+    first = request.form["name"].split(".", 1)
+    table = max(first) if len(first) == 1 else first[1]
+    second = table.split("/", 1)
+    subprocess.run("ring " + second[0], shell=True)  # problem
+"""
 COUNTED = """import re
 
 from psycopg2 import connect
@@ -642,6 +656,7 @@ class Places(unittest.TestCase):
         self.check({"app.py": COUNTED})
         self.check({"app.py": KINDS})
         self.check({"app.py": HOME})
+        self.check({"app.py": CUT})
         self.check({"app.py": LONG})
 
     def test_models_that_hold_each_other(self):
