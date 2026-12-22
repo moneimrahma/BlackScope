@@ -255,10 +255,10 @@ def _wide(text):
 
 
 def _line(text):
-    """Imported text on one marked line, shortened only where a person reads it."""
+    """Imported text on one marked line, shortened if the terminal is too narrow."""
     text = "  | " + " ".join(text.split())
     columns = max(40, shutil.get_terminal_size().columns) - 1
-    if not console.terminal(sys.stdout) or _wide(text) <= columns:
+    if _wide(text) <= columns:
         return text
     while _wide(text) > columns - 3:
         text = text[:-1]
@@ -301,7 +301,10 @@ COLUMNS = (
 
 def _list_text(item):
     yield _heading(item)
-    yield _line(item["title"])
+    if console.terminal(sys.stdout):
+        yield _line(item["title"])
+    else:
+        yield from _block(item["title"])
     if item["checks"]:
         yield f"    Missing: {_gaps_text(item)}"
 

@@ -829,8 +829,9 @@ class Terminal(Home):
         self.assertEqual(self.call("findings", "import", key, source)[0], 0)
         listing = ("findings", "list", key)
         piped = self.call(*listing)[1].splitlines()
+        marked = "".join(line[4:] for line in piped if line.startswith("  | "))
         for title in titles:
-            self.assertIn(f"  | {title}", piped)
+            self.assertIn(title.replace(" ", ""), marked.replace(" ", ""))
         for columns, whole in ((80, False), (200, True)):
             text = self.terminal(*listing, both=True, COLUMNS=str(columns))[2]
             shown = [line for line in text.splitlines()[2:] if line.startswith("  | ")]
