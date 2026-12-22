@@ -243,6 +243,10 @@ class Flow(weakness_flow.Flow):
         """Only methods that lie behind a known input are looked at here."""
         return ()
 
+    def first_needed(self):
+        """Nothing is left aside here: wanted already says which methods matter."""
+        return {*self.units}
+
     def language(self, unit):
         return self.table
 

@@ -392,7 +392,7 @@ class Body(weakness_units.Body):
                 kind = written(typed.type)
                 unit.types[names.index(name)] = [kind]
                 unit.within[names.index(name)] = [a.name for a in typed.type.args]
-        scopes = ((self.unit, self.local), *self.scopes)
+        scopes = ((self.unit, self.local, None), *self.scopes)
         if isinstance(node, Method) and owner and self.unit.id[1] == 0:
             scopes = ()
         self.builder.waiting.append((unit, node, scopes))
@@ -405,7 +405,7 @@ class Body(weakness_units.Body):
         for name in ("this",):
             if name in self.env:
                 return self.env[name]
-            for unit, names in self.scopes:
+            for unit, names, _ in self.scopes:
                 if name in names and unit.id[1] and unit.home == self.home:
                     return frozenset((entry(("var", unit.id, name)),))
         home = home or self.home
@@ -437,7 +437,7 @@ class Body(weakness_units.Body):
     def look(self, name):
         if self.env is not None and name in self.env:
             return self.env[name]
-        for unit, names in self.scopes:
+        for unit, names, _ in self.scopes:
             if name in names and unit.id[1]:
                 return frozenset((entry(("var", unit.id, name)),))
         if name == "this":
@@ -455,7 +455,7 @@ class Body(weakness_units.Body):
 
     def is_local(self, name):
         return name in self.env or any(
-            name in names and unit.id[1] for unit, names in self.scopes
+            name in names and unit.id[1] for unit, names, _ in self.scopes
         )
 
     def _attr(self, node):
