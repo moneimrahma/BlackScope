@@ -46,6 +46,7 @@ class Facts:
     schemas: list | None = None
     sandbox: tuple | None = None  # where code starts a browser without it
     image: bool = False  # a Dockerfile
+    user: bool = False  # starts a container as a user that is not root
     library: str | None = None  # if the file decides it and not the kind
 
     @property
@@ -77,11 +78,14 @@ def read(file):
     facts = Facts()
     if headers.wants_sign(path) and name != "package.json":
         facts.frame = headers.Headers(
-            headers.frame_sign(file.content),
-            signs_in=bool(headers.SIGN_IN.search(file.content)),
+            not headers.SENT.search(path) and headers.frame_sign(file.content),
+            signs_in=headers.signs(file.content),
         )
+        facts.frame.desktop = name in ("wails.json", "tauri.conf.json")
         if name == "index.html":
             facts.frame = headers.Headers(page=True)
+        if file.language in ("python", "javascript", "typescript"):
+            headers.server(facts.frame, file.content, file.language)
         if file.language:
             facts.sandbox = headers.sandbox_off(path, file.content)
     whole = _read(facts, file, path, name)
@@ -90,6 +94,7 @@ def read(file):
     empty = not (
         facts.sandbox
         or facts.image
+        or facts.user
         or facts.spots
         or facts.problem
         or facts.workflow
@@ -105,6 +110,10 @@ def read(file):
                 or facts.frame.app
                 or facts.frame.signs_in
                 or facts.frame.page
+                or facts.frame.desktop
+                or facts.frame.server
+                or facts.frame.sends
+                or facts.frame.keeps
             )
         )
     ):
@@ -154,7 +163,7 @@ def _read(facts, file, path, name):
             app,
             top,
             framework,
-            bool(headers.SIGN_IN.search(file.content)),
+            headers.signs(file.content),
         )
     elif name in headers.HOSTS:
         reader = headers.host_json if name.endswith(".json") else headers.host_lines
@@ -191,6 +200,7 @@ def _yaml(facts, file, path):
         if not followed:
             facts.problem = COMPLEX
         return whole
+    facts.user = any(map(containers.sets_user, documents))
     for document in documents:
         if containers.kubernetes_file(document):
             facts.spots += containers.kubernetes(path, document)
@@ -255,6 +265,11 @@ def _database(facts, project):
             # Files beside each other belong together if one of them knows Supabase.
             folder = "beside " + path.rpartition("/")[0]
         groups.setdefault(folder, {})[path] = found
+    unread = {
+        database.group(path) or "beside " + path.rpartition("/")[0]
+        for path in project.unread
+        if path.endswith(".sql")
+    }
     told, budget = set(), database.Budget()
     # The Supabase folders come first. A copy of their statements elsewhere adds nothing.
     for folder in sorted(groups, key=lambda name: (name.startswith("beside "), name)):
@@ -268,7 +283,10 @@ def _database(facts, project):
             for path in files:
                 project.partial(path, COMPLEX)
             continue
+        whole = folder not in unread and not any(f.problem for f in files.values())
         for path, spot, subject in judged:
+            if not whole:
+                spot.certainty = CHECK
             if folder.startswith("beside ") and (spot.kind, subject) in told:
                 continue
             told.add((spot.kind, subject))
@@ -277,6 +295,18 @@ def _database(facts, project):
 
 # Weak results that projects often repeat in many files. They are told once.
 ONCE = ("container-guard-off",)
+ASKED_ONCE = (
+    "runs-as-root",
+    "container-control-socket",
+    "host-folder-mounted",
+    "host-namespace",
+    "database-port-open",
+    "action-from-a-branch",
+    "action-from-a-branch-with-secrets",
+)
+ROOT = "runs-as-root"
+# Questions with these reasons are rarely worth asking.
+QUIET = ("development-file", "base-unknown")
 
 
 def connect(project):
@@ -284,9 +314,14 @@ def connect(project):
     flows = {path: found for path, found in facts.items() if found.workflow}
     workflows.connect(flows)
     first = {}
+    other_user = any(found.user for found in facts.values())
     for path, found in facts.items():
         for spot in found.spots:
-            if spot.kind in ONCE:
+            if found.problem or found.image and other_user and spot.kind == ROOT:
+                spot.certainty = CHECK
+            if spot.reason in QUIET:
+                continue
+            if spot.kind in ONCE or spot.certainty == CHECK and spot.kind in ASKED_ONCE:
                 first.setdefault((spot.kind, spot.certainty), []).append((path, spot))
             else:
                 yield _weakness(path, spot, library=found.library)
@@ -299,17 +334,20 @@ def connect(project):
     yield from _browsers(project, facts)
     signs = {path: found.frame for path, found in facts.items() if found.frame}
     signs = {path: sign for path, sign in signs.items() if not project.is_test(path)}
-    for path, spot in headers.missing(signs):
-        yield _weakness(path, spot, framework=signs[path].framework)
+    for path, spot in headers.missing(signs, project.paths):
+        sign = signs[path]
+        name = sign.framework or sign.server and sign.server[2]
+        yield _weakness(path, spot, framework=name)
 
 
 def _browsers(project, facts):
     """Browsers that code starts without a sandbox, and whether they run as root."""
     images = [found for path, found in facts.items() if found.image]
-    root = any(spot.kind == "runs-as-root" for found in images for spot in found.spots)
+    roots = [s for found in images for s in found.spots if s.kind == ROOT]
+    sure = any(spot.certainty == FOUND for spot in roots)
     for path, found in facts.items():
-        if found.sandbox and not project.is_test(path) and (root or not images):
-            certainty = FOUND if root else CHECK
+        if found.sandbox and not project.is_test(path) and (roots or not images):
+            certainty = FOUND if sure else CHECK
             spot = Spot(
                 "browser-sandbox-off", *found.sandbox, certainty, "page-breaks-out"
             )

@@ -227,7 +227,12 @@ def run(args):
             jobs=jobs,
             progress=console.progress,
         )
-        report = check_report.report(start, path, result, source=source)
+        tracked = ()
+        if args.track not in (None, NEW):
+            tracked = findings_store.results(args.track, check_report.SOURCE)
+        report = check_report.report(
+            start, path, result, source=source, tracked=tracked
+        )
         findings, report["findings_left_out"] = check_report.findings(report)
         report["tracked_in"] = None
         if args.track and findings["findings"]:

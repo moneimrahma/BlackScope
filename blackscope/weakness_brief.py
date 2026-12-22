@@ -158,6 +158,12 @@ def _weaknesses(report):
     return [one for one in report["recommendations"] if "class" in one]
 
 
+def update(one, report):
+    """The places of one package, for a plan that explained such an update before."""
+    items = {item["id"]: item for item in report["items"]}
+    return f"PLACES\n{_places(one, items, MOST_IN_PLAN)}"
+
+
 def steps(report):
     """Return (title, severity, text of the task) for the plan, in order."""
     items = {item["id"]: item for item in report["items"]}

@@ -518,6 +518,7 @@ app = Flask(__name__)
 DEBUG = os.environ.get("DEBUG")
 LOCAL = os.environ.get("LOCAL")
 STAGE = os.environ.get("STAGE")
+PRODUCTS_LISTED = os.environ.get("PRODUCTS_LISTED")
 
 
 @app.post("/a")
@@ -554,6 +555,42 @@ def d():
         if not re.fullmatch("[a-z]+", name):
             return ""
     subprocess.run("ring " + name, shell=True)  # fine
+
+
+@app.post("/e")
+def e():
+    name = request.form["name"]
+    if STAGE not in ("production",):
+        if not re.fullmatch("[a-z]+", name):
+            return ""
+    subprocess.run("ring " + name, shell=True)  # problem
+
+
+@app.post("/f")
+def f():
+    name = request.form["name"]
+    if not PRODUCTS_LISTED:
+        if not re.fullmatch("[a-z]+", name):
+            return ""
+    subprocess.run("ring " + name, shell=True)  # fine
+
+
+@app.post("/g")
+def g():
+    name = request.form["name"]
+    if DEBUG == False:
+        if not re.fullmatch("[a-z]+", name):
+            return ""
+    subprocess.run("ring " + name, shell=True)  # fine
+
+
+@app.post("/h")
+def h():
+    name = request.form["name"]
+    if DEBUG and not PRODUCTS_LISTED:
+        if not re.fullmatch("[a-z]+", name):
+            return ""
+    subprocess.run("ring " + name, shell=True)  # problem
 """
 LONG = """import re
 import subprocess

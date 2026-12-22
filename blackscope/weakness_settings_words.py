@@ -10,7 +10,8 @@ PLACES = {
 }
 REASONS = {
     "hardening": "This alone gives nobody access. It makes another mistake worse.",
-    "no-sign-in-seen": "No sign-in was seen in this app. Without one there is little to steal.",
+    "sign-in-maybe": "Some names look like a sign-in. Without accounts there is little to steal.",
+    "base-unknown": "The base image can set a user of its own.",
     "version-unknown": "New versions of actions/checkout refuse this. Which one runs here is not known.",
     "second-mistake": "A stranger first needs a way into the container.",
     "page-breaks-out": "A page first has to break the browser, and nothing else holds it then.",
@@ -81,8 +82,8 @@ KINDS = {
         "unsafe-container",
         538,
         "docker",
-        "A secret is given to the build as an argument and stays in the history of the image.",
-        "Is the value a real secret?",
+        "The build takes a secret as an argument. A value given there stays in the history of the image.",
+        "Is a real secret given when the image is built?",
     ),
     "browser-sandbox-off": Kind(
         "unsafe-container",

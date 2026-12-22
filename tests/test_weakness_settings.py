@@ -3,16 +3,18 @@
 import json
 import pickle
 import random
+import tempfile
 import time
 import unittest
 from datetime import date
+from pathlib import Path
 from unittest import mock
 
 from blackscope import weakness_settings as settings
 from blackscope.crypto_scan import is_test
 from blackscope.weakness import RULES, File
 from blackscope.weakness_code import language
-from blackscope.weakness_scan import Project
+from blackscope.weakness_scan import Project, scan
 from blackscope.weakness_settings_words import KINDS, REASONS
 from blackscope.weakness_yaml import Map, Scalar, items, pairs, read, read_json
 
@@ -108,8 +110,8 @@ class DockerTests(unittest.TestCase):
         self.check("FROM nginx:1.29\n" + run)
         self.check("FROM python:3.13.2-slim\n" + run, (1, *found))
         self.check("FROM docker.io/library/alpine:3.2\n" + run, (1, *found))
-        self.check("FROM someone/node:22\n" + run, (1, *unsure))
-        self.check("FROM registry.example/base/node:1\n" + run, (1, *unsure))
+        self.check("FROM someone/node:22\n" + run)
+        self.check("FROM registry.example/base/node:1\n" + run)
         script = 'ENTRYPOINT ["./docker-entrypoint.sh"]\n'
         self.check("FROM node:22\n" + script, (1, *unsure))
         tool = "FROM node:22\nRUN apt-get install -y gosu\nUSER root\n"
@@ -145,7 +147,7 @@ class DockerTests(unittest.TestCase):
         self.check(
             "FROM node:22\nARG NPM_TOKEN\nRUN npm set //r.example/:_authToken=$NPM_TOKEN\n"
             + end,
-            (2, "build-argument-secret", "found"),
+            (2, "build-argument-secret", "check"),
         )
         for line in (
             "ENV API_KEY=changeme-please1",
@@ -210,7 +212,7 @@ class ComposeTests(unittest.TestCase):
         self.check("    image: postgres:17\n    expose: [5432]\n")
         self.check("    build: .\n    ports: ['3000:3000']\n")
         dev = "docker-compose.dev.yml"
-        self.check(image + '      - "5432:5432"\n', (5, name, "check"), path=dev)
+        self.check(image + '      - "5432:5432"\n', path=dev)
         weak = (
             '      - "5432:5432"\n    environment:\n      POSTGRES_PASSWORD: postgres\n'
         )
@@ -351,14 +353,14 @@ class RepeatedTests(unittest.TestCase):
         self.assertEqual(len(found.steps), 12)
         self.assertEqual(found.steps[0].path, "1/compose.yml")
         two = look({"a.dev.yml": self.TEXT, "compose.dev.yml": self.TEXT})[0]
-        self.assertEqual([w.certainty for w in two], ["check"])
+        self.assertEqual(two, [])
 
     def test_made_up_keys(self):
         text = "services:\n  a:\n    image: x\n    environment:\n      API_TOKEN: {}\n"
         for path, value, certainty in (
             ("compose.yml", "Zq7Lm2Xw9Rt4Kp8V", "found"),
-            ("e2e_tests/compose.yml", "Zq7Lm2Xw9Rt4Kp8V", "check"),
-            (".ci/compose.yml", "Zq7Lm2Xw9Rt4Kp8V", "check"),
+            ("e2e_tests/compose.yml", "Zq7Lm2Xw9Rt4Kp8V", None),
+            (".ci/compose.yml", "Zq7Lm2Xw9Rt4Kp8V", None),
             ("compose.yml", "0123456789abcdefABCD", None),
         ):
             expected = {(5, "secret-in-settings", certainty)} if certainty else set()
@@ -432,6 +434,16 @@ class WorkflowTests(unittest.TestCase):
         }.items():
             text = job(step, on="issue_comment", more=f"    if: {guard}\n")
             self.assertEqual(bool(kinds(self.PATH, text)), left, guard)
+
+    def test_workflows_of_the_same_project(self):
+        call = "on: push\njobs:\n  a:\n    uses: shop/shop/.github/workflows/b.yml@master\n"
+        other = "on: workflow_call\njobs: {}\n"
+        found = {(4, "action-from-a-branch", "check")}
+        self.assertEqual(results({self.PATH: call}), found)
+        self.assertEqual(
+            results({self.PATH: call, ".github/workflows/b.yml": other}), set()
+        )
+        self.assertEqual(results({".github/workflows/b.yml": call}), found)
 
     def test_who_acted_last_is_not_who_wrote_the_code(self):
         run, on = self.CHECKOUT + "      - run: npm ci\n", "pull_request_target"
@@ -621,7 +633,7 @@ class WorkflowTests(unittest.TestCase):
         )
         self.check(
             job("      - uses: a/b@main\n", on="push"),
-            (6, "action-from-a-branch", "found"),
+            (6, "action-from-a-branch", "check"),
         )
         self.check(
             job(
@@ -694,7 +706,7 @@ class SupabaseTests(unittest.TestCase):
         apart = turned.replace("{}", "%s").replace("'notes'", "'notes', 'disable'")
         for statement in (turned.format("disable"), apart):
             off = {"supabase/migrations/1.sql": self.MAKE + statement}
-            self.assertEqual(results(off), {missing})
+            self.assertEqual(results(off), {(*missing[:2], "check")})
             problems = [found.problem for found in look(off)[1].values()]
             self.assertEqual(problems, ["too-complex"])
         self.check(
@@ -935,7 +947,7 @@ class HeaderTests(unittest.TestCase):
     APP = '{\n "dependencies": {\n  "next": "16.0.0", "next-auth": "5"\n }\n}'
 
     def test_frames(self):
-        bare = {(3, "no-frame-rule", "found")}
+        bare = {(3, "no-frame-rule", "check")}
         header = (
             "module.exports = {headers: () => "
             "[{headers: [{key: 'X-Frame-Options', value: 'DENY'}]}]}"
@@ -964,7 +976,7 @@ class HeaderTests(unittest.TestCase):
             self.assertEqual(results(app), set())
             for page in ("a/index.html", "a/src/index.html"):
                 found = results(app | {page: "<p>"})
-                self.assertEqual(found, {(3, "no-frame-rule", "found")})
+                self.assertEqual(found, {(3, "no-frame-rule", "check")})
             self.assertEqual(results(app | {"docs/index.html": "<p>"}), set())
 
     def test_a_header_in_a_tool_is_not_for_the_app_beside_it(self):
@@ -974,19 +986,114 @@ class HeaderTests(unittest.TestCase):
             "b/package.json": tool,
             "b/server.ts": 'h.set("X-Frame-Options", "DENY")',
         }
-        self.assertEqual(results(files), {(3, "no-frame-rule", "found")})
+        self.assertEqual(results(files), {(3, "no-frame-rule", "check")})
         shared = {"package.json": tool, "server.ts": files["b/server.ts"]}
         self.assertEqual(results({"a/package.json": self.APP} | shared), set())
+
+    def test_servers_that_send_pages(self):
+        flask = (
+            "from flask import Flask, render_template, session\n\napp = Flask(__name__)\n"
+            "def a():\n    session['u'] = 1\n    return render_template('a.html')\n"
+        )
+        express = (
+            "const express = require('express');\nconst session = require('express-session');\n"
+            "const app = express();\napp.get('/', (req, res) => res.send('<h1>a</h1>'));\n"
+        )
+        found = {(3, "no-frame-rule", "check")}
+        for path, code, header in (
+            ("app.py", flask, "r.headers['X-Frame-Options'] = 'DENY'"),
+            ("app.js", express, "const helmet = require('helmet');"),
+        ):
+            self.assertEqual(results({path: code}), found)
+            self.assertEqual(results({path: code, "b/" + path: header}), set())
+            self.assertEqual(results({"examples/" + path: code}), set())
+        bundle = {"app.py": flask, "static/js/all.js": "x('X-Frame-Options')"}
+        self.assertEqual(results(bundle), found)
+        inside = {"web/" + path: text for path, text in bundle.items()}
+        self.assertEqual(results(inside), found)
+        built = express + "app.use((q, r, n) => r.set('X-Frame-Options', 'DENY'));\n"
+        self.assertEqual(
+            results({"package.json": "{}", "dist/server.js": built}), set()
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("a", "b"):
+                (Path(folder) / name).mkdir()
+                (Path(folder) / name / "Pipfile").write_text(
+                    "[packages]\nflask = '*'\n"
+                )
+                (Path(folder) / name / "app.py").write_text(flask)
+            entries = scan(Path(folder))["entries"]
+        kept = [e["path"] for e in entries if e["api"] == "headers.no-frame-rule"]
+        self.assertEqual(kept, ["a/app.py", "b/app.py"])
+        own = {"app.py": flask.replace("= Flask(", "= ShopFlask(")}
+        self.assertEqual(look(own)[0][0].framework, "flask")
+        only_data = flask.replace("render_template('a.html')", "{'a': 1}")
+        self.assertEqual(results({"app.py": only_data}), set())
+        self.assertEqual(results({"app.py": flask.replace("session", "abort")}), set())
+        parts = {
+            "a/requirements.txt": "",
+            "a/run.py": "app = Flask(__name__)\n",
+            "a/web/views.py": flask.replace("app = Flask(__name__)", ""),
+        }
+        (result,), _ = look(parts)
+        self.assertEqual((result.path, result.framework), ("a/run.py", "flask"))
+        apart = {"a/package.json": self.APP, "b/app.js": express}
+        self.assertEqual([w.path for w in look(apart)[0]], ["a/package.json"])
 
     def test_frames_without_accounts(self):
         app = {"web/package.json": self.APP.replace(', "next-auth": "5"', "")}
         unsure = {(3, "no-frame-rule", "check")}
-        sure = {(3, "no-frame-rule", "found")}
-        self.assertEqual(results(app), unsure)
-        self.assertEqual(results(app | {"web/a.ts": "await signIn('x')"}), sure)
-        self.assertEqual(results(app | {"api/a.py": "login(request, user)"}), sure)
+        sure = {(3, "no-frame-rule", "check")}
+        self.assertEqual(results(app), set())
+        self.assertEqual(results(app | {"web/a.ts": "await login('x')"}), unsure)
+        self.assertEqual(results(app | {"web/a.ts": "const a = useSession()"}), sure)
+        self.assertEqual(results(app | {"api/a.py": "login(request, user)"}), set())
         other = {"b/package.json": self.APP, "b/a.ts": "signOut()"}
-        self.assertEqual(results(app | other), unsure | sure)
+        self.assertEqual(results(app | other), sure)
+
+    def test_what_is_no_app_for_visitors(self):
+        found = {(3, "no-frame-rule", "check")}
+        for folder in ("studio-starters/vite-react", "app-templates/a", "a/scaffold"):
+            self.assertEqual(results({f"{folder}/package.json": self.APP}), set())
+        window = self.APP.replace('"next"', '"electron": "40", "next"')
+        self.assertEqual(results({"package.json": window}), set())
+        for path in ("wails.json", "ui/src-tauri/tauri.conf.json"):
+            self.assertEqual(results({"ui/package.json": self.APP, path: "{}"}), set())
+        self.assertEqual(
+            results({"a/package.json": self.APP, "b/wails.json": "{}"}), found
+        )
+
+    def test_a_database_file_that_was_not_read_leaves_a_question(self):
+        path = "supabase/migrations/1.sql"
+        table = b"create table public.notes (id int, body text);"
+        facts = {path: settings.read(File(path, table))}
+        for other, certainty in (
+            ("supabase/migrations/2.sql", "check"),
+            ("other/2.sql", "found"),
+        ):
+            project = Project({settings.NAME: facts}, facts, {other: "too-large"})
+            self.assertEqual(
+                [w.certainty for w in settings.connect(project)], [certainty]
+            )
+
+    def test_another_file_can_set_the_user(self):
+        image = 'FROM node:22\nCOPY . .\nCMD ["node", "a.js"]\n'
+        compose = "services:\n  a:\n    build: .\n    user: %s\n"
+        pod = (
+            "apiVersion: v1\nkind: Pod\nspec:\n  securityContext:\n"
+            "    runAsNonRoot: %s\n  containers:\n    - image: shop/a:1\n"
+        )
+        data = "services:\n  a:\n    image: postgres:17\n    user: '1000'\n"
+        for path, text, certainty in (
+            ("compose.yml", compose % "'1000:1000'", "check"),
+            ("compose.yml", data, "found"),
+            ("k8s/a.yaml", pod % "true", "check"),
+            ("k8s/a.yaml", pod % "false", "found"),
+        ):
+            files = {"Dockerfile": image, path: text}
+            self.assertEqual(
+                results(files), {(1, "runs-as-root", certainty)}, (path, text)
+            )
 
     def test_apps_and_what_is_none(self):
         name = "no-frame-rule"
@@ -1050,9 +1157,7 @@ class FormTests(unittest.TestCase):
             first(WorkflowTests.PATH, text), ("github", ("read-only",), None)
         )
         port = "services:\n  a:\n    image: redis\n    ports: ['6379:6379']\n"
-        self.assertEqual(
-            first("compose.dev.yml", port), ("docker.port", ("development-only",), None)
-        )
+        self.assertEqual(first("compose.yml", port), ("docker.port", (), None))
 
     def test_broken_files_are_said(self):
         for path, text in {

@@ -256,25 +256,15 @@ def add(found, key, trail):
     """Keep the shortest way for each entry."""
     known = found.get(key)
     if known is None:
-        if len(found) >= MAX_KNOWN:
+        most = MAX_VALUE if key[1][0] in ("input", "param") else MAX_KNOWN
+        if len(found) >= most:
             # Room for input is worth more than one more thing a value can be. The
             # fields of an object do not take the room of what the value itself can be.
-            ways = len(found) if key[0] else sum(not at for at, *_ in found)
-            matters = key[1][0] in ("input", "param")
-            if ways >= (MAX_VALUE if matters else MAX_KNOWN):
+            if key[0] or sum(not at for at, *_ in found) >= most:
                 return
         found[key] = trail
     elif len(trail) < len(known):
         found[key] = trail
-
-
-def covered(table, key):
-    """Whether the same input reaches the same place with fewer checks already."""
-    item, *rest = key
-    return any(
-        known[:5] == item[:5] and known[5] < item[5] and other == rest
-        for known, *other in table
-    )
 
 
 def bundled(path, found):
@@ -314,6 +304,7 @@ class Flow:
         self.returns = defaultdict(dict)
         self.effects = defaultdict(dict)
         self.sinks = defaultdict(dict)
+        self.fewest = defaultdict(set)  # the labels of each entry of sinks, by the rest
         self.facts = defaultdict(dict)  # what callers hand over, apart from input
         self.fields = defaultdict(dict)
         self.readers = defaultdict(set)
@@ -630,6 +621,7 @@ class Flow:
                 for item in [e for e in value if e[1][0] in ("input", "param")]:
                     del value[item]
         self.sinks.clear()
+        self.fewest.clear()
         self.variables.clear()
         self.made_of.clear()
         self.found = {}
@@ -2353,16 +2345,18 @@ class Flow:
         if base[0] == "param":
             key = item, sink, place
             table = self.sinks[base[1]]
-            if key not in table and covered(table, key):
-                return
-            if key not in table and len(table) >= MAX_VALUE * 4:
-                for known in [k for k in table if covered(table, k)]:
-                    del table[known]
+            ways = self.fewest[item[:5], sink, place]
+            if key not in table and any(known < clean for known in ways):
+                return  # the same input gets there with fewer checks already
+            for known in [k for k in ways if clean < k]:
+                ways.discard(known)
+                table.pop(((*item[:5], known), sink, place), None)
             if key not in table and len(table) >= MAX_VALUE * 4:
                 self.project.partial(base[1][0], "too-complex")
             elif key not in table:
                 way = steps if len(steps) > 1 or not trail else (*trail, *steps)
                 table[key] = Hit(sink, place, longer((), *way))
+                ways.add(clean)
                 if self.aside:
                     self.callers_of(base[1])
                 for unit in self.readers.get(("sinks", base[1]), ()):
