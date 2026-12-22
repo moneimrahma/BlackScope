@@ -1040,4 +1040,664 @@ export async function DELETE(req: Request, { params }) {
   await db.post.delete({ where: { id: params.postId } });
   return new Response(null, { status: 204 });
 }
+##### permission classes of the project|S O?
+=== manage.py
+=== requirements.txt
+django
+djangorestframework
+=== shop/models.py
+class Space(models.Model):
+    owner = models.ForeignKey(User, on_delete=models.CASCADE)
+class Seat(models.Model):
+    space = models.ForeignKey(Space, on_delete=models.CASCADE)
+    person = models.ForeignKey(User, on_delete=models.CASCADE)
+    role = models.IntegerField(default=5)
+class Ticket(models.Model):
+    space = models.ForeignKey(Space, on_delete=models.CASCADE)
+    created_by = models.ForeignKey(User, on_delete=models.CASCADE)
+=== shop/rights.py
+from functools import wraps
+from rest_framework.permissions import BasePermission
+from .models import Seat
+class Holder(BasePermission):
+    def has_permission(self, request, view):
+        return Seat.objects.filter(person=request.user, space_id=view.kwargs["space_id"]).exists()
+class HolderByProperty(BasePermission):
+    def has_permission(self, request, view):
+        return Seat.objects.filter(person=request.user, space_id=view.space_id).exists()
+def needs(roles):
+    def decorator(view):
+        @wraps(view)
+        def inner(instance, request, *args, **kwargs):
+            if Seat.objects.filter(person=request.user, space_id=kwargs["space_id"], role__in=roles).exists():
+                return view(instance, request, *args, **kwargs)
+            return Response({"error": "no"}, status=403)
+        return inner
+    return decorator
+=== shop/views.py
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.views import APIView
+from .models import Ticket
+from .rights import Holder, HolderByProperty, needs
+class Base(APIView):
+    permission_classes = [IsAuthenticated]
+    @property
+    def space_id(self): return self.kwargs.get("space_id")
+class A(Base):
+    permission_classes = [Holder]
+    def delete(self, request, space_id, pk): Ticket.objects.get(space_id=space_id, pk=pk).delete()
+class B(Base):
+    permission_classes = [HolderByProperty]
+    def delete(self, request, space_id, pk): Ticket.objects.get(space_id=space_id, pk=pk).delete()
+class C(Base):
+    @needs([20])
+    def delete(self, request, space_id, pk): Ticket.objects.get(space_id=space_id, pk=pk).delete()
+class OtherId(Base):
+    permission_classes = [Holder]
+    def delete(self, request, space_id, pk): Ticket.objects.get(pk=pk).delete()
+class Open(APIView):
+    permission_classes = []
+    def delete(self, request, space_id, pk): Ticket.objects.get(space_id=space_id, pk=pk).delete()
+=== shop/urls.py
+from django.urls import path
+from . import views
+urlpatterns = [
+    path("a/<int:space_id>/<int:pk>", views.A.as_view()),
+    path("b/<int:space_id>/<int:pk>", views.B.as_view()),
+    path("c/<int:space_id>/<int:pk>", views.C.as_view()),
+    path("d/<int:space_id>/<int:pk>", views.OtherId.as_view()),
+    path("e/<int:space_id>/<int:pk>", views.Open.as_view()),
+]
+##### permission classes of a base class|O
+=== manage.py
+=== shop/models.py
+class Ticket(models.Model):
+    created_by = models.ForeignKey(User, on_delete=models.CASCADE)
+=== shop/views.py
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.views import APIView
+from .models import Ticket
+class Base(APIView):
+    permission_classes = [IsAuthenticated]
+class D(Base):
+    def delete(self, request, pk): Ticket.objects.get(pk=pk).delete()
+=== shop/urls.py
+from django.urls import path
+from . import views
+urlpatterns = [path("d/<int:pk>", views.D.as_view())]
+##### only reading is open by default|S?
+=== manage.py
+=== shop/settings.py
+REST_FRAMEWORK = {"DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticatedOrReadOnly"]}
+=== shop/models.py
+class Report(models.Model):
+    title = models.TextField()
+=== shop/views.py
+from rest_framework.views import APIView
+from .models import Report
+class R(APIView):
+    def get(self, request, pk): return Response(Report.objects.get(pk=pk).title)
+    def delete(self, request): Report.objects.all().delete()
+=== shop/urls.py
+from django.urls import path
+from . import views
+urlpatterns = [path("d/<int:pk>", views.R.as_view())]
+##### guard that compares the owner|O
+=== package.json
+{"name":"q","dependencies":{"@nestjs/common":"10.0.0","@prisma/client":"6.0.0"}}
+=== prisma/schema.prisma
+model Hook {
+  id     String @id
+  userId Int
+}
+=== src/guards.ts
+import { CanActivate, ExecutionContext, ForbiddenException, Injectable, UnauthorizedException } from "@nestjs/common";
+import { verify } from "jsonwebtoken";
+import { Hooks } from "./hooks";
+@Injectable()
+export class SignedIn implements CanActivate {
+  canActivate(context: ExecutionContext) {
+    const request = context.switchToHttp().getRequest();
+    try { request.user = verify(request.headers.authorization, process.env.KEY!); }
+    catch { throw new UnauthorizedException(); }
+    return true;
+  }
+}
+@Injectable()
+export class OwnHook implements CanActivate {
+  constructor(private readonly hooks: Hooks) {}
+  async canActivate(context: ExecutionContext) {
+    const request = context.switchToHttp().getRequest();
+    const hook = await this.hooks.one(request.params.id);
+    if (!hook || hook.userId !== request.user.id) throw new ForbiddenException();
+    return true;
+  }
+}
+=== src/hooks.ts
+import { Injectable } from "@nestjs/common";
+import { PrismaClient } from "@prisma/client";
+@Injectable()
+export class Hooks {
+  private readonly db = new PrismaClient();
+  one(id: string) { return this.db.hook.findUnique({ where: { id } }); }
+  remove(id: string) { return this.db.hook.delete({ where: { id } }); }
+  removeOwn(ids: string[], userId: number) { return this.db.hook.deleteMany({ where: { id: { in: ids }, userId } }); }
+  removeAny(id: string) { return this.db.hook.delete({ where: { id } }); }
+}
+=== src/hooks.controller.ts
+import { Body, Controller, Delete, Param, Req, UseGuards } from "@nestjs/common";
+import { OwnHook, SignedIn } from "./guards";
+import { Hooks } from "./hooks";
+@Controller("hooks")
+@UseGuards(SignedIn)
+export class HooksController {
+  constructor(private readonly hooks: Hooks) {}
+  @UseGuards(OwnHook) @Delete("a/:id") a(@Param("id") id: string) { return this.hooks.remove(id); }
+  @Delete("b") b(@Body("ids") ids: string[], @Req() request: any) { return this.hooks.removeOwn(ids, request.user.id); }
+  @Delete("c/:id") c(@Param("id") id: string) { return this.hooks.removeAny(id); }
+}
+##### a comparison that nobody looks at|O
+=== main.py
+from flask import Flask
+from flask_login import login_required, current_user
+app = Flask(__name__)
+class Invoice(db.Model):
+    owner_id = db.Column(db.Integer)
+@app.delete("/invoices/<int:key>")
+@login_required
+def remove(key):
+    invoice = Invoice.query.get(key)
+    allowed = invoice.owner_id == current_user.id
+    db.session.delete(invoice)
+@app.delete("/own/invoices/<int:key>")
+@login_required
+def remove_own(key):
+    invoice = Invoice.query.get(key)
+    allowed = invoice.owner_id == current_user.id
+    if not allowed: abort(403)
+    db.session.delete(invoice)
+##### the project is checked, the invoice is not|O?
+=== app/api/route.ts
+import { auth } from "@/auth";
+import { db } from "@/lib/db";
+export async function DELETE(req: Request, { params }) {
+  const session = await auth();
+  if (!session) return new Response(null, { status: 401 });
+  const project = await db.project.findFirst({ where: { id: params.projectId, userId: session.user.id } });
+  if (!project) return new Response(null, { status: 404 });
+  await db.invoice.delete({ where: { id: params.invoiceId } });
+  return new Response(null);
+}
+export async function PUT(req: Request, { params }) {
+  const session = await auth();
+  if (!session) return new Response(null, { status: 401 });
+  const project = await db.project.findFirst({ where: { id: params.projectId, userId: session.user.id } });
+  if (!project) return new Response(null, { status: 404 });
+  await db.invoice.update({ where: { id: params.invoiceId, projectId: params.projectId }, data: { paid: true } });
+  return new Response(null);
+}
+##### a plugin without parameters|S?
+=== main.ts
+import Fastify from "fastify";
+import fp from "fastify-plugin";
+const app = Fastify();
+app.register(fp(async () => {}));
+app.delete("/notes/:id", async (req) => { await prisma.note.delete({ where: { id: req.params.id } }); });
+##### a plain map that counts by address|A?
+=== server.js
+const express = require("express");
+const app = express();
+const hits = new Map();
+app.get("/about", (req, res) => {
+  const ip = req.headers["x-forwarded-for"];
+  const seen = (hits.get(ip) || 0) + 1;
+  hits.set(ip, seen);
+  if (seen > 100) return res.status(429).end();
+  res.send("hello");
+});
+##### a plain dict that counts by address|A?
+=== main.py
+from flask import Flask, request
+app = Flask(__name__)
+hits = {}
+@app.get("/about")
+def about():
+    ip = request.headers.get("X-Forwarded-For")
+    hits[ip] = hits.get(ip, 0) + 1
+    if hits[ip] > 100: return "", 429
+    return "hello"
+##### every proxy is believed|A?
+=== server.js
+const express = require("express");
+const rateLimit = require("express-rate-limit");
+const app = express();
+app.set("trust proxy", true);
+app.use(rateLimit({ windowMs: 60000, limit: 100 }));
+app.get("/about", (req, res) => res.send("hello"));
+##### one proxy is believed|
+=== server.js
+const express = require("express");
+const rateLimit = require("express-rate-limit");
+const app = express();
+app.set("trust proxy", 1);
+app.use(rateLimit({ windowMs: 60000, limit: 100 }));
+app.get("/about", (req, res) => res.send("hello"));
+##### a webhook for plugins that are loaded by name|T?
+=== manage.py
+=== shop/models.py
+class Payment(models.Model):
+    state = models.TextField()
+=== shop/views.py
+from django.utils.module_loading import import_string
+from .models import Payment
+def plugin_webhook(request, name):
+    Payment.objects.filter(state="new").update(state="seen")
+    return import_string(settings.PLUGINS[name])().webhook(request)
+def bank_webhook(request):
+    return pay(request)
+def pay(request):
+    return None
+=== shop/urls.py
+from django.urls import path
+from . import views
+urlpatterns = [path("plugins/<str:name>/webhooks", views.plugin_webhook)]
+##### a class that is called as a dependency|S
+=== main.py
+from typing import Annotated
+from fastapi import Depends, FastAPI, HTTPException, Request
+app = FastAPI()
+db = connect("stock.db")
+def known(request: Request) -> dict:
+    user = request.session.get("user")
+    if not user: raise HTTPException(401)
+    return user
+class Needs:
+    def __init__(self, role: str): self.role = role
+    def __call__(self, user: Annotated[dict, Depends(known)]) -> dict:
+        if user["role"] != self.role: raise HTTPException(403)
+        return user
+@app.delete("/a/{item}")
+def a(item: int, user: Annotated[dict, Depends(Needs("admin"))]):
+    db.execute("DELETE FROM vouchers WHERE id = ?", (item,))
+@app.delete("/b/{item}")
+def b(item: int):
+    db.execute("DELETE FROM vouchers WHERE id = ?", (item,))
+##### one of three routes lacks the right|R
+=== app.js
+const express = require("express");
+const jwt = require("jsonwebtoken");
+const { Pool } = require("pg");
+const db = new Pool();
+const app = express();
+function known(req, res, next) {
+  try { req.user = jwt.verify(req.headers.authorization, process.env.KEY, { algorithms: ["HS256"] }); next(); }
+  catch { res.sendStatus(401); }
+}
+const may = (name) => (req, res, next) => {
+  if (!req.user.rights.includes(name)) return res.sendStatus(403);
+  next();
+};
+const farm = express.Router();
+farm.use(known);
+farm.put("/name", may("farm"), async (req, res) => { await db.query("UPDATE farm SET name = $1", [req.body.name]); res.end(); });
+farm.put("/size", async (req, res) => { await db.query("UPDATE farm SET size = $1", [req.body.size]); res.end(); });
+farm.put("/crop", may("farm"), async (req, res) => { await db.query("UPDATE farm SET crop = $1", [req.body.crop]); res.end(); });
+app.use("/farm", farm);
+##### a guard that lets routes without a role on|R
+=== package.json
+{"dependencies":{"@nestjs/common":"10"}}
+=== src/roles.ts
+import { CanActivate, ExecutionContext, Injectable, SetMetadata, UnauthorizedException } from "@nestjs/common";
+import { verify } from "jsonwebtoken";
+export const Needs = (...roles: string[]) => SetMetadata("roles", roles);
+@Injectable()
+export class Known implements CanActivate {
+  canActivate(context: ExecutionContext) {
+    const request = context.switchToHttp().getRequest();
+    try { request.user = verify(request.headers.authorization, process.env.KEY!); } catch { throw new UnauthorizedException(); }
+    return true;
+  }
+}
+@Injectable()
+export class NeedsGuard implements CanActivate {
+  constructor(private readonly reflector: Reflector) {}
+  canActivate(context: ExecutionContext) {
+    const roles = this.reflector.get<string[]>("roles", context.getHandler());
+    if (!roles) return true;
+    return roles.includes(context.switchToHttp().getRequest().user.role);
+  }
+}
+=== src/players.controller.ts
+import { Body, Controller, Delete, Param, Patch, UseGuards } from "@nestjs/common";
+import { PrismaClient } from "@prisma/client";
+import { Needs, NeedsGuard, Known } from "./roles";
+const db = new PrismaClient();
+@Controller("members")
+@UseGuards(Known, NeedsGuard)
+export class MembersController {
+  @Delete(":id") @Needs("admin") remove(@Param("id") id: string) { return db.member.delete({ where: { id } }); }
+  @Patch(":id/rank") rank(@Param("id") id: string, @Body("rank") rank: string) { return db.member.update({ where: { id }, data: { rank } }); }
+  @Patch(":id/block") @Needs("admin") block(@Param("id") id: string) { return db.member.update({ where: { id }, data: { blocked: true } }); }
+}
+##### deleting needs less than changing|R
+=== lib/rights.ts
+import { cookies } from "next/headers";
+import { jwtVerify } from "jose";
+export async function needUser() {
+  const token = (await cookies()).get("s")?.value ?? "";
+  const { payload } = await jwtVerify(token, new TextEncoder().encode(process.env.KEY!));
+  return payload as { sub: string; role: string };
+}
+export async function needAdmin() {
+  const user = await needUser();
+  if (user.role !== "admin") throw new Error("no");
+  return user;
+}
+=== app/api/fees/route.ts
+import { db } from "@/lib/db";
+import { needAdmin, needUser } from "../../../lib/rights";
+export async function PUT(request: Request) {
+  await needAdmin();
+  await db.fee.update({ where: { id: 1 }, data: { fee: 2 } });
+}
+export async function DELETE() { await needUser(); await db.fee.deleteMany(); }
+export async function POST() { await needAdmin(); await db.fee.create({ data: { fee: 1 } }); }
+export async function GET() { await needUser(); return Response.json(await db.fee.findMany()); }
+
+##### middleware for some controllers|O S?
+=== package.json
+{"dependencies":{"@nestjs/common":"10"}}
+=== prisma/schema.prisma
+model Note {
+  id     String @id
+  orgId String
+}
+=== src/who.ts
+import { createParamDecorator, ExecutionContext } from "@nestjs/common";
+export const Context = createParamDecorator((_, context: ExecutionContext) => {
+  const { actor } = context.switchToHttp().getRequest();
+  if (!actor) throw new Error("no context");
+  return actor;
+});
+=== src/known.ts
+import { Injectable, NestMiddleware, UnauthorizedException } from "@nestjs/common";
+import { ThrottlerGuard } from "@nestjs/throttler";
+import { verify } from "jsonwebtoken";
+@Injectable()
+export class Known implements NestMiddleware {
+  use(req, res, next) {
+    const user = verify(req.headers.authorization, process.env.KEY!);
+    if (!user) throw new UnauthorizedException();
+    req.actor = user;
+    next();
+  }
+}
+@Injectable()
+export class Slow extends ThrottlerGuard { async getTracker(req) { return "one"; } }
+=== src/app.module.ts
+import { Module, MiddlewareConsumer } from "@nestjs/common";
+import { APP_GUARD } from "@nestjs/core";
+import { Known, Slow } from "./known";
+import { NotesController } from "./notes.controller";
+import { OpenController } from "./open.controller";
+const kept = [NotesController];
+@Module({ controllers: [OpenController, ...kept], providers: [{ provide: APP_GUARD, useClass: Slow }] })
+export class AppModule {
+  configure(consumer: MiddlewareConsumer) { consumer.apply(Known).forRoutes(...kept); }
+}
+=== src/notes.controller.ts
+import { Controller, Get, Delete, Param } from "@nestjs/common";
+import { PrismaClient } from "@prisma/client";
+import { Context } from "./who";
+const db = new PrismaClient();
+@Controller("notes")
+export class NotesController {
+  @Get(":id") one(@Context() { orgId }, @Param("id") id: string) { return db.note.findFirst({ where: { id, orgId } }); }
+  @Delete(":id") remove(@Param("id") id: string) { return db.note.delete({ where: { id } }); }
+}
+=== src/open.controller.ts
+import { Controller, Get, Param } from "@nestjs/common";
+import { PrismaClient } from "@prisma/client";
+const db = new PrismaClient();
+@Controller("open")
+export class OpenController {
+  @Get(":id") one(@Param("id") id: string) { return db.note.findFirst({ where: { id } }); }
+}
+##### only the named actions of a class have an address|O
+=== manage.py
+=== shop/models.py
+class Note(models.Model):
+    author = models.ForeignKey(User, on_delete=models.CASCADE)
+=== shop/views.py
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.viewsets import ModelViewSet
+from .models import Note
+class Notes(ModelViewSet):
+    permission_classes = [IsAuthenticated]
+    queryset = Note.objects.all()
+    def create(self, request): Note.objects.create(author=request.user)
+    def archive(self, request, pk): Note.objects.filter(pk=pk).update(archived=True)
+class Closed(ModelViewSet):
+    permission_classes = [IsAuthenticated]
+    queryset = Note.objects.all()
+    def create(self, request): Note.objects.create(author=request.user)
+=== shop/urls.py
+from django.urls import path
+from . import views
+urlpatterns = [
+    path("notes", views.Notes.as_view({"post": "create"})),
+    path("notes/<int:pk>/archive", views.Notes.as_view({"post": "archive"})),
+    path("closed", views.Closed.as_view({"post": "create"})),
+]
+
+##### a guard that looks for the member|O
+=== package.json
+{"dependencies":{"@nestjs/common":"10"}}
+=== prisma/schema.prisma
+model TeamNote {
+  id     String @id
+  teamId String
+}
+=== src/guards.ts
+import { CanActivate, ExecutionContext, ForbiddenException, Injectable, UnauthorizedException } from "@nestjs/common";
+import { AuthGuard } from "@nestjs/passport";
+import { PrismaClient } from "@prisma/client";
+@Injectable()
+export class SignedGuard extends AuthGuard("jwt") {}
+@Injectable()
+export class TeamGuard implements CanActivate {
+  constructor(private readonly prisma: PrismaClient) {}
+  async canActivate(context: ExecutionContext) {
+    const request = context.switchToHttp().getRequest();
+    const member = await this.prisma.teamMember.findFirst({ where: { teamId: request.params.teamId, userId: request.user.id } });
+    if (!member) throw new ForbiddenException();
+    return true;
+  }
+}
+=== src/notes.controller.ts
+import { Controller, Get, Param, UseGuards } from "@nestjs/common";
+import { PrismaClient } from "@prisma/client";
+import { SignedGuard, TeamGuard } from "./guards";
+@Controller("notes")
+export class NotesController {
+  constructor(private readonly prisma: PrismaClient) {}
+  @Get("team/:teamId") @UseGuards(SignedGuard, TeamGuard)
+  team(@Param("teamId") teamId: string) { return this.prisma.teamNote.findMany({ where: { teamId } }); }
+  @Get("bad/:teamId") @UseGuards(SignedGuard)
+  bad(@Param("teamId") teamId: string) { return this.prisma.teamNote.findMany({ where: { teamId } }); }
+}
+##### the view above compares the owner|O
+=== manage.py
+=== shop/models.py
+class Job(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+class Line(models.Model):
+    job = models.ForeignKey(Job, on_delete=models.CASCADE)
+=== shop/views.py
+from django.contrib.auth.decorators import login_required
+from .models import Job, Line
+@login_required
+def show(request, job_id):
+    job = get_object_or_404(Job, id=job_id)
+    if job.user != request.user: raise PermissionDenied()
+    return render(request, "job.html", {"job": job})
+@login_required
+def drop(request, job_id, line_id):
+    line = get_object_or_404(Line, id=line_id, job__id=job_id)
+    line.delete()
+    return redirect("job", job_id)
+=== shop/urls.py
+from django.urls import path
+from . import views
+urlpatterns = [path("jobs/<int:job_id>", views.show), path("jobs/<int:job_id>/<int:line_id>/drop", views.drop)]
+##### the password shows who it is|
+=== manage.py
+=== shop/models.py
+class Person(models.Model):
+    active = models.BooleanField()
+=== shop/views.py
+from .models import Person
+def wake(request):
+    person = Person.objects.get(email=request.POST["email"])
+    if not person.check_password(request.POST["password"]): return render(request, "wake.html")
+    person.active = True
+    person.save()
+    return redirect("/")
+=== shop/urls.py
+from django.urls import path
+from . import views
+urlpatterns = [path("wake", views.wake)]
+##### nothing here asks who it is|S?
+=== main.py
+from flask import Flask, Blueprint
+from flask_login import login_required
+app = Flask(__name__)
+docs = Blueprint("docs", __name__)
+mine = Blueprint("mine", __name__)
+app.register_blueprint(docs)
+app.register_blueprint(mine)
+@docs.get("/facts")
+def facts(): return render_template("a.html", owner=Account.query.first())
+@docs.get("/more")
+def more(): return "hello"
+@mine.get("/mine")
+@login_required
+def show(): return "you"
+
+##### a token for servers out of a table|
+=== package.json
+{"dependencies":{"@nestjs/common":"10"}}
+=== src/guards.ts
+import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from "@nestjs/common";
+import { PrismaClient } from "@prisma/client";
+@Injectable()
+export class ServerGuard implements CanActivate {
+  constructor(private readonly prisma: PrismaClient) {}
+  async canActivate(context: ExecutionContext) {
+    const request = context.switchToHttp().getRequest();
+    const token = request.headers["authorization"].split(" ")[1];
+    const known = await this.prisma.serverToken.findUnique({ where: { token } });
+    if (known === null) throw new UnauthorizedException();
+    return true;
+  }
+}
+=== src/people.controller.ts
+import { Controller, Delete, Param, UseGuards } from "@nestjs/common";
+import { PrismaClient } from "@prisma/client";
+import { ServerGuard } from "./guards";
+const db = new PrismaClient();
+@Controller("infra")
+@UseGuards(ServerGuard)
+export class PeopleController {
+  @Delete("users/:id") remove(@Param("id") id: string) { return db.invoice.delete({ where: { id } }); }
+}
+
+##### a decorator that nobody can follow to the end|S S
+=== main.py
+from functools import partial, wraps
+from flask import Flask, request, abort
+from flask_login import login_required
+app = Flask(__name__)
+class Line:
+    def guard(self, spec):
+        def decorator(view):
+            @wraps(view)
+            def inner(*args, **kwargs): return self.run(spec, partial(view, *args, **kwargs))
+            return inner
+        return decorator
+    def run(self, spec, call):
+        if not spec.fits(request.headers.get("X-Pass")): raise Refused()
+        return call()
+line = Line()
+def endpoint(*, op): return line.guard(Spec(op))
+def by_key(view): return needs_key(view)
+def needs_key(view):
+    @wraps(view)
+    def inner(*args, **kwargs):
+        if request.headers.get("X-Key") != config.SERVER_KEY: abort(401)
+        return view(*args, **kwargs)
+    return inner
+def counted(view):
+    @wraps(view)
+    def inner(*args, **kwargs):
+        numbers.append(1)
+        return view(*args, **kwargs)
+    return inner
+@app.get("/me")
+@login_required
+def me(): return "you"
+@app.delete("/a/invoices/<int:key>")
+@endpoint(op="x")
+def a(key): Invoice.query.filter_by(id=key).delete()
+@app.delete("/b/invoices/<int:key>")
+@by_key
+def b(key): Invoice.query.filter_by(id=key).delete()
+@app.delete("/c/invoices/<int:key>")
+@counted
+def c(key): Invoice.query.filter_by(id=key).delete()
+@app.delete("/d/invoices/<int:key>")
+def d(key): Invoice.query.filter_by(id=key).delete()
+
+##### a token that is read and then proved, in front of a role|
+=== server.js
+const express = require("express");
+const jws = require("jws");
+const jwt = require("jsonwebtoken");
+const app = express();
+const key = process.env.KEY;
+const verify = (token) => token ? jws.verify(token, "RS256", key) : false;
+const decode = (token) => { return jws.decode(token)?.payload };
+const clerk = () => (req, res, next) => {
+  const content = verify(req.headers.authorization) && decode(req.headers.authorization);
+  if (content?.data?.role === roles.clerk) next();
+  else res.status(403).json({ error: "no" });
+};
+app.use((req, res, next) => {
+  const shown = jwt.decode(req.headers.authorization);
+  if (shown === null) return next();
+  jwt.verify(req.headers.authorization, key, (error) => { if (!error) console.log(shown.email); });
+  next();
+});
+app.put("/orders/:id/sent", clerk(), async (req, res) => { await Order.update({ sent: true }, { where: { id: req.params.id } }); res.end(); });
+
+##### nothing in the project shows an owner|O?
+=== main.py
+from flask import Flask
+from flask_login import login_required
+app = Flask(__name__)
+@app.delete("/shelves/<int:key>")
+@login_required
+def remove(key): db.execute("DELETE FROM shelves WHERE id = ?", (key,))
+##### a lower price for some is no check|O
+=== server.js
+const express = require("express");
+const { requireAuth } = require("./auth");
+const app = express();
+app.use(requireAuth);
+app.delete("/baskets/:id", async (req, res) => {
+  let price;
+  if (req.user.role === "gold") { price = 1 } else { price = 2 }
+  await Order.destroy({ where: { id: req.params.id } });
+  res.json({ price });
+});
 """

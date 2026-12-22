@@ -24,11 +24,11 @@ def found(files):
         result = weakness_scan.scan(folder)
     assert not result["failed"], result["failed"]
     assert result["complete"], result["skipped"]
-    # Missing checks are another detector's work and are tested with it.
-    return [e for e in result["entries"] if e["class"] not in MISSING]
+    # These small apps have no sign-in, which is for the tests of access.
+    checks = "missing-sign-in-check", "missing-owner-check", "missing-role-check"
+    return [entry for entry in result["entries"] if entry["class"] not in checks]
 
 
-MISSING = ("missing-sign-in-check", "missing-owner-check", "missing-role-check")
 FLASK = "from flask import Flask, request, redirect\nimport os, sqlite3, requests, subprocess\napp = Flask(__name__)\n"
 
 

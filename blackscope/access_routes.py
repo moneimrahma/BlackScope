@@ -7,7 +7,7 @@ followed with access_flow, and access.judge says what is missing.
 import re
 import time
 import zlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from . import access_reader
 from .access import (
@@ -49,18 +49,21 @@ from .access_flow import (
     Value,
     chosen,
     everything,
+    parts_of,
     request,
 )
-from .access_reader import From, Unit
+from .access_reader import From, Not, Unit
 from .crypto_flow import (
     Assign,
     Attr,
     Block,
+    Branch,
     Call,
     Class,
     Const,
     Function,
     Group,
+    Index,
     Name,
     Node,
     Return,
@@ -94,7 +97,13 @@ HARMLESS = re.compile(
 OPENED = re.compile(
     "(?i)public|open|allow|except|ignore|skip|unauth|no_?auth|guest|white"
 )
+# @CurrentUser() user, @CurrentOrg() org: put there by who is signed in.
+BY_USER = re.compile(
+    "(?i)user|auth|session|account|org|team|tenant|workspace|company|member|principal|"
+    "jwt|claims|customer"
+)
 RIGHTS = re.compile("(?i)admin|role|permission|superuser")
+REFLECTS = frozenset(("get", "getAll", "getAllAndOverride", "getAllAndMerge"))
 SHORT = re.compile("_?(?:id|Id|ID)$")
 KEPT_KINDS = (READ, CREATE, UPDATE, DELETE, FILE, PROGRAM)
 MAY_CHECK = re.compile(
@@ -105,7 +114,7 @@ OPEN_MARK = re.compile(
 )
 # What makes a file worth a look for routes. Other files are read when one leads there.
 ROUTE_WORDS = re.compile(
-    rb"@Controller\b|APP_GUARD|useGlobalGuards|\burlpatterns\b|REST_FRAMEWORK|LoginRequiredMiddleware|"
+    rb"@Controller\b|APP_GUARD|useGlobalGuards|\.forRoutes\(|\burlpatterns\b|REST_FRAMEWORK|LoginRequiredMiddleware|"
     rb"add_url_rule|add_resource|include_router|before_(?:app_)?request|\.middleware\(|"
     rb"@[\w.]+\.(?:route|get|post|put|patch|delete|api_route|websocket)\(|"
     rb"\.(?:get|post|put|patch|delete|del|all|route|use|register)\s*\(\s*\[?\s*['\"`](?:[/*:]|['\"`])|"
@@ -223,6 +232,8 @@ class Entry:
     given: dict | None = None
     distant: bool = False
     loose: bool = False  # its router is in no app that the code shows
+    marked: frozenset = frozenset()  # what decorators of NestJS say to the guards
+    within: object = None  # the class that has this route
 
 
 def pack(content):
@@ -253,22 +264,6 @@ def tables(content):
     return Source(owned=tuple(model(name.decode("ascii", "replace")) for name in names))
 
 
-def parts_of(node):
-    """The nodes directly below a node."""
-    for name in node.__dataclass_fields__:
-        value = getattr(node, name)
-        if isinstance(value, Node):
-            yield value
-        elif isinstance(value, dict):
-            yield from (v for v in value.values() if isinstance(v, Node))
-        elif isinstance(value, (list, tuple)):
-            for item in value:
-                if isinstance(item, Node):
-                    yield item
-                elif isinstance(item, (list, tuple)):
-                    yield from (v for v in item if isinstance(v, Node))
-
-
 def last(node):
     """The last name of what is called: b for a.b(...) and for b."""
     while isinstance(node, Call):
@@ -297,6 +292,7 @@ class App:
         self.scopes, self.homes = {}, {}
         self.guarded, self.known, self.held = {}, {}, {}
         self.own_routers, self.fronts = set(), {}
+        self.reflected, self.nest_applied = {}, []
         self.wide = set()  # what stands in front of a whole app or router
         self.partly = set()  # files that were not followed to the end
         self.start = time.process_time()
@@ -339,7 +335,8 @@ class App:
             for finder in self.python if unit.python else self.script:
                 try:
                     finder(self, unit)
-                except (RecursionError, TooLong):
+                except Exception:
+                    # One file that is not understood must not cost all others.
                     self.partly.add(path)
             if len(self.entries) > MAX_ROUTES or self.late(COLLECTING):
                 self.partly.update(p for p, s in self.sources.items() if s.routes)
@@ -960,7 +957,7 @@ class App:
         shared = isinstance(node, Call) and last(node) in ("fp", "fastifyPlugin")
         if shared and node.args:
             node = node.args[0]
-        if isinstance(node, Function) and len(node.parameters) < 3 and shared:
+        if isinstance(node, Function) and 0 < len(node.parameters) < 3 and shared:
             return (unit.path, id(node), node.parameters[0][0]), shared
         if (
             isinstance(node, (Name, Attr))
@@ -1146,6 +1143,10 @@ class App:
                         self.nest_all += [(guard, names)] if guard is not None else []
                 elif isinstance(node, Call) and last(node) == "useGlobalGuards":
                     self.nest_all += [(a, names) for a in node.args]
+        if b".forRoutes" in source:
+            for node, around, _ in self.walk(unit):
+                if isinstance(node, Call) and last(node) == "forRoutes":
+                    self.nest_middleware(node, self.scope(unit, around))
         if b"@Controller" not in source:
             return
         module = self.flow.module(unit)
@@ -1184,11 +1185,9 @@ class App:
                     else ""
                 )
                 guards = [
-                    (arg, module)
+                    guard
                     for d in (*above, *marked)
-                    if last(d)
-                    in ("UseGuards", "Auth", "Authenticated", "Roles", "Protected")
-                    for arg in (d.args if last(d) == "UseGuards" else [d])
+                    for guard in self.nest_guards(d, module)
                 ]
                 value = Value(
                     made=method,
@@ -1196,7 +1195,7 @@ class App:
                     env=module,
                     own=own,
                     path=(method.name or "",),
-                    given=self.nest_given(unit, method),
+                    given=self.nest_given(unit, method, module),
                 )
                 entry = self.add(
                     "NestJS",
@@ -1212,9 +1211,158 @@ class App:
                 entry.open = any(
                     OPEN_MARK.fullmatch(last(d)) for d in (*above, *marked)
                 )
+                entry.within = node
+                entry.marked = frozenset().union(
+                    *(self.nest_marks(d, module) for d in (*above, *marked))
+                )
 
-    @staticmethod
-    def nest_given(unit, method):
+    def nest_guards(self, decorator, names):
+        """The guards of a decorator, also of one that the project puts together."""
+        if last(decorator) == "UseGuards":
+            return [(arg, names) for arg in decorator.args]
+        func = decorator.func if isinstance(decorator, Call) else decorator
+        value = self.quiet(func, names)
+        found = []
+        if isinstance(value.made, Function):
+            home = self.flow.module(value.unit)
+            for node in self.every(value.made.body):
+                if isinstance(node, Call) and last(node) == "UseGuards":
+                    found += [(arg, home) for arg in node.args]
+            if not found and self.nest_marks(decorator, names):
+                return []  # it says something to a guard that stands elsewhere
+        if last(decorator) in ("Auth", "Authenticated", "Roles", "Protected"):
+            found = found or [(decorator, names)]
+        return found
+
+    def nest_middleware(self, node, names):
+        """consumer.apply(A, B).forRoutes(NotesController, "files")"""
+        guards, call = [], node.func
+        while isinstance(call, Attr) and isinstance(call.base, Call):
+            if last(call.base) == "apply":
+                guards = [(arg, names) for arg in call.base.args]
+            call = call.base.func
+        classes, patterns = [], []
+        waiting = [
+            self.quiet(arg.base if isinstance(arg, Index) else arg, names)
+            for arg in node.args
+        ]
+        while waiting:
+            value = waiting.pop()
+            if isinstance(value.made, Class):
+                classes.append(value.made)
+            elif value.table is not None:
+                waiting += value.table.values()
+            elif value.text is not None:
+                patterns.append(value.text)
+            else:
+                patterns.append("*")  # not known, so it may be all of them
+        self.nest_applied.append((guards, classes, patterns))
+
+    def nest_marks(self, decorator, names, depth=0):
+        """The keys that a decorator sets for the guards: SetMetadata("roles", ...)."""
+        if last(decorator) == "SetMetadata" and isinstance(decorator, Call):
+            key = self.quiet(decorator.args[0], names) if decorator.args else EMPTY
+            return {key.text or ""}
+        func = decorator.func if isinstance(decorator, Call) else decorator
+        value = self.quiet(func, names)
+        found = set()
+        if isinstance(value.made, Function) and depth < 3:
+            home = self.flow.module(value.unit)
+            for node in self.every(value.made.body):
+                if isinstance(node, Call):
+                    found |= self.nest_marks(node, home, depth + 1)
+        elif "createDecorator" in value.path:
+            found.add("")
+        return found
+
+    def reflects(self, guard):
+        """What a guard of NestJS reads from decorators, or None.
+
+        The keys, and whether it lets a route on that has no such decorator.
+        """
+        value = self.quiet(*guard) if isinstance(guard, tuple) else EMPTY
+        made = value.made
+        if not isinstance(made, Class):
+            return None
+        if id(made) not in self.reflected:
+            home = self.flow.module(value.unit)
+            keys, holds, lets = set(), set(), False
+            nodes = [*self.every(made.body)]
+            for node in nodes:
+                target = node.target if isinstance(node, Assign) else None
+                for call in self.every([node.value]) if target is not None else [node]:
+                    if (
+                        isinstance(call, Call)
+                        and isinstance(call.func, Attr)
+                        and call.func.name in REFLECTS
+                        and "reflector" in last(call.func.base).lower()
+                    ):
+                        key = self.quiet(call.args[0], home) if call.args else EMPTY
+                        keys.add(key.text or "")
+                        if isinstance(target, Name):
+                            holds.add(target.name)
+            for node in nodes:
+                for test, path in (
+                    zip(node.first, node.paths, strict=False)
+                    if isinstance(node, Branch)
+                    else ()
+                ):
+                    without = any(
+                        isinstance(part, Not)
+                        and any(
+                            getattr(n, "name", "") in holds for n in self.every([part])
+                        )
+                        for part in self.every([test])
+                    )
+                    lets |= without and any(
+                        isinstance(part, Return)
+                        and isinstance(part.value, Const)
+                        and part.value.value is True
+                        for part in self.every([n for n in path if n is not None])
+                    )
+            self.reflected[id(made)] = made, (keys, lets) if keys else None
+        return self.reflected[id(made)][1]
+
+    def nest_front(self, entry):
+        """The guards that do something for this route."""
+        found, marked = [], {*entry.marked}
+        for guards, classes, patterns in self.nest_applied:
+            if any(node is entry.within for node in classes) or any(
+                "*" in pattern or covers("/" + pattern.strip("/"), entry.pattern)
+                for pattern in patterns
+            ):
+                found += guards
+        for guard in (*self.nest_all, *entry.guards):
+            known = self.reflects(guard)
+            if known is None:
+                found.append(guard)
+                continue
+            keys, lets = known
+            same = keys & entry.marked or "" in keys | entry.marked and entry.marked
+            marked -= keys if "" not in keys else marked
+            if same or not lets:
+                found.append(guard)
+        if any(RIGHTS.search(key) for key in marked):
+            entry.unsure = True  # nobody is seen who reads it
+        return found
+
+    def by_server(self, mark, names):
+        """Whether a decorator of the project hands in what stands on the request."""
+        value = self.quiet(Name(1, 1, mark), names)
+        if "createParamDecorator" not in value.path or not value.inner:
+            return False
+        flow, seen = self.flow, self.flow.seen
+        flow.seen = Seen()
+        try:
+            shown = flow.enter(value.inner[0], [EMPTY, request()], {}, None, "")
+        except (TooLong, RecursionError):
+            return False
+        finally:
+            flow.seen = seen
+        known = everything(shown)
+        return USER in known or bool(shown.path) and not known
+
+    def nest_given(self, unit, method, names):
         given = {}
         found = unit.marks.get(id(method.parameters))
         marked = found[1] if found else {}
@@ -1226,7 +1374,7 @@ class App:
                     given[name] = request()
                 elif mark in ("Headers", "Cookies"):
                     given[name] = Value(marks=frozenset((CRED,)), path=(name,))
-                elif re.search("(?i)user|auth|session|account", mark):
+                elif BY_USER.search(mark) or self.by_server(mark, names):
                     given[name] = Value(marks=frozenset((USER,)), path=(name,))
         return given
 
@@ -1513,7 +1661,7 @@ class App:
         """A view as a function, a class or either in a wrapper such as login_required."""
         if node is None:
             return
-        inner, guards = node, []
+        inner, guards, actions = node, [], None
         while (
             isinstance(inner, Call)
             and last(inner) != "as_view"
@@ -1526,6 +1674,12 @@ class App:
             and last(inner) == "as_view"
             and isinstance(inner.func, Attr)
         ):
+            shown = inner.args[0] if inner.args else None
+            if isinstance(shown, Table):
+                actions = {
+                    text_of(item): VERBS.get(text_of(key) or "")
+                    for key, item in shown.pairs
+                }
             inner = inner.func.base
         value = self.quiet(inner, names)
         if isinstance(value.made, Class):
@@ -1537,6 +1691,7 @@ class App:
                 framework,
                 key,
                 guards,
+                actions,
             )
         elif isinstance(value.made, Function):
             function, home = value.made, value.unit
@@ -1571,6 +1726,13 @@ class App:
                 name=function.name or "",
             )
             entry.open = any(OPEN_MARK.fullmatch(last(d)) for d in decorators)
+            for d in decorators:
+                verb = {
+                    "require_GET": "GET",
+                    "require_safe": "GET",
+                    "require_POST": "POST",
+                }
+                entry.method = verb.get(last(d), entry.method)
             rest = next((d for d in decorators if last(d) == "api_view"), None)
             if rest is not None:
                 listed = (
@@ -1593,47 +1755,53 @@ class App:
             if key is not None:
                 self.homes[id(entry)] = key, (function.line, function.column)
 
-    def permissions(self, entry, node, names):
+    def permissions(self, entry, node, names, view=None):
         """permission_classes of Django REST framework, or what the settings say."""
         if node is None:
             found = self.settings("DEFAULT_PERMISSION_CLASSES")
-            entry.signed |= (
-                bool(re.search("IsAuthenticated|IsAdmin|Permission", found))
-                and "OrReadOnly" not in found
-            )
+            entry.signed |= bool(
+                re.search("IsAuthenticated|IsAdmin|Permission", found)
+            ) and ("OrReadOnly" not in found or entry.method not in ("GET", "ANY"))
             entry.role |= "IsAdmin" in found
             return
         for item in getattr(node, "items", ()):
-            spelled = " ".join(
-                n.name
-                for n in self.every([item])
-                if isinstance(n, (Name, Attr)) and n.name
+            # (IsMember | IsOwner) & HasToken: each of them can decide.
+            for part in self.every([item]):
+                if isinstance(part, (Name, Attr)) and part.name:
+                    self.permission(entry, part, names, view, part is item)
+
+    def permission(self, entry, node, names, view, alone):
+        """One class in permission_classes."""
+        name = node.name
+        if name == "IsAuthenticatedOrReadOnly":
+            entry.signed |= entry.method != "GET"
+            return
+        if re.search("IsAdmin", name):
+            entry.role = True
+        elif re.search("IsAuthenticated|HasAPIKey|TokenHas", name):
+            entry.signed = True
+        elif "AllowAny" in name:
+            entry.open |= alone
+            return
+        value = self.quiet(node, names)
+        shown = value.made if isinstance(value.made, Class) else None
+        if shown is None:
+            entry.unsure |= alone and not (entry.signed or entry.role)
+            return
+        methods = {
+            part.name
+            for above, _ in self.line(shown, value.unit)
+            for part in above.body
+            if isinstance(part, Function)
+        }
+        entry.owner |= "has_object_permission" in methods
+        entry.unsure |= not methods
+        if "has_permission" in methods:
+            guard = self.flow.of_class(
+                Value(made=shown, unit=value.unit, kind="object"), "has_permission"
             )
-            if "IsAuthenticatedOrReadOnly" in spelled:
-                entry.signed |= entry.method != "GET"
-            elif re.search("IsAuthenticated|HasAPIKey|TokenHas", spelled):
-                entry.signed = True
-            elif "IsAdmin" in spelled:
-                entry.role = True
-            elif "AllowAny" in spelled:
-                entry.open = True
-            elif spelled:
-                value = self.quiet(item, names)
-                shown = value.made if isinstance(value.made, Class) else None
-                methods = (
-                    {n.name for n in shown.body if isinstance(n, Function)}
-                    if shown
-                    else ()
-                )
-                entry.owner |= "has_object_permission" in methods
-                entry.unsure |= not methods
-                if "has_permission" in methods:
-                    entry.guards.append(
-                        self.flow.of_class(
-                            Value(made=shown, unit=value.unit, kind="object"),
-                            "has_permission",
-                        )
-                    )
+            given = {"request": request(), "view": view or EMPTY}
+            entry.guards.append(replace(guard, given=given))
 
     def settings(self, name):
         """The words in a setting of Django, wherever the project has it."""
@@ -1665,7 +1833,11 @@ class App:
             node, unit = above.made, above.unit
         return found
 
-    def python_class(self, unit, node, names, pattern, framework, key, guards=()):
+    def python_class(
+        self, unit, node, names, pattern, framework, key, guards=(), actions=None
+    ):
+        """The routes of a class of views. actions: {method of the class: verb}, if the
+        address says which of them it takes."""
         flow = self.flow
         own = Value(made=node, unit=unit, kind="object", path=(node.name or "",))
         bases = flow.bases(node, unit)
@@ -1729,6 +1901,12 @@ class App:
         for kind in kinds:
             if made[kind] not in places:
                 places[made[kind]] = CLASS_METHODS[made[kind]], None
+        if actions is not None:
+            places = {
+                name: (verb or "ANY", methods.get(name))
+                for name, verb in actions.items()
+                if name in methods or name in places
+            }
         for name, (method, function) in places.items():
             entry = self.add(
                 framework,
@@ -1821,7 +1999,17 @@ class App:
                         )
                     )
             if rest:
-                self.permissions(entry, fields.get("permission_classes"), names)
+                listed, home = next(
+                    (
+                        (item.value, home)
+                        for part, home in line
+                        for item in part.body
+                        if isinstance(item, Assign)
+                        and getattr(item.target, "name", "") == "permission_classes"
+                    ),
+                    (None, unit),
+                )
+                self.permissions(entry, listed, flow.module(home), own)
                 entry.unsure |= "get_permissions" in methods
             if key is not None:
                 self.homes[id(entry)] = key, (node.line, node.column)
@@ -1891,10 +2079,18 @@ class App:
                 and getattr(parent.target, "name", "") == "super"
             ):
                 bases += " " + last(parent.value)
-            if AUTH.fullmatch(bases) or re.search("(?i)auth", bases):
+            if any(
+                (AUTH.fullmatch(base) or re.search("(?i)auth", base))
+                and not NO_CHECK.fullmatch(base)
+                for base in bases.split()
+            ):
                 flow.signed(value.made)
-            elif method is None or re.search(
-                "(?i)role|permission|admin|owner|policy", value.made.name or ""
+            elif (
+                method is None
+                and not any(map(NO_CHECK.fullmatch, bases.split()))
+                or re.search(
+                    "(?i)role|permission|admin|owner|policy", value.made.name or ""
+                )
             ):
                 flow.seen.unsure = True
         return EMPTY
@@ -1913,19 +2109,36 @@ class App:
                 self.in_guard(guard, args)
             except (TooLong, RecursionError):
                 flow.seen.unsure = True
+            # A token out of a table, and nobody is told whose it is: a key for servers.
+            flow.seen.secret |= not flow.seen.placed and any(
+                query.kind == READ
+                and CRED in query.marks
+                and {"token", "key", "secret"} & {*query.model.split("_")}
+                for query in flow.seen.queries
+            )
+            # A look-up of the user together with an id decides who belongs there.
+            flow.seen.scopes += [
+                query
+                for query in flow.seen.queries
+                if query.kind == READ and {USER, REQ} <= query.marks
+            ]
             self.guarded[key], flow.seen = (flow.seen, guard), seen
         seen.take(self.guarded[key][0])
 
     def in_guard(self, guard, args):
         flow = self.flow
+        seen = flow.seen
         if isinstance(guard, tuple) and guard[0] == "result":
             _, value, query = guard
             result = self.invoke(value, args)
             query.marks |= everything(result) & {USER}
+            for other in seen.queries:
+                if other.model == query.model:  # self.queryset = self.queryset.filter()
+                    query.marks |= other.marks & {USER}
             if result.query is not None:
                 query.model = query.model or result.query.model
             return
-        value, seen = guard, flow.seen
+        value = guard
         if isinstance(guard, tuple):
             node, names = guard
             flow.unit, self.at = names.unit, node
@@ -1935,7 +2148,7 @@ class App:
                 return
             value = flow.value(node, names)
         if value is not None:
-            if names_a_decorator(value):
+            if names_a_decorator(value, isinstance(guard, tuple)):
                 # A decorator gets the route and returns what runs instead of it.
                 inner = Value(
                     made=Function(1, 1, "route", []),
@@ -1946,13 +2159,34 @@ class App:
                 made = self.flow.enter(
                     value, [inner], {}, value.made, value.path[-1] if value.path else ""
                 )
-                if isinstance(made.made, Function) and made.made is not inner.made:
+                runs = isinstance(made.made, Function) and made.made is not inner.made
+                if runs:
+                    given = {"kwargs": chosen("kwargs"), "request": request()}
                     flow.enter(
-                        made, args, {}, made.made, value.path[-1] if value.path else ""
+                        replace(made, given=given),
+                        args,
+                        {},
+                        made.made,
+                        value.path[-1] if value.path else "",
                     )
+                lost = not runs and made.made is not inner.made
+                name = value.path[-1] if value.path else ""
+                if (
+                    not any(getattr(seen, flag) for flag in FLAGS)
+                    and not HARMLESS.fullmatch(name)
+                    and (lost or seen.cut or seen.refused and seen.reads)
+                ):
+                    # It may refuse the request, and nothing shows why.
+                    seen.unsure = True
                 return
-            self.invoke(value, args)
             made = value.made
+            asks = value.path[-1:] == ("has_permission",)
+            before = [getattr(seen, name) for name in FLAGS]
+            result = self.invoke(value, args)
+            if asks:
+                flow.tested(result, made)
+                if before == [getattr(seen, name) for name in FLAGS]:
+                    seen.unsure = True
             if (
                 isinstance(made, Function)
                 and not value.unit.python
@@ -1960,7 +2194,8 @@ class App:
             ):
                 # It only looks and always lets the request on.
                 for name in FLAGS:
-                    setattr(seen, name, False)
+                    if name != "proved":
+                        setattr(seen, name, False)
 
     def follow(self, entry):
         """Go through one route and write down what was seen."""
@@ -1978,7 +2213,7 @@ class App:
         )
         guards = [*entry.guards]
         if entry.framework == "NestJS" and not entry.open:
-            guards = [*self.nest_all, *guards]
+            guards = self.nest_front(entry)
         elif entry.framework == "Flask":
             guards = [*self.flask_all, *guards]
         elif entry.framework == "FastAPI":
@@ -2008,6 +2243,7 @@ class App:
         except (TooLong, RecursionError):
             seen.unsure = True
             self.partly.add(entry.unit.path)
+        noted, scoped = [], [*seen.scopes]
         # Whoever is a member of the team in the address may see what belongs to it.
         teams = {
             q.model
@@ -2027,25 +2263,41 @@ class App:
             if query.kind == FILE and entry.method == "GET":
                 continue  # keeps what it made, such as a small picture
             if query.kind in KEPT_KINDS and query.model:
-                facts.operations.append(
-                    Operation(
-                        query.kind,
-                        query.model,
-                        query.place,
-                        query.by_request,
-                        bool({USER, CRED} & query.marks),
-                        query.governed,
-                    )
+                operation = Operation(
+                    query.kind,
+                    query.model,
+                    query.place,
+                    query.by_request,
+                    bool({USER, CRED} & query.marks),
+                    query.governed,
+                    query.asked,
                 )
+                noted.append((query, operation))
+                facts.operations.append(operation)
                 if query.marks & {USER, CRED}:
                     seen.signed = True
-                    # The user and the id together: whoever does not belong there gets nothing.
+                    # The user and the id together: whoever does not belong there gets
+                    # nothing. That says something about this id only.
                     if REQ in query.marks:
-                        seen.owner = True
+                        scoped.append(query)
+        for query, operation in noted:
+            for other in scoped:
+                if operation.tied or not operation.by_request:
+                    continue
+                if (
+                    query.model == other.model
+                    or query.asked & other.asked
+                    or not query.asked
+                    or not other.asked
+                ):
+                    operation.tied = True
+        facts.partial = bool(scoped)
+        facts.handed = seen.handed
         facts.signed |= seen.signed or entry.signed
         facts.role |= seen.role or entry.role
         facts.secret, facts.owner = seen.secret, seen.owner or entry.owner
         facts.unsure = seen.unsure or entry.unsure
+        facts.unsure |= seen.maybe and not facts.signed
         facts.verified, facts.ignored = seen.verified, entry.ignored
         facts.distant = entry.distant and not seen.signed
         facts.tokens = [
@@ -2121,7 +2373,18 @@ class App:
         self.collect()
         found = []
         for entry in self.entries:
-            facts = self.follow(entry)
+            try:
+                facts = self.follow(entry)
+            except Exception:
+                self.partly.add(entry.unit.path)
+                facts = Facts(
+                    entry.framework,
+                    entry.method,
+                    Place(
+                        entry.unit.path, entry.node.line or 1, entry.node.column or 1
+                    ),
+                    unsure=True,
+                )
             facts.test = is_test(facts.place.path)
             found.append(facts)
             if self.late():
@@ -2155,7 +2418,7 @@ class App:
             facts.addresses = [
                 (place, FORWARDED if every else word)
                 for place, word in facts.addresses
-                if word != SHARED or every or not proxy
+                if every or word == FORWARDED or word == SHARED and not proxy
             ]
 
     def library(self, result):
@@ -2174,7 +2437,7 @@ class App:
             source.signs_in for source in self.sources.values()
         )
         signs_in = signs_in or any(f.signed or f.role or f.unsure for f in found)
-        return judge(found, self.flow.owned, signs_in)
+        return judge(found, self.flow.owned, signs_in, self.partly)
 
     def function(self, entry):
         """The function that answers, inside its wrappers, and the file it is in."""
@@ -2229,12 +2492,15 @@ def wires(node):
     return text is None or not text or text[0] in "/*:"
 
 
-def names_a_decorator(value):
-    """Whether a Python function takes a function and gives back another one."""
+def names_a_decorator(value, above):
+    """Whether a Python function takes a function and gives back another one. above: it
+    stands as a decorator, also if it only hands the function to another decorator."""
     made = value.made
     if not isinstance(made, Function) or value.unit is None or not value.unit.python:
         return False
-    return len(made.parameters) == 1 and any(isinstance(n, Function) for n in made.body)
+    return len(made.parameters) == 1 and (
+        above or any(isinstance(n, Function) for n in made.body)
+    )
 
 
 def join(prefix, pattern):

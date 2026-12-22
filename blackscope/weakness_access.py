@@ -59,10 +59,11 @@ def _app(project):
 
 def connect(project):
     app = _app(project)
+    results = app.judge(app.found)
     for path in sorted(app.partly):
         project.partial(path, COMPLEX)
     names = {facts.place: facts.name for facts in app.found}
-    for result in app.judge(app.found):
+    for result in results:
         if result.rule not in RULES:
             continue
         facts = []
