@@ -728,6 +728,17 @@ class Rulings(Case):
             entry = self.one(start + statement, head)
             self.assertTrue(entry["api"].startswith(f"javax.net.ssl.{api}."), api)
 
+    def test_tls_settings_say_that_they_are_tls(self):
+        for statement, api in (
+            ('x.setProtocols("TLSv1");', "javax.net.ssl.*.setProtocols"),
+            ('System.setProperty("https.protocols", "TLSv1");', "https.protocols"),
+            (
+                'System.setProperty("jdk.tls.namedGroups", "secp256r1");',
+                "jdk.tls.namedGroups",
+            ),
+        ):
+            self.assertEqual(self.one(statement)["api"], api)
+
     def test_16_comparing_is_no_use(self):
         for statement in (
             'if (input.equals("TLSv1") || "SSLv3".equalsIgnoreCase(input)) { run(null); }',
@@ -773,7 +784,7 @@ class Rulings(Case):
             ('MessageDigest\n.getInstance("MD5")\n.digest(null);', 3),
             (
                 "Jwts.builder()\n.subject(input)\n.signWith(\nJwts.SIG.RS256, key)\n.compact();",
-                5,
+                3,
             ),
         ):
             head = "import java.security.*; import io.jsonwebtoken.Jwts;\n"
@@ -845,8 +856,23 @@ class Hostile(Case):
         ):
             entries, _, found = scan(HEAD + text + " } }")
             self.assertEqual((len(entries), found), (1, problem))
+        many = "void a() throws Exception { List<String> l = new ArrayList<>(); "
+        many += 'l.add("MD5"); ' * 1001 + "}"
+        self.assertEqual(
+            scan(f"import java.util.*; class A {{ {many} }}")[2], "too-complex"
+        )
         many = "void m(int a) { m(1); } " * 2000
         self.assertEqual(scan("class A { " + many + "}")[2], "too-complex")
+
+    def test_a_choice_that_was_cut_is_unknown(self):
+        table = ", ".join(f'"SHA{n}"' for n in range(300, 320))
+        entries, _, _ = scan(
+            inside(
+                f"String[] all = {{{table}}};\n"
+                'for (String s : all) Signature.getInstance(s + "withRSA");'
+            )
+        )
+        self.assertIn("unknown", [e["algorithm"] for e in entries])
 
     def test_names_of_the_reader_cannot_be_used(self):
         self.nothing('class A { void a() { $.typed("MD5"); $typed("MD5"); $(); } }')

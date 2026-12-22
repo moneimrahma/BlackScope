@@ -5,9 +5,10 @@ the file are only looked up in crypto_catalog and in the tables here.
 """
 
 import re
+from dataclasses import replace
 
 from . import crypto_catalog as catalog
-from .crypto_analysis import DEFAULT, LOADED_KEY
+from .crypto_analysis import COMPLEX, DEFAULT, LOADED_KEY
 from .crypto_catalog import CERTIFICATE, EXCHANGE, SIGNATURE, UNKNOWN, Named
 from .crypto_flow import (
     Attr,
@@ -36,7 +37,7 @@ GAP = "\0"
 LOADED = "key of a type that is not visible"
 TLS_DEFAULT = "TLS settings of the library"
 MAX_TEXT = 4096
-MAX_CHOICES = 8
+MAX_CHOICES = 16
 MAX_ITEMS = 1000
 
 MAP = "java.util.Map"
@@ -594,7 +595,10 @@ def _joined(asked, parts):
     """Every text that the parts can form together, in order."""
     found = [""]
     for part in parts:
-        found = [f"{old}{new}" for old in found for new in part][:MAX_CHOICES]
+        found = [f"{old}{new}" for old in found for new in part]
+        if len(found) > MAX_CHOICES:
+            # If a rule reads this, what was left out is an unknown algorithm.
+            found[MAX_CHOICES:] = [GAP]
         if max(map(len, found)) > MAX_TEXT:
             return None
     # The place that passed a part to this function stays the place to report.
@@ -684,7 +688,10 @@ def _list(asked):
 def _new_list(asked):
     """An empty list or set, or a copy of another one."""
     copied = [o for o in options(asked.value(0)) if isinstance(o, Seq)]
-    return Seq([value for o in copied for value in o.values][:MAX_ITEMS])
+    found = [value for o in copied for value in o.values]
+    if len(found) > MAX_ITEMS:
+        asked.flow.problem = COMPLEX
+    return Seq(found[:MAX_ITEMS])
 
 
 def _known_lists(asked):
@@ -702,6 +709,8 @@ def _add(asked):
     for known in _known_lists(asked):
         if len(known.values) < MAX_ITEMS:
             known.values += asked.args[-1:]
+        else:
+            asked.flow.problem = COMPLEX
 
 
 def _get(asked):
@@ -710,7 +719,7 @@ def _get(asked):
     if place is not None:
         return merged(*[o.values[place] for o in lists if place < len(o.values)])
     found = merged(*[value for o in lists for value in o.values])
-    return Many(found.options, True) if isinstance(found, Many) else found
+    return replace(found, picked=True) if isinstance(found, Many) else found
 
 
 def _put(table, name, value):
@@ -758,7 +767,7 @@ def _map_get(asked):
     if wanted:
         return merged(*[rows.get(text) for text in wanted])
     found = merged(*rows.values(), *asked.args[1:])
-    return Many(found.options, True) if isinstance(found, Many) else found
+    return replace(found, picked=True) if isinstance(found, Many) else found
 
 
 # TLS
@@ -817,6 +826,16 @@ def _known_groups(asked):
         asked.found(named)
 
 
+def _on_any(rule):
+    """A setting of the JDK on an object whose class is not visible."""
+
+    def named(asked):
+        asked.api = f"javax.net.ssl.*.{asked.api}"
+        rule(asked)
+
+    return named
+
+
 def _tls_parameters(asked):
     _suites(asked, 0)
     _protocols(asked, 1)
@@ -827,18 +846,20 @@ SETTINGS = {
     "https.protocols": _protocols,
     "jdk.tls.client.protocols": _protocols,
     "jdk.tls.server.protocols": _protocols,
-    "https.ciphersuites": _suites,
-    "jdk.tls.client.ciphersuites": _suites,
-    "jdk.tls.server.ciphersuites": _suites,
-    "jdk.tls.namedgroups": _groups,
+    "https.cipherSuites": _suites,
+    "jdk.tls.client.cipherSuites": _suites,
+    "jdk.tls.server.cipherSuites": _suites,
+    "jdk.tls.namedGroups": _groups,
 }
 
 
 def _property(asked):
     """System.setProperty for the settings of TLS."""
     for text in asked.texts(asked.value(0)):
-        if rule := SETTINGS.get(text.casefold()):
-            rule(asked, 1)
+        for name, rule in SETTINGS.items():
+            if text.casefold() == name.casefold():
+                asked.api = name
+                rule(asked, 1)
 
 
 # Bouncy Castle
@@ -2042,9 +2063,11 @@ RULES = Rules(
             "add": _add,
             "get": _get,
             # Names of the JDK. The text must be known, because the object is not.
-            **dict.fromkeys(("setEnabledProtocols", "setProtocols"), _protocols),
-            **dict.fromkeys(("setEnabledCipherSuites", "setCipherSuites"), _suites),
-            "setNamedGroups": _known_groups,
+            "setEnabledProtocols": _on_any(_protocols),
+            "setProtocols": _on_any(_protocols),
+            "setEnabledCipherSuites": _on_any(_suites),
+            "setCipherSuites": _on_any(_suites),
+            "setNamedGroups": _on_any(_known_groups),
         }
     ),
     fluent=(

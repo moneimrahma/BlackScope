@@ -1466,16 +1466,12 @@ class Reader:
             return self.called_with(index, self.name(index), end)
         return self.name(index)
 
-    def called_with(self, start, func, end, index=None):
-        """A call. Its place is the start, or its name behind a call on a line above."""
-        place = self.place(start)
-        chained = isinstance(func, Attr) and not isinstance(func.base, (Name, Attr))
-        if chained and index is not None and self.place(index)[0] != place[0]:
-            place = self.place(index)
+    def called_with(self, start, func, end):
+        """A call. Its place is the start of the whole expression."""
         args = self.arguments(end)
         if func.name in COMPARISONS:
             args = [self.quiet(arg) for arg in args]
-        call = Call(*place, func, args)
+        call = Call(*self.place(start), func, args)
         entry = call, func.name, len(call.args)
         if isinstance(func, Name):
             self.frames[-1].pending.append(entry)
@@ -1581,7 +1577,7 @@ class Reader:
                     self.fail()
                 elif self.text() == "(" and self.at < end:
                     func = Attr(*self.place(start), node, name)
-                    node = self.called_with(start, func, end, index)
+                    node = self.called_with(start, func, end)
                 else:
                     node = Attr(*self.place(start), node, name)
             elif text == "[":
