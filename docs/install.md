@@ -18,7 +18,7 @@ python3 scripts/install.py
 
 The script builds the commit you have checked out, checks the result and puts it
 in its own virtual environment under `~/.local/share/blackscope`, with the
-command at `~/.local/bin/blackscope`. It needs no root access. It downloads one
+command at `~/.local/bin/blackscope`. Do not use `sudo` for it. It downloads one
 file, the build tool `flit_core`, and refuses it unless the hash matches
 `requirements-build.txt`. The installed command has no other packages with it.
 
@@ -64,14 +64,14 @@ If you installed with `pip` before, remove that copy first with
 ## Going back to an older version
 
 The script refuses a commit that does not follow the installed one. If you
-accept the risk, add `--allow-downgrade`.
+accept the risk, add `--allow-downgrade`. If it says that history is missing, run
+`git fetch --unshallow` instead.
 
 Commits before 0.3.0 have no install script. To run one of those, remove the
 current program as shown below, check out the old commit and use the commands
 under [Develop](#develop) up to the second `pip install`.
 
-Version 0.2.0 reads today's records
-and respects withdrawn and removed ones. Version 0.1.0 refuses all of them.
+Version 0.2.0 reads today's records and respects withdrawn and removed ones. Version 0.1.0 refuses all of them.
 Neither changes them, and they work again after you return.
 
 ## Remove
@@ -80,28 +80,32 @@ Neither changes them, and they work again after you return.
 python3 scripts/install.py --uninstall
 ```
 
-This removes the program only. Your records stay in `~/.blackscope`. Deal with
+This removes the program and leaves any other file it finds in that folder. Your records stay in `~/.blackscope`. Deal with
 them first if you no longer need them, because `blackscope delete` needs the
 program. See [private retention](assessment-workflow.md#private-retention).
 
 ## Without a network
 
-On a connected machine, from the same commit:
+In a checkout on a connected machine, fetch the one file that is needed:
 
-```console
-python3 -m pip download --require-hashes --only-binary=:all: -r requirements-build.txt -d wheels
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip download --require-hashes --only-binary=:all: -r requirements-build.txt -d wheels
 ```
 
-Copy the checkout and the `wheels` folder over, then run
-`python3 scripts/install.py --offline wheels`.
+Copy the checkout with its `wheels` folder over, without `.venv`. Then run there:
+
+```sh
+python3 scripts/install.py --offline wheels
+```
 
 ## Develop
 
 This route uses the files as they are on disk and adds the linter. Do not use it
 to make a copy for someone else.
 
-```console
-python3.12 -m venv .venv
+```sh
+python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.txt
 python -m pip install --no-build-isolation --no-index .
@@ -114,15 +118,21 @@ by deleting `.venv`. See [Contributing](../CONTRIBUTING.md).
 ## Check that a build is the one you expect
 
 The same commit gives the same bytes, whatever the folder, date, time zone,
-file permissions or Python version. To compare your build with another person's:
+file permissions or supported Python version. In the developer environment above:
+
+```sh
+python -I scripts/audit.py --build "$(git rev-parse HEAD)" ../mine
+cat ../mine/SHA256SUMS
+```
+
+To compare with another person's build, use the `SHA256SUMS` file they made:
 
 ```console
-python -I scripts/audit.py --build "$(git rev-parse HEAD)" ../mine
 cd ../mine
 sha256sum --check ../theirs/SHA256SUMS
 ```
 
-Run it in the developer environment above. A match shows that both files came
+A match shows that both files came
 from the same source and build tool. It does not show that the source is safe,
 that either machine was clean, or who made the build. Nothing is signed.
 
