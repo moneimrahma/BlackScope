@@ -1,8 +1,11 @@
 """No command removes or replaces a file that names another record."""
 
+import io
 import json
 import re
+from contextlib import redirect_stderr
 
+from blackscope import cli
 from tests.test_findings import EXAMPLES, native
 from tests.test_recovery import FLAGS, Store
 
@@ -47,10 +50,17 @@ class Ownership(Store):
     def everything(self):
         return {key: self.files(key) for key in self.keys()}
 
+    def denied(self, *args):
+        err = io.StringIO()
+        with redirect_stderr(err):
+            self.assertEqual(cli.main(list(map(str, args))), 2)
+        return err.getvalue()
+
     def refused(self, *args):
         before = self.everything()
-        self.call(*args, code=2)
+        err = self.denied(*args)
         self.assertEqual(self.everything(), before)
+        return err
 
     def remove(self, key, *flags):
         listed = json.loads(self.call("retention", key, *flags))
@@ -119,7 +129,11 @@ class Ownership(Store):
                         key = self.findings(exported=exported)
                         self.put(key, name, data)
                         self.stays(key, interrupted=False)
-                        self.call("findings", "export", key, code=2)
+                        for args in (("findings", "export", key), ("retention", key)):
+                            err = self.denied(*args)
+                            self.assertIn(f"{name} holds the ID of another record", err)
+                            self.assertIn(f"moved {name} here, move it to ~/", err)
+                            self.assertNotIn(other, err)
                         self.assertEqual(self.files(key)[name], data)
                         if name == PARTIAL:
                             document = self.private(native({"source_id": "EX-9"}))
