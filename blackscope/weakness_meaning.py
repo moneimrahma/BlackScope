@@ -596,7 +596,17 @@ class Reader:
         return self.read(value[1], frame)
 
     def _without(self, value, frame):
-        return self.less(self.read(value[1], frame), value[2])
+        names = []
+        for name in value[2]:
+            if not isinstance(name, str):
+                # for (const name of HIDDEN) delete user[name]
+                some = leaves(self.read(name, frame))
+                fixed = [i.value for i in some if isinstance(i, Lit)]
+                known = fixed and len(fixed) == len(some)
+                names += map(str, fixed) if known else ("*",)
+            else:
+                names.append(name)
+        return self.less(self.read(value[1], frame), names)
 
     def _test(self, value, frame):
         return Test(value[1], tuple(self.read(v, frame) for v in value[2]))

@@ -810,6 +810,24 @@ NEW = "\n"
 class Accuracy(Case):
     """Common forms in small apps that were once missed or read wrongly."""
 
+    def test_names_taken_out_in_a_loop(self):
+        page = """
+            "use server";
+            import {{ db }} from "../lib/db";
+            const HIDDEN = [{names}] as const;
+            export async function mine() {{
+              const row = await db.user.findFirst();
+              const safe: Record<string, unknown> = {{ ...row }};
+              for (const name of HIDDEN) delete safe[name];
+              return {{ ...safe }};
+            }}
+            """
+        every, one = '"passwordHash", "resetToken"', '"resetToken"'
+        self.found(NEXT, "app/actions.ts", page.format(names=every))
+        self.found(
+            NEXT, "app/actions.ts", page.format(names=one), (EXPOSED, "found", 8)
+        )
+
     def test_many_server_actions_in_one_file(self):
         actions = "".join(
             f"""

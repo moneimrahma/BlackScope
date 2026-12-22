@@ -430,7 +430,9 @@ class Lowering:
             if taken:
                 name = self.key(item, state, outer)
                 base = self.read(item.base, state, outer)
-                self.put(item.base, self.without(base, (name or "*",)), state)
+                key = item.key if isinstance(item, Index) and name is None else None
+                name = name or self.read(key, state, outer) or "*"
+                self.put(item.base, self.without(base, (name,)), state)
             else:
                 self.statement(item, state, outer)
 

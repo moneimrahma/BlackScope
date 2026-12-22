@@ -111,6 +111,8 @@ SHOPS = re.compile(
     r"(?:.* )?(?:orders?|checkouts?|purchases?|bookings?|reservations?|payments?|carts?|sales?"
     r"|enrollments?|tickets?|rentals?)(?: (?:items?|lines?|products?|details?|entry|entries))?"
 )
+HOLDS_VALUE = re.compile(r"\b(?:wallets?|credits?|subscriptions?|quotas?|licenses?)\b")
+TOKEN_HASH = re.compile(r"(?:.* )?(?:token|key) hash(?:ed)?|hashed (?:.* )?(?:token|key)")
 SETTLED = re.compile(
     r"paid|payed|completed?|confirmed|succeeded|success|captured|settled"
 )
@@ -1594,9 +1596,11 @@ class Judge:
                 return
             if text.startswith("stripe") and self.from_payment(fields):
                 return
-            certainty = (
-                FOUND if re.search(r"credit|balance|is |has |quota", text) else CHECK
-            )
+            certainty = CHECK
+            if re.search(r"credit|balance|is |has |quota", text) and (
+                person(model) or HOLDS_VALUE.search(words(model.name))
+            ):
+                certainty = FOUND
         elif why == OWNER:
             if op != "create" or not re.fullmatch(
                 r"(?:user|owner|author|creator|customer|buyer|created by)(?: (?:id|uid))?",
@@ -1614,6 +1618,8 @@ class Judge:
             certainty = CHECK
         if whole_schema(first) or settled:
             certainty = CHECK
+        if why == MONEY and re.search(r"\b(?:cart|basket)", words(model.name)):
+            certainty = CHECK  # The order that follows may count again.
         self.add(
             "client-decides",
             call.file,
@@ -1861,6 +1867,9 @@ class Judge:
             if not someone and single and self.signed(context):
                 continue  # The password of a database, shown to its owner on purpose
             unclear = rec.made and (rec.model.source == "django" or not someone)
+            # A hash of a long random token is of little use to anybody.
+            unclear = unclear or "*" in rec.drop
+            unclear = unclear or all(TOKEN_HASH.fullmatch(words(n)) for n in strong)
             certainty = FOUND if strong and not unclear else CHECK
             if not strong and (single or not person(rec.model)):
                 continue
