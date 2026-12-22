@@ -302,6 +302,11 @@ def findings(report):
         advice = [steps[key] for key in item["recommendations"] if key in steps]
         path = item["path"]
         meaning = " and ".join(CLASS_TEXT[name] for name in item["classes"])
+        bits = item["parameters"].get("key_bits")
+        curve = item["parameters"].get("curve")
+        details = f" Key size: {bits} bits." if bits else ""
+        details += f" Curve: {curve}." if curve else ""
+        details += f" {item['note']}" if item["note"] else ""
         entry = {
             "source_id": f"{path} / {name} / {seen[same]}",
             "title": f"{item['algorithm']}: {meaning}",
@@ -311,7 +316,7 @@ def findings(report):
             "description": (
                 f"{name}, purpose {item['purpose']}"
                 f"{', in test code' if item['test_code'] else ''}. "
-                "Observed by a code scan, not a confirmed vulnerability."
+                f"Observed by a code scan, not a confirmed vulnerability.{details}"
             ),
             "evidence": [
                 {

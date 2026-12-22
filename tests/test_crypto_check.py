@@ -214,10 +214,8 @@ class Records(Code):
         self.assertEqual(done.returncode, 0)
         self.assertGreater(stop, 5)
 
-    def test_findings_can_be_imported(self):
-        self.write("b.py", WEAK * 3)
-        self.write("/".join(["long-folder-name"] * 50) + "/c.py", WEAK)
-        key = self.scan()["record_id"]
+    def import_findings(self, key):
+        """Import the file of a scan into a new findings record, as a person would."""
         grant = self.home / "grant.json"
         example = Path(__file__).parents[1] / "examples/findings/permission.json"
         permission = json.loads(example.read_text())
@@ -229,9 +227,55 @@ class Records(Code):
         held = self.call("findings", "init", "--authorization", grant).strip()
         path = self.root / key / crypto_store.FINDINGS
         result = json.loads(self.call("findings", "import", held, path, "--json"))
-        self.assertEqual((result["new_items"], result["exact_duplicates"]), (5, 0))
         self.assertEqual(result["redactions"], {})
         self.assertEqual(result["possible_secrets"], [])
+        return held, result
+
+    def test_findings_can_be_imported(self):
+        self.write("b.py", WEAK * 3)
+        self.write("/".join(["long-folder-name"] * 50) + "/c.py", WEAK)
+        _, result = self.import_findings(self.scan()["record_id"])
+        self.assertEqual((result["new_items"], result["exact_duplicates"]), (5, 0))
+
+    def test_imported_findings_keep_the_note_the_key_size_and_the_curve(self):
+        self.write(
+            "keys.py",
+            """
+            from cryptography.hazmat.primitives.asymmetric import ec, rsa
+
+            key = rsa.generate_private_key(65537, 1024)
+            other = ec.generate_private_key(ec.SECP192R1())
+            """.replace("\n            ", "\n"),
+        )
+        self.write(
+            "Digest.java",
+            """
+            class Digest {
+                static String kind = "MD5";
+
+                static byte[] of(byte[] data, boolean strong) throws Exception {
+                    if (strong) {
+                        kind = "SHA-256";
+                    }
+                    return java.security.MessageDigest.getInstance(kind).digest(data);
+                }
+            }
+            """,
+        )
+        report = self.scan()
+        held, _ = self.import_findings(report["record_id"])
+        listed = json.loads(self.call("findings", "list", held, "--json"))["items"]
+        found = {(i["component"], i["category"]): i["description"] for i in listed}
+        self.assertEqual(len(found), 4)
+        for item in report["items"]:
+            text = found[item["path"], f"Cryptography {item['algorithm']}"]
+            self.assertIn("not a confirmed vulnerability.", text)
+            self.assertTrue(text.endswith(item["note"] or "."), text)
+        self.assertIn("possible value", found["Digest.java", "Cryptography MD5"])
+        self.assertIn("Key size: 1024 bits.", found["keys.py", "Cryptography RSA"])
+        texts = " ".join(found.values())
+        self.assertEqual(texts.count("Key size:"), 1)
+        self.assertEqual(texts.count("Curve: P-192."), 1)
 
 
 class General(Code):
