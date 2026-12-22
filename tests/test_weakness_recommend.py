@@ -405,6 +405,23 @@ class RecommendTests(unittest.TestCase):
         self.assertEqual(([], []), recommend([one("sql-injection", path=path)]))
         self.assertEqual(1, len(recommend([one("secret-in-code", path=path)])[0]))
 
+    def test_the_framework_of_a_file_counts_for_all_its_results(self):
+        upload = weakness("unsafe-upload", path="a.py", api="file.save")
+        view = weakness("missing-owner-check", path="a.py", line=9, framework="flask")
+        for found, wanted in (((upload, view), "Flask"), ((upload,), "Python")):
+            result = {r["class"]: r for r in recommend(entries(*found))[0]}
+            shown = [e["for"] for e in result["unsafe-upload"]["examples"]]
+            self.assertEqual([wanted], shown)
+
+    def test_webhooks_show_the_library_that_most_apps_use(self):
+        rule = "unverified-token-or-webhook"
+        shown = advised(rule, path="a.js", api="webhook-not-verified")["examples"]
+        self.assertEqual(
+            ["JavaScript and TypeScript", "Stripe"], [e["for"] for e in shown]
+        )
+        shown = recommend([one(rule, api="webhook-not-verified", language="go")])[0]
+        self.assertEqual(["Go"], [e["for"] for e in shown[0]["examples"]])
+
     def test_nothing_gives_nothing(self):
         self.assertEqual(([], []), recommend([]))
 

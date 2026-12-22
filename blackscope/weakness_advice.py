@@ -409,6 +409,7 @@ ADVICE = {
         (
             "Do the same for every action on this kind of record: read, change, delete, export and file download.",
             "For teams, compare the membership from the database in place of the single owner.",
+            "If only admins may use a route, the missing check is that of the role, not of the owner.",
             LOGS,
         ),
         "Make two test users. Create a record with the first. Ask for it, change it and delete it with the second: each must answer 404, and the record must be unchanged. Then do the same with the first user: it must work. "

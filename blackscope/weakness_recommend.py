@@ -109,6 +109,8 @@ SAME = {
     "puppeteer": "browser.sandbox",
     "playwright": "browser.sandbox",
 }
+# The library that small apps mostly use, shown as well if the code does not name one.
+USUAL = {"verify-webhook": "stripe"}
 # What to try for a framework that is built on another one.
 BUILT_ON = {"next": "react", "nestjs": "express", "rest_framework": "django"}
 # Titles in a report. A library that is not here goes by its own name.
@@ -374,6 +376,10 @@ def _one(name, entries):
     level, reason = min(rated, key=lambda pair: SEVERITIES.index(pair[0]))
     checks = [entry["id"] for entry in entries if entry["certainty"] == CHECK]
     chosen = dict(filter(None, (fixes(entry, name) for entry in entries)))
+    usual = USUAL.get(name)
+    for key in set(chosen) & set(TABLES):
+        if usual in TABLES[key][name]:
+            chosen[usual] = TABLES[key][name][usual]
     used = {source for one in chosen.values() for source in one.sources}
     return {
         "id": name,
@@ -411,10 +417,14 @@ def recommend(entries):
 
     One recommendation stands for one cause, and each entry is in at most one. They are
     sorted by severity, then those with something found before those with questions only.
+    A result without a framework gets the fix for the one that others in its file name.
     sources holds what the recommendations cite.
     """
     groups = {name: [] for name in ADVICE}
+    frameworks = {e["path"]: e["framework"] for e in entries if e["framework"]}
     for entry in filter(wanted, entries):
+        if not entry["framework"]:
+            entry = entry | {"framework": frameworks.get(entry["path"])}
         groups[advice(entry)].append(entry)
     result = [_one(name, found) for name, found in groups.items() if found]
     certain = {entry["id"] for entry in entries if entry["certainty"] == FOUND}

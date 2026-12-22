@@ -443,7 +443,7 @@ values = numpy.load(path, allow_pickle=False)
 import json
 
 data = json.loads(text)
-if not isinstance(data.get("title"), str):
+if not isinstance(data, dict) or not isinstance(data.get("title"), str):
     raise ValueError("title must be text")
 """,
             "python-pickle",
@@ -600,18 +600,21 @@ if row is None:
     },
     "verify-token": {
         "python": fix(
-            "With PyJWT, take out verify_signature: False, name the algorithm and require an end date.",
+            "With PyJWT, take out verify_signature: False, name the algorithm and require an end date. A wrong token raises an error. Answer it with 401.",
             """\
 import jwt
 
-claims = jwt.decode(
-    token,
-    os.environ["JWT_KEY"],
-    algorithms=["HS256"],
-    audience="https://www.example.com",
-    issuer="https://www.example.com",
-    options={"require": ["exp"]},
-)
+try:
+    claims = jwt.decode(
+        token,
+        os.environ["JWT_KEY"],
+        algorithms=["HS256"],
+        audience="https://www.example.com",
+        issuer="https://www.example.com",
+        options={"require": ["exp"]},
+    )
+except jwt.InvalidTokenError:
+    abort(401)
 """,
             "pyjwt",
         ),
