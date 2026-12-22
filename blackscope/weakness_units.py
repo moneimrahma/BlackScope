@@ -1261,13 +1261,24 @@ class Body:
             return dict(paths[0]) if paths else None
         found = {}
         for name in dict.fromkeys(name for path in paths for name in path):
-            outside = "(" in name or name not in self.local
-            if outside and not all(name in path for path in paths):
-                continue  # see repeated, and a global that only one way has checked
+            everywhere = all(name in path for path in paths)
+            if "(" in name and not everywhere:
+                continue  # see repeated
             values = {id(p[name]): p[name] for p in paths if name in p}
             values = [*values.values()]
+            if not everywhere and name not in self.local and name.isidentifier():
+                values.append(
+                    self.from_outside(name)
+                )  # only one way has checked or set it
             found[name] = values[0] if len(values) == 1 else union(*values)
         return found
+
+    def from_outside(self, name):
+        """What a name from outside the function is before anything here changed it."""
+        now, self.env = self.env, {}
+        value = self.look(name)
+        self.env = now
+        return value
 
     # Tests
 

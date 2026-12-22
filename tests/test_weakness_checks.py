@@ -622,7 +622,7 @@ def a():
 def b():
     if not settings.ALLOW_PICKLE_FILES.get():
         abort(403)
-    return pickle.loads(request.data)  # fine
+    return pickle.loads(request.data)  # check
 
 
 @app.post("/c")
@@ -635,7 +635,7 @@ def c():
 @app.post("/d")
 def d():
     if settings.ALLOW_PICKLE_FILES:
-        return pickle.loads(request.data)  # fine
+        return pickle.loads(request.data)  # check
     return pickle.loads(request.data)  # found
 
 
@@ -644,14 +644,14 @@ def e():
     enabled = settings.ALLOW_PICKLE_FILES.get()
     if not enabled and not settings.at_home():
         raise ValueError
-    return pickle.loads(request.data)  # fine
+    return pickle.loads(request.data)  # check
 
 
 @app.post("/f")
 def f():
     url = request.form["url"]
     if settings.allow_localhost:
-        return requests.get(url, timeout=3).text  # fine
+        return requests.get(url, timeout=3).text  # check
     return requests.get(url, timeout=3).text  # found
 """
 WHOLE = r"""import nh3
@@ -972,6 +972,167 @@ def f():
         return path.read_text()  # found
     abort(404)
 """
+MODELS = r"""from fastapi import FastAPI, Request
+from pydantic import BaseModel, field_validator, model_validator
+from sqlalchemy import text
+
+from base import engine
+
+app = FastAPI()
+
+
+class Order(BaseModel):
+    by: str | None = None
+    note: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def known(cls, values):
+        if values.get("by") not in cls.model_fields:
+            raise ValueError("no such field")
+        return values
+
+    def sql(self):
+        return f"ORDER BY {self.by}"
+
+
+class Plain(BaseModel):
+    by: str | None = None
+
+    def sql(self):
+        return f"ORDER BY {self.by}"
+
+
+class Trimmed(BaseModel):
+    by: str
+    place: str
+
+    @field_validator("by")
+    @classmethod
+    def trim(cls, value):
+        return value.strip()
+
+    @field_validator("place")
+    @classmethod
+    def look(cls, value):
+        if len(value.split("/")) > 1:
+            raise ValueError("no")
+        return value
+
+
+@app.get("/a")
+async def a(request: Request, by: str):
+    order = Order(by=by)
+    return engine.execute(text(f"SELECT * FROM rooms {order.sql()}")).all()  # check
+
+
+@app.get("/b")
+async def b(request: Request, by: str):
+    order = Plain(by=by)
+    return engine.execute(text(f"SELECT * FROM rooms {order.sql()}")).all()  # found
+
+
+@app.post("/c")
+async def c(order: Order):
+    return engine.execute(text(f"SELECT * FROM rooms {order.sql()}")).all()  # check
+
+
+@app.post("/d")
+async def d(order: Plain):
+    return engine.execute(text(f"SELECT * FROM rooms {order.sql()}")).all()  # found
+
+
+@app.post("/e")
+async def e(order: Trimmed):
+    return engine.execute(text(f"SELECT * FROM rooms ORDER BY {order.by}")).all()  # found
+
+
+@app.post("/f")
+async def f(order: Trimmed):
+    return engine.execute(text(f"SELECT * FROM {order.place}")).all()  # check
+"""
+INNER = r"""import os
+
+from django.http import HttpResponse
+
+from settings import config
+
+
+class Holder:
+    pass
+
+
+def fill(holder, request):
+    def store():
+        holder.note = request.GET["note"]
+
+    store()
+
+
+def a(request):
+    holder = Holder()
+    fill(holder, request)
+    os.system("note " + holder.note)  # problem
+
+
+def b(request):
+    if request.GET.get("x"):
+        config.command = request.GET["command"]
+    os.system("note " + config.command)  # problem
+"""
+NO_ADMINS = r"""import requests
+from flask import Flask, request
+
+from rights import deny_admin, log_to, roles_required
+
+app = Flask(__name__)
+
+
+@app.get("/a")
+@deny_admin
+def a():
+    return requests.get(request.args["u"], timeout=3).text  # found
+
+
+@app.get("/b")
+@log_to("admin")
+def b():
+    return requests.get(request.args["u"], timeout=3).text  # found
+
+
+@app.get("/c")
+@roles_required("admin")
+def c():
+    return requests.get(request.args["u"], timeout=3).text  # check
+"""
+PERMITTED = r"""import pickle
+
+from flask import Flask, request
+
+import settings
+
+app = Flask(__name__)
+
+
+@app.post("/a")
+def a():
+    allow_pickle = request.args["allow_pickle"]
+    if allow_pickle:
+        return pickle.loads(request.data)  # problem
+
+
+@app.post("/b")
+def b():
+    allow_pickle = True
+    if allow_pickle:
+        return pickle.loads(request.data)  # problem
+
+
+@app.post("/c")
+def c():
+    if settings.ALLOW_PICKLE or request.args:
+        return pickle.loads(request.data)  # problem
+"""
 
 
 class Checks(unittest.TestCase):
@@ -1039,6 +1200,18 @@ class Checks(unittest.TestCase):
 
     def test_that_a_file_is_there_is_no_check(self):
         self.check({"app.py": THERE})
+
+    def test_checks_of_a_model(self):
+        self.check({"app.py": MODELS})
+
+    def test_what_an_inner_function_or_one_way_sets(self):
+        self.check({"views.py": INNER})
+
+    def test_who_only_seems_to_be_an_administrator(self):
+        self.check({"app.py": NO_ADMINS})
+
+    def test_names_of_settings_that_a_visitor_chooses(self):
+        self.check({"app.py": PERMITTED})
 
     def test_a_check_on_one_of_two_ways(self):
         self.check({"app.py": TWICE})

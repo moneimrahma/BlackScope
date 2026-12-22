@@ -113,6 +113,10 @@ LOOKED = (
     "The code checks this value first. Does that check refuse everything that is "
     "dangerous here?"
 )
+PERMITTED = (
+    "A setting seems to permit this. Can only whoever runs the server switch it on, and "
+    "may every visitor who gets here do this then?"
+)
 STORED = "Who can write this record? If it is not only you, check or escape the value."
 ADMIN = (
     "Only administrators seem to get here. May each of them reach every address, file or "
@@ -121,6 +125,13 @@ ADMIN = (
 # What is often made for administrators on purpose, such as the address of a server.
 ADMIN_MAY = frozenset(("ssrf", "path-traversal", "code-injection"))
 ADMINS = frozenset(("admin", "admins", "administrator", "superuser", "staff"))
+# Words beside it in a name that lets only these in, and in one that does something else.
+LETS_IN = frozenset(
+    "require required requires is get current only role roles permission permissions "
+    "member user users access has check ensure verify need needs must allowed test "
+    "depends security".split()
+)
+OTHERWISE = frozenset("deny no non not log without except skip exclude notify".split())
 MAX_KINDS = 6
 MAX_SHAPED = 5000  # models that are looked at for one value
 CLIENT = "Is this compared with the addresses that the client registered?"
@@ -386,12 +397,10 @@ class Flow:
             return True
         while key is not None:
             unit = self.units[key]
-            for value in unit.decorators:
-                if not ADMINS.isdisjoint(self.told(value)):
-                    return True
-            for value in unit.defaults.values():
-                made = [e for e in value if e[1][0] == "call"]
-                if not ADMINS.isdisjoint(self.told(made)):
+            made = [[e for e in v if e[1][0] == "call"] for v in unit.defaults.values()]
+            for value in (*unit.decorators, *made):
+                words = {*self.told(value)}
+                if words & ADMINS and words & LETS_IN and not words & OTHERWISE:
                     return True
             key = unit.outer
         return False
@@ -1149,6 +1158,9 @@ class Flow:
                 if same != some:
                     value = weakness_units.put(value, name, same)
         for name, labels in self.checked(facts, known):
+            if name is None:
+                value = weakness_units.cleaned(value, labels)
+                continue
             some = weakness_units.read(value, name)
             some = weakness_units.cleaned(some, labels)
             value = weakness_units.put(value, name, some)
@@ -1164,6 +1176,18 @@ class Flow:
             ):
                 if labels := self.promised(maker, value):
                     yield path[0], labels
+        for unit, site in self.validators(facts, kind):
+            labels = self.labels(unit, unit.done.get(1, NOTHING), 1)
+            texts = [t for v, _ in site.args for t in weakness_units.constants(v)]
+            if not labels and self.throws(unit):
+                labels = {DOUBTED}  # it refuses something, and nobody knows what
+            for text in (texts or [None]) if labels else ():
+                yield text, labels  # None: every field
+
+    def validators(self, facts, kind):
+        """The methods of a model that a library calls to check it: (unit, call that
+        marks it)."""
+        maker, rules = facts.units[0], self.language(facts.units[0])
         for number in kind.methods.values() if rules.validators else ():
             unit = facts.units[number[1] if isinstance(number, tuple) else number]
             for one in [e for mark in unit.decorators for e in mark]:
@@ -1173,12 +1197,33 @@ class Flow:
                 names = {
                     e[1][1] for e in self.solve(maker, site.func) if e[1][0] == "name"
                 }
-                if not names & rules.validators:
-                    continue
-                labels = self.labels(unit, unit.done.get(1, NOTHING), 1)
-                for value, _ in site.args if labels else ():
-                    for text in weakness_units.constants(value):
-                        yield text, labels
+                if names & rules.validators:
+                    yield unit, site
+
+    def throws(self, unit):
+        """raise ValueError("..."), raise HTTPException(400)"""
+        return any(
+            str(path[-1] if path else base[-1]).endswith(("Error", "Exception"))
+            for site in unit.sites
+            for _, base, path, *_ in site.func
+        )
+
+    def vetted(self, kind, result, depth=0):
+        """The fields of a new object, with what its class makes sure of."""
+        facts = self.files.get(kind[0])
+        known = facts.classes.get(kind[1]) if facts else None
+        if known is None or depth > 8 or not self.language(facts.units[0]).validators:
+            return result
+        for base in known.bases:
+            target = self.project.resolve(kind[0], base)
+            if target and target.path:
+                result = self.vetted((target.path, target.name), result, depth + 1)
+        for name, labels in self.checked(facts, known):
+            result = {
+                (*i[:5], i[5] | labels) if name in (None, *i[0][:1]) else i: trail
+                for i, trail in result.items()
+            }
+        return result
 
     def promised(self, unit, value):
         """The rules for which a written description makes input safe."""
@@ -1711,6 +1756,9 @@ class Flow:
             if base[0] == "param":
                 # What an inner function keeps of its request is for later requests.
                 later = base[1] != unit.id and not self.language(unit).unseen
+                if later:
+                    self.use("callers", unit.id)
+                    later = not self.callers[unit.id]
                 put = {
                     ((*place, *e[0])[: weakness_units.MAX_PATH], *e[1:]): t
                     for e, t in value.items()
@@ -2042,7 +2090,7 @@ class Flow:
                     if found[1][0] != "param" or found[1][1] != target:
                         add(result, found, longer(before, step) if before else trail)
             break
-        return result
+        return self.vetted(kind[1:], result)
 
     def library(self, unit, site, name, receiver, args, named, rules):
         """A call that leaves the project."""
@@ -2273,6 +2321,8 @@ class Flow:
             excused = self.language(unit).excused
             if excused and excused(self, unit, site, sink):
                 continue
+            if sink.rule in site.allowed:
+                sink = replace(sink, check=sink.check or PERMITTED)
             place = Step(unit.id[0], site.line, sink.what)
             for spec in sink.args:
                 for item, trail in self.argument(sink, spec, args, named).items():
@@ -2413,7 +2463,7 @@ class Flow:
             return
         if base[0] != "input" or sink.kinds and base[1] not in sink.kinds:
             return
-        if base[1] == "stored" and (HANDLED in clean or not built(sink, lead)):
+        if base[1] == "stored" and not built(sink, lead, clean):
             return
         if isinstance(base[3], str):
             known = self.language(self.units[self.unit]).sources.get(base[3])
@@ -2492,12 +2542,12 @@ class Flow:
         return self.units[self.unit].line
 
 
-def built(sink, lead):
+def built(sink, lead, clean):
     """Whether markup or a command is put together around a stored value. If all of it is
     stored, it was most likely made for this, such as the page of a letter."""
-    if sink.rule == "xss":
-        return "<" in lead
-    return sink.rule != "sql-injection" or bool(lead)
+    if sink.rule not in ("xss", "sql-injection"):
+        return True
+    return HANDLED not in clean and ("<" in lead or sink.rule != "xss" and bool(lead))
 
 
 def reaches(part, exact, lead):

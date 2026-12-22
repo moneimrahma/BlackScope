@@ -255,7 +255,15 @@ RULES = Rules(
             for n in (*HTTP, "api_route")
         },
     },
-    validators=frozenset(("pydantic.field_validator", "pydantic.validator")),
+    validators=frozenset(
+        f"pydantic.{name}"
+        for name in (
+            "field_validator",
+            "validator",
+            "model_validator",
+            "root_validator",
+        )
+    ),
     promises=PROMISES,
     proves=proves,
     says=says,

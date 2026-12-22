@@ -33,6 +33,7 @@ SAME = frozenset(
 )
 ANY = frozenset(("object", "obj", "instance", "item", "record"))
 MAX_PAGES = 3
+MAX_DEEP = 60
 MAX_WAY = 5
 SINKS = (
     Sink(
@@ -91,7 +92,7 @@ def block(tag, word, off, scopes):
         value = SPLIT.split(loop[2])[0].strip()
         pairs = re.fullmatch(r"(.+)\.items(?:\(\))?", value)
         way = placed(pairs[1] if pairs else value, scopes)
-        scopes.append(dict(scopes[-1]))
+        scopes.append(inner(scopes))
         for number, name in enumerate(names):
             if way is None or pairs and number == 0:
                 scopes[-1][name] = None
@@ -102,12 +103,17 @@ def block(tag, word, off, scopes):
     elif word in ("endfor", "endwith") and len(scopes) > 1:
         scopes.pop()
     elif word == "with":
-        scopes.append(dict(scopes[-1]))
+        scopes.append(inner(scopes))
         given = [(n, v) for v, n in NAMED.findall(tag)]
         for name, value in given or re.findall(r"(\w+)\s*=\s*([^\s|]+)", tag):
             scopes[-1][name] = placed(value, scopes)
     elif word == "set" and (given := GIVEN.fullmatch(tag)):
         scopes[-1][given[1]] = placed(given[2], scopes)
+
+
+def inner(scopes):
+    """The names inside one more block. No real page goes deeper than this."""
+    return dict(scopes[-1]) if len(scopes) < MAX_DEEP else scopes[-1]
 
 
 def placed(value, scopes):
@@ -187,7 +193,7 @@ def shown(flow, unit, site, values, path, mark):
     for item, trail in values.items():
         if item[0] and item[0][0] not in (way[0], EVERY):
             continue
-        if not item[0] and item[1][0] not in ("input", "param"):
+        if not item[0] and not (item[3] and item[1][0] in ("input", "param")):
             continue  # only a whole dictionary, such as request.args
         some = frozenset((item,))
         for key in way:
@@ -215,8 +221,10 @@ def fits(names, kind):
     """The sinks for a method of the class Note, if note, its_note or object is what a
     template reads it from. An object can be of any class, so that is only asked about."""
     kind = kind.lower()
-    if any(len(n) > 2 and (n in kind or kind in n) for n in names - ANY):
-        return SINKS
+    for name in names - ANY:
+        short, long = sorted((name, kind), key=len)
+        if len(short) > 2 and (long.endswith(short) or long.startswith(short)):
+            return SINKS
     return () if names.isdisjoint(ANY) else SINKS[1:]
 
 
