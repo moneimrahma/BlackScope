@@ -384,7 +384,11 @@ def _role(facts, near, owned):
     strong = {"user", "account", "role", "permission", "setting", "member", "config"}
     return _result(
         ROLE,
-        FOUND if around and (writes or private(operation.model) == 2) else CHECK,
+        # Adding something is often open to more people than changing it.
+        FOUND
+        if around
+        and (writes and operation.kind != CREATE or private(operation.model) == 2)
+        else CHECK,
         HIGH if writes and strong.intersection(operation.model.split("_")) else MEDIUM,
         facts,
         "neighbours-need-role" if around else "admin-without-role",
@@ -401,7 +405,8 @@ def _beside(facts, near):
     if facts.signed or facts.role or facts.secret or facts.unsure or facts.verified:
         return None
     if (
-        facts.method not in ("POST", "PUT", "PATCH", "DELETE")
+        facts.owner
+        or facts.method not in ("POST", "PUT", "PATCH", "DELETE")
         or is_webhook(facts)
         or is_public(facts)
     ):
