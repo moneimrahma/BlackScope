@@ -95,16 +95,31 @@ is used as the category.
 ## What redaction covers
 
 Every string from the file, and every name, reason and reference you type, is
-cleaned of control characters and checked before it is written. Supported:
-private key blocks, common prefixed API keys, JWTs, `Authorization` and `Cookie`
-values, password, secret and token assignments, credentials in URLs, email
-addresses, phone numbers and payment card numbers.
+checked before it is written. Characters that control a terminal or draw nothing
+are removed. These are then replaced by a marker such as `[redacted:header]`:
 
-Not supported: personal names, postal addresses, confidential facts in prose,
-encoded or split secrets, unlabeled passwords and local phone numbers without a
-label. An unquoted passphrase that begins with a common English word, such as
-`password: the ...`, is read as prose. Removal of ordinary text by mistake is
-also possible. Read the result before sharing it.
+- private key blocks, common prefixed API keys and JWTs
+- the whole value of `Authorization` and `Cookie` headers, to the end of the
+  header, and `Bearer` or `Basic` values on their own
+- the value of any key whose name contains password, passphrase, secret, token,
+  credential, API key, access key or private key, in the usual spellings, in
+  text, JSON, YAML, XML, table, environment, query string and command line form
+- credentials in URLs, email addresses, phone numbers and payment card numbers
+
+When it is unclear where a value ends, the rest of the line is removed. Plain
+sentences such as "Token: the session token is not rotated after login" and
+topics such as "password policy: 12 characters" stay readable.
+
+Not covered: personal names, postal addresses, confidential facts in prose,
+encoded or split secrets, secrets under an unrelated name, passwords without a
+label, and phone numbers in local formats without a label. A passphrase of four
+or more plain words that includes common words such as "the" and "in" is read as a
+sentence. Ordinary text can also be removed by mistake. Read the result before
+sharing it.
+
+From SARIF, only file paths that stay on the reporting machine are kept. Any
+other address, such as a web, network share or `javascript:` address, is left out
+and counted. Addresses written inside a message stay there as plain text.
 
 Two values that look equal only because both were redacted are never merged.
 
