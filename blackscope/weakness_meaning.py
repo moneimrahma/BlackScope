@@ -1049,6 +1049,9 @@ class Reader:
                 )
             if name == "Object.entries":
                 return several("list", [several("list", [None, self.item(first)])])
+        if last in ("getTableColumns", "getColumns") and isinstance(first, Kept):
+            fields = first.model.fields.values()
+            return Obj(tuple((f.name, Of(first, f.name, line)) for f in fields))
         if last in ("pick", "omit") and len(args) > 1:
             names = [
                 i.value for i in leaves(several("list", args[1:])) if isinstance(i, Lit)
@@ -1616,7 +1619,7 @@ class Reader:
             some = [self.columns(item, model) for item in asked.items]
             return None if None in some else frozenset().union(*some)
         if not isinstance(asked, Obj):
-            return frozenset()
+            return frozenset() if isinstance(asked, Lit) else None
         found = set()
         for key, value in asked.pairs:
             if isinstance(value, Kept):
