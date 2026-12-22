@@ -139,6 +139,10 @@ ACCESS = re.compile(r"accessExternalDTD|ACCESS_EXTERNAL_DTD")
 EVERYTHING = re.compile(r"\bAny|\.ANY|\*\*|\.\*")
 OPEN_KINDS = frozenset(("Object", "Serializable", "Comparable"))
 SAFE_CLIENT = re.compile(r"(?i)secur|safe|ssrf|guard|private|block|allow")
+# Many programs fetch any address on purpose, and the code does not show who may ask.
+ANY_ADDRESS = (
+    "May the visitor choose any address here, also one inside your own network?"
+)
 CLIENT_QUESTION = (
     "The project makes this client itself. Does it refuse addresses of the own network?"
 )
@@ -1329,6 +1333,8 @@ class Flow(weakness_flow.Flow):
                 sink = replace(sink, check=CHANGED_QUESTION)
             if "foreign" in item[5] and not sink.check:
                 sink = replace(sink, check=FOREIGN_QUESTION)
+            if sink.rule == "ssrf" and not sink.check:
+                sink = replace(sink, check=ANY_ADDRESS)
             if sink.api == "java.Class.forName" and not sink.check:
                 sink = replace(sink, check=CLASS_QUESTION)
         elif len(steps) > 1:  # every method on the way can hold a check
