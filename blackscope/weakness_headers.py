@@ -49,6 +49,10 @@ BROWSER_TESTS = re.compile(
     r"(?i)(?:.*/)?(?:playwright|karma|cypress|jest|vitest|wdio|nightwatch|protractor)"
     r"[\w.-]*\.[cm]?[jt]s"
 )
+NO_APP = re.compile(
+    r"(?i)(?:^|/)(?:examples?|samples?|demos?|templates?|fixtures?|docs?|[^/]*extension|"
+    r"[^/]*\.lock|storybook|playground)/"
+)
 SETTINGS = (
     ".js",
     ".mjs",
@@ -89,11 +93,16 @@ class Headers:
 
 def wants_sign(path):
     name = path.rpartition("/")[2].lower()
-    return name.endswith(SETTINGS + OTHERS)
+    return name.endswith(SETTINGS + OTHERS) or name == "gemfile"
+
+
+RAILS = re.compile(rb"(?m)^[ \t]*gem[ \t(]+[\"']rails[\"']")
 
 
 def frame_sign(content):
     """Whether a line that is no comment sets a rule for frames."""
+    if RAILS.search(content):
+        return True  # Rails sends X-Frame-Options unless it is told not to.
     for match in FRAME.finditer(content):
         start = content.rfind(b"\n", 0, match.start()) + 1
         if match.start() - start > 2000:
@@ -259,6 +268,8 @@ def procfile(source):
 
 def missing(files):
     """The place of each web app without a rule for frames: files is {path: Headers}."""
+    # Neither an example nor a browser extension is an app that visitors open.
+    files = {p: f for p, f in files.items() if f.frame or not NO_APP.search(p)}
     folders = {
         path.rpartition("/")[0]: path
         for path, found in files.items()
@@ -280,5 +291,8 @@ def missing(files):
         else:
             return  # A shared file or a server in front sets it for all.
     for folder, path in sorted(folders.items()):
+        start = f"{folder}/" if folder else ""
+        if any(other != folder and other.startswith(start) for other in folders):
+            continue  # Tools of a project whose apps lie in the folders below.
         if folder not in ruled:
             yield path, Spot("no-frame-rule", *files[path].app, FOUND, "hardening")

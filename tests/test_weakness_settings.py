@@ -440,6 +440,58 @@ class WorkflowTests(unittest.TestCase):
         )
         self.check(job(merge, on=target), (9, ran, *found))
 
+    def test_what_runs_the_code(self):
+        for step, runs in {
+            "run: go vet ./... # npm ci": False,
+            "run: |\n          # npm ci\n          echo": False,
+            "run: npm ci --ignore-scripts": False,
+            "run: cargo fmt --check": False,
+            "run: cargo +nightly test": True,
+            "run: python -m pip install --upgrade pip": False,
+            "run: pip install -r requirements.txt": True,
+            "run: ./gradlew check": True,
+            "uses: ./.github/actions/x": True,
+        }.items():
+            text = job(self.CHECKOUT + f"      - {step}\n", on="pull_request_target")
+            found = {kind for _, kind in kinds(self.PATH, text)}
+            wanted = "stranger-code-run" if runs else "stranger-code-fetched"
+            self.assertEqual(found, {wanted}, step)
+
+    def test_code_in_a_folder_of_its_own(self):
+        fetch = self.CHECKOUT + "          path: pr\n"
+        for step, runs in {
+            "run: make -C . lint": False,
+            "run: ../base/lint pr/a.txt": False,
+            "run: cd pr && make": True,
+            "run: ./pr/build.sh": True,
+            "run: make\n        working-directory: pr": True,
+        }.items():
+            text = job(fetch + f"      - {step}\n", on="pull_request_target")
+            found = {kind for _, kind in kinds(self.PATH, text)}
+            wanted = "stranger-code-run" if runs else "stranger-code-fetched"
+            self.assertEqual(found, {wanted}, step)
+
+    def test_a_workflow_that_follows_another(self):
+        run = "      - run: echo ${{ github.event.workflow_run.head_branch }}\n"
+        text = job(run, on="\n  workflow_run:\n    workflows: [Other]")
+        name = "workflow-injection"
+        other = ".github/workflows/b.yml"
+        self.check(text, (8, name, "check", "medium"))
+        first = {self.PATH: text, other: "name: Other\non: pull_request\njobs: {}\n"}
+        self.assertEqual(results(first), {(8, name, "found", "high")})
+        first[other] = "name: Other\non: push\njobs: {}\n"
+        self.assertEqual(results(first), set())
+
+    def test_a_decision_of_an_earlier_step(self):
+        run = self.CHECKOUT + "      - run: npm ci\n"
+        for guard, sure in {
+            "needs.gate.outputs.ok == 'true'": "check",
+            "steps.cache.outputs.hit != 'true'": "found",
+        }.items():
+            text = job(run, on="pull_request_target", more=f"    if: {guard}\n")
+            severe = "medium" if sure == "check" else "high"
+            self.check(text, (10, "stranger-code-run", sure, severe))
+
     def test_steps_name_the_way(self):
         text = job(self.CHECKOUT + "      - run: npm ci\n", on="pull_request_target")
         found, _ = look({self.PATH: text})
@@ -544,6 +596,21 @@ class SupabaseTests(unittest.TestCase):
             {(1, "table-without-rules", "found", "high")},
         )
 
+    def test_a_copy_of_the_statements_adds_nothing(self):
+        files = {"supabase/migrations/1.sql": self.MAKE, "schema.sql": self.MAKE}
+        files["schema.sql"] += "select auth.uid();"
+        self.assertEqual(
+            [w.path for w in look(files)[0]], ["supabase/migrations/1.sql"]
+        )
+
+    def test_scripts_beside_the_migrations_do_not_count(self):
+        files = {
+            "supabase/migrations/1.sql": self.MAKE,
+            "supabase/ci/2.sql": self.ON,
+            "supabase/ci/3.sql": "create table other (id int);",
+        }
+        self.assertEqual([w.subject for w in look(files)[0]], ["notes"])
+
     def policy(self, text, *expected, table="notes"):
         start = f"create table {table} (id int);\nalter table {table} enable row level security;\n"
         rows = [(3, *entry) for entry in expected]
@@ -567,10 +634,10 @@ class SupabaseTests(unittest.TestCase):
             "for delete using ((select auth.uid()) = owner or true)",
             (writes, "found", "high"),
         )
-        self.policy("for select using (true)", (reads, "check", "low"))
+        self.policy("for select using (true)")
         self.policy(
             "for select using (true)",
-            (reads + "-private", "check", "high"),
+            (reads, "check", "high"),
             table="user_profiles",
         )
         self.policy("for insert with check (true)", (adds, "check", "medium"))
@@ -587,6 +654,14 @@ class SupabaseTests(unittest.TestCase):
         self.check(
             table + "create view v as select * from notes;",
             expected=[(3, "view-without-rules", *maybe)],
+        )
+        self.check(
+            table + "create materialized view v as select * from notes;",
+            expected=[(3, "stored-view-open", *maybe)],
+        )
+        self.check(
+            table + "create materialized view v as select * from notes;"
+            "revoke all on v from anon, authenticated;"
         )
         self.check(
             table + "create view v with (security_invoker = on) as select * from notes;"
@@ -630,8 +705,9 @@ class FirebaseTests(unittest.TestCase):
         self.check(every % (until % 2027), (3, "rules-in-test-mode", "found", "high"))
         self.check(every % (until % 2026))
         self.check(
-            "match /posts/{p} { allow read: if true; allow write: if false; }",
-            (3, "rules-everyone-reads", "check", "low"),
+            "match /posts/{p} { allow read: if true; allow write: if false; }\n"
+            "match /users/{p} { allow read: if true; }",
+            (4, "rules-everyone-reads", "check", "high"),
         )
         self.check(
             "match /users/{u} { allow read, write: "
@@ -655,7 +731,7 @@ class FirebaseTests(unittest.TestCase):
 
         check(
             {".read": True, ".write": True},
-            (3, "rules-everyone-reads-private"),
+            (3, "rules-everyone-reads"),
             (4, "rules-open-to-everyone"),
         )
         check({".read": "auth != null"}, (3, "rules-any-account"))
@@ -688,6 +764,17 @@ class HeaderTests(unittest.TestCase):
             "b/middleware.ts": 'h.set("Content-Security-Policy", "frame-ancestors")',
         }
         self.assertEqual(results(two), bare)
+
+    def test_apps_and_what_is_none(self):
+        name = "no-frame-rule"
+        both = {"package.json": self.APP, "apps/web/package.json": self.APP}
+        self.assertEqual([w.path for w in look(both)[0]], ["apps/web/package.json"])
+        rails = {"package.json": self.APP, "Gemfile": 'gem "rails", "~> 8.0"\n'}
+        self.assertEqual(results(rails), set())
+        for path in ("examples/a/package.json", "extension/package.json"):
+            self.assertEqual(results({path: self.APP}), set())
+        library = self.APP.replace('"dep', '"peerDependencies": {}, "dep')
+        self.assertNotIn(name, {w.api for w in look({"package.json": library})[0]})
 
     def test_other_headers(self):
         both = (

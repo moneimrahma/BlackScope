@@ -221,16 +221,23 @@ SCRIPTS = {
 # Commands that run what the project's own files say.
 RUNS = re.compile(
     r"(?m)(?<![\w./-])(?:"
-    r"(?:npm|pnpm|yarn|bun)(?:\s+(?!--version|-v\b|cache\b|config\b|view\b|audit\b|whoami\b)\S|\s*$)|npx\s|bunx\s|"
-    r"(?:node|bun|deno|python3?|ruby|perl|php|bash|sh|zsh|pwsh|tsx|ts-node)\s+(?:-[a-zA-Z]\s+)?[\w./-]*\w\.\w+|"
-    r"python3?\s+-m\s+(?!json|venv|pip\s+install\s+(?!-[re]|\.)|http)\w|"
-    r"pip3?\s+install\s+(?:\S+\s+)*?(?:-[re]\b|\.(?:\s|\[|/|$))|"
-    r"(?:pytest|tox|nox|poetry|pipenv|uv|make|cmake|ninja|cargo|mvn|gradle|bundle|rake|composer|mix|dotnet|sbt|bazel|just|task|terraform|tofu|ansible-playbook|pre-commit|eslint|jest|vitest|nx|turbo|lerna|hatch|pdm)(?=\s|$)|"
-    r"go\s+(?:test|run|generate|build|vet)\b|"
-    r"docker\s+(?:compose\b|build(?:x)?\b)|docker-compose\b|"
-    r"source\s|\.\s+\./)|"
-    r"(?:^|[\s;&|(])\.{1,2}/[\w./-]+"
+    r"(?:npm|pnpm|yarn|bun)(?:[ \t]+(?!--version|-v\b|cache\b|config\b|view\b|audit\b|"
+    r"whoami\b|set\b)\S[^\n;&|]{0,200}|[ \t]*$)|npx\s|bunx\s|"
+    r"(?:node|bun|deno|python3?|ruby|perl|php|bash|sh|zsh|pwsh|tsx|ts-node)[ \t]+"
+    r"(?:-[a-zA-Z][ \t]+)?[\w./-]{0,200}\w\.\w+|"
+    r"python3?[ \t]+-m[ \t]+(?!json|venv|pip\b|http)\w|"
+    r"pip3?[ \t]+install[ \t]+(?:[^\s;&|]+[ \t]+){0,20}?(?:-[re]\b|\.(?:\s|\[|/|$))|"
+    r"cargo[ \t]+(?:\+\S+[ \t]+)?(?!fmt\b|\+|--version)\w|"
+    r"(?:terraform|tofu)[ \t]+(?!fmt\b|version\b)\w|"
+    r"(?:pytest|tox|nox|poetry|pipenv|uv|make|cmake|ninja|mvn|gradle|bundle|rake|"
+    r"composer|mix|dotnet|sbt|bazel|just|ansible-playbook|pre-commit|eslint|jest|vitest|"
+    r"nx|turbo|lerna|hatch|pdm)(?=\s|$)|"
+    r"go[ \t]+(?:test|run|generate)\b|"
+    r"docker[ \t]+(?:compose\b|build(?:x)?\b)|docker-compose\b|"
+    r"source\s|\.[ \t]+\./)|"
+    r"(?:^|[\s;&|(])\.{1,2}/[\w./-]*\w"
 )
+REMARK = re.compile(r"(?m)^[ \t]*#[^\n]*")
 RUNNING_ACTIONS = frozenset(
     "docker/build-push-action docker/bake-action pre-commit/action gradle/gradle-build-action "
     "cypress-io/github-action goreleaser/goreleaser-action bahmutov/npm-install "
@@ -240,6 +247,11 @@ ASKED_FIRST = re.compile(
     r"(?i)collaborators/|getcollaboratorpermission|check-user-permission|user-permission|"
     r"require-permission|has-permission|repository-permission|check-actor|actor-permission|"
     r"is-?organization-?member|/memberships?/|checkmembership"
+)
+# Results of earlier steps that say whether a person may do this.
+DECIDED = re.compile(
+    r"needs\..*|steps\..*(?:member|perm|trust|allow|auth|fork|approv|access|safe|admin|"
+    r"maintain|write|role|collab|team|owner).*"
 )
 LABEL = re.compile(r"(?i)labels?\b")
 MEMBERS = {"owner", "member", "collaborator"}
@@ -283,7 +295,11 @@ class Guards:
 
     def _judge(self, parts, negated):
         every, line = self.events, " ".join(parts)
-        if LABEL.search(line) or "'labeled'" in parts:
+        if (
+            LABEL.search(line)
+            or any(map(DECIDED.fullmatch, parts))
+            or "'labeled'" in parts
+        ):
             self.asked = True
             return every
         if len(parts) == 1:
@@ -340,11 +356,15 @@ class Call:
     certainty: str
     reason: str
     sources: frozenset = frozenset()  # own inputs that are passed on
+    follows: bool = False
 
 
 @dataclass(slots=True)
 class Facts:
     calls: list = field(default_factory=list)
+    name: str = ""
+    events: tuple = ()
+    after: tuple = ()  # the workflows that workflow_run waits for
     # Input name to (kind, line, column) where it is run.
     inputs: dict = field(default_factory=dict)
 
@@ -353,6 +373,7 @@ class Facts:
 class Risk:
     certainty: str
     reason: str
+    follows: bool = False  # only the end of another workflow lets a stranger in
 
 
 def _events(node):
@@ -377,7 +398,12 @@ class Workflow:
         key = kind, *place
         if key not in self.spots:
             self.spots[key] = Spot(
-                kind, *place, risk.certainty, risk.reason, list(steps)
+                kind,
+                *place,
+                risk.certainty,
+                risk.reason,
+                list(steps),
+                risk.follows,
             )
 
     def scalars(self, node):
@@ -420,11 +446,14 @@ class Workflow:
         reached = events & sources
         own = bool(self.job_on_own_machine(job))
         if reached & STRONG:
+            follows = reached & STRONG == {"workflow_run"}
             if rights == "no-rights":
-                return Risk(FOUND, "read-only")
+                return Risk(FOUND, "read-only", follows)
             if job.get("environment"):
-                return Risk(CHECK, "approval")
-            return Risk(CHECK, "asked-first") if guards.asked else Risk(FOUND, rights)
+                return Risk(CHECK, "approval", follows)
+            if guards.asked:
+                return Risk(CHECK, "asked-first", follows)
+            return Risk(FOUND, rights, follows)
         if reached & WEAK_EVENTS:
             return Risk(CHECK, "own-machine") if own else Risk(FOUND, "copy-only")
         if "push" in reached:
@@ -557,7 +586,7 @@ class Workflow:
                 self.add(
                     "stranger-code-fetched",
                     node,
-                    Risk(CHECK, risk.reason),
+                    Risk(CHECK, risk.reason, risk.follows),
                     offset,
                 )
 
@@ -646,6 +675,7 @@ class Workflow:
                             risk.certainty,
                             risk.reason,
                             inputs,
+                            risk.follows,
                         )
                     )
 
@@ -697,18 +727,13 @@ class Workflow:
         elif isinstance(run, Scalar) and (match := FETCHED.search(run.text)):
             risk = self.risk(STRONG, job, guard, events, rights)
             if risk and events & (STRONG - {"issues"}):
-                after = RUNS.search(
-                    run.text,
-                    run.text.find("\n", match.end())
-                    if "\n" in run.text[match.end() :]
-                    else len(run.text),
-                )
-                if after:
+                after = self.command(run.text, match.end())
+                if after is not None:
                     self.add(
                         "stranger-code-run",
                         run,
                         risk,
-                        after.start(),
+                        after,
                         [("", *run.at(match.start()), "fetched-here")],
                     )
                     return None
@@ -734,22 +759,40 @@ class Workflow:
                         return True
         return "format('refs/pull/" in node.text
 
+    @staticmethod
+    def command(source, start, folder="", inside=True):
+        """Where the first command begins that runs files of the project, or None."""
+        source = REMARK.sub(lambda m: " " * len(m[0]), source)
+        for match in RUNS.finditer(source, start):
+            word = match[0].lstrip()
+            if "--ignore-scripts" in word or folder and word.startswith("../"):
+                continue
+            if inside or folder in word:
+                return match.end() - len(word)
+        return None
+
     def running(self, step, action, folder):
         """Where this step runs files of the project: (node, offset)."""
-        run = step.get("run")
+        run, inside = step.get("run"), True
         if folder:
-            words = [text(step.get("working-directory")), text(run)]
-            words += [text(value) for _, value in pairs(step.get("with"))]
-            if not any(folder in word for word in words):
-                return None
+            # The code lies in a folder of its own, beside code that can be trusted.
+            inside = text(step.get("working-directory")).strip("./").startswith(folder)
+            entered = re.compile(
+                rf"(?m)(?:^|[;&|\s])cd\s+[\"']?(?:\./)?{re.escape(folder)}\b"
+            )
+            inside = inside or bool(entered.search(text(run)))
         if isinstance(run, Scalar):
-            match = RUNS.search(run.text)
-            if match:
-                start = match.start() + len(match[0]) - len(match[0].lstrip())
-                return run, start
+            offset = self.command(run.text, 0, folder, inside)
+            if offset is not None:
+                return run, offset
         uses = step.get("uses")
-        if action.startswith("./") or action in RUNNING_ACTIONS:
-            return uses, 0
+        if action.startswith("./"):
+            if not folder or action[2:].startswith(folder):
+                return uses, 0
+        elif action in RUNNING_ACTIONS:
+            given = " ".join(text(value) for _, value in pairs(step.get("with")))
+            if not folder or folder in given:
+                return uses, 0
         return None
 
 
@@ -757,6 +800,11 @@ def workflow(path, document):
     """Return (spots, facts, whether all of it was followed) of one workflow."""
     found = Workflow(path, document)
     found.read()
+    found.facts.name = text(document.get("name")) or path
+    found.facts.events = tuple(found.events)
+    waits = found.events.get("workflow_run")
+    if isinstance(waits, Map):
+        found.facts.after = tuple(map(text, listed(waits.get("workflows"))))
     return list(found.spots.values()), found.facts, found.whole
 
 
@@ -784,8 +832,32 @@ def _target(caller, target, files):
     )
 
 
+def _follow_events(files):
+    """Whether a stranger can cause the workflow that another one waits for."""
+    known = {}
+    for reading in files.values():
+        if reading.facts.name:
+            known.setdefault(reading.facts.name, set()).update(reading.facts.events)
+    for reading in files.values():
+        before = [known.get(name) for name in reading.facts.after]
+        if any(events and events & (STRONG | WEAK_EVENTS) for events in before):
+            continue
+        unsure = not before or None in before
+        for spot in [spot for spot in reading.spots if spot.follows]:
+            if unsure:
+                spot.certainty = CHECK
+            else:
+                reading.spots.remove(spot)
+        for call in [call for call in reading.facts.calls if call.follows]:
+            if unsure:
+                call.certainty = CHECK
+            else:
+                call.reason = ""
+
+
 def connect(files):
     """Follow text into workflows and actions of the project. files is {path: Reading}."""
+    _follow_events(files)
     waiting, seen = [], set()
     for path, reading in files.items():
         for call in reading.facts.calls:

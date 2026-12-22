@@ -378,7 +378,7 @@ def _service(path, service):
         if re.fullmatch(r"(?:seccomp|apparmor)[:=]\s*unconfined", text(entry)):
             yield Spot("container-guard-off", *_place(entry), FOUND, "hardening")
     for name in ("network_mode", "pid", "ipc"):
-        if text(service.get(name)) == "host":
+        if text(service.get(name)) == "host" and not dev:
             yield Spot("host-namespace", *_place(service.key(name)), CHECK, "hardening")
     for entry in items(service.get("volumes")):
         if isinstance(entry, Map):

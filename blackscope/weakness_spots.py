@@ -36,7 +36,7 @@ WEAK = frozenset(
 
 @dataclass(slots=True)
 class Spot:
-    """One result. kind is a key of weakness_advice.ADVICE. Nothing is text of a file.
+    """One result. kind is a key of weakness_settings_words.KINDS. Nothing is text of a file.
 
     steps are other places that belong to it: (path, line, column, what is there).
     """
@@ -47,6 +47,7 @@ class Spot:
     certainty: str
     reason: str
     steps: list = field(default_factory=list)
+    follows: bool = False  # only for workflows: another one has to end first
 
 
 @dataclass(slots=True)
@@ -167,7 +168,7 @@ def development_server(command):
 DEV_PART = re.compile(
     r"(?i)(?:^|[/._-])(?:dev|devel|develop|development|local|test|tests|testing|ci|e2e|"
     r"example|examples|sample|samples|demo|override|debug|devcontainer|docs|playground|"
-    r"integration)(?=[/._-]|\Z)"
+    r"integration|playwright|cypress|circleci|codesandbox|gitpod|builder)(?=[/._-]|\Z)"
 )
 LIVE_PART = re.compile(
     r"(?i)(?:^|[/._-])(?:prod|production|live|release|deploy|staging)(?=[/._-]|\Z)"

@@ -125,6 +125,8 @@ class View:
     place: tuple
     sources: set
     invoker: bool
+    stored: bool = False
+    revoked: bool = False
 
 
 class Database:
@@ -205,10 +207,12 @@ class Database:
                     break
 
     def _all(self, **changes):
-        for name, table in self.tables.items():
-            if name.startswith("public."):
-                for key, value in changes.items():
-                    setattr(table, key, value)
+        for known in (self.tables, self.views):
+            for name, entry in known.items():
+                if name.startswith("public."):
+                    for key, value in changes.items():
+                        if hasattr(entry, key):
+                            setattr(entry, key, value)
 
     def _create(self, parts):
         index = self.after(parts, 1, "or", "replace")
@@ -231,7 +235,8 @@ class Database:
         elif kind == "policy":
             self._policy(parts, index)
         elif kind == "view":
-            self._view(parts, self.after(parts, index, "if", "not", "exists"))
+            index = self.after(parts, index, "if", "not", "exists")
+            self._view(parts, index, "materialized" in parts[:index])
         elif kind in ("function", "procedure"):
             for word in parts:
                 if word.kind == "body" and "row level security" in word.value.lower():
@@ -288,7 +293,7 @@ class Database:
                     policy.check = inside
             index += 1
 
-    def _view(self, parts, index):
+    def _view(self, parts, index, stored):
         name, index = self.name(parts, index)
         body = next(
             (i for i in range(index, len(parts)) if parts[i] == "as"), len(parts)
@@ -303,7 +308,7 @@ class Database:
         for i in range(body, len(parts) - 1):
             if parts[i] in ("from", "join"):
                 sources.add(self.name(parts, i + 1)[0])
-        self.views[name] = View(self.at(parts[0]), sources, invoker)
+        self.views[name] = View(self.at(parts[0]), sources, invoker, stored)
 
     def _alter(self, parts):
         kind, index = parts[1] if len(parts) > 1 else "", 2
@@ -386,8 +391,9 @@ class Database:
         index = self.after(parts, on, "table")
         while index < len(parts):
             name, index = self.name(parts, index)
-            if name in self.tables:
-                self.tables[name].revoked = taken
+            for known in (self.tables, self.views):
+                if name in known:
+                    known[name].revoked = taken
             if parts[index : index + 1] != [","]:
                 break
             index += 1
@@ -518,9 +524,10 @@ def judged(database):
                         yield policy.place[0], spot, short
     for name, view in database.views.items():
         schema, _, short = name.partition(".")
-        if schema not in database.exposed or view.invoker:
+        if schema not in database.exposed or view.invoker or view.revoked:
             continue
         path, *place = view.place
+        kind = "stored-view-open" if view.stored else "view-without-rules"
         if "auth.users" in view.sources:
             yield (
                 path,
@@ -536,7 +543,7 @@ def judged(database):
         ):
             yield (
                 path,
-                Spot("view-without-rules", *place, CHECK, "public-key"),
+                Spot(kind, *place, CHECK, "public-key"),
                 short,
             )
     for place, names in database.buckets:
@@ -591,13 +598,9 @@ def _policy_spot(name, policy, guarded):
         return None
     if command == "select":
         if storage or not PRIVATE.search(short):
-            return (
-                None
-                if storage or level == SIGNED
-                else Spot("policy-everyone-reads", *place, CHECK, "maybe-public")
-            )
+            return None  # Such as the products of a shop.
         reason = "public-key" if level == OPEN else "any-account"
-        return Spot("policy-everyone-reads-private", *place, CHECK, reason)
+        return Spot("policy-everyone-reads", *place, CHECK, reason)
     if command == "insert":
         if level == SIGNED:
             return Spot("policy-anyone-adds", *place, CHECK, "any-account")
@@ -643,9 +646,19 @@ def signs(source):
     return bool(SIGNS.search(source))
 
 
+PART = re.compile(r"(?:^|/)(migrations|schemas)/|(?:^|/)seed[^/]*\.sql\Z")
+
+
 def ordered(paths):
-    """Migrations first, by their names, which begin with a date."""
-    return sorted(paths, key=lambda path: ("/migrations/" not in f"/{path}", path))
+    """Migrations by their names, which begin with a date, then the other parts.
+
+    Beside migrations, scripts in other folders are run by hand or by tests.
+    """
+    parts = {path: PART.search(path) for path in paths}
+    if not any(match and match[1] == "migrations" for match in parts.values()):
+        return sorted(paths)
+    kept = [path for path, match in parts.items() if match]
+    return sorted(kept, key=lambda path: (parts[path][1] != "migrations", path))
 
 
 def run(files, schemas=None):

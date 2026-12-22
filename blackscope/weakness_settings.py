@@ -221,7 +221,10 @@ def _database(facts):
             # Files beside each other belong together if one of them knows Supabase.
             folder = "beside " + path.rpartition("/")[0]
         groups.setdefault(folder, {})[path] = found
-    for folder, files in groups.items():
+    told = set()
+    # The Supabase folders come first. A copy of their statements elsewhere adds nothing.
+    for folder in sorted(groups, key=lambda name: (name.startswith("beside "), name)):
+        files = groups[folder]
         if not any(found.supabase for found in files.values()):
             continue
         scripts = {
@@ -231,7 +234,11 @@ def _database(facts):
             )
             for path, found in files.items()
         }
-        yield from database.run(scripts, schemas.get(folder))
+        for path, spot, subject in database.run(scripts, schemas.get(folder)):
+            if folder.startswith("beside ") and (spot.kind, subject) in told:
+                continue
+            told.add((spot.kind, subject))
+            yield path, spot, subject
 
 
 def connect(project):

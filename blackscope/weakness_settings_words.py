@@ -90,7 +90,6 @@ REASONS = {
     "public-key": "The public key of the app is enough. It is in every visitor's browser.",
     "any-account": "It takes an account, and anyone may be able to make one.",
     "account-takeover": "Users can change this about themselves and get other rights.",
-    "maybe-public": "Data that is public on purpose may be read by everyone.",
     "public-files": "Everyone with the address of a file can read it, without an account.",
     "no-account": "It works without an account.",
     "until-a-day": "Everyone has access until the day in the rule.",
@@ -447,16 +446,6 @@ KINDS = {
         "Signed in as another user, a request must not return the row.",
         SUPABASE,
     ),
-    "policy-everyone-reads-private": _kind(
-        "open-database-rules",
-        284,
-        "A policy lets everyone read all rows of a table.",
-        "Is every column of this table meant for everyone?",
-        "Strangers can read all rows, with every column.",
-        "Compare the row with the user: using ((select auth.uid()) = user_id). Keep public columns in a table of their own.",
-        "Signed in as another user, a request must not return the row.",
-        SUPABASE,
-    ),
     "policy-everyone-writes": _kind(
         "open-database-rules",
         284,
@@ -506,6 +495,16 @@ KINDS = {
         "Add with (security_invoker = on) to the view.",
         "A request with only the public key must return no rows.",
         SUPABASE,
+    ),
+    "stored-view-open": _kind(
+        "open-database-rules",
+        284,
+        "A materialized view copies rows of a protected table, and policies never apply to it.",
+        "Is everything in this view meant for everyone?",
+        "Strangers can read rows through the view that the policies of the table keep from them.",
+        "Take the view from the public roles with revoke all on ... from anon, authenticated, or make it in a schema that the API does not show.",
+        "A request with only the public key must be refused.",
+        SUPABASE_LINT,
     ),
     "public-bucket": _kind(
         "open-database-rules",
@@ -566,16 +565,6 @@ KINDS = {
         FIREBASE,
     ),
     "rules-everyone-reads-files": _kind(
-        "open-database-rules",
-        284,
-        "A Firebase rule lets everyone read.",
-        "Is everything stored there meant for everyone?",
-        "Strangers can read and list the data without an account.",
-        "Allow reading only to the owner, or keep public fields in a collection of their own.",
-        "In the emulator a read without an account must be refused.",
-        FIREBASE,
-    ),
-    "rules-everyone-reads-private": _kind(
         "open-database-rules",
         284,
         "A Firebase rule lets everyone read.",
@@ -677,15 +666,15 @@ STRANGERS = frozenset(
     (
         *("open-database-without-password", "workflow-injection", "stranger-code-run"),
         *("table-without-rules", "table-rules-disabled", "policies-switched-off"),
-        *("policy-everyone-reads-private", "policy-everyone-writes"),
+        *("policy-everyone-reads", "policy-everyone-writes"),
         *("policy-trusts-user-data", "view-shows-accounts", "rules-open-to-everyone"),
-        *("rules-in-test-mode", "rules-everyone-reads-private"),
+        *("rules-in-test-mode", "rules-everyone-reads"),
     )
 )
 HARDENING = frozenset(
     (
         *("runs-as-root", "container-guard-off", "host-namespace", "all-write-rights"),
-        *("action-from-a-branch", "policy-everyone-reads", "rules-everyone-reads"),
+        "action-from-a-branch",
         *("any-origin-with-cookies", "no-frame-rule"),
     )
 )

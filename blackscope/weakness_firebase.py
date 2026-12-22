@@ -195,10 +195,10 @@ def _spot(level, verbs, where, storage, timed):
         if every:
             if storage:
                 return "rules-everyone-reads-files", CHECK, "no-account"
-            return "rules-everyone-reads-private", FOUND, "no-account"
+            return "rules-everyone-reads", FOUND, "no-account"
         if PRIVATE.search(where) and not storage:
-            return "rules-everyone-reads-private", CHECK, "no-account"
-        return "rules-everyone-reads", CHECK, "maybe-public"
+            return "rules-everyone-reads", CHECK, "no-account"
+        return None  # Such as the posts of a blog.
     if level == SIGNED:
         if every and (writes or not storage):
             return "rules-any-account", FOUND, "any-account"
