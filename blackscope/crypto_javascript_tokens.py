@@ -90,6 +90,7 @@ class Tokens:
         self.retried = False
         self.closed = None  # where elements end last, by their name
         self.lines = [0, *(m.end() for m in LINE_END.finditer(text))]
+        self.halves = {}  # for << in types, the > of the second one
         self.scan()
         self.finish()
         self.angles = self.pair_angles() if typed else {}
@@ -393,7 +394,7 @@ class Tokens:
 
     def pair_angles(self):
         """The > for each < that can hold type arguments, by position."""
-        pairs, waiting, outer, half = {}, [], [], set()
+        pairs, waiting, outer, half = {}, [], [], self.halves
         for index, what in enumerate(self.what):
             if what == "<":
                 waiting.append(index)
@@ -403,7 +404,7 @@ class Tokens:
                 start = waiting.pop() if waiting else None
                 if start is not None and self.what[start] == "<<" and start not in half:
                     if self.heads_function(index + 1):
-                        half.add(start)
+                        half[start] = index
                     else:
                         waiting.pop()  # a shift
                 elif start is not None:

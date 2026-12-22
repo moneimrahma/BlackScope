@@ -71,6 +71,10 @@ MODIFIERS = frozenset(
 TYPE_WORDS = frozenset(
     ("keyof", "typeof", "readonly", "unique", "infer", "asserts", "abstract", "new")
 )
+PLAIN = frozenset(
+    "any bigint boolean never null number object string symbol undefined unknown "
+    "void true false".split()
+)
 # A bracket behind these belongs to a type or a statement.
 NO_CALL = TYPE_WORDS | frozenset(
     "import extends is as satisfies in of if for while switch catch with function "
@@ -932,7 +936,7 @@ class Reader:
         what, wanted = self.what, True
         while i < end:
             word = what[i]
-            if word == "<" and i in self.angles:
+            if word == "<" and i in self.angles and (wanted or self.generic(i - 1)):
                 i = self.angle_end(i)
                 if wanted and what[i] == "(":
                     i = self.skip(i)
@@ -980,6 +984,13 @@ class Reader:
                 break
         return min(i, end)
 
+    def generic(self, i):
+        """Whether the type that ends at i can have type arguments."""
+        word = self.what[i]
+        if word == ")":
+            return self.what[self.match.get(i, 0) - 1] == "import"
+        return is_name(word) and (word not in PLAIN or self.what[i - 1] == ".")
+
     def annotation(self, end):
         """Step over a type. One that is a single name can say what a value is."""
         if self.what[self.i] != ":" or not self.typed:
@@ -995,6 +1006,8 @@ class Reader:
             return True
         if what[first] in ("{", "["):
             after = self.skip(first)
+            if what[after] == ")" and not self.is_pattern(first):
+                return False
         elif is_name(what[first]):
             after = first + 1
         else:
@@ -1007,34 +1020,49 @@ class Reader:
         """The first call between two places, or None. Types and names hold none."""
         what = self.what
         if self.calls is None:
+            openers = {close: i for i, close in self.angles.items()}
             self.calls = [
-                i for i, word in enumerate(what) if word == "(" and self.is_call(i)
+                i
+                for i, word in enumerate(what)
+                if word == "(" and self.is_call(i, openers)
             ]
         found = bisect_left(self.calls, start)
         if found < len(self.calls) and self.calls[found] < end:
             return self.calls[found]
         return None
 
-    def is_call(self, i):
-        what = self.what
-        before, after = what[i - 1] if i else "", what[self.skip(i)]
-        if before not in (")", "]") and (not is_name(before) or before in NO_CALL):
+    def is_call(self, i, openers):
+        """Whether the bracket at i holds arguments. { a(): B } declares a method."""
+        what, after = self.what, self.what[self.skip(i)]
+        i = openers.get(i - 1, i) - 1
+        if i < 0 or after == "=>":
             return False
-        if after in (":", "=>"):
-            return False  # a method or a function in a type
-        return what[i - 2] not in ("{", ";", ",") or after not in (";", ",", "}")
+        if what[i] not in (")", "]") and (not is_name(what[i]) or what[i] in NO_CALL):
+            return False
+        before = what[i - 1] if i else ""
+        member = before in ("{", ";", ",", "get", "set")
+        if self.fresh[i] and (is_name(before) or before in (")", "}", "]", ">")):
+            member = True
+        return not member or after not in (":", ";", ",", "}")
 
     def holds_types(self, i):
         """Whether only types stand between the < at i and its >."""
         close = self.angles[i]
         if self.call_in(i, close) is not None:
             return False
+        i = self.tokens.halves.get(i, i)
         while i < close:
             start = i + 1
             i = self.type_end(start, close)
             if i < close and self.what[i] != "," or i == start and i < close:
                 return False
         return True
+
+    def over(self, i):
+        """The position behind a token, a bracket or type arguments."""
+        if i in self.angles and self.holds_types(i):
+            return self.angle_end(i)
+        return self.skip(i)
 
     def holds_parameters(self, i):
         """Whether the bracket at i can hold parameters, and not a value."""
@@ -1056,10 +1084,20 @@ class Reader:
                 i = self.type_end(i + 1, close)
             if what[i] == "=":
                 while i < close and what[i] != ",":
-                    i = self.skip(i)
+                    i = self.over(i)
             if i < close and what[i] != ",":
                 return False
             i += 1
+        return True
+
+    def is_pattern(self, i):
+        """Whether { } or [ ] can name parameters, and is not itself a type."""
+        what, close = self.what, self.match.get(i, i)
+        i += 1
+        while i < close and what[i] != "=":
+            if what[i] in (";", ".", "|", "&", "<", "?", "("):
+                return False
+            i = self.skip(i)
         return True
 
     def divided(self, i, end):
@@ -1073,7 +1111,7 @@ class Reader:
                 if not inner:
                     return True
                 inner -= 1
-            i = self.skip(i)
+            i = self.over(i)
         return False
 
     def type_name(self, i, end):
@@ -1268,7 +1306,7 @@ class Reader:
             word = what[self.i]
             if word in PREFIXES and what[self.i + 1] not in (",", ")", ":", "=>"):
                 plain = False
-            elif word == "<" and self.typed and self.i in self.angles:
+            elif word == "<" and self.i in self.angles and self.holds_types(self.i):
                 self.i = self.angle_end(self.i) - 1  # <Type>value
             elif word != "await" or what[self.i + 1] in (",", ")", ";", "=>", "."):
                 break

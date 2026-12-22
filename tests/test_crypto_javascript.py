@@ -1897,6 +1897,7 @@ class Syntax(unittest.TestCase):
             "a?.<B>(c); f(A<() => void>, b); const c = A<B>; x = a < b ? c > d : e;",
             "class A { @b() [c](@d() e: F) { } constructor(private [f]: G, public ...h) { } }",
             "class A extends class { b() { } } { } export = { a: 1 };",
+            "a ? (b): c => d<e, f>`g` : h; (): ({ a: B; c: D }) => e;",
             "async () => { await using a = b; for (await using c of d) { } }; with (a) { b }",
             "function f(a: any): a is string; let b = c as abstract new (d: E) => F;",
         ):
@@ -1916,10 +1917,13 @@ class Syntax(unittest.TestCase):
             f"a < {call}.digest().length > (b);",
             f"a < ({call}) >\nb;",
             f"const v = a ? b ? ({call}) : x => x : d;",
+            f"a as B[] < ({call}) > (b);",
+            f"a < (b ? {call} : d) > (e);",
             f"const v = a ? b ? (d, {call}) : x => x : d;",
             f"const v = a ? b ? ({{ k: {call} }}) : x => x : d;",
             f"const v = a ? (d = {call}): T => d : b;",
             f"f<{{ a(); b(c: D): E }}>({call});",
+            "c.createHash<<T>(a: T) => T, B>('md5');",
         ):
             with self.subTest(code):
                 entries, _, problem = scan(start + code, "a.ts")
