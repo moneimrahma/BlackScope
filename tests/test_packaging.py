@@ -4,9 +4,11 @@ import tempfile
 import unittest
 import zipfile
 from contextlib import chdir
+from copy import deepcopy
 from pathlib import Path
 
 from build_support import backend
+from scripts import upgrade_check
 
 
 class Reproducible(unittest.TestCase):
@@ -35,3 +37,46 @@ class Reproducible(unittest.TestCase):
                 self.assertEqual(member.date_time, (1980, 1, 1, 0, 0, 0))
         with tarfile.open(sdist) as archive:
             self.assertEqual({m.mtime for m in archive}, {backend.TIMESTAMP})
+
+
+class Upgrade(unittest.TestCase):
+    def test_check_ignores_only_the_named_added_fields(self):
+        old = {
+            "summary": "One",
+            "observations": {"hsts": False},
+            "findings": [{"rule": "hsts", "remediation": "Advice"}],
+        }
+
+        def new():
+            return deepcopy(old) | {
+                **dict.fromkeys(upgrade_check.ADDED, "x"),
+                "schema": upgrade_check.SCHEMA,
+                "findings": [
+                    old["findings"][0]
+                    | dict.fromkeys(upgrade_check.ADDED_TO_FINDINGS, "x")
+                ],
+            }
+
+        same = upgrade_check.unversioned
+        self.assertEqual(same(old), old)
+        self.assertEqual(same(new()), old)
+        for change in (
+            lambda r: r.update(summary="Two"),
+            lambda r: r["observations"].update(hsts=True),
+            lambda r: r["findings"][0].update(remediation="Other advice"),
+            lambda r: r["findings"][0].update(unexpected="x"),
+            lambda r: r.update(unexpected="x"),
+            lambda r: r["findings"].clear(),
+        ):
+            result = new()
+            change(result)
+            self.assertNotEqual(same(result), old)
+        for change in (
+            lambda r: r.update(schema="blackscope-report/3"),
+            lambda r: r.pop("recheck"),
+            lambda r: r["findings"][0].pop("verify_change"),
+        ):
+            result = new()
+            change(result)
+            with self.assertRaises(SystemExit):
+                same(result)
