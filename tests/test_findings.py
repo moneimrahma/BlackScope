@@ -616,9 +616,9 @@ class Permission(Findings):
             with self.subTest(revoked=revoked):
                 (item,) = self.start(native({}))
                 self.ok("export", self.key)
-                at = policy.now()
                 if revoked:
                     self.assertEqual(self.raw("revoke", self.key)[0], 0)
+                    at = policy.now()
                 else:
                     at = policy.timestamp(self.grant["expires"]) + timedelta(seconds=1)
                 with (
