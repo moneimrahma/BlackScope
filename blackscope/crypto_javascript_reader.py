@@ -5,6 +5,7 @@ follows is still read. Function bodies are read later, so that code with many ca
 does not become a deep recursion.
 """
 
+from bisect import bisect_left
 from dataclasses import dataclass, field
 
 from .crypto_analysis import BROKEN, NESTED
@@ -34,6 +35,7 @@ from .crypto_flow import (
 from .crypto_javascript_tokens import KINDS, NUMBER, PATTERN, TEXT
 
 STRING, DIGITS, REGULAR = KINDS[TEXT], KINDS[NUMBER], KINDS[PATTERN]
+MAX_LOOKS = 1_000_000  # tokens looked at for the : of a conditional expression
 MAX_DEPTH = 120  # expressions and statements inside each other
 MAX_HEIGHT = 200  # nodes below a node, such as the calls of one long chain
 MAX_FUNCTIONS = 60  # functions inside each other
@@ -68,6 +70,15 @@ MODIFIERS = frozenset(
 )
 TYPE_WORDS = frozenset(
     ("keyof", "typeof", "readonly", "unique", "infer", "asserts", "abstract", "new")
+)
+PLAIN = frozenset(
+    "any bigint boolean never null number object string symbol undefined unknown "
+    "void true false".split()
+)
+# A bracket behind these belongs to a type or a statement.
+NO_CALL = TYPE_WORDS | frozenset(
+    "import extends is as satisfies in of if for while switch catch with function "
+    "return case async await".split()
 )
 OPENERS = ("(", "[", "{", "`", "<jsx", "${")
 
@@ -110,6 +121,8 @@ class Reader:
         self.i = 0
         self.depth = self.height = self.level = 0
         self.chosen = False  # between ? and : of a conditional expression
+        self.looks = MAX_LOOKS
+        self.calls = None  # brackets with the arguments of a call
         self.later, self.spilled, self.hoisted = [], [], []
         self.unclear = self.nested = False
         self.inside, self.wide = 0, []  # inner blocks, and the var names in them
@@ -304,6 +317,7 @@ class Reader:
             return None
         if what[self.i] == "=":
             self.i += 1
+            return self.expression(end)
         if what[self.i] == "as":  # export as namespace X
             self.i = min(self.i + 3, end)
             return None
@@ -372,15 +386,20 @@ class Reader:
             names.append((part[-1], f".{known}"))
         return names
 
+    def declares(self):
+        """Whether variables follow, or let and using are names themselves."""
+        word, after = self.what[self.i], self.what[self.i + 1]
+        if word == "using" and self.fresh[self.i + 1]:
+            return False
+        named = is_name(after) and after not in ("in", "instanceof")
+        return named or word != "using" and after in ("{", "[")
+
     def _variables(self, end):
         what = self.what
         if what[self.i] == "const" and what[self.i + 1] == "enum":
             self.i += 1
             return self._enum(end)
-        after = what[self.i + 1]
-        if not is_name(after) and after not in ("{", "["):
-            return NotImplemented
-        if after in ("in", "of", "instanceof"):
+        if not self.declares():
             return NotImplemented
         wide = what[self.i] == "var"
         self.i += 1
@@ -592,23 +611,13 @@ class Reader:
     def _type_statement(self, end):
         """interface X {}, type X = ..., and declarations without a value."""
         what, i = self.what, self.i
-        if not self.typed or self.fresh[i + 1]:
+        if not self.typed or self.fresh[i + 1] or not is_name(what[i + 1]):
             return NotImplemented
         if what[i] == "declare":
-            while self.i < end and what[self.i] not in ("{", ";"):
-                self.i = self.skip()
-                if self.fresh[self.i]:
-                    break
-            if what[self.i] in ("{", ";"):
-                self.i = self.skip()
-            return None
-        if not is_name(what[i + 1]):
-            return NotImplemented
+            self.i += 1
+            return self.declaration(end)
         if what[i] == "interface":
-            while self.i < end and what[self.i] != "{":
-                self.i = self.skip()
-            self.i = self.skip()
-            return None
+            return self.outline(end)
         if what[i + 2] not in ("=", "<"):
             return NotImplemented
         self.i = self.angle_end(i + 2) if what[i + 2] == "<" else i + 2
@@ -616,10 +625,54 @@ class Reader:
             self.i = self.type_end(self.i + 1, end)
         return None
 
+    def declaration(self, end):
+        """What stands behind declare. It says nothing about a value."""
+        what, word = self.what, self.what[self.i]
+        if word in ("type", "interface"):
+            return self._type_statement(end)
+        if word in ("const", "let", "var", "using") and what[self.i + 1] != "enum":
+            self.i += 1
+            self.declared(end)
+        elif word == "function":
+            self.i += 1 + is_name(what[self.i + 1])
+            if what[self.i] == "<":
+                self.i = self.angle_end(self.i)
+            if what[self.i] == "(":
+                self.i = self.skip()
+            self.annotation(end)
+        elif what[self.i + 1] != STRING or what[self.i + 2] == "{":
+            return self.outline(end)
+        else:
+            self.i += 2  # declare module "x";
+        return None
+
+    def outline(self, end):
+        """Step over a class or interface that has no code."""
+        self.i = min(self.skip(self.class_start(end)), end)
+        return None
+
+    def _with(self, end):
+        if self.what[self.i + 1] != "(":
+            return NotImplemented
+        self.i += 1
+        items = [self.condition(end)]
+        height = self.height
+        items.append(self.body(end))
+        return self.other(items, max(height, self.height))
+
+    def _await(self, end):
+        """await using x = ..., or a value."""
+        if self.what[self.i + 1] != "using" or not is_name(self.what[self.i + 2]):
+            return NotImplemented
+        self.i += 1
+        return self._variables(end)
+
     def _namespace(self, end):
         if not self.typed or self.fresh[self.i + 1]:
             return NotImplemented
         i = self.i + 1
+        if self.what[i] == STRING and self.what[i + 1] == "{":
+            i += 1
         while is_name(self.what[i]) or self.what[i] == ".":
             i += 1
         if self.what[i] != "{" or i == self.i + 1:
@@ -637,7 +690,8 @@ class Reader:
         items, height = [], 0
         while self.what[self.i] == "@" and self.i < end:
             self.i += 1
-            items.append(self.operand(end))
+            # [name] behind a decorator is the next member.
+            items.append(self.operand(end, keys=False))
             height = max(height, self.height)
         self.height = height
         return items
@@ -697,10 +751,10 @@ class Reader:
         close = self.match[self.i]
         self.i += 1
         items, height = [], 0
-        after = what[self.i + 1]
-        if what[self.i] in ("const", "let", "var", "using") and (
-            after in ("{", "[") or is_name(after)
-        ):
+        self.i += what[self.i] == "await" and what[self.i + 1] == "using"
+        word, after = what[self.i], what[self.i + 1]
+        known = word in ("const", "let", "var", "using") and self.declares()
+        if known and (word, after) != ("using", "of"):
             wide = what[self.i] == "var"
             self.i += 1
             self.inside += 1
@@ -710,7 +764,8 @@ class Reader:
             items.append(self.expression(close))
             if what[self.i] == "of" and self.i < close:
                 self.i += 1
-                items.append(self.expression(close))
+                value = Index(base=self.expression(close))
+                items = [self.set(items[0], value)]
         height = self.height
         # for (start; test; step) begins once. Otherwise each turn sets the variable.
         start = items if what[self.i] == ";" and self.i < close else []
@@ -881,20 +936,27 @@ class Reader:
         what, wanted = self.what, True
         while i < end:
             word = what[i]
-            if word == "=>" and what[i - 1] != ")":
-                break
-            if word == "<" and i in self.angles:
+            if word == "<" and i in self.angles and (wanted or self.generic(i - 1)):
                 i = self.angle_end(i)
-                wanted = wanted and what[i] == "("
+                if wanted and what[i] == "(":
+                    i = self.skip(i)
+                    i += what[i] == "=>"
+                else:
+                    wanted = False
             elif wanted:
                 if word in ("|", "&", "-", "...") or word in TYPE_WORDS:
                     # "asserts" and the others can also be the name of a type.
                     follows = what[i + 1]
+                    more = is_name(follows) and follows not in ("is", "extends")
                     if is_name(word) and not (
-                        is_name(follows) or follows in ("(", "[", "{", "<", STRING)
+                        more or follows in ("(", "[", "{", "<", "`", STRING)
                     ):
                         wanted = False
                     i += 1
+                elif word == "(" and (what[i - 1] == "new" or self.takes(i)):
+                    i = self.skip(i)
+                    wanted = what[i] == "=>"
+                    i += wanted
                 elif word in ("(", "[", "{", "`"):
                     i, wanted = self.skip(i), False
                 elif word == "import" and what[i + 1] == "(":
@@ -903,7 +965,7 @@ class Reader:
                     i, wanted = i + 1, False
                 else:
                     break
-            elif word in ("|", "&", "=>", "."):
+            elif word in ("|", "&", "."):
                 i, wanted = i + 1, True
             elif word in ("extends", "is") and not self.fresh[i]:
                 i, wanted = i + 1, True
@@ -922,6 +984,13 @@ class Reader:
                 break
         return min(i, end)
 
+    def generic(self, i):
+        """Whether the type that ends at i can have type arguments."""
+        word = self.what[i]
+        if word == ")":
+            return self.what[self.match.get(i, 0) - 1] == "import"
+        return is_name(word) and (word not in PLAIN or self.what[i - 1] == ".")
+
     def annotation(self, end):
         """Step over a type. One that is a single name can say what a value is."""
         if self.what[self.i] != ":" or not self.typed:
@@ -929,6 +998,127 @@ class Reader:
         start = self.i + 1
         self.i = self.type_end(start, end)
         return self.type_name(start, self.i)
+
+    def takes(self, i):
+        """Whether the bracket at i in a type holds the parameters of a function."""
+        what, first = self.what, i + 1
+        if what[first] in (")", "..."):
+            return True
+        if what[first] in ("{", "["):
+            after = self.skip(first)
+            if what[after] == ")" and not self.is_pattern(first):
+                return False
+        elif is_name(what[first]):
+            after = first + 1
+        else:
+            return False
+        if what[after] in (":", ",", "?", "="):
+            return True
+        return what[after] == ")" and what[after + 1] == "=>"
+
+    def call_in(self, start, end):
+        """The first call between two places, or None. Types and names hold none."""
+        what = self.what
+        if self.calls is None:
+            openers = {close: i for i, close in self.angles.items()}
+            self.calls = [
+                i
+                for i, word in enumerate(what)
+                if word == "(" and self.is_call(i, openers)
+            ]
+        found = bisect_left(self.calls, start)
+        if found < len(self.calls) and self.calls[found] < end:
+            return self.calls[found]
+        return None
+
+    def is_call(self, i, openers):
+        """Whether the bracket at i holds arguments. { a(): B } declares a method."""
+        what, after = self.what, self.what[self.skip(i)]
+        start = openers.get(i - 1, i)
+        fresh = self.fresh[i] or self.fresh[start]
+        if fresh and after == ":" and self.takes(i):
+            return False  # { a: B (c: D): E } over several lines
+        i = start - 1
+        if i < 0 or after == "=>":
+            return False
+        if what[i] not in (")", "]") and (not is_name(what[i]) or what[i] in NO_CALL):
+            return False
+        if what[i] == "]":
+            i = self.match.get(i, i)  # { [a](): B }
+        before = what[i - 1] if i else ""
+        member = before in ("{", ";", ",", "get", "set")
+        if self.fresh[i] and (is_name(before) or before in (")", "}", "]", ">")):
+            member = True
+        return not member or after not in (":", ";", ",", "}")
+
+    def holds_types(self, i):
+        """Whether only types stand between the < at i and its >."""
+        close = self.angles[i]
+        if self.call_in(i, close) is not None:
+            return False
+        i = self.tokens.halves.get(i, i)
+        while i < close:
+            start = i + 1
+            i = self.type_end(start, close)
+            if i < close and self.what[i] != "," or i == start and i < close:
+                return False
+        return True
+
+    def over(self, i):
+        """The position behind a token, a bracket or type arguments."""
+        if i in self.angles and self.holds_types(i):
+            return self.angle_end(i)
+        return self.skip(i)
+
+    def holds_parameters(self, i):
+        """Whether the bracket at i can hold parameters, and not a value."""
+        what, close = self.what, self.match[i]
+        i += 1
+        while i < close:
+            i += what[i] == "..."
+            if what[i] in ("{", "["):
+                start, i = i, self.skip(i)
+                call = self.call_in(start, i)
+                if call is not None and "=" not in what[max(start, call - 50) : call]:
+                    return False
+            elif is_name(what[i]):
+                i += 1
+            else:
+                return False
+            i += what[i] == "?"
+            if what[i] == ":":
+                i = self.type_end(i + 1, close)
+            if what[i] == "=":
+                while i < close and what[i] != ",":
+                    i = self.over(i)
+            if i < close and what[i] != ",":
+                return False
+            i += 1
+        return True
+
+    def is_pattern(self, i):
+        """Whether { } or [ ] can name parameters, and is not itself a type."""
+        what, close = self.what, self.match.get(i, i)
+        i += 1
+        while i < close and what[i] != "=":
+            if what[i] in (";", ".", "|", "&", "<", "?", "("):
+                return False
+            i = self.skip(i)
+        return True
+
+    def divided(self, i, end):
+        """Whether the : of a conditional expression comes after its first value."""
+        what, inner = self.what, 0
+        while i < end and what[i] not in (",", ";") and self.looks > 0:
+            self.looks -= 1 + max(self.angles.get(i, 0) - i, 0)
+            if what[i] == "?":
+                inner += 1
+            elif what[i] == ":":
+                if not inner:
+                    return True
+                inner -= 1
+            i = self.over(i)
+        return False
 
     def type_name(self, i, end):
         """The names in a type such as A, a.B, A<T> or A | B | undefined."""
@@ -1115,14 +1305,14 @@ class Reader:
             return Join(*place, mark, items)
         return Other(items=items, quiet=True)
 
-    def operand(self, end):
+    def operand(self, end, keys=True):
         """Marks in front, a value, and what is called or read on it."""
         what, plain = self.what, True
         while self.i < end:
             word = what[self.i]
             if word in PREFIXES and what[self.i + 1] not in (",", ")", ":", "=>"):
                 plain = False
-            elif word == "<" and self.typed and self.i in self.angles:
+            elif word == "<" and self.i in self.angles and self.holds_types(self.i):
                 self.i = self.angle_end(self.i) - 1  # <Type>value
             elif word != "await" or what[self.i + 1] in (",", ")", ";", "=>", "."):
                 break
@@ -1131,7 +1321,7 @@ class Reader:
             self.height = 0
             return Other()
         first = self.i
-        node = self.chain(self.primary(end), first, end)
+        node = self.chain(self.primary(end), first, end, keys=keys)
         return (
             node
             if plain
@@ -1196,13 +1386,13 @@ class Reader:
             node = self.low(call, max(height, self.height) + 1)
         return node
 
-    def chain(self, node, start, end, calls=True):
+    def chain(self, node, start, end, calls=True, keys=True):
         """.name, [key], (arguments) and a template behind a value."""
         what = self.what
         line, column = self.at(start)
         while self.i < end:
             i, word, height = self.i, what[self.i], self.height
-            if word == "?." and what[i + 1] in ("(", "["):
+            if word == "?." and what[i + 1] in ("(", "[", "<", "`"):
                 self.i += 1
             elif word in (".", "?."):
                 if not is_name(what[i + 1]):
@@ -1215,7 +1405,7 @@ class Reader:
                 args = self.arguments()
                 node = Call(line, column, node, args)
                 node = self.low(node, max(height, self.height) + 1)
-            elif word == "[":
+            elif word == "[" and keys:
                 close = self.match[i]
                 self.i += 1
                 key = self.expression(close)
@@ -1232,7 +1422,8 @@ class Reader:
             elif (
                 word == "<"
                 and i in self.angles
-                and (what[self.angle_end(i)] in ("(", "`") or not calls)
+                and (not calls or self.applied(self.angle_end(i)))
+                and self.holds_types(i)
             ):
                 self.i = self.angle_end(i)
             elif word in ("++", "--") and not self.fresh[i]:
@@ -1241,6 +1432,18 @@ class Reader:
             else:
                 break
         return node
+
+    def applied(self, i):
+        """Whether the < > before i were type arguments, and not two comparisons."""
+        word = self.what[i]
+        if word in ("(", "`") or not self.typed:
+            return word in ("(", "`")
+        if word in ("<", ">", "+", "-"):
+            return False
+        if self.fresh[i] or word in ("in", "instanceof", "as", "satisfies"):
+            return True
+        begins = word in PREFIXES or word in OPENERS or word in KINDS.values()
+        return not begins and not is_name(word) and word not in ("/", "@")
 
     def listed(self):
         """The values between two brackets, separated by commas."""
@@ -1431,9 +1634,14 @@ class Reader:
             self.i, self.height = i + 2, 0
         elif what[i] == "(" and i in self.match:
             after = self.match[i] + 1
-            if what[after] == ":" and self.typed and not self.chosen:
-                first, after = after + 1, self.type_end(after + 1, end)
-                returns = self.type_name(first, after)
+            if what[after] == ":" and self.typed:
+                first, last = after + 1, self.type_end(after + 1, end)
+                if not self.chosen or (
+                    what[last] == "=>"
+                    and self.holds_parameters(i)
+                    and self.divided(last, end)
+                ):
+                    returns, after = self.type_name(first, last), last
             if what[after] != "=>" or after >= end:
                 return None
             parameters, before = self.parameters(i)
@@ -1511,7 +1719,9 @@ class Reader:
             if what[first] == "@":
                 before += self.decorators(close)
             field = False
-            while what[self.i] in MODIFIERS and is_name(what[self.i + 1]):
+            while what[self.i] in MODIFIERS and (
+                is_name(what[self.i + 1]) or what[self.i + 1] in ("[", "{", "...")
+            ):
                 field = True
                 self.i += 1
             if what[self.i] == "...":
@@ -1536,7 +1746,7 @@ class Reader:
                 if target is not None:
                     before.append(Assign(*place, target, Name(*place, name), True))
             before += more
-            if field:
+            if field and isinstance(target, Name):
                 own = Attr(*place, Name(*place, "this"), name)
                 before.append(Assign(*place, own, Name(*place, name)))
             # A module wrapper gets the real require.
@@ -1561,7 +1771,12 @@ class Reader:
             self.i = self.angle_end(self.i)
         if what[self.i] == "extends":
             self.i += 1
-            base = self.operand(self.class_start(end))
+            if what[self.i] == "class" and self.depth < MAX_DEPTH:
+                self.depth += 1
+                base = self.class_(end)
+                self.depth -= 1
+            else:
+                base = self.operand(self.class_start(end))
             height = self.height
             if what[self.i] == "<":
                 self.i = self.angle_end(self.i)
@@ -1655,6 +1870,8 @@ STATEMENTS = {
     **dict.fromkeys(("interface", "type", "declare"), Reader._type_statement),
     **dict.fromkeys(("namespace", "module"), Reader._namespace),
     "enum": Reader._enum,
+    "with": Reader._with,
+    "await": Reader._await,
     "@": Reader._decorated,
     "if": Reader._if,
     "for": Reader._for,
