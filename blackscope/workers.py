@@ -24,6 +24,7 @@ AHEAD = 200
 SIZE = 8
 CHUNK = 1024 * 1024
 PLAIN = {
+    "array": {"array", "_array_reconstructor"},
     "builtins": {"set", "frozenset", "bytearray", "complex", "range", "slice"},
     "collections": {"OrderedDict", "Counter", "deque"},
 }

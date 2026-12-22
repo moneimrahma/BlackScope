@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 import unittest
+from array import array
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
@@ -397,6 +398,9 @@ class Together(Checked):
 
     def test_only_plain_data_comes_back(self):
         self.assertEqual(workers.plain(workers._answer(set, [[1]])), (True, {1}))
+        numbers = array("I", [1, 70000])
+        answer = workers._answer(lambda: numbers, ())
+        self.assertEqual(workers.plain(answer), (True, numbers))
         for thing in (os.system, workers.usual, Path("x")):
             with self.assertRaises(workers.pickle.UnpicklingError):
                 workers.plain(workers.pickle.dumps(thing))
