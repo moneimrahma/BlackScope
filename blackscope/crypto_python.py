@@ -47,6 +47,7 @@ from .crypto_flow import (
     options,
     result,
 )
+from .crypto_outline import outline
 
 LANGUAGE = "python"
 MAX_TYPE = 200
@@ -68,9 +69,13 @@ OPERATORS = {ast.Add: "+", ast.Mult: "*", ast.LShift: "<<", ast.Sub: "-"}
 
 
 class Reader:
-    """Turn a syntax tree into the nodes that crypto_flow follows."""
+    """Turn a syntax tree into the nodes that crypto_flow follows.
 
-    def __init__(self, source):
+    start is added to every line number.
+    """
+
+    def __init__(self, source, start=0):
+        self.start = start
         # The same line ends as Python uses, so that line numbers agree.
         text = source.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
         self.lines = text.split(b"\n")
@@ -91,7 +96,8 @@ class Reader:
         return line, offset + 1 - bisect_left(inner, offset)
 
     def at(self, node):
-        return self.place(node.lineno, node.col_offset)
+        line, column = self.place(node.lineno, node.col_offset)
+        return line + self.start, column
 
     def many(self, nodes):
         return [self.read(node) for node in nodes if node is not None]
@@ -319,10 +325,11 @@ class Reader:
         return Other(items=found)
 
     def _ImportFrom(self, node):
-        found = []
-        for alias in node.names if node.module and not node.level else ():
+        found, module = [], "." * node.level + (node.module or "")
+        for alias in node.names:
             star = alias.name == "*"
-            target = node.module if star else f"{node.module}.{alias.name}"
+            dot = "" if module.endswith(".") else "."
+            target = module if star else f"{module}{dot}{alias.name}"
             name = None if star else alias.asname or alias.name
             found.append(Import(*self.at(node), name, target, target))
         return Other(items=found)
@@ -1407,13 +1414,27 @@ class PythonFlow(Flow):
             return Ref(f"dict.{name}", base)
         return super()._field(base, name, node)
 
+    def _import(self, node):
+        if node.target[:1] != ".":
+            super()._import(node)
+        elif self.linker:
+            self.linker.imported(self, node)
 
-def analyze(path, content):
+
+def read(content, start=0):
+    """Return the statements of a file, and why part of it was left out, or None."""
     written, content = content, _repaired(content)
     tree, broken = parse(content)
     problem = BROKEN if broken or written != content else None
+    return Reader(content, start).many(tree.body), problem
+
+
+def analyze(path, content):
+    body, problem = read(content)
     if _silent(content):
-        return Analysis(LANGUAGE, problem=problem)
+        return Analysis(LANGUAGE, problem=problem, outline=outline(body))
     flow = PythonFlow(RULES)
-    uses = flow.run(Reader(content).many(tree.body))
-    return Analysis(LANGUAGE, uses, flow.hints(), problem or flow.problem)
+    uses = flow.run(body)
+    return Analysis(
+        LANGUAGE, uses, flow.hints(), problem or flow.problem, outline(body)
+    )

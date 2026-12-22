@@ -41,6 +41,9 @@ MAX_NUMBER = 1 << 32
 MAX_STEPS = 3_000_000
 # After so many steps the objects of a class share their fields, for the whole file.
 MAX_APART = 1_000_000
+# The lines of the second file of a project begin here, those of the third at twice this
+# number, and so on. No file has as many lines.
+LINES = 1 << 21
 # Added to the note of a use.
 ANY_OBJECT = (
     "This is a possible value. The file does not show which object is used, so it may "
@@ -143,6 +146,20 @@ class Import(Node):
     name: str | None = None
     target: str = ""
     full: str = ""
+
+
+@dataclass(slots=True, eq=False)
+class Export(Node):
+    """name: what others import, "default", or "*" for all of target.
+
+    local: the name in this file or in target. target: the module it comes from, if it
+    is only passed on. value: the node, if it has no name of its own.
+    """
+
+    name: str = ""
+    local: str | None = None
+    target: str | None = None
+    value: Node = None
 
 
 @dataclass(slots=True, eq=False)
@@ -397,6 +414,26 @@ class Object:
     name: str | None = None
 
 
+@dataclass(slots=True, eq=False)
+class Module:
+    """A file or package of this project, as what an import of it gives."""
+
+    path: str | None
+    name: str = ""
+
+
+@dataclass(slots=True, eq=False)
+class Unit:
+    """The statements of one of several files that are followed together.
+
+    top: the names that its functions see, from the outermost to those of the module.
+    """
+
+    path: str
+    body: list
+    top: list
+
+
 def options(value):
     if isinstance(value, Many):
         return value.options
@@ -425,7 +462,7 @@ def typed(value):
 def steady(value):
     """Whether a value is the same in every pass, unlike an object that a call made."""
     return all(
-        isinstance(option, (Lit, Type, Object))
+        isinstance(option, (Lit, Type, Object, Module))
         or isinstance(option, Ref)
         and not isinstance(option.owner, (Thing, Rows))
         for option in options(value)
@@ -702,8 +739,11 @@ class Flow:
     The last pass reports.
     """
 
-    def __init__(self, rules):
+    def __init__(self, rules, linker=None):
         self.rules = rules
+        # What imports from other files of the project stand for. See crypto_project.
+        self.linker = linker
+        self.site = 0  # the line of the call or setting that is looked at
         self.apart = True
         self.imported = {}
         self.reached = set()
@@ -733,6 +773,7 @@ class Flow:
             Assign: self._assign,
             Adjust: self._adjust,
             Import: self._import,
+            Export: self._export,
             Block: self._block,
             Outward: self._outward,
             Branch: self._branch,
@@ -786,10 +827,12 @@ class Flow:
             # What fields hold in some object of a class, in this pass and the one before.
             self.mixed = {}, self.mixed[0]
             self.loose, self.partials, self.made = {}, {}, {}
-            self._start([self.module], None)
-            self.current = None
-            self.statements(body)
-            self._finish()
+            units = self.linker.units(self) if self.linker else None
+            for unit in units or [Unit("", body, [self.module])]:
+                self._start(unit.top, None)
+                self.current = None
+                self.statements(unit.body)
+                self._finish()
             while self.later:
                 self._body(*self.later.popleft())
             while self.partials:
@@ -797,6 +840,7 @@ class Flow:
                 self._apply(function, function.node, [], {}, {})
             for key, (option, node) in self.loose.items():
                 if key not in self.taken:
+                    self.site = node.line
                     self.report(option.name, self.rules.bare[option.name], node)
             self._compare(number)
         if self.again and self.apart and self.objects:
@@ -854,8 +898,10 @@ class Flow:
             if unsure:
                 use.note = f"{use.note} {ANY_OBJECT}" if use.note else ANY_OBJECT
             use.api, use.algorithm, use.possible = api, named.algorithm, {}
+            use.sites = set()
         if picked:
             self._possible(use, api, named)
+        use.sites.add(self.site // LINES)
         self.uses[key] = use
         self.reached.add(api)
         return use
@@ -920,7 +966,15 @@ class Flow:
             raise MemoryError
         return self.handlers[type(node)](node)
 
+    def _export(self, node):
+        value = self.value(node.value)
+        if self.linker:
+            self.linker.exported(self, node, value)
+        return value
+
     def _import(self, node):
+        if self.linker and self.linker.imported(self, node):
+            return
         self.imported.setdefault((node.full or node.target, node.line), node)
         if node.name is None:
             known = {**self.rules.calls, **self.rules.names}
@@ -2060,6 +2114,7 @@ class Flow:
                 isinstance(o, (Thing, Ref)) and self._api(o, target) in self.rules.calls
                 for o in options(base)
             )
+            self.site = target.line
             if general and not known:
                 asked = Asked(self, target, target.name, None, [value], {}, {})
                 general(asked)
@@ -2071,6 +2126,8 @@ class Flow:
                 elif isinstance(option, (Type, Object)):
                     self._member(option, target.name, value, option is base)
             self._remark(target, base, target.name, value)
+            if self.linker and isinstance(base, Module):
+                self.linker.store(self, base, target.name, value)
         elif isinstance(target, Index):
             base, key = self.value(target.base), self.value(target.key)
             if isinstance(key, Lit) and isinstance(key.value, (str, int)):
@@ -2310,6 +2367,8 @@ class Flow:
             return self._shared(value)
         if isinstance(base, Lit) and isinstance(base.value, str):
             return Ref(f"text.{name}", base)
+        if isinstance(base, Module):
+            return self.linker.member(self, base, name)
         return None
 
     def _index(self, node):
@@ -2454,6 +2513,7 @@ class Flow:
             places[name] = item
             named[name] = self.value(item)
         results = []
+        self.site = node.line
         if any(
             isinstance(o, Ref) and o.name in self.rules.calls for o in options(func)
         ):
@@ -2507,6 +2567,7 @@ class Flow:
     def _library(self, function, node, args, named, places):
         self.mentioned.pop(id(function), None)
         self.taken[id(function)] = function
+        self.site = node.line
         node = function.place or node
         handler = self.rules.calls.get(function.name)
         if handler is None:

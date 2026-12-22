@@ -31,6 +31,7 @@ from .crypto_flow import (
     merged,
     options,
 )
+from .crypto_outline import outline
 from .crypto_javascript_reader import Known, Reader, TypeImport
 from .crypto_javascript_rules import (
     LOOPS,
@@ -78,8 +79,8 @@ def plain(option):
 class JavaScriptFlow(Flow):
     """What JavaScript does differently: spread, super, text from parts, promises."""
 
-    def __init__(self, rules):
-        super().__init__(rules)
+    def __init__(self, rules, linker=None):
+        super().__init__(rules, linker)
         self.handlers |= {TypeImport: self._type_import, Known: self._known}
         # TLS settings of all objects by their place, and those a rule has read.
         self.settings, self.settled, self.places = {}, set(), {}
@@ -452,18 +453,25 @@ def decode(content):
     return content.decode("utf-8-sig", "replace")
 
 
-def analyze(path, content):
+def read(path, content, start=0):
+    """Return the statements of a file and its Reader."""
     path = path.lower()
     typed = path.endswith(TYPED)
     elements = not typed or path.endswith(".tsx")
-    reader = Reader(Tokens(decode(content), typed=typed, elements=elements))
-    nodes = reader.read()
+    tokens = Tokens(decode(content), typed=typed, elements=elements)
+    reader = Reader(tokens, start)
+    return reader.read(), reader
+
+
+def analyze(path, content):
+    nodes, reader = read(path, content)
     flow = JavaScriptFlow(RULES)
     flow.exact = not (reader.problem() or reader.flat)
     uses = flow.run(nodes)
     return Analysis(
-        "typescript" if typed else LANGUAGE,
+        "typescript" if path.lower().endswith(TYPED) else LANGUAGE,
         uses,
         flow.hints(),
         reader.problem() or flow.problem,
+        outline(nodes),
     )

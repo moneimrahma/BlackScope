@@ -20,6 +20,7 @@ from .crypto_flow import (
     Const,
     Either,
     Exit,
+    Export,
     Function,
     Group,
     Import,
@@ -111,9 +112,32 @@ def leaves(body):
     return bool(body) and isinstance(body[-1], (Exit, Return))
 
 
+def named(target):
+    """The names that an assignment sets."""
+    if isinstance(target, Name):
+        return [target.name]
+    if isinstance(target, Assign):
+        return named(target.target)
+    items = target.items if isinstance(target, Group) else ()
+    if isinstance(target, Table):
+        items = [item for _, item in target.pairs]
+    return [name for item in items for name in named(item)]
+
+
+def declared(node):
+    """The names that a statement declares."""
+    if isinstance(node, Class):
+        return [node.name] if node.name else []
+    if isinstance(node, Other):
+        return [name for item in node.items for name in declared(item)]
+    return named(node) if isinstance(node, Assign) and node.declares else []
+
+
 class Reader:
-    def __init__(self, tokens):
-        self.tokens = tokens
+    """start is added to every line number."""
+
+    def __init__(self, tokens, start=0):
+        self.tokens, self.start = tokens, start
         self.what = [*tokens.what, "", "", ""]
         self.values, self.match = tokens.values, tokens.match
         self.fresh = [*tokens.fresh, True, True, True]
@@ -155,7 +179,8 @@ class Reader:
     # Helpers
 
     def at(self, index):
-        return self.tokens.place(index)
+        line, column = self.tokens.place(index)
+        return line + self.start, column
 
     def skip(self, index=None):
         """The position behind a token, or behind a whole bracket."""
@@ -302,28 +327,61 @@ class Reader:
         return self.scope(body)
 
     def _export(self, end):
+        place = self.at(self.i)
         self.i += 1
-        what = self.what
-        if what[self.i] == "default":
+        what, before = self.what, len(self.hoisted)
+        if what[self.i] in ("default", "="):
             self.i += 1
-            if what[self.i] in DECLARED:
-                return self.statement(end)
-            return self.expression(end)
+            declares = what[self.i - 1] == "default" and what[self.i] in DECLARED
+            node = self.statement(end) if declares else self.expression(end)
+            if node is None and len(self.hoisted) > before:
+                return Export(*place, "default", self.hoisted[-1].name)
+            if node is None:
+                return None
+            node = Export(*place, "default", None, None, node)
+            return self.low(node, self.height + 1)
         elif what[self.i] == "type" and what[self.i + 1] in ("{", "*"):
-            self.i += 1
-        if what[self.i] in ("*", "{"):
-            # Names that are passed on. "export {a} from 'b'" uses nothing.
-            self.i = self.skip()
-            while self.i < end and not self.fresh[self.i] and what[self.i] != ";":
-                self.i = self.skip()
+            self.i = self.skip(self.i + 1)
+            self.over_source(end)
             return None
-        if what[self.i] == "=":
-            self.i += 1
-            return self.expression(end)
+        if what[self.i] in ("*", "{"):
+            return self.passed_on(place, end)
         if what[self.i] == "as":  # export as namespace X
             self.i = min(self.i + 3, end)
             return None
-        return self.statement(end)
+        node = self.statement(end)
+        names = [f.name for f in self.hoisted[before:]] + declared(node)
+        items = [Export(*place, name, name) for name in names]
+        if not items or node is None:
+            return Block(body=items, always=True) if items else node
+        return self.low(Block(body=[node, *items], always=True), self.height + 1)
+
+    def over_source(self, end):
+        """Step over what is left of a statement that passes names on."""
+        what = self.what
+        while self.i < end and not self.fresh[self.i] and what[self.i] != ";":
+            self.i = self.skip()
+
+    def passed_on(self, place, end):
+        """export {a as b}, export {a} from "x" and export * from "x" use nothing."""
+        what, found = self.what, []
+        if what[self.i] == "{":
+            names = self.imported(self.i + 1, self.match[self.i], [])
+            found = [(name, local[1:]) for name, local in names]
+        elif what[self.i + 1] == "as":
+            found = [(what[self.i + 2], "")]
+        else:
+            found = [("*", "*")]
+        self.i = self.skip()
+        while self.i < end and not self.fresh[self.i] and what[self.i] == "as":
+            self.i += 2
+        target = None
+        if what[self.i] == "from" and what[self.i + 1] == STRING:
+            target = self.values[self.i + 1]
+        self.over_source(end)
+        items = [Export(*place, name, local, target) for name, local in found]
+        self.height = 1
+        return Block(body=items, always=True) if items else None
 
     def _import(self, end):
         what, start = self.what, self.i
