@@ -117,10 +117,12 @@ class Other(Node):
     """Something whose value is not followed. Its parts are still looked at.
 
     quiet: naming something here is not a use of it, as in a comparison.
+    outward: the function around it sets names outside, as after global in Python.
     """
 
     items: list = field(default_factory=list)
     quiet: bool = False
+    outward: bool = False
 
 
 @dataclass(slots=True, eq=False)
@@ -312,6 +314,8 @@ class Local:
     outside: bool = False
     # Whether it, or what it calls, reads objects that it neither made nor got.
     looks: bool = False
+    # Whether it, or what it calls, can read a value that an earlier call of it left.
+    recalls: bool = False
     # The calls of it, by their id.
     calls: set = field(default_factory=set)
     # The objects for which a value came in, by the id of its place. Empty means any.
@@ -1776,7 +1780,24 @@ class Flow:
             return value
         self._changed()
         self._affect(local, node, passed)
-        return self._results(local.result, local, node, passed)
+        if local.recalls:
+            self._recall()
+            return self._results(local.result, local, node, passed)
+        value = self._here_only(local.result, local, node, passed)
+        return self._results(value, local, node, passed)
+
+    def _recall(self):
+        if self.current is not None and not self.current.recalls:
+            self.current.recalls = self.again = True
+
+    def _recalled(self, value):
+        """A value from a field, a list or a name outside the function. If a call passed
+        it there, a later call of the function can return it."""
+        if self.current is not None and not self.current.recalls:
+            self.steps += len(options(value)) // 4
+            if any(map(origins, options(value))):
+                self._recall()
+        return value
 
     def _short(self, local, passed):
         """Follow a function that only gets a field with the object it is for."""
@@ -1933,7 +1954,7 @@ class Flow:
             self.steps += len(rows) * len(target.items)
             for index, item in enumerate(target.items):
                 known = merged(*(row[index] for row in rows if index < len(row)))
-                self._store(item, certain(known), node)
+                self._store(item, certain(self._recalled(known)), node)
         elif isinstance(target, Table):
             for name, item in target.pairs:
                 self._unpack(value, name, item, node)
@@ -1947,7 +1968,7 @@ class Flow:
         if isinstance(item, Assign):
             item, other = item.target, self.value(item.value)
         for option in options(value) or (None,):
-            known = option and self._field(option, name.value, name)
+            known = option and self._recalled(self._field(option, name.value, name))
             if known is not None:
                 found.append(known)
             there = isinstance(option, Rows) and name.value in option.values
@@ -2090,15 +2111,18 @@ class Flow:
     def _name(self, node):
         if self._own(node):
             return self._self()
-        for scope in reversed(self.scopes):
+        for depth in range(len(self.scopes) - 1, -1, -1):
+            scope = self.scopes[depth]
             if node.name in scope:
                 kind = self.members.get(id(scope))
                 if kind is None or not self.rules.implicit:
-                    return scope[node.name]
+                    found = scope[node.name]
+                    own = depth >= self.base and node.name not in self.outer
+                    return found if own else self._recalled(found)
                 self.receiver = self._self() if kind is self.type else kind
-                return self._field(self.receiver, node.name, node)
+                return self._recalled(self._field(self.receiver, node.name, node))
         if self.rules.implicit and self.type:
-            found = self._field(self._self(), node.name, node)
+            found = self._recalled(self._field(self._self(), node.name, node))
             if found is not None:
                 self.receiver = self._self()
                 return found
@@ -2114,8 +2138,9 @@ class Flow:
         base = self.receiver = self.value(node.base)
         marked = self._marked(base, node.name)
         if marked is not KEPT:
-            return marked
+            return self._recalled(marked)
         value = merged(*(self._field(b, node.name, node) for b in options(base)))
+        self._recalled(value)
         if isinstance(value, Many) and isinstance(base, Many) and base.picked:
             return replace(value, picked=True)
         return value
@@ -2151,7 +2176,7 @@ class Flow:
         if isinstance(key, Lit) and isinstance(key.value, (str, int)):
             marked = self._marked(base, key.value)
             if marked is not KEPT:
-                return marked
+                return self._recalled(marked)
         found = []
         for option in options(base):
             for wanted in options(key) or (None,):
@@ -2175,7 +2200,7 @@ class Flow:
                 self.steps += 1 + len(found) // 4
                 if len(found) > MAX_OPTIONS:
                     found = list(dict.fromkeys(found))[: MAX_OPTIONS + 1]
-        value = merged(*found)
+        value = self._recalled(merged(*found))
         if node.key is not None and key is None and isinstance(value, Many):
             return replace(value, picked=True)
         return value
@@ -2225,6 +2250,8 @@ class Flow:
         return Lit(total)
 
     def _other(self, node):
+        if node.outward:
+            self._recall()
         for item in node.items:
             value = self.value(item)
             if not node.quiet:
@@ -2308,6 +2335,9 @@ class Flow:
             gone = {id(value) for value in (holder, *args, *named.values())}
             for name, found in self.names.items():
                 self._unmark(name, gone.intersection(found))
+        if any(isinstance(o, (Seq, Rows, Object)) for o in options(holder)):
+            # Such as list.get(0) or table.pop("k").
+            self._recalled(merged(*results))
         for value, item in [
             *zip(args, node.args, strict=True),
             *((named[name], places[name]) for name in named),
