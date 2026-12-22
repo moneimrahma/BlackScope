@@ -1039,6 +1039,19 @@ def answers(flow, unit):
     return found
 
 
+def response(unit, site):
+    """The unit that got the response on which this is called. A function inside sees
+    it as a variable of that unit. None if that is not known."""
+    for _ in range(8):
+        bases = [e[1] for e in site.func if e[1][0] in ("param", "var", "call")]
+        if not bases:
+            break
+        if bases[0][0] != "call" or bases[0][1] != unit.id:
+            return bases[0][1]
+        site = unit.sites[bases[0][2]]
+    return unit.id
+
+
 def _texts(values):
     return {
         e[1][1]
@@ -1052,8 +1065,8 @@ def excused(flow, unit, site, sink):
     """Whether something beside the input makes a dangerous call harmless."""
     api = sink.api
     if api in ("express.send", "http.write", "http.end"):
-        types = answers(flow, unit)
-        while not types and unit.outer:
+        types, owner = answers(flow, unit), response(unit, site)
+        while not types and unit.outer and unit.id != owner:
             unit = flow.units[unit.outer]
             types = answers(flow, unit)
         return bool(types) and not any(map(PAGES.search, types))
@@ -1228,6 +1241,7 @@ HANDS = {
     "h3.defineEventHandler": ("~h3.event",),
     "defineEventHandler": ("~h3.event",),
     "eventHandler": ("~h3.event",),
+    "addEventListener": (),  # see listened
 }
 
 RULES = TABLES

@@ -281,18 +281,34 @@ class Flow:
         for unit in self.units.values():
             if unit.outer:
                 self.nested[unit.outer].append(unit.id)
-            known = {kind.rpartition(".")[2] for t in unit.types.values() for kind in t}
+            called, known = set(), set()
             for site in unit.sites:
                 for _, base, path, *_ in site.func:
                     if path or base[0] == "name":
-                        known.add(path[-1] if path else base[1].rpartition(".")[2])
-                    if base[0] == "name" and path:
-                        known.add(base[1].rpartition(".")[2])
-            for name in known:
+                        called.add(path[-1] if path else base[1].rpartition(".")[2])
+                values = [site.func, *(value for value, _ in site.args)]
+                for value in (*values, *site.named.values()):
+                    known |= self.words(value)
+            for value in (unit.returns, *(value for *_, value in unit.effects)):
+                known |= self.words(value)
+            for name in called:
                 self.named_by[name].add(unit.id)
+            known |= called
+            for kinds in unit.types.values():
+                known |= {kind.rpartition(".")[2] for kind in kinds}
             wanted = words.get(self.files[unit.id[0]].language, NOTHING)
             if not unit.id[1] or unit.decorators or not known.isdisjoint(wanted):
                 found.add(unit.id)
+        return found
+
+    @staticmethod
+    def words(value):
+        """Every part of the names in a value."""
+        found = set()
+        for _, base, path, *_ in value:
+            found.update(path)
+            if base[0] == "name":
+                found.update(base[1].split("."))
         return found
 
     @staticmethod
@@ -305,6 +321,7 @@ class Flow:
             if any(name.startswith(short.lstrip("~")) for name in rules.sources)
         }
         found |= {n for n in rules.sources if n.lstrip("~").split(".")[0] not in made}
+        found |= {*rules.hands}
         for table in (rules.sinks, rules.assigned):
             found |= {
                 name

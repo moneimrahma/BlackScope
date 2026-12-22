@@ -412,12 +412,12 @@ class Builder:
             tidy(unit, same)
         return Units(self.language, self.units, self.classes, self.names, self.cut)
 
-    def note(self, unit, name, value):
-        """Something is put into a variable. In a loop the same comes twice."""
+    def note(self, unit, name, value, node=None):
+        """Something is put into a variable. In a loop one node does so twice."""
         unit.vars[name] = union(unit.vars.get(name, NOTHING), value)
         place = unit.id, name
-        if (*place, value) not in self.put:
-            self.put.add((*place, value))
+        if (*place, value, id(node)) not in self.put:
+            self.put.add((*place, value, id(node)))
             self.time += 1
             self.changed[place] = self.time
 
@@ -1255,7 +1255,7 @@ class Body:
             return None
         return ".".join((found[0], *found[1], f"({node.args[0].value!r})"))
 
-    def set_name(self, name, value):
+    def set_name(self, name, value, node=None):
         if self.env is None:
             return
         for same in self.repeats if self.repeats else ():
@@ -1266,7 +1266,7 @@ class Body:
         unit = self.unit
         if name in self.outward:
             unit = next((u for u, names, *_ in self.scopes if name in names), unit)
-        self.builder.note(unit, name, known(value))
+        self.builder.note(unit, name, known(value), node)
 
     def store(self, target, value, node=None):
         if isinstance(target, Typed):
@@ -1277,7 +1277,7 @@ class Body:
                 self.builder.itself.add(name)
             if self.env and name in self.unit.params:
                 old = self.env.get(name + FIRST, self.env.get(name))
-            self.set_name(name, value)
+            self.set_name(name, value, target)
             self.derived[name] = self.origins(node, name)
             if old and self.uses(node, name):
                 # url = url.strip(): what is learned about url counts for the old one.
@@ -1417,7 +1417,7 @@ class Body:
         if found is not None and self.env is not None:
             name, inner = found
             self.env[name] = put_path(self.look(name), (*inner, *path), value)
-            self.builder.note(self.unit, name, known(self.env[name]))
+            self.builder.note(self.unit, name, known(self.env[name]), node)
             if name not in self.local and self.builder.language != "python":
                 # box.value = x in a function inside: the others see it as well.
                 for unit, names, _ in self.scopes:

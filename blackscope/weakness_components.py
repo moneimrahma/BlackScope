@@ -48,14 +48,14 @@ def script(path, text):
             pieces.append((found.end(), text[found.end() : stop]))
         hidden.append((found.start(), end.end() if end else stop))
         position = end.end() if end else stop
+    for start, code in _markup(low, text, rest):
+        if not any(a <= start < b for a, b in hidden):
+            pieces.append((start, code))
     if low.endswith(".svelte"):
         # $page is what the store page holds now.
         stores = dict.fromkeys(STORE.findall("".join(code for _, code in pieces)))
         lines = [f"const ${name}={name};" for name in [*stores][:20]]
         pieces.append((0, "".join(lines)))
-    for start, code in _markup(low, text, rest):
-        if not any(a <= start < b for a, b in hidden):
-            pieces.append((start, code))
     return _placed(text, sorted(pieces))
 
 
