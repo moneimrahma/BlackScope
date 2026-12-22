@@ -1716,7 +1716,7 @@ class Judge:
             sent = [
                 p for p in sent if PRICE.fullmatch(words(p.last)) or len(parts) == 1
             ]
-            if FREE.search(context.label) or OFFERED.search(f"{model.name} {name}"):
+            if FREE.search(context.label):
                 return
         if why in (ROLE, STATE, PLAN, OWNER) and any(
             isinstance(p, Many) for p in parts
@@ -1770,7 +1770,8 @@ class Judge:
             if words(first.last) != text and not text.startswith(("is ", "payment")):
                 return
             certainty = CHECK
-        if whole_schema(first) or settled or context.unsure:
+        offered = why == MONEY and OFFERED.search(f"{model.name} {name}")
+        if whole_schema(first) or settled or context.unsure or offered:
             certainty = CHECK
         if why == MONEY and re.search(r"\b(?:cart|basket)", words(model.name)):
             certainty = CHECK  # The order that follows may count again.

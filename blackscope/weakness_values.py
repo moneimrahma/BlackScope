@@ -52,7 +52,7 @@ from .crypto_flow import (
 )
 
 RIGHTS = re.compile(r"(?i)role|admin|permission|owner|staff|superuser|\bcan[A-Z_]")
-MAX_WEIGHT = 20_000
+MAX_WEIGHT = 100_000
 MAX_DEPTH = 60
 MAX_ENTRIES = 300
 MAX_TEXT = 300

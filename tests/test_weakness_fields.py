@@ -2910,7 +2910,7 @@ class Decided(Case):
         });
         """
         for name, expected in (
-            ("offeredPrice", ()),
+            ("offeredPrice", ((DECIDES, "check", 4),)),
             ("total", ((DECIDES, "found", 4),)),
         ):
             with self.subTest(name):
