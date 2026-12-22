@@ -175,6 +175,18 @@ class JavaXStream(unittest.TestCase):
             files = {"A.java": web, "Setup.java": setup.replace("LIST", listed)}
             self.assertEqual(len(found(files)), count, listed)
 
+    def test_one_that_other_methods_prepare(self):
+        code = """import com.thoughtworks.xstream.XStream; import org.springframework.web.bind.annotation.*;
+@RestController class A { private XStream kept;
+  XStream own() { if (kept == null) { XStream x = new XStream(); begin(x); kept = x; } return kept; }
+  void begin(XStream x) { rules(x); x.registerConverter(new Dates()); }
+  static void rules(XStream x) { for (Class<?> c : Names.all()) { LIST } }
+  @PostMapping("/a") Object a(@RequestBody String q) { return own().fromXML(q); } }
+"""
+        for listed, count in (("x.allowTypeHierarchy(c);", 0), ("Log.write(c);", 1)):
+            entries = found({"A.java": code.replace("LIST", listed)})
+            self.assertEqual(len(entries), count, listed)
+
 
 class JavaXml(unittest.TestCase):
     CODE = """import org.springframework.web.bind.annotation.*; import javax.xml.parsers.*; import java.io.*; import org.xml.sax.InputSource;
