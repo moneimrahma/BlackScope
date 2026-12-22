@@ -53,6 +53,7 @@ from .weakness_units import (
 NAME = "flow"
 MAX_VALUE = 36
 MAX_KNOWN = 24
+BUNDLED = 300  # functions in one file of JavaScript
 MAX_TURNS = 12
 MAX_TARGETS = 24
 MAX_DEPTH = 32
@@ -220,15 +221,11 @@ def add(found, key, trail):
     known = found.get(key)
     if known is None:
         if len(found) >= MAX_KNOWN:
-            # The fields of an object are not ways that a value can be, so they have a
-            # limit of their own. Room for input is worth more than one more way.
-            ways = sum(not at for at, *_ in found)
-            if key[0]:
-                if len(found) - ways >= weakness_units.MAX_FIELDS:
-                    return
-            elif ways >= MAX_VALUE or (
-                ways >= MAX_KNOWN and key[1][0] not in ("input", "param")
-            ):
+            # Room for input is worth more than one more thing a value can be. The
+            # fields of an object do not take the room of what the value itself can be.
+            ways = len(found) if key[0] else sum(not at for at, *_ in found)
+            matters = key[1][0] in ("input", "param")
+            if ways >= (MAX_VALUE if matters else MAX_KNOWN):
                 return
         found[key] = trail
     elif len(trail) < len(known):
@@ -242,6 +239,14 @@ def covered(table, key):
         known[:5] == item[:5] and known[5] < item[5] and other == rest
         for known, *other in table
     )
+
+
+def bundled(path, found):
+    """Whether this looks like a library that was copied into the project."""
+    *folders, name = path.lower().split("/")
+    if not name.endswith((".js", ".cjs", ".mjs")):
+        return False
+    return "libs" in folders or len(found.units) > BUNDLED
 
 
 def longer(trail, *steps):
@@ -279,6 +284,7 @@ class Flow:
         self.aside = set()  # units that nothing needed yet
         self.nested, self.named_by = defaultdict(list), {}
         self.order, self.now = {}, (0, -1)
+        self.late = set()  # files whose functions wait until all others are done
         self.found = {}
         self.callers = defaultdict(set)  # {unit: (unit, number) of each call}
         self.dependencies = set()  # units that a framework calls for a parameter
@@ -314,6 +320,7 @@ class Flow:
         test = {path: self.project.is_test(path) for path in self.files}
         units = sorted(self.sorted(), key=lambda key: (test[key[0]], key[1] > 0))
         self.order = {key: number for number, key in enumerate(units)}
+        self.late = {path for path, found in self.files.items() if bundled(path, found)}
         if len(units) > MANY:
             self.aside = set(units) - self.first_needed()
         self.limit = FIRST
@@ -570,7 +577,17 @@ class Flow:
         self.looks += 1
         if self.looks % 256 == 0 and crypto_registry._memory() > self.used + MEMORY:
             self.full_up = True
-        return self.full_up or time.process_time() - self.start > self.limit
+        return self.full_up or self.elapsed() > self.limit
+
+    def elapsed(self):
+        return time.process_time() - self.start
+
+    def leave(self):
+        """Stop with what is still waiting."""
+        for path in sorted({key[0] for key in self.queued}):
+            self.project.partial(path, "too-complex")
+        self.queue.clear()
+        self.queued.clear()
 
     def settle(self, units):
         """Work on units until nothing changes. Returns whether the time was enough."""
@@ -580,12 +597,12 @@ class Flow:
         while self.queue:
             stopping.check()
             if self.spent():
-                for path in sorted({key[0] for key in self.queued}):
-                    self.project.partial(path, "too-complex")
-                self.queue.clear()
-                self.queued.clear()
+                self.leave()
                 return False
-            turn, number, key = heappop(self.queue)
+            if self.queue[0][0] and self.elapsed() > self.limit * 2 / 3:
+                self.leave()  # the rest of the time is for the project's own code
+                break
+            _, turn, number, key = heappop(self.queue)
             self.now = turn, number
             self.queued.discard(key)
             self.turns[key] += 1
@@ -647,7 +664,8 @@ class Flow:
             self.queued.add(key)
             turn, now = self.now
             number = self.order[key]
-            heappush(self.queue, (turn + (number <= now), number, key))
+            late = key[0] in self.late
+            heappush(self.queue, (late, turn + (number <= now), number, key))
 
     def use(self, *key):
         """The unit that is worked on depends on this."""
