@@ -1,11 +1,14 @@
 """Read JavaScript and TypeScript, with JSX, and find their use of cryptography."""
 
+from dataclasses import replace
 from itertools import islice
 
-from .crypto_analysis import NESTED, Analysis
+from .crypto_analysis import COMPLEX, NESTED, Analysis
 from .crypto_flow import (
     MAX_GIVEN,
+    MAX_OPTIONS,
     MAX_SCOPES,
+    Asked,
     Assign,
     Attr,
     Const,
@@ -14,6 +17,7 @@ from .crypto_flow import (
     Import,
     Lit,
     Local,
+    Many,
     Name,
     Ref,
     Rows,
@@ -23,14 +27,20 @@ from .crypto_flow import (
     merged,
     options,
 )
-from .crypto_javascript_reader import Reader
-from .crypto_javascript_rules import LOOPS, RULES, Partly
+from .crypto_javascript_reader import Known, Reader, Typed
+from .crypto_javascript_rules import (
+    LOOPS,
+    RULES,
+    TLS_SETTINGS,
+    TYPES,
+    Partly,
+    loose_setting,
+)
 from .crypto_javascript_tokens import Tokens
 
 LANGUAGE = "javascript"
 TYPED = (".ts", ".mts", ".cts", ".tsx")
 SUFFIXES = (".js", ".mjs", ".cjs", ".jsx", *TYPED)
-MAX_ENTRIES = 50
 # What a promise or a list can do with its value.
 PROMISE = ("then", "catch", "finally")
 LIST = (*LOOPS, "join")
@@ -39,24 +49,105 @@ LIST = (*LOOPS, "join")
 class JavaScriptFlow(Flow):
     """What JavaScript does differently: spread, super, text from parts, promises."""
 
+    def __init__(self, rules):
+        super().__init__(rules)
+        self.handlers |= {Typed: self._typed, Known: self._known}
+        # TLS settings of all objects by their place, and those a rule has read.
+        self.settings, self.settled, self.places = {}, set(), {}
+
+    def run(self, body):
+        """TLS settings count on any object, if no rule of a library took them."""
+        super().run(body)
+        for value, node in self.settings.values():
+            if id(node) not in self.settled:
+                loose_setting(
+                    Asked(self, node, "tls", None, [value], {}, {}), node.name
+                )
+        return [use for use in self.uses.values() if not use.absorbed]
+
+    def some(self, values, limit=MAX_GIVEN):
+        """As many values as are followed. The file says so if some are left out."""
+        values = [*islice(values, limit + 1)]
+        self.steps += len(values)
+        if len(values) > limit:
+            self.problem = COMPLEX
+        return values[:limit]
+
+    def _known(self, node):
+        for name in node.names:
+            self.scopes[-1].setdefault(name, None)
+
+    def _typed(self, node):
+        """The value. If it is not known, its type can say what it is."""
+        value = self.value(node.value)
+        if value is not None:
+            return value
+        if isinstance(node.type, Const):
+            return Ref(self.rules.proper(node.type.value))
+        for option in options(self.value(node.type)):
+            if isinstance(option, Ref):
+                make = TYPES.get(option.name)
+                return make() if make else option
+            if isinstance(option, Type):
+                return option
+        return None
+
+    def _body(self, local, defaults):
+        """A type matters only if no call of the file shows the value."""
+        for name, node in local.node.parameters:
+            if isinstance(node, Typed) and node.value is None and local.given.get(name):
+                defaults[name] = None
+        super()._body(local, defaults)
+
+    def _assign(self, node):
+        value = super()._assign(node)
+        inner = node.value.value if isinstance(node.value, Typed) else None
+        if isinstance(inner, (Const, Attr)):
+            self._mention(value, inner)
+        return value
+
+    def fill(self, owner, target, value):
+        """Set a field on something that is not an object literal."""
+        if isinstance(owner, (Thing, Ref)):
+            self._setting(owner, target, value)
+        elif isinstance(owner, Type):
+            owner.names[target.name] = merged(value, owner.names.get(target.name))
+
+    def _store(self, target, value, node):
+        if isinstance(target, Attr) and target.name in TLS_SETTINGS:
+            self.settings[id(target)] = value, target
+        super()._store(target, value, node)
+
     def required(self, module, node):
         """Remember a module that a call loads, like an import."""
         found = Import(node.line, node.column, None, module, module)
         self.imported.setdefault((module, node.line), found)
 
-    @staticmethod
-    def entries(value):
+    def entries(self, value):
         values = value.values if isinstance(value, Seq) else []
-        return merged(*values[:MAX_ENTRIES])
+        self.steps += len(values)
+        return self.together(option for v in values for option in options(v))
+
+    def together(self, values, limit=MAX_GIVEN):
+        """One value that can be any of these."""
+        return merged(*self.some(dict.fromkeys(values), limit), limit=limit)
+
+    def picked(self, values):
+        """One of these, chosen at run time."""
+        value = self.together(values, MAX_OPTIONS)
+        return replace(value, picked=True) if isinstance(value, Many) else value
 
     def give(self, local, values):
         """What a library hands to a function of this file, such as a new key."""
         names = [name for name, _ in local.node.parameters]
         for name, value in zip(names, values, strict=False):
             known = local.given.setdefault(name, {})
-            for option in options(value)[: MAX_GIVEN - len(known)]:
+            for option in self.some(options(value)):
                 self.mentioned.pop(id(option), None)
-                known[option] = None
+                if len(known) < MAX_GIVEN:
+                    known[option] = None
+                elif option not in known:
+                    self.problem = COMPLEX
 
     def _function(self, node):
         if len(self.scopes) < MAX_SCOPES:
@@ -72,13 +163,18 @@ class JavaScriptFlow(Flow):
                 # {...other}: later fields win
                 for option in options(value):
                     if isinstance(option, Rows):
-                        rows.update(islice(option.values.items(), MAX_GIVEN))
+                        rows.update(self.some(option.values.items()))
                 continue
             name = self.value(key)
             self._mention(value, item)
             for option in options(name):
                 if isinstance(option, Lit) and isinstance(option.value, str):
                     rows[option.value] = value, key
+                    if option.value in TLS_SETTINGS and isinstance(key, Const):
+                        place = Attr(key.line, key.column, None, option.value)
+                        place = self.places.setdefault(id(key), place)
+                        rows[option.value] = value, place
+                        self.settings[id(key)] = value, place
         return Rows(rows)
 
     def _class(self, node):

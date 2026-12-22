@@ -473,6 +473,90 @@ FOUND = (
         "13 3DES O key-exchange-or-encryption",
     ),
     (
+        "a var in an inner block belongs to the whole function",
+        """
+        const c = require("crypto");
+        { var name = "md5"; }
+        c.createHash(name);
+        function run(algorithm) {
+          if (ready) { var lib = require("crypto"), algorithm = algorithm || "sha1"; }
+          for (var other of ["md4"]) go();
+          lib.createHash(other);
+        }
+        { let hidden = "md5"; }
+        c.createHash(hidden);
+        """,
+        "3 MD5 O unknown",
+        "7 MD4 O unknown",
+        "10 unknown ? unknown",
+    ),
+    (
+        "Object.assign changes its target",
+        """
+        const tls = require("tls"), https = require("https");
+        const options = {}, same = options;
+        Object.assign(options, { minVersion: "TLSv1" }, { ciphers: "RC4-SHA" });
+        tls.connect(same);
+        Object.assign(https.globalAgent.options, { maxVersion: "TLSv1.1" });
+        const names = {};
+        Object.assign(names, { hash: "md5" });
+        require("crypto").createHash(names.hash);
+        """,
+        "8 MD5 O unknown",
+        "3 TLS 1.0 O key-exchange-or-encryption",
+        "3 RC4 O key-exchange-or-encryption",
+        "3 RSA Q key-exchange-or-encryption",
+        "5 TLS 1.1 O key-exchange-or-encryption",
+    ),
+    (
+        "a TLS setting counts on any object",
+        """
+        import type { SecureContextOptions } from "tls";
+        export function harden(options: SecureContextOptions) { options.minVersion = "TLSv1"; }
+        export const agent = { secureProtocol: "TLSv1_1_method", port: 443 };
+        settings.ciphers = "ECDHE-RSA-DES-CBC3-SHA";
+        this.options.ecdhCurve = "P-256:X448";
+        connect({ maxVersion: "TLSv1.1" });
+        """,
+        "2 TLS 1.0 O key-exchange-or-encryption",
+        "3 TLS 1.1 O key-exchange-or-encryption",
+        "4 3DES O key-exchange-or-encryption",
+        "4 ECDH Q key-exchange-or-encryption",
+        "4 RSA Q signature",
+        "5 ECDH Q key-exchange-or-encryption",
+        "5 X448 Q key-exchange-or-encryption",
+        "6 TLS 1.1 O key-exchange-or-encryption",
+    ),
+    (
+        "a declared type says what a value is",
+        """
+        import * as crypto from "crypto";
+        import { type JwtService } from "@nestjs/jwt";
+        import NodeRSA from "node-rsa";
+        import forge from "node-forge";
+        class Tokens {
+          private key?: NodeRSA;
+          constructor(private readonly jwt: JwtService, private readonly old: forge.pki.rsa.PrivateKey) {}
+          issue(claims: Claims) { return this.jwt.sign(claims, { algorithm: "RS256" }); }
+          seal(text: string) { return this.key.encrypt(text); }
+          open(text: string) { return this.old.decrypt(text); }
+        }
+        const share = (mine: crypto.ECDH | undefined) => mine?.computeSecret(theirs);
+        const signature = (given as crypto.Sign).sign(key);
+        function check(key: crypto.KeyObject, api: SubtleCrypto) {
+          crypto.verify("sha256", data, key, signature);
+          return api.sign({ name: "ECDSA", hash: "SHA-256" }, other, data);
+        }
+        """,
+        "8 RSA Q signature",
+        "9 RSA Q key-exchange-or-encryption",
+        "10 RSA Q key-exchange-or-encryption",
+        "12 ECDH Q key-exchange-or-encryption",
+        "13 unknown ? signature",
+        "15 unknown ? signature",
+        "16 ECDSA Q signature",
+    ),
+    (
         "code between other syntax",
         """
         import { createHash } from "crypto";
@@ -678,6 +762,38 @@ NOTHING = (
         """,
     ),
     (
+        "comparing with an old name or version",
+        """
+        import tls from "tls";
+        import { createHash, getHashes } from "crypto";
+        import jwt from "jsonwebtoken";
+        if (socket.getProtocol() === "TLSv1" || tls.DEFAULT_MIN_VERSION === "TLSv1") stop();
+        if (options.minVersion === "TLSv1" || ["TLSv1", "TLSv1.1"].includes(version)) stop();
+        switch (algorithm) { case "md5": case "RS256": stop(); }
+        createHash(name === "md5" ? "sha256" : "sha512");
+        if (getHashes().includes("md5") || jwt.decode(token).header.alg !== "RS256") stop();
+        """,
+    ),
+    (
+        "settings of the same name with another meaning",
+        """
+        const game = { minVersion: "1.0", ciphers: ["rot13"], maxVersion: 1 };
+        app.minVersion = "1.1"; puzzle.ciphers = "RSA"; plot.ecdhCurve = "smooth";
+        const safe = { minVersion: "TLSv1.2" };
+        """,
+    ),
+    (
+        "names in a member, a local variable and a caught error",
+        """
+        import { createHash } from "crypto";
+        const algorithm = "md5";
+        class Store { algorithm = "sha256"; run() { createHash(this.algorithm); } }
+        function local() { const algorithm = "sha512"; createHash(algorithm); }
+        const table = { algorithm: "sha384", createHash: 1 };
+        createHash(table.algorithm);
+        """,
+    ),
+    (
         "words that begin like a rule",
         """
         import { createHash } from "crypto";
@@ -862,6 +978,16 @@ class Details(unittest.TestCase):
         )
         self.assertEqual(self.one(code, "a.js")["api"], "pg.Pool.ssl.minVersion")
 
+    def test_a_value_from_a_call_comes_before_the_declared_type(self):
+        code = """
+            import NodeRSA from "node-rsa";
+            const seal = (key: NodeRSA, text: string) => key.encrypt(text);
+            seal(new NodeRSA({ b: 2048 }), "a");
+            """
+        entry = self.one(code)
+        self.assertEqual((entry["line"], entry["parameters"]), (3, {"key_bits": 2048}))
+        self.assertEqual(entry["purpose"], "key-exchange-or-encryption")
+
     def test_every_line_end_counts_once(self):
         code = 'const c = require("crypto");\r\n\r// two\n  c.createHash("md5")'
         entry = self.one(code.encode(), "a.cjs")
@@ -884,6 +1010,18 @@ class Details(unittest.TestCase):
             """
         )
         self.assertEqual(entry["note"], "Chosen at run time from: MD5, SHA-2.")
+
+        code = 'const N = ["md5", "sha256"]; require("crypto").createHash(N.find(test))'
+        self.assertEqual(
+            self.one(code, "a.js")["note"], "Chosen at run time from: MD5, SHA-2."
+        )
+
+    def test_a_caught_error_hides_a_constant(self):
+        code = """
+            const { createHash } = require("crypto"), name = "md5";
+            try { go(); } catch (name) { createHash(name); }
+            """
+        self.assertEqual(self.one(code, "a.js")["algorithm"], "unknown")
 
     def test_inventory_and_notes(self):
         entries, _, _ = scan(
@@ -974,6 +1112,13 @@ class Hints(unittest.TestCase):
         self.assertEqual([shown(e)[:7] for e in entries], ["2 RSA Q"])
         self.assertEqual(hints, [])
 
+    def test_a_version_of_something_else_is_no_hint(self):
+        self.assertEqual(self.kinds('const app = { minVersion: "1.2.0" };'), [])
+        self.assertEqual(
+            self.kinds('const app = { minVersion: "TLSv1.2" };'),
+            [(1, "tls", "library-default")],
+        )
+
     def test_a_row_that_nothing_reads_is_a_hint(self):
         code = """
             import { createHash } from "crypto";
@@ -984,6 +1129,8 @@ class Hints(unittest.TestCase):
             createHash(TABLE.now);
             """
         self.assertEqual(self.kinds(code), [(3, "SHA-1", "unused-name")])
+        code = 'import { createHash, Name } from "crypto"; const OLD: Name = "md5";'
+        self.assertIn((1, "MD5", "unused-name"), self.kinds(code))
 
 
 class Damaged(unittest.TestCase):
@@ -1043,6 +1190,27 @@ class Damaged(unittest.TestCase):
                 if name != "types":
                     self.assertEqual(problem, "nested-too-deeply")
                 self.assertEqual([e["algorithm"] for e in entries], ["MD5"])
+
+    def test_long_lists_are_followed_or_the_file_says_so(self):
+        for size in (60, 900, 1500):
+            names = [*(f"own-{number}" for number in range(size)), "md5"]
+            for code in (
+                f"{names}.forEach((name) => createHash(name));",
+                f"Object.values({dict.fromkeys(names, 'sha256') | {'x': 'md5'}})"
+                ".forEach((name) => createHash(name));",
+                f"const m = new Map({[[name, name] for name in names]});"
+                "createHash(m.get(x));",
+            ):
+                with self.subTest((size, code[:9])):
+                    # What one place can be chosen from has a lower limit.
+                    limit = 100 if code.startswith("const") else 1000
+                    code = 'import { createHash } from "crypto";\n' + code
+                    entries, _, found = scan(code)
+                    if size < limit:
+                        self.assertIsNone(found)
+                        self.assertIn("MD5", repr(entries))
+                    else:
+                        self.assertEqual(found, "too-complex")
 
     def test_deep_callbacks_and_long_chains_are_read(self):
         code = (

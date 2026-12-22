@@ -19,9 +19,9 @@ from .crypto_catalog import (
     Named,
 )
 from .crypto_flow import (
+    Attr,
     Lit,
     Local,
-    Many,
     Ref,
     Rows,
     Rules,
@@ -39,7 +39,6 @@ FALCON = "Falcon, whose NIST standard is not final."
 MODP = {"1": 768, "2": 1024, "5": 1536, "14": 2048, "15": 3072, "16": 4096}
 MODP |= {"17": 6144, "18": 8192}
 NODE_KEY, WEB_KEY = "crypto.KeyObject", "crypto.CryptoKey"
-MAX_PARTS = 50
 SECRET, BYTES = "crypto.Secret", "bytes"
 PEM = re.compile(r"\s*-----BEGIN (RSA|EC|DSA|DH) (?:PRIVATE KEY|PUBLIC KEY|PARAMETERS)")
 OPENSSL = re.compile(r"\s*(?:\S*/)?openssl(?:\.exe)?(?:\s|$)")
@@ -388,6 +387,7 @@ def signer(asked):
 def finish_signature(asked):
     owner = asked.owner
     if not isinstance(owner, Thing) or "place" not in owner.data:
+        operate(asked, asked.value(0), SIGNATURE)
         return
     key = asked.value(0)
     known = [k for k in keys_in(key) if k.algorithm]
@@ -663,6 +663,28 @@ TLS_SETTINGS = {
 }
 
 
+SPELLED = re.compile(r"(?:TLS|SSL)v[0-9][0-9._]*(?:_(?:client_|server_)?method)?")
+
+
+def loose_setting(asked, name):
+    """A setting on an object of unknown type. Only clear values count."""
+    value, place = asked.value(0), asked.node
+    texts = [
+        option
+        for option in options(value)
+        if isinstance(option, Lit) and isinstance(option.value, str)
+    ]
+    asked.api = f"tls.{name}"
+    if name in ("minVersion", "maxVersion", "secureProtocol"):
+        texts = [option for option in texts if SPELLED.fullmatch(option.value)]
+    elif name == "ciphers":
+        texts = [option for option in texts if "-" in option.value]
+    elif name == "ecdhCurve":
+        texts = [option for option in texts if catalog.groups(option.value)]
+    if texts:
+        TLS_SETTINGS[name](asked, merged(*texts), place)
+
+
 def tls_options(asked, value):
     """Read the TLS settings of an options object. Say whether there were any."""
     api, seen = asked.api, False
@@ -671,6 +693,7 @@ def tls_options(asked, value):
             if isinstance(option, Rows) and name in option.values:
                 setting, place = option.values[name]
                 asked.api, seen = f"{api}.{name}", True
+                asked.flow.settled.add(id(place))
                 read(asked, setting, place)
     asked.api = api
     return seen
@@ -739,6 +762,7 @@ def ssh(index):
 
 def tls_setting(name):
     def rule(asked):
+        asked.flow.settled.add(id(asked.node))
         TLS_SETTINGS[name](asked, asked.value(0), asked.node)
 
     return rule
@@ -938,15 +962,23 @@ def forge_keys(asked):
     return keys
 
 
+def own_use(asked, purpose):
+    """A method of a key. If only its type is known, the first use is the item."""
+    owner = asked.owner
+    if isinstance(owner, Thing) and owner.algorithm and not owner.uses:
+        owner.uses = (asked.report(owner.algorithm),)
+    used_for(owner, purpose)
+
+
 def forge_encrypt(asked):
     """The hash function of the padding is not a use on its own."""
-    used_for(asked.owner, EXCHANGE)
+    own_use(asked, EXCHANGE)
     for value in asked.args:
         asked.names(row(value, "md")[0])
 
 
 def forge_sign(asked):
-    used_for(asked.owner, SIGNATURE)
+    own_use(asked, SIGNATURE)
     for value in asked.args:
         for option in options(value):
             if isinstance(option, Thing) and option.kind == "node-forge.md":
@@ -981,7 +1013,7 @@ def owner_for(purpose):
     """A method of a key that shows what the key is for."""
 
     def rule(asked):
-        used_for(asked.owner, purpose)
+        own_use(asked, purpose)
 
     return rule
 
@@ -1153,6 +1185,8 @@ def each(asked):
             results.append(option.result)
     if api == "list.map":
         return Seq([value for value in results if value is not None])
+    if api == "list.find":
+        return asked.flow.picked(options(given))
     return owner if api == "list.filter" else given
 
 
@@ -1184,25 +1218,34 @@ def split(asked):
     marks = asked.texts(asked.value(0))
     if isinstance(asked.owner, Lit) and marks and marks[0]:
         parts = asked.owner.value.split(marks[0])
-        return Seq([Lit(part) for part in parts[:MAX_PARTS]])
+        return Seq([Lit(part) for part in asked.flow.some(parts)])
     return None
 
 
 def assigned(asked):
-    """Object.assign(target, ...): later objects win."""
-    values = {}
-    for value in asked.args:
+    """Object.assign(target, ...): later objects win. The target itself changes."""
+    flow, values = asked.flow, {}
+    for value in asked.args[1:]:
         for option in options(value):
             if isinstance(option, Rows):
-                values |= option.values
-    return Rows(values)
+                values.update(flow.some(option.values.items()))
+    for target in options(asked.value(0)):
+        if isinstance(target, Rows):
+            target.values.update(values)
+        else:
+            for name, (value, place) in values.items():
+                if not isinstance(place, Attr):
+                    place = Attr(place.line, place.column, None, name)
+                flow.fill(target, place, value)
+    return asked.value(0) or Rows(values)
 
 
 def new_map(asked):
     """new Map([[name, value], ...])."""
     rows = {}
     for option in options(asked.value(0)):
-        for part in option.values[:MAX_PARTS] if isinstance(option, Seq) else ():
+        parts = option.values if isinstance(option, Seq) else ()
+        for part in asked.flow.some(parts):
             if isinstance(part, Seq) and len(part.values) == 2:
                 name, value = part.values
                 if isinstance(name, Lit) and isinstance(name.value, str):
@@ -1216,8 +1259,7 @@ def from_map(asked):
     names = asked.texts(asked.value(0))
     if names:
         return merged(*(rows[name][0] for name in names if name in rows))
-    value = merged(*(value for value, _ in rows.values()))
-    return replace(value, picked=True) if isinstance(value, Many) else value
+    return asked.flow.picked(o for value, _ in rows.values() for o in options(value))
 
 
 def entries(kind):
@@ -1227,7 +1269,7 @@ def entries(kind):
         found = []
         for option in options(asked.value(0)):
             if isinstance(option, Rows):
-                for name, (value, _) in [*option.values.items()][:MAX_PARTS]:
+                for name, (value, _) in asked.flow.some(option.values.items()):
                     parts = {"values": value, "keys": Lit(name)}
                     found.append(parts.get(kind) or Seq([Lit(name), value]))
         return Seq(found)
@@ -1601,6 +1643,11 @@ CALLS = Calls(
         "crypto.createVerify": signer,
         "crypto.Sign.sign": finish_signature,
         "crypto.Sign.verify": finish_signature,
+        **{
+            f"crypto.{kind}.{verb}": owner_for(EXCHANGE)
+            for kind in ("ECDH", "DiffieHellman")
+            for verb in ("generateKeys", "computeSecret")
+        },
         "crypto.createECDH": curve_exchange,
         **dict.fromkeys(
             (
@@ -1971,6 +2018,24 @@ BUILTINS = {
     "KJUR": "jsrsasign.KJUR",
     "KEYUTIL": "jsrsasign.KEYUTIL",
     "SparkMD5": "spark-md5",
+}
+# What a value is whose type is all that the file shows.
+TYPES = {
+    "crypto.KeyObject": lambda: Thing(NODE_KEY),
+    "crypto.Sign": lambda: Thing("crypto.Sign"),
+    "crypto.Verify": lambda: Thing("crypto.Sign"),
+    "crypto.ECDH": lambda: Thing("crypto.ECDH", "ECDH"),
+    "crypto.DiffieHellman": lambda: Thing("crypto.DiffieHellman", "DH"),
+    "node-rsa": lambda: Thing("node-rsa.Key", "RSA"),
+    "elliptic.ec": lambda: Thing("elliptic.Key", "EC"),
+    "elliptic.ec.KeyPair": lambda: Thing("elliptic.Key", "EC"),
+    "elliptic.eddsa": lambda: Thing("elliptic.Key", "EdDSA"),
+    "node-forge.pki.Certificate": lambda: Thing("node-forge.Certificate"),
+    **{
+        f"node-forge.pki.{name}": lambda: Thing("node-forge.Key", "RSA")
+        for name in ("PrivateKey", "PublicKey", "rsa.PrivateKey", "rsa.PublicKey")
+    },
+    "ssh2.Client": lambda: Thing("ssh2.Client"),
 }
 MODULES = {
     "crypto-browserify": "crypto",

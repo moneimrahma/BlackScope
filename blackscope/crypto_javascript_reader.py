@@ -5,6 +5,8 @@ follows is still read. Function bodies are read later, so that code with many ca
 does not become a deep recursion.
 """
 
+from dataclasses import dataclass, field
+
 from .crypto_analysis import BROKEN, NESTED
 from .crypto_flow import (
     Assign,
@@ -20,6 +22,7 @@ from .crypto_flow import (
     Index,
     Join,
     Name,
+    Node,
     Other,
     Return,
     Table,
@@ -63,6 +66,21 @@ TYPE_WORDS = frozenset(
 OPENERS = ("(", "[", "{", "`", "<jsx", "${")
 
 
+@dataclass(slots=True)
+class Typed(Node):
+    """A value with the type that is written beside it."""
+
+    value: Node = None
+    type: Node = None
+
+
+@dataclass(slots=True)
+class Known(Node):
+    """Names of var declarations in inner blocks. The whole function knows them."""
+
+    names: list = field(default_factory=list)
+
+
 def is_name(what):
     """Names start with a letter, $, _ or #. The kinds of other tokens have a space."""
     return what[:1].isalpha() and what[-1] != " " or what[:1] in ("$", "_", "#")
@@ -81,15 +99,21 @@ class Reader:
         self.chosen = False  # between ? and : of a conditional expression
         self.later, self.spilled, self.hoisted = [], [], []
         self.unclear = self.nested = False
+        self.inside, self.wide = 0, []  # inner blocks, and the var names in them
         self.heritage = 0, -1  # where the last class header was looked for
 
     def read(self):
-        body = self.block(self.size)
+        body = self.function_block(self.size)
         while self.later:
             function, start, end, self.level = self.later.pop()
             self.i, self.depth, self.chosen = start, 0, False
-            function.body += self.block(end)
+            function.body += self.function_block(end)
         return body
+
+    def function_block(self, end):
+        self.inside, self.wide = 0, []
+        body = self.block(end)
+        return [Known(names=self.wide), *body] if self.wide else body
 
     def problem(self):
         if self.nested:
@@ -207,7 +231,9 @@ class Reader:
     def braces(self):
         end = self.match[self.i]
         self.i += 1
+        self.inside += 1
         body = self.block(end)
+        self.inside -= 1
         self.i = min(end + 1, self.size)
         return self.scope(body)
 
@@ -241,6 +267,7 @@ class Reader:
         place = self.at(start)
         self.i += 1
         types = what[self.i] == "type" and what[self.i + 1] not in ("from", ",", "=")
+        kinds = []
         if types or what[self.i] in ("defer", "source") and what[self.i + 1] != "from":
             self.i += 1
         if what[self.i + 1] == "=" and is_name(what[self.i]):
@@ -253,7 +280,7 @@ class Reader:
         while self.i < end and what[self.i] not in (STRING, ";"):
             word = what[self.i]
             if word == "{":
-                names += self.imported(self.i + 1, self.match[self.i])
+                names += self.imported(self.i + 1, self.match[self.i], kinds)
                 braces = True
             elif word == "*" and what[self.i + 1] == "as":
                 names.append((what[self.i + 2], ""))
@@ -267,13 +294,21 @@ class Reader:
         self.i += 1
         if what[self.i] in ("with", "assert") and what[self.i + 1] == "{":
             self.i = self.skip(self.i + 1)
-        if module is None or types or braces and not names:
+        if types:
+            kinds, names = names + kinds, []
+        if module is None:
             return None
-        if not names:
+        # A type alone is no use of a library, but says what a value is.
+        items = [
+            Assign(*place, Name(*place, n), Typed(type=Const(value=module + t)), True)
+            for n, t in kinds
+        ]
+        if not names and not braces and not types:
             return Import(*place, "import of " + module, module, module)
-        return Other(items=[Import(*place, n, module + t, module) for n, t in names])
+        items += [Import(*place, n, module + t, module) for n, t in names]
+        return Block(body=items) if items else None
 
-    def imported(self, i, end):
+    def imported(self, i, end, kinds):
         """The names in the braces of an import, with what they stand for."""
         what, names = self.what, []
         while i < end:
@@ -282,7 +317,10 @@ class Reader:
                 i += 1
             part = what[first:i]
             i += 1
-            if not part or part[0] == "type" and part[1:] and part[1] != "as":
+            if not part:
+                continue
+            if part[0] == "type" and part[1:] and part[1] != "as":
+                kinds.append((part[-1], f".{part[1]}"))
                 continue
             known = self.values[first] if part[0] == STRING else part[0]
             names.append((part[-1], f".{known}"))
@@ -298,10 +336,25 @@ class Reader:
             return NotImplemented
         if after in ("in", "of", "instanceof"):
             return NotImplemented
+        wide = what[self.i] == "var"
         self.i += 1
-        return self.declared(end)
+        return self.declared(end, wide=wide)
 
-    def declared(self, end, each=False):
+    def widen(self, node):
+        """A var in an inner block belongs to the whole function."""
+        waiting = [node.target] if isinstance(node, Assign) else []
+        if waiting:
+            node.declares = False
+        while waiting:
+            target = waiting.pop()
+            if isinstance(target, Name):
+                self.wide.append(target.name)
+            elif isinstance(target, Table):
+                waiting += [item for _, item in target.pairs]
+            elif isinstance(target, Group):
+                waiting += target.items
+
+    def declared(self, end, each=False, wide=False):
         """The variables behind const, let or var. each: in the head of a loop."""
         what, items, height = self.what, [], 0
         while self.i < end:
@@ -309,8 +362,7 @@ class Reader:
             height = max(height, self.height)
             if what[self.i] == "!":
                 self.i += 1
-            if what[self.i] == ":" and self.typed:
-                self.i = self.type_end(self.i + 1, end)
+            kind = self.annotation(end)
             if each and what[self.i] in ("of", "in"):
                 self.i += 1
                 value = Index(base=self.expression(end))
@@ -318,11 +370,19 @@ class Reader:
             elif what[self.i] == "=":
                 self.i += 1
                 value = self.assign(end)
+                if kind:
+                    value = Typed(value=value, type=kind)
                 items.append(self.set(target, value, declares=True))
-            elif target is not None and not each:
-                items.append(self.set(target, None, declares=True))
+            elif (
+                target is not None and not each and (kind or not (wide and self.inside))
+            ):
+                value = Typed(type=kind) if kind else None
+                items.append(self.set(target, value, declares=True))
             height = max(height, self.height)
             items += more
+            if wide and self.inside:
+                for item in items:
+                    self.widen(item)
             if what[self.i] != ",":
                 break
             self.i += 1
@@ -538,7 +598,9 @@ class Reader:
 
     def body(self, end):
         """The one statement of an if or a loop."""
+        self.inside += 1
         node = self.statement(end)
+        self.inside -= 1
         spare = self.height
         return self.low(Block(body=[node] if node else [], scoped=True), spare + 1)
 
@@ -574,8 +636,11 @@ class Reader:
         if what[self.i] in ("const", "let", "var", "using") and (
             after in ("{", "[") or is_name(after)
         ):
+            wide = what[self.i] == "var"
             self.i += 1
-            items.append(self.declared(close, each=True))
+            self.inside += 1
+            items.append(self.declared(close, each=True, wide=wide))
+            self.inside -= 1
         elif self.i < close and what[self.i] != ";":
             items.append(self.expression(close))
             if what[self.i] == "of" and self.i < close:
@@ -611,15 +676,21 @@ class Reader:
         return self.low(Block(body=[body, test]), max(height, self.height) + 1)
 
     def _try(self, end):
-        what, items, height = self.what, [], 0
+        what, items, height, caught = self.what, [], 0, []
         self.i += 1
         while self.i < end:
             if what[self.i] == "{":
-                items.append(self.braces())
-                height = max(height, self.height)
+                node = self.braces()
+                if caught and isinstance(node, Block):
+                    node.body[:0] = caught
+                items.append(node)
+                height, caught = max(height, self.height), []
             if what[self.i] == "catch":
                 self.i += 1
                 if what[self.i] == "(":
+                    if is_name(what[self.i + 1]):
+                        name = Name(*self.at(self.i + 1), what[self.i + 1])
+                        caught = [Assign(name.line, name.column, name, None, True)]
                     self.i = self.skip()
             elif what[self.i] == "finally":
                 self.i += 1
@@ -726,14 +797,26 @@ class Reader:
 
     def annotation(self, end):
         """Step over a type. One that is a single name can say what a value is."""
-        start = self.i + 1
         if self.what[self.i] != ":" or not self.typed:
             return None
+        start = self.i + 1
         self.i = self.type_end(start, end)
-        word = self.what[start]
-        if self.i == start + 1 and word[:1].isupper() and is_name(word):
-            return Name(*self.at(start), word)
-        return None
+        return self.type_name(start, self.i)
+
+    def type_name(self, i, end):
+        """The name of a type such as A, a.B, A<T> or A | undefined."""
+        what, start = self.what, i
+        node = Name(*self.at(i), what[i]) if is_name(what[i]) else None
+        i += 1
+        while node and i + 1 < end and what[i] == "." and i < start + 12:
+            node = Attr(node.line, node.column, node, what[i + 1])
+            i += 2
+        if i < end and what[i] == "<":
+            i = self.angle_end(i)
+        while i + 1 < end and what[i] == "|" and what[i + 1] in ("undefined", "null"):
+            i += 2
+        name = what[start] if isinstance(node, Name) else ""
+        return node if node and i >= end and not name[:1].islower() else None
 
     # Expressions
 
@@ -835,7 +918,12 @@ class Reader:
                 if what[self.i + 1] == "const":
                     self.i += 2
                 else:
-                    self.i = self.type_end(self.i + 1, end)
+                    start = self.i + 1
+                    self.i = self.type_end(start, end)
+                    kind = self.type_name(start, self.i)
+                    if kind and not marks:
+                        items = [self.low(Typed(value=items[0], type=kind), height + 1)]
+                        height = self.height
                 continue
             if mark not in LEVEL:
                 break
@@ -1293,11 +1381,14 @@ class Reader:
             height = max(height, self.height)
             if what[self.i] == "?":
                 self.i += 1
-            default = self.annotation(close)
+            kind = self.annotation(close)
+            default = Typed(type=kind) if kind else None
             if what[self.i] == "=" and self.i < close:
                 self.i += 1
                 default = self.assign(close)
                 height = max(height, self.height)
+                if kind:
+                    default = Typed(value=default, type=kind)
             if isinstance(target, Name):
                 name = target.name
             else:
@@ -1398,10 +1489,13 @@ class Reader:
             body.append(node)
             self.height = max(height, self.height)
             return
-        value = self.annotation(close)
+        kind = self.annotation(close)
+        value = Typed(type=kind) if kind else None
         if what[self.i] == "=" and self.i < close:
             self.i += 1
             value = self.assign(close)
+            if kind:
+                value = Typed(value=value, type=kind)
         if value is not None:
             if isinstance(key, Const) and isinstance(key.value, str):
                 target = Name(key.line, key.column, key.value)
