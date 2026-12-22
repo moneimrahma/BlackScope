@@ -1,0 +1,108 @@
+{
+ "version": 1,
+ "split": "held-out",
+ "contract": {
+  "version": "1.4",
+  "sha256": "f7b32aec01e7df6ec9c5f85a75952d177fde63b5118b0d2d1dacfdc97f02d36c"
+ },
+ "addition_to": {
+  "file": "held-out/glacier-backup.json",
+  "sha256": "e64064235ee12348cd2265e339dffdae0b8636ca4b12d878db07189217e3e565"
+ },
+ "id": "glacier-backup",
+ "items": [
+  {
+   "file": "seal/seal.go",
+   "line": 61,
+   "lines": [
+    61
+   ],
+   "language": "Go",
+   "algorithm": "ML-KEM-768+X25519",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [
+    "hybrid"
+   ],
+   "ruling": 3
+  },
+  {
+   "file": "seal/seal.go",
+   "line": 61,
+   "lines": [
+    61
+   ],
+   "language": "Go",
+   "algorithm": "X25519",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": [
+    "fallback"
+   ],
+   "ruling": 3
+  },
+  {
+   "file": "seal/plan.go",
+   "line": 19,
+   "lines": [
+    19
+   ],
+   "language": "Go",
+   "algorithm": "SHA-1",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [],
+   "ruling": 2
+  }
+ ],
+ "negatives": [
+  {
+   "file": "main.go",
+   "line": 26,
+   "kind": "later use",
+   "language": "Go",
+   "ruling": 9
+  },
+  {
+   "file": "seal/seal.go",
+   "line": 27,
+   "kind": "later use",
+   "language": "Go",
+   "ruling": 9
+  }
+ ],
+ "unscored": [],
+ "skipped": [],
+ "changed": []
+}

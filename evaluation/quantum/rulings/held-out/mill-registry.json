@@ -1,0 +1,133 @@
+{
+ "version": 1,
+ "split": "held-out",
+ "contract": {
+  "version": "1.4",
+  "sha256": "f7b32aec01e7df6ec9c5f85a75952d177fde63b5118b0d2d1dacfdc97f02d36c"
+ },
+ "addition_to": {
+  "file": "held-out/mill-registry.json",
+  "sha256": "7fcc15690a47363c7f8ed2f301f39c9e8545c2714d24f97ea16a58ac1078f908"
+ },
+ "id": "mill-registry",
+ "items": [
+  {
+   "file": "registry/channel.py",
+   "line": 10,
+   "lines": [
+    10
+   ],
+   "language": "Python",
+   "algorithm": "X25519",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": [
+    "combined-by-hand"
+   ],
+   "ruling": 4
+  },
+  {
+   "file": "registry/channel.py",
+   "line": 12,
+   "lines": [
+    12
+   ],
+   "language": "Python",
+   "algorithm": "ML-KEM",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "unknown_accepted": true,
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [
+    "combined-by-hand"
+   ],
+   "ruling": 4
+  },
+  {
+   "file": "registry/algorithms.py",
+   "line": 30,
+   "lines": [
+    30
+   ],
+   "language": "Python",
+   "algorithm": "SHA-1",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature",
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [
+    "wrapper"
+   ],
+   "ruling": 9
+  }
+ ],
+ "negatives": [
+  {
+   "file": "registry/packages.py",
+   "line": 6,
+   "kind": "table or reference",
+   "language": "Python",
+   "ruling": 10
+  },
+  {
+   "file": "registry/channel.py",
+   "line": 11,
+   "kind": "later use",
+   "language": "Python",
+   "ruling": 4
+  },
+  {
+   "file": "registry/algorithms.py",
+   "line": 26,
+   "kind": "wrapper call",
+   "language": "Python",
+   "ruling": 9
+  },
+  {
+   "file": "tests/test_firmware.py",
+   "line": 10,
+   "kind": "wrapper call",
+   "language": "Python",
+   "ruling": 9
+  }
+ ],
+ "unscored": [],
+ "skipped": [
+  {
+   "path": "registry/_vendor/tinymd5.py",
+   "reason": "vendored-in-source",
+   "expect": "skipped",
+   "ruling": 13
+  }
+ ],
+ "changed": []
+}

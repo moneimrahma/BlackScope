@@ -1,0 +1,54 @@
+{
+ "version": 1,
+ "split": "development",
+ "contract": {
+  "version": "1.4",
+  "sha256": "f7b32aec01e7df6ec9c5f85a75952d177fde63b5118b0d2d1dacfdc97f02d36c"
+ },
+ "addition_to": {
+  "file": "development/tide-ledger.json",
+  "sha256": "9da5c4c9af6ff9415a03ae6c50bac5f0fc9bda0560032ba321d9d87200c9f44d"
+ },
+ "id": "tide-ledger",
+ "items": [],
+ "negatives": [
+  {
+   "file": "src/keys.js",
+   "line": 4,
+   "kind": "table or reference",
+   "language": "JavaScript and TypeScript",
+   "ruling": 10
+  },
+  {
+   "file": "src/sign.js",
+   "line": 9,
+   "kind": "later use",
+   "language": "JavaScript and TypeScript",
+   "ruling": 9
+  },
+  {
+   "file": "src/sign.js",
+   "line": 14,
+   "kind": "later use",
+   "language": "JavaScript and TypeScript",
+   "ruling": 9
+  },
+  {
+   "file": "src/exchange.ts",
+   "line": 13,
+   "kind": "later use",
+   "language": "JavaScript and TypeScript",
+   "ruling": 9
+  },
+  {
+   "file": "src/exchange.ts",
+   "line": 17,
+   "kind": "later use",
+   "language": "JavaScript and TypeScript",
+   "ruling": 9
+  }
+ ],
+ "unscored": [],
+ "skipped": [],
+ "changed": []
+}

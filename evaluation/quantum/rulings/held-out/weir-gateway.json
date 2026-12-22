@@ -1,0 +1,342 @@
+{
+ "version": 1,
+ "split": "held-out",
+ "contract": {
+  "version": "1.4",
+  "sha256": "f7b32aec01e7df6ec9c5f85a75952d177fde63b5118b0d2d1dacfdc97f02d36c"
+ },
+ "addition_to": {
+  "file": "held-out/weir-gateway.json",
+  "sha256": "e297dd432accff1c2d34681704e82758d735e1f1111733b0f723727ba16e581f"
+ },
+ "id": "weir-gateway",
+ "items": [
+  {
+   "file": "nginx/conf.d/public.conf",
+   "line": 38,
+   "lines": [
+    38
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "ML-KEM-768+X25519",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [
+    "hybrid"
+   ],
+   "ruling": 3
+  },
+  {
+   "file": "nginx/conf.d/public.conf",
+   "line": 38,
+   "lines": [
+    38
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "X25519",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": [
+    "fallback"
+   ],
+   "ruling": 3
+  },
+  {
+   "file": "nginx/conf.d/upstream.conf",
+   "line": 4,
+   "lines": [
+    4
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "RSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": [
+    "suite"
+   ],
+   "ruling": 7
+  },
+  {
+   "file": "openssl/weir.cnf",
+   "line": 21,
+   "lines": [
+    21
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "library-default",
+   "kind": "hint",
+   "ruling": 6
+  },
+  {
+   "file": "ssh/sshd_config",
+   "line": 9,
+   "lines": [
+    9
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "HMAC",
+   "kind": "inventory",
+   "ruling": 1
+  },
+  {
+   "file": "ssh/ssh_config",
+   "line": 13,
+   "lines": [
+    13
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "sntrup761x25519",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [
+    "hybrid"
+   ],
+   "ruling": 5
+  },
+  {
+   "file": "ssh/ssh_config",
+   "line": 16,
+   "lines": [
+    16
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "mlkem768x25519",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [
+    "hybrid"
+   ],
+   "ruling": 3
+  },
+  {
+   "file": "ssh/ssh_config",
+   "line": 16,
+   "lines": [
+    16
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "X25519",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": [
+    "fallback"
+   ],
+   "ruling": 3
+  },
+  {
+   "file": "keys/locked.pem",
+   "line": 1,
+   "lines": [
+    1
+   ],
+   "language": "Certificates and keys",
+   "algorithm": null,
+   "kind": "cryptography",
+   "classes": [
+    "unknown"
+   ],
+   "finding": null,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [],
+   "ruling": 11
+  },
+  {
+   "file": "keys/dh.pem",
+   "line": 1,
+   "lines": [
+    1
+   ],
+   "language": "Certificates and keys",
+   "algorithm": "DH-2048",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": [],
+   "ruling": 11
+  },
+  {
+   "file": "nginx/conf.d/public.conf",
+   "line": 22,
+   "lines": [
+    22
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "RSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": [
+    "suite"
+   ],
+   "ruling": 7
+  },
+  {
+   "file": "apache/weir-ssl.conf",
+   "line": 18,
+   "lines": [
+    18
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "RSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": [
+    "suite"
+   ],
+   "ruling": 7
+  }
+ ],
+ "negatives": [
+  {
+   "file": "nginx/conf.d/public.conf",
+   "line": 29,
+   "kind": "TLS 1.2 with a named group",
+   "language": "TLS and SSH settings",
+   "ruling": 6
+  },
+  {
+   "file": "ssh/sshd_config",
+   "line": 4,
+   "kind": "path",
+   "language": "TLS and SSH settings",
+   "ruling": 11
+  },
+  {
+   "file": "ssh/ssh_config",
+   "line": 5,
+   "kind": "path",
+   "language": "TLS and SSH settings",
+   "ruling": 11
+  }
+ ],
+ "unscored": [
+  {
+   "file": "apache/weir-ssl.conf",
+   "line": 2,
+   "question": "tls12-allowed"
+  }
+ ],
+ "skipped": [
+  {
+   "path": "ssh/authorized_keys",
+   "reason": "other",
+   "expect": "unscored"
+  },
+  {
+   "path": "notes/openssl.txt",
+   "reason": "documentation",
+   "expect": "skipped",
+   "ruling": 13
+  }
+ ],
+ "changed": [
+  {
+   "file": "nginx/conf.d/public.conf",
+   "line": 22,
+   "ruling": 7,
+   "why": "the suite also means RSA key transport"
+  },
+  {
+   "file": "apache/weir-ssl.conf",
+   "line": 18,
+   "ruling": 7,
+   "why": "the suite also means RSA key transport"
+  }
+ ]
+}

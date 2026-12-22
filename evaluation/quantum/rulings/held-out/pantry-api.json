@@ -1,0 +1,102 @@
+{
+ "version": 1,
+ "split": "held-out",
+ "contract": {
+  "version": "1.4",
+  "sha256": "f7b32aec01e7df6ec9c5f85a75952d177fde63b5118b0d2d1dacfdc97f02d36c"
+ },
+ "addition_to": {
+  "file": "held-out/pantry-api.json",
+  "sha256": "1544763d05da4d74e1e2d7737bcd05d0ce5c46c0c10f124f0c696fe049d29809"
+ },
+ "id": "pantry-api",
+ "items": [
+  {
+   "file": "lib-src/webhooks.js",
+   "line": 7,
+   "lines": [
+    7
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "RSA-SHA1",
+   "kind": "hint",
+   "ruling": 10
+  },
+  {
+   "file": "lib-src/webhooks.js",
+   "line": 23,
+   "lines": [
+    23
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": null,
+   "kind": "cryptography",
+   "classes": [
+    "unknown"
+   ],
+   "finding": null,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [],
+   "ruling": 8
+  },
+  {
+   "file": "lib-src/tokens.js",
+   "line": 18,
+   "lines": [
+    18
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "SHA-1",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [],
+   "ruling": 2
+  },
+  {
+   "file": "tools/sign.js",
+   "line": 6,
+   "lines": [
+    6
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "openssl",
+   "kind": "hint",
+   "ruling": 11
+  }
+ ],
+ "negatives": [
+  {
+   "file": "lib-src/webhooks.js",
+   "line": 19,
+   "kind": "later use",
+   "language": "JavaScript and TypeScript",
+   "ruling": 9
+  },
+  {
+   "file": "lib-src/webhooks.js",
+   "line": 31,
+   "kind": "wrapper call",
+   "language": "JavaScript and TypeScript",
+   "ruling": 9
+  }
+ ],
+ "unscored": [],
+ "skipped": [],
+ "changed": []
+}

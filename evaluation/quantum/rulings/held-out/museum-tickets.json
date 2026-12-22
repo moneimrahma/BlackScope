@@ -1,0 +1,116 @@
+{
+ "version": 1,
+ "split": "held-out",
+ "contract": {
+  "version": "1.4",
+  "sha256": "f7b32aec01e7df6ec9c5f85a75952d177fde63b5118b0d2d1dacfdc97f02d36c"
+ },
+ "addition_to": {
+  "file": "held-out/museum-tickets.json",
+  "sha256": "2e32d2b41bebb9f538fab7b0e17af26e219f2b5bc8c808ea8b0acae17c0b79f2"
+ },
+ "id": "museum-tickets",
+ "items": [
+  {
+   "file": "src/main/java/example/museum/tickets/Gates.java",
+   "line": 28,
+   "lines": [
+    28
+   ],
+   "language": "Java",
+   "algorithm": "library-default",
+   "kind": "hint",
+   "ruling": 6
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/Gates.java",
+   "line": 49,
+   "lines": [
+    49
+   ],
+   "language": "Java",
+   "algorithm": "Blowfish",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption",
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [],
+   "ruling": 12
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/Gates.java",
+   "line": 73,
+   "lines": [
+    73
+   ],
+   "language": "Java",
+   "algorithm": "HMAC",
+   "kind": "inventory",
+   "ruling": 1
+  }
+ ],
+ "negatives": [
+  {
+   "file": "src/main/java/example/museum/tickets/TicketMint.java",
+   "line": 25,
+   "kind": "table or reference",
+   "language": "Java",
+   "ruling": 10
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/TicketMint.java",
+   "line": 26,
+   "kind": "table or reference",
+   "language": "Java",
+   "ruling": 10
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/TicketMint.java",
+   "line": 55,
+   "kind": "later use",
+   "language": "Java",
+   "ruling": 9
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/TicketMint.java",
+   "line": 62,
+   "kind": "later use",
+   "language": "Java",
+   "ruling": 9
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/TicketMint.java",
+   "line": 69,
+   "kind": "later use",
+   "language": "Java",
+   "ruling": 9
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/TicketMint.java",
+   "line": 74,
+   "kind": "later use",
+   "language": "Java",
+   "ruling": 9
+  },
+  {
+   "file": "src/main/java/example/museum/tickets/Loans.java",
+   "line": 22,
+   "kind": "later use",
+   "language": "Java",
+   "ruling": 9
+  }
+ ],
+ "unscored": [],
+ "skipped": [],
+ "changed": []
+}
