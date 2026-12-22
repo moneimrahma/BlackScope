@@ -185,6 +185,10 @@ REASONS = {
         "There is no directory you can open at the path you gave.",
         "Check the path, then repeat the command.",
     ),
+    "Name the directory to read": (
+        "The name of the directory is empty. BlackScope does not guess which one you mean.",
+        "Give the directory that holds the code.",
+    ),
     "That is not a directory you can read": (
         "A scan needs a directory, not a single file.",
         "Give the directory that holds the code.",
