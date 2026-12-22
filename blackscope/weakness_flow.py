@@ -9,6 +9,7 @@ with its own arguments, so two callers do not mix.
 import re
 import time
 from collections import defaultdict, deque
+from itertools import takewhile
 
 from . import stopping, weakness_registry, weakness_units
 from .weakness import CHECK, FOUND, MAX_STEPS, Step, Weakness
@@ -28,7 +29,9 @@ GIVEN = "The function hands it back"
 LEADS = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#\\]+[/?#]")
 # Reads one entry of what it is called on.
 READS = frozenset(("get", "pop", "getlist", "get_all", "getAll"))
-WRITTEN = ("const", "unit", "class", "new", "name")
+WRITTEN = ("const", "unit", "class", "new", "name", "schema", "pattern", "module")
+# x.startsWith("/") && !x.startsWith("//")
+SLASHES = frozenset(("begins with /", "does not begin with //"))
 
 
 def wants(path, head):
@@ -43,9 +46,11 @@ def read(file):
 
 def rules():
     """{language: Rules}, with what detectors add in EXTRA."""
+    from .weakness_javascript import RULES as JAVASCRIPT
     from .weakness_python_rules import RULES as PYTHON
 
-    found = {PYTHON.language: PYTHON}
+    found = {PYTHON.language: PYTHON, JAVASCRIPT.language: JAVASCRIPT}
+    found["typescript"] = JAVASCRIPT
     for detector in weakness_registry.DETECTORS:
         for language, more in getattr(detector, "EXTRA", {}).items():
             found[language] = together(found.get(language, Rules(language)), more)
@@ -56,7 +61,10 @@ def together(first, second):
     def tables(name):
         return {**getattr(first, name), **getattr(second, name)}
 
-    names = ("sources", "cleaners", "guards", "kinds", "handlers", "params", "gives")
+    names = (
+        *("sources", "cleaners", "guards", "kinds", "handlers", "params", "gives"),
+        *("special", "proofs", "hands"),
+    )
     merged = Rules(first.language, **{name: tables(name) for name in names})
     for name in ("sinks", "assigned"):
         table = defaultdict(tuple)
@@ -66,6 +74,7 @@ def together(first, second):
         setattr(merged, name, dict(table))
     merged.drops = first.drops | second.drops
     merged.plain = first.plain | second.plain
+    merged.starts = first.starts or second.starts
     return merged
 
 
@@ -122,6 +131,8 @@ class Flow:
         # Names that a language has resolved itself.
         self.linked = getattr(project, "linked", {})
         self.inputs = self.entries()
+        for start in {r.starts for r in self.rules.values() if r.starts}:
+            self.inputs |= start(self)
 
     # Order of work
 
@@ -340,8 +351,7 @@ class Flow:
     def based(self, unit, base, depth):
         kind = base[0]
         if kind == "call":
-            owner = self.units[base[1]]
-            if owner is not unit:
+            if base[1] != self.unit:
                 self.use("call", base[1], base[2])
             return self.results.get((base[1], base[2]), {})
         if kind == "var":
@@ -359,6 +369,9 @@ class Flow:
         owner, number = self.units[base[1]], base[2]
         source = self.inputs.get((base[1], number))
         line = owner.line
+        if isinstance(source, str):
+            found[entry(("name", source))] = ()
+            return found
         if source is not None:
             step = Step(owner.id[0], line, source.what)
             return {entry(("input", source.kind, owner.id[0], line)): (step,)}
@@ -397,9 +410,21 @@ class Flow:
         """Look up names, and fields of objects of the project."""
         at, base, path, exact, lead, clean = item
         if base[0] == "name":
-            for base2, path2, at2 in self.name(unit, base[1], path, depth):
-                key = (*at, *at2), base2, path2, exact, lead, clean
-                yield key
+            for inner in self.name(unit, base[1], path, depth):
+                yield from self.compose((at, None, (), exact, lead, clean), inner)
+            return
+        if base[0] == "module" and exact:
+            names = [*takewhile(str.isidentifier, path)]
+            target = self.project.names.exported(base[1], ".".join(names))
+            if target is not None and target.path is None:
+                rules = self.language(unit)
+                full = self.named(rules, target.name, path[len(names) :])
+                yield at, self.source(rules, full, unit), (), exact, lead, clean
+            elif target is not None and target.name:
+                for inner in self.own(target, path[len(names) :], False, depth):
+                    yield from self.compose((at, None, (), exact, lead, clean), inner)
+            else:
+                yield item
             return
         if base[0] == "new" and path and exact:
             method = self.method(base[1:], path[0])
@@ -409,19 +434,21 @@ class Flow:
                 for inner in [*some]:
                     outer = at, None, path[1:], exact, lead, clean
                     for found in self.compose(outer, inner):
-                        if found[1][0] != "new" or not found[2]:
+                        if found[1][0] not in ("new", "name") or not found[2]:
                             yield found
+                        elif depth < MAX_DEPTH:
+                            yield from self.normal(unit, found, depth + 4)
         yield item
 
     def name(self, unit, name, path, depth):
-        """What a written name with a path is: (base, path, place in the value)."""
+        """The entries that a written name with a path stands for."""
         rules = self.language(unit)
         if name in self.linked:
             yield from self.own(self.linked[name], path, False, depth)
             return
         if name.startswith("library:"):
             full = self.named(rules, name[8:], path)
-            yield self.source(rules, full, unit), (), ()
+            yield entry(self.source(rules, full, unit))
             return
         whole = [name]
         for key in path:
@@ -434,10 +461,10 @@ class Flow:
         target = self.project.resolve(unit.id[0], text.removesuffix("()"))
         if target is None:
             full = self.named(rules, name, path)
-            yield self.source(rules, full, unit), (), ()
+            yield entry(self.source(rules, full, unit))
         elif target.path is None:
             full = self.named(rules, target.name + "()" * called, rest)
-            yield self.source(rules, full, unit), (), ()
+            yield entry(self.source(rules, full, unit))
         else:
             yield from self.own(target, rest, called, depth)
 
@@ -449,12 +476,12 @@ class Flow:
         first, _, inner = target.name.partition(".")
         path = (*(inner.split(".") if inner else ()), *rest)
         if target.name in facts.names and not rest and "." in target.name:
-            yield ("unit", (target.path, facts.names[target.name])), (), ()
+            yield entry(("unit", (target.path, facts.names[target.name])))
         elif first in facts.classes:
             kind = "new" if called else "class"
-            yield (kind, target.path, first), path, ()
+            yield entry((kind, target.path, first), path)
         elif first in facts.names and first not in facts.units[0].vars:
-            yield ("unit", (target.path, facts.names[first])), path, ()
+            yield entry(("unit", (target.path, facts.names[first])), path)
         elif first in facts.units[0].vars and depth < MAX_DEPTH:
             self.use("var", (target.path, 0), first)
             module = facts.units[0]
@@ -465,11 +492,12 @@ class Flow:
                         yield self.read_name(module, found)
 
     def read_name(self, unit, item):
-        at, base, path, *_ = item
+        at, base, path, exact, lead, clean = item
         if base[0] == "name" and path:
             rules = self.language(unit)
-            return self.source(rules, self.named(rules, base[1], path), unit), (), at
-        return base, path, at
+            base = self.source(rules, self.named(rules, base[1], path), unit)
+            return at, base, (), exact, lead, clean
+        return item
 
     @staticmethod
     def named(rules, name, path):
@@ -495,7 +523,7 @@ class Flow:
             return clean
         found = set()
         for label in clean:
-            if isinstance(label, str):
+            if isinstance(label, str) or label[0] == "not":
                 found.add(label)
             elif label in self.tests:
                 found |= self.tests[label]
@@ -525,6 +553,9 @@ class Flow:
                 found |= self.labels(callee, some, depth + 1)
             elif target[0] == "name" and kind == "test":
                 for name in (target[1], "*." + target[1].rpartition(".")[2]):
+                    proof = rules.proofs.get(name)
+                    if proof:
+                        found |= proof(self, unit, site, argument, holds[0], depth)
                     guard = rules.guards.get(name)
                     fits = guard and argument in (guard.arg, guard.name)
                     if fits and guard.holds == holds[0]:
@@ -597,6 +628,10 @@ class Flow:
                 found["name", "?." + self.last(site)] = item
             elif base[0] == "name":
                 found[base] = None
+            elif base[0] == "pattern" and path:
+                found["name", "~pattern." + path[-1]] = before
+        if not found and site.name:
+            found["name", "?." + site.name] = None
         known = [t for t in found if t[0] != "name" or not t[1].startswith("?")]
         if known:
             found = {t: found[t] for t in known}
@@ -729,7 +764,7 @@ class Flow:
             facts = {
                 item: ()
                 for item in value
-                if item[1][0] in ("name", "unit", "class", "new") and item[3]
+                if item[1][0] in WRITTEN and item[1][0] != "const" and item[3]
             }
             self.grow(self.facts, (target, number), facts, "facts", target, number)
         self.use("returns", target)
@@ -798,6 +833,13 @@ class Flow:
             return {}
         sinks = self.first(rules.sinks, names)
         self.sink(unit, site, sinks, args, named)
+        special = self.first(rules.special, names)
+        some = special and special(self, unit, site, receiver, args, named)
+        if some is not None:
+            return some
+        hands = self.first(rules.hands, names)
+        if hands:
+            return self.handed_over(unit, site, args, hands)
         cleaner = self.first(rules.cleaners, names)
         own = None if unknown else rules.kinds.get(name + "()", name + "()")
         result = {}
@@ -855,6 +897,8 @@ class Flow:
     @staticmethod
     def object(site):
         """The value before the dot of a call."""
+        if site.before is not None:
+            return site.before
         return frozenset(
             (at, base, path[:-1], exact, lead, clean)
             for at, base, path, exact, lead, clean in site.func
@@ -884,6 +928,19 @@ class Flow:
                 if item[1][0] in ("input", "param"):
                     add(result, item, trail)
 
+    def handed_over(self, unit, site, args, hands):
+        """A library calls the function it was given with objects of its own."""
+        given, result = [], {}
+        for one in hands:
+            source = one if isinstance(one, tuple) else ("name", one)
+            given.append(({entry(source): ()} if one else {}, False))
+        for value, _ in args:
+            for item in [*value]:
+                if item[1][0] == "unit" and not item[0] and not item[2]:
+                    some = self.enter(unit, site, item[1][1], None, given, {})
+                    result.update(some)
+        return result
+
     @staticmethod
     def first(table, names):
         return next((table[name] for name in names if name in table), None)
@@ -901,7 +958,12 @@ class Flow:
 
     def applies(self, sink, args, named):
         def written(key):
-            if isinstance(key, int):
+            if isinstance(key, str) and key[0].isdigit():
+                value = {
+                    ((), *i[1:]): t
+                    for i, t in self.argument(sink, key, args, named).items()
+                }
+            elif isinstance(key, int):
                 value = args[key][0] if key < len(args) else {}
             else:
                 value = named.get(key)
@@ -929,7 +991,8 @@ class Flow:
                 for one in written(key)
             )
 
-        if sink.missing and all(name in named for name in sink.missing):
+        given = {*named, *(i[0][0] for value, _ in args for i in value if i[0])}
+        if sink.missing and given.issuperset(sink.missing):
             return False
         if not all(fits(key, wanted) for key, wanted in sink.when.items()):
             return False
@@ -968,6 +1031,10 @@ class Flow:
         """Input reached the call, or a parameter, which then matters to callers."""
         _, base, path, exact, lead, clean = item
         if sink.rule in clean or "*" in clean:
+            return
+        if sink.part == WHOLE and "text" in clean:
+            return
+        if sink.part == HOST and clean >= SLASHES:
             return
         if base[0] == "param":
             key = item, sink, place

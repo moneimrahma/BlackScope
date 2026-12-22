@@ -404,11 +404,28 @@ class Reader:
         return Return(value=self.read(node.value) if node.value else None)
 
 
+# Python's own parser needs memory by the square of the parts of one imported name:
+# 7 GB for 160 KB. Nothing can stop it on the way, so it does not get such a file.
+_GAP = rb"(?:[ \t\f]|\\\r?\n)*+"
+LONG = re.compile(
+    rb"(?<![\w\x80-\xff])(?:[\w\x80-\xff]++" + _GAP + rb"[.]" + _GAP + rb"){200}"
+)
+
+
+# Python 3.14 reads "except A, B:". Older versions want brackets there.
+UNBRACKETED = re.compile(
+    rb"(?m)^([ \t]*+except\*?[ \t]++)"
+    rb"([\w.]++(?:[ \t]*+,[ \t]*+[\w.]++)+(?:[ \t]*+,)?+)(?=[ \t]*+:)"
+)
+
+
 def parse(source):
     """Return the syntax tree and the first line that could not be read, if any.
 
     After a syntax error the lines before the broken statement are still read.
     """
+    if LONG.search(source):
+        raise MemoryError
     with warnings.catch_warnings():
         # A warning would print part of the scanned file.
         warnings.simplefilter("ignore")
@@ -416,6 +433,12 @@ def parse(source):
             return ast.parse(source), None
         except (SyntaxError, ValueError) as error:
             line = getattr(error, "lineno", None) or 1
+            if "must be parenthesized" in str(error):
+                source = UNBRACKETED.sub(rb"\1(\2)", source)
+                try:
+                    return ast.parse(source), None
+                except (SyntaxError, ValueError) as error:
+                    line = getattr(error, "lineno", None) or 1
         lines = source.split(b"\n")
         for _ in range(3):
             line = min(line, len(lines))

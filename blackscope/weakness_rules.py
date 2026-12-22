@@ -111,6 +111,13 @@ class Rules:
     plain: frozenset = frozenset()
     # Input in a field counts for the object it was put into, not for its whole class.
     apart: bool = False
+    # Functions of the language: starts(flow) says which parameters hold input, special
+    # works out calls by name, proofs says what a test by such a call shows.
+    starts: object = None
+    special: dict = field(default_factory=dict)
+    proofs: dict = field(default_factory=dict)
+    # {name of a call: what the function gets that it is given, by position}
+    hands: dict = field(default_factory=dict)
 
 
 # A detector can add to the rules of the engine without a flow of its own. It has a dict
