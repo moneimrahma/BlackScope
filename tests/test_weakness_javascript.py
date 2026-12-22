@@ -299,6 +299,27 @@ class Inside(Flow):
             ("open-redirect", "login.tsx", 17),
         )
 
+    def test_functions_that_call_what_they_get(self):
+        self.check(
+            {
+                "a.js": (
+                    f"{EXPRESS}const {{ db }} = require('./elsewhere')\nconst fs = require('fs')\n"
+                    "async function retry(fn) { try { return await fn() } catch { return await fn() } }\n"
+                    "class Store {\n"
+                    "  async on(call) { const f = await call(await db.open()); return await f() }\n"
+                    "  get(id) { return this.on((one) => () => one.load(id)) }\n"
+                    "  put(row) { return this.on((one) => () => ({ row })) }\n}\n"
+                    "const store = new Store()\n"
+                    "app.get('/a', async (req) => fs.unlink('/a/' + await retry(() => req.query.a), end))\n"
+                    "app.get('/b', async (req) => fs.unlink('/a/' + await retry(() => db.next()), end))\n"
+                    "app.get('/c', async (req) => fs.unlink('/a/' + (await store.put(req.body)).row.a, end))\n"
+                    "app.get('/d', async (req) => fs.unlink('/a/' + (await store.get('a')).row.a, end))\n"
+                )
+            },
+            ("path-traversal", "a.js", 12),
+            ("path-traversal", "a.js", 14),
+        )
+
     def test_places_of_arguments(self):
         self.check(
             {

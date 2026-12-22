@@ -104,6 +104,7 @@ CLEAN = Clean()
 SLASHED = frozenset(("raw", "query", "body", "field", "input"))
 # A label for what some library made of the input. It may be markup or not.
 HANDLED = "handled"
+CALLED = "()"  # in the path of a parameter: what it gives if it is called
 # Parts of an address in which a framework lets no other text through.
 NUMBERS = frozenset(("int", "float", "uuid"))
 # Between two slashes there is no slash, but there can be two dots.
@@ -413,7 +414,8 @@ class Flow:
                 _, base, path, _, lead, clean = item
                 front = lead.replace(UNKNOWN, "").strip(" \"'`(")
                 if (
-                    sink.check
+                    CALLED in path
+                    or sink.check
                     or sink.part not in (ANY, WORDED)
                     or not reaches(sink.part, True, lead)
                     or clean & {SIGNED, HANDLED}
@@ -1348,7 +1350,7 @@ class Flow:
         unit = self.units[base[1]]
         rules = self.language(unit)
         for item in [*self.facts.get((base[1], base[2]), {})]:
-            for found in self.compose(((), None, path, True, "", NOTHING), item):
+            for found, _ in self.opened(((), None, path, True, "", NOTHING), item):
                 at, own, inner, exact, *_ = found
                 if at or not exact:
                     continue
@@ -1427,7 +1429,8 @@ class Flow:
                 before = None
                 if receiver is not None:
                     before = self.solve(unit, self.object(site)) or {receiver: ()}
-                some = self.enter(unit, site, target[1], before, args, named)
+                own = self.called_back(unit, site, target, receiver)
+                some = self.enter(unit, site, target[1], before, args, named, own)
                 self.filled(unit, number, site, target[1], before, args, named)
                 proven = rules.proves and rules.proves(self, self.units[target[1]], "")
                 if proven:
@@ -1440,6 +1443,40 @@ class Flow:
                 add(result, item, trail)
         key = unit.id, number
         self.grow(self.results, key, result, "call", *key)
+
+    def called_back(self, unit, site, target, receiver):
+        """The entry for what a function gives that this one got as a parameter. Only
+        who handed it over knows that, as for fn in retry(fn)."""
+        if receiver is None or self.units[target[1]].owner:
+            return None
+        base = receiver[1]
+        if base[0] != "param" or base[1] != unit.id:
+            return None
+        for item in self.solve(unit, site.func):
+            at, own, path, exact, *_ = item
+            if own == base and exact and not at and target in self.handed(base, path):
+                return entry(base, (*path, CALLED)[: weakness_units.MAX_PATH])
+        return None
+
+    def opened(self, outer, inner, depth=0):
+        """(entry, way): compose, and what a function gives that was handed over."""
+        at, _, path, exact, lead, clean = outer
+        if CALLED not in path:
+            for one in self.compose(outer, inner):
+                yield one, ()
+            return
+        cut = path.index(CALLED)
+        for one in self.compose(((), None, path[:cut], True, "", NOTHING), inner):
+            if one[1][0] in ("param", "input"):
+                for found in self.compose((at, None, path[cut:], *outer[3:]), one):
+                    yield found, ()
+            elif one[1][0] == "unit" and not one[0] and not one[2] and depth < 4:
+                made, rest = one[1][1], (at, None, path[cut + 1 :], *outer[3:])
+                self.use("returns", made)
+                for known, trail in [*self.returns.get(made, {}).items()]:
+                    if known[1][:2] != ("param", made):
+                        for found, way in self.opened(rest, known, depth + 1):
+                            yield found, way or trail
 
     def bind(self, callee, receiver, args, named):
         """{number of the parameter: value}"""
@@ -1498,8 +1535,9 @@ class Flow:
     def listed(value, key):
         return {((key, *i[0])[:5], *i[1:]): trail for i, trail in value.items()}
 
-    def enter(self, unit, site, target, receiver, args, named):
-        """A call of a function of the project."""
+    def enter(self, unit, site, target, receiver, args, named, own=None):
+        """A call of a function of the project. own: the entry that stands for its
+        result, except for what it makes of the arguments."""
         callee = self.units[target]
         if receiver is None and callee.owner and args and callee.params:
             receiver = None  # Class.method(object, ...)
@@ -1522,8 +1560,10 @@ class Flow:
                 if item[0]:
                     continue  # only a field of what goes into the dangerous call
                 self.hit(item, hit.sink, hit.place, longer(trail, step), hit.steps)
-        result = {}
+        result = {own: ()} if own else {}
         for item, trail in [*self.returns.get(target, {}).items()]:
+            if own and item[1][0] in CARRIES and item[1][:2] != ("param", target):
+                continue
             for found, before in self.replaced(target, item, bound).items():
                 way = longer(before, step, *trail) if before else trail
                 add(result, found, way)
@@ -1575,9 +1615,9 @@ class Flow:
             return {item: ()}
         found = {}
         for inner, trail in bound.get(base[2], {}).items():
-            for one in self.compose(item, inner):
+            for one, way in self.opened(item, inner):
                 for last in self.normal_name(one):
-                    add(found, last, trail)
+                    add(found, last, trail or way)
         return found
 
     def normal_name(self, item):

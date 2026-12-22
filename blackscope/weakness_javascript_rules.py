@@ -1033,6 +1033,8 @@ DROPS = frozenset(
         ),
         *("fetch", "axios", "axios.get", "axios.post", "axios.request", "axios.put"),
         *("got", "got.get", "got.post", "node-fetch", "fs.readFile", "fs.readFileSync"),
+        *("fs.createReadStream", "fs-extra.readFile", "fs-extra.createReadStream"),
+        *("*.getObject", "*.readFile", "*.createReadStream", "*.download"),
         *("fs/promises.readFile", "fs.existsSync", "fs.statSync", "*.verify", "*.sign"),
         *("jsonwebtoken.sign", "stripe.webhooks.constructEvent", "*.constructEvent"),
         *("*.isValid", "*.exec", "*.redirect", "*.json", "Response.json"),
