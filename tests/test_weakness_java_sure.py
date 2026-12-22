@@ -130,12 +130,12 @@ class Sure(unittest.TestCase):
             got, [("path-traversal", "check", weakness_java_flow.FRONT_QUESTION)]
         )
 
-    def test_a_helper_for_another_harm(self):
-        """Its name says what it looks for. That says nothing about anything else."""
+    def test_a_helper_that_was_not_read(self):
+        """Nobody has read it, so its name proves nothing."""
         for name, certainty in (
             ("isSafeSql", "check"),
             ("isTrusted", "check"),
-            ("checkPathTraversal", None),
+            ("checkPathTraversal", "check"),
             ("isNotSafePath", "check"),
         ):
             with self.subTest(name=name):
@@ -143,8 +143,30 @@ class Sure(unittest.TestCase):
                     f"if (!com.other.Checks.{name}(q)) return null;\n"
                     'return new FileInputStream("/data/" + q);'
                 )
-                expected = [certainty] if certainty else []
-                self.assertEqual([row[1] for row in got], expected)
+                self.assertEqual([row[1] for row in got], [certainty])
+
+    def test_many_results_in_one_method(self):
+        """Its calls are looked through once, and not again for each result."""
+        reads = "new FileInputStream(q); Texts.look(r);\n" * 150
+        with mock.patch.object(
+            weakness_java_sure.Ways,
+            "first",
+            autospec=True,
+            side_effect=weakness_java_sure.Ways.first,
+        ) as first:
+            result = self.route(reads + "return null;")
+        self.assertEqual(len(result), 150)
+        self.assertLess(first.call_count, 5)
+
+    def test_methods_with_the_name_of_a_view(self):
+        """In Python these answer a request. In Java they are methods like others."""
+        for name in ("get", "post", "put", "patch", "delete"):
+            with self.subTest(name=name):
+                got = self.route(
+                    f"return new FileInputStream({name}(q));",
+                    f"String {name}(String a) {{ return a; }}",
+                )
+                self.assertEqual(got, [("path-traversal", "found", None)])
 
     def test_a_library_that_is_not_known(self):
         for call, certainty in (

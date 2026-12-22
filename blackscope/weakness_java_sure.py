@@ -8,6 +8,7 @@ a secret or could not be read in full, a person has to look, so the result is a 
 import re
 from bisect import bisect_right
 from dataclasses import replace
+from math import inf
 
 from .weakness import CHECK, FOUND
 from .weakness_flow import PARTNER
@@ -36,6 +37,7 @@ class Ways:
 
     def __init__(self, project, flow):
         self.project, self.files, self.units = project, {}, flow.units
+        self.looks = {}  # {method: first lines where it looks at something}
         self.outer = {
             inner: unit
             for unit, some in flow.calls.inner.items()
@@ -47,11 +49,14 @@ class Ways:
                 self.files.setdefault(unit.id[0], []).append((unit.line or 1, unit))
         for rows in self.files.values():
             rows.sort(key=lambda row: (row[0], row[1].id))
+        self.lines = {
+            path: [row[0] for row in rows] for path, rows in self.files.items()
+        }
 
     def around(self, path, line):
         """The innermost method that begins before a line, and those around it."""
         rows = self.files.get(path, ())
-        place = bisect_right([row[0] for row in rows], line)
+        place = bisect_right(self.lines.get(path, ()), line)
         found = []
         if place:
             unit = rows[place - 1][1]
@@ -73,18 +78,30 @@ class Ways:
             return UNREAD
         asked = None
         for key, line in self.of(one.steps).items():
-            for site in self.units[key].sites:
-                if site.kind != "call" or not site.args or site.line > line:
-                    continue
-                words = [*self.names(site.func)]
-                last = words[-1] if words else ""
-                if last in COMPARES:
-                    values = [site.func, *(value for value, _ in site.args)]
-                    if any(SECRET.search(w) for v in values for w in self.names(v)):
-                        return PARTNER
-                elif HELPER.match(last) and not THERE.fullmatch(last):
-                    asked = HELPED
+            if key not in self.looks:
+                self.looks[key] = self.first(self.units[key])
+            compares, helps = self.looks[key]
+            if compares <= line:
+                return PARTNER
+            if helps <= line:
+                asked = HELPED
         return asked or (FAR if len(one.steps) >= LONG else None)
+
+    def first(self, unit):
+        """The first lines where a method compares a secret and where it asks a helper."""
+        compares = helps = inf
+        for site in unit.sites:
+            if site.kind != "call" or not site.args:
+                continue
+            words = [*self.names(site.func)]
+            last = words[-1] if words else ""
+            if last in COMPARES:
+                values = [site.func, *(value for value, _ in site.args)]
+                if any(SECRET.search(w) for v in values for w in self.names(v)):
+                    compares = min(compares, site.line)
+            elif HELPER.match(last) and not THERE.fullmatch(last):
+                helps = min(helps, site.line)
+        return compares, helps
 
     def names(self, value, deep=0):
         """The words that are written in a value, the last of a name with dots last."""

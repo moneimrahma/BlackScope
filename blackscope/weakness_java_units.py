@@ -928,8 +928,10 @@ class Body(weakness_units.Body):
         before = frozenset((*e[:2], e[2][:-1], *e[3:]) for e in value if e[2])
         return self.site(node, value, args, {}, before)
 
-    def site(self, node, func, args, named, before=NOTHING):
+    def site(self, node, func, args, named, before=NOTHING, kind="call", name=None):
         """Note a call and return its result. The same call is noted once."""
+        if kind != "call":  # the answer of a view, which _return() notes for Java
+            return NOTHING
         unit, number = self.unit, self.sites.get(id(node))
         if number is None:
             if len(unit.sites) >= weakness_units.MAX_CALLS:

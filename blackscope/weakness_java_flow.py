@@ -26,17 +26,7 @@ CHECKING = re.compile(
     re.IGNORECASE,
 )
 CHECKED = frozenset(("checked",))
-# Names that say which harm the helper looks for.
-MEANT = (
-    (re.compile(r"(?i)ssrf|intranet|inner|loopback|private_?(?:ip|host|addr)"), "ssrf"),
-    (re.compile(r"(?i)redirect"), "open-redirect"),
-    (re.compile(r"(?i)travers|path"), "path-traversal"),
-    (re.compile(r"(?i)sql"), "sql-injection"),
-    (re.compile(r"(?i)xss|html"), "xss"),
-    (re.compile(r"(?i)command|cmd|shell"), "command-injection"),
-)
 NOT_NULL = ("requireNonNull", "checkNotNull", "requireNotNull")
-DENIES = re.compile(r"(?i)is_?not")
 VOUCHED = frozenset(("*",))
 REPLACES = frozenset(("replace", "replaceAll", "replaceFirst"))
 # replaceAll("[^a-z0-9]", "") leaves nothing but these letters.
@@ -135,6 +125,7 @@ STREAMS = (
 )
 # Browsers write these with %, so no markup arrives, and the host is the own one.
 ADDRESS = ("getRequestURL()", "getRequestURI()", "getQueryString()")
+SAYS = frozenset(("setContentType", "setHeader", "addHeader"))
 QUIET_PAGES = ("json", "plain", "csv", "octet", "image", "pdf", "zip", "excel", "xml")
 QUIET_PAGES += ("javascript", "css", "audio", "video", "download", "event-stream")
 # In a chain of Reactor, only what these are given goes on.
@@ -212,7 +203,7 @@ class Flow(weakness_flow.Flow):
     def __init__(self, project, space, handlers, extra=None):
         self.space = space
         self.handlers = {one.unit.id: one for one in handlers}
-        self.valid, self.ways = {}, None
+        self.valid, self.ways, self.headers = {}, None, {}
         for one in handlers:
             place = one.unit.id[0], one.unit.line
             for number in one.inputs:
@@ -886,10 +877,7 @@ class Flow(weakness_flow.Flow):
         found = super().tested(label, depth)
         name = self.name_of(unit, site)
         if not found and CHECKING.match(name) and not name.startswith(NOT_NULL):
-            seen = any(t[0] == "unit" for t, _ in self.targets(unit, site, depth))
-            if seen or DENIES.match(name):
-                return CHECKED
-            return CHECKED | {rule for said, rule in MEANT if said.search(name)}
+            return CHECKED
         return found
 
     def is_plain(self, unit, value):
@@ -1248,14 +1236,14 @@ class Flow(weakness_flow.Flow):
         """What a method says about its answer, up to a line: quiet, unknown or page,
         and nothing if it does not say it."""
         said, unknown = [], False
-        for site in unit.sites:
+        if unit.id not in self.headers:
+            self.headers[unit.id] = [
+                (site, names)
+                for site in unit.sites
+                if site.args and (names := {e[2][-1] for e in site.func if e[2]} & SAYS)
+            ]
+        for site, names in self.headers[unit.id]:
             if line is not None and site.line > line:
-                continue
-            names = {e[2][-1] for e in site.func if e[2]}
-            if (
-                not names & {"setContentType", "setHeader", "addHeader"}
-                or not site.args
-            ):
                 continue
             value = self.said(unit, site.args[-1][0]).lower()
             if "setContentType" not in names:
