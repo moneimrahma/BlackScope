@@ -840,8 +840,9 @@ class Flow:
         # through: what was written to a field of one of several objects, by the value
         # that stands for them. names: these values, by the name of the field.
         self.through, self.names = {}, {}
-        # Tables that this function has passed on, by their id.
-        self.passed = {}
+        # Tables that this function has passed on, by their id, and those that it got as
+        # each parameter.
+        self.passed, self.tables = {}, {}
         # What is returned after the last statements of a try, by its id.
         self.waiting = {}
         # What this function has set on objects so far, and where a name was set.
@@ -1204,6 +1205,8 @@ class Flow:
             names[name] = self._one(local, name, value)
         self._start([*scopes, names], owner)
         self.current = local
+        for name, value in names.items():
+            self.tables[name] = [o for o in options(value) if isinstance(o, Rows)]
         builds = self.apart and owner is not None and self._builds(local)
         if owner is not None and self.apart:
             given = local.given.get(None, ())
@@ -1336,9 +1339,9 @@ class Flow:
             for name, known in local.given.items():
                 self.steps += len(known)
                 local.given[name] = {
-                    item: True if early or not steady(item) else None
+                    item: None if steady(item) else True
                     for item, old in known.items()
-                    if not old or steady(item) and not early
+                    if not old or steady(item)
                 }
 
     def _line(self, kind):
@@ -1386,10 +1389,11 @@ class Flow:
     def _seen(self, item, leaf, name):
         """What an object holds for this function: what it was when a call passed it,
         or what it was at any call that can come here."""
-        if not isinstance(leaf, Object) or leaf.maker is self.current:
-            return self._held(leaf, name)
         local, facts = item.maker, (self.known, self.facts)
-        if item.of and local is self.current:
+        got = item.of and local is self.current
+        if not isinstance(leaf, Object) or leaf.maker is self.current and not got:
+            return self._held(leaf, name)
+        if got:
             key = GOT, leaf, local
             if any(name in found.get(key, ()) for found in facts):
                 return joined([self._fact(key, name), self._others(leaf, name)])
@@ -1976,8 +1980,8 @@ class Flow:
     def _store_field(self, rows, name, value, node, base):
         """Replace a field, or add a value if base can be another object as well."""
         self._overwritten(name, value)
-        for parameter, _ in self.current.node.parameters if self.current else ():
-            if rows in options(self.scopes[self.base].get(parameter)):
+        for parameter, got in self.tables.items():
+            if any(rows is table for table in got):
                 known = joined([value, KEPT])
                 self._learn((DOES, self.current), (parameter, name), known)
         found = value, node
