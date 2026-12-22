@@ -130,6 +130,7 @@ STRONG = re.compile(r"crypto/rand\.|github\.com/(?:google/|gofrs/|satori/go\.)uu
 # Folders and files with data that is only for show.
 SHOWN = re.compile(
     r"(?i)(?:^|[/_])(?:demo|samples?|seeds?|seeder|mocks?|fakes?|examples?)"
+    r"(?:[/_.-]|$)"
 )
 TIMES = re.compile(r"time\.")
 MADE = "A predictable random number is made here"
@@ -368,8 +369,15 @@ class Places:
 
     @staticmethod
     def verifies(inside):
-        """Whether a function has a look of its own at the certificate of the other."""
-        return any(
+        """Whether a function has a look of its own at the certificate of the other. With
+        several settings in it, nobody knows here which of them the look is for."""
+        made = [
+            node
+            for node in walk([inside] if inside else [])
+            if isinstance(node, go.Composite)
+            and named(node.type) == "crypto/tls.Config"
+        ]
+        return len(made) < 2 and any(
             getattr(item, "name", "") in ("VerifyConnection", "VerifyPeerCertificate")
             for node in walk([inside] if inside else [])
             for item in (

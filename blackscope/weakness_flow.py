@@ -1280,6 +1280,8 @@ class Flow:
                         found |= proof(self, unit, site, argument, holds[0], depth)
                     guard = rules.guards.get(name)
                     fits = guard and argument in (guard.arg, guard.name)
+                    if guard and guard.rules == {VAGUE} and isinstance(argument, tuple):
+                        fits = argument[0] == guard.arg  # a field of what it looks at
                     if fits and guard.holds == holds[0]:
                         found |= guard.rules
                         break

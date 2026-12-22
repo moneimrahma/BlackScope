@@ -1207,6 +1207,7 @@ class Body:
 
     def fields(self, node):
         """(name, value) of the variables in an object that is written in a call."""
+        node = node.value if isinstance(node, Typed) else node
         for key, item in node.pairs if isinstance(node, Table) else ():
             if isinstance(key, Const) and self.key(item):
                 yield str(key.value), item

@@ -416,6 +416,7 @@ CLEANERS = {
     **dict.fromkeys(("path/filepath.Join", "path/filepath.Abs"), TIDY),
     "path/filepath.EvalSymlinks": TIDY,
     "builtin.number": NOT_INPUT,
+    "builtin.piece": Clean(frozenset(("segment",))),
     "builtin.vague": Clean(frozenset(("vague",))),
     "path.Base": ANY_PATH,
     "path/filepath.Base": ANY_PATH,

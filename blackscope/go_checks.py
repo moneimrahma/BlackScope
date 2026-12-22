@@ -92,7 +92,7 @@ class Checks:
         fits = good is None or holds is None or holds is good
         if fits:
             found |= self.once("addresses", function, self.addresses)
-            if kind and holds is not False and last == ("basic", "bool"):
+            if kind and holds and last == ("basic", "bool"):
                 if self.once("listed", function, self.listed):
                     return frozenset(("*",))
         if found:

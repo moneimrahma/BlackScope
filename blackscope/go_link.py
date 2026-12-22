@@ -144,9 +144,11 @@ SEGMENTS = {
     "github.com/go-chi/chi.URLParam": 1,
     "github.com/gorilla/mux.Vars": None,
 }
+SPLITS = (("strings.Split",),)
+VARIABLES = "github.com/gorilla/mux.Vars"
 # In these routes a parameter can hold a slash: /files/*path and /{path:.*}
 WIDE = re.compile(r"/[*](\w+)|[{](\w+):[^{}]*(?:[./]|\[\^|\\[SDW])")
-ESCAPED = re.compile(r"\\[^SDW]")
+ESCAPED = re.compile(r"\\[^SDW/]")
 # Maps whose keys a visitor writes as well.
 SENT_MAPS = ("net/url.Values", "net/http.Header", "mime/multipart.Form")
 # With these a slash can come in as %2F.
@@ -1164,12 +1166,35 @@ class Lower:
     def x_Index(self, node):
         if isinstance(node.aim, tuple) and isinstance(node.aim[0], Func):
             return self.expression(node.base)
-        base = self.expression(node.base, plain=False)
+        base = self.variables(node) or self.expression(node.base, plain=False)
         key = self.expression(node.keys[0]) if len(node.keys) == 1 else None
         kind = self.world.under(strip(node.base.type))
         if kind and kind[0] == "map" and kind[2] == go_types.BOOLEAN and key:
             return self.has((node.line, 1), key, base)
+        made = self.once.get(getattr(node.base, "aim", None), node.base)
+        if isinstance(made, go.Call) and made.aim in SPLITS and len(made.args) > 1:
+            if self.said(made.args[1]) == "/":
+                place = node.line, 1
+                target = (Target(None, "builtin.piece"),)
+                return Aimed(*place, Name(*place, "piece"), [base], {}, target)
         return Index(node.line, 1, base, key)
+
+    def variables(self, node):
+        """mux.Vars(r)["id"], if the routes say that no slash can be in it."""
+        made = self.once.get(getattr(node.base, "aim", None), node.base)
+        if not isinstance(made, go.Call) or made.aim != (VARIABLES,):
+            return None
+        if self.world.wide is False:
+            self.world.wide = wide(self.world)
+        key = getattr(fixed(node.keys[0]), "value", None) if node.keys else None
+        if not isinstance(key, str) or self.world.wide is None:
+            return None
+        if key in self.world.wide:
+            return None
+        place = made.line, 1
+        target = (Target(None, f"{VARIABLES}>segment"),)
+        args = [self.expression(arg) for arg in made.args]
+        return Aimed(*place, Name(*place, VARIABLES), args, {}, target)
 
     def x_Slice(self, node):
         base = self.expression(node.base, plain=False)
