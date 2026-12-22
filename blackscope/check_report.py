@@ -42,8 +42,9 @@ PARTS = {
     "fields": "fields that a visitor may not set or see, and uploads",
     "flow": "the way of input through the code",
     "names": "names across files",
-    "secrets": "secrets in the code",
     "settings": "settings of containers, workflows and databases",
+    "unsafe": "secrets and unsafe settings in the code",
+    **{key: f"the way of input through {name} code" for key, name in LANGUAGES.items()},
 }
 # Lists of packages that say too little, or that nothing can be compared with.
 PACKAGES = {
