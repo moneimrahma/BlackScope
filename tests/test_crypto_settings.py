@@ -730,9 +730,9 @@ class OpenSSL(unittest.TestCase):
 
     def test_a_lowest_version_is_one_result(self):
         for text, note in (
-            ("MinProtocol = SSLv3", servers.NEWER),
-            ("MinProtocol = TLSv1", servers.NEWER),
-            ("MinProtocol = TLSv1\nMaxProtocol = TLSv1.2", servers.NEWER),
+            ("MinProtocol = SSLv3", catalog.NEWER_TOO),
+            ("MinProtocol = TLSv1", catalog.NEWER_TOO),
+            ("MinProtocol = TLSv1\nMaxProtocol = TLSv1.2", catalog.NEWER_TOO),
             ("MinProtocol = TLSv1\nMaxProtocol = TLSv1", None),
             ("MinProtocol = TLSv1.1", None),
             ("MinProtocol = TLSv1.2", None),
@@ -858,7 +858,13 @@ class Lists(unittest.TestCase):
             ("DEFAULT:!RC4", set(), True),
             ("ECDHE:HIGH:@STRENGTH", {"ECDH"}, True),
             ("PSK-AES128-GCM-SHA256", set(), False),
-            ("NULL-SHA:eNULL", set(), False),
+            ("NULL-SHA256", {"RSA", "NULL cipher"}, False),
+            ("ECDHE-RSA-NULL-SHA", {"ECDH", "RSA", "NULL cipher"}, False),
+            ("eNULL", {"NULL cipher"}, True),
+            ("ALL:COMPLEMENTOFALL", {"NULL cipher"}, True),
+            ("NULL-SHA:!eNULL", set(), False),
+            ("ECDHE:!NULL", {"ECDH"}, False),
+            ("HIGH:!aNULL:!eNULL", set(), True),
             ("AES256-GCM-SHA384", {"RSA"}, False),
             ("DHE-DSS-AES128-SHA", {"DH", "DSA"}, False),
             ("TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", {"ECDH", "ECDSA"}, False),
