@@ -413,6 +413,27 @@ class Together(Checked):
         apart = weakness_scan.scan(self.code)
         self.assertEqual(results[0]["weaknesses"], apart["entries"])
 
+    def test_two_runs_give_the_same_result(self):
+        self.write("models.py", MODELS)
+        self.write("views.py", VIEWS)
+        self.write("urls.py", URLS)
+        run = (
+            "import json, sys; from pathlib import Path; from blackscope import code_scan; "
+            "print(json.dumps(code_scan.scan(Path(sys.argv[1]))['weaknesses']))"
+        )
+        results = {
+            subprocess.run(
+                [sys.executable, "-c", run, self.code],
+                env=os.environ | {"PYTHONHASHSEED": str(seed)},
+                capture_output=True,
+                check=True,
+                text=True,
+            ).stdout
+            for seed in range(6)
+        }
+        (result,) = results
+        self.assertIn("missing-owner-check", result)
+
     def test_a_process_that_dies_loses_one_file(self):
         self.fill()
 
@@ -512,6 +533,27 @@ class Together(Checked):
         self.assertTrue(item["subject"].isprintable())
 
 
+MODELS = """
+from django.db import models
+class Order(models.Model):
+    owner = models.ForeignKey("auth.User", on_delete=models.CASCADE)
+    text = models.TextField()
+"""
+VIEWS = """
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.viewsets import ModelViewSet
+from models import Order
+class OrderViewSet(ModelViewSet):
+    queryset = Order.objects.all()
+    permission_classes = [IsAuthenticated]
+"""
+URLS = """
+from rest_framework import routers
+from views import OrderViewSet
+router = routers.DefaultRouter()
+router.register("orders", OrderViewSet)
+urlpatterns = router.urls
+"""
 STARTED = """
 import os, sys, time
 from contextlib import redirect_stdout
