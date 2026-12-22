@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from blackscope import cli, policy, recovery, status, storage, workflow
+from scripts.audit import check_file
 
 CRASH = Path(__file__).with_name("crash.py")
 KILLED = -signal.SIGKILL
@@ -414,6 +415,8 @@ class Status(Store):
         self.call(*view["next"][0]["command"].split()[1:])
 
     def test_changes_nothing_and_counts_other_items(self):
+        with self.assertRaises(SystemExit):
+            check_file(Path("notes.txt"), self.call("status", "--json").encode())
         self.assertIn("0 private records", self.call("status"))
         self.assertFalse(self.root.exists())
         key = self.call("init", "--demo")

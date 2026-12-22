@@ -89,14 +89,11 @@ an edited record. Treat outputs under `~/.blackscope` like other private
 records; follow [private retention](assessment-workflow.md#private-retention)
 for each ID. Never remove an ID directory to repeat a grant.
 
-If a failed rehearsal printed no IDs, stop other commands. In a private
-terminal, compare the direct, non-symlink directory names under your trusted
-`~/.blackscope` with your private pre-run list. For each new candidate with
-exactly 32 lowercase hexadecimal characters, run `blackscope retention ID`
-individually. Confirm `source` is `lab` and reconcile its deadline and file
-list with your private run notes. Time or directory order alone is not proof.
-If you cannot identify the run unambiguously, or inspection fails, preserve
-the records for private disposition. Never feed a listing into `delete`.
+If a failed rehearsal printed no IDs, run `blackscope status`. Exercise records
+are marked as rehearsals with their opening time. Follow
+[recovery](cli.md#after-an-interruption) for any marked NEEDS RECOVERY, then
+inspect and delete each ID separately when due. Never feed a listing into
+`delete`.
 
 After simulated approval, the rehearsal checks both original authorizations
 again before returning the comparison and paths. A late withdrawal can

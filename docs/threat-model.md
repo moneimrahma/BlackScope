@@ -37,6 +37,7 @@ authenticate service code. Independently ensure the service is offline and
 does not retain requests. No backend is launched or sandboxed by the client.
 
 **Failure handling:** reject unknown data rather than silently accepting partial
-results. Pair rollback handles ordinary second-write errors, not power loss,
-directory durability or concurrent writers. A live attempt is consumed even if
+results. Pair rollback handles ordinary second-write errors and
+[confirmed recovery](cli.md#after-an-interruption) handles killed processes, not
+power loss or concurrent writers. A live attempt is consumed even if
 its evidence cannot be stored. Disk use and filesystem latency are not bounded.
