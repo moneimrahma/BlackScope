@@ -58,6 +58,15 @@ SOURCES = {
         "Django 6.1, file uploads",
         DJANGO + "topics/http/file-uploads/",
     ),
+    "django-validators": ("Django 6.1, validators", DJANGO + "ref/validators/"),
+    "django-http-utils": (
+        "Django 6.1, source of django.utils.http",
+        "https://github.com/django/django/blob/stable/6.1.x/django/utils/http.py",
+    ),
+    "django-cors-headers": (
+        "django-cors-headers",
+        "https://github.com/adamchainz/django-cors-headers",
+    ),
     "django-request": ("Django 6.1, requests", DJANGO + "ref/request-response/"),
     "django-ratelimit": (
         "Django Ratelimit, security",
@@ -65,6 +74,7 @@ SOURCES = {
     ),
     "drf-permissions": ("Django REST framework, permissions", DRF + "permissions/"),
     "drf-filtering": ("Django REST framework, filtering", DRF + "filtering/"),
+    "drf-views": ("Django REST framework, generic views", DRF + "generic-views/"),
     "drf-serializers": ("Django REST framework, serializers", DRF + "serializers/"),
     "flask-api": ("Flask 3.1, API", FLASK + "api/"),
     "flask-templates": ("Flask 3.1, templates", FLASK + "templating/"),
@@ -128,11 +138,6 @@ SOURCES = {
     ),
     "httpx": ("HTTPX, SSL", "https://www.python-httpx.org/advanced/ssl/"),
     "pyjwt": ("PyJWT, usage", "https://pyjwt.readthedocs.io/en/stable/usage.html"),
-    "stripe-webhooks-python": ("Stripe, webhooks", "https://docs.stripe.com/webhooks"),
-    "github-webhooks-python": (
-        "GitHub, validating webhooks",
-        "https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries",
-    ),
 }
 
 LOCAL_TARGET = """\
@@ -212,7 +217,7 @@ if not isinstance(email, str):
     raise ValueError("email must be text")
 user = users.find_one({"email": email})
 """,
-            "python-ast",
+            "mongodb-operators",
         ),
     },
     "stop-running-input-as-command": {
@@ -382,7 +387,7 @@ if not url_has_allowed_host_and_scheme(
     target = "/"
 return redirect(target)
 """,
-            "django-shortcuts",
+            "django-http-utils",
         ),
         "flask": fix(
             TARGET,
@@ -553,6 +558,7 @@ class NoteViewSet(viewsets.ModelViewSet):
         serializer.save(owner=self.request.user)
 """,
             "drf-filtering",
+            "drf-views",
         ),
         "django": fix(
             "Add the owner to get_object_or_404 and filter. In class based views, limit get_queryset.",
@@ -611,7 +617,8 @@ try:
 except (ValueError, stripe.SignatureVerificationError):
     abort(400)
 """,
-            "stripe-webhooks-python",
+            "stripe-webhooks",
+            "stripe-signature",
         ),
         "python": fix(
             "Calculate the signature over the raw body with the shared secret, and compare bytes with hmac.compare_digest. This example is for GitHub. Other senders use another header and form, so read their page.",
@@ -624,7 +631,7 @@ own = "sha256=" + hmac.new(key, payload, hashlib.sha256).hexdigest()
 if not hmac.compare_digest(own.encode(), signature.encode()):
     abort(401)
 """,
-            "github-webhooks-python",
+            "github-webhooks",
             "python-hmac",
         ),
     },
@@ -741,7 +748,7 @@ CORS(app, origins=["https://app.example.com"], supports_credentials=True)
 CORS_ALLOWED_ORIGINS = ["https://app.example.com"]
 CORS_ALLOW_CREDENTIALS = True
 """,
-            "django-security",
+            "django-cors-headers",
         ),
         "fastapi": fix(
             "Name the addresses, methods and headers. A star does not go together with allow_credentials.",
@@ -1030,6 +1037,7 @@ class Profile(models.Model):
 """,
             "django-uploads",
             "django-settings",
+            "django-validators",
         ),
         "fastapi": fix(
             "Check the type, read at most one byte more than allowed, and make the name yourself. FastAPI has no limit of its own for files and stores the whole request before your function runs, so limit it in the proxy too.",

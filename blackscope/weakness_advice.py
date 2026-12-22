@@ -2,7 +2,8 @@
 
 One rule of the contract can hold different mistakes, such as a cookie without its
 marks and a missing check against cross-site requests. Each gets its own advice here,
-chosen by the CWE number. The fix for a framework or library is in weakness_fixes.
+chosen by the CWE number. The fixes for frameworks and libraries are in
+weakness_fixes_javascript, weakness_fixes_python and weakness_fixes_others.
 Every source was opened and read on the date in CHECKED. Read it again before that date
 is changed.
 """
@@ -17,7 +18,7 @@ CWE = "https://cwe.mitre.org/data/definitions/"
 OWASP = "https://cheatsheetseries.owasp.org/cheatsheets/"
 MDN = "https://developer.mozilla.org/en-US/docs/Web/"
 GITHUB = "https://docs.github.com/en/"
-# id: (title, address). The sources of single frameworks are in weakness_fixes.
+# id: (title, address). Sources of single libraries stand beside their fixes.
 SOURCES = {
     "cwe-89": ("CWE-89, SQL injection", CWE + "89.html"),
     "cwe-943": ("CWE-943, injection into a data query", CWE + "943.html"),
@@ -104,6 +105,19 @@ SOURCES = {
     "github-target": (
         "GitHub Actions, using pull_request_target",
         GITHUB + "actions/reference/security/securely-using-pull_request_target",
+    ),
+    "github-webhooks": (
+        "GitHub, validating webhooks",
+        "https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries",
+    ),
+    "stripe-webhooks": ("Stripe, webhooks", "https://docs.stripe.com/webhooks"),
+    "stripe-signature": (
+        "Stripe, webhook signature",
+        "https://docs.stripe.com/webhooks/signature",
+    ),
+    "mongodb-operators": (
+        "MongoDB, query operators",
+        "https://www.mongodb.com/docs/manual/reference/mql/query-predicates/",
     ),
 }
 

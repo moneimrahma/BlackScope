@@ -8,6 +8,7 @@ from .weakness_fix import fix
 
 PKG = "https://pkg.go.dev/"
 JAVA = "https://docs.oracle.com/en/java/javase/25/docs/api/"
+SERVLET = "https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/http/"
 SPRING = "https://docs.spring.io/spring-"
 BOOT = SPRING + "boot/"
 SECURITY = SPRING + "security/reference/servlet/"
@@ -61,6 +62,12 @@ SOURCES = {
         "Java 25, MessageDigest",
         JAVA + "java.base/java/security/MessageDigest.html",
     ),
+    "java-mac": ("Java 25, Mac", JAVA + "java.base/javax/crypto/Mac.html"),
+    "servlet-request": (
+        "Jakarta Servlet 6.1, HttpServletRequest",
+        SERVLET + "HttpServletRequest.html",
+    ),
+    "servlet-cookie": ("Jakarta Servlet 6.1, Cookie", SERVLET + "Cookie.html"),
     "java-http": (
         "Java 25, HttpClient",
         JAVA + "java.net.http/java/net/http/HttpClient.html",
@@ -151,16 +158,17 @@ SOURCES = {
         "Docker Compose, services",
         DOCKER + "reference/compose-file/services/",
     ),
+    "docker-run": (
+        "Docker, docker container run",
+        DOCKER + "reference/cli/docker/container/run/",
+    ),
+    "postgres-image": (
+        "PostgreSQL image",
+        "https://github.com/docker-library/docs/blob/master/postgres/README.md",
+    ),
+    "actions-checkout": ("actions/checkout", "https://github.com/actions/checkout"),
     "puppeteer": ("Puppeteer, troubleshooting", "https://pptr.dev/troubleshooting"),
     "playwright-docker": ("Playwright, Docker", "https://playwright.dev/docs/docker"),
-    "actions-secure": (
-        "GitHub Actions, secure use",
-        "https://docs.github.com/en/actions/reference/security/secure-use",
-    ),
-    "actions-target": (
-        "GitHub Actions, using pull_request_target",
-        "https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target",
-    ),
     "nginx-headers": (
         "nginx, ngx_http_headers_module",
         "https://nginx.org/en/docs/http/ngx_http_headers_module.html",
@@ -250,13 +258,14 @@ if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 err := users.FindOne(ctx, bson.D{{Key: "email", Value: input.Email}}).Decode(&user)
 """,
             "go-json",
+            "mongodb-operators",
         ),
         "java": fix(
             "Read the body into a class with fixed types and build the filter from its fields. Do not parse input as a filter document.",
             """\
 var user = users.find(Filters.eq("email", input.email())).first();
 """,
-            "spring-binding",
+            "mongodb-operators",
         ),
     },
     "stop-running-input-as-command": {
@@ -298,7 +307,6 @@ double result = switch (name) {
         "go": fix(
             "Choose the action from a fixed map of functions.",
             "",
-            "go-exec",
         ),
     },
     "keep-input-out-of-templates": {
@@ -519,7 +527,7 @@ if (request.getUserPrincipal() == null) {
 }
 chain.doFilter(request, response);
 """,
-            "spring-requests",
+            "servlet-request",
         ),
     },
     "check-role": {
@@ -561,7 +569,7 @@ if (!request.isUserInRole("admin")) {
     return;
 }
 """,
-            "spring-requests",
+            "servlet-request",
         ),
     },
     "tie-record-to-user": {
@@ -654,6 +662,7 @@ if (!MessageDigest.isEqual(own.getBytes(UTF_8), signature.getBytes(UTF_8))) {
 }
 """,
             "java-digest",
+            "java-mac",
         ),
     },
     "remove-secret-from-code": {
@@ -822,7 +831,7 @@ cookie.setHttpOnly(true);
 cookie.setSecure(true);
 cookie.setAttribute("SameSite", "Lax");
 """,
-            "spring-properties",
+            "servlet-cookie",
         ),
     },
     "close-cross-origin": {
@@ -998,7 +1007,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
 """,
-            "compose-services",
+            "docker-run",
             "docker-security",
         ),
         "docker.mount": fix(
@@ -1078,6 +1087,7 @@ secrets:
     file: ./secrets/db_password.txt # not in Git
 """,
             "compose-secrets",
+            "postgres-image",
         ),
     },
     "keep-event-text-out-of-scripts": {
@@ -1096,7 +1106,7 @@ jobs:
         run: |
           echo "Title: $TITLE"
 """,
-            "actions-secure",
+            "github-secure-use",
         ),
     },
     "do-not-run-foreign-code": {
@@ -1110,13 +1120,14 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - run: npm ci && npm test
 """,
-            "actions-target",
-            "actions-secure",
+            "github-target",
+            "github-secure-use",
+            "actions-checkout",
         ),
     },
     "update-package": {
@@ -1328,7 +1339,6 @@ record UserView(long id, String name) {
     }
 }
 """,
-            "spring-binding",
         ),
     },
     "keep-private-data-out-of-logs": {
@@ -1337,14 +1347,12 @@ record UserView(long id, String name) {
             """\
 slog.Info("signed in", "user", user.ID)
 """,
-            "go-http",
         ),
         "java": fix(
             "Log the ID, not the object. Leave private fields out of toString, also in records and with Lombok.",
             """\
 log.info("User {} signed in", user.getId());
 """,
-            "spring-properties",
         ),
     },
 }

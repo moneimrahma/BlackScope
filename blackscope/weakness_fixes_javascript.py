@@ -63,6 +63,10 @@ SOURCES = {
         "Supabase, filter with or",
         "https://supabase.com/docs/reference/javascript/or",
     ),
+    "supabase-maybe-single": (
+        "Supabase, maybeSingle",
+        "https://supabase.com/docs/reference/javascript/maybesingle",
+    ),
     "supabase-keys": (
         "Supabase, API keys",
         "https://supabase.com/docs/guides/getting-started/api-keys",
@@ -87,6 +91,10 @@ SOURCES = {
     "node-cli": ("Node.js, command line and environment", NODE + "cli.html"),
     "mdn-fetch": ("MDN, options of fetch", MDN_API + "RequestInit"),
     "mdn-text-content": ("MDN, textContent", MDN_API + "Node/textContent"),
+    "mdn-json-parse": (
+        "MDN, JSON.parse",
+        "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON/parse",
+    ),
     "mdn-can-parse": ("MDN, URL.canParse", MDN_API + "URL/canParse_static"),
     "mdn-random": ("MDN, getRandomValues", MDN_API + "Crypto/getRandomValues"),
     "react-html": (
@@ -215,7 +223,6 @@ SOURCES = {
         "Clerk, verifyWebhook",
         "https://clerk.com/docs/reference/backend/verify-webhook",
     ),
-    "stripe-webhooks": ("Stripe, webhooks", "https://docs.stripe.com/webhooks"),
     "stripe-checkout": (
         "Stripe, create a checkout session",
         "https://docs.stripe.com/api/checkout/sessions/create",
@@ -223,10 +230,6 @@ SOURCES = {
     "svix": (
         "Svix, verify webhooks",
         "https://docs.svix.com/receiving/verifying-payloads/how",
-    ),
-    "github-webhooks": (
-        "GitHub, validating webhooks",
-        "https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries",
     ),
     "zod": ("Zod 4, objects", "https://zod.dev/api"),
     "pino": (
@@ -520,7 +523,7 @@ const settings = load(text);""",
             """\
 const data = JSON.parse(text);
 if (typeof data.title !== 'string') throw new TypeError('title must be text');""",
-            "node-vm",
+            "mdn-json-parse",
         ),
     },
     "check-sign-in": {
@@ -736,6 +739,7 @@ const { data: note } = await supabase
   .eq('owner_id', userId)
   .maybeSingle();""",
             "supabase-keys",
+            "supabase-maybe-single",
         ),
         "javascript": fix(
             "Add the owner to the condition of the query, with the ID of the user from the session.",
@@ -825,6 +829,7 @@ app.post('/webhook', express.raw({ type: 'application/json' }), (req, res) => {
   handle(event).then(() => res.sendStatus(200), () => res.sendStatus(500));
 });""",
             "stripe-webhooks",
+            "stripe-signature",
         ),
         "clerk": fix(
             "Use verifyWebhook. It reads the secret from CLERK_WEBHOOK_SIGNING_SECRET.",
@@ -999,7 +1004,7 @@ setCookie(c, 'session', value, {
         "javascript": fix(
             "Let the server set the cookie. A script in the page cannot set HttpOnly.",
             "Set-Cookie: session=VALUE; Path=/; HttpOnly; Secure; SameSite=Lax",
-            "mdn-text-content",
+            "mdn-set-cookie",
         ),
     },
     "close-cross-origin": {
