@@ -9,7 +9,7 @@ asks here what such an object has (member), what the parameters of such a method
 import re
 
 from .weakness_python import chained, typed
-from .weakness_python_calls import REDIRECTED, SHOWN
+from .weakness_python_calls import REDIRECTED, SENT_FILE, SHOWN
 from .weakness_python_files import TOOL, tools
 from .weakness_rules import Source
 from .weakness_templates import fits
@@ -314,7 +314,9 @@ def excused(flow, unit, site, sink):
     """send_file(BytesIO(data)) opens no file, and record.save() and
     record.save(**fields) keep no uploaded one."""
     if sink.api == "flask.send_file":
-        return bool(site.args) and in_memory(flow, unit, site.args[0][0])
+        given = [value for value, _ in site.args[:1]]
+        given += [site.named[name] for name in SENT_FILE if name in site.named]
+        return bool(given) and all(in_memory(flow, unit, value) for value in given)
     if sink.api != "file.save":
         return False
     if any(spread for _, spread in site.args[:1]) or NAMES in site.named:

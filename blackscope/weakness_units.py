@@ -2214,13 +2214,14 @@ class Body:
 
     @staticmethod
     def stores(node, args):
-        """await db.insert(row) and db.insert("rows", row) in Python: no list does that,
-        so the object stays as it was."""
+        """db.insert("rows", row) and db.update("rows", row) in Python: no list and no
+        dictionary takes that, so the object stays as it was."""
         name = node.func.name
-        if isinstance(node, Awaited):
-            return name not in ("set", "setdefault")
-        texts = constants(args[0][0]) if name == "insert" and len(args) > 1 else ()
-        return any(isinstance(text, str) for text in texts)
+        if name == "insert":
+            texts = constants(args[0][0]) if args else ()
+            return len(args) != 2 or any(isinstance(text, str) for text in texts)
+        most = 2 if name in ("set", "setdefault") else 1
+        return len(args) > most and not any(spread for _, spread in args)
 
     def next(self, node, base):
         """The place that parts.append(x) fills, if the list was written here."""
