@@ -671,6 +671,16 @@ class SupabaseTests(unittest.TestCase):
         self.check(closed + everywhere + self.MAKE, expected=[missing])
         owner = closed.replace("in schema", "for role postgres in schema")
         self.check(owner + self.MAKE)
+        shared = "alter default privileges in schema public {} all on tables {};"
+        steps = closed + shared.format("grant", "to public")
+        steps += shared.format("revoke", "from authenticated")
+        self.check(steps + self.MAKE, expected=[missing])
+        self.check(steps + shared.format("revoke", "from public") + self.MAKE)
+        given = self.MAKE + "grant all on notes to public;"
+        named = "revoke all on notes from anon, authenticated;"
+        self.check(given + named, expected=[missing])
+        self.check(given + named + "revoke all on notes from public;")
+        self.check(self.MAKE + "revoke all on notes from public;", expected=[missing])
         both = self.MAKE + "revoke all on notes, public.other from anon, authenticated;"
         self.check(both + "grant select on public.notes to service_role;")
         self.check(both + "grant select on public.notes to anon;", expected=[missing])
