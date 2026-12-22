@@ -665,11 +665,12 @@ def _again(asked, parts):
     Without this a text or number grows for as long as anyone looks.
     """
     here, made_at = id(asked.node), asked.flow.made_at
-    kept = []
-    for i, part in enumerate(parts):
-        longer = any(p not in ("", 0) for o in parts[:i] + parts[i + 1 :] for p in o)
-        kept.append([GAP if longer and here in made_at.get(p, ()) else p for p in part])
-    return kept
+    adds = [any(piece not in ("", 0) for piece in part) for part in parts]
+    longer = sum(adds)
+    return [
+        [GAP if longer > own and here in made_at.get(p, ()) else p for p in part]
+        for own, part in zip(adds, parts, strict=True)
+    ]
 
 
 def _made(asked, parts, found):
