@@ -10,7 +10,17 @@ Short names stand for objects that many libraries have in the same form:
 import re
 
 from . import weakness_units
-from .weakness_rules import HOST, START, WHOLE, Clean, Guard, Rules, Sink, Source
+from .weakness_rules import (
+    HOST,
+    START,
+    WHOLE,
+    WORDED,
+    Clean,
+    Guard,
+    Rules,
+    Sink,
+    Source,
+)
 
 QUERY = Source("Input: part of the address of the request", "query")
 PATH_PART = Source("Input: part of the path of the request", "path")
@@ -518,6 +528,18 @@ RAW = (
     "whereRaw andWhereRaw orWhereRaw havingRaw andHavingRaw orHavingRaw orderByRaw "
     "groupByRaw joinRaw fromRaw columnRaw"
 ).split()
+COMMANDS = (
+    "query",
+    "execute",
+    "executeQuery",
+    "executeSql",
+    "queryRaw",
+    "rawQuery",
+    "runQuery",
+    "prepare",
+    "run",
+    "unsafe",
+)
 TYPES = (
     "text/html",
     "text/html; charset=utf-8",
@@ -599,6 +621,8 @@ SINKS = {
     "supabase.or": (
         Sink("sql-injection", (0,), FILTER, "supabase.or", cwe=943, kinds=SERVER),
     ),
+    # Whatever the object is, a text like this can only be meant for a database.
+    **{f"*.{name}": sql("database.query", part=WORDED) for name in COMMANDS},
     # Document databases
     **{
         f"mongo.{name}": (
@@ -804,7 +828,7 @@ ASSIGNED = {
     "*.srcdoc": markup("srcdoc"),
     "<>.dangerouslySetInnerHTML": markup("react.dangerouslySetInnerHTML", "0.__html"),
     "<>.srcDoc": markup("react.srcDoc"),
-    "<>.href": sent("react.href"),
+    "<>.href": (Sink("open-redirect", (0,), SENT, "react.href", START, kinds=LINKED),),
     "location.href": sent("location.href"),
     "location": sent("location"),
     "window.location": sent("location"),
@@ -820,6 +844,15 @@ QUOTED = Clean(frozenset(("command-injection", TEXT)))
 IS_TEXT = Clean(frozenset((TEXT,)))
 SAFE = Clean()
 CLEANERS = {
+    **{
+        f"{library}.{name}": Clean(frozenset((weakness_units.WORKED_OUT,)))
+        for library in ("path", "path.posix", "path.win32", "path/posix", "path/win32")
+        for name in ("join", "resolve", "normalize")
+    },
+    **each(
+        ("fs.realpathSync", "fs.realpath", "fs/promises.realpath"),
+        Clean(frozenset((weakness_units.WORKED_OUT,))),
+    ),
     **each(
         (
             *("Number", "parseInt", "parseFloat", "BigInt", "Boolean", "Date"),
@@ -982,6 +1015,7 @@ DROPS = frozenset(
             "*.status",
             "*.next",
         ),
+        *("localStorage.getItem", "sessionStorage.getItem", "*.getItem"),
         *("*.findUnique", "*.findFirst", "*.findMany", "*.findOne", "*.findById"),
         *("*.findUniqueOrThrow", "*.findFirstOrThrow", "*.create", "*.createMany"),
         *("*.update", "*.updateMany", "*.upsert", "*.delete", "*.deleteMany", "*.save"),
@@ -1009,6 +1043,8 @@ DROPS = frozenset(
         ),
         *("fetch", "axios", "axios.get", "axios.post", "axios.request", "axios.put"),
         *("got", "got.get", "got.post", "node-fetch", "fs.readFile", "fs.readFileSync"),
+        *("fs.createReadStream", "fs-extra.readFile", "fs-extra.createReadStream"),
+        *("*.getObject", "*.readFile", "*.createReadStream", "*.download"),
         *("fs/promises.readFile", "fs.existsSync", "fs.statSync", "*.verify", "*.sign"),
         *("jsonwebtoken.sign", "stripe.webhooks.constructEvent", "*.constructEvent"),
         *("*.isValid", "*.exec", "*.redirect", "*.json", "Response.json"),
@@ -1030,7 +1066,7 @@ DROPS = frozenset(
         ),
         *("*.sendMail", "*.getServerSession", "*.auth", "*.getUser", "*.getSession"),
     )
-) - {"*.json", "*.exec"}
+) - {"*.json", "*.exec"} | {"*.post", "*.put", "*.patch"}
 
 
 # A short name begins with ~, so that it is never taken for a name in the code.
