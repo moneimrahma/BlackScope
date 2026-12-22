@@ -44,6 +44,7 @@ PARTS = {
     "flow": "the way of input through the code",
     "java-access": "routes of Java applications and their checks",
     "java-settings": "settings of Java applications",
+    "java-shapes": "Java code that is a problem by its shape",
     "names": "names across files",
     "settings": "settings of containers, workflows and databases",
     "unsafe": "secrets and unsafe settings in the code",
