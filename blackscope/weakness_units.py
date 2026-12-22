@@ -252,6 +252,28 @@ def put_path(value, path, item):
     return put(value, path[0], put_path(read(value, path[0]), path[1:], item))
 
 
+PIECE = re.compile(r"(\[(?:[^\]\\]|\\.)*\]|\\[wd]|[\w-])([*?]|\{0)?(.*)", re.DOTALL)
+
+
+def own_path(pattern):
+    """What a regular expression without its ^ says about an address: /[a-z]+ is a path
+    of the same site. //host and /\\host are not, so the second character decides."""
+    if not pattern.startswith("/") or "|" in re.sub(r"\[[^\]]*\]", "", pattern):
+        return NOTHING
+    rest, found = pattern[1:], {"begins with /"}
+    if rest in ("$", "\\Z"):
+        return HOSTED
+    if piece := PIECE.match(rest):
+        some, optional, behind = piece.groups()
+        if some.startswith("[^"):
+            fits = "/" in some and "\\\\" in some
+        else:
+            fits = not re.search(r"/|\\[^wd.-]|\s|[^\\\w]-[^\]]|\w-[^\w\]]", some)
+        if fits and (not optional or behind in ("$", "\\Z")):
+            found |= HOSTED
+    return frozenset(found)
+
+
 def crowded(labels):
     """Whether most labels only say which fields hold something else."""
     return sum(label[0] != "not" for label in labels) < MAX_CLEAN

@@ -652,7 +652,7 @@ class Flow:
                     add(found, last, trail)
                 continue
             outer = at, None, (), exact, lead, clean
-            for key, trail in some.items():
+            for key, trail in (some if exact else self.whole(some)).items():
                 for last in self.compose(outer, key):
                     add(found, last, trail)
         return found
@@ -1268,9 +1268,17 @@ class Flow:
         return found
 
     @staticmethod
-    def inside(value):
+    def whole(value):
+        """A parsed address as text is its href, and not what else can be read of it."""
+        if not any(e[0] == ("href",) for e in value):
+            return value
+        parts = weakness_units.BEHIND_HOST
+        return {e: t for e, t in value.items() if not e[0] or e[0][0] not in parts}
+
+    @classmethod
+    def inside(cls, value):
         found = {}
-        for item, trail in value.items():
+        for item, trail in cls.whole(value).items():
             for part in weakness_units.read(frozenset((item,)), EVERY):
                 add(found, part, trail)
         return found
@@ -1325,8 +1333,11 @@ class Flow:
                     for one, before in self.replaced(target, item, bound).items():
                         if one[0] and one[1][0] in ("input", "param"):
                             add(put, one, longer(before, step, *trail))
+            fields = defaultdict(dict)
             for (at, *rest), trail in put.items():
-                self.effect(unit, given, at[:1], {(at[1:], *rest): trail})
+                fields[at[:1]][(at[1:], *rest)] = trail
+            for field, value in fields.items():
+                self.effect(unit, given, field, value)
             key = unit.id, (number, index)
             self.grow(self.results, key, put, "call", *key)
 
@@ -1437,16 +1448,18 @@ class Flow:
         unknown = name.startswith("?")
         kept = rules.passes and last not in rules.passes
         kept = kept and (site.awaited or "()" in name or name[:1] in "~?")
-        before = {}
-        if receiver is not None:
+        before = dict(self.solve(unit, self.object(site)))
+        if last == "toString":
+            before = self.whole(before)
+        visitors = ("input", "param")
+        # The receiver was found without what is known about it.
+        if receiver and not any(e[1][0] in visitors for e in before):
             before[receiver] = ()
-        for item, trail in self.solve(unit, self.object(site)).items():
-            add(before, item, trail)
         texts = [e[1][1] for e in before if e[1][0] == "const" and not e[0]]
         known = any(e[1][0] == "name" and not e[0] for e in before)
         for item, trail in before.items():
             at, base, path, exact, lead, clean = item
-            if base[0] not in ("input", "param"):
+            if base[0] not in visitors:
                 continue
             if at and known and last not in READS:
                 continue  # request.POST is input, request.get_full_path() is not
@@ -1474,7 +1487,7 @@ class Flow:
         else:
             handed = given if text or own or not unknown else []
         for number, value in enumerate(handed if not kept else ()):
-            for item, trail in value.items():
+            for item, trail in self.whole(value).items():
                 _, base, path, _, lead, clean = item
                 if base[0] in ("input", "param"):
                     clean -= {FIELDS}

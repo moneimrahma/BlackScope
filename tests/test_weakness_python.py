@@ -105,6 +105,16 @@ def slash():
     return redirect(target)  # problem
 
 
+@app.get("/pattern")
+def pattern():
+    target = request.args["next"]
+    if re.fullmatch(r"/[a-z0-9-]+", target) or re.match(r"/[^/\\]", target):
+        return redirect(target)  # fine
+    if re.match(r"/(?!/)", target):
+        return redirect(target)  # problem
+    return "no"
+
+
 @app.get("/kind")
 def kind():
     from tools import checked as _checked

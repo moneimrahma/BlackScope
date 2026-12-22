@@ -22,7 +22,7 @@ from .weakness_javascript_rules import (
     TEXT,
 )
 from .weakness_javascript_rules import RULES as TABLES
-from .weakness_units import EVERY, NOTHING, UNKNOWN, entry, read
+from .weakness_units import EVERY, NOTHING, UNKNOWN, entry, own_path, read
 
 REQUESTS = frozenset(("req", "request", "_req", "_request"))
 RESPONSES = frozenset(("res", "response", "reply", "_res", "resp"))
@@ -718,7 +718,10 @@ def in_list(flow, unit, site, argument, holds, depth):
     """ALLOWED.includes(x), and !x.includes("..")"""
     if argument == 0 and holds:
         list_ = _object(flow, unit, site, depth)
-        return NOTHING if _visitors(list_) else EVERYTHING
+        # A list that a caller hands over is his, unless it is what is looked for.
+        wanted = {e[1] for e in flow.solve(unit, site.args[0][0], depth + 1)}
+        own = wanted <= {e[1] for e in list_} or any(e[1][0] == "input" for e in list_)
+        return NOTHING if own and _visitors(list_) else EVERYTHING
     if argument == -1 and not holds:
         texts = {i[1][1] for i in _given(flow, unit, site, depth) if i[1][0] == "const"}
         if texts & {"..", "../", "/"}:
@@ -768,6 +771,9 @@ def settled(text):
             found.add("path-traversal")
     if FIRM.match(text) or SUBDOMAIN.fullmatch(text):
         found |= {"ssrf", "open-redirect"}
+    body, _, flags = text.rpartition("/")
+    if body.startswith("/^") and "m" not in flags:
+        found |= own_path(body[2:].replace("\\/", "/"))
     return frozenset(found)
 
 
