@@ -6,8 +6,13 @@ nothing about other vulnerabilities.
 
 ## Results
 
-**No scan has been scored yet.** The first run on the held-out set will be reported
-here as the first scoring on it, **not** as proof that it was blind:
+BlackScope commit `5c75277d05b515f832a63310e6966189683c91b8`, run on 2026-12-22 with
+adapter 1 and scorer 1. This was the first scoring on the held-out set, with one run.
+The commit, hashes and versions were
+[written down](../evaluation/quantum/results/5c75277-before.json) and pushed before it.
+The development set was run first on the same commit. Nothing was changed after that.
+
+**Do not read it as proof that the set was blind:**
 
 - The held-out files were pushed to the shared repository before the scanner was
   finished. A plain `git fetch` copied them into the Git store of at least two
@@ -16,9 +21,78 @@ here as the first scoring on it, **not** as proof that it was blind:
 - Both threads report that they opened and checked out nothing, and that they
   removed the reference. That is their own statement. It was not checked here.
 - The set was protected by a rule, not by access control.
+- The same model wrote the set and the scanner. No person checked the labels.
+- A wrong algorithm name with the right class counts as found.
 
-The labels follow the scan contract, version 1.1 (its SHA-256 is in every label
-file). They were written without reading the scanner, its tests or its reports.
+| | Development | Held out | 95% interval, held out |
+| --- | ---: | ---: | --- |
+| Found, right line and class | 68/72 | 190/198 | 92.2% to 97.9% |
+| Missed | 4/72 | 6/198 | 1.4% to 6.5% |
+| Wrong class | 0/72 | 2/198 | 0.3% to 3.6% |
+| Wrong line | 0/72 | 0/198 | 0.0% to 1.9% |
+| Items that are false alarms | 1/69 | 5/202 | 1.1% to 5.7% |
+| Purpose right | 61/61 | 171/171 | 97.8% to 100% |
+| Recommendation right | 56/56 | 157/158 | 96.5% to 99.9% |
+| Place in the order right | 43/43 | 132/136 | 92.7% to 98.9% |
+| Test code marked rightly | 68/68 | 192/192 | 98.0% to 100% |
+| Files listed as skipped, or fully read | 12/12 | 31/32 | 84.3% to 99.4% |
+| Inventory entries listed | 18/20 | 31/32 | 84.3% to 99.4% |
+| Hints listed | 7/8 | 15/17 | too few |
+| Look-alikes raised | 0/29 | 0/61 | 0.0% to 5.9% |
+Held-out uses found, by language and class:
+
+| | Quantum-vulnerable | Outdated | Both | Post-quantum | Unknown | Missed | Wrong class |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Python | 20/23 | 15/15 | 3/3 | 2/2 | 1/2 | 3 | 1 |
+| JavaScript and TypeScript | 22/23 | 6/6 | 4/4 | 6/6 | 2/2 | 1 | 0 |
+| Go | 12/13 | 9/9 | 1/3 | 5/5 | 1/1 | 2 | 1 |
+| Java | 15/15 | 11/11 | 4/4 | 5/5 | 3/3 | 0 | 0 |
+| Certificates and keys | 12/12 | - | 4/4 | 2/2 | - | 0 | 0 |
+| TLS and SSH settings | 8/8 | 9/9 | 3/3 | 5/5 | - | 0 | 0 |
+
+In both sets some uses are in files with broken syntax that the scan listed as
+skipped. They are not scored: 3 in development and 9 held out.
+
+**The 8 uses that were not found with the right class:**
+
+- Three are labels that a later ruling contradicts. The list was frozen before the run.
+- Three are signing or key agreement calls with a key that the project made elsewhere.
+  The scan reports the key and its purpose once, not each call. That can be read from
+  ruling 9, but they were not on the frozen list, so they stay mistakes without that
+  excuse. In one of them the scan reported the call for its old hash only.
+- One is a hash chosen by name at run time. The scan reported nothing.
+- One is a call inside a wrapper. The scan added the old hash of one caller to it,
+  and did not report that caller.
+
+**The 5 false alarms:** four are RSA key transport in old cipher suites, which ruling 7
+asks for. The scorer lists only three of them as explained, because the scan reported
+the fourth one line above the label. The scorer was not changed after the run. The
+fifth is a real mistake: a generated file was read as normal code, and not listed as
+skipped, because its marker is in a comment further down.
+
+**Order and recommendation:** three signatures that must hold for many years were given
+the place of ordinary ones, because only a name or a comment shows it. One issuing
+certificate was given the place of a long-lived one, where the label expects an ordinary
+one. The one wrong recommendation is a mistake of the adapter: the advice was right and
+also mentions ML-DSA, which the adapter took for the main advice. All four orders and
+the recommendation stay mistakes in the figures.
+
+**Lines settled by later rulings, scored apart:** 22 of 24 held-out uses were found, with
+no false alarm, 0 of 24 lines raised that are not items, 8 of 9 hints and 7 of 7 files
+listed. The two missed are the caller of the wrapper above, and a use of a key that a
+function gets as an argument. In development 1 of 1 was found and 0 of 1 hints listed.
+
+The whole held-out run took 2.6 seconds on a Linux cloud machine with 4 CPUs and Python
+3.12.3. The largest scan used 144 MB of memory. No scan failed.
+
+One gap is known in this commit and does not occur in either set: a function that
+replaces a variable outside itself can hide the new weak value. These figures do not
+show it.
+
+The [figures](../evaluation/quantum/results/5c75277-held-out.json) and the
+[converted output](../evaluation/quantum/results/5c75277-held-out-output.json) are in the
+repository. The raw reports are not, because the privacy check refuses BlackScope
+records. A later commit can only be scored as a second run that is no longer blind.
 
 ## Two sets
 
@@ -116,7 +190,7 @@ python -m evaluation.quantum.score development results.json
 
 The adapter refuses to run if the installed package differs from the commit. It
 was written from the draft interface `blackscope-crypto/1`, compared again with its
-version for contract 1.5, and tested with a small stand-in, **not** with BlackScope. The start of
+version for contract 1.5, and tested with a small stand-in before the first run. The start of
 [`score.py`](../evaluation/quantum/score.py) describes the neutral result format, so
 another scanner needs only its own adapter.
 

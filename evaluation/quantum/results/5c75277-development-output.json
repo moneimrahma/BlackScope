@@ -1,0 +1,2153 @@
+{
+ "split": "development",
+ "scanner": "BlackScope 5c75277d05b515f832a63310e6966189683c91b8",
+ "adapter": 1,
+ "machine": "Linux-6.1.158+-x86_64-with-glibc2.39, 4 CPUs, Python 3.12.3",
+ "seconds": {
+  "harbor-edge": 0.23,
+  "orchard-hr": 0.27,
+  "parcel-post": 0.26,
+  "quarry-gate": 0.26,
+  "tide-ledger": 0.23
+ },
+ "peak_memory_bytes": 32407552,
+ "errors": [],
+ "projects": {
+  "harbor-edge": {
+   "items": [
+    {
+     "file": "apache/harbor.conf",
+     "line": 4,
+     "kind": "cryptography",
+     "classes": [
+      "outdated"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [
+      "classical"
+     ],
+     "step": 1,
+     "test": false
+    },
+    {
+     "file": "apache/harbor.conf",
+     "line": 5,
+     "kind": "cryptography",
+     "classes": [
+      "outdated"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [
+      "classical"
+     ],
+     "step": 1,
+     "test": false
+    },
+    {
+     "file": "apache/harbor.conf",
+     "line": 5,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [
+      "ml-kem"
+     ],
+     "step": 2,
+     "test": false
+    },
+    {
+     "file": "apache/harbor.conf",
+     "line": 6,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [
+      "ml-kem"
+     ],
+     "step": 2,
+     "test": false
+    },
+    {
+     "file": "certs/harbor.crt",
+     "line": 1,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "certificate",
+     "recommendations": [
+      "ml-dsa"
+     ],
+     "step": 4,
+     "test": false
+    },
+    {
+     "file": "certs/old.pem",
+     "line": 1,
+     "kind": "cryptography",
+     "classes": [
+      "outdated",
+      "quantum-vulnerable"
+     ],
+     "purpose": "certificate",
+     "recommendations": [
+      "classical",
+      "ml-dsa"
+     ],
+     "step": 1,
+     "test": false
+    },
+    {
+     "file": "certs/pump.der",
+     "line": 1,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "certificate",
+     "recommendations": [
+      "ml-dsa"
+     ],
+     "step": 4,
+     "test": false
+    },
+    {
+     "file": "certs/root.pem",
+     "line": 1,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "certificate",
+     "recommendations": [
+      "ml-dsa"
+     ],
+     "step": 3,
+     "test": false
+    },
+    {
+     "file": "keys/quay.key",
+     "line": 1,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "signature",
+     "recommendations": [
+      "ml-dsa"
+     ],
+     "step": 4,
+     "test": false
+    },
+    {
+     "file": "nginx/nginx.conf",
+     "line": 10,
+     "kind": "cryptography",
+     "classes": [
+      "outdated"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [
+      "classical"
+     ],
+     "step": 1,
+     "test": false
+    },
+    {
+     "file": "nginx/sites-enabled/harbor.conf",
+     "line": 7,
+     "kind": "cryptography",
+     "classes": [
+      "post-quantum"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [],
+     "step": null,
+     "test": false
+    },
+    {
+     "file": "nginx/sites-enabled/harbor.conf",
+     "line": 8,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [
+      "ml-kem"
+     ],
+     "step": 2,
+     "test": false
+    },
+    {
+     "file": "nginx/sites-enabled/harbor.conf",
+     "line": 20,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [
+      "ml-kem"
+     ],
+     "step": 2,
+     "test": false
+    },
+    {
+     "file": "openssl/openssl.cnf",
+     "line": 10,
+     "kind": "cryptography",
+     "classes": [
+      "outdated"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [
+      "classical"
+     ],
+     "step": 1,
+     "test": false
+    },
+    {
+     "file": "openssl/openssl.cnf",
+     "line": 11,
+     "kind": "cryptography",
+     "classes": [
+      "post-quantum"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [],
+     "step": null,
+     "test": false
+    },
+    {
+     "file": "openssl/openssl.cnf",
+     "line": 14,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "certificate",
+     "recommendations": [
+      "ml-dsa"
+     ],
+     "step": 4,
+     "test": false
+    },
+    {
+     "file": "ssh/ssh_config",
+     "line": 3,
+     "kind": "cryptography",
+     "classes": [
+      "post-quantum"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [],
+     "step": null,
+     "test": false
+    },
+    {
+     "file": "ssh/ssh_config",
+     "line": 4,
+     "kind": "cryptography",
+     "classes": [
+      "outdated"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [
+      "classical"
+     ],
+     "step": 1,
+     "test": false
+    },
+    {
+     "file": "ssh/sshd_config",
+     "line": 2,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [
+      "ml-kem"
+     ],
+     "step": 2,
+     "test": false
+    },
+    {
+     "file": "ssh/sshd_config",
+     "line": 3,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "signature",
+     "recommendations": [
+      "ml-dsa"
+     ],
+     "step": 4,
+     "test": false
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "apache/harbor.conf",
+     "line": 5,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "ssh/ssh_config",
+     "line": 4,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "ssh/sshd_config",
+     "line": 4,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "ssh/sshd_config",
+     "line": 4,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "nginx/sites-enabled/harbor.conf",
+     "line": 8,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "nginx/sites-enabled/harbor.conf",
+     "line": 20,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "certs/root.pem",
+     "line": 1,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "certs/pump.der",
+     "line": 1,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "keys/quay.key",
+     "line": 1,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "ssh/sshd_config",
+     "line": 3,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "apache/harbor.conf",
+     "line": 5,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "certs/harbor.crt",
+     "line": 1,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "openssl/openssl.cnf",
+     "line": 14,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "certs/old.pem",
+     "line": 1,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "openssl/openssl.cnf",
+     "line": 15,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "apache/harbor.conf",
+     "line": 4,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "openssl/openssl.cnf",
+     "line": 10,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "nginx/nginx.conf",
+     "line": 10,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "apache/harbor.conf",
+     "line": 4,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "nginx/nginx.conf",
+     "line": 10,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "nginx/nginx.conf",
+     "line": 10,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "nginx/sites-enabled/harbor.conf",
+     "line": 19,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "apache/harbor.conf",
+     "line": 6,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "ssh/sshd_config",
+     "line": 2,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "nginx/sites-enabled/harbor.conf",
+     "line": 7,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "openssl/openssl.cnf",
+     "line": 11,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "ssh/ssh_config",
+     "line": 3,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "nginx/sites-enabled/harbor.conf",
+     "line": 5,
+     "kind": "hint"
+    }
+   ],
+   "skipped": [
+    {
+     "path": "keys/notes.txt",
+     "reason": "not-code-or-settings"
+    }
+   ]
+  },
+  "orchard-hr": {
+   "items": [
+    {
+     "file": "src/main/java/example/orchard/hr/Archive.java",
+     "line": 11,
+     "kind": "cryptography",
+     "classes": [
+      "post-quantum"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [],
+     "step": null,
+     "test": false
+    },
+    {
+     "file": "src/main/java/example/orchard/hr/Archive.java",
+     "line": 15,
+     "kind": "cryptography",
+     "classes": [
+      "post-quantum"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [],
+     "step": null,
+     "test": false
+    },
+    {
+     "file": "src/main/java/example/orchard/hr/Contracts.java",
+     "line": 24,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "unknown",
+     "recommendations": [
+      "by-purpose"
+     ],
+     "step": null,
+     "test": false
+    },
+    {
+     "file": "src/main/java/example/orchard/hr/Contracts.java",
+     "line": 30,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "signature",
+     "recommendations": [
+      "ml-dsa"
+     ],
+     "step": 4,
+     "test": false
+    },
+    {
+     "file": "src/main/java/example/orchard/hr/Contracts.java",
+     "line": 38,
+     "kind": "cryptography",
+     "classes": [
+      "outdated",
+      "quantum-vulnerable"
+     ],
+     "purpose": "signature",
+     "recommendations": [
+      "ml-dsa"
+     ],
+     "step": 1,
+     "test": false
+    },
+    {
+     "file": "src/main/java/example/orchard/hr/Contracts.java",
+     "line": 51,
+     "kind": "cryptography",
+     "classes": [
+      "outdated"
+     ],
+     "purpose": "unknown",
+     "recommendations": [
+      "classical"
+     ],
+     "step": 1,
+     "test": false
+    },
+    {
+     "file": "src/main/java/example/orchard/hr/Draft.java",
+     "line": 7,
+     "kind": "cryptography",
+     "classes": [
+      "outdated"
+     ],
+     "purpose": "unknown",
+     "recommendations": [
+      "classical"
+     ],
+     "step": 1,
+     "test": false
+    },
+    {
+     "file": "src/main/java/example/orchard/hr/Payroll.java",
+     "line": 18,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [
+      "ml-kem"
+     ],
+     "step": 2,
+     "test": false
+    },
+    {
+     "file": "src/main/java/example/orchard/hr/Payroll.java",
+     "line": 32,
+     "kind": "cryptography",
+     "classes": [
+      "outdated"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [
+      "classical"
+     ],
+     "step": 1,
+     "test": false
+    },
+    {
+     "file": "src/main/java/example/orchard/hr/Payroll.java",
+     "line": 38,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [
+      "ml-kem"
+     ],
+     "step": 2,
+     "test": false
+    },
+    {
+     "file": "src/main/java/example/orchard/hr/Payroll.java",
+     "line": 45,
+     "kind": "cryptography",
+     "classes": [
+      "unknown"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [
+      "classical"
+     ],
+     "step": null,
+     "test": false
+    },
+    {
+     "file": "src/test/java/example/orchard/hr/ContractsTest.java",
+     "line": 7,
+     "kind": "cryptography",
+     "classes": [
+      "outdated",
+      "quantum-vulnerable"
+     ],
+     "purpose": "unknown",
+     "recommendations": [
+      "by-purpose",
+      "classical"
+     ],
+     "step": 1,
+     "test": true
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/main/java/example/orchard/hr/Payroll.java",
+     "line": 32,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/main/java/example/orchard/hr/Payroll.java",
+     "line": 26,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/main/java/example/orchard/hr/Contracts.java",
+     "line": 38,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/main/java/example/orchard/hr/Contracts.java",
+     "line": 51,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/main/java/example/orchard/hr/Archive.java",
+     "line": 11,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/main/java/example/orchard/hr/Archive.java",
+     "line": 15,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/main/java/example/orchard/hr/Contracts.java",
+     "line": 24,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/main/java/example/orchard/hr/Contracts.java",
+     "line": 30,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/main/java/example/orchard/hr/Payroll.java",
+     "line": 18,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/test/java/example/orchard/hr/ContractsTest.java",
+     "line": 7,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/main/java/example/orchard/hr/Draft.java",
+     "line": 7,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/main/java/example/orchard/hr/Contracts.java",
+     "line": 45,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/main/java/example/orchard/hr/Payroll.java",
+     "line": 38,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/main/java/example/orchard/hr/Payroll.java",
+     "line": 45,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "pom.xml",
+     "line": 8,
+     "kind": "hint"
+    }
+   ],
+   "skipped": [
+    {
+     "path": "src/main/java/example/orchard/hr/Draft.java",
+     "reason": "broken-syntax"
+    },
+    {
+     "path": "src/main/kotlin/example/orchard/hr/Later.kt",
+     "reason": "unsupported-language"
+    }
+   ]
+  },
+  "parcel-post": {
+   "items": [
+    {
+     "file": "keys/depot.pem",
+     "line": 1,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "unknown",
+     "recommendations": [
+      "by-purpose"
+     ],
+     "step": null,
+     "test": false
+    },
+    {
+     "file": "keys/label.pub.pem",
+     "line": 1,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "unknown",
+     "recommendations": [
+      "by-purpose"
+     ],
+     "step": null,
+     "test": false
+    },
+    {
+     "file": "parcel/depots.py",
+     "line": 5,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "signature",
+     "recommendations": [
+      "ml-dsa"
+     ],
+     "step": 4,
+     "test": false
+    },
+    {
+     "file": "parcel/labels.py",
+     "line": 21,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "signature",
+     "recommendations": [
+      "ml-dsa"
+     ],
+     "step": 4,
+     "test": false
+    },
+    {
+     "file": "parcel/labels.py",
+     "line": 46,
+     "kind": "cryptography",
+     "classes": [
+      "outdated"
+     ],
+     "purpose": "unknown",
+     "recommendations": [
+      "classical"
+     ],
+     "step": 1,
+     "test": false
+    },
+    {
+     "file": "parcel/labels.py",
+     "line": 52,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "signature",
+     "recommendations": [
+      "ml-dsa"
+     ],
+     "step": 4,
+     "test": false
+    },
+    {
+     "file": "parcel/quantum_trial.py",
+     "line": 7,
+     "kind": "cryptography",
+     "classes": [
+      "post-quantum"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [],
+     "step": null,
+     "test": false
+    },
+    {
+     "file": "parcel/sessions.py",
+     "line": 14,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "signature",
+     "recommendations": [
+      "ml-dsa"
+     ],
+     "step": 4,
+     "test": false
+    },
+    {
+     "file": "parcel/sessions.py",
+     "line": 18,
+     "kind": "cryptography",
+     "classes": [
+      "unknown"
+     ],
+     "purpose": "signature",
+     "recommendations": [
+      "classical"
+     ],
+     "step": null,
+     "test": false
+    },
+    {
+     "file": "parcel/sessions.py",
+     "line": 26,
+     "kind": "cryptography",
+     "classes": [
+      "outdated"
+     ],
+     "purpose": "unknown",
+     "recommendations": [
+      "classical"
+     ],
+     "step": 1,
+     "test": false
+    },
+    {
+     "file": "parcel/vault.py",
+     "line": 16,
+     "kind": "cryptography",
+     "classes": [
+      "outdated",
+      "quantum-vulnerable"
+     ],
+     "purpose": "unknown",
+     "recommendations": [
+      "by-purpose",
+      "classical"
+     ],
+     "step": 1,
+     "test": false
+    },
+    {
+     "file": "parcel/vault.py",
+     "line": 21,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [
+      "ml-kem"
+     ],
+     "step": 2,
+     "test": false
+    },
+    {
+     "file": "parcel/vault.py",
+     "line": 32,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [
+      "ml-kem"
+     ],
+     "step": 2,
+     "test": false
+    },
+    {
+     "file": "tests/test_labels.py",
+     "line": 11,
+     "kind": "cryptography",
+     "classes": [
+      "outdated",
+      "quantum-vulnerable"
+     ],
+     "purpose": "signature",
+     "recommendations": [
+      "classical",
+      "ml-dsa"
+     ],
+     "step": 1,
+     "test": true
+    },
+    {
+     "file": "tests/test_labels.py",
+     "line": 16,
+     "kind": "cryptography",
+     "classes": [
+      "outdated"
+     ],
+     "purpose": "unknown",
+     "recommendations": [
+      "classical"
+     ],
+     "step": 1,
+     "test": true
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "parcel/vault.py",
+     "line": 27,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "tests/test_labels.py",
+     "line": 11,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "keys/label.pub.pem",
+     "line": 1,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "parcel/vault.py",
+     "line": 32,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "parcel/sessions.py",
+     "line": 14,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "parcel/vault.py",
+     "line": 34,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "parcel/sessions.py",
+     "line": 22,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "parcel/sessions.py",
+     "line": 30,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "parcel/sessions.py",
+     "line": 31,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "parcel/labels.py",
+     "line": 46,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "tests/test_labels.py",
+     "line": 16,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "parcel/reports.py",
+     "line": 14,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "parcel/quantum_trial.py",
+     "line": 7,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "keys/depot.pem",
+     "line": 1,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "parcel/depots.py",
+     "line": 5,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "parcel/labels.py",
+     "line": 21,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "parcel/labels.py",
+     "line": 52,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "parcel/vault.py",
+     "line": 21,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "parcel/vault.py",
+     "line": 16,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "parcel/sessions.py",
+     "line": 26,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "parcel/labels.py",
+     "line": 41,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "parcel/sessions.py",
+     "line": 18,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "parcel/old_import.py",
+     "line": 1,
+     "kind": "hint"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "requirements.txt",
+     "line": 2,
+     "kind": "hint"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "requirements.txt",
+     "line": 3,
+     "kind": "hint"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "requirements.txt",
+     "line": 4,
+     "kind": "hint"
+    }
+   ],
+   "skipped": [
+    {
+     "path": ".venv",
+     "reason": "dependency-folder"
+    },
+    {
+     "path": "README.md",
+     "reason": "not-code-or-settings"
+    },
+    {
+     "path": "parcel/old_import.py",
+     "reason": "broken-syntax"
+    },
+    {
+     "path": "parcel/route_pb2.py",
+     "reason": "generated"
+    },
+    {
+     "path": "scripts/rotate.rb",
+     "reason": "unsupported-language"
+    }
+   ]
+  },
+  "quarry-gate": {
+   "items": [
+    {
+     "file": "cmd/gate/main.go",
+     "line": 20,
+     "kind": "cryptography",
+     "classes": [
+      "post-quantum"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [],
+     "step": null,
+     "test": false
+    },
+    {
+     "file": "cmd/gate/main.go",
+     "line": 25,
+     "kind": "cryptography",
+     "classes": [
+      "outdated"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [
+      "classical"
+     ],
+     "step": 1,
+     "test": false
+    },
+    {
+     "file": "internal/link/link.go",
+     "line": 24,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [
+      "ml-kem"
+     ],
+     "step": 2,
+     "test": false
+    },
+    {
+     "file": "internal/link/link.go",
+     "line": 54,
+     "kind": "cryptography",
+     "classes": [
+      "outdated"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [
+      "classical"
+     ],
+     "step": 1,
+     "test": false
+    },
+    {
+     "file": "internal/link/link_test.go",
+     "line": 10,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "signature",
+     "recommendations": [
+      "ml-dsa"
+     ],
+     "step": 4,
+     "test": true
+    },
+    {
+     "file": "internal/pass/pass.go",
+     "line": 28,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "signature",
+     "recommendations": [
+      "ml-dsa"
+     ],
+     "step": 4,
+     "test": false
+    },
+    {
+     "file": "internal/pass/pass.go",
+     "line": 42,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "signature",
+     "recommendations": [
+      "ml-dsa"
+     ],
+     "step": 4,
+     "test": false
+    },
+    {
+     "file": "internal/pass/pass.go",
+     "line": 47,
+     "kind": "cryptography",
+     "classes": [
+      "outdated"
+     ],
+     "purpose": "unknown",
+     "recommendations": [
+      "classical"
+     ],
+     "step": 1,
+     "test": false
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "internal/link/link.go",
+     "line": 54,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "internal/link/link.go",
+     "line": 42,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "internal/pass/pass.go",
+     "line": 28,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "internal/link/link_test.go",
+     "line": 10,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "internal/pass/pass.go",
+     "line": 47,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "internal/pass/pass.go",
+     "line": 42,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "internal/link/link.go",
+     "line": 37,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "internal/pass/pass.go",
+     "line": 36,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "internal/pass/pass.go",
+     "line": 41,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "cmd/gate/main.go",
+     "line": 25,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "cmd/gate/main.go",
+     "line": 19,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "internal/link/link.go",
+     "line": 24,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "cmd/gate/main.go",
+     "line": 20,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "go.mod",
+     "line": 5,
+     "kind": "hint"
+    }
+   ],
+   "skipped": [
+    {
+     "path": "internal/api/api.pb.go",
+     "reason": "generated"
+    },
+    {
+     "path": "tools/barrier.c",
+     "reason": "unsupported-language"
+    },
+    {
+     "path": "vendor",
+     "reason": "dependency-folder"
+    }
+   ]
+  },
+  "tide-ledger": {
+   "items": [
+    {
+     "file": "src/browser.ts",
+     "line": 4,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "signature",
+     "recommendations": [
+      "ml-dsa"
+     ],
+     "step": 4,
+     "test": false
+    },
+    {
+     "file": "src/exchange.ts",
+     "line": 10,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [
+      "ml-kem"
+     ],
+     "step": 2,
+     "test": false
+    },
+    {
+     "file": "src/exchange.ts",
+     "line": 22,
+     "kind": "cryptography",
+     "classes": [
+      "outdated",
+      "quantum-vulnerable"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [
+      "classical",
+      "ml-kem"
+     ],
+     "step": 1,
+     "test": false
+    },
+    {
+     "file": "src/exchange.ts",
+     "line": 34,
+     "kind": "cryptography",
+     "classes": [
+      "outdated"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [
+      "classical"
+     ],
+     "step": 1,
+     "test": false
+    },
+    {
+     "file": "src/hybrid.ts",
+     "line": 4,
+     "kind": "cryptography",
+     "classes": [
+      "post-quantum"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [],
+     "step": null,
+     "test": false
+    },
+    {
+     "file": "src/hybrid.ts",
+     "line": 8,
+     "kind": "cryptography",
+     "classes": [
+      "post-quantum"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [],
+     "step": null,
+     "test": false
+    },
+    {
+     "file": "src/keys.js",
+     "line": 7,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "unknown",
+     "recommendations": [
+      "by-purpose"
+     ],
+     "step": null,
+     "test": false
+    },
+    {
+     "file": "src/keys.js",
+     "line": 15,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "signature",
+     "recommendations": [
+      "ml-dsa"
+     ],
+     "step": 4,
+     "test": false
+    },
+    {
+     "file": "src/keys.js",
+     "line": 26,
+     "kind": "cryptography",
+     "classes": [
+      "outdated"
+     ],
+     "purpose": "unknown",
+     "recommendations": [
+      "classical"
+     ],
+     "step": 1,
+     "test": false
+    },
+    {
+     "file": "src/keys.js",
+     "line": 33,
+     "kind": "cryptography",
+     "classes": [
+      "unknown"
+     ],
+     "purpose": "unknown",
+     "recommendations": [
+      "classical"
+     ],
+     "step": null,
+     "test": false
+    },
+    {
+     "file": "src/legacy-import.js",
+     "line": 4,
+     "kind": "cryptography",
+     "classes": [
+      "outdated"
+     ],
+     "purpose": "unknown",
+     "recommendations": [
+      "classical"
+     ],
+     "step": 1,
+     "test": false
+    },
+    {
+     "file": "src/server.js",
+     "line": 16,
+     "kind": "cryptography",
+     "classes": [
+      "outdated"
+     ],
+     "purpose": "key exchange or encryption",
+     "recommendations": [
+      "classical"
+     ],
+     "step": 1,
+     "test": false
+    },
+    {
+     "file": "src/sign.js",
+     "line": 7,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "signature",
+     "recommendations": [
+      "ml-dsa"
+     ],
+     "step": 4,
+     "test": false
+    },
+    {
+     "file": "src/sign.js",
+     "line": 13,
+     "kind": "cryptography",
+     "classes": [
+      "outdated",
+      "quantum-vulnerable"
+     ],
+     "purpose": "signature",
+     "recommendations": [
+      "ml-dsa"
+     ],
+     "step": 1,
+     "test": false
+    },
+    {
+     "file": "src/sign.js",
+     "line": 18,
+     "kind": "cryptography",
+     "classes": [
+      "quantum-vulnerable"
+     ],
+     "purpose": "signature",
+     "recommendations": [
+      "ml-dsa"
+     ],
+     "step": 4,
+     "test": false
+    },
+    {
+     "file": "test/keys.test.js",
+     "line": 5,
+     "kind": "cryptography",
+     "classes": [
+      "outdated",
+      "quantum-vulnerable"
+     ],
+     "purpose": "unknown",
+     "recommendations": [
+      "by-purpose",
+      "classical"
+     ],
+     "step": 1,
+     "test": true
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/exchange.ts",
+     "line": 34,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/exchange.ts",
+     "line": 28,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/exchange.ts",
+     "line": 22,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/exchange.ts",
+     "line": 10,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/browser.ts",
+     "line": 4,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/keys.js",
+     "line": 15,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/sign.js",
+     "line": 21,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/legacy-import.js",
+     "line": 4,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/hybrid.ts",
+     "line": 4,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/hybrid.ts",
+     "line": 8,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/keys.js",
+     "line": 7,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/sign.js",
+     "line": 7,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/sign.js",
+     "line": 18,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/sign.js",
+     "line": 13,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "test/keys.test.js",
+     "line": 5,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/keys.js",
+     "line": 26,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/browser.ts",
+     "line": 12,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/keys.js",
+     "line": 22,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/server.js",
+     "line": 16,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "src/keys.js",
+     "line": 33,
+     "kind": "inventory"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "package.json",
+     "line": 8,
+     "kind": "hint"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "package.json",
+     "line": 9,
+     "kind": "hint"
+    },
+    {
+     "classes": [],
+     "purpose": null,
+     "recommendations": [],
+     "step": null,
+     "test": false,
+     "file": "package.json",
+     "line": 10,
+     "kind": "hint"
+    }
+   ],
+   "skipped": [
+    {
+     "path": "node_modules",
+     "reason": "dependency-folder"
+    },
+    {
+     "path": "public/app.min.js",
+     "reason": "minified"
+    },
+    {
+     "path": "src/legacy-import.js",
+     "reason": "broken-syntax"
+    }
+   ]
+  }
+ }
+}
