@@ -235,10 +235,15 @@ def together(flow, unit, site, receiver, args, named):
 
 def address(flow, unit, site, receiver, args, named):
     """new URL(address, base). The address of the request itself is no input: only its
-    query and path are, and the base does not matter once there is an address."""
+    query and path are. The base decides about the host if the first one is a path."""
     if not args:
         return {}
     found = {}
+    texts = [i[1][1] for i in args[0][0] if i[1][0] == "const"]
+    if len(args) > 1 and not any("://" in str(text) for text in texts):
+        for item, trail in args[1][0].items():
+            if item[1][0] in ("input", "param") and not item[0]:
+                found[(*item[:3], False, *item[4:])] = trail
     for item, trail in args[0][0].items():
         at, base, path, exact, lead, clean = item
         if at:
