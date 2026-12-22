@@ -54,6 +54,38 @@ class Go(unittest.TestCase):
         )
 
 
+class Beside(Go):
+    def test_templates_of_python_do_not_end_the_scan(self):
+        page = """
+            from flask import Flask, render_template, request
+
+            app = Flask(__name__)
+
+
+            @app.get("/a")
+            def show():
+                return render_template("a.html", about=request.args.get("about"))
+
+
+            @app.get("/b")
+            def kept():
+                note = Note.query.get(1)
+                return render_template("b.html", note=note.text)
+        """
+        files = {
+            "app.py": textwrap.dedent(page),
+            "templates/a.html": "<p>{{ about|safe }}</p>",
+            "templates/b.html": "<p>{{ note|safe }}</p>",
+        }
+        main = 'package main\n\nimport "net/http"\n\nfunc main() {\n\thttp.ListenAndServe(":80", nil)\n}\n'
+        for more in ({}, {"main.go": main}):
+            result = scan(files | more)
+            self.assertEqual(result["failed"], [])
+            self.assertIn(
+                "templates/a.html", [entry["path"] for entry in result["entries"]]
+            )
+
+
 class Flow(Go):
     def shop(self, query):
         return {

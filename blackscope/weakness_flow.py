@@ -498,23 +498,17 @@ class Flow:
 
     def once(self, results):
         """Ask once about an input that reaches several calls, for the shortest way."""
-        asked = {}
+        asked, dropped = {}, set()
         for one in results:
-            facts = self.files.get(one.path)
+            facts = self.files.get(one.path)  # None for a template
             if one.question and facts and self.rules[facts.language].asks:
+                dropped.add(id(one))
                 key = one.rule, one.question, one.steps[0].path, one.steps[0].line
                 known = asked.setdefault(key, one)
                 if len(one.steps) < len(known.steps):
                     asked[key] = one
-        dropped = {id(one) for one in results if one.question} - {
-            id(one) for one in asked.values()
-        }
-        return [
-            one
-            for one in results
-            if id(one) not in dropped
-            or not self.rules[self.files[one.path].language].asks
-        ]
+        dropped -= {id(one) for one in asked.values()}
+        return [one for one in results if id(one) not in dropped]
 
     def sure(self, entry):
         """What was not worked on to the end is a question."""
