@@ -1,0 +1,1226 @@
+"""Checks that a program makes itself, and templates, in small fictional programs.
+
+A line that says found, check or fine has to come out like that. problem is either of the
+first two.
+"""
+
+import re
+import tempfile
+import unittest
+from pathlib import Path
+
+from blackscope import weakness_scan
+
+SAID = re.compile(r"(?:#|\{#) (found|check|problem|fine)\b")
+CHECKED = r"""import ipaddress
+import socket
+from urllib.parse import urlparse
+
+import requests
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+def _address_ok(address):
+    return ipaddress.ip_address(address).is_global
+
+
+def resolved(url, check):
+    host = urlparse(url).hostname
+    for entry in socket.getaddrinfo(host, None):
+        if not check(entry[4][0]):
+            return False
+    return True
+
+
+def every(url, check=_address_ok):
+    host = urlparse(url).hostname
+    return all(check(entry[4][0]) for entry in socket.getaddrinfo(host, None))
+
+
+@app.post("/a")
+def a():
+    url = request.form["u"]
+    if not resolved(url, check=_address_ok):
+        return ""
+    requests.get(url)  # fine
+
+
+@app.post("/b")
+def b():
+    url = request.form["u"]
+    if not every(url):
+        return ""
+    requests.get(url)  # fine
+
+
+def plain(url):
+    host = urlparse(url).hostname
+    for entry in socket.getaddrinfo(host, None):
+        if not _address_ok(entry[4][0]):
+            return False
+    return True
+
+
+def listed(url):
+    host = urlparse(url).hostname
+    return all(_address_ok(entry[4][0]) for entry in socket.getaddrinfo(host, None))
+
+
+@app.post("/e")
+def e():
+    url = request.form["u"]
+    if not plain(url):
+        return ""
+    requests.get(url)  # fine
+
+
+@app.post("/f")
+def f():
+    url = request.form["u"]
+    if not listed(url):
+        return ""
+    requests.get(url)  # fine
+
+
+@app.post("/g")
+def g():
+    url = request.form["u"]
+    parts = url.split("/")
+    if not _address_ok(parts[3]):
+        return ""
+    requests.get(url)  # problem
+"""
+HANDED = r"""import ipaddress
+import socket
+from urllib.parse import urlparse
+
+import requests
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+def _address_ok(address):
+    return ipaddress.ip_address(address).is_global
+
+
+def resolved(url, check):
+    host = urlparse(url).hostname
+    for entry in socket.getaddrinfo(host, None):
+        if not check(entry[4][0]):
+            return False
+    return True
+
+
+@app.post("/a")
+def a():
+    url = request.form["u"]
+    if not resolved(url, _address_ok):
+        return ""
+    requests.get(url)  # fine
+
+
+"""
+NAMED_ADDRESS = r"""import ipaddress
+import socket
+from urllib.parse import urlparse
+
+import requests
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+def one(url):
+    host = urlparse(url).hostname
+    if not host:
+        return False
+    for entry in socket.getaddrinfo(host, None):
+        address = ipaddress.ip_address(entry[4][0])
+        if not address.is_global:
+            return False
+    return True
+
+
+def two(url):
+    host = urlparse(url).hostname
+    for entry in socket.getaddrinfo(host, None):
+        address = ipaddress.ip_address(entry[4][0])
+        if not address.is_global:
+            return False
+    return True
+
+
+def three(url):
+    host = urlparse(url).hostname
+    if not host:
+        return False
+    for entry in socket.getaddrinfo(host, None):
+        if not ipaddress.ip_address(entry[4][0]).is_global:
+            return False
+    return True
+
+
+def four(url):
+    host = urlparse(url).hostname
+    if not host:
+        return False
+    for entry in socket.getaddrinfo(host, None):
+        address = ipaddress.ip_address(entry[4][0])
+        if address.is_private or address.is_loopback:
+            return False
+    return True
+
+
+@app.post("/a")
+def a():
+    url = request.form["u"]
+    if one(url):
+        requests.get(url)  # fine
+    if two(url):
+        requests.get(url)  # fine
+    if three(url):
+        requests.get(url)  # fine
+    if four(url):
+        requests.get(url)  # fine
+    if not one(url):
+        return ""
+    requests.get(url)  # fine
+"""
+FOLDERS = r"""import uuid
+from pathlib import Path
+from fastapi import FastAPI
+from fastapi.responses import FileResponse
+
+CLIENT = Path(__file__).parent / "client"
+app = FastAPI()
+
+
+@app.get("/a/{file:path}")
+def a(file: str):
+    try:
+        (CLIENT / file).resolve().relative_to(CLIENT.resolve())
+    except ValueError:
+        return FileResponse(CLIENT / "index.html")
+    return FileResponse(CLIENT / file)  # fine
+
+
+@app.get("/b/{file:path}")
+def b(file: str):
+    path = (CLIENT / file).resolve()
+    try:
+        path.relative_to(CLIENT.resolve())
+    except ValueError:
+        return FileResponse(CLIENT / "index.html")
+    return FileResponse(path)  # fine
+
+
+@app.get("/c/{file:path}")
+def c(file: str):
+    path = CLIENT / file
+    try:
+        path.resolve().relative_to(CLIENT.resolve())
+    except ValueError:
+        return FileResponse(CLIENT / "index.html")
+    return FileResponse(path)  # fine
+
+
+@app.get("/d/{file:path}")
+def d(file: str):
+    try:
+        CLIENT.joinpath(file).resolve().relative_to(CLIENT.resolve())
+    except ValueError:
+        return FileResponse(CLIENT / "index.html")
+    return FileResponse(CLIENT / file)  # fine
+
+
+@app.get("/e/{file:path}")
+def e(file: str):
+    try:
+        CLIENT.joinpath(file).relative_to(CLIENT)
+    except ValueError:
+        return FileResponse(CLIENT / "index.html")
+    return FileResponse(CLIENT / file)  # problem
+
+
+@app.get("/f/{file:path}")
+def f(file: str):
+    try:
+        CLIENT.joinpath(file).resolve().relative_to(CLIENT.resolve())
+    except ValueError:
+        pass
+    return FileResponse(CLIENT / file)  # problem
+
+
+@app.get("/g/{file:path}")
+def g(file: str):
+    if not (CLIENT / file).resolve().is_relative_to(CLIENT.resolve()):
+        return ""
+    return FileResponse(CLIENT / file)  # fine
+
+
+@app.get("/h/{file:path}")
+def h(file: str):
+    if not (CLIENT / file).is_relative_to(CLIENT):
+        return ""
+    return FileResponse(CLIENT / file)  # problem
+
+
+@app.get("/i/{file:path}")
+def i(file: str):
+    try:
+        uuid.UUID(file)
+    except ValueError:
+        return ""
+    return FileResponse(CLIENT / file)  # fine
+
+
+@app.get("/j/{file:path}")
+def j(file: str):
+    try:
+        number = int(file)
+    except ValueError:
+        number = 0
+    return FileResponse(CLIENT / file)  # problem
+
+
+@app.get("/k/{file:path}")
+def k(file: str):
+    path = CLIENT / file
+    shown = path.resolve().relative_to(CLIENT.resolve())
+    log(shown)
+    return FileResponse(path)  # fine
+
+
+@app.get("/l/{file:path}")
+def l(file: str):
+    path = CLIENT / file
+    isinstance(file, int)
+    return FileResponse(path)  # problem
+
+
+@app.get("/m/{file:path}")
+def m(file: str, base: str):
+    path = (CLIENT / file).resolve()
+    path.relative_to(base)
+    return FileResponse(path)  # problem
+"""
+KEYWORDS = r"""import sqlite3
+from flask import Flask, request
+
+app = Flask(__name__)
+con = sqlite3.connect("shop.db")
+
+
+def insert(con, **fields):
+    fields["user_id"] = 1
+    con.execute(f"INSERT INTO links ({', '.join(fields)}) VALUES ({', '.join('?' * len(fields))})", tuple(fields.values()))  # fine
+
+
+def second(con, **fields):
+    con.execute(f"INSERT INTO links ({', '.join(fields)})")  # problem
+
+
+def third(con, **fields):
+    con.execute(f"INSERT INTO links ({', '.join(fields)})")  # fine
+
+
+@app.post("/new")
+def new():
+    title = request.form.get("title", "").strip()
+    extra = {"color": request.form.get("color", ""), "note": request.form.get("note", "")}
+    insert(con, title=title, url="a", **extra)
+    second(con, **request.form)
+    third(con, title=title)
+    return ""
+
+
+def loops(**fields):
+    text, more, all, last = "", "", "", ""
+    for name in fields:
+        text += name
+    for name, value in fields.items():
+        more += name
+        all += value
+    con.execute("INSERT INTO links " + text)  # fine
+    con.execute("INSERT INTO links " + all)  # problem
+    con.execute("INSERT INTO links " + ",".join(fields.values()))  # problem
+    con.execute("INSERT INTO links " + ",".join(fields.keys()))  # fine
+    con.execute("INSERT INTO links " + ",".join(f"{k} = ?" for k in fields))  # fine
+    con.execute("INSERT INTO links " + ",".join(k for k, v in fields.items()))  # fine
+    con.execute("INSERT INTO links " + ",".join(sorted(fields)))  # fine
+    con.execute("INSERT INTO links " + ",".join(list(fields.keys())))  # fine
+    con.execute("INSERT INTO links " + more)  # fine
+
+
+@app.post("/loops")
+def go():
+    loops(title=request.form["t"], url="b")
+    names = [request.form["a"], "b"]
+    con.execute("INSERT INTO links " + ",".join(names))  # problem
+    for name in names:
+        con.execute("INSERT INTO links " + name)  # problem
+    for name in request.form:
+        con.execute("INSERT INTO links " + name)  # problem
+    con.execute("INSERT INTO links " + ",".join(request.get_json()))  # problem
+    con.execute("INSERT INTO links " + ",".join(request.form.getlist("a")))  # problem
+    con.execute("INSERT INTO links " + ",".join(x.strip() for x in names))  # problem
+    return ""
+"""
+DOUBTS = r"""import subprocess
+
+import requests
+import yaml
+from flask import Flask, request
+
+from birdhouse import valid_host
+
+app = Flask(__name__)
+
+
+def check_url(url):
+    return url.startswith("http")
+
+
+def is_blocked(url):
+    return "internal" in url
+
+
+def clean_name(name):
+    return name.strip()
+
+
+@app.post("/a")
+def a():
+    url = request.form["u"]
+    if not check_url(url):
+        return ""
+    requests.get(url)  # check
+
+
+@app.post("/b")
+def b():
+    url = request.form["u"]
+    if is_blocked(url):
+        return ""
+    requests.get(url)  # check
+
+
+@app.post("/c")
+def c():
+    url = request.form["u"]
+    if not valid_host(url):
+        return ""
+    requests.get(url)  # check
+
+
+@app.post("/d")
+def d():
+    open(clean_name(request.form["u"]))  # check
+
+
+@app.post("/e")
+def e():
+    pass
+    data = yaml.safe_load(request.data)
+    requests.get(data["url"])  # found
+
+
+@app.post("/f")
+def f():
+    name = request.form["name"]
+    other = request.form["other"]
+    if not check_url(other):
+        return ""
+    subprocess.run("ls " + name, shell=True)  # found
+
+
+@app.post("/g")
+def g():
+    checkout(request.form["u"])
+    if not request.form.validate():
+        return ""
+    requests.get(request.form["u"])  # check
+"""
+LOADED = r"""import json
+import requests
+import yaml
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.post("/a")
+def a():
+    data = json.loads(request.data)
+    requests.get(data["url"])  # found
+
+
+@app.post("/b")
+def b():
+    data = yaml.safe_load(request.data)
+    requests.get(data["url"])  # found
+
+
+@app.post("/c")
+def c():
+    data = yaml.safe_load(request.form["x"])
+    requests.get(data["url"])  # found
+
+
+@app.post("/d")
+def d():
+    data = yaml.safe_load(request.form["x"])
+    requests.get(data)  # found
+
+
+@app.post("/e")
+def e():
+    data = yaml.load(request.form["x"], Loader=yaml.SafeLoader)
+    requests.get(data["url"])  # found
+"""
+LENGTHS = r"""from flask import request, Flask
+app = Flask(__name__)
+
+@app.get("/a")
+def a():
+    found = request.args.getlist("a")
+    if len(found) == 1:
+        return ""
+    text = ""
+    for leaf in found:
+        text += f"<li>{leaf}</li>"
+    return text  # problem
+
+
+@app.get("/b")
+def b():
+    found = request.args.getlist("a")
+    text = ""
+    for leaf in found:
+        text += f"<li>{leaf}</li>"
+    return text  # problem
+
+
+@app.get("/c")
+def c():
+    found = request.args.getlist("a")
+    if len(found) == 1:
+        return ""
+    return "<b>" + found[0]  # problem
+
+
+@app.get("/d")
+def d():
+    found = request.args.get("a")
+    if len(found) == 1:
+        return ""
+    return "<b>" + found  # problem
+"""
+PAGES = r"""from flask import Flask, render_template, request
+
+app = Flask(__name__)
+
+
+@app.get("/a")
+def a():
+    return render_template("shop/a.html", about=request.args.get("about"), rows=[request.args])
+
+
+@app.get("/b")
+def b():
+    return render_template("shop/safe.html", about=request.args["about"])
+"""
+RECORDS = r"""from nodes.models import TreeNode
+from django.utils.html import escape
+from django.db import models
+from django.shortcuts import render
+
+
+class Plan(models.Model):
+    name = models.TextField()
+
+    def tree(self):
+        text = ""
+        for plan in Plan.objects.all():
+            text += f"<li>{plan.name}</li>"
+        return text  # problem
+
+    def count(self):
+        return f"<li>{self.pk}</li>"  # fine
+
+
+def page(request):
+    return render(request, "shop/c.html", {"q": request.GET["q"], "plan": Plan.objects.get(pk=1)})
+
+
+class Leaf(TreeNode):
+    title = models.CharField(max_length=9)
+
+    def around(self):
+        leaf = Leaf.objects.with_tree_fields().get(pk=self.pk)
+        return leaf.ancestors(include_self=True).first().descendants(include_self=True)
+
+    def menu(self):
+        text = ""
+        found = self.around()
+        if len(found) == 1:
+            return ""
+        for leaf in found:
+            text += f"<li>{leaf.title}</li>"
+        return text  # problem
+
+    def safe_menu(self):
+        text = ""
+        for leaf in self.around():
+            title = escape(leaf.title)
+            text += f"<li>{title}</li>"
+        return text  # fine
+"""
+PAGE_A = r"""<html>
+<div>{{ about }}</div> {# fine #}
+<div>{{ about | safe }}</div> {# problem #}
+{% include "shop/part.html" %}
+{% for row in rows %}
+  <p>{{ row.name|safe }}</p> {# problem #}
+  <p>{{ row.name|e|safe }}</p> {# fine #}
+{% endfor %}
+{% raw %}{{ about|safe }}{% endraw %} {# fine #}
+"""
+PAGE_PART = r"""<b>{{ about|default("x")|safe }}</b> {# problem #}
+"""
+PAGE_SAFE = r"""<b>{{ about|escape }}</b> {# fine #}
+"""
+PAGE_C = r"""{% autoescape off %}
+<b>{{ q }}</b> {# problem #}
+{% endautoescape %}
+<b>{{ q }}</b> {# fine #}
+{{ plan.tree|safe }} {{ plan.count|safe }}
+"""
+PAGE_LEAF = r"""{{ leaf.menu|safe }}{{ leaf.safe_menu|safe }}
+"""
+ALLOW = r"""import pickle
+
+from flask import Flask, abort, request
+
+import requests
+import settings
+
+app = Flask(__name__)
+
+
+@app.post("/a")
+def a():
+    enabled = settings.ALLOW_PICKLE_FILES.get()
+    app.logger.info(enabled)
+    return pickle.loads(request.data)  # found
+
+
+@app.post("/b")
+def b():
+    if not settings.ALLOW_PICKLE_FILES.get():
+        abort(403)
+    return pickle.loads(request.data)  # check
+
+
+@app.post("/c")
+def c():
+    if not settings.ALLOW_PICKLE_FILES.get():
+        app.logger.info("not allowed")
+    return pickle.loads(request.data)  # found
+
+
+@app.post("/d")
+def d():
+    if settings.ALLOW_PICKLE_FILES:
+        return pickle.loads(request.data)  # check
+    return pickle.loads(request.data)  # found
+
+
+@app.post("/e")
+def e():
+    enabled = settings.ALLOW_PICKLE_FILES.get()
+    if not enabled and not settings.at_home():
+        raise ValueError
+    return pickle.loads(request.data)  # check
+
+
+@app.post("/f")
+def f():
+    url = request.form["url"]
+    if settings.allow_localhost:
+        return requests.get(url, timeout=3).text  # check
+    return requests.get(url, timeout=3).text  # found
+"""
+WHOLE = r"""import nh3
+from django.forms import CharField
+from django.shortcuts import render
+from django.utils.safestring import mark_safe
+from flask import Flask, render_template, request as asked
+
+app = Flask(__name__)
+
+
+@app.get("/a")
+def a():
+    return render_template("a.html", **asked.args)
+
+
+@app.get("/b")
+def b():
+    given = {"title": asked.args["title"]}
+    return render_template("b.html", **given)
+
+
+@app.get("/c")
+def c():
+    return render_template("c.html", note=asked.args["note"])
+
+
+def d(request):
+    return render(request, "d.html", request.GET)
+
+
+def shown(context):
+    return render_template("e.html", **context)
+
+
+@app.get("/e")
+def e():
+    return shown(asked.args)
+
+
+@app.get("/f")
+def f():
+    return shown({"name": asked.args["name"], "part": 3})
+
+
+def g(request):
+    return mark_safe(CharField().clean(request.GET["q"]))  # check
+
+
+def h(request):
+    return mark_safe(nh3.clean(request.GET["q"]))  # fine
+"""
+TWICE = r"""from flask import Flask, abort, request
+
+from shop import db
+
+app = Flask(__name__)
+
+
+@app.get("/a")
+def a():
+    try:
+        room = int(request.args["room"])
+    except ValueError:
+        room = request.args["room"]
+    return db.execute(f"SELECT * FROM rooms WHERE id = {room}").fetchall()  # found
+
+
+@app.get("/b")
+def b():
+    try:
+        room = int(request.args["room"])
+    except ValueError:
+        abort(400)
+    return db.execute(f"SELECT * FROM rooms WHERE id = {room}").fetchall()  # fine
+
+
+@app.get("/c")
+def c():
+    if request.args["room"].isdigit():
+        app.logger.info("a number")
+    room = request.args["room"]
+    return db.execute(f"SELECT * FROM rooms WHERE id = {room}").fetchall()  # found
+
+
+@app.get("/d")
+def d():
+    if not request.args["room"].isdigit():
+        abort(400)
+    room = request.args["room"]
+    return db.execute(f"SELECT * FROM rooms WHERE id = {room}").fetchall()  # fine
+"""
+WHOLE_PAGES = {
+    "a.html": "<b>{{ q|safe }}</b>{# found #}",
+    "b.html": "<b>{{ name|safe }}</b>{# fine #}",
+    "c.html": "<b>{{ name|safe }}</b>{# fine #}",
+    "d.html": "<b>{{ q|safe }}</b>{# found #}",
+    "e.html": "<b>{{ part|safe }}</b>{# found #}",
+}
+ADMIN_API = r"""from typing import Annotated
+
+import httpx
+from fastapi import APIRouter, Depends, FastAPI
+from pydantic import BaseModel
+
+from users import get_admin_user, get_current_user, User
+
+app = FastAPI()
+router = APIRouter()
+
+
+class Server(BaseModel):
+    url: str
+
+
+@app.post("/try")
+async def attempt(server: Server, user=Depends(get_admin_user)):
+    async with httpx.AsyncClient() as client:
+        return (await client.get(server.url)).text  # check
+
+
+@app.post("/probe")
+async def probe(server: Server, user: Annotated[User, Depends(get_admin_user)]):
+    return await reach(server.url)
+
+
+async def reach(url):
+    async with httpx.AsyncClient() as client:
+        return (await client.get(url)).text  # check
+
+
+@app.post("/mine")
+async def mine(server: Server, user=Depends(get_current_user)):
+    async with httpx.AsyncClient() as client:
+        return (await client.get(server.url)).text  # found
+
+
+@router.post("/all", dependencies=[Depends(get_admin_user)])
+async def everyone(server: Server):
+    async with httpx.AsyncClient() as client:
+        return (await client.get(server.url)).text  # check
+"""
+ADMIN_USERS = r"""class User:
+    role = "member"
+
+
+async def get_current_user() -> User: ...
+
+
+async def get_admin_user() -> User: ...
+"""
+ADMIN_PAGES = r"""import os
+
+from flask import Blueprint, Flask, request
+from flask_login import login_required
+
+from rights import admin_required, roles_required
+
+app = Flask(__name__)
+
+
+@app.get("/folders")
+@login_required
+@admin_required
+def folders():
+    return {"names": os.listdir(request.args["path"])}  # check
+
+
+@app.get("/files")
+@login_required
+def files():
+    return {"names": os.listdir(request.args["path"])}  # found
+
+
+admin = Blueprint("admin", __name__, url_prefix="/admin")
+
+
+@admin.route("/admin/logs")
+@login_required
+def logs(kind="admin"):
+    return {"names": os.listdir(request.args["path"])}  # found
+
+
+@admin.route("/logs")
+@roles_required("admin")
+def more():
+    return {"names": os.listdir(request.args["path"])}  # check
+
+
+@admin.route("/choose")
+@admin_required
+def choose():
+    return chooser()
+
+
+def chooser():
+    return {"names": os.listdir(request.args["path"])}  # check
+
+
+@admin.route("/pick")
+@admin_required
+def pick():
+    return picker()
+
+
+@admin.route("/pick/mine")
+def pick_mine():
+    return picker()
+
+
+def picker():
+    return {"names": os.listdir(request.args["path"])}  # found
+"""
+SEARCHED = r"""import os
+
+from flask import Flask, abort, request
+
+from shelf import shelf
+
+app = Flask(__name__)
+
+
+@app.get("/a")
+def a():
+    kind = request.args["kind"]
+    if not shelf.get_format(kind.upper()):
+        abort(404)
+    return open(os.path.join("/srv", kind)).read()  # check
+
+
+@app.get("/b")
+def b():
+    kind = request.args["kind"].lower()
+    known = shelf.find_format(3, kind.upper())
+    if known:
+        return open(os.path.join("/srv", "a." + kind)).read()  # check
+    return ""
+
+
+@app.get("/c")
+def c():
+    kind = request.args["kind"].split(".")[0]
+    known = shelf.lookup_kind(3, kind.upper())
+    if known:
+        return give(kind)
+    return ""
+
+
+def give(kind):
+    return open(os.path.join("/srv", "a." + kind)).read()  # check
+"""
+THERE = r"""import os
+from pathlib import Path
+
+from flask import Flask, abort, request
+
+from shelf import Book
+
+app = Flask(__name__)
+
+
+def _exists(path):
+    return Path(path).exists()
+
+
+def file_there(path):
+    return os.path.isfile(path) and os.access(path, os.R_OK)
+
+
+def exists_in_shelf(name):
+    return Book.query.filter_by(name=name).first() is not None
+
+
+@app.get("/a")
+def a():
+    path = os.path.join("/srv", request.args["name"])
+    if not os.path.exists(path):
+        abort(404)
+    return open(path).read()  # found
+
+
+@app.get("/b")
+def b():
+    path = os.path.join("/srv", request.args["name"])
+    if not _exists(path):
+        abort(404)
+    return open(path).read()  # found
+
+
+@app.get("/c")
+def c():
+    path = os.path.join("/srv", request.args["name"])
+    if not Path(path).exists():
+        abort(404)
+    return open(path).read()  # found
+
+
+@app.get("/d")
+def d():
+    path = os.path.join("/srv", request.args["name"])
+    if not file_there(path):
+        abort(404)
+    return open(path).read()  # found
+
+
+@app.get("/e")
+def e():
+    name = request.args["name"]
+    if not exists_in_shelf(name):
+        abort(404)
+    return open(os.path.join("/srv", name)).read()  # check
+
+
+@app.get("/f")
+def f():
+    path = Path("/srv") / request.args["name"]
+    if path.is_file():
+        return path.read_text()  # found
+    abort(404)
+"""
+MODELS = r"""from fastapi import FastAPI, Request
+from pydantic import BaseModel, field_validator, model_validator
+from sqlalchemy import text
+
+from base import engine
+
+app = FastAPI()
+
+
+class Order(BaseModel):
+    by: str | None = None
+    note: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def known(cls, values):
+        if values.get("by") not in cls.model_fields:
+            raise ValueError("no such field")
+        return values
+
+    def sql(self):
+        return f"ORDER BY {self.by}"
+
+
+class Plain(BaseModel):
+    by: str | None = None
+
+    def sql(self):
+        return f"ORDER BY {self.by}"
+
+
+class Trimmed(BaseModel):
+    by: str
+    place: str
+
+    @field_validator("by")
+    @classmethod
+    def trim(cls, value):
+        return value.strip()
+
+    @field_validator("place")
+    @classmethod
+    def look(cls, value):
+        if len(value.split("/")) > 1:
+            raise ValueError("no")
+        return value
+
+
+@app.get("/a")
+async def a(request: Request, by: str):
+    order = Order(by=by)
+    # fine: the same question is asked at /c
+    return engine.execute(text(f"SELECT * FROM rooms {order.sql()}")).all()
+
+
+@app.get("/b")
+async def b(request: Request, by: str):
+    order = Plain(by=by)
+    return engine.execute(text(f"SELECT * FROM rooms {order.sql()}")).all()  # found
+
+
+@app.post("/c")
+async def c(order: Order):
+    return engine.execute(text(f"SELECT * FROM rooms {order.sql()}")).all()  # check
+
+
+@app.post("/d")
+async def d(order: Plain):
+    return engine.execute(text(f"SELECT * FROM rooms {order.sql()}")).all()  # found
+
+
+@app.post("/e")
+async def e(order: Trimmed):
+    return engine.execute(text(f"SELECT * FROM rooms ORDER BY {order.by}")).all()  # found
+
+
+@app.post("/f")
+async def f(order: Trimmed):
+    return engine.execute(text(f"SELECT * FROM {order.place}")).all()  # check
+"""
+INNER = r"""import os
+
+from django.http import HttpResponse
+
+from settings import config
+
+
+class Holder:
+    pass
+
+
+def fill(holder, request):
+    def store():
+        holder.note = request.GET["note"]
+
+    store()
+
+
+def a(request):
+    holder = Holder()
+    fill(holder, request)
+    os.system("note " + holder.note)  # problem
+
+
+def b(request):
+    if request.GET.get("x"):
+        config.command = request.GET["command"]
+    os.system("note " + config.command)  # problem
+"""
+NO_ADMINS = r"""import requests
+from flask import Flask, request
+
+from rights import deny_admin, log_to, roles_required
+
+app = Flask(__name__)
+
+
+@app.get("/a")
+@deny_admin
+def a():
+    return requests.get(request.args["u"], timeout=3).text  # found
+
+
+@app.get("/b")
+@log_to("admin")
+def b():
+    return requests.get(request.args["u"], timeout=3).text  # found
+
+
+@app.get("/c")
+@roles_required("admin")
+def c():
+    return requests.get(request.args["u"], timeout=3).text  # check
+"""
+PERMITTED = r"""import pickle
+
+from flask import Flask, request
+
+import settings
+
+app = Flask(__name__)
+
+
+@app.post("/a")
+def a():
+    allow_pickle = request.args["allow_pickle"]
+    if allow_pickle:
+        return pickle.loads(request.data)  # problem
+
+
+@app.post("/b")
+def b():
+    allow_pickle = True
+    if allow_pickle:
+        return pickle.loads(request.data)  # problem
+
+
+@app.post("/c")
+def c():
+    if settings.ALLOW_PICKLE or request.args:
+        return pickle.loads(request.data)  # found
+"""
+
+
+class Checks(unittest.TestCase):
+    def check(self, files):
+        with tempfile.TemporaryDirectory() as folder:
+            for name, text in files.items():
+                path = Path(folder, name)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            result = weakness_scan.scan(folder)
+        kinds = {"missing-sign-in-check"}
+        got = {
+            (e["path"], e["line"]): e["certainty"]
+            for e in result["entries"]
+            if e["class"] not in kinds
+        }
+        wrong = []
+        for name, text in files.items():
+            for number, line in enumerate(text.split("\n"), 1):
+                said, is_so = SAID.search(line), got.pop((name, number), "fine")
+                wanted = said[1] if said else "fine"
+                if wanted != is_so and not (wanted == "problem" and is_so != "fine"):
+                    wrong.append((name, number, wanted, is_so, line.strip()))
+        self.assertEqual(wrong, [])
+        self.assertEqual(got, {})
+
+    def test_checks_of_addresses(self):
+        for text in (CHECKED, HANDED, NAMED_ADDRESS):
+            self.check({"app.py": text})
+
+    def test_checks_that_throw(self):
+        self.check({"app.py": FOLDERS})
+
+    def test_names_of_keywords(self):
+        self.check({"app.py": KEYWORDS})
+
+    def test_a_check_that_is_not_understood_is_a_question(self):
+        self.check({"app.py": DOUBTS})
+
+    def test_loaded_objects_and_lengths(self):
+        self.check({"app.py": LOADED, "more.py": LENGTHS})
+
+    def test_templates(self):
+        self.check(
+            {
+                "app/web.py": PAGES,
+                "app/views.py": RECORDS,
+                "templates/shop/a.html": PAGE_A,
+                "templates/shop/part.html": PAGE_PART,
+                "templates/shop/safe.html": PAGE_SAFE,
+                "templates/shop/c.html": PAGE_C,
+                "templates/shop/leaf.html": PAGE_LEAF,
+            }
+        )
+
+    def test_a_setting_allows_only_what_stands_behind_it(self):
+        self.check({"app.py": ALLOW})
+
+    def test_what_only_administrators_reach_is_a_question(self):
+        files = {"api.py": ADMIN_API, "users.py": ADMIN_USERS, "pages.py": ADMIN_PAGES}
+        self.check(files)
+
+    def test_a_search_that_found_something(self):
+        self.check({"app.py": SEARCHED})
+
+    def test_that_a_file_is_there_is_no_check(self):
+        self.check({"app.py": THERE})
+
+    def test_checks_of_a_model(self):
+        self.check({"app.py": MODELS})
+
+    def test_what_an_inner_function_or_one_way_sets(self):
+        self.check({"views.py": INNER})
+
+    def test_who_only_seems_to_be_an_administrator(self):
+        self.check({"app.py": NO_ADMINS})
+
+    def test_names_of_settings_that_a_visitor_chooses(self):
+        self.check({"app.py": PERMITTED})
+
+    def test_a_check_on_one_of_two_ways(self):
+        self.check({"app.py": TWICE})
+
+    def test_templates_that_get_a_whole_dictionary(self):
+        pages = {f"templates/{name}": text for name, text in WHOLE_PAGES.items()}
+        self.check({"app.py": WHOLE, **pages})
+
+
+if __name__ == "__main__":
+    unittest.main()
