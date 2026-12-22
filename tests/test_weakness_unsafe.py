@@ -575,6 +575,46 @@ class Settings(Case):
         )
         self.silent({"src/form.ts": "/^https?:/.test(link);", "src/shop.ts": send})
 
+    def test_a_stored_address_that_may_start_with_http(self):
+        check = (
+            "export function checked(value: string) {\n  const url = new URL(value);\n"
+            '  if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error();\n'
+            "  return url.href;\n}"
+        )
+        save = (
+            'import { checked } from "./check";\nexport const save = (input) =>\n'
+            "  db.shops.insert({ url: checked(input.url), user: input.user, password: input.password });"
+        )
+        call = (
+            "export function orders(shop) {\n"
+            "  const headers = { Authorization: basic(shop.user, shop.password) };\n"
+            "  return fetch(`${shop.url}/orders`, { headers });\n}"
+        )
+        form = (
+            "export async function open(page, shop) {\n  await page.goto(shop.url);\n"
+            '  await page.fill("#code", shop.password);\n}'
+        )
+        files = {"src/check.ts": check, "src/save.ts": save, "src/call.ts": call}
+        expected = [("src/check.ts", 3, "http.accepted-address", "check")]
+        self.assertEqual(found(files), expected)
+        self.assertEqual(found(files | {"src/call.ts": form}), expected)
+        apart = save.replace("url: checked(input.url)", "url: input.url")
+        apart = apart.replace("  db", "  checked(input.url) && db")
+        self.assertEqual(found(files | {"src/save.ts": apart}), expected)
+        for name, text in (
+            ("src/check.ts", check.replace('url.protocol !== "http:" && ', "")),
+            (
+                "src/check.ts",
+                check.replace(
+                    '"http:" &&', '"http:" && url.hostname !== "localhost" &&'
+                ),
+            ),
+            ("src/save.ts", save.replace(", password: input.password", "")),
+            ("src/call.ts", "export const f = (shop) => fetch(shop.url);"),
+        ):
+            with self.subTest(name=name, text=text):
+                self.silent(files | {name: text})
+
     def test_session_cookies(self):
         safe = "httpOnly: true, secure: true, sameSite: 'lax'"
         self.one('res.cookie("session", t);', "cookie.httpOnly")
@@ -584,6 +624,8 @@ class Settings(Case):
             "cookie.httpOnly",
         )
         self.one('document.cookie = "token=" + t;', "cookie.httpOnly")
+        session = 'import session from "express-session";\nuse(session({ secret }));'
+        self.one(session, "express-session.cookie.secure")
         self.one('r.set_cookie("session", t)', "cookie.httpOnly", path="a.py")
         self.silent(f'res.cookie("session", t, {{ {safe} }});')
         self.silent('res.cookie("session", t, { httpOnly: true, ...rest });')

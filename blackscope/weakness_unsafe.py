@@ -112,6 +112,12 @@ ANY_ADDRESS = frozenset(
     "url uri value v s x address addr link href input parsed u protocol scheme".split()
 )
 MAX_APART = 30  # lines
+MAX_PASSED = 500
+ADDRESS_LIKE = frozenset(
+    "url uri host endpoint server address base origin site link".split()
+)
+REFINES = ("refine", "superRefine", "transform", "custom", "validate", "pipe")
+FILLS = ("fill", "type", "sendKeys", "send_keys", "setValue", "pressSequentially")
 # https:// is put in front of an address that has none.
 COMPLETED = re.compile(r"[\"'`]https://(?:\$?\{|[\"'`]\s*(?:\+|\.concat))")
 BOTH = re.compile(r"/?\(?\^?\(?(?:\?:)?https?(?:\?|\(s\)\?|\|https):")
@@ -264,8 +270,10 @@ class Seen:
 class Facts:
     """offered: {name of the module: Seen} for fixed texts that another file may use as
     a key. wanted: (name, line, column) of keys that come from another file. ignored:
-    rules of a .gitignore. accepted: (name, line, column) of addresses that may start
-    with http, and sent: (name, line) of those that get a password or token."""
+    rules of a .gitignore. accepted: (name, line, column, function) of addresses that
+    may start with http, and sent: (name, line) of those that get a password or token.
+    passed: (function, name, line) of addresses that a function gets, where the caller
+    also has a password."""
 
     seen: list = field(default_factory=list)
     offered: dict = field(default_factory=dict)
@@ -273,6 +281,7 @@ class Facts:
     ignored: str = ""
     accepted: list = field(default_factory=list)
     sent: list = field(default_factory=list)
+    passed: list = field(default_factory=list)
 
 
 CHOSEN = Other()
@@ -292,6 +301,7 @@ class Look:
         self.outermost = None  # the one around all others
         self.inside_name = ""  # its own name, or that of the variable it is put into
         self.lines, self.accepted, self.sent = text.split("\n"), {}, {}
+        self.passed = {}
         self.around, self.guarded = [], False
         self.loosened, self.optional, self.held = False, False, {}
         self.opted = False
@@ -625,6 +635,7 @@ class Look:
         elif isinstance(node, Adjust):
             self.named(name_of(node.target), node.value)
         elif isinstance(node, Call):
+            self.passes(node)
             self.call(node)
             self.visit(node.func)
             for value in node.args:
@@ -1071,7 +1082,7 @@ class Look:
                 rows["httpOnly"],
                 FOUND,
                 "HttpOnly is off.",
-                COOKIE_API["HttpOnly"],
+                "express-session." + COOKIE_API["HttpOnly"],
             )
         elif self.off(rows, "secure", more):
             self.add(
@@ -1079,7 +1090,7 @@ class Look:
                 rows.get("secure") or node,
                 FOUND,
                 "Secure is not set.",
-                COOKIE_API["Secure"],
+                "express-session." + COOKIE_API["Secure"],
             )
 
     def off(self, rows, name, more):
@@ -1250,6 +1261,12 @@ class Look:
                     STAR,
                 )
         self.plain_address(node, last, node.named)
+        if (
+            last == "goto"
+            and args
+            and self.once(("form", id(self.inside)), self.fills_in)
+        ):
+            self.sends(args[0], node, [Name(name="password")])
         if last in ("json", "send", "end", "write", "render", "Response"):
             # process.send() and other programs in the background are no visitors.
             if last in ("render", "Response") or ANSWERS.match(name):
@@ -1573,6 +1590,8 @@ class Look:
                         name = name_of(getattr(item.func, "base", None))
                         found.setdefault(name, set()).add(item.args[0].value)
             about = next((n for n, v in found.items() if v >= WEB), None)
+            if about is None:
+                about = self.two_compared(node)
         elif isinstance(node, Compare):
             if node.operators in (["in"], ["not in"]) and self.both(node.items[1]):
                 about = self.subject(node.items[0])
@@ -1604,7 +1623,55 @@ class Look:
         if about is not None and line and not self.test:
             if any(COMPLETED.search(t[:500]) for t in self.lines[line - 1 : line + 3]):
                 return
-            self.accepted[line] = about or "", line, column
+            if self.once(("only here", id(self.inside)), self.only_here):
+                return
+            self.accepted[line] = about or "", line, column, self.inside_name
+
+    def two_compared(self, node):
+        """url.protocol !== "http:" && url.protocol !== "https:"."""
+        found = {}
+        for item in node.items:
+            if isinstance(item, Compare) and item.operators in (["=="], ["!="]):
+                for one, other in (item.items, item.items[::-1]):
+                    if isinstance(other, Const) and isinstance(other.value, str):
+                        key = item.operators[0], self.subject(one)
+                        found.setdefault(key, set()).add(other.value.rstrip(":/"))
+        wanted = {"http", "https"}
+        return next((name for (_, name), v in found.items() if v >= wanted), None)
+
+    def only_here(self):
+        """Whether the function also looks for the address of this computer."""
+        return self.inside is not None and any(
+            isinstance(n, Const) and n.value in HERE for n in walk(self.inside.body)
+        )
+
+    def passes(self, node):
+        """save({ url: check(input.url), password }) and check(input.url)."""
+        called = name_of(node.func)
+        if self.test or not called or not node.args or len(self.passed) >= MAX_PASSED:
+            return
+        names = []
+        if isinstance(node.args[0], (Name, Attr, Call, Index)):
+            names = [self.around[-1] if self.around else "", self.subject(node.args[0])]
+        checked = node.args[0] if called in REFINES else None
+        if isinstance(checked, Name):
+            called, names = checked.name, self.around[-1:]
+        names = [n for n in names if n and self.address_like(n)]
+        if names and self.once(("beside", id(self.inside)), self.beside):
+            for name in names:
+                self.passed[called, name] = called, name, place(node)[0]
+
+    @staticmethod
+    def address_like(name):
+        return bool(ADDRESS_LIKE & set(secrets.words(name)))
+
+    def beside(self):
+        """Whether the caller has a password or a key as well."""
+        for node in walk(self.inside.body) if self.inside else self.all:
+            name = node.value if isinstance(node, Const) else name_of(node)
+            if isinstance(name, str) and len(name) < 100 and secrets.meaning(name):
+                return True
+        return False
 
     def pattern(self, call):
         """Whether the call has /^https?:/ in it. The tree has no text of patterns."""
@@ -1678,10 +1745,21 @@ class Look:
         if name and line and self.carries(parts):
             self.sent[line] = name, line
 
+    def fills_in(self):
+        """page.goto(address); page.fill("#login", user.password)"""
+        for node in walk(self.inside.body) if self.inside else self.all:
+            if isinstance(node, Call) and name_of(node.func) in FILLS:
+                if self.carries(node.args[1:] or node.args):
+                    return True
+        return False
+
     def carries(self, parts):
         """Whether a password or token is among these parts of a request."""
         for part in walk(parts):
             names = [part.value] if isinstance(part, Const) else [name_of(part)]
+            if isinstance(part, Name):
+                # const headers = { Authorization: x }
+                names += [key for key in self.table(part)[0] or ()][:50]
             for name in names:
                 # fetch(url, { credentials: "include" }) is about cookies.
                 if isinstance(name, str) and len(name) < 200 and name != "credentials":
@@ -2235,6 +2313,7 @@ def read(file):
         facts.wanted = [*look.wanted.values()]
         facts.accepted = [*look.accepted.values()]
         facts.sent = [*look.sent.values()]
+        facts.passed = [*look.passed.values()]
     # One secret is one result. The format says more than the name.
     lines = {seen.line for seen in known}
     signed = {s.line for s in facts.seen if s.rule == "signing-key-in-code"}
@@ -2247,6 +2326,7 @@ def read(file):
     ]
     facts.seen = sorted({*kept, *known}, key=lambda s: (s.line, s.column, s.rule))
     kept = facts.seen, facts.offered, facts.wanted, facts.accepted, facts.sent
+    kept = *kept, facts.passed
     return facts if any(kept) else None
 
 
@@ -2304,12 +2384,23 @@ def _plain(facts):
     for path, found in facts.items():
         for name, line in found.sent if not SHOWN_FILE.fullmatch(path) else ():
             everywhere.setdefault(tuple(secrets.words(name)), []).append((path, line))
+    # check(input.url) stands beside a password, and url gets one somewhere.
+    given = {}
+    for found in facts.values():
+        for function, name, _ in found.passed:
+            given.setdefault(function, []).append(tuple(secrets.words(name)))
     for path, found in facts.items():
         here = {tuple(secrets.words(name)): (path, line) for name, line in found.sent}
-        for name, line, column in found.accepted:
+        for name, line, column, function in found.accepted:
             words = tuple(secrets.words(name))
             place = here.get(words)
-            if not words or set(words) <= ANY_ADDRESS:
+            stored = next(
+                (everywhere[w] for w in given.get(function, ()) if w in everywhere),
+                None,
+            )
+            if stored:
+                place = stored[0]
+            elif not words or set(words) <= ANY_ADDRESS:
                 # url is many things in one file. Close by it is the same one.
                 if place is None or not 0 <= place[1] - line <= MAX_APART:
                     continue
@@ -2370,7 +2461,7 @@ def _weakness(path, seen, uses):
         tuple(steps),
         question=(seen.text or "Is this meant for the live server?") if check else None,
         note=None if check else seen.text or None,
-        cwe=COOKIE_CWE.get(api, cwe),
+        cwe=COOKIE_CWE.get(api.removeprefix("express-session."), cwe),
         facts=("development-only",) if DEVELOPMENT_FILE.fullmatch(path) else (),
         key=api,
     )
