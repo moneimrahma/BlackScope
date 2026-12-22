@@ -80,6 +80,8 @@ class Checks:
         found |= self.once("addresses", function, self.addresses)
         if found or not self.takes_text(function):
             return found
+        if kind and any(map(open_folder, walk(function.node.body or ()))):
+            return NOTHING  # what the engine sees of this test is all there is
         name = function.name.rpartition(".")[2]
         return VAGUE if (JUDGES if kind else GIVES).search(name) else NOTHING
 
@@ -234,6 +236,28 @@ class Checks:
                 if self.dialer(inner, depth + 1, seen):
                     return True
         return False
+
+
+def fixed(node):
+    """What stands for a constant of the project, otherwise the node itself."""
+    for _ in range(3):
+        aim = getattr(node, "aim", None)
+        if not isinstance(aim, Global) or not aim.node.constant:
+            break
+        if aim.index >= len(aim.node.values):
+            break
+        node = aim.node.values[aim.index]
+    return node
+
+
+def open_folder(node):
+    """Whether node compares the start of a path with a folder, but without the separator
+    at its end. A name beside the folder, such as /srv/files-old, passes this test."""
+    if not isinstance(node, go.Call) or node.aim != ("strings.HasPrefix",):
+        return False
+    last = fixed(node.args[-1]) if node.args else None
+    text = last.value or "" if isinstance(last, go.Text) else ""
+    return text.startswith("/") and not text.endswith("/")
 
 
 SIGN = (("basic", "byte"), ("basic", "rune"), ("basic", "uint8"), ("basic", "int32"))

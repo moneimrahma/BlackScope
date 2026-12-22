@@ -209,6 +209,39 @@ class Flow(Go):
             more='var root = os.Getenv("FILES")',
         )
 
+    def test_a_function_that_compares_the_start_of_a_path(self):
+        body = """
+            name := root + r.FormValue("name")
+            if !accepts(name) {
+                return
+            }
+            os.ReadFile(name)
+        """
+        more = """
+            const root = "/srv/files"
+
+            func accepts(name string) bool {
+            \treturn strings.HasPrefix(CLEAN, root+"/")
+            }
+        """
+        more, both = textwrap.dedent(more), "os path/filepath strings"
+        cleaned = more.replace("CLEAN", "filepath.Clean(name)")
+        found = "path-traversal", "found", "os.ReadFile"
+        self.handler(body, imports=both, more=cleaned)
+        # Files in /srv/files-private pass this one.
+        self.handler(body, found, imports=both, more=cleaned.replace('+"/"', ""))
+        self.handler(
+            """
+            name := "/srv/files/" + r.FormValue("name")
+            if !strings.HasPrefix(name, "/srv/files/") {
+                return
+            }
+            os.ReadFile(name)
+            """,
+            ("path-traversal", "check", "os.ReadFile"),
+            imports="os strings",
+        )
+
     def archive(self, test):
         return {
             "unpack/unpack.go": """

@@ -354,6 +354,8 @@ def tables():
             PAGE,
             None,
             (ECHO, "HTML HTMLBlob", (1,)),
+            (ECHO, "Blob>html", (2,)),
+            (GIN, "Data>html", (2,)),
             ("net/http.ResponseWriter", "Write>html", (0,)),
             ("fmt", "Fprintf>html Fprint>html Fprintln>html", ("*",)),
             ("io", "WriteString>html", (1,)),

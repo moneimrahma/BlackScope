@@ -31,6 +31,7 @@ from .crypto_flow import (
     Table,
     Typed,
 )
+from .go_checks import fixed
 from .go_rules import vague
 from .go_types import BASIC, Func, Global, strip
 from .weakness_code import Aimed, Code, Compare, Logic, Not, Results
@@ -117,7 +118,7 @@ ENDINGS = frozenset(
     )
 )
 REPLACES = ("strings.ReplaceAll", "strings.Replace")
-FORMATS = {"fmt.Sprintf": 0, "fmt.Fprintf": 1}
+FORMATS = {"fmt.Sprintf": 0, "fmt.Fprintf": 1, "fmt.Appendf": 1}
 VERB = re.compile(
     r"%(?:%|[-+# 0]*(?:[0-9]+|\*)?(?:\.[0-9*]*)?(?:\[[0-9]+\])?([a-zA-Z]))"
 )
@@ -165,6 +166,11 @@ TEMPLATES = {
     "text/template.Template.Execute": 1,
     "text/template.Template.ExecuteTemplate": 2,
 }
+# Their second argument says what kind of content they send.
+SENDS = (
+    "github.com/gin-gonic/gin.Context.Data",
+    "github.com/labstack/echo.Context.Blob",
+)
 COMMANDS = frozenset(
     "Query QueryRow Queryx QueryRowx Exec Raw Prepare NewRaw Select Get MustExec "
     "QueryContext QueryRowContext ExecContext SelectContext GetContext".split()
@@ -549,7 +555,11 @@ class Lower:
     def _Return(self, node):
         place = node.line, 1
         if node.values:
-            values = [self.expression(value) for value in node.values]
+            # What is true or false stays a test, for those who ask this function.
+            values = [
+                self.expression(value, plain=value.type != ("basic", "bool"))
+                for value in node.values
+            ]
         else:
             values = [Name(*place, name) for name in self.results[-1]]
         if values and self.fails[-1] and node.values:
@@ -776,6 +786,10 @@ class Lower:
             return self.harmless(node, base)
         if full_name in SLASHES and args:
             return args[-1]
+        if full_name == "strings.HasPrefix" and args:
+            first = node.args[0]
+            if isinstance(first, go.Call) and first.aim in RESOLVED[1:]:
+                args[0] = args[0].args[0]  # the file is the same one
         if full_name in PARSED and args:
             return args[0]
         if full_name in FORMATS and len(args) > FORMATS[full_name]:
@@ -784,6 +798,8 @@ class Lower:
             if text is not None:
                 if full_name == "fmt.Sprintf":
                     return text
+                if full_name == "fmt.Appendf":
+                    return Join(*place, "text", [args[0], text])
                 args = [*args[:position], text]
         name = func.name if isinstance(func, (go.Select, go.Ident)) else ""
         called = Name(*place, full_name)
@@ -932,6 +948,8 @@ class Lower:
             return f"{name}>{said or 'net/http.ResponseWriter'}"
         if name == "net/http.ResponseWriter.Write" and said:
             return f"{name}>{said}"
+        if name in SENDS and "html" in self.said(node.args[1]):
+            return f"{name}>html"
         if name in TEMPLATES and node.args:
             if full(node.args[0].type) in WRITERS:
                 return f"{name}>{self.page or 'net/http.ResponseWriter'}"
@@ -959,6 +977,9 @@ class Lower:
             return f"{name}>.." if whole else f"{name}>..?"
         if name == "strings.HasPrefix" and len(node.args) == 2:
             if kind := self.folder(node.args[1]):
+                first = self.once.get(getattr(node.args[0], "aim", None), node.args[0])
+                if kind == "folder" and isinstance(first, go.Binary):
+                    kind = "bare"  # "/srv/files/" + "../x" begins like the folder
                 return f"{name}>{kind}"
         if name in ("strings.HasPrefix", "strings.Contains", "strings.TrimLeft"):
             text = node.args[1].value if isinstance(node.args[-1], go.Text) else None
@@ -976,7 +997,8 @@ class Lower:
 
     def folder(self, node):
         """What a value is compared with at its start: "folder" if that ends with a
-        separator, "bare" if a name beside the folder can begin like this, else None."""
+        separator, "open" if a name beside the folder can begin like this, "bare" if that
+        is not known, else None."""
         for _ in range(3):
             if isinstance(node, go.Ident) and node.aim in self.once:
                 node = self.once[node.aim]
@@ -985,13 +1007,14 @@ class Lower:
             last = last.args[0]
         if isinstance(last, go.Select) and "Separator" in last.name:
             return "folder"
+        last = fixed(last)
         if isinstance(last, go.Text):
             text = last.value or ""
             if text == "//":
                 return None
             if last is node and not text.startswith(("/", "./")) or len(text) < 2:
                 return "folder" if last is not node and text == "/" else None
-            return "folder" if text.endswith("/") else "bare"
+            return "folder" if text.endswith("/") else "open"
         return "bare"
 
     @staticmethod
@@ -1155,7 +1178,7 @@ def page(body):
             if isinstance(node, go.Call) and len(node.args) == 2:
                 first, second = node.args
                 named = isinstance(first, go.Text) and isinstance(node.func, go.Select)
-                if named and node.func.name in ("Set", "Add"):
+                if named and node.func.name in ("Set", "Add", "Header"):
                     if (first.value or "").lower() == "content-type":
                         text = second.value if isinstance(second, go.Text) else ""
                         said.add("html" if "html" in (text or "") else "plain")
