@@ -41,6 +41,26 @@ RESULT = {
     "suppressions",
     "baselineState",
 }
+# SARIF defines these as identity or bookkeeping of one run. They may change with
+# every scan, so they never tell two results apart. docs/findings.md lists them.
+IGNORED = {
+    "guid",
+    "correlationGuid",
+    "occurrenceCount",
+    "provenance",
+    "hostedViewerUri",
+    "workItemUris",
+    "rank",
+}
+# Free names, so "properties" is an ordinary name in these.
+MAPS = {
+    "headers",
+    "parameters",
+    "initialState",
+    "immutableState",
+    "state",
+    "finalState",
+}
 CLAIMS = ("verified", "fixed", "false_positive")
 ACTIVE = re.compile(
     r"(?i)[a-z][a-z0-9+.-]+:|[\\/]{2}|[\\/](?:global)?\?\?[\\/]|"
@@ -596,25 +616,63 @@ def _sarif(document, ignored):
     return findings, None, shared, sorted(sources)
 
 
-def _detail(result):
-    """Sum up what names a different thing in results without a location.
+def _kept(value, free=False):
+    """Copy without property bags and empty parts."""
+    if isinstance(value, dict):
+        found = {
+            name: _kept(part, name in MAPS)
+            for name, part in value.items()
+            if free or name != "properties"
+        }
+        return {name: part for name, part in found.items() if part not in ({}, [])}
+    if isinstance(value, list):
+        found = [_kept(part) for part in value]
+        return found if any(part not in ({}, []) for part in found) else []
+    return value
 
-    Anything else that is ignored, such as a guid, may change with every scan.
-    Only sanitized text is summed up. Returns None, or a digest and whether
-    redaction changed anything.
+
+def _unnumbered(reference, names):
+    """Drop positions in a list of this run if the entry is also named."""
+    if not isinstance(reference, dict) or not reference.keys() & names:
+        return reference
+    return {k: v for k, v in reference.items() if k not in ("index", "parentIndex")}
+
+
+def _detail(result, rule_id):
+    """Sum up everything that may tell results without a location apart.
+
+    Whatever is not known to be bookkeeping of one run counts, so an unexpected
+    field makes two results suspected and never merges them. Fields that are
+    stored, such as the level, follow their own rules. Only sanitized text is
+    summed up. Returns None, or a digest and whether redaction changed anything.
     """
+    left = {k: v for k, v in result.items() if k not in RESULT | IGNORED}
     message = result.get("message", {})
-    left = {name: message[name] for name in ("id", "arguments") if message.get(name)}
-    places = []
+    left["message"] = {k: v for k, v in message.items() if k != "text"}
+    rule = result.get("rule", {})
+    rule = {k: v for k, v in rule.items() if k != "index" and (k, v) != ("id", rule_id)}
+    if "toolComponent" in rule:
+        rule["toolComponent"] = _unnumbered(rule["toolComponent"], {"name", "guid"})
+    left["rule"] = rule
+    left["locations"], component = [], None
     for entry in result.get("locations", []):
-        artifact = (entry.get("physicalLocation") or {}).get("artifactLocation", {})
-        logical = entry.get("logicalLocations", [])
-        full = any(name.get("fullyQualifiedName") is not None for name in logical)
-        names = [] if full else [name["name"] for name in logical if name.get("name")]
-        if artifact.get("index", -1) != -1 or names:
-            places.append([artifact.get("index", -1), names])
-    if places:
-        left["places"] = places
+        entry = {k: v for k, v in entry.items() if k != "id"}
+        physical = dict(entry.get("physicalLocation") or {})
+        artifact = physical.get("artifactLocation", {})
+        if "uri" in artifact and remote(artifact["uri"]):
+            artifact = {k: v for k, v in artifact.items() if k != "uri"}
+            entry["physicalLocation"] = physical | {"artifactLocation": artifact}
+        names = []
+        for name in entry.get("logicalLocations", []):
+            full = name.get("fullyQualifiedName")
+            if full is not None:
+                name = _unnumbered(name, {"fullyQualifiedName"})
+            if component is None and full is not None:
+                component = full
+                name = {k: v for k, v in name.items() if k != "fullyQualifiedName"}
+            names.append(name)
+        left["locations"].append(entry | {"logicalLocations": names})
+    left = _kept(left)
     if not left:
         return None, False
     text = json.dumps(left, sort_keys=True, default=lambda value: value.text)
@@ -691,7 +749,7 @@ def _result(item, result, rules, ignored):
         unsure = unsure or place.pop("uncertain")
     detail, unsure_detail = None, False
     if place is None:
-        detail, unsure_detail = _detail(result)
+        detail, unsure_detail = _detail(result, rule_id)
     return {
         "source_id": None,
         "rule": rule,

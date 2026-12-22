@@ -122,13 +122,23 @@ The result keeps its own rule ID as title and gets SARIF's default level,
 results as `unresolved rules` under "Ignored input". A result that names no rule at
 all is titled "(no rule given)" and is never merged with another.
 
-Two results without a location are the same only if their message, its ID and
-arguments, the index of the file they point to and, where no full name is given, the names of
-their logical locations are equal. Other properties, such as `guid`, may change
-with every scan and are not compared. Otherwise they stay two
-items. With the same rule and message they are listed as suspected duplicates,
-with the reason `same-message-without-location`. Two items that one file lists
-separately, with nothing in that file to link them, are not suspected later.
+Two results without a stored file location are the same only if everything else
+in them is equal, including fields BlackScope does not store, such as a line in
+a file named only by its index. A field BlackScope does not know counts too. Not compared, because they may change
+with every scan:
+
+- `guid`, `correlationGuid`, `occurrenceCount`, `provenance`, `hostedViewerUri`,
+  `workItemUris` and `rank` of a result, and every `properties` bag
+- the `id` of a location, and the position of a rule, tool component or logical
+  location in a list if it is also named
+
+Level, kind, baseline state, suppressions and partial fingerprints are stored
+and shown, and a difference in them does not make a second item.
+
+If anything else differs, the results stay two items. With the same rule,
+component and message they are listed as suspected duplicates, with the reason
+`same-message-without-location`. Two items that one file lists separately, with
+nothing in that file to link them, are not suspected later.
 
 ## Decide what to look at next
 
