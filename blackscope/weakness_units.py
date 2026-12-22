@@ -95,6 +95,10 @@ NAMES = "**"
 FILLS = frozenset(
     "append add push extend insert unshift update set setdefault appendleft".split()
 )
+# What a loop over an object gives in Python: the entries of a list, but the names in a
+# dictionary, and whoever wrote those chose them.
+KEYS = "*keys"
+LATER = frozenset(("param", "call", "put", "var"))
 NOTHING = frozenset()
 WRITTEN = ("const", "unit", "class", "pattern")
 # Fields of a parsed address, and what a test of them makes safe.
@@ -110,14 +114,24 @@ OAUTH = "address of a client"  # a label for redirect_uri
 HOSTED = frozenset(("ssrf", "open-redirect"))
 # Input that is safe for every rule once its origin was compared.
 POSTED = "Input: message of another window"
+THROWS = frozenset(("relative_to", "UUID", "int", "float"))
+FOLDERS = frozenset(("relative_to", "is_relative_to"))
 # What a setting is called that is on while someone works on the program, and on the server.
 HOME = frozenset("debug dev develop development local localhost test testing".split())
 SERVED = frozenset("prod production live deployed".split())
+# Settings with which whoever runs the server says that this may be done.
+ALLOWS = {
+    "unsafe-deserialization": re.compile(
+        r"(?i)(?:allow|enable|trust)\w*(?:pickle|deserial|unsafe|arbitrary|code)"
+    ),
+    "ssrf": re.compile(r"(?i)allow\w*(?:localhost|local_?net|private|internal)"),
+}
+ALLOWED = "(allowed) "  # stands among the variables where such a setting is on
 PARTS = re.compile("[A-Z]+(?![a-z])|[A-Z]?[a-z]+")  # debugMode: debug, Mode
 SAME_TEXT = frozenset(
     "toLowerCase toUpperCase trim toString String resolve normalize join relative "
     "decodeURIComponent decodeURI URL parse basename dirname realpath realpathSync "
-    "replace slice".split()
+    "replace slice upper lower strip casefold".split()
 )
 # Parts of a parsed address, in which a browser and new URL encode < and quotes.
 ENCODED = frozenset(("pathname", "hostname", "protocol", "port", "origin"))
@@ -157,6 +171,9 @@ LISTED = "no text"
 NO_DOTS = "no more dots"
 # A label: a field of an object that a library made of input.
 SUPPOSED = "kept by a library"
+# A label: a function whose name says that it checks was asked about the value, and
+# nobody knows what it refuses.
+UNSURE = "unsure "  # and the name of the function
 # What only writes the same thing in another way.
 SAME = frozenset(
     "lower upper strip casefold rstrip toLowerCase toUpperCase trim as_posix resolve "
@@ -178,6 +195,16 @@ ENDS = {
     "python": {"abort", "exit", "quit", "sys.exit", "os._exit", "flask.abort"},
     "javascript": {"process.exit", "notFound", "redirect", "permanentRedirect"},
 }
+
+
+# What a host name stands for. A test of these addresses is one of the name.
+RESOLVES = frozenset(("getaddrinfo", "gethostbyname", "gethostbyname_ex"))
+
+
+def last_name(node):
+    """relative_to for a.b(c).relative_to(d), also where a call stands before the dot"""
+    func = node.func if isinstance(node, Call) else None
+    return func.name if isinstance(func, (Name, Attr)) else ""
 
 
 def entry(base, path=(), *, at=(), exact=True, lead="", clean=NOTHING):
@@ -290,7 +317,8 @@ def later(place, key):
 def read(value, key):
     """The part of a value behind .key or [key]."""
     found, last = set(), key[:1] == "-" and key[1:].isdecimal()
-    whole, key = key, EVERY if last else key  # parts[-1]
+    keys = key == KEYS
+    whole, key = key, EVERY if last or keys else key  # parts[-1]
     for at, base, path, exact, lead, clean in value:
         if at and AHEAD in clean:
             if last:
@@ -311,7 +339,10 @@ def read(value, key):
         if not at and HANDLED in clean and key.isidentifier():
             clean |= {SUPPOSED}
         if at and at[0] == NAMES:
-            found |= read(((at[1:], base, path, exact, lead, clean),), key)
+            some = KEYS if keys else key
+            found |= read(((at[1:], base, path, exact, lead, clean),), some)
+        elif at and keys and not (at[0] == EVERY or at[0].lstrip("+").isdecimal()):
+            continue  # its name, which the program chose
         elif at:
             if EVERY in (at[0], key) or at[0] == key or later(at[0], key):
                 clean = clean - {WITHIN} if WITHIN in clean else clean
@@ -321,7 +352,8 @@ def read(value, key):
         ):
             continue
         elif exact and len(path) < MAX_PATH:
-            found.add((at, base, (*path, whole), exact, lead, clean))
+            part = whole if base[0] in LATER or not keys else EVERY
+            found.add((at, base, (*path, part), exact, lead, clean))
         else:
             clean = clean | {MADE} if key in SERVER_MADE else clean
             found.add((at, base, path, False, lead, clean))
@@ -394,9 +426,6 @@ def crowded(labels):
     return sum(label[0] != "not" for label in labels) < MAX_CLEAN
 
 
-# A label: a function whose name says that it checks was asked about the value, and
-# nobody knows what it refuses.
-UNSURE = "unsure "  # and the name of the function
 # A label: a library made something of the value, and nobody knows what.
 OPAQUE = "opaque "  # and the name of what the library has
 DOUBTS = set()  # all such labels that were given
@@ -476,6 +505,7 @@ class Site:
     before: frozenset | None = None  # the object before the dot
     name: str | None = None  # the method behind it
     awaited: bool = False
+    allowed: tuple = ()  # rules that a setting switches off here, as ALLOW_PICKLE
 
 
 @dataclass(slots=True)
@@ -746,11 +776,21 @@ class Body:
                 if self.key(part):
                     label = "done", self.unit.id, number, index
                     self.label(part, frozenset((label,)))
+        if self.builder.language == "python" and last_name(node) in FOLDERS:
+            self.within_folder(node, ("done", self.unit.id, number, -1))
         if VERIFIES.search((dotted(node.func) or "").rpartition(".")[2]):
             self.vouched()
         if dotted(node.func) in ENDS.get(self.builder.language, ()):
             self.thrown += 1
             self.env = None
+
+    def within_folder(self, node, label):
+        """(FOLDER / file).resolve().relative_to(FOLDER) says something about file."""
+        base = node.func.base
+        sources = [base] if self.key(base) else self.origins(base, None)
+        for source in sources:
+            if self.key(source):
+                self.label(source, frozenset((label,)))
 
     def vouched(self):
         """A signature or a secret is right. Everything that came with it is, too."""
@@ -804,6 +844,37 @@ class Body:
             words |= {part.lower() for part in PARTS.findall(str(word))}
             waiting += [] if node is None else children(node)
         return not words.isdisjoint(HOME if holds else SERVED)
+
+    def allow(self, node, holds):
+        for rule, names in ALLOWS.items() if self.env is not None else ():
+            if self.allows(node, names, holds):
+                self.env[ALLOWED + rule] = NOTHING
+
+    def allows(self, node, names, holds):
+        """if settings.ALLOW_PICKLE.get(): whoever runs the server wants this."""
+        if isinstance(node, Not):
+            return self.allows(node.item, names, not holds)
+        if isinstance(node, Logic):
+            # if ALLOW_PICKLE or request.args: the second one is enough
+            every = all if node.operator == "or" and holds else any
+            return every(self.allows(item, names, holds) for item in node.items)
+        if isinstance(node, Compare):
+            turned = node.operators[0] in ("!=", "is not", "not in")
+            fixed = [i.value for i in node.items if isinstance(i, Const)]
+            holds = holds != (turned != any(value is False for value in fixed))
+            return any(self.allows(item, names, holds) for item in node.items)
+        if isinstance(node, Call):
+            node = node.func
+        if isinstance(node, Name):
+            for _, base, *_ in self.env.get(node.name, ()):
+                if base[0] == "call" and base[1] == self.unit.id:
+                    if type(base[2]) is int and self.allowing(base[2], names):
+                        return holds
+        return holds and bool(names.search(dotted(node) or ""))
+
+    def allowing(self, number, names):
+        called = self.unit.sites[number].func
+        return any(names.search(".".join(map(str, (e[1][-1], *e[2])))) for e in called)
 
     def settings(self, node):
         """Whether a test is only about how the server is set up."""
@@ -990,9 +1061,10 @@ class Body:
         self.store(node.target, value, node.value)
         self.state(node)
         self.prototype(node, value)
-        if isinstance(node.value, Call) and self.builder.language != "python":
-            name = (dotted(node.value.func) or "").rpartition(".")[2]
-            if REFUSES.search(name) and self.env is not None:
+        if isinstance(node.value, Call):
+            name = last_name(node.value)
+            sure = self.builder.language == "python" and name in THROWS
+            if (sure or REFUSES.search(name)) and self.env is not None:
                 vouched = VERIFIES.search(name) and "construct" not in name
                 if not vouched:
                     self.checked(node.value)
@@ -1052,8 +1124,9 @@ class Body:
     def _return(self, node):
         node.line = node.line or getattr(node.value, "line", None)
         value = self.value(node.value) if node.value is not None else NOTHING
+        plain = all(e[1][0] == "const" for e in self.unit.returns)
         self.unit.returns = union(self.unit.returns, value)
-        if self.unit.returns and self.unit.id not in self.unit.lines:
+        if value and plain:  # the first one that gives more than a fixed value
             self.unit.lines[self.unit.id] = node.line or self.unit.line
         if node.value is not None:
             last, said = value, node.value
@@ -1127,6 +1200,7 @@ class Body:
             if number < len(tests) and len(node.paths) - len(tests) in (0, 1):
                 self.env = dict(start)
                 self.assume(tests[number], True)
+                self.allow(tests[number], True)
                 left = len(self.exits), self.thrown
                 self.statements(path)
                 signed = SIGNED + " "
@@ -1143,6 +1217,7 @@ class Body:
                 ends.append(self.env)
                 self.env = start
                 self.assume(tests[number], False)
+                self.allow(tests[number], False)
             else:
                 self.env = dict(start)
                 self.statements(path)
@@ -1195,20 +1270,31 @@ class Body:
         if after is None:
             self.env = None
 
-    @staticmethod
-    def met(*paths):
+    def met(self, *paths):
         """What the variables can be where several ways come together."""
         paths = [path for path in paths if path is not None]
         if len(paths) < 2:
             return dict(paths[0]) if paths else None
         found = {}
         for name in dict.fromkeys(name for path in paths for name in path):
-            if "(" in name and not all(name in path for path in paths):
+            everywhere = all(name in path for path in paths)
+            if "(" in name and not everywhere:
                 continue  # see repeated
             values = {id(p[name]): p[name] for p in paths if name in p}
             values = [*values.values()]
+            if not everywhere and name not in self.local and name.isidentifier():
+                values.append(
+                    self.from_outside(name)
+                )  # only one way has checked or set it
             found[name] = values[0] if len(values) == 1 else union(*values)
         return found
+
+    def from_outside(self, name):
+        """What a name from outside the function is before anything here changed it."""
+        now, self.env = self.env, {}
+        value = self.look(name)
+        self.env = now
+        return value
 
     # Tests
 
@@ -1266,7 +1352,13 @@ class Body:
             for part in path:
                 inner = read(inner, part)
             self.env[name] = put_path(value, path, cleaned(inner, labels))
-            return  # url.scheme says nothing about the rest of the address
+            made = self.derived.get(name, ())
+            if script or not any(last_name(one) in RESOLVES for one in made):
+                return  # url.scheme says nothing about the rest of the address
+            for source in made if depth < 3 else ():
+                if not isinstance(source, Call):
+                    self.label(source, labels, depth + 1)
+            return
         self.env[name] = cleaned(value, labels)
         for source in self.derived.get(name, ()) if depth < 3 else ():
             self.label(source, labels, depth + 1)
@@ -1360,6 +1452,9 @@ class Body:
                     self.label(inner, self.tested(number, (index, key), holds))
             if isinstance(node.func, Attr):
                 self.label(node.func.base, self.tested(number, -1, holds))
+                if self.builder.language == "python" and node.func.name in FOLDERS:
+                    if not self.key(node.func.base):
+                        self.within_folder(node, *self.tested(number, -1, holds))
         elif isinstance(node, Attr) and node.name in HOSTS:
             if not holds:
                 self.hosted(node)
@@ -1412,7 +1507,11 @@ class Body:
     def hosted(self, node):
         """The host in an address is empty, or one that is known."""
         base = node.base
-        sources = [base] if self.key(base) else self.origins(base, None)
+        if self.key(base):  # address = ip_address(entry[4][0]) stands before the test
+            known = self.derived.get(base.name, ()) if isinstance(base, Name) else ()
+            sources = [base, *known]
+        else:
+            sources = self.origins(base, None)
         for source in sources:
             # entry[4][0] was tested, and entry was made from the address.
             found = self.key(source)
@@ -1464,7 +1563,8 @@ class Body:
     def call_result(self, node, value, holds):
         """f(x) == true, and x.indexOf(y) === 0 or !== -1."""
         fixed = constants(value)
-        if len(fixed) == 1 and (one := next(iter(fixed))) in (True, False, None):
+        one = next(iter(fixed), 1)  # len(x) == 1 says nothing: 1 is no True here
+        if len(fixed) == 1 and (one is True or one in (False, None)):
             self.assume(node, holds == bool(one))
 
     def in_folder(self, node, folder):
@@ -1810,6 +1910,8 @@ class Body:
         if name == EVERY and 0 < len(key) <= 8 and len(constants(key)) == len(key):
             # One of a few written names: handlers[isNew ? "create" : "update"]
             return union(*(read(base, str(one)) for one in constants(key)))
+        if node.key is None and self.builder.language == "python":
+            name = KEYS
         return read(base, name)
 
     def annotated(self, node):
@@ -2055,13 +2157,20 @@ class Body:
         self.handed(node, args, result)
         if self.repeats and (same := self.repeated(node)) in self.env:
             return self.env[same]
+        python = self.builder.language == "python"
         if (
             isinstance(node.func, Attr)
             and node.func.name in FILLS
+            and not (
+                python
+                and node.func.name == "update"
+                and not args
+                and {*named} == {NAMES}
+            )
             and not self.hashes(node.func.base)
         ):
             values = [v for v, _ in args] + [*named.values()]
-            if node.func.name == "update" and self.builder.language == "python":
+            if node.func.name == "update" and python:
                 for name, value in named.items():
                     if name != NAMES:
                         self.fill(node.func.base, (name,), value, before)
@@ -2122,6 +2231,9 @@ class Body:
             method = node.func.name if before is not None else None
             unit.sites.append(
                 Site(line, column, func, args, named, aims, kind, before, method)
+            )
+            unit.sites[number].allowed = tuple(
+                rule for rule in ALLOWS if ALLOWED + rule in (self.env or ())
             )
         else:
             known, unit.again = unit.sites[number], True

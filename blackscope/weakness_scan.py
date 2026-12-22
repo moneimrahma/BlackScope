@@ -10,7 +10,7 @@ from .crypto_scan import is_test
 from .crypto_walk import Walk
 from .weakness import FOUND, PROBLEMS, RULES, File, Weakness
 
-CONNECT_SECONDS = 60
+CONNECT_SECONDS = 90
 MAX_RESULTS = 10_000
 MAX_SAME = 200  # of one class in one file
 

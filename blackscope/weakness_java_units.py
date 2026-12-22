@@ -571,10 +571,9 @@ class Body(weakness_units.Body):
         for known in [k for k in self.env or () if k.startswith(front)]:
             del self.env[known]
 
-    @staticmethod
-    def met(*paths):
+    def met(self, *paths):
         paths = [path for path in paths if path is not None]
-        found = weakness_units.Body.met(*paths)
+        found = super().met(*paths)
         for name in [n for n in found or () if n[:1] == GETTER]:
             if not all(name in path for path in paths):
                 del found[name]
