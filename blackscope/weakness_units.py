@@ -1267,6 +1267,14 @@ class Body:
         return self.site(node, func, args, {}, kind="tag")
 
     def _call(self, node):
+        inner = node.func.base if isinstance(node.func, Attr) else None
+        if (
+            isinstance(inner, Call)
+            and node.func.name in ("unescape", "striptags")
+            and (dotted(inner.func) or "").endswith("Markup")
+            and len(inner.args) == 1
+        ):
+            return self.value(inner.args[0])  # plain text again
         func = self.value(node.func)
         args, named = [], {}
         for item in node.args:

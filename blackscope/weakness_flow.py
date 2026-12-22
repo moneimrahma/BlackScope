@@ -18,6 +18,7 @@ from .weakness_units import EVERY, NOTHING, UNKNOWN, cleaned, entry
 
 NAME = "flow"
 MAX_VALUE = 64
+MAX_KNOWN = 24
 MAX_TURNS = 12
 MAX_TARGETS = 24
 MAX_DEPTH = 32
@@ -31,6 +32,10 @@ GIVEN = "The function hands it back"
 LEADS = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#\\]+[/?#]")
 # Reads one entry of what it is called on.
 READS = frozenset(("get", "pop", "getlist", "get_all", "getAll"))
+LOOKUP = re.compile(
+    r"_?(?:get|find|fetch|load|look|query|select|search|read|retrieve|list|count|has|is|"
+    r"check|validate|save|add|delete|update|remove|create|insert|filter|open)(?:_|$)"
+)
 WRITTEN = ("const", "unit", "class", "new", "name", "schema", "pattern", "module")
 # x.startsWith("/") && !x.startsWith("//")
 # A label for what some library made of the input. It may be markup or not.
@@ -123,8 +128,10 @@ def add(found, key, trail):
     """Keep the shortest way for each entry."""
     known = found.get(key)
     if known is None:
-        if len(found) >= MAX_VALUE:
-            return
+        if len(found) >= MAX_KNOWN:
+            # Room for input is worth more than one more thing a value can be.
+            if len(found) >= MAX_VALUE or key[1][0] not in ("input", "param"):
+                return
         found[key] = trail
     elif len(trail) < len(known):
         found[key] = trail
@@ -162,6 +169,8 @@ class Flow:
         self.turns = defaultdict(int)
         self.queue, self.queued = deque(), set()
         self.found = {}
+        self.reporters = set()  # units in which input met a dangerous call
+        self.writers = defaultdict(set)  # {field: units that put something into it}
         self.unit = None
         self.views = {}  # {unit: Sink} for what it gives back to the visitor
         self.full = {}
@@ -185,11 +194,27 @@ class Flow:
         test = {path: self.project.is_test(path) for path in self.files}
         units = sorted(self.sorted(), key=lambda key: (test[key[0]], key[1] > 0))
         if self.settle(units) and self.found:
-            before = self.found
+            needed = self.behind_results()
             self.forget()
-            if not self.settle(units):
-                self.found = {k: v for k, v in before.items() if k in self.found}
+            self.settle([unit for unit in units if unit in needed])
         return [self.found[key] for key in sorted(self.found, key=repr)]
+
+    def behind_results(self):
+        """Units that a unit with a result depends on, however far away."""
+        reads = defaultdict(set)
+        for key, units in self.readers.items():
+            if key[0] == "facts":
+                continue
+            makers = self.writers[key[1:]] if key[0] == "field" else {key[1]}
+            for unit in units:
+                reads[unit] |= makers
+        found, waiting = set(), [*self.reporters]
+        while waiting:
+            unit = waiting.pop()
+            if unit not in found:
+                found.add(unit)
+                waiting += reads[unit]
+        return found
 
     def forget(self):
         """Keep what every name stands for, and drop where input goes.
@@ -873,6 +898,7 @@ class Flow:
                     for e, trail in value.items()
                     if e[1][0] not in left
                 }
+                self.writers[key].add(self.unit)
                 self.grow(self.fields, key, put, "field", *key)
             if base[0] == "param":
                 put = {((*place, *e[0]), *e[1:]): t for e, t in value.items()}
@@ -1086,6 +1112,8 @@ class Flow:
             labels = labels | {HANDLED}
         if last in READS and carries is not None:
             handed = given[1:]  # the first one is only the key
+        elif not text and LOOKUP.match(last):
+            handed = []  # what is found is not what was looked for
         else:
             handed = given if text or own or not unknown else []
         for number, value in enumerate(handed):
@@ -1288,11 +1316,12 @@ class Flow:
         end, column = place
         first = trail[:1]
         if not first or first[0].what in (PASSED, GIVEN):
-            what = base[2] if len(base) > 3 and isinstance(base[2], str) else INPUT
+            what = base[2] if isinstance(base[3], str) else INPUT
             trail = (Step(self.unit[0], self.place(trail, steps), what), *trail)
         way = longer(longer((), *trail), *steps)
         if way[-1] != end:
             way = (*way[: MAX_STEPS - 1], end)
+        self.reporters.add(self.unit)
         key = sink.rule, end.path, end.line, column
         known = self.found.get(key)
         if known is not None and (len(known.steps), known.steps[0].line) <= (

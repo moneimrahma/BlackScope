@@ -391,6 +391,8 @@ class Names:
         module = self.modules.get(path)
         if module is None or hops > MAX_HOPS:
             return None
+        if hops and self._again(hops, path, name):
+            return None
         first, _, rest = name.partition(".")
         if first in module.imported:
             source, inner = module.imported[first]
@@ -458,6 +460,8 @@ class Names:
         """A name that other files get from this JavaScript file."""
         module = self.modules.get(path)
         if module is None or hops > MAX_HOPS:
+            return None
+        if hops and self._again(hops, path, name, "exported"):
             return None
         first, _, rest = name.partition(".")
         if not first:
@@ -531,7 +535,8 @@ class Names:
 
     def _python_at(self, start):
         start = start.removeprefix("/")
-        places = (f"{start}.py", f"{start}/__init__.py" if start else "__init__.py")
+        # Python takes the package if there is also a file of that name.
+        places = (f"{start}/__init__.py" if start else "__init__.py", f"{start}.py")
         return next((p for p in places if p in self.modules), None)
 
     def _script_file(self, folder, source):
