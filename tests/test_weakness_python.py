@@ -900,10 +900,26 @@ class Limits(unittest.TestCase):
         self.assertEqual(project.parts, {"a.py": "too-complex"})
 
 
-PAGE = """class Page:
+PAGE = """import subprocess
+from typing import ClassVar
+
+from pydantic import BaseModel
+
+
+class Page:
     def __init__(self, sort: str, size: int = 5):
         self.sort = sort
         self.size = size
+
+
+class Search(BaseModel):
+    _tool: str = "ls"
+    folder: ClassVar[str] = "/srv"
+    text: str = ""
+
+    def run(self):
+        subprocess.run(f"{self._tool} {self.folder}", shell=True)  # fine
+        subprocess.run(f"grep {self.text}", shell=True)  # problem
 
 
 class Shop:
@@ -919,7 +935,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from pages import Page, Shop
+from pages import Page, Search, Shop
 
 router = APIRouter()
 
@@ -963,6 +979,11 @@ def b(one: Wanted, two: Annotated[str, Depends(deeper)]):
 def c(page: Page = Depends()):
     subprocess.run(f"ls {page.size}", shell=True)  # fine
     subprocess.run(f"ls {page.sort}", shell=True)  # problem
+
+
+@router.get("/e")
+def e(search: Search = Depends()):
+    search.run()
 
 
 @router.get("/d")

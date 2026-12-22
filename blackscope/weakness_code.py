@@ -312,6 +312,22 @@ class PythonReader(crypto_python.Reader):
             annotation = Plainer().visit(annotation)
         return super().typed(annotation, value)
 
+    def filled(self, node):
+        """total: ClassVar[int] = 5 is not set by the constructor, nor is _x in a model."""
+        names = {
+            getattr(base, "attr", getattr(base, "id", None)) for base in node.bases
+        }
+        body = [
+            item
+            for item in node.body
+            if not isinstance(item, ast.AnnAssign)
+            or "ClassVar" not in ast.dump(item.annotation)
+            and not (
+                "BaseModel" in names and getattr(item.target, "id", "").startswith("_")
+            )
+        ]
+        return super().filled(ast.ClassDef(**{**vars(node), "body": body}))
+
     def parameters(self, args):
         """def f(a, *more, key): what stands behind a goes into more, not into key."""
         found = super().parameters(args)
