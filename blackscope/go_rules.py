@@ -478,6 +478,13 @@ KNOWN = (
 )
 
 
+STANDARD = tuple(
+    "archive/ bufio. builtin. bytes. context. embed. encoding/ errors. fmt. html io maps. "
+    "mime net os path reflect. regexp. slices. sort. strconv. strings. text/ unicode "
+    "unique.".split()
+)
+
+
 def vague(name):
     """The standard library has no dot in the first part of its names."""
     return name.startswith("?") or (
@@ -496,6 +503,13 @@ RULES = Rules(
     vague=vague,
     # What such a call gets as text is a sink of its own. The rest goes in as a value.
     builders=(f"{SQUIRREL}.", "github.com/doug-martin/goqu.", "xorm.io/builder."),
+    # A method of an object of which nothing is known, such as records.Find(id), gives
+    # back something else than its arguments, unless its name says that it is a text.
+    carries=frozenset(
+        "String Text Bytes Format Sprintf Sprint Join Replace ReplaceAll Trim TrimSpace "
+        "Lower Upper ToLower ToUpper Concat Append Render Execute Build Path URL".split()
+    ),
+    texts=(*STANDARD, *KNOWN),
     proves=proves,
     excused=excused,
 )

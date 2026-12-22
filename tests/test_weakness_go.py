@@ -8,7 +8,10 @@ from blackscope import weakness_scan
 
 def scan(files):
     with tempfile.TemporaryDirectory() as folder:
-        for name, text in {"go.mod": "module shop.example/app\n\ngo 1.24\n", **files}.items():
+        for name, text in {
+            "go.mod": "module shop.example/app\n\ngo 1.24\n",
+            **files,
+        }.items():
             path = Path(folder, name)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(textwrap.dedent(text).lstrip("\n"))
@@ -133,11 +136,13 @@ class Flow(Go):
     def test_input_is_followed_through_packages_and_interfaces(self):
         sink = "sql-injection", "found", "internal/store/store.go", "s.db.Query("
         (entry,) = self.check(
-            self.shop('query = fmt.Sprintf("SELECT name FROM items ORDER BY %s", order)'),
+            self.shop(
+                'query = fmt.Sprintf("SELECT name FROM items ORDER BY %s", order)'
+            ),
             sink,
         )
         self.assertEqual(entry["steps"][0]["path"], "internal/api/api.go")
-        self.check(self.shop("query += \" AND kind = '\" + name + \"'\""), sink)
+        self.check(self.shop('query += " AND kind = \'" + name + "\'"'), sink)
 
     def test_parameters_and_fixed_columns_are_safe(self):
         self.check(self.shop(""))
@@ -174,7 +179,7 @@ class Flow(Go):
             imports=both,
         )
         self.handler(
-            "name := r.FormValue(\"name\")\nif !filepath.IsLocal(name) {\n    return\n}"
+            'name := r.FormValue("name")\nif !filepath.IsLocal(name) {\n    return\n}'
             + read,
             imports=both,
         )
@@ -296,7 +301,9 @@ class Flow(Go):
             w.Header().Set("Content-Type", "text/html")
             page.Execute(w, map[string]string{"Name": r.FormValue("name")})
         """
-        more = 'var page = template.Must(template.New("page").Parse("<b>{{.Name}}</b>"))'
+        more = (
+            'var page = template.Must(template.New("page").Parse("<b>{{.Name}}</b>"))'
+        )
         self.handler(
             body, ("xss", "found", "page.Execute"), imports="text/template", more=more
         )
@@ -354,6 +361,140 @@ class Flow(Go):
         self.assertEqual([e["path"] for e in result["skipped"]["entries"]], ["main.go"])
 
 
+class Checks(Go):
+    """Functions of the project that make a value harmless."""
+
+    def test_a_function_that_lets_only_letters_through(self):
+        more = """
+            func letters(text string) string {
+            	return strings.Map(func(r rune) rune {
+            		if (r < 'a' || r > 'z') && r != '-'EXTRA {
+            			return -1
+            		}
+            		return r
+            	}, text)
+            }
+
+            func plain(text string) bool {
+            	for i := 0; i < len(text); i++ {
+            		if text[i] < '0' || text[i] > '9' {
+            			return false
+            		}
+            	}
+            	return true
+            }
+        """
+        more = textwrap.dedent(more)
+        body = """
+            os.Remove("files/" + letters(r.FormValue("a")))
+            if b := r.FormValue("b"); plain(b) {
+                os.Remove("files/" + b)
+            }
+        """
+        self.handler(body, imports="os strings", more=more.replace("EXTRA", ""))
+        self.handler(
+            body,
+            ("path-traversal", "found", '"files/" + letters'),
+            imports="os strings",
+            more=more.replace("EXTRA", " && r != '/'"),
+        )
+
+    def test_the_place_below_a_folder(self):
+        more = """
+            func inside(base, name string) (string, error) {
+            	full := filepath.Join(base, name)
+            	below, err := filepath.Rel(base, full)
+            	if err != nil || strings.HasPrefix(below, ".."+string(filepath.Separator)) {
+            		return "", errors.New("outside")
+            	}
+            	return full, nil
+            }
+        """
+        body = """
+            path, err := inside("files", r.FormValue("a"))
+            if err != nil {
+                return
+            }
+            os.Remove(path)
+        """
+        imports = "errors os path/filepath strings"
+        self.handler(body, imports=imports, more=textwrap.dedent(more))
+
+    def test_a_name_that_promises_a_check_is_a_question(self):
+        more = """
+            func isValidName(name string) bool { return len(name) < 20 }
+        """
+        self.handler(
+            """
+            if name := r.FormValue("a"); isValidName(name) {
+                os.Remove("files/" + name)
+            }
+            """,
+            ("path-traversal", "check", "os.Remove"),
+            imports="os",
+            more=textwrap.dedent(more),
+        )
+
+    def test_a_dialer_that_refuses_addresses(self):
+        more = """
+            var client = &http.Client{Transport: &http.Transport{DialContext: dial}}
+
+            func dial(ctx context.Context, network, address string) (net.Conn, error) {
+            	host, _, _ := net.SplitHostPort(address)
+            	if CHECK {
+            		return nil, errors.New("not allowed")
+            	}
+            	return (&net.Dialer{}).DialContext(ctx, network, address)
+            }
+        """
+        more = textwrap.dedent(more)
+        body = 'client.Get(r.FormValue("a"))'
+        imports = "context errors net"
+        check = "net.ParseIP(host).IsPrivate()"
+        self.handler(body, imports=imports, more=more.replace("CHECK", check))
+        self.handler(
+            body,
+            ("ssrf", "found", "client.Get"),
+            imports=imports,
+            more=more.replace("CHECK", 'network == "udp"'),
+        )
+
+    def test_what_is_put_into_an_address(self):
+        self.handler(
+            """
+            http.Get(strings.ReplaceAll(base, "NAME", r.FormValue("a")))
+            http.Get(strings.ReplaceAll(r.FormValue("b"), " ", ""))
+            """,
+            ("ssrf", "found", '"b"'),
+            imports="os strings",
+            more='var base = os.Getenv("BASE")',
+        )
+
+    def test_a_function_that_is_handed_over(self):
+        """Its arguments keep their places."""
+        more = """
+            func each(call func(file, name string), r *http.Request) {
+            	call(r.FormValue("a"), "fixed")
+            }
+        """
+        self.handler(
+            """
+            each(func(file, name string) { os.Remove("files/" + name) }, r)
+            each(func(file, name string) { os.Remove("other/" + file) }, r)
+            """,
+            ("path-traversal", "found", "other/"),
+            imports="os",
+            more=textwrap.dedent(more),
+        )
+
+    def test_helpers_of_tests(self):
+        self.handler(
+            'os.Remove(r.FormValue("a"))',
+            imports="os testing",
+            more="func Use(t *testing.T) {}",
+        )
+
+
 class Settings(Go):
     def test_cookies_and_origins(self):
         self.handler(
@@ -364,6 +505,12 @@ class Settings(Go):
             http.SetCookie(w, &http.Cookie{Name: "session", Value: "x", HttpOnly: true})
             """,
             ("unsafe-cookie-or-cors", "found", '"a"'),
+        )
+        self.handler(
+            """
+            next, _ := http.NewRequest("GET", "https://shop.example/", nil)
+            next.AddCookie(&http.Cookie{Name: "session", Value: r.FormValue("a")})
+            """
         )
         allow = """
             ORIGIN
@@ -421,7 +568,12 @@ class Settings(Go):
                 """
             },
             ("unsafe-transport", "found", "client.go", "InsecureSkipVerify: true"),
-            ("unsafe-transport", "check", "client.go", "found.InsecureSkipVerify = true"),
+            (
+                "unsafe-transport",
+                "check",
+                "client.go",
+                "found.InsecureSkipVerify = true",
+            ),
         )
 
     def test_random_numbers(self):
@@ -597,7 +749,7 @@ class Access(Go):
             r.Use(auth.Required)
             r.Get("/export/{id}", app.anyInvoice)
             """,
-            ("missing-owner-check", "found", "WHERE id = $1\","),
+            ("missing-owner-check", "found", 'WHERE id = $1",'),
         )
 
     def test_a_route_that_asks_for_no_role_unlike_those_beside_it(self):
@@ -661,7 +813,12 @@ class Access(Go):
         """
         self.check(
             {"main.go": text.replace("ADDRESS", 'r.Header.Get("X-Forwarded-For")')},
-            ("spoofable-or-shared-client-address", "check", "main.go", "attempts.allow"),
+            (
+                "spoofable-or-shared-client-address",
+                "check",
+                "main.go",
+                "attempts.allow",
+            ),
         )
         self.check({"main.go": text.replace("ADDRESS", "r.Host")})
 
