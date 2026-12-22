@@ -77,11 +77,13 @@ def read(file):
     facts = Facts()
     if headers.wants_sign(path) and name != "package.json":
         facts.frame = headers.Headers(
-            headers.frame_sign(file.content),
+            not headers.SENT.fullmatch(path) and headers.frame_sign(file.content),
             signs_in=bool(headers.SIGN_IN.search(file.content)),
         )
         if name == "index.html":
             facts.frame = headers.Headers(page=True)
+        if file.language in ("python", "javascript", "typescript"):
+            headers.server(facts.frame, file.content, file.language)
         if file.language:
             facts.sandbox = headers.sandbox_off(path, file.content)
     whole = _read(facts, file, path, name)
@@ -105,6 +107,9 @@ def read(file):
                 or facts.frame.app
                 or facts.frame.signs_in
                 or facts.frame.page
+                or facts.frame.server
+                or facts.frame.sends
+                or facts.frame.keeps
             )
         )
     ):
@@ -299,8 +304,10 @@ def connect(project):
     yield from _browsers(project, facts)
     signs = {path: found.frame for path, found in facts.items() if found.frame}
     signs = {path: sign for path, sign in signs.items() if not project.is_test(path)}
-    for path, spot in headers.missing(signs):
-        yield _weakness(path, spot, framework=signs[path].framework)
+    for path, spot in headers.missing(signs, project.paths):
+        sign = signs[path]
+        name = sign.framework or sign.server and sign.server[2]
+        yield _weakness(path, spot, framework=name)
 
 
 def _browsers(project, facts):

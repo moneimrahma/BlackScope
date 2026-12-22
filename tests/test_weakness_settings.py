@@ -978,6 +978,40 @@ class HeaderTests(unittest.TestCase):
         shared = {"package.json": tool, "server.ts": files["b/server.ts"]}
         self.assertEqual(results({"a/package.json": self.APP} | shared), set())
 
+    def test_servers_that_send_pages(self):
+        flask = (
+            "from flask import Flask, render_template, session\n\napp = Flask(__name__)\n"
+            "def a():\n    session['u'] = 1\n    return render_template('a.html')\n"
+        )
+        express = (
+            "const express = require('express');\nconst session = require('express-session');\n"
+            "const app = express();\napp.get('/', (req, res) => res.send('<h1>a</h1>'));\n"
+        )
+        found = {(3, "no-frame-rule", "found")}
+        for path, code, header in (
+            ("app.py", flask, "r.headers['X-Frame-Options'] = 'DENY'"),
+            ("app.js", express, "const helmet = require('helmet');"),
+        ):
+            self.assertEqual(results({path: code}), found)
+            self.assertEqual(results({path: code, "b/" + path: header}), set())
+            self.assertEqual(results({"examples/" + path: code}), set())
+        bundle = {"app.py": flask, "static/js/all.js": "x('X-Frame-Options')"}
+        self.assertEqual(results(bundle), found)
+        own = {"app.py": flask.replace("= Flask(", "= ShopFlask(")}
+        self.assertEqual(look(own)[0][0].framework, "flask")
+        only_data = flask.replace("render_template('a.html')", "{'a': 1}")
+        self.assertEqual(results({"app.py": only_data}), set())
+        self.assertEqual(results({"app.py": flask.replace("session", "abort")}), set())
+        parts = {
+            "a/requirements.txt": "",
+            "a/run.py": "app = Flask(__name__)\n",
+            "a/web/views.py": flask.replace("app = Flask(__name__)", ""),
+        }
+        (result,), _ = look(parts)
+        self.assertEqual((result.path, result.framework), ("a/run.py", "flask"))
+        apart = {"a/package.json": self.APP, "b/app.js": express}
+        self.assertEqual([w.path for w in look(apart)[0]], ["a/package.json"])
+
     def test_frames_without_accounts(self):
         app = {"web/package.json": self.APP.replace(', "next-auth": "5"', "")}
         unsure = {(3, "no-frame-rule", "check")}

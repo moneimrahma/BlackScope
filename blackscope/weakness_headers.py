@@ -30,6 +30,13 @@ PAGES = (
 )  # fmt: skip
 # These also build libraries and tools. An app of theirs has a page to start from.
 NEED_PAGE = ("vite", "react-router-dom", "@angular/core")
+MANIFESTS = (
+    "package.json",
+    "requirements.txt",
+    "pyproject.toml",
+    "Pipfile",
+    "setup.py",
+)
 PAGE_FOLDERS = ("", "src/", "public/", "app/", "client/")
 # A library with pages is not an app of its own.
 LIBRARY = ("peerDependencies",)
@@ -105,11 +112,62 @@ class Headers:
     framework: str | None = None
     signs_in: bool = False
     page: bool = False  # an index.html
+    server: tuple | None = None  # line, column and name of a server that is made here
+    sends: bool = False  # pages of its own
+    keeps: bool = False  # a sign-in in a cookie
 
 
 def wants_sign(path):
     name = path.rpartition("/")[2].lower()
     return name.endswith(SETTINGS + OTHERS) or name in ("gemfile", "index.html")
+
+
+# Code that is sent to the browser. It cannot set a header.
+SENT = re.compile(r"(?i)(?:^|/)(?:static|assets|vendor|dist)/.*\.[cm]?js")
+# Servers that set no rule for frames by themselves. Django and Rails do.
+SERVER = {
+    "python": re.compile(
+        rb"(?m)^[ \t]*(?:[\w.]+(?:[ \t]*:[ \t]*[\w.]+)?[ \t]*=|return)[ \t]*"
+        rb"(?:flask\.|fastapi\.)?(?P<name>\w{0,40}Flask|FastAPI|Starlette)\("
+    ),
+    "javascript": re.compile(
+        rb"(?m)^[ \t]*(?:export[ \t]+)?(?:(?:const|let|var)[ \t]+)?[\w.]+"
+        rb"(?:[ \t]*:[ \t]*[\w.]+)?[ \t]*=[ \t]*(?P<name>express|[Ff]astify)\("
+    ),
+}
+SENDS = {
+    "python": re.compile(
+        rb"\brender_template(?:_string)?\s*\(|\bTemplateResponse\s*\(|\bHTMLResponse\b|"
+        rb"\breturn\s+f?[\"']{1,3}\s*<"
+    ),
+    "javascript": re.compile(
+        rb"\bres\.render\s*\(|\breply\.view\s*\(|\.sendFile\s*\(|"
+        rb"\bres\.(?:send|end|write)\s*\(\s*[\"'`]\s*<"
+    ),
+}
+KEEPS = {
+    "python": re.compile(
+        rb"\bflask_login\b|\.set_cookie\s*\(|\bSessionMiddleware\b|\bflask\.session\b|"
+        rb"\bfrom[ \t]+flask[ \t]+import[ \t]+(?:\([^)]{0,500}?|[^\n(]{0,300}?)\bsession\b"
+    ),
+    "javascript": re.compile(
+        rb"[\"'](?:express-session|cookie-session|passport|@fastify/session|"
+        rb"@fastify/secure-session)[\"']|\bres\.cookie\s*\("
+    ),
+}
+
+
+def server(found, content, language):
+    """Note a server that a code file makes, its pages and its cookies."""
+    language = "python" if language == "python" else "javascript"
+    match = SERVER[language].search(content)
+    if match:
+        start = content.rfind(b"\n", 0, match.start("name")) + 1
+        place = content.count(b"\n", 0, start) + 1, match.start("name") - start + 1
+        name = match["name"].decode().lower()
+        found.server = *place, "flask" if name.endswith("flask") else name
+    found.sends = bool(SENDS[language].search(content))
+    found.keeps = bool(KEEPS[language].search(content))
 
 
 RAILS = re.compile(rb"(?m)^[ \t]*gem[ \t(]+[\"']rails[\"']")
@@ -301,7 +359,24 @@ def _marked(files, folders, name):
     return marked
 
 
-def missing(files):
+def servers(files, paths):
+    """The first place of each server that sends pages and keeps people signed in."""
+    roots = {p.rpartition("/")[0] for p in paths if p.endswith(MANIFESTS)} | {""}
+    groups = {}
+    for path, found in sorted(files.items()):
+        if found.server or found.sends or found.keeps:
+            root = path.rpartition("/")[0]
+            while root not in roots:
+                root = root.rpartition("/")[0]
+            groups.setdefault(root, []).append((path, found))
+    for group in groups.values():
+        made = [(path, found) for path, found in group if found.server]
+        if made and any(f.sends for _, f in group) and any(f.keeps for _, f in group):
+            path, found = made[0]
+            yield path, Spot("no-frame-rule", *found.server[:2], FOUND, "hardening")
+
+
+def missing(files, paths=()):
     """The place of each web app without a rule for frames: files is {path: Headers}."""
     # Neither an example nor a browser extension is an app that visitors open.
     files = {p: f for p, f in files.items() if f.frame or not NO_APP.search(p)}
@@ -330,6 +405,8 @@ def missing(files):
     ruled = _marked(files, owners | set(folders), "frame")
     if ruled is None:
         return  # A shared file or a server in front sets it for all.
+    if not folders:
+        yield from servers(files, paths)
     accounts = _marked(files, owners | set(folders), "signs_in")
     for folder, path in sorted(folders.items()):
         start = f"{folder}/" if folder else ""
