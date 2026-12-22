@@ -772,9 +772,15 @@ class Flow(weakness_flow.Flow):
         super().sink(unit, site, sinks, args, named, sure)
 
     def closed(self, unit):
-        """Whether the class, or a method that this one calls, switches off what an XML
-        file can pull in from elsewhere."""
-        near = {unit.id, *self.calls.below(unit), *siblings(self.calls, unit)}
+        """Whether this method, one that it calls or the constructor switches off what an
+        XML file can pull in from elsewhere."""
+        near = {unit.id, *self.calls.below(unit), (unit.id[0], 0)}
+        for key in siblings(self.calls, unit):
+            name = self.units[key].name
+            if name.endswith("<init>") or self.units[key].notes[:1] == [
+                ("PostConstruct", {})
+            ]:
+                near.add(key)
         for key in near:
             for site in self.units[key].sites:
                 names = {e[2][-1] for e in site.func if e[2]}
