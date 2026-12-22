@@ -43,6 +43,7 @@ PRIVATE_FIELDS = (
     {"version", "runs", "properties"},
     {"record_id", "items"},
     {"record_id", "events"},
+    {"record_id", "files"},
 )
 
 
@@ -70,6 +71,7 @@ def check_file(path, data):
         not data.lstrip().startswith(
             (
                 "# BlackScope · Private review".encode(),
+                "# BlackScope · Private code scan".encode(),
                 "# Hacking Your Startup · ".encode(),
             )
         ),

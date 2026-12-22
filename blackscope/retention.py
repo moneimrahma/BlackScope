@@ -5,7 +5,7 @@ import re
 import sys
 from hashlib import file_digest
 
-from . import findings_store, stopping, workflow
+from . import crypto_store, findings_store, stopping, workflow
 from .assessment import demo, synthetic
 from .guidance import recorded
 from .policy import Denied, digest, exact, now, require, timestamp
@@ -13,7 +13,7 @@ from .recovery import names_record, recognized
 from .reporting import markdown, outline
 from .storage import LIMIT, RETIRED, WRITTEN, load, locked, regular, workspace
 
-SOURCES = ("synthetic", "lab", "operator", "https", "findings")
+SOURCES = ("synthetic", "lab", "operator", "https", "findings", crypto_store.SOURCE)
 
 
 class Unidentified(Denied):
@@ -112,6 +112,8 @@ def _check_records(folder, key, names):
         expected.add("attempt.json")
     if source == "findings":
         expected.update(findings_store.managed(folder, context, names, end))
+    elif source == crypto_store.SOURCE:
+        expected.update(crypto_store.verify(folder, context))
     elif "evidence.json" in names:
         result = workflow._checked_result(folder, context)
         require(timestamp(result["date"]) <= end)
@@ -189,13 +191,19 @@ def _identity(fd, name):
     return info.st_dev, info.st_ino, info.st_ctime_ns
 
 
+def _limit(name):
+    if crypto_store.FILES.fullmatch(name):
+        return crypto_store.MAX_FILE
+    return findings_store.limit(name)
+
+
 def _inventory(folder, fd, key, accept, unidentified):
     names = set(os.listdir(fd))
     identities = {name: _identity(fd, name) for name in names}
     summary = _summary(folder, key, names, accept, unidentified)
     hashes = {}
     for name in summary["files"]:
-        limit = findings_store.limit(name) if summary["verified"] else sys.maxsize
+        limit = _limit(name) if summary["verified"] else sys.maxsize
         with regular(folder / name, private=True, limit=limit) as stream:
             hashes[name] = file_digest(stream, "sha256").hexdigest()
     require(os.path.samestat(os.fstat(fd), folder.lstat()))

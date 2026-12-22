@@ -5,7 +5,7 @@ import re
 import warnings
 
 from . import crypto_catalog as catalog
-from .crypto_analysis import BROKEN, Analysis
+from .crypto_analysis import BROKEN, DEFAULT, LOADED_KEY, PROGRAM, Analysis
 from .crypto_catalog import CERTIFICATE, EXCHANGE, SIGNATURE, UNKNOWN, Named
 from .crypto_flow import (
     Assign,
@@ -307,24 +307,35 @@ def takes_hash(algorithm, *places):
     """HMAC and key derivation. The hash function inside is part of them."""
 
     def rule(asked):
-        for index, name in places:
-            asked.hashes(index, name)
-        asked.report(algorithm)
+        hashed = [h for index, name in places for h in asked.hashes(index, name)]
+        if algorithm == "HMAC":
+            asked.mac(algorithm, hashed)
+        else:
+            asked.report(algorithm)
 
     return rule
 
 
-def _tls(asked, values, *, outdated_only=False, place=None):
+def _tls(asked, values):
     """Protocol versions that a call or setting names."""
     for name in asked.names(values):
-        if not outdated_only or catalog.ALGORITHMS[name][0]:
-            asked.report(name, place=place)
+        if catalog.ALGORITHMS[name][0]:
+            asked.report(name)
+        else:
+            _default(asked)
+
+
+def _default(asked):
+    """The library chooses the key exchange, so the result depends on its version."""
+    asked.hint("TLS settings of the library", DEFAULT)
+    return Thing("ssl.SSLContext")
 
 
 def _context(asked):
-    names = asked.names(asked.value(0, "protocol")) or ["TLS"]
-    for name in names:
-        asked.report(name)
+    if asked.names(asked.value(0, "protocol")):
+        _tls(asked, asked.value(0, "protocol"))
+    else:
+        _default(asked)
     return Thing("ssl.SSLContext")
 
 
@@ -373,6 +384,19 @@ def used_for(thing, purpose):
         use.purposes.add(purpose)
 
 
+def settled(thing, purpose):
+    """True if the call that made this key is already reported with its algorithm."""
+    used_for(thing, purpose)
+    return isinstance(thing, Thing) and bool(thing.algorithm and thing.uses)
+
+
+def _weak(asked, hashed, purpose):
+    """A weak hash chosen for a known key is a result of its own."""
+    for name in dict.fromkeys(hashed):
+        if name in catalog.WEAK_HASHES:
+            asked.report(name, purpose)
+
+
 def _things(asked, kind):
     values = [*asked.args, *asked.named.values()]
     return [
@@ -386,26 +410,23 @@ def _pyca_key(purpose, verb):
     def rule(asked):
         owner = asked.owner if isinstance(asked.owner, Thing) else None
         schemes = _things(asked, "cryptography.scheme")
-        algorithm = owner.algorithm if owner else None
-        if schemes:
-            algorithm = schemes[0].algorithm
-        if algorithm == "EC":
-            algorithm = "ECDSA" if purpose == SIGNATURE else "ECDH"
-        if algorithm is None:
-            used_for(owner, purpose)
+        algorithm = schemes[0].algorithm if schemes else None
+        if owner is None and algorithm is None:
             return None
         hashed = [h for scheme in schemes for h in scheme.data.get("hashes", ())]
         for value in _things(asked, "cryptography.hash"):
             hashed += asked.names(value)
-        if owner and owner.algorithm is None:
-            for use in owner.uses:
-                use.absorbed = True
-        used_for(owner, purpose)
+        if purpose != SIGNATURE:
+            hashed = []
+        if owner and settled(owner, purpose):
+            named = "ECDSA" if owner.algorithm == "EC" else owner.algorithm
+            asked.api = f"{CLASSES.get(named, PYCA_KEY)}.{verb}"
+            _weak(asked, hashed, purpose)
+            return None
+        algorithm = algorithm or owner.algorithm or UNKNOWN
         if algorithm in CLASSES:
             asked.api = f"{CLASSES[algorithm]}.{verb}"
-        use = asked.signed(algorithm, purpose, hashed if purpose == SIGNATURE else [])
-        if purpose == EXCHANGE and verb == "exchange":
-            return Thing("secret", algorithm, (use, *(owner.uses if owner else ())))
+        asked.signed(algorithm, purpose, hashed)
         return None
 
     return rule
@@ -432,8 +453,8 @@ def _curve_key(index):
 
 def _loaded(asked):
     """A key from a file or variable. Its later use may show the algorithm."""
-    use = asked.found(Named(UNKNOWN))
-    return Thing(PYCA_KEY, None, (use,))
+    asked.hint("key of a type that is not visible", LOADED_KEY)
+    return Thing(PYCA_KEY)
 
 
 def _same_key(asked):
@@ -473,14 +494,14 @@ def _kem_key(family):
 
 def _encapsulate(asked):
     asked.api = f"{ASYMMETRIC}.mlkem public key encapsulate"
-    use = asked.report("ML-KEM", EXCHANGE)
-    return Seq([Thing("secret", "ML-KEM", (use,)), None])
+    if not settled(asked.owner, EXCHANGE):
+        asked.report("ML-KEM", EXCHANGE)
 
 
 def _decapsulate(asked):
     asked.api = f"{ASYMMETRIC}.mlkem private key decapsulate"
-    use = asked.report("ML-KEM", EXCHANGE)
-    return Thing("secret", "ML-KEM", (use,))
+    if not settled(asked.owner, EXCHANGE):
+        asked.report("ML-KEM", EXCHANGE)
 
 
 def _jose(index, name, default=None):
@@ -534,20 +555,15 @@ def _curve_text(kind, index, name):
     return rule
 
 
-def _with_key(purpose, default, *, elliptic="ECDSA"):
+def _with_key(purpose, default):
     """PyCryptodome objects that take a key as their first argument."""
 
     def rule(asked):
-        algorithm = default
-        for owner in options(asked.value(0, "rsa_key")) + options(
-            asked.value(None, "key")
-        ):
-            used_for(owner, purpose)
-            if isinstance(owner, Thing) and owner.algorithm and default is None:
-                algorithm = elliptic if owner.algorithm == "EC" else owner.algorithm
         for index, name in ((1, "hashAlgo"), (1, "mask_func")):
             asked.hashes(index, name)
-        asked.report(algorithm or UNKNOWN, purpose)
+        owners = options(asked.value(0, "rsa_key")) + options(asked.value(None, "key"))
+        if not any([settled(owner, purpose) for owner in owners]):
+            asked.report(default or UNKNOWN, purpose)
 
     return rule
 
@@ -559,10 +575,12 @@ def _rsa_pair(asked):
 
 def _rsa_package(purpose, hashed=None):
     def rule(asked):
-        for owner in [o for value in asked.args for o in options(value)]:
-            used_for(owner, purpose)
+        owners = [o for value in asked.args for o in options(value)]
         weak = asked.hashes(*hashed) if hashed else []
-        asked.signed("RSA", purpose, weak)
+        if any([settled(owner, purpose) for owner in owners]):
+            _weak(asked, weak, purpose)
+        else:
+            asked.signed("RSA", purpose, weak)
 
     return rule
 
@@ -635,9 +653,11 @@ def _module(asked):
     return Ref(RULES.proper(texts[0])) if texts else None
 
 
-def _joined(asked):
-    """b"".join([classical, post_quantum]) combines two secrets."""
-    return asked.flow.combined(asked.args[0]) if asked.args else None
+def _program(asked):
+    """A started program. Only the openssl program is told, and only as a hint."""
+    words = " ".join(asked.texts(asked.value(0, "args"))[:1]).split()
+    if words and words[0].rpartition("/")[2] in ("openssl", "openssl.exe"):
+        asked.hint("openssl", PROGRAM)
 
 
 CIPHER_CLASSES = {
@@ -730,7 +750,12 @@ CALLS = {
     "builtins.getattr": _getattr,
     "importlib.import_module": _module,
     "builtins.__import__": _module,
-    "text.join": _joined,
+    **{
+        f"subprocess.{name}": _program
+        for name in ("run", "Popen", "call", "check_call", "check_output")
+    },
+    "os.system": _program,
+    "os.popen": _program,
     # Standard library
     **{f"hashlib.{name}": _hashlib(a) for name, a in HASHLIB.items()},
     "hashlib.new": _new_hash(0),
@@ -741,9 +766,9 @@ CALLS = {
     "hmac.HMAC": takes_hash("HMAC", (2, "digestmod")),
     "hmac.digest": takes_hash("HMAC", (2, "digest")),
     "ssl.SSLContext": _context,
-    "ssl.create_default_context": fixed("TLS", thing="ssl.SSLContext"),
-    "ssl._create_unverified_context": fixed("TLS", thing="ssl.SSLContext"),
-    "ssl._create_stdlib_context": fixed("TLS", thing="ssl.SSLContext"),
+    "ssl.create_default_context": _default,
+    "ssl._create_unverified_context": _default,
+    "ssl._create_stdlib_context": _default,
     "ssl.wrap_socket": _wrap_socket,
     "ssl.get_server_certificate": _wrap_socket,
     "ssl.SSLContext.minimum_version": _setting,

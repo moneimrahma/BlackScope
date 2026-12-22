@@ -23,6 +23,7 @@ from .policy import (
     exact,
     now,
     permit_findings,
+    permit_scan,
     require,
     stamp,
     timestamp,
@@ -109,6 +110,8 @@ def check_grant(record, at, source):
         require(start <= at < timestamp(record["expires"]), "Exercise expired")
     elif source == "findings":
         permit_findings(record, at)
+    elif source == "scan":
+        permit_scan(record, at)
     else:
         require(source in ("https", "synthetic", "operator"))
         authorize(record, at, live=source == "https")
@@ -172,12 +175,13 @@ def validate(key):
 
 
 def _review_record(key):
-    """Validate a record that holds a configuration review, not findings."""
+    """Validate a record that holds a configuration review."""
     folder, context = validate(key)
     require(
         context["source"] != "findings",
         "This command does not apply to imported findings",
     )
+    require(context["source"] != "scan", "This command does not apply to a code scan")
     return folder, context
 
 

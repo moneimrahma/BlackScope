@@ -15,7 +15,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-from . import stopping, workflow
+from . import crypto_store, stopping, workflow
 from .guidance import recorded
 from .policy import Denied, digest, encode, now, require, timestamp
 from .reporting import markdown
@@ -43,7 +43,10 @@ FILES = {
     *(name for pair in PAIRS for name in pair),
 }
 # File names used by other command groups, as compiled patterns.
-OTHER_FILES = [re.compile(r"findings(-event-[0-9]{6}|-head)?\.(json|md|sarif|partial)")]
+OTHER_FILES = [
+    re.compile(r"findings(-event-[0-9]{6}|-head)?\.(json|md|sarif|partial)"),
+    crypto_store.FILES,
+]
 BUSY = "Another BlackScope command is running"
 CHUNK = 1024 * 1024
 FOREIGN = "A file here names another record"
@@ -53,7 +56,9 @@ _VALUE = rb"\s{0,64}:\s{0,64}\"([0-9a-f]{0,32})"
 _JSON_ID = rb'"(?:assessment_id|record_id|blackscope/recordId)"' + _VALUE + rb'("|\Z)'
 _APPROVAL_ID = rb'"finding"' + _VALUE + rb"(-|\Z)"
 _REPORT_ID = rb"\*\*Assessment:\*\* `([0-9a-f]{0,32})(`|\Z)"
-_EXPORT_ID = rb"\A# [^\n]*\n\nOrganization: [^\n]*\n\nRecord ([0-9a-f]{0,32})(,|\Z)"
+_EXPORT_ID = (
+    rb"\A# [^\n]*\n\n(?:Organization: [^\n]*\n\n)?Record ([0-9a-f]{0,32})(,|\Z)"
+)
 
 
 @contextmanager
@@ -261,6 +266,11 @@ def _unopened(folder, names):
         return stream.read() == encode(first)
 
 
+def _unsaved_scan(names):
+    """True if a code scan was stopped while its files were written."""
+    return bool(names) and all(map(crypto_store.FILES.fullmatch, names))
+
+
 def plan(key):
     """Describe the one safe way to settle a record, or None. Changes nothing."""
     folder = workspace(key)
@@ -278,6 +288,12 @@ def plan(key):
             "Removes the remaining files for good. The retired ID stays reserved. This is not secure erasure."
         )
         fields["irreversible"] = tuple(sorted(names - {RETIRED}))
+    elif "authorization.json" not in names and _unsaved_scan(names):
+        remove = tuple(sorted(infos))
+        happened.append("A code scan was stopped before its record was complete.")
+        effects.append("Removes the unfinished report. Run the scan again.")
+        fields["irreversible"] = tuple(sorted(names))
+        fields["drop_folder"] = True
     elif "authorization.json" not in names:
         require(_unopened(folder, names), "Record files are missing")
         remove = tuple(sorted(infos))

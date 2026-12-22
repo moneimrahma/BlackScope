@@ -17,10 +17,11 @@ SIGNATURE = "signature"
 CERTIFICATE = "certificate"
 PURPOSES = (EXCHANGE, SIGNATURE, CERTIFICATE, UNKNOWN)
 DRAFT = "A version from before the final standard. Move to the final ML-KEM or ML-DSA."
-NOT_NIST = "A post-quantum hybrid, but its post-quantum part is not a NIST standard."
-FALLBACK = (
-    "Older partners can still choose the classical algorithms in the same setting."
-)
+NOT_NIST = "Post-quantum, but not a NIST standard. mlkem768x25519 is built on one."
+FALLBACK = "It may be a fallback for older clients. Keep the hybrid first, and remove this when clients allow it."
+BOTH = "The same setting also allows it for signatures."
+UNMARKED = "The author may not mean this for security. The code does not say so."
+WEAK_MAC = "HMAC with this hash is not a finding. New designs use SHA-2."
 NOT_SECURITY = "The code marks this use as not for security."
 
 # name: (classes, purpose if the algorithm has only one)
@@ -44,6 +45,7 @@ ALGORITHMS = {
     **dict.fromkeys(
         (
             *("DES", "3DES", "RC2", "RC4", "Blowfish", "CAST5", "IDEA"),
+            *("GOST 28147-89", "Skipjack", "MISTY1", "KASUMI", "XTEA"),
             *("SSL 2.0", "SSL 3.0", "TLS 1.0", "TLS 1.1"),
         ),
         ((OUTDATED,), EXCHANGE),
@@ -105,9 +107,11 @@ def classify(algorithm, parameters):
     return list(dict.fromkeys(classes))
 
 
-def note(algorithm):
+def note(algorithm, purpose=None):
     if algorithm in DRAFTS:
         return DRAFT
+    if algorithm in WEAK_HASHES and purpose is None:
+        return UNMARKED
     return NOT_NIST if algorithm == "sntrup761x25519" else None
 
 
@@ -163,6 +167,11 @@ CIPHERS = (
     ("Blowfish", r"(?:bf|blowfish)(?:[-_/].*)?"),
     ("CAST5", r"cast(?:5|-?128)?(?:[-_/].*)?"),
     ("IDEA", r"idea(?:[-_/].*)?"),
+    ("GOST 28147-89", r"gost(?:28147|89)?(?:[-_/].*)?"),
+    ("Skipjack", r"skipjack(?:[-_/].*)?"),
+    ("MISTY1", r"misty1(?:[-_/].*)?"),
+    ("KASUMI", r"kasumi(?:[-_/].*)?"),
+    ("XTEA", r"x?tea(?:[-_/].*)?"),
     ("AES", r"(?:id-)?aes.*|rijndael.*|a(?:128|192|256)(?:gcm|kw|cbc|ctr).*"),
     ("ChaCha20", r"x?chacha20?.*"),
     ("Salsa20", r"x?salsa20.*"),
@@ -278,13 +287,16 @@ def groups(text):
 
 
 def offered(found):
-    """One setting offers several algorithms. A hybrid covers its own fallbacks."""
-    modern = [f for f in found if ALGORITHMS[f.algorithm][0] == (POST_QUANTUM,)]
-    if not modern:
-        return distinct(found)
-    if len(modern) == len(found):
-        return distinct(found)
-    return [f._replace(note=f.note or FALLBACK) for f in distinct(modern)]
+    """One setting offers several algorithms. Beside a hybrid, others are fallbacks."""
+    found = distinct(found)
+    if not any(ALGORITHMS[f.algorithm][0] == (POST_QUANTUM,) for f in found):
+        return found
+    return [
+        f._replace(note=f.note or FALLBACK)
+        if VULNERABLE in ALGORITHMS[f.algorithm][0]
+        else f
+        for f in found
+    ]
 
 
 def _count(item):
@@ -418,24 +430,46 @@ def version(text):
     return VERSIONS.get(plain(text))
 
 
+def spoken(text):
+    """An algorithm that needs a change, if this whole text is a common name of it."""
+    if len(text) > 40:
+        return None
+    if digest(text) in WEAK_HASHES:
+        return digest(text)
+    named = signature(text) or jose(text)
+    algorithm = named.algorithm if named else cipher(text)
+    if algorithm and {VULNERABLE, OUTDATED} & set(ALGORITHMS[algorithm][0]):
+        return algorithm
+    return None
+
+
+PLAIN_SUITE = re.compile(
+    r"(?:AES(?:128|256)?|CAMELLIA(?:128|256)?|ARIA(?:128|256)|DES-CBC3?|RC4|SEED|IDEA-CBC)"
+    r"-(?:GCM-|CCM8?-?|CBC-)?(?:(?:SHA|MD5)[0-9]*)?"
+)
+
+
 def suites(text):
-    """What an explicit TLS cipher list allows. Exclusions and groups are left out.
+    """What an explicit TLS cipher list allows. Exclusions are left out.
 
     A plain word such as HIGH or DEFAULT depends on the library, so it says nothing.
+    TLS 1.3 suites say nothing about the key exchange or the signature.
     """
-    found = []
+    found, signed, removed = [], [], set()
     for part in re.split(r"[:, ;\s]+", text):
-        if not part or part[0] in "!-" or part.startswith("@"):
+        if part[:1] in ("!", "-"):
+            removed.add(cipher(part[1:]))
+        if not part or part[0] in "!-+@":
             continue
-        name = part.lstrip("+").upper().replace("_", "-")
+        name = part.upper().replace("_", "-")
         if len(name) > 80:
             continue
         words = set(re.split("[-+]", name))
-        if "NULL" in words or "ANULL" in words or "ENULL" in words:
+        if words & {"NULL", "ANULL", "ENULL"}:
             continue
         if words & {"RC4", "ARCFOUR"}:
             found.append(Named("RC4", EXCHANGE))
-        if "3DES" in words or "DES-CBC3" in name or "3DES" in name:
+        if "3DES" in words or "DES-CBC3" in name:
             found.append(Named("3DES", EXCHANGE))
         elif words & {"DES", "DES40"}:
             found.append(Named("DES", EXCHANGE))
@@ -443,14 +477,24 @@ def suites(text):
             found.append(Named("RC2", EXCHANGE))
         if "IDEA" in words:
             found.append(Named("IDEA", EXCHANGE))
-        if words & {"ECDHE", "ECDH", "EECDH", "KEECDH", "KECDHE"}:
+        agreed = True
+        if words & {"ECDHE", "ECDH", "EECDH", "KEECDH", "KECDHE", "AECDH"}:
             found.append(Named("ECDH", EXCHANGE))
         elif words & {"DHE", "EDH", "DH", "KDHE", "KEDH", "ADH"}:
             found.append(Named("DH", EXCHANGE))
-        elif "KRSA" in words or re.fullmatch(
-            r"TLS-RSA-WITH-.*|(?:AES(?:128|256)|CAMELLIA(?:128|256)|DES-CBC3?|RC4)-"
-            r"(?:GCM-|CCM-?|CBC-)?(?:SHA|MD5)[0-9]*",
-            name,
-        ):
+        else:
+            agreed = False
+        if "ARSA" in words or agreed and "RSA" in words:
+            signed.append(Named("RSA", SIGNATURE))
+        elif words & {"KRSA", "RSA"} or PLAIN_SUITE.fullmatch(name):
             found.append(Named("RSA", EXCHANGE))
-    return distinct(found)
+        if words & {"ECDSA", "AECDSA"}:
+            signed.append(Named("ECDSA", SIGNATURE))
+        if words & {"DSS", "ADSS"}:
+            signed.append(Named("DSA", SIGNATURE))
+    if signed and any(f.algorithm == "RSA" for f in found):
+        if any(f.algorithm == "RSA" for f in signed):
+            found = [
+                f._replace(note=BOTH) if f.algorithm == "RSA" else f for f in found
+            ]
+    return distinct([f for f in (*found, *signed) if f.algorithm not in removed])
