@@ -113,7 +113,16 @@ class Store:
         self.python = self.env / "bin/python"
 
     def install(self, wheel):
-        pip("--python", self.python, "install", "--no-index", "--no-deps", wheel)
+        # Without --force-reinstall, pip keeps a build with the same version number.
+        pip(
+            "--python",
+            self.python,
+            "install",
+            "--no-index",
+            "--no-deps",
+            "--force-reinstall",
+            wheel,
+        )
         installed = pip("--python", self.python, "list", "--format=freeze").split()
         version = wheel.name.split("-")[1]
         check(installed == [f"blackscope=={version}"], f"installed {installed}")
