@@ -483,6 +483,16 @@ class Adapter(unittest.TestCase):
         with self.assertRaises(adapter.Refused):
             adapter.converted(self.report() | {"schema": "other"})
 
+    def test_the_name_of_an_algorithm_changes_nothing(self):
+        results = []
+        for name in ("X25519MLKEM768", "mlkem768x25519-sha256", "ML-KEM"):
+            report = self.report()
+            for row in report["items"]:
+                row["algorithm"] = name
+            results.append(adapter.converted(report))
+        self.assertEqual(results[0], results[1])
+        self.assertEqual(results[0], results[2])
+
     def test_every_project_is_scanned_and_failures_are_listed(self):
         with tempfile.TemporaryDirectory() as folder:
             program = Path(folder, "scan.py")

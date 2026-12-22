@@ -97,6 +97,16 @@ A scan that follows contract 1.4 can therefore be marked wrong on some frozen
 labels although a later ruling calls it right. They stay in the frozen figures, and the scorer
 lists them by name below.
 
+Contract 1.6 (SHA-256 `2cbd451c1b23419e493a68d9091fde04e4e4aba192c41d549283a1301a5480cd`)
+added rulings 15 to 21. All labels were compared with them on 2026-12-22, before any
+scoring. They contradict none, so nothing was added to the list. For names it was decided:
+
+- A hybrid is right under the name written in the code or setting, also where a label
+  uses another name for it, such as `ML-KEM-768+X25519` for `X25519MLKEM768`.
+- This needs no list of names, because neither the adapter nor the scorer compares
+  algorithm names. The name in a label is only there for the reader.
+- A lowest version of TLS 1.0 has one label, for the version written.
+
 ## Run it
 
 ```sh
@@ -105,8 +115,8 @@ python -m evaluation.quantum.score development results.json
 ```
 
 The adapter refuses to run if the installed package differs from the commit. It
-was written from the draft interface `blackscope-crypto/1` and tested with a small
-stand-in, **not** with BlackScope. The start of
+was written from the draft interface `blackscope-crypto/1`, compared again with its
+version for contract 1.5, and tested with a small stand-in, **not** with BlackScope. The start of
 [`score.py`](../evaluation/quantum/score.py) describes the neutral result format, so
 another scanner needs only its own adapter.
 
@@ -145,6 +155,7 @@ that it should.
 - Java code that needs only the JDK was compiled, and Go code that needs only the
   standard library was checked with `go vet`. Other files were checked for syntax
   only, and settings not at all.
+- A wrong algorithm name with the right class, such as DSA for RSA, is not noticed.
 - Whether secrets stay out of the output, whether the scan opens a connection or
   changes a file, repeated scans, the wording of recommendations and
   speed on large projects are not measured here.
