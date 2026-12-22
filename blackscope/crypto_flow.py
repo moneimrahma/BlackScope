@@ -26,6 +26,7 @@ MAX_TEXT = 4096
 MAX_OPTIONS = 100
 MAX_GIVEN = 1000
 MAX_PASSES = 6
+MAX_ROUNDS = 3
 MAX_SCOPES = 40
 MAX_NAME = 200
 MAX_NUMBER = 1 << 32
@@ -140,7 +141,8 @@ class Block(Node):
     """Statements that may not run.
 
     always: they do run, such as plain braces. loop: they can run again, and Exit leaves
-    them. leaves: Exit leaves them, as in a switch.
+    them. leaves: Exit leaves them, as in a switch. orelse: runs after a loop that ended
+    without such an Exit.
     """
 
     body: list = field(default_factory=list)
@@ -148,6 +150,7 @@ class Block(Node):
     always: bool = False
     loop: bool = False
     leaves: bool = False
+    orelse: list = field(default_factory=list)
 
 
 @dataclass(slots=True, eq=False)
@@ -647,14 +650,17 @@ class Flow:
         ]
         if then and not self.ended:
             self.statements(then)
-        end = None if self.ended else self._state([changes])
-        self.changes.pop()
-        for change in changes.values():
+        return changes, self._leave(), seen
+
+    def _leave(self):
+        """End a path: take back what it changed, and return its end state."""
+        end = None if self.ended else self._state(self.changes[-1:])
+        for change in self.changes.pop().values():
             if change.known:
                 change.place[change.name] = change.old
             else:
                 change.place.pop(change.name, None)
-        return changes, end, seen
+        return end
 
     def _state(self, levels):
         """What the names that changed on these levels hold now."""
@@ -682,7 +688,11 @@ class Flow:
                 # A path without a change leaves what was there before.
                 values = [*values, change.old]
             self.steps += len(values) + sum(len(options(v)) // 8 for v in values)
-            self._put(change.place, change.name, joined(values))
+            value = joined(values)
+            self._put(change.place, change.name, value)
+            if value is None and not change.known:
+                # Only paths that leave have set it, so it is not there afterwards.
+                del change.place[change.name]
             if self.changes:
                 self.changes[-1][key].seen += change.seen
 
@@ -704,33 +714,56 @@ class Flow:
             if depth < len(self.scopes):
                 scope = self.scopes[depth]
                 start.append((scope, name, joined([scope.get(name), value])))
-        here = len(self.changes), node.loop, [], []
-        if node.loop or node.leaves:
-            self.loops.append(here)
-        changes, end, _ = self._path(node.body, start, None)
-        if node.loop or node.leaves:
-            self.loops.pop()
-        _, _, left, again = here
-        ends = [end] if end is not None else []
-        if node.loop:
-            self._remember(node, [(changes, state) for state in ends] + again)
-        ends += [state for _, state in (*left, *again)]
+        rounds = 2 if node.loop and len(self.loops) < MAX_ROUNDS else 1
+        for number in range(rounds):
+            here = len(self.changes), node.loop, [], []
+            if node.loop or node.leaves:
+                self.loops.append(here)
+            changes, end, _ = self._path(node.body, start, None)
+            if node.loop or node.leaves:
+                self.loops.pop()
+            _, _, left, again = here
+            ends = [end] if end is not None else []
+            if node.loop:
+                states = [(changes, state) for state in ends] + again
+                fields = self._remember(node, states)
+                if not fields or number + 1 == rounds:
+                    break
+                # Objects are new in every pass, so their fields need a second round.
+                start += fields
+        ends += [state for _, state in again]
         if not node.always:
             ends.append({})
-        self._merge([changes, *(level for level, _ in (*left, *again))], ends)
+        levels = [changes, *(level for level, _ in (*left, *again))]
+        if node.orelse:
+            self.changes.append({})
+            self._merge(levels, ends)
+            self.statements(node.orelse)
+            levels.append(self.changes[-1])
+            end = self._leave()
+            ends = [end] if end is not None else []
+        self._merge(levels, ends + [state for _, state in left])
 
     def _remember(self, node, ends):
-        """What the end of a loop sets can be there when it starts again."""
+        """What the end of a loop sets can be there when it starts again.
+
+        Names are kept for the next pass. Return the fields of objects.
+        """
         depths = {id(scope): depth for depth, scope in enumerate(self.scopes)}
-        kept = self.rounds.setdefault(id(node), {})
+        kept, fields = self.rounds.setdefault(id(node), {}), {}
         for changes, state in ends:
             for key, value in state.items():
-                depth = depths.get(id(changes[key].place))
+                change = changes[key]
+                depth = depths.get(id(change.place))
+                if depth is None and value is not None and value != change.old:
+                    _, _, old = fields.get(key, (None, None, change.old))
+                    fields[key] = change.place, change.name, joined([old, value])
                 if depth is None or value is None or not steady(value):
                     continue
                 old = kept.get((depth, key[1]))
                 kept[depth, key[1]] = joined([old, value])
                 self.again |= kept[depth, key[1]] != old
+        return list(fields.values())
 
     def _exit(self, node):
         self.ended = True

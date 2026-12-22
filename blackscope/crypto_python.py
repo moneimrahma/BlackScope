@@ -102,14 +102,14 @@ class Reader:
     def _For(self, node):
         each = Index(base=self.read(node.iter))
         target = Assign(target=self.read(node.target), value=each)
-        loop = Block(body=[target, *self.many(node.body)], loop=True)
-        return Block(body=[loop, *self.many(node.orelse)], always=True)
+        body = [target, *self.many(node.body)]
+        return Block(body=body, loop=True, orelse=self.many(node.orelse))
 
     _AsyncFor = _For
 
     def _While(self, node):
-        loop = Block(body=self.many([node.test, *node.body]), loop=True)
-        return Block(body=[loop, *self.many(node.orelse)], always=True)
+        body = self.many([node.test, *node.body])
+        return Block(body=body, loop=True, orelse=self.many(node.orelse))
 
     def _Try(self, node):
         found = Try(

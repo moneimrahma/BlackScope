@@ -701,6 +701,16 @@ class Paths(unittest.TestCase):
             ("open", "match a:\n case 1: k='sha1'\nnew(k)", "6 MD5, 6 SHA-1"),
             ("with", "with a: k='sha256'\nnew(k)", "5 SHA-2"),
             (
+                "loop else",
+                "while a:\n if b: break\nelse: k='sha1'\nnew(k)",
+                "7 MD5, 7 SHA-1",
+            ),
+            (
+                "field again",
+                "o = {'k': k}\nwhile a:\n new(o['k'])\n o['k'] = 'sha1'",
+                "6 MD5, 6 SHA-1",
+            ),
+            (
                 "field",
                 "o = {'k': k}\nif a: o['k'] = 'sha1'\nnew(o['k'])",
                 "6 MD5, 6 SHA-1",
@@ -720,6 +730,27 @@ class Paths(unittest.TestCase):
                     found = sorted((e["line"] - shift, e["algorithm"]) for e in entries)
                     text = ", ".join(f"{line} {name}" for line, name in found)
                     self.assertEqual(text, expected)
+
+    def test_a_field_that_only_a_leaving_path_sets(self):
+        for leave in ("return", "raise E"):
+            code = f"""
+import hashlib
+def f(ready):
+    options = {{}}
+    if ready:
+        options["name"] = "sha256"
+        {leave}
+    for name in options:
+        print(options[name], options.values(), options.get("name"))
+    hashlib.new(options["name"])
+hashlib.md5()
+"""
+            _, entries, _, problem = scan(code)
+            self.assertIsNone(problem)
+            self.assertEqual(
+                [(e["line"], e["algorithm"]) for e in entries],
+                [(10, "unknown"), (11, "MD5")],
+            )
 
     def test_a_function_keeps_what_its_path_has_set(self):
         code = """
