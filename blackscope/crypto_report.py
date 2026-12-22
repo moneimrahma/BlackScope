@@ -49,6 +49,7 @@ HINT_TEXT = {
     "unused-name": "the name is there, but no use was seen",
 }
 EXPECTED = ("version-control", "cache-folder", "not-code-or-settings")
+UNREAD = "Not all code and settings were read, so more places may exist."
 MAX_FINDINGS = 5000
 MAX_BYTES = 4_500_000
 FINDINGS_SCHEMA = "blackscope-findings/1"
@@ -120,7 +121,7 @@ def terminal(report, *, places=2):
     if summary["hints"]:
         yield f"  {many(summary['hints'], 'hint')}, not counted, listed in the report"
     if not report["complete"]:
-        yield "The scan stopped at a limit, so files are missing from it.", "yellow"
+        yield UNREAD, "yellow"
     if report["recommendations"]:
         yield ""
         yield "What to do, in this order:", "bold"
@@ -211,9 +212,7 @@ def markdown(report):
         if report["items"]
         else "Nothing was found that needs a decision."
     )
-    limit = (
-        "" if report["complete"] else " It stopped at a limit, so files are missing."
-    )
+    limit = "" if report["complete"] else f" {UNREAD}"
     text = f"""# BlackScope · Private code scan
 
 Record {report["record_id"]}, {report["date"]}

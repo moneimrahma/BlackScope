@@ -533,7 +533,7 @@ def lines(record, at):
             None,
         )
     elif "scan" in record:
-        ended = "" if record["scan"]["complete"] else ", stopped at a limit"
+        ended = "" if record["scan"]["complete"] else ", not all code was read"
         yield (
             f"  Scan:       {many(record['scan']['findings'], 'finding')}, {record['scan']['unknown']} to find out first{ended}",
             None,
