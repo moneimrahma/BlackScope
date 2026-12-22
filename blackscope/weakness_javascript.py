@@ -22,7 +22,16 @@ from .weakness_javascript_rules import (
     TEXT,
 )
 from .weakness_javascript_rules import RULES as TABLES
-from .weakness_units import EVERY, NOTHING, UNKNOWN, WITHIN, entry, own_path, read
+from .weakness_units import (
+    EVERY,
+    NOTHING,
+    UNKNOWN,
+    WITHIN,
+    entry,
+    more_than_dots,
+    own_path,
+    read,
+)
 
 REQUESTS = frozenset(("req", "request", "_req", "_request"))
 RESPONSES = frozenset(("res", "response", "reply", "_res", "resp"))
@@ -764,7 +773,8 @@ def settled(text):
     """The rules for which a text is safe if this regular expression fits it."""
     if strict_pattern(text):
         first = re.match(r"/\^\(*\[([^\]]*)\]", text)
-        dots = first and "." in first[1]  # ".." is two of them
+        inner = text[text.index("^") + 1 : text.rindex("$")]
+        dots = first and "." in first[1] and not more_than_dots(inner)
         return NO_PATH if dots else EVERYTHING
     found = set()
     if PATTERN_ENDS.fullmatch(text):

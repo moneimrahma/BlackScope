@@ -292,6 +292,19 @@ def own_path(pattern):
     return frozenset(found)
 
 
+def more_than_dots(pattern):
+    """Whether what fits a regular expression, from its start to its end, holds a letter
+    or the like. Then it is not "..", which is made of dots alone."""
+    rest = re.sub(r"\[(?:[^\]\\]|\\.)*\](?:[*+?]|\{[^}]*\})?", "", pattern)
+    for _ in range(4):
+        rest = re.sub(r"(?<!\\)\([^()]*\)(?:[*+?]|\{[^}]*\})?", "", rest)
+    if re.search(r"[|()]", rest):
+        return False
+    rest = re.sub(r"(?:\\.|.)\{0[^}]*\}|\{[^}]*\}", "", rest)
+    rest = re.sub(r"\\.", lambda m: "a" if m[0] in ("\\w", "\\d") else "", rest)
+    return bool(re.search(r"[\w-](?![*?{])", rest))
+
+
 def crowded(labels):
     """Whether most labels only say which fields hold something else."""
     return sum(label[0] != "not" for label in labels) < MAX_CLEAN
@@ -386,6 +399,7 @@ class Unit:
     rest: int | None = None  # the parameter that takes all further arguments
     again: bool = False  # whether a call can get the result of a later one
     outer: tuple | None = None  # the id of the unit around it
+    plain: bool = False  # a static method, which does not get its object
 
 
 @dataclass(slots=True)
@@ -480,7 +494,7 @@ class Body:
         self.repeats = set()  # what repeated() gave for calls that a test cleaned
         self.thrown = 0
         self.outward = set()
-        self.around = {}  # what functions inside see: [variables, time]
+        self.surroundings = {}  # what functions inside see: [variables, time]
         self.ahead = {}  # the same for those above their first use
         self.exits = []  # values of the parameters where the function returns
         self.results = {True: [], False: []}
@@ -576,7 +590,7 @@ class Body:
                 self.outward.update(node.names)
             if isinstance(node, Function) and node.name:
                 self.define(node)
-                seen = self.around.pop(id(node), None)
+                seen = self.surroundings.pop(id(node), None)
                 if seen:
                     seen[:] = {}, 0
                     self.ahead.setdefault(node.name, seen)
@@ -688,7 +702,10 @@ class Body:
             if isinstance(item, Decorated):
                 marks, inner = [self.value(m) for m in item.decorators], item.item
             if isinstance(inner, Function) and inner.name:
-                unit = self.closure(inner, owner=self.owner)
+                still = isinstance(item, Decorated) and "staticmethod" in map(
+                    dotted, item.decorators
+                )
+                unit = self.closure(inner, None if still else self.owner, still)
                 unit.decorators = marks
                 unit.name = f"{name}.{inner.name}"
                 found.methods.setdefault(inner.name, unit.id)
@@ -747,7 +764,7 @@ class Body:
         self.set_name(node.name, frozenset((entry(("unit", known.id)),)))
         return known
 
-    def closure(self, node, owner=None):
+    def closure(self, node, owner=None, plain=False):
         builder = self.builder
         known = self.sites.get(id(node))
         if isinstance(known, Unit):
@@ -755,6 +772,7 @@ class Body:
         unit = builder.unit(node.name or "", node.line)
         self.sites[id(node)] = unit
         unit.owner, unit.outer = owner, self.unit.id
+        unit.plain = plain
         names = [str(name) for name, _ in node.parameters]
         if owner and builder.language != "python":
             names.insert(0, "this")
@@ -781,7 +799,7 @@ class Body:
                 unit.defaults[number] = union(*(self.value(call) for call in calls))
             elif default is not None:
                 unit.defaults[number] = self.value(default)
-        seen = self.around[id(node)] = [{}, 0]
+        seen = self.surroundings[id(node)] = [{}, 0]
         self.sees(seen)
         scopes = ((self.unit, self.local, seen), *self.scopes)
         builder.waiting.append((unit, node, scopes))
@@ -1514,8 +1532,15 @@ class Body:
         found, sure = set(), True
         for number, item in enumerate(node.items):
             if isinstance(item, Spread):
-                found |= self.value(item.value)
-                sure = False
+                value = self.value(item.value)
+                if number and sure:
+                    # ["ls", *more]: what more holds never comes first.
+                    key = str(min(number, 19))
+                    value = read(value, EVERY)
+                    value = {((key, *e[0])[:MAX_PATH], *e[1:]) for e in value}
+                else:
+                    sure = False
+                found |= value
                 continue
             key = str(number) if sure and number < 20 else EVERY
             found |= {((key, *e[0])[:MAX_PATH], *e[1:]) for e in self.value(item)}

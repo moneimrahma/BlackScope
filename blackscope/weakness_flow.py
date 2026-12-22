@@ -1195,6 +1195,9 @@ class Flow:
                 found["name", "~pattern." + path[-1]] = before
         if not found and site.name:
             found["name", "?." + site.name] = None
+        for target in found:
+            if target[0] == "unit" and self.units[target[1]].plain:
+                found[target] = None
         known = [t for t in found if t[0] != "name" or not t[1].startswith("?")]
         if known:
             found = {t: found[t] for t in known}

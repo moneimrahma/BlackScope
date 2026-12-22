@@ -2,7 +2,7 @@
 
 import re
 
-from .weakness_units import EVERY, NOTHING, entry, own_path
+from .weakness_units import EVERY, NOTHING, entry, more_than_dots, own_path
 
 EVERYTHING = frozenset(("*",))
 PLAIN = frozenset(
@@ -157,7 +157,11 @@ def matched(number, whole, begins=True):
         if not texts or not ends or not all(map(strict, texts)):
             return paths(texts, begins)
         # ".." fits [a-z.]+, but not [a-z][a-z.]+.
-        dots = any(map(FIRST_DOT.match, map(str, texts)))
+        dots = any(
+            FIRST_DOT.match(text)
+            and not more_than_dots(re.sub(r"^\^|^\\A|\$$|\\Z$", "", text))
+            for text in map(str, texts)
+        )
         return PLAIN | {"code-injection"} if dots else EVERYTHING
 
     return prove
