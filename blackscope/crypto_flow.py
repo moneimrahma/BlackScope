@@ -485,7 +485,9 @@ class Asked:
         self.flow, self.node, self.api, self.owner = flow, node, api, owner
         self.args, self.named, self.places = args, named, places
         self.passed = self.origin = None
-        self.picked = False
+        self.picked = self.unsure = False
+        # Options that a field holds in some object of a class, by their id.
+        self.shared = ()
         # A name without a dot is a setting or method of an object nobody knows.
         flow.asked = flow.asked or "." not in api or bool(flow.rules.library(api))
 
@@ -514,12 +516,21 @@ class Asked:
         if isinstance(value, Many):
             self.picked = self.picked or value.picked
             self.flow.cut(value)
+        self.doubt(value)
         for option in found:
             self.flow.mentioned.pop(id(option), None)
             place = getattr(option, "place", None)
             if place is not None and place is self.passed:
                 self.origin = place
         return found
+
+    def doubt(self, value):
+        """Remember if what decides the result may belong to another object."""
+        if not self.unsure:
+            ids = [id(option) for option in options(value)]
+            self.unsure = any(i in self.shared for i in ids) or (
+                len(ids) > 1 and any(i in m for m in self.flow.mixed for i in ids)
+            )
 
     @staticmethod
     def split(value):
@@ -531,23 +542,32 @@ class Asked:
         return lists, replace(value, options=rest) if rest else None
 
     def texts(self, value):
-        """The strings a value can be. Empty if none is known."""
-        lists, rest = self.split(value)
-        if lists:
-            items = [item for option in lists for item in option.values]
-            inner = [text for item in items for text in self.texts(item)]
-            return inner + (self.texts(rest) if rest is not None else [])
-        found = [
-            option
-            for option in options(value)
-            if isinstance(option, Lit) and isinstance(option.value, str)
-        ]
-        if found:
-            self.read(value)
-        return [option.value for option in found]
+        """The strings a value can be. Empty if none is known.
 
-    @staticmethod
-    def number(value):
+        Each list is read once: one that grows in branches is part of itself many times.
+        """
+        found, seen, waiting = [], set(), [value]
+        while waiting:
+            value = waiting.pop()
+            lists, rest = self.split(value)
+            if lists:
+                new = {id(o): o for o in lists if id(o) not in seen}
+                seen.update(new)
+                items = [item for option in new.values() for item in option.values]
+                self.flow.steps += 1 + len(items)
+                waiting += [rest, *reversed(items)]
+                continue
+            texts = [
+                option.value
+                for option in options(value)
+                if isinstance(option, Lit) and isinstance(option.value, str)
+            ]
+            if texts:
+                self.read(value)
+            found += texts
+        return found
+
+    def number(self, value):
         """The smallest whole number a value can be, or None."""
         numbers = [
             option.value
@@ -556,6 +576,8 @@ class Asked:
             and type(option.value) is int
             and 0 <= option.value < MAX_NUMBER
         ]
+        if numbers:
+            self.doubt(value)
         return min(numbers, default=None)
 
     def names(self, value):
@@ -596,7 +618,9 @@ class Asked:
         such as a hash function chosen for a signature.
         """
         place = self.origin or place or self.node
-        use = self.flow.report(self.api, named, place, picked=self.picked)
+        use = self.flow.report(
+            self.api, named, place, picked=self.picked, unsure=self.unsure
+        )
         use.loose = loose
         return use
 
@@ -698,9 +722,8 @@ class Flow:
             self.again = False
             self.earlier, self.uses, self.later = self.uses, {}, deque()
             self.told, self.mentioned, self.picking = {}, Mentions(), False
-            # mixed: what fields hold in some object of a class, in this pass and the one
-            # before. unsure: such a value is in the call that is looked at now.
-            self.mixed, self.unsure = ({}, self.mixed[0]), False
+            # What fields hold in some object of a class, in this pass and the one before.
+            self.mixed = {}, self.mixed[0]
             self.loose, self.partials, self.made = {}, {}, {}
             self._start([self.module], None)
             self.current = None
@@ -753,7 +776,7 @@ class Flow:
         if isinstance(value, Many) and value.cut:
             self.problem = COMPLEX
 
-    def report(self, api, named, place, *, picked=False):
+    def report(self, api, named, place, *, picked=False, unsure=False):
         if named.algorithm not in ALGORITHMS:
             # A name in the wrong place, such as a curve where a hash belongs.
             named = Named(UNKNOWN, named.purpose)
@@ -767,7 +790,7 @@ class Flow:
         if key not in self.uses:
             use.purpose, use.parameters = named.purpose, dict(named.parameters)
             use.note = named.note or note(named.algorithm, named.purpose)
-            if self.unsure:
+            if unsure:
                 use.note = f"{use.note} {ANY_OBJECT}" if use.note else ANY_OBJECT
             use.api, use.algorithm, use.possible = api, named.algorithm, {}
         if picked:
@@ -2136,24 +2159,23 @@ class Flow:
             owner = function.owner
             fluent = isinstance(owner, Thing) and owner.kind in self.rules.fluent
             return owner if fluent else None
-        results, outer = [], self.unsure
-        several = [v.options for v in (*args, *named.values()) if isinstance(v, Many)]
-        self.unsure = any(
-            id(option) in found
-            for found in self.mixed
-            for choices in several
-            for option in choices
-        )
+        results = []
+        shared = {
+            id(option)
+            for value in (*args, *named.values())
+            if isinstance(value, Many)
+            for option in value.options
+            if any(id(option) in found for found in self.mixed)
+        }
         for passed, chosen, rest in self._passed(args, named):
             asked = Asked(
                 self, node, function.name, function.owner, chosen, rest, places
             )
-            asked.passed = passed
+            asked.passed, asked.shared = passed, shared
             results.append(handler(asked))
             for option in options(results[-1]):
                 if isinstance(option, Thing) and option.made is None:
                     option.made = id(node), option.kind, option.algorithm
-        self.unsure = outer
         return merged(*results)
 
     def _passed(self, args, named):
