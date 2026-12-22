@@ -642,6 +642,7 @@ def joined(name):
     for place in (safe_join("/srv", one, name) for one in ("a", "b")):
         if place is not None:
             open(place)  # fine
+    open(safe_join(request.args["root"], "x"))  # problem
 
 
 @app.get("/files/<group>")
@@ -722,6 +723,9 @@ def begins():
     parts[0] = parts[1] = ""
     if url:
         requests.get(urlunsplit(parts))  # fine
+    if url:
+        requests.get(urlunsplit(("https", "", request.args["p"], "", "")))  # problem
+        requests.get(urlunsplit(("https", "a.example", request.args["p"], "", "")))  # fine
     return redirect(urlunsplit(parts))  # problem
 
 
