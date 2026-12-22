@@ -428,6 +428,7 @@ SINKS = {
     "numpy.load": loads("numpy.load", when={"allow_pickle": (True,)}),
     "torch.load": loads("torch.load", unless={"weights_only": (True,)}),
     "jsonpickle.decode": loads("jsonpickle.decode"),
+    "*.load_pickle": loads("load_pickle"),
     "yaml.unsafe_load": loads("yaml.unsafe_load"),
     "yaml.load": (
         *loads("yaml.load", when={"Loader": OLD}),

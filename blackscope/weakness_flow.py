@@ -73,7 +73,9 @@ ASKED = {
     "command-injection": "A value becomes part of a shell command",
     "code-injection": "A value becomes part of code that is run",
     "xss": "A value becomes part of markup without escaping",
+    "unsafe-deserialization": "A value is loaded with a loader that can run code",
 }
+LOADS = "unsafe-deserialization"  # all of the value counts, and not a part of a text
 # The scan stops a detector after 60. What was found until then is kept.
 SECONDS = 45
 # With more functions than this, those that nothing asks for are left aside.
@@ -435,6 +437,7 @@ class Flow:
                     or sink.part != ANY
                     or clean & {SIGNED, HANDLED}
                     or not front
+                    and sink.rule != LOADS
                 ):
                     continue
                 if sink.rule not in ASKED or sink.rule == "xss" and "<" not in lead:

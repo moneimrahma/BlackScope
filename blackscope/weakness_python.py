@@ -24,6 +24,7 @@ SENT = frozenset(
 OUTSIDE = re.compile(
     r"(?i)^(?:requests|httpx|aiohttp|urllib3)\b|session|client|cache|redis"
 )
+CLEANS = re.compile(r"(?i)clean|saniti|bleach|escap")
 PLAIN = frozenset(
     ("ssrf", "open-redirect", "xss", "sql-injection", "command-injection")
 )
@@ -269,6 +270,16 @@ def grouped(flow, unit, site, receiver, args, named):
     return found
 
 
+def rendered(flow, unit, site, receiver, args, named):
+    """markdown(x, extensions=[CleanExtension()]): one of them takes out what can run."""
+    listed = [e for value in named.values() for e in flow.inside(value)]
+    names = {str(e[1][-1]).rpartition(".")[2] for e in listed if not e[0]}
+    labels = frozenset(("xss",)) if any(map(CLEANS.search, names)) else NOTHING
+    result = {}
+    flow.through(unit, site, "markdown", None, args[:1], {}, labels, result)
+    return result
+
+
 def described(flow, unit, site):
     """Field(pattern="^[a-z]+$"): the framework refuses everything else."""
     for name in ("pattern", "regex"):
@@ -475,6 +486,7 @@ SPECIAL = {
     "re.findall": cut(1, True),
     "re.compile().findall": cut(0, True),
     "*.group": grouped,
+    "markdown.markdown": rendered,
     "enumerate": counted,
     "*.replace": swapped,
     **dict.fromkeys(

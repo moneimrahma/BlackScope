@@ -50,6 +50,9 @@ MAKES = frozenset(("Column", "mapped_column", "relationship", "ForeignKey"))
 RELATED = frozenset(("ForeignKey", "OneToOneField", "ParentalKey", "relationship"))
 CLIENTS = "requests.", "httpx.", "aiohttp."
 FORMS = "django.forms.", "rest_framework.", "wtforms.", "flask_wtf."
+SWITCH = re.compile(
+    r"(?i)(?:allow|enable|trust)\w*(?:pickle|deserial|unsafe|arbitrary|code)"
+)
 RECORDS = re.compile(
     r"^django\.db\.models\.|^django\.contrib\.auth\.models\.|^~alchemy\.Model$|"
     r"\.declarative_base\(\)$|\.DeclarativeBase$|^sqlmodel\.SQLModel$|^peewee\.Model$|"
@@ -277,7 +280,15 @@ def apart(flow, kind):
 
 
 def excused(flow, unit, site, sink):
-    """record.save() and record.save(**fields) keep no uploaded file."""
+    """record.save() and record.save(**fields) keep no uploaded file, and a loader may
+    stand behind a setting such as ALLOW_PICKLE.get()."""
+    if sink.rule == "unsafe-deserialization":
+        return any(
+            SWITCH.search(".".join((str(e[1][-1]), *map(str, e[2]))))
+            for one in unit.sites
+            if one.line < site.line
+            for e in one.func
+        )
     if sink.api != "file.save":
         return False
     if any(spread for _, spread in site.args[:1]) or NAMES in site.named:
