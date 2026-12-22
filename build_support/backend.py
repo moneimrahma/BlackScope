@@ -83,6 +83,15 @@ MODULES = {
         "status",
         "stopping",
         "storage",
+        "weakness",
+        "weakness_code",
+        "weakness_flow",
+        "weakness_names",
+        "weakness_python_rules",
+        "weakness_registry",
+        "weakness_rules",
+        "weakness_scan",
+        "weakness_units",
         "workflow",
     )
 }
