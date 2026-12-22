@@ -11,6 +11,7 @@ from . import crypto_javascript, crypto_python
 from .crypto_analysis import BROKEN
 from .crypto_flow import (
     Assign,
+    Attr,
     Block,
     Call,
     Class,
@@ -24,7 +25,6 @@ from .crypto_flow import (
     Node,
     Other,
     Table,
-    Attr,
 )
 from .crypto_javascript_reader import STRING, Reader, is_name
 from .crypto_javascript_tokens import Tokens

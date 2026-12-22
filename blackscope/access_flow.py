@@ -1,0 +1,1755 @@
+"""Follow a request through a project: who is known, what is checked, which records move.
+
+This goes through the functions that a route reaches, also in other files. It does not
+work out what the program does. It keeps marks on values, such as "comes from the
+request" or "is the signed-in user", and writes down stored records and checks.
+"""
+
+import re
+from dataclasses import dataclass, replace
+
+from .access import (
+    CREATE,
+    DELETE,
+    FORWARDED,
+    NONE,
+    OFF,
+    OWNERS,
+    READ,
+    SHARED,
+    UNSIGNED,
+    UPDATE,
+    Place,
+    model,
+    private,
+)
+from .access_reader import Compare, From, Not
+from .crypto_flow import (
+    Adjust,
+    Assign,
+    Attr,
+    Block,
+    Branch,
+    Call,
+    Class,
+    Const,
+    Either,
+    Exit,
+    Function,
+    Group,
+    Import,
+    Index,
+    Join,
+    Name,
+    Return,
+    Table,
+    Try,
+    Typed,
+)
+from .crypto_javascript_reader import Other
+
+MAX_CALLS = 9  # functions inside each other
+MAX_STEPS = 60_000  # nodes for one route
+MAX_PATH = 8
+MAX_HOPS = 12  # files that pass a name on
+
+# Marks of a value.
+REQ = "request"  # chosen by the visitor
+USER = "user"  # the signed-in user, or part of it
+ROLE = "role"
+CRED = "credential"  # sent by the visitor to show who he is; nothing is checked yet
+REC = "record"  # out of the store
+ENV = "secret"  # a setting of the server
+ADDR = "forwarded"  # an address from a header
+PEER = "peer"  # the address of the connection
+SERVICE = "service"  # a client that passes the rules of the database
+NOBODY = frozenset()
+
+REQUEST_PARTS = frozenset(
+    "params query body nextUrl searchParams url json formData form args values data text "
+    "GET POST FILES files file query_params path_params query_string view_args get_json "
+    "arrayBuffer blob param queries parseBody valid kwargs rawBody raw path originalUrl "
+    "bodyUsed stream get_data getvalue pathname content".split()
+)
+CREDENTIALS = frozenset(
+    "headers cookies header META COOKIES authorization cookie signedCookies get_signed_cookie "
+    "auth_header".split()
+)
+SAME_REQUEST = frozenset("req request raw_request _request ctx context event".split())
+USERS = re.compile(
+    r"(?i)(?:current_?|auth(?:enticated)?_?|session_?|signed_?in_?|logged_?in_?)?"
+    r"(?:user|member|account|admin|customer|principal|identity|uid|staff)(?:_?(?:id|name|info|data|email))?"
+    r"|auth|passport|logged_?in|is_?authenticated|jwt_?payload|token_?payload|email|sub"
+)
+ROLES = re.compile(
+    r"(?i)(?:is_?|has_?)?(?:role|roles|admin|superuser|staff|super_?admin|permission|permissions|"
+    r"scope|scopes|org_?role|user_?role|access_?level|privileges?|moderator)s?"
+)
+# Functions of libraries, or that the code does not show, whose name says they check.
+AUTH = re.compile(
+    r"(?i).*(?:auth(?!or(?!iz|is))|(?:get|validate|verify|require|check|fetch|load|read|use|"
+    r"current|server|iron|ensure|with).*session|sign_?ed_?in|log_?ged_?in|log_?in_?required|"
+    r"current_?user|get_?user|get_?claims|(?:require|ensure|assert|with|need).*(?:user|admin|role|login|member|"
+    r"account|permission)|(?:verify|validate|check|decode).*(?:token|jwt|user|access|credential|"
+    r"api_?key)|jwt|passport|permission|is_?admin|admin_?only|protect|guard|access_?control|"
+    r"can_?access|bearer|token_?required|roles?_?required|user_?passes_?test).*"
+)
+DB_SESSION = re.compile(
+    r"(?i)(?:get|make|create|use|with|start)?_?(?:db|async|sync|sql|database)?_?session(?:_?(?:maker|local|factory))?|start_?session|session"
+)
+NO_CHECK = re.compile(
+    r"(?i)(?:initialize|session|start_?session|create_?session|destroy_?session|cookie_?session|"
+    r"clerk_?middleware|clerk_?express_?with_?auth|next_?auth|better_?auth|to_?next_?js_?handler|"
+    r"to_?node_?handler|create_?auth.*|.*oauth.*(?:scheme|bearer|client).*|o_?auth.*|sign_?(?:in|up|out)|"
+    r"log_?(?:in|out)(?:_?user)?|http_?bearer|api_?key_?(?:header|query|cookie)|http_?basic|"
+    r"login_?manager|jwt_?manager|jwt|register.*|get_?auth_?url|author.*|serialize_?user|"
+    r"deserialize_?user|set_?auth.*|set_?access_?token|create_?(?:access_?)?token|create_?jwt|"
+    r"auth_?provider|session_?provider|use_?user|use_?auth|.*router|.*service|get_?users)"
+)
+THROWS = re.compile(
+    r"(?i)(?:require|ensure|assert|enforce|protect|must|verify|authenticate|authorize|check|"
+    r"validate|with|guard|only|is_?admin|admin).*|.*(?:required|only|guard)|jwt|bearerauth|basicauth"
+)
+ALLOWS = re.compile(
+    r"(?i)(?:can|cannot|may|authorize|allow|ensure|assert|require|check|verify|has|is|user|enforce)_?.*"
+    r"(?:access|owner|owns|ownership|permission|permitted|perm|member|membership|belongs|allowed|"
+    r"authorized|can|edit|view|role|policy)s?.*|can|cannot|authorize|owns|equals|includes|has|"
+    r"contains|has_perm|has_object_permission|check_object_permissions|enforce"
+)
+VERIFIES = re.compile(
+    r"(?i)construct_?event(?:async)?|.*(?:verify|validate|check|valid|compare).*(?:signature|webhook|hmac|"
+    r"request|payload|event|headers?).*|.*signature.*(?:valid|verify|check|match).*|create_?hmac|"
+    r"compare_?digest|timing_?safe_?equal|verify_?header|unwrap|verify_?key|parse_?event"
+)
+STRINGS = frozenset(
+    "replace split trim slice substring strip lstrip rstrip lower upper toLowerCase toString "
+    "startswith startsWith removeprefix get has log info debug warn warning error print decode "
+    "encode string str String parse at pop json status send int Number parseInt Boolean bool len "
+    "partition test match append set exists".split()
+)
+LIMITS = re.compile(
+    r"(?i).*(?:rate_?limit|limiter|throttle|attempt|brute|lockout|too_?many|ban(?:ned)?$|blocked|failures).*"
+)
+FORWARD = frozenset(
+    "x-forwarded-for x-real-ip x-client-ip forwarded true-client-ip "
+    "http_x_forwarded_for http_x_real_ip x_forwarded_for x_real_ip".split()
+)
+ROOTS = re.compile(
+    r"(?i).*(?:prisma|db|database|knex|orm|repo|repository|model|models|collection|client|pool|conn|"
+    r"connection|tx|trx|manager|mongo|mongoose|sequelize|drizzle|store|dao|entities|payload|sql|sqlite|pg|"
+    r"postgres|cursor|cur|supabase|engine|session|transaction|table)"
+)
+ONLY_ROOT = re.compile(
+    r"(?i)(?:this|self|ctx|context|prisma|_?db|database|knex|orm|client|tx|trx|\$?transaction|pool|conn|connection|"
+    r"em|entity_?manager|manager|mongo|mongoose|sequelize|drizzle|query|models?|\(\)|\w*prisma\w*|"
+    r"\w*client|session|repo|repository|default|supabase\w*|req|app|locals|state|store|with|\$extends|c|"
+    r"payload|server|fastify|instance|datasource|data_?source|globalthis|global|cursor|engine)"
+)
+READS = frozenset(
+    "findUnique findUniqueOrThrow findFirst findFirstOrThrow findMany groupBy findOne findById "
+    "findByPk findAll findAndCountAll findOneBy findOneOrFail findBy findAndCount "
+    "findOneByOrFail findByIds find aggregate count".split()
+)
+UPDATES = frozenset(
+    "update updateMany upsert updateOne findByIdAndUpdate findOneAndUpdate replaceOne "
+    "findOneAndReplace updateManyAndReturn increment decrement".split()
+)
+DELETES = frozenset(
+    "delete deleteMany deleteOne findByIdAndDelete findByIdAndRemove findOneAndDelete destroy "
+    "remove softDelete softRemove".split()
+)
+CREATES = frozenset(
+    "create createMany insertMany insertOne insert bulkCreate createManyAndReturn save".split()
+)
+KINDS = {
+    **dict.fromkeys(READS, READ),
+    **dict.fromkeys(UPDATES, UPDATE),
+    **dict.fromkeys(DELETES, DELETE),
+    **dict.fromkeys(CREATES, CREATE),
+}
+# These names are common outside databases, so the object in front has to look like one.
+LOOSE = frozenset(
+    "find aggregate count update upsert delete remove destroy create insert save increment "
+    "decrement groupBy findAll".split()
+)
+BY_ID = frozenset(
+    "findById findByPk findByIdAndUpdate findByIdAndDelete findByIdAndRemove get get_or_404 "
+    "get_one doc findByIds".split()
+)
+# What the later calls of a query do to it.
+FILTERS = frozenset(
+    "where andWhere orWhere eq match filter filter_by is in or contains whereIn get doc get_or_404 "
+    "first_or_404 all run get_one get_one_or_none exclude having find findOne some and_ in_ "
+    "has pop innerJoin leftJoin join textSearch containedBy params bind execute".split()
+)
+CHAIN = {
+    **KINDS,
+    **dict.fromkeys(
+        "first one one_or_none scalar scalars all get exists fetchone fetchall values_list "
+        "select single maybeSingle limit order_by orderBy execute getOne getMany first_or_404 "
+        "get_or_404 paginate last latest earliest toArray some every map pluck has".split(),
+        READ,
+    ),
+    **dict.fromkeys(
+        "bulk_create get_or_create push append add unshift insert_one insert_many".split(),
+        CREATE,
+    ),
+    **dict.fromkeys(
+        "set update_or_create update_one update_many bulk_update".split(), UPDATE
+    ),
+    **dict.fromkeys(
+        "del pop clear delete_one delete_many splice find_one_and_delete".split(),
+        DELETE,
+    ),
+}
+SQL = re.compile(
+    r"(?is)\s*(?:with\b.*?\)\s*)?(select|insert|update|delete|replace)\b(?:.*?\b(?:from|into)\s+|"
+    r"\s+(?:or\s+\w+\s+into\s+)?)[\"`\[]?(?:\w+[\"`]?\.[\"`]?)?([a-z_]\w*)"
+)
+WHERE = re.compile(r"(?i)\bwhere\b(.*)", re.S)
+COLUMN = re.compile(r"(?i)([a-z_]\w*)[\"`\])]*\s*(?:=|in\b|<@|~~|like\b)")
+SQL_KINDS = {
+    "select": READ,
+    "insert": CREATE,
+    "replace": UPDATE,
+    "update": UPDATE,
+    "delete": DELETE,
+}
+QUERIES = frozenset(
+    "query execute executemany raw $queryRaw $executeRaw $queryRawUnsafe $executeRawUnsafe "
+    "prepare unsafe run get all each exec fetch fetchrow fetchval fetch_one fetch_all sql "
+    "exec_driver_sql one oneOrNone any none many manyOrNone text scalar scalars values "
+    "queryRow select begin".split()
+)
+IDS = re.compile(r"(?i)id|pk|uuid|guid|key|number|.*[a-z_]id|.*Id|.*_?uuid|.*_pk|_id")
+COMPARES = frozenset("eq like ilike arrayContains equal".split())
+JOINS = frozenset("and or and_ or_ Q not not_".split())
+TABLES = frozenset(
+    "pgTable sqliteTable mysqlTable table define model pgTableCreator createTable".split()
+)
+SEARCHES = frozenset(
+    "select insert update delete exists get_object_or_404 get_list_or_404 aget_object_or_404".split()
+)
+STORES = frozenset(("Map", "dict", "defaultdict", "OrderedDict", "list", "Set"))
+
+
+@dataclass(slots=True, eq=False)
+class Query:
+    """A stored record or a list of them on its way through calls."""
+
+    model: str
+    place: Place
+    kind: str | None = None
+    marks: frozenset = NOBODY
+    by_request: bool = False
+    governed: bool = False
+
+
+@dataclass(slots=True, eq=False)
+class Value:
+    """marks: see above. path: names as in ("req", "query"), for what is not known better.
+
+    made: a Function, Class or unit of the project. env: the names around a function.
+    own: the object that this or self means. table: known fields. text: known text.
+    kind: "request", "session", "user-client" or "row". column: a field of a query.
+    """
+
+    marks: frozenset = NOBODY
+    path: tuple = ()
+    made: object = None
+    unit: object = None
+    env: object = None
+    own: object = None
+    table: dict | None = None
+    text: str | None = None
+    query: Query | None = None
+    kind: str | None = None
+    column: str | None = None
+    given: dict | None = None
+    inner: tuple = ()  # functions that were handed to an unknown wrapper
+
+
+EMPTY = Value()
+
+
+class Names:
+    __slots__ = ("around", "known", "own", "unit")
+
+    def __init__(self, unit, around=None, own=None):
+        self.unit, self.around, self.known = unit, around, {}
+        self.own = own if own is not None or around is None else around.own
+
+    def find(self, name):
+        scope = self
+        while scope is not None:
+            if name in scope.known:
+                return scope
+            scope = scope.around
+        return None
+
+
+class Seen:
+    """What one route did so far."""
+
+    def __init__(self):
+        self.queries, self.guards = [], {}
+        self.signed = self.role = self.secret = self.owner = False
+        self.unsure = self.verified = self.identified = False
+        self.tokens, self.addresses = {}, {}
+        self.steps = 0
+        self.calls = []
+        self.outside = 0  # calls of functions that the code does not show
+
+
+class TooLong(Exception):
+    pass
+
+
+def request():
+    return Value(kind="request", path=("request",))
+
+
+def chosen(name=""):
+    return Value(marks=frozenset((REQ,)), path=(name,))
+
+
+def marks(value):
+    """The marks of a value, with what its query says about it."""
+    query = value.query
+    if query is None:
+        return value.marks
+    found = {REC} | value.marks
+    if {USER, CRED} & query.marks:
+        found.add(USER)
+    elif REQ in query.marks:
+        found.add(REQ)
+    return frozenset(found)
+
+
+def merged(values):
+    """One value that can be any of these, or has all of them in it."""
+    values = [value for value in values if value is not None and value is not EMPTY]
+    if len(values) < 2:
+        return values[0] if values else EMPTY
+    first = next(
+        (v for v in values if v.made or v.query or v.kind or v.table), values[0]
+    )
+    known = frozenset().union(*map(marks, values))
+    table = first.table
+    if table is not None:
+        table = dict(table)
+        for value in values:
+            for name, item in (value.table or {}).items():
+                table.setdefault(name, item)
+    return replace(first, marks=known, table=table)
+
+
+def by_request(value, name=None, depth=0):
+    """Whether this part of a query looks for an id that the visitor chose."""
+    if value.table is not None and depth < 5:
+        return any(by_request(v, k, depth + 1) for k, v in value.table.items())
+    if REQ not in marks(value) or USER in marks(value):
+        return False
+    return name is None or name.isdigit() or bool(IDS.fullmatch(name.split("__")[-1]))
+
+
+def everything(value, depth=0):
+    if value.table is None or depth > 5:
+        return marks(value)
+    return marks(value).union(*(everything(v, depth + 1) for v in value.table.values()))
+
+
+class Flow:
+    def __init__(self, project):
+        self.project = project
+        self.modules, self.busy = {}, set()
+        self.fields_of = {}
+        self.owned = set()  # models with a field for an owner
+        self.seen = Seen()
+        self.unit = None
+
+    # Names of files
+
+    def module(self, unit):
+        """The names of a file, worked out when they are needed."""
+        names = self.modules.get(unit.path)
+        if names is None:
+            names = self.modules[unit.path] = Names(unit)
+        return names
+
+    def member(self, unit, name, hops=0):
+        """What a file gives to others under this name."""
+        if hops > MAX_HOPS:
+            return EMPTY
+        if unit.python:
+            if name in unit.names:
+                return self.named(unit, name, hops)
+        else:
+            node = unit.exports.get(name)
+            if node is not None:
+                if isinstance(node, Name) and node.name in unit.names:
+                    return self.named(unit, node.name, hops)
+                if isinstance(node, From):
+                    return self.imported(unit, node, hops)
+                return self.once((unit.path, "export", name), node, unit)
+            whole = unit.exports.get("default")
+            if (
+                isinstance(whole, Table)
+                or isinstance(whole, Name)
+                and name != "default"
+            ):
+                value = (
+                    self.member(unit, "default", hops + 1)
+                    if name != "default"
+                    else EMPTY
+                )
+                if value.table and name in value.table:
+                    return value.table[name]
+            if name in unit.names and not unit.exports:
+                return self.named(unit, name, hops)
+        for module in unit.stars:
+            other = self.project.find(unit, module)
+            if other is not None and other is not unit:
+                value = self.member(other, name, hops + 1)
+                if value is not EMPTY:
+                    return value
+        return EMPTY
+
+    def imported(self, unit, node, hops=0):
+        other = self.project.find(unit, node.module)
+        if other is None and unit.python and node.member:
+            other = self.project.find(unit, self.below(node.module, node.member))
+            if other is not None:
+                return Value(made=other, path=(node.member,))
+        if other is None:
+            parts = tuple(node.module.replace("/", ".").split(".")[-3:])
+            if unit.python:
+                parts = tuple(node.module.split("."))[-3:]
+            return self.library((*parts, node.member) if node.member else parts)
+        if node.member is None:
+            return Value(made=other, path=(node.name or "",))
+        value = self.member(other, node.member, hops + 1)
+        if value is EMPTY and unit.python:
+            below = self.project.find(unit, self.below(node.module, node.member))
+            if below is not None:
+                return Value(made=below, path=(node.member,))
+        if value is EMPTY and node.member == "default":
+            return Value(made=other, path=(node.name or "",))
+        if value is EMPTY:
+            return Value(path=(node.module.rpartition("/")[2], node.member))
+        if not value.path:
+            value = replace(
+                value,
+                path=(node.member if node.member != "default" else node.name or "",),
+            )
+        return value
+
+    @staticmethod
+    def library(path):
+        """What a library offers under this name."""
+        if path[-2:] == ("flask", "request"):
+            return request()
+        if path[-2:] in (("flask", "session"), ("flask", "g")):
+            return Value(kind="session", path=path)
+        if path[-1] == "current_user":
+            return Value(marks=frozenset((USER,)), path=path)
+        return Value(path=path)
+
+    @staticmethod
+    def below(module, member):
+        return module + member if module.endswith(".") else f"{module}.{member}"
+
+    def named(self, unit, name, hops=0):
+        node = unit.names[name]
+        if isinstance(node, From):
+            return self.imported(unit, node, hops)
+        value = self.once((unit.path, name), node, unit)
+        if isinstance(node, (Table, Group)) or (
+            isinstance(node, Call)
+            and isinstance(node.func, Name)
+            and node.func.name in STORES
+        ):
+            # A list or map in memory is a small store of records.
+            spelled = model(name)
+            if private(spelled, self.owned) and value.query is None:
+                value = replace(value, query=Query(spelled, self.place(node, unit)))
+        elif not value.path or value.path[-1] == "()":
+            value = replace(value, path=(*value.path, name)[-MAX_PATH:])
+        return value
+
+    def once(self, key, node, unit):
+        """The value of a statement at the top of a file. It belongs to no route."""
+        names = self.module(unit)
+        if key in names.known:
+            return names.known[key]
+        if key in self.busy or len(self.busy) > 40:
+            return EMPTY
+        self.busy.add(key)
+        seen, self.seen = self.seen, Seen()
+        before, self.unit = self.unit, unit
+        try:
+            value = self.value(node, names)
+        except TooLong:
+            value = EMPTY
+        finally:
+            self.seen, self.unit = seen, before
+            self.busy.discard(key)
+        names.known[key] = value
+        return value
+
+    def place(self, node, unit=None):
+        unit = unit or self.unit
+        return Place(unit.path, node.line or 1, node.column or 1)
+
+    # Statements and values
+
+    def many(self, nodes, names):
+        return [self.value(node, names) for node in nodes if node is not None]
+
+    def value(self, node, names):
+        if node is None:
+            return EMPTY
+        seen = self.seen
+        seen.steps += 1
+        if seen.steps > MAX_STEPS:
+            raise TooLong
+        method = HANDLERS.get(type(node))
+        if method is not None:
+            return method(self, node, names)
+        if isinstance(node, Other):
+            return self._other(node, names)
+        for part in ("items", "body"):
+            if hasattr(node, part):
+                return merged(self.many(getattr(node, part), names))
+        return EMPTY
+
+    def _const(self, node, names):
+        if isinstance(node.value, (str, int)) and not isinstance(node.value, bool):
+            return Value(text=str(node.value)[:2000])
+        return EMPTY
+
+    def _name(self, node, names):
+        name = node.name
+        if (
+            name in ("this", "self")
+            and (scope := names.find(name)) is None
+            and names.own
+        ):
+            return names.own
+        scope = names.find(name)
+        if scope is not None:
+            return scope.known[name]
+        unit = names.unit
+        if name in unit.names:
+            value = self.named(unit, name)
+            if value is not EMPTY:
+                return value
+        for module in unit.stars if unit.python else ():
+            other = self.project.find(unit, module)
+            if other is not None and name in other.names:
+                return self.named(other, name)
+        if name in ("this", "self") and names.own:
+            return names.own
+        return Value(path=(name,))
+
+    def _attr(self, node, names):
+        return self.attribute(self.value(node.base, names), node.name, node)
+
+    def attribute(self, base, name, node=None):
+        """base.name, for every kind of base."""
+        if name is None:
+            return EMPTY
+        made = base.made
+        if base.table is not None and name in base.table:
+            return base.table[name]
+        if base.kind == "request":
+            return self.of_request(base, name)
+        if base.kind == "session":
+            if USERS.fullmatch(name):
+                return Value(marks=frozenset((USER,)), path=(*base.path, name))
+            return replace(base, path=(*base.path, name)[-MAX_PATH:])
+        if base.kind == "row":
+            role = {ROLE} if ROLES.fullmatch(name) else set()
+            return Value(
+                marks=base.marks | role if USER in base.marks else base.marks,
+                column=name,
+                path=(name,),
+            )
+        if isinstance(made, Class):
+            found = self.of_class(base, name)
+            if found is not None:
+                return found
+        elif made is not None and hasattr(made, "exports"):
+            value = self.member(made, name)
+            if value is not EMPTY:
+                return value
+        path = (*base.path, name)[-MAX_PATH:]
+        found = marks(base)
+        if name in ("query", "objects") and made is None and names_class(base):
+            return Value(query=Query(model(base.path[-1]), Place("", 1)), path=path)
+        if name in ("env", "environ") or ENV in found:
+            return Value(marks=found | {ENV}, path=path, text=name)
+        if path[-2:] in (("flask", "session"), ("fastapi", "session")):
+            return Value(kind="session", path=path)
+        if len(path) > 1 and path[-2] == "locals" and USERS.fullmatch(name):
+            return Value(marks=found | {USER}, path=path)
+        if path[-1] == "current_user" or path[-2:] in (
+            ("g", "user"),
+            ("g", "current_user"),
+        ):
+            return Value(marks=found | {USER}, path=path)
+        if USER in found and ROLES.fullmatch(name):
+            found = found | {ROLE}
+        if CRED in found and name in ("session", "user"):
+            found = found | {USER}
+        if base.query is not None:
+            return Value(marks=found, path=path, query=base.query, column=name)
+        column = name if base.kind == "model" else None
+        return Value(
+            marks=found,
+            path=path,
+            column=column,
+            text=base.text if name in STRINGS else None,
+        )
+
+    def of_request(self, base, name):
+        path = (*base.path, name)[-MAX_PATH:]
+        if name in SAME_REQUEST:
+            return base
+        if name in ("session", "var", "locals", "state"):
+            return Value(kind="session", path=path)
+        if name in ("user", "auth", "userId", "user_id", "currentUser", "jwt", "uid"):
+            return Value(marks=frozenset((USER,)), path=path)
+        if name == "is_authenticated":
+            return Value(marks=frozenset((USER,)), path=path)
+        if name in CREDENTIALS:
+            return Value(marks=frozenset((CRED,)), path=path)
+        if name in (
+            "ip",
+            "remote_addr",
+            "client",
+            "remoteAddress",
+            "socket",
+            "connection",
+        ):
+            return Value(marks=frozenset((PEER,)), path=path)
+        if name == "ips":
+            return Value(marks=frozenset((ADDR,)), path=path)
+        if name in REQUEST_PARTS:
+            return Value(marks=frozenset((REQ,)), path=path)
+        if USERS.fullmatch(name):
+            return Value(marks=frozenset((USER,)), path=path)
+        return Value(path=path)
+
+    def of_class(self, base, name):
+        """A method or field of a class of the project."""
+        node, unit, hops = base.made, base.unit, 0
+        while isinstance(node, Class) and hops < 6:
+            for item in node.body:
+                if isinstance(item, Function) and item.name == name:
+                    own = base if base.kind == "object" else None
+                    return Value(
+                        made=item,
+                        unit=unit,
+                        env=self.module(unit),
+                        own=own,
+                        path=(node.name or "", name),
+                    )
+            fields = self.fields(node, unit)
+            if name in fields:
+                return fields[name]
+            parent = self.parent(node, unit)
+            if (
+                parent is None
+                or parent.made is node
+                or not isinstance(parent.made, Class)
+            ):
+                break
+            node, unit, hops = parent.made, parent.unit, hops + 1
+        if base.kind != "object" and name in (
+            "query",
+            "objects",
+            "findOne",
+            "find",
+            "findById",
+        ):
+            return (
+                None
+                if name.startswith("find")
+                else self.handle(base.made.name, base.made, base.unit)
+            )
+        return Value(
+            path=(base.made.name or "", name),
+            column=name,
+            marks=marks(base),
+            query=base.query,
+        )
+
+    def parent(self, node, unit):
+        bases = node.bases
+        if not bases and node.body and isinstance(node.body[0], Assign):
+            first = node.body[0]
+            if isinstance(first.target, Name) and first.target.name == "super":
+                bases = [first.value]
+        for base in bases[:3]:
+            value = self.once((unit.path, "base", id(base)), base, unit)
+            if isinstance(value.made, Class):
+                return value
+        return None
+
+    def bases(self, node, unit, hops=0):
+        """The last names of all classes that this one is built on."""
+        found = set()
+        for base in node.bases if hops < 6 else ():
+            value = self.once((unit.path, "base", id(base)), base, unit)
+            if value.path:
+                found.add(value.path[-1])
+            if isinstance(value.made, Class) and value.made is not node:
+                found.add(value.made.name)
+                found |= self.bases(value.made, value.unit, hops + 1)
+        return found
+
+    def fields(self, node, unit):
+        known = self.fields_of.get(id(node))
+        if known is not None:
+            return known
+        known = self.fields_of[id(node)] = {}
+        for item in node.body:
+            if isinstance(item, Assign) and isinstance(item.target, Name):
+                if item.target.name != "super":
+                    value = item.value
+                    if isinstance(value, Typed) and value.value is None:
+                        known[item.target.name] = self.typed(
+                            value.type, item.target.name, unit
+                        )
+                    else:
+                        known[item.target.name] = self.once(
+                            (unit.path, "field", id(item)), value, unit
+                        )
+        for item in node.body:
+            if not isinstance(item, Function) or item.name not in (
+                "constructor",
+                "__init__",
+            ):
+                continue
+            names = Names(unit, self.module(unit))
+            for name, default in item.parameters:
+                kind = default.type if isinstance(default, Typed) else None
+                if unit.python:
+                    kind = unit.kinds.get(id(item), {}).get(name)
+                names.known[name] = self.typed(kind, name, unit)
+            for part in item.body:
+                if isinstance(part, Assign) and isinstance(part.target, Attr):
+                    if isinstance(part.target.base, Name) and part.target.base.name in (
+                        "this",
+                        "self",
+                    ):
+                        seen, self.seen = self.seen, Seen()
+                        before, self.unit = self.unit, unit
+                        try:
+                            value = self.value(part.value, names)
+                        except TooLong:
+                            value = EMPTY
+                        finally:
+                            self.seen, self.unit = seen, before
+                        known.setdefault(part.target.name, value)
+        return known
+
+    def typed(self, kind, name, unit):
+        """An object that is handed in. Its written type says what it is."""
+        if isinstance(kind, Either) and kind.items:
+            kind = kind.items[0]
+        if isinstance(kind, Index):
+            kind = kind.base
+        value = (
+            self.once((unit.path, "type", id(kind)), kind, unit)
+            if kind is not None
+            else EMPTY
+        )
+        if isinstance(value.made, Class):
+            return Value(made=value.made, unit=value.unit, kind="object", path=(name,))
+        last = value.path[-1] if value.path else ""
+        return Value(path=(last, name) if last and ROOTS.fullmatch(last) else (name,))
+
+    def handle(self, name, node, unit):
+        return Value(
+            query=Query(model(name or ""), self.place(node, unit)), path=(name or "",)
+        )
+
+    def _index(self, node, names):
+        base = self.value(node.base, names)
+        key = self.value(node.key, names) if node.key is not None else EMPTY
+        if {ADDR, PEER} & marks(key):
+            self.limited("", base, [key], node)
+        if node.key is None:
+            return replace(base, table=None) if base.query or base.marks else EMPTY
+        if base.query is not None and base.query.kind is None and base.table is None:
+            return self.step(base, "get", [key], {}, node)
+        if base.query is not None and base.query.kind is None and REQ in marks(key):
+            return self.step(replace(base, table=None), "get", [key], {}, node)
+        if key.text is not None:
+            if CRED in marks(base) and key.text.lower() in FORWARD:
+                return Value(marks=frozenset((ADDR,)), path=base.path)
+            if CRED in marks(base) and key.text == "REMOTE_ADDR":
+                return Value(marks=frozenset((PEER,)), path=base.path)
+            if not key.text.isdigit():
+                return self.attribute(base, key.text, node)
+        return replace(base, marks=marks(base) | (marks(key) & {USER}), table=None)
+
+    def _group(self, node, names):
+        values = self.many(node.items, names)
+        table = {str(i): value for i, value in enumerate(values[:50])}
+        known = frozenset().union(*map(marks, values)) if values else NOBODY
+        inner = tuple(v for v in values if isinstance(v.made, Function))
+        return Value(marks=known, table=table, inner=inner)
+
+    def _table(self, node, names):
+        table, known = {}, set()
+        for key, item in node.pairs:
+            value = self.value(item, names)
+            known |= marks(value)
+            if key is None:
+                table.update(value.table or {})
+                if value.table is None and marks(value):
+                    table["..."] = value
+                continue
+            name = key.value if isinstance(key, Const) else self.value(key, names).text
+            table[str(name) if name is not None else f"[{len(table)}]"] = value
+            if isinstance(item, Assign):
+                value = self.value(item.value, names)
+        return Value(marks=frozenset(known), table=table)
+
+    def _join(self, node, names):
+        values = self.many(node.items, names)
+        text = "".join(v.text if v.text is not None else " ? " for v in values)
+        return Value(marks=frozenset().union(*map(marks, values)), text=text[:4000])
+
+    def _either(self, node, names):
+        first = node.items[0] if node.items else None
+        if type(first) is Other or isinstance(first, (Compare, Not)):
+            self.tested(self.value(first, names), first)
+            return merged(self.many(node.items[1:], names))
+        values = self.many(node.items, names)
+        return merged(values)
+
+    def _other(self, node, names):
+        items = node.items
+        if (
+            len(items) == 2
+            and isinstance(items[0], (Name, Attr))
+            and isinstance(items[1], (Join, Const))
+        ):
+            # A template with a name in front: sql followed by text.
+            if not isinstance(items[1], Const) or isinstance(items[1].value, str):
+                last = items[0].name.lower()
+                if "sql" in last or "raw" in last or last == "query":
+                    place = items[0].line, items[0].column
+                    return self._call(Call(*place, items[0], [items[1]]), names)
+        values = self.many(items, names)
+        known = frozenset().union(*map(marks, values)) if values else NOBODY
+        if len(values) == 1:
+            return values[0]
+        return Value(marks=known)
+
+    def _not(self, node, names):
+        value = merged(self.many(node.items, names))
+        self.tested(value, node)
+        return Value(marks=marks(value))
+
+    def _compare(self, node, names):
+        values = self.many(node.items, names)
+        sides = [everything(value) for value in values]
+        for i, side in enumerate(sides):
+            others = frozenset().union(*(s for j, s in enumerate(sides) if j != i))
+            if USER in side and {REC, REQ} & others:
+                self.seen.owner = True
+                self.tested(Value(marks=frozenset((USER,))), node)
+            if ROLE in side:
+                self.seen.role = True
+            if CRED in side and (ENV in others or REC in others):
+                self.seen.secret = self.seen.verified = True
+            if ENV in side and REQ in others:
+                self.seen.secret = self.seen.verified = True
+        known = frozenset().union(*sides)
+        if any(v.kind == "session" for v in values):
+            if any(v.text and USERS.fullmatch(v.text) for v in values):
+                known |= {USER}
+        if USER in known:
+            self.tested(Value(marks=known & {USER}), node)
+        for i, value in enumerate(values):
+            if value.column is not None and len(values) == 2:
+                return Value(marks=sides[1 - i], table={value.column: values[1 - i]})
+        return Value(marks=known)
+
+    def tested(self, value, node):
+        """Something depends on this value. If it is the user, that is a sign-in check."""
+        known = marks(value)
+        if USER in known:
+            self.signed(node)
+        if ROLE in known:
+            self.seen.role = True
+
+    def signed(self, node):
+        self.seen.signed = True
+        if getattr(node, "line", 0) and self.unit:
+            self.seen.guards.setdefault(self.place(node))
+
+    def _branch(self, node, names):
+        for test in node.first:
+            self.tested(self.value(test, names), test)
+        return merged(
+            [self.value(n, names) for path in node.paths for n in path if n is not None]
+        )
+
+    def _block(self, node, names):
+        self.many(node.body, names)
+        self.many(node.orelse, names)
+        return EMPTY
+
+    def _try(self, node, names):
+        self.many(node.body, names)
+        for path in node.handlers:
+            self.many(path, names)
+        self.many(node.orelse, names)
+        self.many(node.last, names)
+        return EMPTY
+
+    def _function(self, node, names):
+        value = Value(made=node, unit=names.unit, env=names, path=(node.name or "",))
+        if node.name and not node.method or node.name and names.unit.python:
+            decorators = (
+                names.unit.decorators.get(id(node)) if names.unit.python else None
+            )
+            for decorator in reversed(decorators or ()):
+                self.value(decorator, names)
+            names.known[node.name] = value
+        return value
+
+    def _class(self, node, names):
+        value = Value(made=node, unit=names.unit, path=(node.name or "",))
+        if node.name and node.name not in names.unit.names:
+            names.known[node.name] = value
+        return value
+
+    def _import(self, node, names):
+        member = node.target[len(node.full) :].lstrip(".") or None
+        self._from(From(node.line, node.column, node.name, node.full, member), names)
+        return EMPTY
+
+    def _from(self, node, names):
+        value = self.imported(names.unit, node)
+        if node.name:
+            names.known[node.name] = value
+        return value
+
+    def _typed(self, node, names):
+        return self.value(node.value, names)
+
+    def _adjust(self, node, names):
+        target = self.value(node.target, names)
+        value = self.value(node.value, names)
+        if isinstance(node.target, Attr) and target.query is not None:
+            self.changed(target, node.target)
+        return merged([target, value])
+
+    def _return(self, node, names):
+        value = self.value(node.value, names)
+        if self.seen.calls:
+            self.seen.calls[-1][1].append(value)
+        return value
+
+    def _assign(self, node, names):
+        value = self.value(node.value, names)
+        self.store(node.target, value, names, node)
+        return value
+
+    def store(self, target, value, names, node):
+        if isinstance(target, Assign):  # {name = default}
+            default = self.value(target.value, names)
+            self.store(
+                target.target, value if value is not EMPTY else default, names, node
+            )
+        elif isinstance(target, Name):
+            scope = None if node.declares else names.find(target.name)
+            if scope is None or scope.around is None:
+                names.known[target.name] = value
+            else:
+                scope.known[target.name] = merged([value, scope.known[target.name]])
+        elif isinstance(target, Table):
+            for key, item in target.pairs:
+                name = key.value if isinstance(key, Const) else None
+                self.store(
+                    item, self.attribute(value, name) if name else value, names, node
+                )
+        elif isinstance(target, Group):
+            for i, item in enumerate(target.items):
+                if item is not None:
+                    part = (value.table or {}).get(str(i)) if value.table else None
+                    self.store(item, part or replace(value, table=None), names, node)
+        elif isinstance(target, Attr):
+            base = self.value(target.base, names)
+            if base.query is not None:
+                self.changed(base, target)
+            elif base.table is not None and len(base.table) < 200:
+                base.table[target.name] = value
+        elif isinstance(target, Index):
+            base = self.value(target.base, names)
+            key = self.value(target.key, names)
+            if base.query is not None and base.query.kind is None:
+                self.step(replace(base, table=None), "update", [key], {}, target)
+            elif base.query is not None:
+                self.changed(base, target)
+
+    def changed(self, base, node):
+        """A field of a stored record is set."""
+        if base.query.kind == READ:
+            found = replace(base.query, kind=UPDATE, place=self.place(node))
+            self.seen.queries.append(found)
+
+    # Calls
+
+    def _call(self, node, names):
+        func, base = node.func, None
+        if isinstance(func, Attr):
+            base = self.value(func.base, names)
+            name = func.name
+            target = self.attribute(base, name, func)
+        else:
+            target = self.value(func, names)
+            name = target.path[-1] if target.path else ""
+            if name in ("()", "default") and isinstance(func, Name):
+                name = func.name
+        args = self.many(node.args, names)
+        named = {key: self.value(item, names) for key, item in node.named.items()}
+        return self.apply(target, base, name or "", args, named, node, names)
+
+    def apply(self, target, base, name, args, named, node, names):
+        everyone = [*args, *named.values()]
+        made = target.made
+        if name in ("require", "import") and base is None and args and args[0].text:
+            module = From(node.line, node.column, None, args[0].text)
+            return self.imported(names.unit, module)
+        if name in ("Depends", "Security") and names.unit.python:
+            return self.dependency(everyone[0] if everyone else EMPTY, node)
+        if isinstance(made, Function):
+            return self.enter(target, args, named, node, name)
+        if isinstance(made, Class) and target.kind != "object":
+            return Value(
+                made=made,
+                unit=target.unit,
+                kind="object",
+                path=target.path,
+                marks=frozenset().union(*map(marks, everyone)) - {USER, CRED}
+                if everyone
+                else NOBODY,
+                query=Query(model(made.name or ""), self.place(node), CREATE)
+                if names.unit.python or not made.body
+                else None,
+            )
+        if self.limited(name, base, everyone, node):
+            return EMPTY
+        known = frozenset().union(*map(everything, everyone)) if everyone else NOBODY
+        around = marks(base) if base is not None else NOBODY
+        found = self.database(target, base, name, args, named, node)
+        if found is not None:
+            return found
+        if (
+            VERIFIES.fullmatch(name)
+            or name == "verify"
+            and any(
+                p.lower() in ("webhook", "webhooks", "svix", "wh") for p in target.path
+            )
+        ):
+            self.seen.verified = True
+        found = self.token(target, name, args, named, node, known)
+        if found is not None:
+            return found
+        if base is not None and base.kind == "request":
+            return self.of_call(base, name, target, args, node)
+        if base is not None and base.kind == "session":
+            text = args[0].text if args else None
+            if name in ("get", "pop") and text:
+                return self.attribute(base, text)
+            return Value(kind="session", path=(*target.path, "()")[-MAX_PATH:])
+        if ALLOWS.fullmatch(name) and USER in known | around:
+            if {REC, REQ} & (known | around):
+                self.seen.owner = True
+                self.signed(node)
+            elif (
+                not re.fullmatch("(?i)has|includes|contains|equals|is_?.*", name)
+                or ROLE in known | around
+            ):
+                self.seen.role = True
+        if CRED in around and args and args[0].text and args[0].text.lower() in FORWARD:
+            return Value(marks=frozenset((ADDR,)), path=target.path)
+        if target.path[-1:] == ("getenv",) or name == "getenv":
+            return Value(marks=frozenset((ENV,)), text=args[0].text if args else None)
+        if self.is_check(target, name):
+            return self.checked(target, name, args, everyone, node, names)
+        for value in everyone:
+            for function in (value, *value.inner):
+                if isinstance(function.made, Function):
+                    row = Value(
+                        marks=(around | known) - {ENV},
+                        kind="row" if REC in around else None,
+                    )
+                    result = self.enter(
+                        function,
+                        [row, row]
+                        if around | known
+                        else [self.given_name(function, 0)],
+                        {},
+                        node,
+                        "",
+                    )
+                    known |= marks(result)
+        self.seen.outside += 1
+        if (
+            name not in STRINGS
+            and CRED in known
+            and not re.fullmatch("(?i).*(cookie|header|next|redirect|response).*", name)
+        ):
+            # Somebody else gets what shows who the visitor is, and may check it.
+            self.seen.unsure = True
+        if name in ("cookies", "headers") and not known:
+            return Value(marks=frozenset((CRED,)), path=target.path)
+        inner = tuple(v for v in everyone if isinstance(v.made, Function))
+        path = (*target.path, "()")[-MAX_PATH:]
+        kind = None
+        if (
+            name in TABLES
+            and args
+            and args[0].text
+            or name in TABLES
+            and args
+            and args[0].path
+        ):
+            spelled = args[0].text or args[0].path[-1]
+            for value in args[1:3]:
+                self.columns(spelled, value)
+            return Value(kind="model", path=(spelled,))
+        if name == "Schema" and args and args[0].table:
+            return Value(kind="schema", table=args[0].table, path=path)
+        text = (
+            args[0].text if name in ("text", "sql", "String", "str") and args else None
+        )
+        marked = (known | around) - ({ENV} if name != "get" else set())
+        if self.is_client(name, target) and args:
+            service = self.service(args)
+            marked, kind = NOBODY, None if service else "user-client"
+            if service:
+                marked = frozenset((SERVICE,))
+            path = ("supabase",)
+        return Value(marks=marked, path=path, inner=inner, text=text, kind=kind)
+
+    def given_name(self, function, index):
+        parameters = function.made.parameters
+        name = parameters[index][0] if index < len(parameters) else ""
+        return Value(path=(name,))
+
+    @staticmethod
+    def is_client(name, target):
+        return bool(
+            re.fullmatch(
+                r"(?i)create_?(?:server|browser|admin|route_?handler|middleware)?_?(?:component_?)?_?client(?:components?)?",
+                name,
+            )
+            and any("supabase" in part.lower() for part in target.path)
+        )
+
+    @staticmethod
+    def service(args):
+        """Whether a Supabase client gets the key that passes every rule."""
+        texts = [v.text or "" for v in args if ENV in marks(v)]
+        return any(re.search(r"(?i)service|secret|admin", text) for text in texts)
+
+    def columns(self, name, value):
+        """Remember that records of this table have an owner."""
+        table = value.table or {}
+        if any(OWNERS.fullmatch(key) for key in table if key):
+            self.owned.add(model(name))
+
+    def of_call(self, base, name, target, args, node):
+        """A method of the request, such as c.get("user") or req.header("x")."""
+        text = args[0].text if args else None
+        if name in ("get", "header") and text:
+            if text.lower() in FORWARD:
+                return Value(marks=frozenset((ADDR,)), path=target.path)
+            if USERS.fullmatch(text):
+                return Value(marks=frozenset((USER,)), path=target.path)
+            return Value(marks=frozenset((CRED,)), path=target.path)
+        if name in ("isAuthenticated", "jwtVerify", "getUser", "currentUser"):
+            self.seen.identified = True
+            if name == "jwtVerify":
+                self.signed(node)
+            return Value(marks=frozenset((USER,)), path=target.path)
+        if target.kind == "request" or marks(target):
+            return target
+        if AUTH.fullmatch(name) and not NO_CHECK.fullmatch(name):
+            self.signed(node)
+            return Value(marks=frozenset((USER,)), path=target.path)
+        return Value(path=target.path)
+
+    def dependency(self, value, node):
+        """Depends(f) of FastAPI: f runs before the route, and its result comes in."""
+        if isinstance(value.made, Function):
+            return self.enter(value, [], {}, node, value.path[-1] if value.path else "")
+        if isinstance(value.made, Class):
+            if value.kind == "object":
+                call = self.of_class(value, "__call__")
+                if call is not None and isinstance(call.made, Function):
+                    return self.enter(call, [], {}, node, value.made.name or "")
+            return value
+        name = next((p for p in reversed(value.path) if p != "()"), "")
+        if re.fullmatch(r"(?i)oauth2.*|http(?:bearer|basic|digest)|apikey\w*", name):
+            return Value(marks=frozenset((CRED,)), path=("token",))
+        if any(
+            re.fullmatch(r"(?i)oauth2.*|http(?:bearer|basic|digest)|apikey\w*", p)
+            for p in value.path
+        ):
+            return Value(marks=frozenset((CRED,)), path=("token",))
+        if self.is_check(value, name):
+            self.signed(node)
+            return Value(marks=frozenset((USER,)), path=value.path)
+        return Value(path=value.path)
+
+    @staticmethod
+    def is_check(target, name):
+        if name == "()" or not AUTH.fullmatch(name) or NO_CHECK.fullmatch(name):
+            return target.path[-2:] == ("auth", "getSession")
+        return not DB_SESSION.fullmatch(name)
+
+    def checked(self, target, name, args, everyone, node, names):
+        """A library checks the visitor. The code names it but does not show it."""
+        self.seen.identified = True
+        functions = [
+            f for v in everyone for f in (v, *v.inner) if isinstance(f.made, Function)
+        ]
+        attaches = name in ("auth", "getAuth", "withSession")
+        if functions and not attaches or THROWS.fullmatch(name):
+            self.signed(node)
+        if re.search(r"(?i)role|admin|permission", name):
+            self.seen.role = True
+        user = frozenset((USER,))
+        for function in functions:
+            self.enter(function, [request(), Value(marks=user)], {}, node, "")
+        return Value(
+            marks=user, path=(*target.path, "()")[-MAX_PATH:], inner=tuple(functions)
+        )
+
+    def token(self, target, name, args, named, node, known):
+        """Reading a token without a check of its signature."""
+        whole = [part.lower() for part in target.path]
+        jwt = (
+            any("jwt" in part or part in ("jose", "jsonwebtoken") for part in whole)
+            or "jwt" in name.lower()
+        )
+        if not jwt:
+            return None
+        user, lower = Value(marks=frozenset((USER,)), path=("token",)), name.lower()
+        word = None
+        options = [v for v in (*args[1:], *named.values()) if v.table]
+        if lower in (
+            "decodejwt",
+            "jwtdecode",
+            "jwt_decode",
+            "decode_jwt",
+            "get_unverified_claims",
+        ) or (lower == "decode" and not target.unit and not self.unit.python):
+            word = UNSIGNED
+        elif lower in ("decode", "verify", "jwtverify", "decode_complete"):
+            for value in options:
+                checks = value.table.get("verify_signature")
+                if checks is not None and checks.kind == "false":
+                    word = OFF
+                names = value.table.get("algorithms")
+                if names is not None and names.table:
+                    if any(
+                        (v.text or "").lower() == "none" for v in names.table.values()
+                    ):
+                        word = NONE
+            for key in ("verify", "options"):
+                if key in named and named[key].kind == "false":
+                    word = OFF
+            listed = named.get("algorithms")
+            if listed is not None and listed.table:
+                if any((v.text or "").lower() == "none" for v in listed.table.values()):
+                    word = NONE
+            self.signed(node)
+        else:
+            return None
+        self.seen.identified = True
+        if word:
+            self.seen.tokens.setdefault(self.place(node), word)
+        return user
+
+    def limited(self, name, base, everyone, node):
+        """Whether a limit counts by an address that says little."""
+        known = frozenset().union(*map(everything, everyone)) if everyone else NOBODY
+        if not {ADDR, PEER} & known:
+            return False
+        parts = [name, *(base.path if base is not None else ())]
+        if base is not None and base.query is not None:
+            parts.append(base.query.model)
+        if any(LIMITS.fullmatch(part) for part in parts if part):
+            word = FORWARDED if ADDR in known else SHARED
+            self.seen.addresses.setdefault(self.place(node), word)
+        return False
+
+    def enter(self, target, args, named, node, name):
+        """Go through a function of the project."""
+        function, seen = target.made, self.seen
+        inside = any(function is known for known, _ in seen.calls)
+        if inside or len(seen.calls) >= MAX_CALLS:
+            known = (
+                frozenset().union(*map(marks, (*args, *named.values())))
+                if args or named
+                else NOBODY
+            )
+            return Value(marks=known)
+        names = Names(target.unit, target.env, target.own)
+        before = seen.signed, seen.identified, seen.outside, seen.role, seen.secret
+        around, self.unit = self.unit, target.unit
+        seen.calls.append((function, results := []))
+        try:
+            self.bind(target, args, named, names)
+            hoisted = [n for n in function.body if isinstance(n, Function)]
+            self.many(hoisted, names)
+            for part in function.body:
+                if not isinstance(part, Function):
+                    self.value(part, names)
+        finally:
+            seen.calls.pop()
+            self.unit = around
+        after = seen.signed, seen.identified, seen.outside, seen.role, seen.secret
+        result = merged(results)
+        checks = (
+            name
+            and AUTH.fullmatch(name)
+            and not NO_CHECK.fullmatch(name)
+            and not DB_SESSION.fullmatch(name)
+        )
+        if checks and before[:2] == after[:2] and before[3:] == after[3:]:
+            if after[2] > before[2] or USER in marks(result):
+                # The name says that it checks, but not how. That is not for us to deny.
+                seen.unsure = seen.unsure or USER not in marks(result)
+        return result
+
+    def bind(self, target, args, named, names):
+        function, unit = target.made, target.unit
+        parameters = list(function.parameters)
+        if (
+            unit.python
+            and function.method
+            and parameters
+            and parameters[0][0] in ("self", "cls")
+        ):
+            first = parameters.pop(0)[0]
+            names.known[first] = target.own or Value(path=(first,))
+        given, kinds = target.given or {}, unit.kinds.get(id(function), {})
+        for index, (name, default) in enumerate(parameters):
+            value = args[index] if index < len(args) else None
+            value = named.get(name, value)
+            if name in given and (
+                value is None
+                or not (marks(value) or value.kind or value.made or value.table)
+            ):
+                value = given[name]
+            if value is None:
+                value = self.missing(name, default, kinds.get(name), unit, names)
+            names.known[name] = value
+
+    def missing(self, name, default, kind, unit, names):
+        """A parameter that no call fills in."""
+        if isinstance(default, Typed):
+            kind = kind or default.type
+            default = default.value
+        if unit.python:
+            found = self.injected(kind, unit)
+            if found is not None:
+                return found
+            last = kind.name if isinstance(kind, (Name, Attr)) else ""
+            if last in ("Request", "HttpRequest", "WebSocket") or name == "request":
+                return request()
+        if default is not None:
+            return self.value(default, names)
+        return Value(path=(name,))
+
+    def injected(self, kind, unit, hops=0):
+        """Annotated[X, Depends(f)], also under a name of its own."""
+        if isinstance(kind, Name) and hops < 4:
+            node, home = unit.names.get(kind.name), unit
+            if isinstance(node, From) and node.member:
+                home = self.project.find(unit, node.module)
+                node = home.names.get(node.member) if home else None
+            if isinstance(node, Index) or isinstance(node, Name):
+                return self.injected(node, home, hops + 1)
+            return None
+        if isinstance(kind, Index) and getattr(kind.base, "name", "") == "Annotated":
+            for item in getattr(kind.key, "items", ())[1:]:
+                if isinstance(item, Call) and getattr(item.func, "name", "") in (
+                    "Depends",
+                    "Security",
+                ):
+                    return self.value(item, self.module(unit))
+                if isinstance(item, Call) and getattr(item.func, "name", "") in (
+                    "Header",
+                    "Cookie",
+                ):
+                    return Value(marks=frozenset((CRED,)))
+        return None
+
+    # Records
+
+    def database(self, target, base, name, args, named, node):
+        """A call that reads or writes stored records, or None."""
+        everyone = [*args, *named.values()]
+        if base is not None:
+            query = base.query
+            if query is not None and (name in CHAIN or name in FILTERS):
+                if (
+                    base.kind == "object"
+                    and base.query.kind == CREATE
+                    and name != "save"
+                ):
+                    return None
+                return self.step(base, name, args, named, node)
+            if query is not None and name in ("data", "json", "map", "forEach"):
+                self.callbacks(base, everyone, node)
+                return base
+        first = args[0] if args else EMPTY
+        if name in QUERIES and first.text and (found := SQL.match(first.text)):
+            return self.sql(found, first, everyone, target, node)
+        if (
+            name in ("add", "delete", "refresh", "merge", "remove", "save")
+            and first.query
+            and base is not None
+        ):
+            if first.query.kind == CREATE and name in ("add", "merge", "save"):
+                self.note(first.query)
+            elif name in ("delete", "remove") and first.query.kind:
+                self.note(replace(first.query, kind=DELETE, place=self.place(node)))
+            elif name == "save" and first.query.kind == READ:
+                self.note(replace(first.query, kind=UPDATE, place=self.place(node)))
+            return first
+        if name in ("execute", "scalar", "scalars", "exec") and first.query:
+            return first
+        path = [p for p in (base.path if base is not None else ()) if p]
+        if (
+            name
+            in (
+                "from",
+                "from_",
+                "table",
+                "collection",
+                "into",
+                "getRepository",
+                "query",
+            )
+            and (first.text or first.path or first.made)
+            and first.query is None
+        ):
+            named_by = first.text or getattr(first.made, "name", None) or first.path[-1]
+            if (
+                named_by
+                and re.fullmatch(r"[\w.\-\s/]{1,100}", named_by)
+                and (first.text is None or not SQL.match(named_by))
+            ):
+                if name == "query" and not (first.made or names_class(first)):
+                    return None
+                if (
+                    name in ("from", "table")
+                    and path
+                    and path[-1] in ("Array", "Buffer", "Object")
+                ):
+                    return None
+                governed = base is not None and base.kind == "user-client"
+                query = Query(model(named_by), self.place(node), governed=governed)
+                if "select" in path:
+                    query.kind = READ
+                    self.note(query)
+                return Value(query=query, path=(named_by,))
+        if name in SEARCHES and (base is None or name not in ("exists",)):
+            found = self.search(first, base, name, args, named, node, path)
+            if found is not None:
+                return found
+        if name in ("get", "get_one") and len(args) > 1 and names_class(first):
+            query = Query(model(self.called(first)), self.place(node), READ)
+            self.filter(query, args[1:], {}, "id")
+            self.note(query)
+            return Value(query=query)
+        if name == "knex" or path[-1:] == ["knex"]:
+            if first.text and re.fullmatch(r"[\w. ]+", first.text):
+                return Value(
+                    query=Query(model(first.text.split()[0]), self.place(node))
+                )
+        if name in KINDS and base is not None:
+            return self.on_model(base, path, name, args, named, node)
+        return None
+
+    @staticmethod
+    def called(value):
+        return getattr(value.made, "name", None) or (
+            value.path[-1] if value.path else ""
+        )
+
+    def search(self, first, base, name, args, named, node, path):
+        """select(Model), db.insert(table), get_object_or_404(Model, pk=1)"""
+        if (
+            name in ("insert", "update", "delete", "select")
+            and base is not None
+            and not any(map(ROOTS.fullmatch, path))
+        ):
+            return None
+        kind = {"insert": CREATE, "update": UPDATE, "delete": DELETE}.get(name, READ)
+        if first.query is not None and name.endswith("404"):
+            self.filter(first.query, args[1:], named)
+            first.query.kind = first.query.kind or READ
+            self.note(first.query)
+            return first
+        if name == "select" and not (first.made or names_class(first)):
+            return None
+        if not (
+            isinstance(first.made, Class) or first.kind == "model" or names_class(first)
+        ):
+            return None
+        query = Query(model(self.called(first)), self.place(node), kind)
+        self.filter(query, args[1:], named)
+        self.note(query)
+        return Value(query=query)
+
+    def sql(self, found, first, everyone, target, node):
+        kind = SQL_KINDS[found[1].lower()]
+        known = frozenset().union(*map(everything, everyone))
+        query = Query(model(found[2]), self.place(node), kind)
+        tail = WHERE.search(first.text)
+        if tail:
+            columns = COLUMN.findall(tail[1])
+            query.by_request = REQ in known and any(IDS.fullmatch(c) for c in columns)
+            tied = [c for c in columns if OWNERS.fullmatch(c)]
+            query.marks = known
+            if REQ in known and USER in known and not tied and len(columns) == 1:
+                query.marks = known - {
+                    USER,
+                    CRED,
+                }  # the user is only written, not looked for
+        self.note(query)
+        return Value(query=query, path=(found[2],))
+
+    def on_model(self, base, path, name, args, named, node):
+        """prisma.note.findMany(...), Note.findById(...), noteRepository.save(...)"""
+        spelled = next((p for p in reversed(path) if not ONLY_ROOT.fullmatch(p)), "")
+        made = isinstance(base.made, Class)
+        looks = (
+            made
+            and base.kind != "object"
+            or base.kind == "model"
+            or any(ROOTS.fullmatch(p) for p in path)
+            or (
+                path
+                and path[-1][:1].isupper()
+                and (name not in LOOSE or private(model(path[-1]), self.owned))
+            )
+        )
+        if name in LOOSE and not looks or not (spelled or made):
+            return None
+        if any(
+            p
+            in (
+                "stripe",
+                "Map",
+                "Set",
+                "createHash",
+                "createHmac",
+                "crypto",
+                "cookies",
+                "axios",
+                "searchParams",
+                "URLSearchParams",
+            )
+            for p in path
+        ):
+            return None
+        if name not in LOOSE and not looks and not re.fullmatch(r"\w+", spelled):
+            return None
+        query = Query(
+            model(getattr(base.made, "name", None) or spelled),
+            self.place(node),
+            KINDS[name],
+        )
+        tables = [
+            v for v in args if v.table and ("where" in v.table or "data" in v.table)
+        ]
+        if tables:
+            for value in tables:
+                if "where" in value.table:
+                    self.filter(query, [value.table["where"]], {})
+                for part in ("data", "create", "values"):
+                    self.columns(query.model, value.table.get(part, EMPTY))
+                self.columns(query.model, value.table.get("where", EMPTY))
+        elif KINDS[name] == CREATE:
+            for value in args[:1]:
+                self.columns(query.model, value)
+                if name == "save" and (value.query or USER in marks(value)):
+                    query.marks = marks(value) & {USER}
+        else:
+            first = args[0] if args else EMPTY
+            if first.table is not None or first.made or marks(first):
+                self.filter(
+                    query, args[:1], {}, None if first.table is not None else "id"
+                )
+            self.columns(query.model, first)
+        self.callbacks(Value(query=query), args, node)
+        self.note(query)
+        return Value(query=query, path=(spelled,))
+
+    def filter(self, query, args, named, key=None):
+        for value in args:
+            if isinstance(value.made, Function):
+                continue
+            query.marks |= everything(value)
+            query.by_request |= by_request(value, key)
+        for name, value in named.items():
+            query.marks |= everything(value)
+            query.by_request |= by_request(value, name)
+
+    def note(self, query):
+        if all(query is not known for known in self.seen.queries):
+            self.seen.queries.append(query)
+
+    def step(self, base, name, args, named, node):
+        """The next call on a query that is being put together."""
+        query = base.query
+        if query.kind is None:
+            # The same start can be used by many queries.
+            query = replace(query, place=self.place(node))
+            query.governed = query.governed or base.kind == "user-client"
+        kind = CHAIN.get(name)
+        if kind and (
+            query.kind is None
+            or query.kind == READ
+            and kind != READ
+            and name not in ("add", "set", "pop")
+        ):
+            if query.kind is not None and base.query in self.seen.queries:
+                query = replace(query, place=self.place(node))
+            query.kind = kind
+        value = replace(base, query=query, table=None, column=None)
+        if name in FILTERS or name in KINDS and name not in CREATES:
+            rows = args
+            if name == "eq" and len(args) == 2 and args[0].text:
+                rows = [Value(table={args[0].text: args[1]}, marks=marks(args[1]))]
+            elif name in ("where", "andWhere") and len(args) > 1 and args[0].text:
+                column = COLUMN.search(args[0].text)
+                spelled = column[1] if column else args[0].text.split(".")[-1]
+                last = args[-1]
+                if last.table and len(last.table) == 1:
+                    last = next(iter(last.table.values()))
+                rows = [Value(table={spelled: last}, marks=marks(last))]
+            elif (
+                name in UPDATES
+                and not name.startswith("findById")
+                and args
+                and args[0].table is None
+            ):
+                rows = []
+            elif name in ("updateOne", "updateMany", "findOneAndUpdate", *BY_ID):
+                rows = args[:1]
+            elif name in ("update", "set"):
+                rows = args[:1] if args and args[0].table is None else []
+            wheres = [v.table["where"] for v in rows if v.table and "where" in v.table]
+            self.filter(
+                query,
+                wheres or rows,
+                named if name not in ("update", "create") else {},
+                "id" if name in BY_ID or name in ("pop", "delete", "has") else None,
+            )
+            for row in (*(wheres or rows), Value(table=named)):
+                self.columns(query.model, row)
+        elif kind == CREATE:
+            for row in (*args[:1], Value(table=named)):
+                self.columns(query.model, row)
+                if USER in everything(row) and REQ not in query.marks:
+                    query.marks |= {USER}
+        self.callbacks(value, [*args, *named.values()], node)
+        if query.kind:
+            self.note(query)
+        return value
+
+    def callbacks(self, value, args, node):
+        """notes.filter((note) => note.id === id): what is compared is looked for."""
+        for given in args:
+            if isinstance(given.made, Function):
+                row = Value(marks=frozenset((REC,)), kind="row")
+                found = self.enter(given, [row], {}, node, "")
+                if found.table is not None:
+                    self.filter(value.query, [found], {})
+
+
+def names_class(value):
+    """Whether this can be a class of records that the code does not show."""
+    if isinstance(value.made, Class):
+        return value.kind != "object"
+    last = value.path[-1] if value.path else ""
+    return (
+        value.kind == "model"
+        or last[:1].isupper()
+        and not last.isupper()
+        and len(last) > 1
+        and not marks(value)
+    )
+
+
+def _false(flow, node, names):
+    if node.value is False:
+        return Value(kind="false")
+    return flow._const(node, names)
+
+
+def _eq(function):
+    """eq(table.id, id) and and(a, b) put a condition together."""
+
+    def call(flow, node, names):
+        func = node.func
+        name = getattr(func, "name", "")
+        if name in COMPARES and len(node.args) == 2:
+            left, right = flow.many(node.args, names)
+            if left.column or left.path:
+                spelled = left.column or left.path[-1]
+                return Value(marks=everything(right), table={spelled: right})
+        if name in JOINS and (node.args or node.named):
+            values = flow.many(node.args, names)
+            table = {f"{i}": value for i, value in enumerate(values)}
+            table |= {key: flow.value(item, names) for key, item in node.named.items()}
+            known = frozenset().union(*map(everything, table.values()))
+            return Value(marks=known, table=table)
+        return function(flow, node, names)
+
+    return call
+
+
+HANDLERS = {
+    Const: _false,
+    Name: Flow._name,
+    Attr: Flow._attr,
+    Index: Flow._index,
+    Call: _eq(Flow._call),
+    Group: Flow._group,
+    Table: Flow._table,
+    Join: Flow._join,
+    Either: Flow._either,
+    Compare: Flow._compare,
+    Not: Flow._not,
+    Branch: Flow._branch,
+    Block: Flow._block,
+    Try: Flow._try,
+    Function: Flow._function,
+    Class: Flow._class,
+    Import: Flow._import,
+    From: Flow._from,
+    Typed: Flow._typed,
+    Adjust: Flow._adjust,
+    Assign: Flow._assign,
+    Return: Flow._return,
+    Exit: lambda flow, node, names: EMPTY,
+}

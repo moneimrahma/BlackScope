@@ -1,12 +1,12 @@
 """Which detectors look at which file. Each file is given to all that want it."""
 
-from . import weakness_code, weakness_names
+from . import weakness_access, weakness_code, weakness_names
 from .crypto_analysis import MAX_SOURCE
 
 # Every detector stands here. names comes first, and the others can use it.
-DETECTORS = (weakness_names,)
+DETECTORS = (weakness_names, weakness_access)
 # The module whose routes(project) lists the Routes. It is a detector as well.
-ROUTES = None
+ROUTES = weakness_access
 MAX_DATA = 32 * 1024 * 1024
 
 
