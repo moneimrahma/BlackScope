@@ -309,6 +309,14 @@ return null;"""
                     *[("path-traversal", 3, "check")] * count,
                 )
 
+    def test_a_helper_that_only_asks_whether_there_is_something(self):
+        for name, certainty in (("isNotBlank", "found"), ("isNotAllowed", "check")):
+            with self.subTest(name=name):
+                self.route(
+                    f"if (Texts.{name}(q)) {{ new FileInputStream(q); }}",
+                    ("path-traversal", 1, certainty),
+                )
+
     def test_every_dangerous_call_is_told(self):
         entries = found(
             {
@@ -369,7 +377,8 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.bind.annotation.*;
 @RestController class A { private WebClient client;
   A() { client = WebClient.builder().clientConnector(new Connector(Clients.NAME())).build(); }
-  @GetMapping("/a") Object a(@RequestParam String q) { return client.get().uri(q); } }
+  @GetMapping("/a") Object a(@RequestParam String q) {
+    return Mono.just(q).flatMap(address -> client.get().uri(address)); } }
 class Clients { static HttpClient NAME() { return HttpClient.create(); } }
 """
         for name, certainty in (("secureClient", "check"), ("newClient", "found")):

@@ -8,7 +8,7 @@ from . import weakness_flow, weakness_units
 from . import weakness_java_patterns as patterns
 from .weakness import Step
 from .weakness_flow import HOST, PASSED, add, longer
-from .weakness_java_calls import Calls, between, siblings
+from .weakness_java_calls import Calls, between
 from .weakness_java_rules import KINDS, LOCATION, MARKUP, RULES, SENT, SQL
 from .weakness_java_units import EQUAL, plain, textual
 from .weakness_rules import Sink
@@ -20,7 +20,7 @@ CHECKING = re.compile(
     r"(?:[a-z]+(?=(?-i:Filter|Check|Valid)))?"
     r"(?:check|valid|verify|ensure|require|sanit|assert|guard|deny|reject|filter|"
     r"is(?:Safe|Valid|Illegal|Legal|Allow|Trust|Permit|Inner|Internal|Black|White|Http|"
-    r"Contain|Sql|Not))",
+    r"Contain|Sql|Not(?!Blank|Empty|Null)))",
     re.IGNORECASE,
 )
 CHECKED = frozenset(("checked",))
@@ -112,6 +112,8 @@ LOCKED_OFF = re.compile(
     r"IS_SUPPORTING_EXTERNAL|EXTERNAL_GENERAL"
 )
 ACCESS = re.compile(r"accessExternalDTD|ACCESS_EXTERNAL_DTD")
+EVERYTHING = re.compile(r"\bAny|\.ANY|\*\*|\.\*")
+OPEN_KINDS = frozenset(("Object", "Serializable", "Comparable"))
 SAFE_CLIENT = re.compile(r"(?i)secur|safe|ssrf|guard|private|block|allow")
 CLIENT_QUESTION = (
     "The project makes this client itself. Does it refuse addresses of the own network?"
@@ -170,8 +172,10 @@ class Flow(weakness_flow.Flow):
         self.valid = {}
         for one in handlers:
             place = one.unit.id[0], one.unit.line
-            for kind in one.valid.values():
-                self.valid.setdefault(place, []).append((place[0], kind))
+            for number in one.inputs:
+                kind = one.unit.types.get(number, ("",))[0]
+                row = place[0], kind, number in one.valid
+                self.valid.setdefault(place, []).append(row)
         self.passing, self.receiver, self.typing = True, {}, {}
         self.lower = {}  # what each method calls
         table = RULES
@@ -391,10 +395,10 @@ class Flow(weakness_flow.Flow):
                     kinds |= {"MultipartFile", "Part"}
                 texts = texts or base[0] == "input"
                 if base[0] == "param" and not texts:
-                    said = self.units[base[1]].types.get(base[2], ())
-                    texts = not exact or not path and any(map(textual, said))
+                    known = self.units[base[1]].types.get(base[2], ())
+                    texts = not exact or not path and any(map(textual, known))
                     if exact and not path and not texts:
-                        kinds.update(kind.rpartition(".")[2] for kind in said)
+                        kinds.update(kind.rpartition(".")[2] for kind in known)
             fits = []
             for target in targets:
                 if target[0] != "unit":
@@ -944,19 +948,32 @@ class Flow(weakness_flow.Flow):
         )
 
     def limited(self, unit, site):
-        """Whether the classes that XStream may load are listed for it."""
-        _, helpers = self.made_from(unit, self.object(site))
-        paths = {unit.id[0], *(key[0] for key in helpers)}
-        for path in sorted(paths):
-            for one in self.files[path].units:
-                for call in one.sites:
-                    if LIMITS.match(self.name_of(one, call)):
-                        said = [self.said(one, value) for value, _ in call.args]
-                        if not any(
-                            re.search(r"\bAny|\.ANY|\*\*|\.\*", s) for s in said
-                        ):
-                            return True
+        """Whether the classes that this XStream may load are listed for it."""
+        own, helpers = self.made_from(unit, self.object(site))
+        fields = {key for key in own if key[0] == "field"}
+        for other, value in self.filled(unit, fields):
+            made, more = self.made_from(other, value)
+            own, helpers = own | made, helpers | more
+        near = self.beside(unit) if fields else ()
+        for key in dict.fromkeys(((unit.id[0], 0), unit.id, *near, *helpers)):
+            other = self.units[key]
+            for call in other.sites:
+                if LIMITS.match(self.name_of(other, call)) and self.lists(other, call):
+                    parts = [self.object(call), *(value for value, _ in call.args)]
+                    touched = set().union(*(self.made_from(other, p)[0] for p in parts))
+                    if key in helpers or not own.isdisjoint(touched):
+                        return True
         return False
+
+    def lists(self, unit, call):
+        """Whether it allows some classes, and not all of them."""
+        for value, _ in call.args:
+            if EVERYTHING.search(self.said(unit, value)):
+                return False
+            for _, base, *_ in value:
+                if base[0] == "type" and base[2].rpartition(".")[2] in OPEN_KINDS:
+                    return False
+        return True
 
     def closed(self, unit, site):
         """Whether what an XML file can pull in from elsewhere is switched off for the
@@ -971,7 +988,7 @@ class Flow(weakness_flow.Flow):
             if any(self.locks(helper, one, None) for one in helper.sites):
                 return True
         fields = {key for key in own if key[0] == "field"}
-        near = [(unit.id[0], 0), *siblings(self.calls, unit)] if fields else ()
+        near = [(unit.id[0], 0), *self.beside(unit)] if fields else ()
         for _, value in self.filled(unit, fields):
             fields = fields | {e[1] for e in value if e[1][0] == "call"}
         return any(
@@ -980,11 +997,18 @@ class Flow(weakness_flow.Flow):
             for one in self.units[key].sites
         )
 
+    def beside(self, unit):
+        """The methods of the class around a method, a static one or a lambda."""
+        shape = self.space.shape(unit.owner or (unit.id[0], unit.home))
+        for numbers in shape.methods.values() if shape else ():
+            for number in numbers:
+                yield unit.id[0], number
+
     def filled(self, unit, fields):
         """What the class of a method puts into these fields, and in which unit."""
         if not fields:
             return
-        for key in ((unit.id[0], 0), *siblings(self.calls, unit)):
+        for key in ((unit.id[0], 0), *self.beside(unit)):
             for _, path, value in self.units[key].effects:
                 if path and ("field", path[0]) in fields:
                     yield self.units[key], value
@@ -1022,7 +1046,7 @@ class Flow(weakness_flow.Flow):
                     for target, _ in self.targets(unit, made):
                         if target[0] == "unit":
                             helpers.add(target[1])
-                elif base[0] in ("param", "class") and path:
+                elif base[0] in ("param", "class", "var") and path:
                     found.add(("field", path[0]))
         return found, helpers
 
@@ -1139,20 +1163,30 @@ class Flow(weakness_flow.Flow):
 
     def promised(self, item):
         """What the annotations on the fields of a tested object say about this value."""
-        for path, kind in self.valid.get(item[1][2:4], ()):
-            for name in item[2]:
-                target = self.space.resolve(path, kind)
-                if target is None or not target.path:
-                    break
-                holder = self.space.field((target.path, target.name), name)
-                if holder is None:
-                    break
-                (path, _), (kind, marks, _) = holder
-                found = patterns.promised(marks, "key" in item[5])
-                if found:
-                    return found
-                if not any(mark[0].rpartition(".")[2] == "Valid" for mark in marks):
-                    break
+        # Which parameter it was is not known here, so all with this field must agree.
+        said = [
+            self.promises(path, kind, item) if valid else NOTHING
+            for path, kind, valid in self.valid.get(item[1][2:4], ())
+            if self.field_of(path, kind, item[2][0])
+        ]
+        return frozenset.intersection(*said) if said else NOTHING
+
+    def field_of(self, path, kind, name):
+        target = self.space.resolve(path, kind)
+        if target is None or not target.path:
+            return None
+        return self.space.field((target.path, target.name), name)
+
+    def promises(self, path, kind, item):
+        for name in item[2]:
+            holder = self.field_of(path, kind, name)
+            if holder is None:
+                break
+            (path, _), (kind, marks, _) = holder
+            if found := patterns.promised(marks, "key" in item[5]):
+                return found
+            if not any(mark[0].rpartition(".")[2] == "Valid" for mark in marks):
+                break
         return NOTHING
 
     def hit(self, item, sink, place, trail, steps):
