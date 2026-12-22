@@ -69,7 +69,9 @@ This page lists the important limits in one place. Each links to the detail.
 - In [one small trial](general-check.md#what-one-trial-found) it reported 12 of 23 planted
   weaknesses and no missing access check.
 - Tests use a stand-in for the program. The real one was run by hand, version 2.2.0 only.
-- It is not a sandbox: the program can read what you can read.
+- It is not a sandbox: the program can read what you can read. What it starts in a session
+  or process group of its own [keeps running](general-check.md#what-running-another-program-means)
+  after a stop or the time limit.
 
 ## GitHub repositories
 

@@ -60,6 +60,8 @@ FILLED = {
     "NamedTuple",
     "BaseModel",
 }
+# What describes a field in such a class, instead of being its default.
+FIELDS = {"field", "Field", "attrib", "ib"}
 OPERATORS = {ast.Add: "+", ast.Mult: "*", ast.LShift: "<<", ast.Sub: "-"}
 
 
@@ -369,10 +371,10 @@ class Reader:
         for item in node.body:
             if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
                 name, value = item.target.id, item.value
-                if isinstance(value, ast.Call):
-                    # field(default=...)
+                made = value.func if isinstance(value, ast.Call) else None
+                if getattr(made, "attr", getattr(made, "id", None)) in FIELDS:
                     given = {k.arg: k.value for k in value.keywords}
-                    value = given.get("default", given.get("default_factory") and value)
+                    value = given.get("default", next(iter(value.args), None))
                 value = self.read(value) if value else None
                 parameters.append((name, self.typed(item.annotation, value)))
                 target = Attr(*self.at(item), Name(name="self"), name)
@@ -443,6 +445,10 @@ def _new_hash(index):
 def _file_digest(asked):
     for algorithm in asked.hashes(1, "digest") or [UNKNOWN]:
         asked.report(algorithm)
+
+
+def copied(asked):
+    return asked.flow.duplicate(asked.value(0), asked.node, asked.named)
 
 
 def takes_hash(algorithm, *places):
@@ -944,6 +950,9 @@ DSA_SIZES = ("44", "65", "87")
 
 CALLS = {
     "builtins.getattr": _getattr,
+    **dict.fromkeys(
+        ("copy.copy", "copy.deepcopy", "copy.replace", "dataclasses.replace"), copied
+    ),
     "functools.partial": bound,
     **{f"dict.{name}": _entries for name in ("keys", "values", "items")},
     "importlib.import_module": _module,

@@ -9,6 +9,7 @@ import re
 from bisect import bisect_right
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
+from functools import partial
 from itertools import chain
 
 from . import crypto_catalog as catalog
@@ -49,6 +50,14 @@ class Node:
     line: int
     column: int
     body: list | None = None
+    # The last value of this directive that was worked out, and its result.
+    known: tuple | None = None
+
+    def listed(self, read, text):
+        """Work out a list once, also if many files include this directive."""
+        if self.known is None or self.known[:2] != (read, text):
+            self.known = read, text, read(text)
+        return self.known[2]
 
 
 class Text:
@@ -214,7 +223,7 @@ def _effective(result, chosen):
                     result.add(node, api, Listed([Named(name, EXCHANGE, {}, note)]))
             elif kind in COMMANDS:
                 read, hint = COMMANDS[kind]
-                result.add(node, api, read(value), hint)
+                result.add(node, api, node.listed(read, value), hint)
 
 
 def _lowest(value, top):
@@ -509,7 +518,7 @@ def _nginx_report(result, scope, key, found, servers):
             result.add(node, key, versions(node.args))
             continue
         read, hint = NGINX_SETTINGS[key]
-        listed = read(node.args[0])
+        listed = node.listed(read, node.args[0])
         if unused:
             listed = _without_parameters(listed)
         result.add(node, key, listed, hint)
@@ -529,7 +538,8 @@ def _nginx_other(result, name, node):
     elif name == "ssl_protocols":
         result.add(node, node.name, versions(node.args))
     elif name == "ssl_ciphers":
-        result.add(node, node.name, lists.ciphers(node.args[0]), CIPHERS)
+        listed = node.listed(lists.ciphers, node.args[0])
+        result.add(node, node.name, listed, CIPHERS)
     elif name == "ssl_conf_command" and len(node.args) > 1:
         pair = node.args[0].casefold(), node.args[1], node
         commands(result, [pair], node.name + " ")
@@ -715,10 +725,10 @@ def _apache_report(result, scope, servers):
             elif key.endswith("protocol"):
                 result.add(node, APACHE_NAMES[key], apache_versions(args))
             elif key.endswith(" modern"):
-                listed = lists.modern_ciphers(args[0])
+                listed = node.listed(lists.modern_ciphers, args[0])
                 result.add(node, APACHE_NAMES[node.name], listed)
             elif not unused:
-                listed = lists.ciphers(args[0])
+                listed = node.listed(lists.ciphers, args[0])
                 result.add(node, APACHE_NAMES[key], listed, CIPHERS)
     _effective(result, asked)
 
@@ -928,7 +938,8 @@ def openssh(nodes, resolve=None):
         if api in seen or block is not None and not server and api in always:
             continue
         seen.add(api)
-        result.add(node, api, _ssh_value(kind, node.args[0]), f"OpenSSH default {api}")
+        listed = node.listed(SSH_READERS[kind], node.args[0])
+        result.add(node, api, listed, f"OpenSSH default {api}")
     return result
 
 
@@ -941,6 +952,9 @@ def _ssh_value(kind, text):
     if text.isascii() and text.isdigit() and 0 < int(text[:6]) < 2048:
         return Listed([Named("RSA", SIGNATURE, {"key_bits": int(text[:6])})])
     return Listed([])
+
+
+SSH_READERS = {kind: partial(_ssh_value, kind) for _, kind in SSH_NAMES.values()}
 
 
 # --- Files that include each other ----------------------------------------------------

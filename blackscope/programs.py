@@ -1,5 +1,5 @@
-"""Run one installed program with fixed arguments, and end all of it in every case,
-also if BlackScope itself is killed.
+"""Run one installed program with fixed arguments, and end its process group in every
+case, also if BlackScope itself is killed. What leaves the group keeps running.
 
 There is no shell. The program gets a new session without a terminal, so it cannot ask
 for anything, and a small environment. It is trusted like any program the user installed.
@@ -128,7 +128,7 @@ def _end(child):
 
 @contextmanager
 def started(command, *, env, cwd, file_size, memory=MEMORY, stdin=None):
-    """Start the program and yield it. On the way out nothing of it is left running."""
+    """Start the program and yield it. On the way out its whole group is ended."""
     child, pipe = None, []
     try:
         with stopping.held():
