@@ -280,6 +280,53 @@ class Express(Flow):
             **tools,
         )
 
+    def test_a_schema_before_the_handler(self):
+        self.routes(
+            "const { exec } = require('child_process')\n"
+            "const { z } = require('zod')\n"
+            "const { validate } = require('./validate')\n"
+            "const schema = z.object({ a: z.string(), n: z.number() })\n"
+            "app.post('/a', validate(schema), async (req, res) => {\n"
+            "  await User.findOne({ a: req.body.a })\n"
+            "  await User.findOne({ a: req.body.other })\n"
+            "  exec('ls ' + req.body.n)\n"
+            "  exec('ls ' + req.body.a)\n"
+            "  res.json(1)\n})\n",
+            ("check", "app.js", 7),
+            ("found", "app.js", 9),
+            **{
+                "validate.js": (
+                    "exports.validate = (schema) => async (req, res, next) => {\n"
+                    "  try {\n    const parsed = schema.parse(req.body)\n"
+                    "    req.body = parsed\n    next()\n"
+                    "  } catch (error) { next(error) }\n}\n"
+                )
+            },
+        )
+
+    def test_checks_with_what_no_visitor_chooses(self):
+        self.check(
+            {
+                "app.ts": (
+                    "import fs from 'fs'\nimport path from 'path'\n"
+                    "import express from 'express'\nconst app = express()\n"
+                    "function serve(folder: string, name: string) {\n"
+                    "  const root = path.resolve(folder)\n"
+                    "  const full = path.resolve(root, name)\n"
+                    "  if (!full.startsWith(root + path.sep) && full !== root) return\n"
+                    "  return fs.readFileSync(full)\n}\n"
+                    "app.get('/a', (req, res) => { serve('/a', req.query.a) })\n"
+                    "function own(next: string) {\n"
+                    "  return /^\\/(?!\\/|\\\\)/.test(next) ? next : '/'\n}\n"
+                    "app.get('/b', (req, res) => res.redirect(own(req.query.a)))\n"
+                    "const escaped = (t: string) => t.replace(/[&<>\"']/g, (c) => SIGNS[c])\n"
+                    "app.get('/c', (req, res) => { res.send(`<p>${escaped(req.query.a)}`) })\n"
+                    "app.get('/d', (req, res) => { res.send(`<p>${req.query.a}`) })\n"
+                )
+            },
+            ("xss", "app.ts", 18),
+        )
+
     def test_names_of_uploads_and_objects_as_answers(self):
         head = (
             "const fs = require('fs')\nconst path = require('path')\n"

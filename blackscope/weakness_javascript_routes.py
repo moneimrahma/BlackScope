@@ -25,6 +25,10 @@ QUIET = re.compile(
 )
 
 
+PARSES = re.compile(r"(?:safe)?parse(?:Async)?|spa|cast|assert|attempt")
+KNOWN = "known"  # a label for a field that a schema describes
+
+
 class Routes:
     def __init__(self, flow):
         self.flow = flow
@@ -239,14 +243,46 @@ class Routes:
                 yield f"~node.request.{part}.{name}", labels
             return
         made = [*self.made(owner, site)]
+        schema = self.schema(owner, site)
         for key in made:
             yield from self.function(key)
+            for at, place in self.looks(self.flow.units[key]):
+                yield from self.fitted(schema, at, self.part(owner, site, place))
         names = [site.name or ""]
         for _, start, inner, *_ in site.func:
             names += [str(start[1])] if start[0] == "name" else []
             names += inner
         if not made and any(map(CHECKING.search, names)):
             yield from self.doubted()
+            for part in PARTS:
+                yield from self.fitted(schema, (part,), (part,))
+
+    # Schemas: validate(schema) and celebrate({ body: schema })
+
+    def schema(self, owner, site):
+        """{field: rules for which it is safe} of the schemas in a call"""
+        found = {}
+        for value, _ in site.args:
+            for at, base, _, _, _, clean in self.flow.solve(owner, value):
+                if base == ("schema",) and at:
+                    found[at] = found.get(at, clean) & clean
+        return found
+
+    @staticmethod
+    def fitted(schema, at, place):
+        for field, labels in schema.items():
+            name = field[len(at) :]
+            if place and name and field[: len(at)] == at and EVERY not in name:
+                yield ".".join(("~node.request", *place, *name)), labels | {KNOWN}
+
+    @staticmethod
+    def part(owner, site, place):
+        """req[part] in validate(schema, "query"): the part that the call names."""
+        if place[0] != EVERY:
+            return place
+        texts = {e[1][1] for v, _ in site.args for e in v if e[1][0] == "const"}
+        named = [part for part in PARTS if part in texts]
+        return (named[0], *place[1:]) if len(named) == 1 else ()
 
     @staticmethod
     def doubted():
@@ -256,8 +292,7 @@ class Routes:
     def function(self, key):
         """What a middleware of the project writes into the request, and looks at."""
         unit = self.flow.units[key]
-        shift = 1 if len(unit.params) > 3 or unit.owner else 0
-        request = "param", key, shift
+        request = self.request(unit)
         for target, path, value in unit.effects:
             for at, base, inner, *_ in target:
                 place = (*inner, *path)
@@ -265,8 +300,10 @@ class Routes:
                     continue
                 for name, labels in self.written(unit, value, len(place)).items():
                     yield ".".join(("~node.request", *place, *name)), labels
-        for name in self.looks(unit, request):
-            yield ".".join(("~node.request", *name)), frozenset((DOUBT,))
+        for _, place in self.looks(unit):
+            for part in PARTS if place[0] == EVERY else place[:1]:
+                name = ".".join(("~node.request", part, *place[1:]))
+                yield name, frozenset((DOUBT,))
 
     def written(self, unit, value, size):
         """{part of a value: rules for which it is safe}"""
@@ -284,8 +321,14 @@ class Routes:
                 found[at] = found.get(at, labels) & labels
         return found
 
-    def looks(self, unit, request):
-        """Fields that go into a function whose name says that it checks them."""
+    @staticmethod
+    def request(unit):
+        return "param", unit.id, int(len(unit.params) > 3 or unit.owner is not None)
+
+    def looks(self, unit):
+        """{(place in the argument, field)} of what goes into a function whose name says
+        that it checks something."""
+        request = self.request(unit)
         if unit.id not in self.touched:
             found = self.touched[unit.id] = set()
             inner = [u for u in self.flow.files[unit.id[0]].units if u.outer == unit.id]
@@ -294,13 +337,18 @@ class Routes:
                     name = site.name or next(
                         (str(e[1][1]) for e in site.func if e[1][0] == "name"), ""
                     )
-                    if QUIET.search(name) or not CHECKING.search(name):
+                    texts = {str(e[1][1]) for e in site.func if e[1][0] == "name"}
+                    if QUIET.search(name) or not (
+                        CHECKING.search(name)
+                        or PARSES.fullmatch(name)
+                        and not texts & {"JSON", "qs", "url", "path"}
+                    ):
                         continue
                     for value, _ in site.args:
-                        for _, base, path, *_ in value:
-                            if base == request and path[:1] and path[0] in PARTS:
-                                found.add(path[:2])
+                        for at, base, path, *_ in value:
+                            if base == request and path and path[0] in (*PARTS, EVERY):
+                                found.add((at, path[:2]))
         return self.touched[unit.id]
 
 
-__all__ = ["CHECKING", "Routes"]
+__all__ = ["CHECKING", "KNOWN", "Routes"]

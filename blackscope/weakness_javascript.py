@@ -7,7 +7,7 @@ the calls that a plain table cannot describe, such as schemas and new URL.
 
 import re
 
-from .weakness_javascript_routes import Routes
+from .weakness_javascript_routes import KNOWN, Routes
 from .weakness_javascript_rules import (
     ARGUMENT,
     BODY,
@@ -25,6 +25,7 @@ from .weakness_javascript_rules import (
 from .weakness_javascript_rules import RULES as TABLES
 from .weakness_rules import Source
 from .weakness_units import (
+    DOUBT,
     EVERY,
     NOTHING,
     OAUTH,
@@ -1031,7 +1032,7 @@ def settles(flow, unit, name):
     while before and "." in name:
         found |= before.get(name, NOTHING)
         name = name.rpartition(".")[0]
-    return found
+    return found - {DOUBT, KNOWN} if KNOWN in found else found
 
 
 # Libraries for uploads cut the folders from the name of a file.

@@ -63,9 +63,14 @@ MAX_CHAIN = 3
 # What only those who build or run the project start. They choose the values themselves.
 OWN = re.compile(
     r"(?i)(?:^|/)(?:migrations?|alembic|scripts?|tools?|bin|hack|dev|ci|build|benchmarks?|"
-    r"commands|vendor|libs?/js|js/libs?|third_party|examples?|docs?|gulp|\.[a-z][^/]*)/|"
+    r"commands|vendors?|libs?/js|js/libs?|third_party|examples?|docs?|gulp|\.[a-z][^/]*)/|"
     r"(?:^|/)(?:setup|conftest|fabfile|noxfile|tasks|release)\.py$|\.stories\.[jt]sx?$|"
     r"(?:^|/)(?:gruntfile|gulpfile|build|[\w-]+\.config)\.[cm]?[jt]s$|\.min\.js$"
+)
+# Times and numbers, which hold no text of a visitor
+COUNTED = re.compile(
+    r"(?:\.toISOString|\.toJSON|\.getTime|\.toFixed|\.isoformat|\.now|\.randomUUID|\.uuid4)"
+    r"\(\)$"
 )
 UNSEEN = "A value arrives here, and the code does not show from where"
 COMMAND = re.compile(
@@ -549,7 +554,10 @@ class Flow:
                 outer = (), None, path, True, "", NOTHING
                 parts = [one for item in value for one in self.compose(outer, item)]
                 if not parts or any(
-                    e[1][0] == "name" and "()" in str(e[1][1]) for e in parts
+                    e[1][0] == "name"
+                    and "()" in str(e[1][1])
+                    and not COUNTED.search(e[1][1])
+                    for e in parts
                 ):
                     return True
         return False
