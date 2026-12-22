@@ -112,7 +112,7 @@ class Following(Flow):
         self.handlers |= {Address: self._address, Followed: self._followed}
         self.reader = reader
         self.groups = set()
-        self.checking, self.inside = set(), None
+        self.checking, self.inside, self.callee = set(), None, None
         self.made_at, self.originals, self.escaping = {}, {}, set()
         self.pointers, self.addressed, self.shared = set(), set(), set()
 
@@ -125,13 +125,21 @@ class Following(Flow):
         return visible(super()._name(node))
 
     def _attribute(self, node):
-        return visible(super()._attribute(node))
+        called = node is self.callee
+        value = visible(super()._attribute(node))
+        if not called and node.name not in self.blind:
+            # once.Do(p.setup) can call the method at any time.
+            if any(id(o.node) in self.reader.methods for o in functions(value)):
+                self.blind.add(node.name)
+                self.again = True
+        return value
 
     def _address(self, node):
         value = self.value(node.value)
         for option in options(value):
             if isinstance(option, Object):
-                if self.is_new(option, node.value):
+                places = node.value.items if isinstance(node.value, Either) else ()
+                if self.made_at.get(option, self) in (node.value, *places):
                     self.pointers.add(option)
                 else:
                     self.has_pointer(option)
@@ -215,7 +223,7 @@ class Following(Flow):
 
     def _affect(self, local, node, passed):
         """What a function does to a copy is not seen outside, unless it returns it."""
-        forms = self.reader.passed[id(local.node)]
+        forms = self.reader.passed.get(id(local.node), {})
         effects = self.known.get((DOES, local), ()), self.facts.get((DOES, local), ())
         changed = {name for known in effects for name, _ in known}
         for name, value in list(passed.items()):
@@ -232,17 +240,14 @@ class Following(Flow):
         alone = alone and self.shared.isdisjoint(leaves(item))
         if isinstance(item, Object) and item.of and item not in self.addressed:
             own = own and self.form(item) not in self.reader.layouts
+            if item.name == item.maker.node.receiver:
+                method = self.reader.methods.get(id(item.maker.node))
+                own = own and (item.maker.outside or method in self.blind)
         super()._member(item, name, value, alone, own)
 
     def _publish(self, value, depth=0):
         self.steps += len(options(value)) // 8
         super()._publish(value, depth)
-
-    def is_new(self, item, node):
-        """Whether this expression made the object."""
-        made_at = self.made_at.get(item)
-        places = node.items if isinstance(node, Either) else [node]
-        return made_at is not None and any(made_at is place for place in places)
 
     def form(self, item):
         """How the function got this parameter."""
@@ -281,13 +286,14 @@ class Following(Flow):
 
     def copied(self, value, node, *, always=False, name=None, depth=0):
         """The value as another place gets it: a struct as a new object."""
+        places = node.items if isinstance(node, Either) else [node]
+        if not depth and all(isinstance(place, Address) for place in places):
+            return value
         found = []
         for option in options(value):
-            if (
-                not isinstance(option, Object)
-                or not depth
-                and self.is_new(option, node)
-            ):
+            if not isinstance(option, Object):
+                continue
+            if not depth and any(self.made_at.get(option) is p for p in places):
                 continue
             state = VALUE if always else self.state(option)
             if state == VALUE:
@@ -304,8 +310,7 @@ class Following(Flow):
                 self.share(option)
             return value
         fields = self.contents(found, node, depth + 1)
-        many = [value] if isinstance(value, Many) else []
-        if any(o.picked or o.cut for o in many):
+        if isinstance(value, Many) and (value.picked or value.cut):
             for field, known in fields.items():
                 if isinstance(known, Many):
                     fields[field] = replace(known, picked=value.picked, cut=value.cut)
@@ -325,10 +330,9 @@ class Following(Flow):
             for leaf in leaves(item):
                 kind = leaf if isinstance(leaf, Type) else leaf.kind
                 names |= leaf.names if leaf is not kind else {}
-                own = {
-                    n: None for n, v in kind.names.items() if not isinstance(v, Local)
+                names |= {
+                    n: 0 for n, v in kind.names.items() if not isinstance(v, Local)
                 }
-                names |= own
                 for facts in (self.known, self.facts):
                     names |= dict.fromkeys(facts.get(kind, ()))
         self.steps += len(names) * len(items)
@@ -355,6 +359,7 @@ class Following(Flow):
                 waiting |= leaves(self._read(item, name))
 
     def _call(self, node):
+        self.callee = node.func
         return visible(super()._call(node))
 
     def _field(self, base, name, node):
@@ -405,6 +410,10 @@ def wants(path, head):
 
 
 FAMILIES = {"EC": "ECDSA", "X25519": "ECDH"}
+
+
+def functions(value):
+    return [option for option in options(value) if isinstance(option, Local)]
 
 
 def visible(value):
@@ -1416,8 +1425,8 @@ def appended(asked):
     If one of them can be several lists, each of their items can be at every place.
     """
     items, several, length = [], False, 0
-    for value, node in zip(asked.args, asked.node.args, strict=False):
-        value = asked.flow.copied(value, node)
+    for number, value in enumerate(asked.args):
+        value = asked.flow.copied(value, asked.node, name=number)
         lists, rest = asked.split(value)
         found = [option.values for option in lists]
         if rest is not None or not lists:

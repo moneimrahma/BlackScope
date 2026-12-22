@@ -195,6 +195,8 @@ class Reader:
         # How a function gets each parameter, by the id of the function: "*" for a
         # pointer, the name of a type of this package, or "" for anything else.
         self.pointed, self.passed = False, {}
+        # The names of methods, by the id of their function.
+        self.methods = {}
 
     # Tokens
 
@@ -537,6 +539,7 @@ class Reader:
             method = Attr(*place, Name(*place, shape.name), name)
             value = Function(*place, None, given, body, receiver=own)
             self.passed[id(value)] = forms
+            self.methods[id(value)] = name
             return Assign(target=method, value=value)
         value = Function(*place, None if receiver else name, given, body)
         self.passed[id(value)] = forms

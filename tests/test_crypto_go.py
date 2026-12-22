@@ -965,6 +965,7 @@ type box struct { plan plan }
 var standard = plan{bits: 1024}
 func (p plan) with(bits int) plan { p.bits = bits; return p }
 func (p *plan) same() *plan { return p }
+func weak(p plan) { p.bits = 1024 }
 func given(p plan) {
 	p.bits = 3072
 	rsa.GenerateKey(rand.Reader, p.bits) //= RSA q ?
@@ -975,6 +976,9 @@ func f(x bool) {
 	rsa.GenerateKey(rand.Reader, mine.bits) //= RSA q ?
 	rsa.GenerateKey(rand.Reader, standard.bits) //= RSA qo ?
 	given(standard)
+	strong := plan{bits: 3072}
+	weak(strong)
+	rsa.GenerateKey(rand.Reader, strong.bits) //= RSA q ?
 	other := standard.with(4096)
 	rsa.GenerateKey(rand.Reader, other.bits) //= RSA q ?
 	first := box{plan: standard}
@@ -998,6 +1002,26 @@ func f(x bool) {
 }
 """)
 
+    def test_a_method_counts_where_something_can_call_it(self):
+        for call, more in (
+            ("", ""),
+            ("p.weaken()", "o"),
+            ("once.Do(p.weaken)", "o"),
+            ("change := p.weaken; change()", "o"),
+            ("other.weaken()", "o"),
+        ):
+            with self.subTest(call):
+                self.check(f"""
+type plan struct {{ bits int }}
+func newPlan(bits int) *plan {{ p := &plan{{}}; p.bits = bits; return p }}
+func (p *plan) weaken() {{ p.bits = 1024 }}
+func f() {{
+	p := newPlan(3072)
+	{call}
+	rsa.GenerateKey(rand.Reader, p.bits) //= RSA q{more} ?
+}}
+""")
+
     def test_a_pointer_sees_what_the_struct_gets(self):
         self.check("""
 type plan struct { bits int }
@@ -1015,6 +1039,42 @@ func f() {
 	first := list[0]
 	first.bits = 1024
 	rsa.GenerateKey(rand.Reader, list[0].bits) //= RSA qo ?
+	b = plan{bits: 3072}
+	rsa.GenerateKey(rand.Reader, to.bits) //= RSA q ?
+	(*to).bits = 1024
+	rsa.GenerateKey(rand.Reader, b.bits) //= RSA qo ?
+}
+""")
+        for start in (
+            "a := made(3072)",
+            "a := inside(3072)",
+            "a := plan{bits: 3072}; b := a.same()",
+            "a := plan{bits: 3072}; b := given(&a)",
+        ):
+            with self.subTest(start):
+                self.check(f"""
+type plan struct {{ bits int }}
+func made(bits int) *plan {{ return &plan{{bits: bits}} }}
+func inside(bits int) *plan {{ p := plan{{bits: bits}}; return &p }}
+func given(p *plan) *plan {{ return p }}
+func (p *plan) same() *plan {{ return p }}
+func f() {{
+	{start if "b :=" in start else start + "; b := a"}
+	c := b
+	c.bits = 1024
+	rsa.GenerateKey(rand.Reader, a.bits) //= RSA qo ?
+}}
+""")
+
+    def test_a_struct_with_a_pointer_to_it_keeps_both_values(self):
+        self.check("""
+type plan struct { bits int }
+func f() {
+	a := plan{bits: 1024}
+	load(&a)
+	b := a
+	b.bits = 3072
+	rsa.GenerateKey(rand.Reader, a.bits) //= RSA qo ?
 }
 """)
 
@@ -1075,6 +1135,10 @@ func f(x bool) {
 	if x { sizes = []int{1024, 1024, 1024, 1024} }
 	sizes = append(sizes, 4096)
 	rsa.GenerateKey(rand.Reader, sizes[3]) //= RSA qo ?
+	sizes = []int{3072}
+	if x { sizes = []int{4096, 1024} }
+	sizes = append(sizes, 2048)
+	rsa.GenerateKey(rand.Reader, sizes[1]) //= RSA qo ?
 	suites := []uint16{tls.TLS_AES_128_GCM_SHA256}
 	if x { suites = append(suites, other) }
 	server.TLSConfig.CipherSuites = append(suites, tls.TLS_AES_256_GCM_SHA384) //= unknown u exchange
@@ -1113,7 +1177,11 @@ func f(i int, name string) {
 	key, _ := curves[name].GenerateKey(rand.Reader) //= unknown u exchange
 	key.ECDH(peer)
 	ecdsa.GenerateKey(fields[name], rand.Reader) //= ECDSA q sign
+	chosen := plans[name]
+	chosen.sum.New() //= unknown u ?
 }
+type plan struct { sum crypto.Hash }
+var plans = map[string]plan{"a": {sum: crypto.MD5}, "b": {sum: crypto.SHA1}} //= MD5 o ? | SHA-1 o ?
 """)
         self.assertIn("TLS 1.0, TLS 1.2", entries[0]["note"])
         self.assertIn("ECDH, X25519", entries[1]["note"])
