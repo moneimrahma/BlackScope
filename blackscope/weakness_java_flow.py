@@ -48,6 +48,8 @@ RISKY = frozenset(map(chr, range(128))) - {
 }
 HARMFUL = re.compile(r"\.\.|\\\.|[/'\"`;<>&|$:(){}%\n\r]")
 CHANGED = frozenset(("changed",))
+# Two dashes begin a comment in SQL, and one an option of a program.
+DASHES = CHANGED | {"path-traversal", "ssrf", "open-redirect", "xss"}
 CHANGED_QUESTION = (
     "A part of this value is replaced first. Is everything harmful gone after that?"
 )
@@ -835,7 +837,9 @@ class Flow(weakness_flow.Flow):
             except re.error:
                 return CHANGED
             left = [c for c in map(chr, range(128)) if not taken.fullmatch(c)]
-            return CHANGED if RISKY & {*left, *new} else VOUCHED
+            if RISKY & {*left, *new}:
+                return CHANGED
+            return DASHES if "-" in (*left, *new) else VOUCHED
         if last != "replaceFirst" and wanted in ("<", ">"):
             return CHANGED | {"xss"}
         return CHANGED if HARMFUL.search(wanted) else NOTHING

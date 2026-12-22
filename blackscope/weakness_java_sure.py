@@ -61,11 +61,11 @@ class Ways:
         return found
 
     def of(self, steps):
-        """{method: the last line in it that the input passes}"""
+        """{method: the last line in it that the input passes}, the last method last"""
         found = {}
         for step in steps:
             for unit in self.around(step.path, step.line):
-                found[unit.id] = max(found.get(unit.id, 0), step.line)
+                found[unit.id] = max(found.pop(unit.id, 0), step.line)
         return found
 
     def question(self, one):

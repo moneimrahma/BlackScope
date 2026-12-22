@@ -113,6 +113,17 @@ class Sure(unittest.TestCase):
             self.assertEqual(got.question, question)
             self.assertEqual(got.certainty, "check" if question else "found")
 
+    def test_dashes_that_stay(self):
+        """Two of them hide the rest of a command in SQL."""
+        for letters, expected in (("0-9-", ["check"]), ("0-9", [])):
+            got = self.route(
+                f'String id = q.replaceAll("[^{letters}]", "");\n'
+                "return connection.createStatement().executeQuery("
+                '"SELECT * FROM notes WHERE id = " + id + " AND owner = 7");',
+                "java.sql.Connection connection;",
+            )
+            self.assertEqual([row[1] for row in got], expected)
+
     def test_a_name_with_a_fixed_front(self):
         got = self.route('return new FileInputStream("/data/copy_" + q);')
         self.assertEqual(
@@ -171,6 +182,15 @@ class B { void send(HttpServletResponse r, String t) throws Exception { r.getWri
         page = text.replace("{ r.getW", '{ r.setContentType("text/html"); r.getW')
         json = page % 'r.setContentType("application/json");'
         self.assertEqual([row[1] for row in told(json)], ["found"])
+
+    def test_the_caller_changes_the_kind_afterwards(self):
+        text = """@RestController class A {
+@GetMapping("/a") void a(@RequestParam String q, HttpServletResponse r) throws Exception {
+  String t = B.pass(q, r); r.setContentType("text/html");
+  r.getWriter().write(t); } }
+class B { static String pass(String t, HttpServletResponse r) {
+  r.setContentType("application/json"); return t; } }"""
+        self.assertEqual([row[1] for row in told(text)], ["found"])
 
     def test_what_another_site_cannot_send(self):
         text = """@RestController class A {
