@@ -75,6 +75,7 @@ class Reader:
         self.lines = text.split(b"\n")
         self.inner = {}
         self.inside = None  # the class whose body is read
+        self.outward = []  # names that the function being read sets outside itself
 
     def place(self, line, offset):
         """Count characters. The syntax tree counts bytes."""
@@ -93,6 +94,13 @@ class Reader:
 
     def many(self, nodes):
         return [self.read(node) for node in nodes if node is not None]
+
+    def body(self, nodes):
+        """A function. What it says about names holds from its start, also in a loop."""
+        around, self.outward = self.outward, []
+        body = self.many(nodes)
+        body, self.outward = [*self.outward, *body], around
+        return body
 
     def parts(self, node):
         return self.many(ast.iter_child_nodes(node))
@@ -258,10 +266,11 @@ class Reader:
         return Typed(type=Either(items=names), value=value) if names else value
 
     def _Global(self, node):
-        return Outward(names=node.names, module=True)
+        module = isinstance(node, ast.Global)
+        self.outward.append(Outward(names=node.names, module=module))
+        return Other()
 
-    def _Nonlocal(self, node):
-        return Outward(names=node.names)
+    _Nonlocal = _Global
 
     def _Compare(self, node):
         return Other(items=self.many([node.left, *node.comparators]), quiet=True)
@@ -345,7 +354,7 @@ class Reader:
             *self.at(node),
             node.name,
             parameters,
-            self.many(node.body),
+            self.body(node.body),
             method="staticmethod" not in kinds,
             returns=self.typed(node.returns),
         )

@@ -1004,8 +1004,11 @@ class Flow:
         start, carried = [], {}
         for (depth, name), value in self.rounds.get(id(node), {}).items():
             if depth < len(self.scopes):
-                scope = self.scopes[depth]
-                start.append((scope, name, joined([scope.get(name), value])))
+                scope, old = self.scopes[depth], None
+                if depth == self.base and name not in scope:
+                    old = self._from_outside(name)
+                known = scope.get(name, old)
+                start.append((scope, name, joined([known, value]), old))
         rounds = 2 if node.loop and len(self.loops) < MAX_ROUNDS else 1
         if node.loop and not self.loops:
             rounds = MAX_REPEATS
@@ -1038,6 +1041,20 @@ class Flow:
             end = self._leave()
             ends = [end] if end is not None else []
         self._merge(levels, ends + [state for _, state in left])
+
+    def _from_outside(self, name):
+        """What a name outside holds that this function has set in an earlier pass."""
+        if not self.rules.assigns_outward and name not in self.outward:
+            return None
+        if self.outward.get(name):
+            self.outer[name] = self.scopes[0]
+        elif name not in self.outer:
+            around = reversed(self.scopes[: self.base])
+            scope = next((scope for scope in around if name in scope), None)
+            if scope is None:
+                return None
+            self.outer[name] = scope
+        return self.outer[name].get(name)
 
     def _remember(self, node, ends):
         """What the end of a loop sets can be there when it starts again.
@@ -2111,6 +2128,7 @@ class Flow:
             # Another name, or a later value, can stand for another one of these.
             value = replace(value)
         top = scope = self.scopes[-1]
+        old = None
         if self.rules.implicit and not declares and id(top) not in self.members:
             found = next((s for s in reversed(self.scopes) if name in s), top)
             kind = self.members.get(id(found))
@@ -2131,12 +2149,13 @@ class Flow:
                         break
             if name in self.outer and scope is self.scopes[self.base]:
                 outer = self.outer[name]
-                outer[name] = merged(value, outer.get(name))
+                old = outer.get(name)
+                outer[name] = merged(value, old)
                 if self.current is not None and value is not None:
                     self._sets(name, self._real(outer, name), value)
         elif top is self.scopes[self.base]:
             self.outer.pop(name, None)
-        self._put(scope, name, value)
+        self._put(scope, name, value, old)
 
     def _own(self, node):
         return (
