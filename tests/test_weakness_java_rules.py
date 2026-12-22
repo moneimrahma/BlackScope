@@ -386,6 +386,56 @@ class A { String resetToken() {
         dice = code.replace("resetToken", "roll").replace("token", "dice")
         self.assertEqual(found({"A.java": dice.replace("KIND", "Random")}), [])
 
+    def test_objects_from_what_is_handed_over(self):
+        code = """import java.io.*; class Packer { static Object unpack(byte[] data) throws Exception {
+  ByteArrayInputStream in = new ByteArrayInputStream(data);
+  ObjectInputStream objects = new KIND(in); MORE
+  return objects.readObject(); } }
+"""
+        for kind, more, count in (
+            ("ObjectInputStream", "", 1),
+            ("AppObjectInputStream", "", 1),
+            ("ValidatingObjectInputStream", "", 0),
+            ("ObjectInputStream", "objects.setObjectInputFilter(ONLY_OURS);", 0),
+        ):
+            text = code.replace("KIND", kind).replace("MORE", more)
+            entries = found({"A.java": text})
+            self.assertEqual(
+                [(e["class"], e["line"], e["certainty"]) for e in entries],
+                [("unsafe-deserialization", 4, "check")] * count,
+                kind + more,
+            )
+        file = code.replace("byte[] data", "File data")
+        file = file.replace("new ByteArray", "new File").replace("MORE", "")
+        entries = found({"A.java": file.replace("KIND", "ObjectInputStream")})
+        self.assertEqual(entries, [])
+        own = code.replace("byte[] data", "").replace("(data)", "(load())")
+        own = own.replace("MORE", "")
+        self.assertEqual(
+            found({"A.java": own.replace("KIND", "ObjectInputStream")}), []
+        )
+
+    def test_a_class_named_in_a_text(self):
+        code = """class Errors { static Object read(String text) throws Exception {
+  String[] parts = text.split("#"); MORE
+  Class<?> kind = Class.forName(NAME);
+  return kind.getConstructor(String.class).newInstance(parts[1]); } }
+"""
+        for name, more, count in (
+            ("parts[0]", "", 1),
+            ("parts[0]", "if (!KNOWN.contains(parts[0])) { return null; }", 0),
+            ("text", "", 0),
+            ('"shop.Error"', "", 0),
+        ):
+            entries = found(
+                {"A.java": code.replace("NAME", name).replace("MORE", more)}
+            )
+            self.assertEqual(
+                [(e["class"], e["line"], e["certainty"]) for e in entries],
+                [("code-injection", 3, "check")] * count,
+                name + more,
+            )
+
     def test_the_name_of_the_class(self):
         code = """import java.util.Random; class TokenService {
   long NAME() { return 1000 + new Random().nextInt(100); } }
