@@ -127,6 +127,7 @@ def together(first, second):
     merged.excused = first.excused or second.excused
     merged.builders = first.builders + second.builders
     merged.starts = first.starts or second.starts
+    merged.validators = first.validators | second.validators
     merged.apart = first.apart or second.apart
     merged.keeps = first.keeps | second.keeps
     merged.texts = first.texts + second.texts
@@ -776,7 +777,30 @@ class Flow:
         for name, kinds in known.types.items():
             if kinds and all(self.plain(maker, one, rules) for one in kinds):
                 value = weakness_units.put(value, name, NOTHING)
+        for name, labels in self.checked(facts, known):
+            some = weakness_units.read(value, name)
+            some = weakness_units.cleaned(some, labels)
+            value = weakness_units.put(value, name, some)
         return value
+
+    def checked(self, facts, kind):
+        """(field, rules) that a method of a model such as @field_validator checks."""
+        maker, rules = facts.units[0], self.language(facts.units[0])
+        for number in kind.methods.values() if rules.validators else ():
+            unit = facts.units[number[1] if isinstance(number, tuple) else number]
+            for one in [e for mark in unit.decorators for e in mark]:
+                if one[1][0] != "call":
+                    continue
+                site = self.units[one[1][1]].sites[one[1][2]]
+                names = {
+                    e[1][1] for e in self.solve(maker, site.func) if e[1][0] == "name"
+                }
+                if not names & rules.validators:
+                    continue
+                labels = self.labels(unit, unit.done.get(1, NOTHING), 1)
+                for value, _ in site.args if labels else ():
+                    for text in weakness_units.constants(value):
+                        yield text, labels
 
     def imports(self, path, library):
         module = self.project.names.modules.get(path)
@@ -1206,6 +1230,8 @@ class Flow:
         for value, spread in args:
             if spread:
                 for number in range(position, len(callee.params)):
+                    if callee.params[number] in named:
+                        continue
                     for item, trail in self.inside(value).items():
                         add(found[number], item, trail)
                 continue

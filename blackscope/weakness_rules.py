@@ -145,6 +145,8 @@ class Rules:
     # excused(flow, unit, site, sink): whether something else at this place makes the
     # call harmless, such as a content type that is no page.
     excused: object = None
+    # Decorators of a method that checks the fields of a model which they name.
+    validators: frozenset = frozenset()
 
 
 # A detector can add to the rules of the engine without a flow of its own. It has a dict

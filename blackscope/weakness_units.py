@@ -389,6 +389,7 @@ class Body:
         self.leaving = []  # variables where a loop is left early
         self.owner = None
         self.sites = {}
+        self.nexts = {}
         self.local = set(env)
 
     def run(self, body):
@@ -419,20 +420,19 @@ class Body:
                     unit.holds[number, result] = labels
 
     def parts(self, table, exits, *result):
-        """The same for the names of a parameter such as { url, base }."""
-        if None in exits or not any(
-            n.startswith("parameter ") for n in self.unit.params
-        ):
+        """The same for { url, base } as a parameter, and for data["url"]."""
+        if None in exits or not self.unit.params:
             return
         found = {}
         for number, env in enumerate(exits):
             here = {}
             for value in env.values():
-                for at, base, path, _, _, clean in value if len(value) == 1 else ():
+                for at, base, path, _, _, clean in value:
                     if (
                         base[:2] == ("param", self.unit.id)
                         and len(path) == 1
-                        and not at
+                        and clean
+                        and (at == path or not at and len(value) == 1)
                     ):
                         place = base[2], path[0]
                         here[place] = here.get(place, NOTHING) | clean
@@ -949,6 +949,10 @@ class Body:
                 some = node.args[0]
                 if isinstance(some, Listing) and (holds or node.func.name == "any"):
                     self.assume(some.items[-1], holds)
+            if isinstance(node.func, Attr) and node.func.name in ("some", "every"):
+                self.each(node, holds)
+            if dotted(node.func) == "len" and len(node.args) == 1:
+                self.assume(node.args[0], holds)
             if number is None:
                 return
             name = (dotted(node.func) or "").rpartition(".")[2]
@@ -982,6 +986,26 @@ class Body:
                         place = {"match": -1, "exec": 0}.get(source.func.name)
                         if place is not None:
                             self.label(node, self.tested(number, place, True), 3)
+
+    def each(self, node, holds):
+        """[A, B].some((one) => one === url.origin): what it says about url."""
+        test = node.args[0] if len(node.args) == 1 else None
+        if not isinstance(test, Function) or len(test.parameters) != 1:
+            return
+        body, name = test.body, test.parameters[0][0]
+        if len(body) != 1 or name in self.env:
+            return
+        given = getattr(body[0], "value", None) if type(body[0]) is Return else body[0]
+        if given is None:
+            return
+        listed = read(self.value(node.func.base), EVERY)
+        if self.visitors(listed):
+            return
+        self.env[name] = listed
+        self.value(given)
+        self.assume(given, holds)
+        if self.env is not None:
+            self.env.pop(name, None)
 
     def fields(self, node):
         """(name, value) of the variables in an object that is written in a call."""
@@ -1559,8 +1583,17 @@ class Body:
             value = union(*values) if values else NOTHING
             if value:
                 base = self.value(node.func.base)
-                self.fill(node.func.base, (EVERY,), value, base)
+                self.fill(node.func.base, (self.next(node, base),), value, base)
         return result
+
+    def next(self, node, base):
+        """The place that parts.append(x) fills, if the list was written here."""
+        if node.func.name not in ("append", "push", "extend"):
+            return EVERY
+        if id(node) not in self.nexts:
+            places = [int(e[0][0]) for e in base if e[0] and e[0][0].isdecimal()]
+            self.nexts[id(node)] = str(max(places) + 1) if places else EVERY
+        return self.nexts[id(node)]
 
     def handed(self, node, args, result):
         """fill(box, x): what the function puts into a list or an object made here."""

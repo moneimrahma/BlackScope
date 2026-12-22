@@ -301,6 +301,26 @@ app.get("/d", async (req, res) => {
   await fetch(url); // fine
 });
 
+const HOME = process.env.HOME_URL;
+const HELP = process.env.HELP_URL;
+
+function near(url) {
+  const parsed = new URL(url);
+  if (![HOME, HELP].some((u) => new URL(u).origin === parsed.origin)) return HOME;
+  return url;
+}
+
+app.get("/n", (req, res) => {
+  res.redirect(near(String(req.query.next)));
+});
+
+app.get("/f", (req, res) => {
+  const url = String(req.query.next);
+  const parsed = new URL(url);
+  if (![HOME, req.query.home].some((u) => new URL(u).origin === parsed.origin)) return;
+  res.redirect(url); // problem
+});
+
 function fill(box, value) {
   box.cmd = value;
 }

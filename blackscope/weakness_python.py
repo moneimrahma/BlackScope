@@ -184,6 +184,11 @@ def begins(flow, unit, site, argument, holds, depth):
     return frozenset(("path-traversal", "ssrf", "open-redirect"))
 
 
+def routed(flow, unit, site, argument, holds, depth):
+    """url_map.bind(host).allowed_methods(path): the application has such a page."""
+    return frozenset(("ssrf", "open-redirect")) if holds and argument == 0 else NOTHING
+
+
 SPECIAL = {
     "re.sub": replaced(1),
     "re.compile().sub": replaced(0),
@@ -201,6 +206,7 @@ SPECIAL = {
     "httpx.AsyncClient": client("httpx"),
 }
 PROOFS = {
+    "*.allowed_methods": routed,
     "*.startswith": begins,
     "re.fullmatch": matched(1, True),
     "re.match": matched(1, False),

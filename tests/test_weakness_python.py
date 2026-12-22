@@ -366,6 +366,7 @@ def other():
 def scan(files):
     with tempfile.TemporaryDirectory() as folder:
         for name, text in files.items():
+            Path(folder, name).parent.mkdir(exist_ok=True)
             Path(folder, name).write_text(text)
         return weakness_scan.scan(folder)
 
@@ -393,8 +394,146 @@ class Marked(unittest.TestCase):
     def test_helpers_that_fill_and_checks_that_prove_too_little(self):
         self.check({"app.py": ROUND})
 
+    def test_code_that_is_safe_in_another_way(self):
+        self.check({"app.py": SAFE, "shop/addresses.py": ADDRESSES})
+
     def test_django_with_checks_in_another_file(self):
         self.check({"shop.py": DJANGO, "util.py": CHECKS})
+
+
+SAFE = """import hashlib
+import subprocess
+import sys
+from collections import namedtuple
+from urllib.parse import urlparse
+
+from fastapi import FastAPI
+from flask import Flask, Response, current_app, redirect, request, url_for
+from pydantic import BaseModel, field_validator
+
+import places
+from shop import addresses
+
+app = Flask(__name__)
+api = FastAPI()
+Meta = namedtuple("Meta", "path, title")
+
+
+def known(name):
+    return name in {"en", "de"}
+
+
+class Signup(BaseModel):
+    name: str
+    language: str = "en"
+
+    @field_validator("language")
+    @classmethod
+    def valid_language(cls, value):
+        if not known(value):
+            raise ValueError("no")
+        return value
+
+
+@api.post("/signup")
+def signup(data: Signup):
+    open("/srv/shop/" + data.language)  # fine
+    open("/srv/shop/" + data.name)  # problem
+
+
+@app.post("/upload")
+def upload():
+    name = request.files["file"].filename
+    place = "/tmp/" + hashlib.md5(name.encode()).hexdigest()
+    meta = Meta(path=place, title=name)
+    meta = meta._replace(title=name.strip())
+    open(meta.path)  # fine
+    open(meta.title)  # problem
+
+
+@app.get("/run")
+def run():
+    command = [sys.executable]
+    command.extend(["-I", "shop.py"])
+    command.append(request.args["name"])
+    subprocess.run(command)  # fine
+    command = ["sh"]
+    command.append("-c")
+    command.append(request.args["name"])
+    subprocess.run(command)  # problem
+
+
+@app.get("/text")
+def text():
+    return Response(request.args["name"], content_type="text")  # fine
+
+
+@app.get("/back")
+def back():
+    targets = [request.args.get("next")]
+    targets += [request.referrer]
+    return redirect(addresses.first(*targets, fallback=url_for("text")))  # fine
+
+
+@app.get("/on")
+def on():
+    return redirect(places.safe_redirect_target(request.args.get("next")))  # fine
+
+
+@app.get("/same")
+def same():
+    target = request.args.get("next") or url_for("text")
+    adapter = current_app.url_map.bind(urlparse(request.host_url).netloc)
+    if not len(adapter.allowed_methods(target)):
+        target = url_for("text")
+    return redirect(target)  # fine
+"""
+ADDRESSES = """from urllib.parse import urlparse
+
+
+def _clean(url):
+    url = url.strip()
+    for c in ("\\t", "\\r"):
+        url = url.replace(c, "")
+    return url
+
+
+def _allowed(url, hosts):
+    url = _clean(url)
+    if not url:
+        return False
+    if url.startswith("///"):
+        return False
+    info = urlparse(url)
+    if not info.netloc and info.scheme:
+        return False
+    scheme = info.scheme
+    return (not info.netloc or info.netloc in hosts) and (
+        not scheme or scheme in ["http", "https"]
+    )
+
+
+def one(url, hosts, fallback=None):
+    if url is not None:
+        url = url.strip()
+    if not url:
+        return fallback
+    normal = _clean(url)
+    turned = _clean(url.replace("\\\\", "/"))
+    if _allowed(normal, hosts) and _allowed(turned, hosts):
+        return normal
+    return fallback
+
+
+def first(*candidates, hosts=(), fallback=""):
+    for candidate in candidates:
+        if not candidate:
+            continue
+        result = one(candidate, hosts)
+        if result is not None:
+            return result
+    return fallback
+"""
 
 
 UNSEEN = """import subprocess
@@ -446,6 +585,20 @@ app = Flask(__name__)
 
 def fill(box, value):
     box["cmd"] = value
+
+
+def sent(text, box):
+    if box["name"] not in ("red", "blue"):
+        return False
+    return True
+
+
+@app.get("/s")
+def said():
+    name = request.args["name"]
+    if sent("x", box={"name": name}):
+        os.system("ls " + name)  # fine
+    os.system("ls " + name)  # problem
 
 
 def more(parts, value):
