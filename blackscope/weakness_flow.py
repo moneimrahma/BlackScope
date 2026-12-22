@@ -35,6 +35,7 @@ from .weakness_units import (
     WITHIN,
     cleaned,
     entry,
+    led,
 )
 
 NAME = "flow"
@@ -198,12 +199,25 @@ def add(found, key, trail):
     known = found.get(key)
     if known is None:
         if len(found) >= MAX_KNOWN:
-            # Room for input is worth more than one more thing a value can be.
-            if len(found) >= MAX_VALUE or key[1][0] not in ("input", "param"):
+            # Room for input is worth more than one more thing a value can be. The
+            # fields of an object are not ways that a value can be.
+            if key[0]:
+                if len(found) >= weakness_units.MAX_FIELDS:
+                    return
+            elif len(found) >= MAX_VALUE or key[1][0] not in ("input", "param"):
                 return
         found[key] = trail
     elif len(trail) < len(known):
         found[key] = trail
+
+
+def covered(table, key):
+    """Whether the same input reaches the same place with fewer checks already."""
+    item, *rest = key
+    return any(
+        known[:5] == item[:5] and known[5] < item[5] and other == rest
+        for known, *other in table
+    )
 
 
 def longer(trail, *steps):
@@ -883,7 +897,7 @@ class Flow:
                     base,
                     path2,
                     exact2,
-                    (lead + lead2)[: weakness_units.MAX_LEAD] if lead else lead2,
+                    led(lead, lead2) if lead else lead2,
                     clean | clean2 if clean else clean2,
                 )
                 return
@@ -899,7 +913,7 @@ class Flow:
                 base,
                 path2,
                 exact and exact2,
-                (lead + lead2)[: weakness_units.MAX_LEAD],
+                led(lead, lead2),
                 clean | clean2,
             )
 
@@ -1371,20 +1385,26 @@ class Flow:
                 key = base[1], base[2], place[0]
                 left = ("param", "input") if self.language(unit).apart else ("param",)
                 put = {
-                    ((*place[1:], *e[0]), *e[1:]): trail
+                    ((*place[1:], *e[0])[: weakness_units.MAX_PATH], *e[1:]): trail
                     for e, trail in value.items()
                     if e[1][0] not in left
                 }
                 self.writers[key].add(self.unit)
                 self.grow(self.fields, key, put, "field", *key)
             if base[0] == "param":
-                put = {((*place, *e[0]), *e[1:]): t for e, t in value.items()}
+                put = {
+                    ((*place, *e[0])[: weakness_units.MAX_PATH], *e[1:]): t
+                    for e, t in value.items()
+                }
                 key = base[1], base[2]
                 self.grow(self.effects, key, put, "effects", base[1])
         for one in target:
             if one[1][0] == "call" and one[1][1] == unit.id and not one[0]:
                 place = (*one[2], *path)[: weakness_units.MAX_PATH]
-                put = {((*place, *e[0]), *e[1:]): t for e, t in value.items()}
+                put = {
+                    ((*place, *e[0])[: weakness_units.MAX_PATH], *e[1:]): t
+                    for e, t in value.items()
+                }
                 key = one[1][1], one[1][2]
                 self.grow(self.results, key, put, "call", *key)
 
@@ -1886,6 +1906,11 @@ class Flow:
         if base[0] == "param":
             key = item, sink, place
             table = self.sinks[base[1]]
+            if key not in table and covered(table, key):
+                return
+            if key not in table and len(table) >= MAX_VALUE * 4:
+                for known in [k for k in table if covered(table, k)]:
+                    del table[known]
             if key not in table and len(table) >= MAX_VALUE * 4:
                 self.project.partial(base[1][0], "too-complex")
             elif key not in table:

@@ -637,7 +637,7 @@ class Flow(weakness_flow.Flow):
         place = *at, *at2
         if len(place) > weakness_units.MAX_PATH:
             return ()  # not known in such detail, and the whole object is not input
-        lead = (lead + lead2)[: weakness_units.MAX_LEAD]
+        lead = weakness_units.led(lead, lead2)
         clean = clean | clean2 if clean and clean2 else clean or clean2
         return ((place, base, path2, exact and exact2, lead, clean),)
 

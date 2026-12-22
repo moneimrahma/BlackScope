@@ -215,6 +215,37 @@ class Inside(Flow):
                 ("xss", "b.js", 2),
             )
 
+    def test_files_that_are_read_to_the_end(self):
+        """found() fails where a file is read in part only."""
+        names = [f"'n{n}': make('{n}')" for n in range(150)]
+        self.check(
+            {
+                "icons.ts": (
+                    "import { make } from 'icons'\n"
+                    f"export const icons = {{ {', '.join(names)}, last: location.hash }}\n"
+                    "document.body.innerHTML = icons.last\n"
+                    "document.body.innerHTML = icons.n1\n"
+                ),
+                "merge.ts": (
+                    "const texts = {}\n"
+                    "function merge(old, given) {\n  const all = { ...old }\n"
+                    "  for (const [key, one] of Object.entries(given)) {\n"
+                    "    all[key] = old[key] ? merge(old[key], one) : one\n  }\n"
+                    "  return all\n}\n"
+                    "export async function load(name) {\n"
+                    "  texts[name] = merge(texts, await (await fetch('/a')).json())\n}\n"
+                ),
+                "words.ts": (
+                    "function text(node) {\n"
+                    "  return node.word ? node.word : text(node.left) + ' ' + text(node.right)\n}\n"
+                    "export function go() {\n"
+                    "  document.body.innerHTML = '<p>' + text(JSON.parse(location.hash))\n}\n"
+                ),
+            },
+            ("xss", "icons.ts", 3),
+            ("xss", "words.ts", 5),
+        )
+
     def test_state_and_messages(self):
         self.check(
             {
