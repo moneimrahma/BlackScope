@@ -80,7 +80,7 @@ WEAK = frozenset("user users auth authenticated login session token jwt signed".
 WRITES_LOG = frozenset(
     "log logger logging slog zap logrus print printf println".split()
 )
-HOLDERS = frozenset(("context.Context", "net/http.Request"))
+ADDRESS_TYPES = frozenset(("", "string", "net.IP", "net/netip.Addr"))
 LEAVES = frozenset("abort panic fatal fatalf exit goexit".split())
 REFUSES = frozenset(
     "unauthorized forbidden unauthenticated unauthorised notauthorized accessdenied "
@@ -767,9 +767,9 @@ class Body:
             near |= tokens(self.function.name)
         if isinstance(node.func, go.Select):
             near |= tokens(getattr(node.func.base, "name", "") or "")
-        # A context may hold the address as well, and much else.
+        # A context or a whole request may hold the address as well, and much else.
         addressed = any(
-            ADDRESS in labels and (strip(arg.type) or ("", ""))[1] not in HOLDERS
+            ADDRESS in labels and (strip(arg.type) or ("", ""))[1] in ADDRESS_TYPES
             for arg, labels in zip(node.args, args, strict=False)
         )
         if addressed and LIMITS & near:
