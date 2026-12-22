@@ -121,6 +121,14 @@ func keys() {
             ["P-224", "P-256", "P-384", None, None],
         )
 
+    def test_methods_of_a_type_from_another_file(self):
+        self.check("""
+func (s *remote) sign() { s.key.Sign(rand.Reader, digest, crypto.SHA256) }
+func (s *remote) start() {
+	s.key, _ = rsa.GenerateKey(rand.Reader, 2048) //= RSA q sign
+}
+""")
+
     def test_keys_made_by_hand(self):
         entries = self.check("""
 func f() {

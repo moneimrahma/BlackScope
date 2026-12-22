@@ -356,8 +356,6 @@ def made_by_hand(name, args, named):
         return args[0]
     kind, algorithm, data = TYPES[name]
     uses = [use for item in things(named.get("Curve"), CURVE) for use in item.uses]
-    for use in uses:
-        use.loose = False
     return Thing(kind, algorithm, tuple(uses), dict(data))
 
 
