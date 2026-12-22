@@ -36,6 +36,9 @@ EXAMPLE_DIGESTS = {
     "findings.md": "54e284c047ec187b6604f44db69829b66e0cd0c3d53bfecadbf6860ac0b85185",
     "findings.sarif": "e8b6943f30bd006d6641c7f7ca1beca732300c0f526726f3b81bcec7fba3596a",
 }
+SCAN_TEXT = re.compile(
+    rb"\s*(?:[0-9a-f]{32}  code scan of |FIX (?:PLAN|BRIEF: [^\n]*)\n\nWHAT THIS TEXT IS\n)"
+)
 PRIVATE_FIELDS = (
     {"owner", "reference", "assets", "activities"},
     {"assessment_id", "authorization"},
@@ -85,6 +88,7 @@ def check_file(path, data):
         ),
         "Possible private Markdown export",
     )
+    check(not SCAN_TEXT.match(data), "Possible private scan summary or fix brief")
     if data.removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"{"):
         try:
             record = json.loads(data)
