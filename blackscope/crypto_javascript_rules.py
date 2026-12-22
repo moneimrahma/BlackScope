@@ -602,7 +602,9 @@ def protocol(asked, value, place):
     for text in asked.texts(value):
         name = catalog.version(METHOD.sub("", text))
         if name and ALGORITHMS[name][0]:
-            asked.report(name, place=place)
+            lowest = asked.api.endswith("minVersion") and name != "TLS 1.1"
+            note = catalog.NEWER_TOO if lowest else None
+            asked.report(name, place=place, note=note)
         else:
             newer = True
     return newer

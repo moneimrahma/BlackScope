@@ -12,10 +12,12 @@ from .crypto_flow import (
     Assign,
     Attr,
     Block,
+    Branch,
     Call,
     Class,
     Const,
     Either,
+    Exit,
     Function,
     Group,
     Import,
@@ -26,6 +28,7 @@ from .crypto_flow import (
     Other,
     Return,
     Table,
+    Try,
     Typed,
 )
 from .crypto_javascript_tokens import KINDS, NUMBER, PATTERN, TEXT
@@ -34,6 +37,7 @@ STRING, DIGITS, REGULAR = KINDS[TEXT], KINDS[NUMBER], KINDS[PATTERN]
 MAX_DEPTH = 120  # expressions and statements inside each other
 MAX_HEIGHT = 200  # nodes below a node, such as the calls of one long chain
 MAX_FUNCTIONS = 60  # functions inside each other
+MAX_CASES = 32  # cases of a switch that run into each other
 LEVELS = (
     ("**",),
     ("*", "/", "%"),
@@ -87,6 +91,13 @@ def is_name(what):
     return what[:1].isalpha() and what[-1] != " " or what[:1] in ("$", "_", "#")
 
 
+def leaves(body):
+    """Whether the last statement always goes somewhere else."""
+    while body and isinstance(body[-1], Block) and body[-1].always:
+        body = body[-1].body
+    return bool(body) and isinstance(body[-1], (Exit, Return))
+
+
 class Reader:
     def __init__(self, tokens):
         self.tokens = tokens
@@ -101,6 +112,7 @@ class Reader:
         self.later, self.spilled, self.hoisted = [], [], []
         self.unclear = self.nested = False
         self.inside, self.wide = 0, []  # inner blocks, and the var names in them
+        self.cases = {}  # case and default by id: the node, whether it is default
         self.heritage = 0, -1  # where the last class header was looked for
 
     def read(self):
@@ -190,7 +202,7 @@ class Reader:
         return body
 
     def scope(self, body):
-        return self.low(Block(body=body, scoped=True), self.height + 1)
+        return self.low(Block(body=body, scoped=True, always=True), self.height + 1)
 
     def statement(self, end):
         self.depth += 1
@@ -227,7 +239,21 @@ class Reader:
         node = self.expression(end)
         if self.i < end and not self.fresh[self.i] and what[self.i] not in ENDS:
             self.unclear = True
-        return node
+        return self.maybe(node)
+
+    @staticmethod
+    def maybe(node):
+        """a && b, a || b and a ? b : c as statements: not every part runs."""
+        if not isinstance(node, Either):
+            return node
+        first, *rest = node.items
+        tested = isinstance(first, Other) and first.quiet
+        if not rest or isinstance(first, Other) and not tested:
+            return node
+        if not tested:
+            return Branch(first=[first], paths=[rest])
+        paths = [[item] for item in rest]
+        return Branch(first=[first], paths=paths, complete=len(rest) > 1)
 
     def braces(self):
         end = self.match[self.i]
@@ -304,7 +330,7 @@ class Reader:
         if not names and not braces and not types:
             return Import(*place, "import of " + module, module, module)
         items += [Import(*place, n, module + t, module) for n, t in names]
-        return Block(body=items) if items else None
+        return Block(body=items, always=True) if items else None
 
     def imported(self, i, end, kinds):
         """The names in the braces of an import, with what they stand for."""
@@ -600,25 +626,25 @@ class Reader:
         self.inside += 1
         node = self.statement(end)
         self.inside -= 1
-        spare = self.height
-        return self.low(Block(body=[node] if node else [], scoped=True), spare + 1)
+        return self.scope([node] if node else [])
 
     def _if(self, end):
-        items, height = [], 0
+        tests, paths, height, complete = [], [], 0, False
         while True:
             self.i += 1
-            items.append(self.condition(end))
+            tests.append(self.condition(end))
             height = max(height, self.height)
-            items.append(self.body(end))
+            paths.append([self.body(end)])
             height = max(height, self.height)
             if self.what[self.i] != "else" or self.i >= end:
                 break
             self.i += 1
             if self.what[self.i] != "if":
-                items.append(self.body(end))
-                height = max(height, self.height)
+                paths.append([self.body(end)])
+                height, complete = max(height, self.height), True
                 break
-        return self.low(Block(body=items), height + 1)
+        node = Branch(first=tests, paths=paths, complete=complete)
+        return self.low(node, height + 1)
 
     def _for(self, end):
         what = self.what
@@ -646,6 +672,9 @@ class Reader:
                 self.i += 1
                 items.append(self.expression(close))
         height = self.height
+        # for (start; test; step) begins once. Otherwise each turn sets the variable.
+        start = items if what[self.i] == ";" and self.i < close else []
+        items = [] if start else items
         while what[self.i] == ";" and self.i < close:
             self.i += 1
             if self.i < close and what[self.i] != ";":
@@ -655,14 +684,17 @@ class Reader:
         self.rest(close, items)
         height = self.height
         items.append(self.body(end))
-        return self.low(Block(body=items, scoped=True), max(height, self.height) + 1)
+        loop = Block(body=items, loop=True)
+        node = Block(body=[*start, loop], scoped=True, always=True)
+        return self.low(node, max(height, self.height) + 2)
 
     def _while(self, end):
         self.i += 1
         test = self.condition(end)
         height = self.height
         body = self.body(end)
-        return self.low(Block(body=[test, body]), max(height, self.height) + 1)
+        node = Block(body=[test, body], loop=True)
+        return self.low(node, max(height, self.height) + 1)
 
     def _do(self, end):
         self.i += 1
@@ -672,17 +704,18 @@ class Reader:
             return body
         self.i += 1
         test = self.condition(end)
-        return self.low(Block(body=[body, test]), max(height, self.height) + 1)
+        node = Block(body=[body, test], always=True, loop=True)
+        return self.low(node, max(height, self.height) + 1)
 
     def _try(self, end):
-        what, items, height, caught = self.what, [], 0, []
+        what, parts, height, caught, part = self.what, {}, 0, [], "try"
         self.i += 1
         while self.i < end:
             if what[self.i] == "{":
                 node = self.braces()
                 if caught and isinstance(node, Block):
                     node.body[:0] = caught
-                items.append(node)
+                parts[part] = [node]
                 height, caught = max(height, self.height), []
             if what[self.i] == "catch":
                 self.i += 1
@@ -691,14 +724,19 @@ class Reader:
                         name = Name(*self.at(self.i + 1), what[self.i + 1])
                         caught = [Assign(name.line, name.column, name, None, True)]
                     self.i = self.skip()
+                part = "catch"
             elif what[self.i] == "finally":
                 self.i += 1
+                part = "finally"
             else:
                 break
             if what[self.i] != "{":
                 self.unclear = True
                 break
-        return self.low(Block(body=items), height + 1)
+        handlers = [parts["catch"]] if "catch" in parts else []
+        node = Try(body=parts.get("try", []), handlers=handlers)
+        body = [node, *parts.get("finally", [])]
+        return self.low(Block(body=body, always=True), height + 2)
 
     def _switch(self, end):
         self.i += 1
@@ -708,15 +746,46 @@ class Reader:
             self.unclear = True
             return test
         body = self.braces()
-        return self.low(Block(body=[test, body]), max(height, self.height) + 1)
+        height = max(height, self.height)
+        if not isinstance(body, Block):
+            return self.low(Block(body=[test, body], always=True), height + 1)
+        tests, groups, complete = [test], [], False
+        for node in body.body:
+            if id(node) in self.cases:
+                complete = complete or self.cases[id(node)][1]
+                tests.append(node)
+                if not groups or groups[-1]:
+                    groups.append([])
+            else:
+                (groups[-1] if groups else tests).append(node)
+        node = Branch(first=tests, paths=self.falling(groups), complete=complete)
+        body.body, body.loop = [node], True
+        return self.low(body, height + 2)
+
+    def falling(self, groups):
+        """The statements of each case, with those of the next ones up to a break."""
+        paths = []
+        for number, group in enumerate(groups):
+            path = [*group]
+            for later in groups[number + 1 : number + MAX_CASES]:
+                if leaves(path):
+                    break
+                path += later
+            else:
+                if number + MAX_CASES < len(groups):
+                    self.nested = True
+            paths.append(path)
+        return paths
 
     def _case(self, end):
         self.i += 1
         if self.what[self.i - 1] == "default":
-            node = None
+            node = Other(quiet=True)
+            self.cases[id(node)] = node, True
         else:
             outer, self.chosen = self.chosen, True
             node = Other(items=[self.expression(end)], quiet=True)
+            self.cases[id(node)] = node, False
             self.chosen = outer
         if self.what[self.i] == ":":
             self.i += 1
@@ -733,13 +802,14 @@ class Reader:
 
     def _throw(self, end):
         self.i += 1
-        return self.expression(end)
+        node = self.expression(end)
+        return self.low(Block(body=[node, Exit()], always=True), self.height + 1)
 
     def _jump(self, end):
         self.i += 1
         if is_name(self.what[self.i]) and not self.fresh[self.i]:
             self.i += 1
-        return None
+        return Exit(loop=True)
 
     # Types
 
