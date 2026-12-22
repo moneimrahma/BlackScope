@@ -2,8 +2,11 @@
 
 from . import (
     dependency_check,
+    weakness_access,
     weakness_code,
     weakness_flow,
+    weakness_java,
+    weakness_java_settings,
     weakness_names,
     weakness_settings,
     weakness_unsafe,
@@ -14,12 +17,15 @@ from .crypto_analysis import MAX_SOURCE
 DETECTORS = (
     weakness_names,
     weakness_flow,
+    weakness_java,
+    weakness_java_settings,
     weakness_settings,
     dependency_check,
+    weakness_access,
     weakness_unsafe,
 )
 # The module whose routes(project) lists the Routes. It is a detector as well.
-ROUTES = None
+ROUTES = weakness_access
 GENERATED = True  # read files that say a program wrote them
 MAX_DATA = 32 * 1024 * 1024
 
