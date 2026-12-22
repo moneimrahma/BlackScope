@@ -525,7 +525,8 @@ CLEANERS = {
         ),
         Clean(frozenset((WORKED_OUT,))),
     ),
-    **dict.fromkeys(("flask.url_for", "django.urls.reverse"), Clean(WEB)),
+    # They encode < and quotes in what stands behind the host.
+    **dict.fromkeys(("flask.url_for", "django.urls.reverse"), Clean(WEB | {"xss"})),
     **dict.fromkeys(
         (
             *("urllib.parse.quote", "urllib.parse.quote_plus", "*.urlencode"),
