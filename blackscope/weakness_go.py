@@ -127,7 +127,7 @@ ANY_ORIGIN = "Pages of other sites can open this connection"
 KEPT = re.compile(r"(?i)^(?:key|value|code|hash|id|string|text|data)$")
 DUMMY = re.compile(r"(?i)insecure|invalid|dummy|fake|mock")
 SWITCHES = re.compile(
-    r"(?i)insecure(?!SkipVerify$|IgnoreHostKey$)|skip.?(?:tls|ssl|cert|verif)|"
+    r"(?i)insecure|skip.?(?:tls|ssl|cert|verif)|"
     r"verify.?mode|ignore.?(?:tls|ssl|cert)|(?:tls|ssl|cert)\w*verif|probe|scann|"
     r"latency|health|(?:^|/|_)(?:test|check|ping)"
 )
@@ -504,6 +504,7 @@ class Places:
         for node in walk([inside]):
             names.add(getattr(node, "name", ""))
             names |= {one for one in getattr(node, "names", ()) if isinstance(one, str)}
+        names -= {"InsecureSkipVerify", "InsecureIgnoreHostKey"}
         asked = asked or any(isinstance(n, str) and SWITCHES.search(n) for n in names)
         ssh = "ssh" in api
         what = (
