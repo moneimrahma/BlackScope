@@ -509,6 +509,9 @@ def of_kind(flow, unit, site, argument, holds, depth):
         return NOTHING
     if not holds and "str" in names and names <= SENT:
         return HOSTED | {LISTED}
+    own = [e[1][1:] for e in kinds if e[1][0] == "class"]
+    if holds and len(own) == len(kinds) and not any(map(flow.libraries, own)):
+        return PLACES | {LISTED}  # an object is no path, but its fields can be
     if holds and names <= BOXES:
         return PLACES | {LISTED}
     return EVERYTHING if holds and names <= COUNTS else NOTHING
