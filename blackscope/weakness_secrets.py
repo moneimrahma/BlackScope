@@ -354,8 +354,9 @@ RUST_TESTS = re.compile(r"(\s*)#\[(?:cfg\(test\)|test|tokio::test)")
 WITH_REMARKS = tuple(
     ".go .java .rs .php .c .cc .cpp .h .hpp .cs .kt .kts .swift .scala .gradle".split()
 )
+# A text without an end goes to the end of its line, so that no mark in it counts.
 MARK = re.compile(
-    r"\"(?:\\.|[^\"\\]){0,200}\"|'(?:\\.|[^'\\]){0,200}'|`[^`]{0,200}`|//.*|/\*"
+    r"\"(?:\\.|[^\"\\])*\\?(?:\"|$)|'(?:\\.|[^'\\])*\\?(?:'|$)|`[^`]*(?:`|$)|//.*|/\*"
 )
 COMMENT = re.compile(r"\s*(?:#|//|\*|/\*|<!--|--|;)")
 READS = re.compile(
@@ -373,8 +374,9 @@ def pairs(path, text):
     remark, test, marks = False, None, path.lower().endswith(WITH_REMARKS)
     for line in text.split("\n"):
         opened = remark
-        if marks and len(line) <= MAX_LINE:
-            remark = _remark(line, remark)
+        if marks:
+            # What such a long line opens or closes stays unknown, so reading goes on.
+            remark = len(line) <= MAX_LINE and _remark(line, remark)
         if path.endswith(".rs"):
             mark = RUST_TESTS.match(line)
             if mark and not line.rstrip().endswith("}"):

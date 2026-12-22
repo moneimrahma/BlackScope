@@ -206,6 +206,12 @@ class Secrets(Case):
             with self.subTest(line=line):
                 text = line + '\npassword = "@PASSWORD@"'
                 self.one(text, "secret.value", "check", path, 2)
+        for line in (
+            'var accept = "' + "text/plain, " * 40 + 'image/*"',
+            "/* open\n" + "x" * 30_000 + " */",
+        ):
+            text = line + '\npassword = "@PASSWORD@"'
+            self.one(text, "secret.value", "check", "a.go")
         text = '{"include": "src/*",\n"password": "@PASSWORD@"}'
         self.one(text, "secret.value", "check", "a.json", 2)
 

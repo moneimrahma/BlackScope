@@ -54,6 +54,7 @@ NAME = "unsafe"
 SECRET_RULES = frozenset(("secret-value", "secret-fallback", "signing-key-in-code"))
 MAX_FOLLOWED = 12
 MAX_DEPTH = 50
+MAX_IGNORED = 20_000
 MAX_RULES = 5_000  # in all .gitignore files. Without a rule a result stays certain.
 # These also make fingerprints, where the key is only a label.
 HASHERS = frozenset(("crypto.createHmac", "hmac.new", "hmac.digest"))
@@ -2017,7 +2018,10 @@ def wants(path, head):
 
 def read(file):
     if file.path.rpartition("/")[2] == ".gitignore":
-        return Facts(ignored=file.text()[:20_000])
+        rules = file.text()
+        if len(rules) > MAX_IGNORED:
+            rules = rules[:MAX_IGNORED].rpartition("\n")[0]
+        return Facts(ignored=rules)
     if b"\0" in file.content:
         return None
     facts, known = Facts(), [*texts(file.text(), file.path)]
