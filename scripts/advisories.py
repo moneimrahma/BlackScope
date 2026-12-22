@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import http.client
 import json
+import re
 import tempfile
 import zipfile
 from datetime import UTC, datetime, timedelta
@@ -46,14 +47,38 @@ def packages(inventory):
     return found, skipped
 
 
+def number(version):
+    if not re.fullmatch(r"[0-9]+(\.[0-9]+)*", version):
+        raise ValueError
+    parts = [int(part) for part in version.split(".")]
+    while parts and parts[-1] == 0:
+        parts.pop()
+    return parts
+
+
+def within(events, version):
+    affected = False
+    changes = [(number(at), kind) for event in events for kind, at in event.items()]
+    for at, kind in sorted(changes):
+        if kind == "introduced" and at <= version:
+            affected = True
+        elif (kind == "fixed" and at <= version) or (
+            kind == "last_affected" and at < version
+        ):
+            affected = False
+    return affected
+
+
 def affects(entry, version):
-    if version in entry.get("versions", []):
+    """Count anything that cannot be decided, such as a prerelease bound, as a hit."""
+    listed = entry.get("versions", [])
+    ranges = [r["events"] for r in entry.get("ranges", []) if r["type"] != "GIT"]
+    if version in listed or not (listed or ranges):
         return True
-    events = [
-        event for block in entry.get("ranges", []) for event in block.get("events", [])
-    ]
-    closed = any("fixed" in event or "last_affected" in event for event in events)
-    return not entry.get("versions") or not closed
+    try:
+        return any(within(events, number(version)) for events in ranges)
+    except ValueError:
+        return True
 
 
 def match(archive, wanted):

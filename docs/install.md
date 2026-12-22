@@ -64,7 +64,13 @@ If you installed with `pip` before, remove that copy first with
 ## Going back to an older version
 
 The script refuses a commit that does not follow the installed one. If you
-accept the risk, add `--allow-downgrade`. Version 0.2.0 reads today's records
+accept the risk, add `--allow-downgrade`.
+
+Commits before 0.3.0 have no install script. To run one of those, remove the
+current program as shown below, check out the old commit and use the commands
+under [Develop](#develop) up to the second `pip install`.
+
+Version 0.2.0 reads today's records
 and respects withdrawn and removed ones. Version 0.1.0 refuses all of them.
 Neither changes them, and they work again after you return.
 
