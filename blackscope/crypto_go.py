@@ -222,7 +222,7 @@ def single(rule):
 def loaded(purpose=None):
     def rule(asked):
         asked.hint(asked.api.rpartition(".")[0], LOADED_KEY, LOADED)
-        return pair(Thing(KEY, None, data={}))
+        return pair(Thing(KEY, None, data={"loaded": True}))
 
     return rule
 
