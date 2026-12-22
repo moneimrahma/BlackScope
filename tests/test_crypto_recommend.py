@@ -726,14 +726,21 @@ class PrintedLines(unittest.TestCase):
 
         self.assertEqual(run("hashlib.sha256(data)").digest_size, 32)
         value = run("hmac.new(secret, data, hashlib.sha256)").hexdigest()
-        self.assertTrue(run("hmac.compare_digest")(value, value))
+        compare = run("hmac.compare_digest")
+        self.assertTrue(compare(value.encode(), value.encode()))
+        self.assertFalse(compare(value.encode(), "é".encode()))
+        with self.assertRaises(TypeError):
+            compare(value, "é")
         run("hashlib.scrypt(password.encode(), salt=os.urandom(16), n=2**14, r=8, p=1)")
         n, r = 2**15, 8
         settings = {"salt": os.urandom(16), "n": n, "r": r, "p": 1}
         with self.assertRaises(ValueError):
             hashlib.scrypt(b"x", **settings)
-        limit = run("2 * 128 * n * r", n=n, r=r)
+        limit = run("min(2 * 128 * n * r, 2**31 - 1)", n=n, r=r)
         self.assertEqual(len(hashlib.scrypt(b"x", maxmem=limit, **settings)), 64)
+        self.assertEqual(
+            run("min(2 * 128 * n * r, 2**31 - 1)", n=2**20, r=8), 2**31 - 1
+        )
 
 
 class Guide(unittest.TestCase):
