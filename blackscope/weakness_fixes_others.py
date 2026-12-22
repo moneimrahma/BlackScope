@@ -24,6 +24,7 @@ SOURCES = {
     "go-template": ("Go, html/template", PKG + "html/template"),
     "go-hmac": ("Go, crypto/hmac", PKG + "crypto/hmac"),
     "go-rand": ("Go, crypto/rand", PKG + "crypto/rand"),
+    "go-xml": ("Go, encoding/xml", PKG + "encoding/xml"),
     "go-json": ("Go, encoding/json", PKG + "encoding/json"),
     "go-url": ("Go, net/url", PKG + "net/url"),
     "go-os": ("Go, os", PKG + "os"),
@@ -53,6 +54,10 @@ SOURCES = {
     "java-filter": (
         "Java 25, ObjectInputFilter",
         JAVA + "java.base/java/io/ObjectInputFilter.html",
+    ),
+    "java-xml": (
+        "Java 25, DocumentBuilderFactory",
+        JAVA + "java.xml/javax/xml/parsers/DocumentBuilderFactory.html",
     ),
     "java-random": (
         "Java 25, SecureRandom",
@@ -485,6 +490,23 @@ private static final Map<String, String> TARGETS = Map.of("home", "/", "settings
 return "redirect:" + TARGETS.getOrDefault(next, "/");
 """,
             "java-uri",
+        ),
+    },
+    "close-xml-parser": {
+        "java": fix(
+            "Set ACCESS_EXTERNAL_DTD to an empty text on the factory, before it makes a parser. SAXReader, SAXBuilder and XMLReader have setFeature: set disallow-doctype-decl to true there. For XMLInputFactory set SUPPORT_DTD to false.",
+            """\
+var factory = DocumentBuilderFactory.newInstance();
+factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+var document = factory.newDocumentBuilder().parse(stream);
+""",
+            "java-xml",
+        ),
+        "go": fix(
+            "Read the text with encoding/xml, which loads nothing from other places. In bindings of libxml2, leave the options for entities and document types off.",
+            "",
+            "go-xml",
         ),
     },
     "replace-unsafe-loader": {

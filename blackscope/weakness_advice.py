@@ -30,6 +30,7 @@ SOURCES = {
     "cwe-79": ("CWE-79, cross-site scripting", CWE + "79.html"),
     "cwe-601": ("CWE-601, open redirect", CWE + "601.html"),
     "cwe-502": ("CWE-502, unsafe deserialization", CWE + "502.html"),
+    "cwe-611": ("CWE-611, outside XML entities", CWE + "611.html"),
     "cwe-862": ("CWE-862, missing authorization", CWE + "862.html"),
     "cwe-863": ("CWE-863, incorrect authorization", CWE + "863.html"),
     "cwe-269": ("CWE-269, improper handling of rights", CWE + "269.html"),
@@ -350,6 +351,24 @@ ADVICE = {
             "Do not check the data after the unsafe loader has read it. The code would already have run.",
         ),
         ("cwe-502",),
+    ),
+    "close-xml-parser": Advice(
+        "unsafe-deserialization",
+        (611,),
+        HIGH,
+        "An XML text from a stranger can read files of your server.",
+        "Forbid document types in the XML parser",
+        "The app reads XML from outside with a parser that also loads what the text points to.",
+        "A stranger could read files of your server, or make it send requests to machines inside your network.",
+        "Switch off document types before the first text is read. Then the parser refuses every text that defines entities of its own.",
+        "Find out who can send this XML, and whether any real sender uses a document type.",
+        ("A sender whose XML begins with a document type is refused afterwards.",),
+        "Load a normal XML text and compare the result with before. Then load one with a document type: it must be refused with an error. "
+        + OWN_DATA,
+        (
+            "Do not look for the word ENTITY in the text. It can be written in another encoding.",
+        ),
+        ("cwe-611",),
     ),
     "check-sign-in": Advice(
         "missing-sign-in-check",

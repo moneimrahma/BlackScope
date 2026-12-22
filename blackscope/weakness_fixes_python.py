@@ -19,6 +19,8 @@ SOURCES = {
     "python-tarfile": ("Python, tarfile", LIBRARY + "tarfile.html"),
     "python-zipfile": ("Python, zipfile", LIBRARY + "zipfile.html"),
     "python-urllib-parse": ("Python, urllib.parse", LIBRARY + "urllib.parse.html"),
+    "lxml": ("lxml, parsing", "https://lxml.de/parsing.html"),
+    "python-xml": ("Python, XML security", LIBRARY + "xml.html"),
     "python-pickle": ("Python, pickle", LIBRARY + "pickle.html"),
     "python-hmac": ("Python, hmac", LIBRARY + "hmac.html"),
     "python-secrets": ("Python, secrets", LIBRARY + "secrets.html"),
@@ -435,6 +437,19 @@ return redirect(target)
             "starlette-responses",
         ),
         "python": fix(TARGET, LOCAL_TARGET, "python-urllib-parse"),
+    },
+    "close-xml-parser": {
+        "python": fix(
+            "Read the text with xml.etree.ElementTree, which loads nothing from other places. In lxml, pass a parser that does not resolve entities.",
+            """\
+from lxml import etree
+
+parser = etree.XMLParser(resolve_entities=False, no_network=True)
+root = etree.fromstring(text, parser)
+""",
+            "python-xml",
+            "lxml",
+        ),
     },
     "replace-unsafe-loader": {
         "yaml": fix(
