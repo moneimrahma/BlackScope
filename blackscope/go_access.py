@@ -288,7 +288,9 @@ class Reader:
             given = tuple(switch(arg) for arg in args)
             for function in [*item][:4]:
                 own = (NOTHING, *given) if function.node.receiver else given
-                found.join(self.look(function, own if any(given) else ()))
+                seen = self.look(function, own if any(given) else ())
+                found.join(seen)
+                found.through = {**seen.through, **found.through}
             skipped(found, item)
             if not last and not self.tells(item[0]) and self.elsewhere(found, item[0]):
                 found.signed = found.role = found.owner = False
