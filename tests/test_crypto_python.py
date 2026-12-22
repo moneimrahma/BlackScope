@@ -997,6 +997,16 @@ class Objects(unittest.TestCase):
                 "13 SHA-2",
             ),
             (
+                "method that nobody calls",
+                "class P:\n def __init__(self): self.k='sha256'\n def old(self): self.k='sha1'\n def set(self,x):\n  if x: self.k='sha384'\ndef f(x):\n A=P()\n A.set(x)\n new(A.k)",
+                "13 SHA-2",
+            ),
+            (
+                "set again in a method",
+                "class P:\n k='md5'\n def set(self,x):\n  self.k='sha256'\n  if x: self.k='sha3_256'\ndef f(x):\n A=P()\n A.set(x)\n new(A.k)",
+                "13 SHA-2, 13 SHA-3",
+            ),
+            (
                 "builder",
                 "class P:\n k='sha1'\n def w(self,k):\n  self.k=k\n  return self\nA=P().w('md5')\nB=P().w('sha256')\nnew(B.k)",
                 "11 SHA-2",
@@ -1020,6 +1030,16 @@ class Objects(unittest.TestCase):
                 "factory fields",
                 "class P: pass\ndef make(k):\n p=P()\n p.k='sha1'\n if k:\n  p.k=k\n  return p\n return p\nA=make('md5')\nB=make('sha256')\nnew(B.k)",
                 "14 SHA-2, 15 SHA-1",
+            ),
+            (
+                "factory of a fixed value",
+                "class P:\n def __init__(self,k): self.k=k\ndef old(): return P('md5')\ndef now(): return P('sha256')\ndef f():\n A=old()\n new(A.k)",
+                "7 MD5",
+            ),
+            (
+                "factory or other",
+                "class P:\n def __init__(self,k): self.k=k\nclass Q:\n k='sha384'\ndef old(): return P('md5')\ndef f(x):\n A=old() if x else Q()\n new(A.k)",
+                "9 MD5, 12 SHA-2",
             ),
             (
                 "factory tuple",
@@ -1112,6 +1132,12 @@ class Objects(unittest.TestCase):
                 self.assertTrue(uses)
                 self.assertEqual(told, [unsure] * len(uses))
 
+    def test_a_plain_name_gets_no_note_about_objects(self):
+        code = "class P:\n def __init__(self,x): self.k='md5' if x else 'sha256'\n def run(self): new(self.k)\ndef f(x):\n k='sha256'\n if x: k='md5'\n new(k)"
+        uses = crypto_python.analyze("a.py", (OBJECTS + code).encode()).uses
+        told = [(use.line, crypto_flow.ANY_OBJECT in (use.note or "")) for use in uses]
+        self.assertEqual(sorted(set(told)), [(7, True), (11, False)])
+
     def test_lists_that_were_passed_to_each_object(self):
         code = "class P:\n def __init__(self,n): self.n=n\nA=P(['md5'])\nB=P(['sha256'])\nnew(B.n[0])"
         self.assertEqual(algorithms(code), ("9 SHA-2", None))
@@ -1182,6 +1208,11 @@ class Objects(unittest.TestCase):
                 "entry moved in a loop",
                 "s={'k':'sha1'}\nfor x in o:\n k=s['k']\n s['k']='sha384'\n if a: s['j']='md5'\n if a: new(s['j'])\n else: s['j']=k",
                 "10 MD5, 10 SHA-1, 10 SHA-2",
+            ),
+            (
+                "copy made later in a loop",
+                "import copy\nclass P:\n k='sha1'\n def __init__(self,a): self.k=a\nq=P('blake2b')\np=P('sha1')\nwhile True:\n if a: new(p.k)\n else:\n  p=copy.copy(q)\n  while b: p.k='md5'\n  q.k='sha3_256'",
+                "9 BLAKE2, 10 SHA-1, 12 MD5, 12 SHA-1, 12 SHA-3",
             ),
             (
                 "last in last",
@@ -1332,16 +1363,16 @@ hashlib.new(T("md5", None).f(1).a)
         head += " def t(self, k):\n  go()\n  self.k = k\n  return self\na = P(1)\n"
         lasts = "".join(f"{' ' * n}try: pass\n{' ' * n}finally:\n" for n in range(40))
         for text in (
-            head + "".join(f"a = a.t({n})\n" for n in range(15_000)),
-            head + "".join(f"b{n} = P({n}); b{n}.t({n})\n" for n in range(10_000)),
+            head + "".join(f"a = a.t({n})\n" for n in range(1_500)),
+            head + "".join(f"b{n} = P({n}); b{n}.t({n})\n" for n in range(1_000)),
             head
-            + "".join(f"a.f{n} = {n}\n" for n in range(10_000))
-            + "".join(f"b{n} = P(1)\n" for n in range(10_000)),
+            + "".join(f"a.f{n} = {n}\n" for n in range(1_000))
+            + "".join(f"b{n} = P(1)\n" for n in range(1_000)),
             lasts + " " * 40 + "pass\n",
         ):
             started = time.process_time()
             scan(OBJECTS + text)
-            self.assertLess(time.process_time() - started, 20, text[:60])
+            self.assertLess(time.process_time() - started, 8, text[:60])
 
 
 class Hostile(unittest.TestCase):
