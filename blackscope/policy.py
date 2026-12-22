@@ -139,6 +139,41 @@ def authorize(record, at, *, live=False):
         )
 
 
+def permit_findings(record, at):
+    """Allow holding imported findings. This never permits collection."""
+    exact(
+        record,
+        (
+            "organization",
+            "owner",
+            "reference",
+            "activities",
+            "starts",
+            "expires",
+            "disclosure",
+            "status",
+        ),
+    )
+    for name in ("organization", "owner", "reference"):
+        value = record[name]
+        require(
+            isinstance(value, str)
+            and value.isprintable()
+            and len(value) <= 200
+            and value.strip()
+        )
+    require(record["status"] == "approved", "Owner approval required")
+    require(
+        record["activities"] == ["hold-imported-findings"],
+        "This permission does not cover holding imported findings",
+    )
+    require(record["disclosure"] in ("private", "separate-approval"))
+    require(
+        timestamp(record["starts"]) <= at < timestamp(record["expires"]),
+        "Authorization not currently valid",
+    )
+
+
 def scope(record, asset):
     require(
         host(asset) in record["assets"] and asset not in record["exclusions"],

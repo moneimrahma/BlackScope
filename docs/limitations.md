@@ -11,7 +11,8 @@
   Checks are not atomic with I/O. Use one writer. Deletion can be interrupted,
   retains the ID and does not erase backups or original inputs.
 - One asset per snapshot. No raw responses, scoring, automatic validation of
-  claims, false-positive adjudication, SARIF, historical database or automatic retests.
+  claims, historical database or automatic retests. [Imported findings](findings.md)
+  are reviewed by people and are never tested by BlackScope.
   Comparisons use record times, not verified real-world observation times.
   A new marker may reflect a different cookie, response or operator judgment.
   Privacy notices, version minimization, retention and logout behavior are

@@ -150,6 +150,10 @@ REASONS = {
         "Only a demo can shorten its own deadline.",
         "Agree the expiry with the owner and set it in the authorization file.",
     ),
+    "This permission does not cover holding imported findings": (
+        "The permission file must list exactly one activity, hold-imported-findings.",
+        "See docs/findings.md",
+    ),
     "Separate HTTPS consent required": (
         "This record's permission does not cover an HTTPS request.",
         "blackscope status {id}",

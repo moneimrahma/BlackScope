@@ -4,7 +4,7 @@ import os
 import re
 from hashlib import sha256
 
-from . import workflow
+from . import findings_store, workflow
 from .assessment import demo, synthetic
 from .guidance import recorded
 from .policy import Denied, digest, exact, now, require, timestamp
@@ -68,7 +68,8 @@ def _check_records(folder, key, names):
     context = workflow._stored_context(folder, key)
     source = context["source"]
     require(
-        source in ("synthetic", "lab", "operator", "https") and "seal" in context,
+        source in ("synthetic", "lab", "operator", "https", "findings")
+        and "seal" in context,
         "Sealed assessments only",
     )
     opened = timestamp(context["opened"])
@@ -99,7 +100,9 @@ def _check_records(folder, key, names):
             and started < deadline
         )
         expected.add("attempt.json")
-    if "evidence.json" in names:
+    if source == "findings":
+        expected.update(findings_store.managed(folder, context, names, end))
+    elif "evidence.json" in names:
         result = workflow._checked_result(folder, context)
         require(timestamp(result["date"]) <= end)
         if source == "synthetic":
@@ -180,8 +183,9 @@ def _inventory(folder, fd, key, accept):
     summary = _summary(folder, key, names, accept)
     hashes = {}
     for name in summary["files"]:
-        with regular(folder / name, private=True) as stream:
-            hashes[name] = sha256(stream.read(LIMIT + 1)).hexdigest()
+        limit = findings_store.limit(name) if summary["source"] == "findings" else LIMIT
+        with regular(folder / name, private=True, limit=limit) as stream:
+            hashes[name] = sha256(stream.read(limit + 1)).hexdigest()
     require(os.path.samestat(os.fstat(fd), folder.lstat()))
     require(identities == {name: _identity(fd, name) for name in os.listdir(fd)})
     bound = {"id": key, "files": hashes, "identities": identities}

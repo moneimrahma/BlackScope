@@ -9,13 +9,22 @@ import threading
 import traceback
 from contextlib import contextmanager
 
-from . import console, doctor, errors, recovery, retention, status, workflow
+from . import (
+    console,
+    doctor,
+    errors,
+    findings_cli,
+    recovery,
+    retention,
+    status,
+    workflow,
+)
 from .advisory import explain
 from .policy import Denied, encode, require
 
 # Command groups from other modules, one line each: (heading, name, register).
 # register(commands) adds its parser and calls set_defaults(run=function(args)).
-EXTENSIONS = ()
+EXTENSIONS = (("Track findings from elsewhere", "findings", findings_cli.register),)
 
 EXIT_CODES = """exit codes:
   0    done

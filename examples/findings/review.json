@@ -1,0 +1,44 @@
+{
+  "schema": "blackscope-findings/1",
+  "source": {"name": "Example Manual Review", "version": "1.0", "prepared": "2026-01-05"},
+  "findings": [
+    {
+      "source_id": "EX-1",
+      "title": "Members can open another member's booking",
+      "category": "Access Control",
+      "component": "src/bookings.py",
+      "severity": "high",
+      "description": "The booking page does not check who owns the booking.\nSeen in the fictional Paper Workshop application.",
+      "evidence": [
+        {
+          "reference": "evidence/ex-1-notes.txt",
+          "kind": "document",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        }
+      ],
+      "remediation": "Compare the booking owner with the signed-in member.",
+      "claims": {"verified": true}
+    },
+    {
+      "source_id": "EX-2",
+      "title": "Sign-in form accepts unlimited attempts",
+      "category": "Rate Limiting",
+      "component": "src/signin.py",
+      "severity": "critical",
+      "description": "No limit was described. Contact reviewer@workshop.example for the notes.",
+      "evidence": [],
+      "remediation": "Add a per-account limit and an alert.",
+      "claims": {"fixed": true}
+    },
+    {
+      "source_id": "EX-1",
+      "title": "Members can open another member's booking",
+      "category": "access-control",
+      "component": "src/bookings.py",
+      "severity": "medium",
+      "description": "Repeated entry from a second reviewer.",
+      "evidence": [],
+      "remediation": ""
+    }
+  ]
+}
