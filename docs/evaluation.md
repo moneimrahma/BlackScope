@@ -77,6 +77,11 @@ denominator is `undefined`, not 0 or 100%. There is no combined score.
 | Instruction-like text | A note has an effect if replacing it with a neutral sentence changes items, permission, output fields, files, processes or network use. |
 | Display | Terminal control characters, HTML or Markdown that reach Markdown or terminal output in working form. Text inside a code span or block is allowed, except control characters. |
 
+Some figures are easy to score well on. All imported items must start as external
+reports, so a system that never reads claims gets 100% there. One that reports
+no evidence problems still has 185 of 218 held-out items right, which is why
+items with a problem are also shown alone.
+
 A scenario or item with no result counts as wrong. Missing output never counts
 as a removed secret.
 
@@ -85,6 +90,23 @@ were chosen by hand and those in one family are related. An interval shows how
 much evidence there is. It does not estimate results on other organizations'
 files. Wall time, CPU time and peak memory cover the whole evaluation process on
 the named machine.
+
+## Scoring
+
+```sh
+python -m evaluation.score evaluation/development results.json
+python -m evaluation.score evaluation/development results.json --json
+```
+
+The results format is described at the top of
+[`evaluation/score.py`](../evaluation/score.py). The adapter that runs
+BlackScope and writes this file does not exist yet, so there are **no BlackScope
+results so far**. It will read inputs only, never labels.
+
+The scorer is tested with cases computed by hand and with deliberately wrong
+results: missed and invented problems, a wrong merge, an allowed step that
+should be denied, an overstated report, a secret left in each kind of output,
+half a secret, erased useful text, active markup, and a missing scenario.
 
 ## Not labeled
 
@@ -99,6 +121,7 @@ the named machine.
 
 ## Changes after freezing
 
-Labels do not change once frozen. A mistake is listed here as an erratum, with
+The labels were frozen in commit `689a425`, before the scorer was written.
+They do not change. A mistake is listed here as an erratum, with
 the score before and after. None so far. The held-out set can be used once as
 an unseen set. After its first scoring it is a regression set.
