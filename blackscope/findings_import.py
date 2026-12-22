@@ -70,8 +70,10 @@ LISTS = {
     "address": "addresses",
     "webRequest": "webRequests",
     "webResponse": "webResponses",
+    ("result", "message"): "result message",
     ("threadFlows", "locations"): "threadFlowLocations",
 }
+MESSAGES = {"result message", "message", "description", "label"}
 CLAIMS = ("verified", "fixed", "false_positive")
 ACTIVE = re.compile(
     r"(?i)[a-z][a-z0-9+.-]+:|[\\/]{2}|[\\/](?:global)?\?\?[\\/]|"
@@ -441,13 +443,10 @@ class Rules:
         named = index != -1 or "guid" in reference or "name" in reference
         return found[0] if named and len(found) == 1 else None
 
-    def texts(self, pointer, metadata):
-        """Return the tables a message ID of this result is looked up in, in order."""
-        part = self._part(pointer.get("toolComponent"))
-        tables = (
-            metadata and metadata["texts"],
-            part and part[0].get("globalMessageStrings"),
-        )
+    def texts(self, pointer):
+        """Return the tables for message IDs of a result: its component's, the tool's."""
+        parts = [self._part(pointer.get("toolComponent")), self.parts[0]]
+        tables = [part[0].get("globalMessageStrings") for part in parts if part]
         return [table for table in tables if isinstance(table, dict)]
 
     def find(self, result, pointer):
@@ -666,8 +665,9 @@ class Seen:
     """What was met while one value was read: entries used instead of positions,
     whether a remote address was left out, and whether something was not found."""
 
-    def __init__(self, where=None, texts=()):
+    def __init__(self, where=None, texts=(), rule=None):
         self.where, self.texts = where, texts
+        self.rule = [rule] if isinstance(rule, dict) else []
         self.entries, self.unsure, self.lost = [], False, False
 
     def use(self, entry):
@@ -690,17 +690,15 @@ class Listed:
         tool, taxonomies = run["tool"], run.get("taxonomies")
         self.driver, self.extensions = tool["driver"], tool.get("extensions") or []
         self.taxonomies = taxonomies if isinstance(taxonomies, list) else []
-        texts = self.driver.get("globalMessageStrings")
-        self.texts = [texts] if isinstance(texts, dict) else []
 
-    def once(self, key, read, kind=None):
+    def once(self, key, read, kind=None, texts=()):
         """Sum up what read returns. None if there is nothing or it loops."""
         if key not in self.known:
             self.known[key] = None
             value = read() if self.depth < MAX_DEPTH else None
             if value:
                 self.depth += 1
-                seen = Seen(texts=self.texts)
+                seen = Seen(texts=texts)
                 value = _kept(self.walk(_kept(value), kind, seen))
                 if (value or seen.entries) and not seen.lost:
                     self.known[key] = self.digest(value, seen)
@@ -724,7 +722,7 @@ class Listed:
             shown = [shown, seen.entries]
         return digest(shown), bool(changed) or seen.unsure
 
-    def entry(self, name, index):
+    def entry(self, name, index, texts):
         def read():
             found = _at(self.run.get(name), index)
             if name == "artifacts" and found:
@@ -738,7 +736,9 @@ class Listed:
                 found["location"] = place
             return {k: v for k, v in found.items() if k != "index"}
 
-        return self.once((name, index), read, name) if type(index) is int else None
+        if type(index) is not int:
+            return None
+        return self.once((name, index, *map(id, texts)), read, name, texts)
 
     def walk(self, value, kind, seen):
         """Copy a value with each position replaced by what is listed there."""
@@ -756,7 +756,7 @@ class Listed:
             if target == "graphs" or target in LISTS.values():
                 if part == -1:
                     continue
-                if entry := self.entry(target, part):
+                if entry := self.entry(target, part, seen.texts):
                     copy[name] = seen.use(entry)
                 elif not (value.get("uri") or value.get("fullyQualifiedName")):
                     seen.lost = True
@@ -768,17 +768,26 @@ class Listed:
                 if kind in MAPS:
                     inner = None
                 copy[name] = self.walk(part, inner, seen)
-        if kind in ("message", "description", "label") and "text" not in value:
-            if entry := self.text(value.get("id"), seen.texts):
-                copy["id"] = [copy["id"], seen.use(entry)]
+        if kind in MESSAGES and "text" not in value:
+            found = self.text(value.get("id"), kind, seen)
+            if found:
+                copy["id"] = [copy["id"], *map(seen.use, found)]
         return copy
 
-    def text(self, name, texts):
-        """Find the text a message names in the first table that has it."""
-        for table in texts:
-            if type(name) is str and name in table:
-                return self.once(("text", id(table), name), lambda: [table[name]])
-        return None
+    def text(self, name, kind, seen):
+        """Find the text a message names in the first table that has it.
+
+        An entry in a list of the run does not say whose text it means, so there
+        every table counts.
+        """
+        tables = [*(seen.rule if kind == "result message" else ()), *seen.texts]
+        found = [t for t in tables if type(name) is str and name in t]
+        found = found if seen.where is None else found[:1]
+        every = [
+            self.once(("text", id(table), name), lambda table=table: [table[name]])
+            for table in found
+        ]
+        return [entry for entry in every if entry]
 
     def component(self, reference, seen, *lists):
         """Compare a tool component by name. Its position moves between scans."""
@@ -870,7 +879,7 @@ def _detail(result, rule_id, rule_text, listed, seen):
         {k: v for k, v in entry.items() if k not in skip}
         for entry in result.get("locations", [])
     ]
-    left = listed.walk(_kept(left), None, seen)
+    left = listed.walk(_kept(left), "result", seen)
     left.get("message", {}).pop("text", None)
     rule = result.get("rule", {})
     rule = {k: v for k, v in rule.items() if k != "index" and (k, v) != ("id", rule_id)}
@@ -961,7 +970,7 @@ def _result(item, result, rules, listed, ignored):
     detail, unsure_detail = None, False
     if place is None:
         rule_text = metadata if shared else None
-        seen = Seen(item.where, rules.texts(pointer, metadata))
+        seen = Seen(item.where, rules.texts(pointer), (metadata or {}).get("texts"))
         seen.lost = shared and metadata is None
         detail, unsure_detail = _detail(result, rule_id, rule_text, listed, seen)
     return {

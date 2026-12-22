@@ -442,6 +442,34 @@ class Matching(Imported):
                 second = load(**changed)
                 self.assert_pair(first, second, "same-message-without-location")
 
+    def test_a_message_below_a_result_counts_as_its_text(self):
+        """Its text is in the extension or the tool, never in the rule."""
+
+        def load(listed, **texts):
+            step = {"location": {"message": {"id": "m"}}}
+            flow = {"threadFlows": [{"locations": [{"index": 0} if listed else step]}]}
+            entry = words() | {"codeFlows": [flow]}
+            entry["rule"] = {"toolComponent": {"name": "pack"}}
+            document = sarif([entry])
+            document["runs"][0]["threadFlowLocations"] = [step]
+            strings = {name: {"m": {"text": text}} for name, text in texts.items()}
+            rule = {"id": "rule-a", "messageStrings": strings.get("rule", {})}
+            pack = {"name": "pack", "rules": [rule]}
+            pack["globalMessageStrings"] = strings.get("pack", {})
+            tool = document["runs"][0]["tool"]
+            tool["driver"]["globalMessageStrings"] = strings.get("tool", {})
+            tool["extensions"] = [pack]
+            return self.load(document)[0]
+
+        for listed in (False, True):
+            for place in ("pack", "tool"):
+                with self.subTest(place, listed=listed):
+                    self.setUp()
+                    first = load(listed, **{place: "One"})
+                    self.assertEqual(load(listed, rule="x", **{place: "One"}), first)
+                    second = load(listed, **{place: "Two"})
+                    self.assert_pair(first, second, "same-message-without-location")
+
     def test_a_malformed_value_is_refused_or_read(self):
         """Put a wrong value everywhere a result, its rule or a list can hold one."""
         wrong = (None, 7, "x", [None], {"x": None})
