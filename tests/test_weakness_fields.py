@@ -2785,6 +2785,31 @@ class Decided(Case):
         self.found({}, "app.js", text, (DECIDES, "check", 4))
         self.found({"models/item.js": item}, "app.js", text, (DECIDES, "found", 4))
 
+    def test_price_that_is_only_offered(self):
+        base = {
+            "models.js": """
+            const mongoose = require("mongoose");
+            exports.Item = mongoose.model("Item", new mongoose.Schema({ price: Number }));
+            exports.Order = mongoose.model("Order", new mongoose.Schema({
+              item: String, total: Number, offeredPrice: Number,
+            }));
+            """
+        }
+        text = """
+        const app = require("express")();
+        const { Order } = require("./models");
+        app.post("/orders", async (req, res) => {
+          await Order.create({ item: req.body.item, FIELD: req.body.price });
+          res.sendStatus(204);
+        });
+        """
+        for name, expected in (
+            ("offeredPrice", ()),
+            ("total", ((DECIDES, "found", 4),)),
+        ):
+            with self.subTest(name):
+                self.found(base, "app.js", text.replace("FIELD", name), *expected)
+
     def test_update_of_a_collection_by_its_id(self):
         self.found(
             {},

@@ -105,6 +105,10 @@ NO_CHECK = re.compile(
 FREE = re.compile(
     r"(?i)donat|\btips?\b|tipping|contribut|pledge|top.?up|deposit|fund|sponsor|gift"
 )
+# Somebody names a price, and somebody else says yes or no.
+OFFERED = re.compile(
+    r"(?i)offer|quote|quotation|proposal|proposed|negotiat|\bbids?\b|budget"
+)
 COUNT = re.compile(
     r"(?:.* )?(?:quantity|qty|count|number|seats?|nights?|days|hours|months|units?|pieces"
     r"|stock|size|weight|index|id|currency|code|percent|percentage|rate)"
@@ -1718,7 +1722,7 @@ class Judge:
             sent = [
                 p for p in sent if PRICE.fullmatch(words(p.last)) or len(parts) == 1
             ]
-            if FREE.search(context.label):
+            if FREE.search(context.label) or OFFERED.search(f"{model.name} {name}"):
                 return
         if why in (ROLE, STATE, PLAN, OWNER) and any(
             isinstance(p, Many) for p in parts
