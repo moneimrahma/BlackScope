@@ -2019,23 +2019,24 @@ BUILTINS = {
     "KEYUTIL": "jsrsasign.KEYUTIL",
     "SparkMD5": "spark-md5",
 }
-# What a value is whose type is all that the file shows.
+# What a value is whose type is all that the file shows: a kind and an algorithm.
 TYPES = {
-    "crypto.KeyObject": lambda: Thing(NODE_KEY),
-    "crypto.Sign": lambda: Thing("crypto.Sign"),
-    "crypto.Verify": lambda: Thing("crypto.Sign"),
-    "crypto.ECDH": lambda: Thing("crypto.ECDH", "ECDH"),
-    "crypto.DiffieHellman": lambda: Thing("crypto.DiffieHellman", "DH"),
-    "node-rsa": lambda: Thing("node-rsa.Key", "RSA"),
-    "elliptic.ec": lambda: Thing("elliptic.Key", "EC"),
-    "elliptic.ec.KeyPair": lambda: Thing("elliptic.Key", "EC"),
-    "elliptic.eddsa": lambda: Thing("elliptic.Key", "EdDSA"),
-    "node-forge.pki.Certificate": lambda: Thing("node-forge.Certificate"),
+    **{name: (name, None) for name in ("crypto", SUBTLE, "ssh2.Client")},
+    "@nestjs/jwt.JwtService": ("@nestjs/jwt.JwtService", None),
+    "crypto.KeyObject": (NODE_KEY, None),
+    "crypto.Sign": ("crypto.Sign", None),
+    "crypto.Verify": ("crypto.Sign", None),
+    "crypto.ECDH": ("crypto.ECDH", "ECDH"),
+    "crypto.DiffieHellman": ("crypto.DiffieHellman", "DH"),
+    "node-rsa": ("node-rsa.Key", "RSA"),
+    "elliptic.ec": ("elliptic.Key", "EC"),
+    "elliptic.ec.KeyPair": ("elliptic.Key", "EC"),
+    "elliptic.eddsa": ("elliptic.Key", "EdDSA"),
+    "node-forge.pki.Certificate": ("node-forge.Certificate", None),
     **{
-        f"node-forge.pki.{name}": lambda: Thing("node-forge.Key", "RSA")
+        f"node-forge.pki.{name}": ("node-forge.Key", "RSA")
         for name in ("PrivateKey", "PublicKey", "rsa.PrivateKey", "rsa.PublicKey")
     },
-    "ssh2.Client": lambda: Thing("ssh2.Client"),
 }
 MODULES = {
     "crypto-browserify": "crypto",
@@ -2111,6 +2112,7 @@ RULES = JavaScriptRules(
     libraries=LIBRARIES,
     builtins=BUILTINS,
     methods={**dict.fromkeys(LOOPS, hand_over), "register": register},
+    types=TYPES,
     own=("this",),
     constructors=("constructor",),
     fluent=(

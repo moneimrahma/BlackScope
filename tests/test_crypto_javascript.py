@@ -547,6 +547,10 @@ FOUND = (
           crypto.verify("sha256", data, key, signature);
           return api.sign({ name: "ECDSA", hash: "SHA-256" }, other, data);
         }
+        function load(): NodeRSA { return cache.get("a"); }
+        load().sign(text);
+        const read = (): crypto.ECDH => cache.get("b");
+        read().computeSecret(theirs);
         """,
         "8 RSA Q signature",
         "9 RSA Q key-exchange-or-encryption",
@@ -555,6 +559,8 @@ FOUND = (
         "13 unknown ? signature",
         "15 unknown ? signature",
         "16 ECDSA Q signature",
+        "19 RSA Q signature",
+        "21 ECDH Q key-exchange-or-encryption",
     ),
     (
         "code between other syntax",
@@ -980,6 +986,17 @@ class Details(unittest.TestCase):
         )
         self.assertEqual(self.one(code, "a.js")["api"], "pg.Pool.ssl.minVersion")
 
+    def test_a_key_that_signs_and_encrypts_is_one_item(self):
+        code = """
+            import * as crypto from "crypto";
+            const pair = crypto.generateKeyPairSync("rsa", { modulusLength: 3072 });
+            crypto.sign("sha256", data, pair.privateKey);
+            crypto.publicEncrypt(pair.publicKey, data);
+            """
+        entry = self.one(code)
+        self.assertEqual(entry["purpose"], "key-exchange-or-encryption")
+        self.assertIn("also signs", entry["note"])
+
     def test_a_value_from_a_call_comes_before_the_declared_type(self):
         code = """
             import NodeRSA from "node-rsa";
@@ -1129,6 +1146,8 @@ class Hints(unittest.TestCase):
 
     def test_a_constant_that_is_compared_is_used(self):
         code = 'import { createHash } from "crypto"; const OLD = "md5"; if (a === OLD) b();'
+        self.assertEqual(self.kinds(code), [(1, "crypto", "import")])
+        code = code.replace("if (a === OLD) b();", "switch (a) { case OLD: b(); }")
         self.assertEqual(self.kinds(code), [(1, "crypto", "import")])
 
     def test_a_version_of_something_else_is_no_hint(self):

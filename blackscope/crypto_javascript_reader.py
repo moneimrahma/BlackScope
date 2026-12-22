@@ -26,6 +26,7 @@ from .crypto_flow import (
     Other,
     Return,
     Table,
+    Typed,
 )
 from .crypto_javascript_tokens import KINDS, NUMBER, PATTERN, TEXT
 
@@ -66,22 +67,15 @@ TYPE_WORDS = frozenset(
 OPENERS = ("(", "[", "{", "`", "<jsx", "${")
 
 
-@dataclass(slots=True)
-class Typed(Node):
-    """A value with the type that is written beside it."""
+@dataclass(slots=True, eq=False)
+class TypeImport(Node):
+    """A name that is imported as a type only. That is no use of the library."""
 
-    value: Node = None
-    type: Node = None
+    name: str = ""
+    target: str = ""
 
 
 @dataclass(slots=True, eq=False)
-class Tested(Node):
-    """Values that are only compared or tested. Naming a function here is no use."""
-
-    items: list = field(default_factory=list)
-
-
-@dataclass(slots=True)
 class Known(Node):
     """Names of var declarations in inner blocks. The whole function knows them."""
 
@@ -306,10 +300,7 @@ class Reader:
         if module is None:
             return None
         # A type alone is no use of a library, but says what a value is.
-        items = [
-            Assign(*place, Name(*place, n), Typed(type=Const(value=module + t)), True)
-            for n, t in kinds
-        ]
+        items = [TypeImport(*place, name, module + t) for name, t in kinds]
         if not names and not braces and not types:
             return Import(*place, "import of " + module, module, module)
         items += [Import(*place, n, module + t, module) for n, t in names]
@@ -601,7 +592,7 @@ class Reader:
         self.i += 1
         items = [self.expression(close)] if self.i < close else []
         items = self.rest(close, items)
-        return self.low(Tested(items=items), self.height + 1)
+        return self.low(Other(items=items, quiet=True), self.height + 1)
 
     def body(self, end):
         """The one statement of an if or a loop."""
@@ -724,7 +715,7 @@ class Reader:
             node = None
         else:
             outer, self.chosen = self.chosen, True
-            node = self.expression(end)
+            node = Other(items=[self.expression(end)], quiet=True)
             self.chosen = outer
         if self.what[self.i] == ":":
             self.i += 1
@@ -911,7 +902,7 @@ class Reader:
                 node = self.binary(end)
             height = max(height, self.height)
             (tests if self.what[self.i] == "?" else results).append(node)
-        node = Either(items=[Tested(items=tests), *results])
+        node = Either(items=[Other(items=tests, quiet=True), *results])
         node = self.low(node, height + 2)
         return node
 
@@ -979,11 +970,11 @@ class Reader:
         if used <= {"||", "??"}:
             return Either(items=items)
         if used == {"&&"}:
-            return Either(items=[Tested(items=items[:-1]), items[-1]])
+            return Either(items=[Other(items=items[:-1], quiet=True), items[-1]])
         (mark,) = used if len(used) == 1 else ("",)
         if mark in JOINS:
             return Join(*place, mark, items)
-        return Tested(items=items)
+        return Other(items=items, quiet=True)
 
     def operand(self, end):
         """Marks in front, a value, and what is called or read on it."""
@@ -1002,7 +993,11 @@ class Reader:
             return Other()
         first = self.i
         node = self.chain(self.primary(end), first, end)
-        return node if plain else self.low(Tested(items=[node]), self.height + 1)
+        return (
+            node
+            if plain
+            else self.low(Other(items=[node], quiet=True), self.height + 1)
+        )
 
     def primary(self, end):
         what, i = self.what, self.i
@@ -1284,7 +1279,10 @@ class Reader:
     def arrow(self, end):
         """An arrow function if one starts here, or None."""
         what, start = self.what, self.i
-        i = start + (what[start] == "async" and not self.fresh[start + 1])
+        i, returns = (
+            start + (what[start] == "async" and not self.fresh[start + 1]),
+            None,
+        )
         if what[i] == "=>":
             i = start  # async => ...
         if self.typed and what[i] == "<" and i in self.angles:
@@ -1295,7 +1293,8 @@ class Reader:
         elif what[i] == "(" and i in self.match:
             after = self.match[i] + 1
             if what[after] == ":" and self.typed and not self.chosen:
-                after = self.type_end(after + 1, end)
+                first, after = after + 1, self.type_end(after + 1, end)
+                returns = self.type_name(first, after)
             if what[after] != "=>" or after >= end:
                 return None
             parameters, before = self.parameters(i)
@@ -1303,6 +1302,7 @@ class Reader:
         else:
             return None
         node = Function(*self.at(start), None, parameters)
+        node.returns = Typed(type=returns) if returns else None
         height = self.height
         if what[self.i] == "{":
             node.body = before
@@ -1346,8 +1346,8 @@ class Reader:
             return node
         node.parameters, node.body = self.parameters(self.i)
         self.i = min(self.match[self.i] + 1, self.size)
-        if what[self.i] == ":" and self.typed:
-            self.i = self.type_end(self.i + 1, end)
+        kind = self.annotation(end)
+        node.returns = Typed(type=kind) if kind else None
         if what[self.i] == "{" and self.i < end:
             self.delay(node)
         elif not self.typed:

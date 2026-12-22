@@ -24,15 +24,15 @@ from .crypto_flow import (
     Seq,
     Thing,
     Type,
+    Typed,
     merged,
     options,
 )
-from .crypto_javascript_reader import Known, Reader, Tested, Typed
+from .crypto_javascript_reader import Known, Reader, TypeImport
 from .crypto_javascript_rules import (
     LOOPS,
     RULES,
     TLS_SETTINGS,
-    TYPES,
     Partly,
     loose_setting,
 )
@@ -51,11 +51,7 @@ class JavaScriptFlow(Flow):
 
     def __init__(self, rules):
         super().__init__(rules)
-        self.handlers |= {
-            Typed: self._typed,
-            Known: self._known,
-            Tested: self._tested,
-        }
+        self.handlers |= {TypeImport: self._type_import, Known: self._known}
         # TLS settings of all objects by their place, and those a rule has read.
         self.settings, self.settled, self.places = {}, set(), {}
 
@@ -77,36 +73,12 @@ class JavaScriptFlow(Flow):
             self.problem = COMPLEX
         return values[:limit]
 
-    def _tested(self, node):
-        for item in node.items:
-            for option in options(self.value(item)):
-                self.mentioned.pop(id(option), None)
-
     def _known(self, node):
         for name in node.names:
             self.scopes[-1].setdefault(name, None)
 
-    def _typed(self, node):
-        """The value. If it is not known, its type can say what it is."""
-        value = self.value(node.value)
-        if value is not None:
-            return value
-        if isinstance(node.type, Const):
-            return Ref(self.rules.proper(node.type.value))
-        for option in options(self.value(node.type)):
-            if isinstance(option, Ref):
-                make = TYPES.get(option.name)
-                return make() if make else option
-            if isinstance(option, Type):
-                return option
-        return None
-
-    def _body(self, local, defaults):
-        """A type matters only if no call of the file shows the value."""
-        for name, node in local.node.parameters:
-            if isinstance(node, Typed) and node.value is None and local.given.get(name):
-                defaults[name] = None
-        super()._body(local, defaults)
+    def _type_import(self, node):
+        self.scopes[-1][node.name] = Ref(self.rules.proper(node.target))
 
     def _assign(self, node):
         value = super()._assign(node)
