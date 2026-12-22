@@ -1270,6 +1270,52 @@ class Rulings(Case):
             )
             self.assertEqual(scan(code)[2], "too-complex", use)
 
+    def test_list_that_becomes_an_array(self):
+        old = 'List.of("TLSv1", "TLSv1.2")'
+        empty = "new String[0]"
+        for body, expected in (
+            (f"s.setEnabledProtocols({old}.toArray({empty}));", ["TLS 1.0"]),
+            (f"s.setEnabledProtocols({old}.toArray(String[]::new));", ["TLS 1.0"]),
+            (
+                f"s.setEnabledProtocols({old}.stream().toArray(String[]::new));",
+                ["TLS 1.0"],
+            ),
+            (
+                'List<String> l = new ArrayList<>(); l.add("TLSv1"); '
+                "s.setEnabledProtocols(l.toArray(new String[l.size()]));",
+                ["TLS 1.0"],
+            ),
+            (
+                f"String[] a = {old}.toArray({empty}); s.setEnabledProtocols(a);",
+                ["TLS 1.0"],
+            ),
+            (
+                's.setEnabledCipherSuites(List.of("TLS_RSA_WITH_AES_128_CBC_SHA")'
+                f".toArray({empty}));",
+                ["RSA"],
+            ),
+            (f"log({old.replace('TLSv1', 'x', 1)}.toArray({empty}));", []),
+            (
+                f'List<String> l = List.of("TLSv1.3"); l.toArray({empty}); '
+                f"s.setEnabledProtocols(l.toArray({empty}));",
+                [],
+            ),
+            # A method of this file with the same name is followed as it is written.
+            ("s.setEnabledProtocols(new Own().toArray());", ["TLS 1.1"]),
+        ):
+            own = (
+                "static class Own { String[] toArray() "
+                '{ return new String[] {"TLSv1.1"}; } } '
+            )
+            code = (
+                "import java.util.*;\nimport javax.net.ssl.*;\n"
+                f"class A {{ {own if 'Own' in body else ''}\n"
+                f"void f(SSLSocket s) {{ {body} }} }}"
+            )
+            entries, _, problem = scan(code)
+            self.assertIsNone(problem, body)
+            self.assertEqual([e["algorithm"] for e in entries], expected, body)
+
     def test_too_many_key_settings(self):
         start = 'var g = KeyPairGenerator.getInstance("RSA"); '
         for body, partial in (
