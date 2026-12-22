@@ -79,13 +79,14 @@ class Query { private String sort; private java.util.List<String> filter; }
 interface NoteMapper { Object list(Query q); }
 """
 
-    def lines(self, text):
+    def lines(self, text, more=""):
         file = (
             '<mapper namespace="NoteMapper">\n<sql id="part">\n'
             + text
             + '\n</sql>\n<select id="list">select * from notes\n'
             '<include refid="part"><property name="filter" value="filter"/></include>\n'
-            "</select></mapper>"
+            + more
+            + "</select></mapper>"
         )
         entries = found({"A.java": self.CODE, "NoteMapper.xml": file})
         return [e["line"] for e in entries if e["class"] == "sql-injection"]
@@ -96,6 +97,10 @@ interface NoteMapper { Object list(Query q); }
 
     def test_what_the_file_itself_fills_in(self):
         self.assertEqual(self.lines("order by ${filter}"), [])
+
+    def test_the_same_part_again_without_a_value(self):
+        more = '<include refid="part"/>'
+        self.assertEqual(self.lines("order by ${filter}", more), [3])
 
 
 class JavaPromises(unittest.TestCase):
@@ -142,6 +147,31 @@ class Filter { RULE String sort; String getSort() { return sort; } }
         self.assertEqual(self.certainty("@Valid", self.WORD, key), [])
         text = key.replace("getKey", "getValue")
         self.assertEqual(self.certainty("@Valid", self.WORD, text), ["check"])
+
+
+class JavaKindOfAnswer(unittest.TestCase):
+    def test_a_visitor_chooses_the_kind(self):
+        code = """import javax.servlet.http.*; import java.util.*; class A extends HttpServlet {
+  static Map<String, String> all(HttpServletRequest r) { Map<String, String> found = new HashMap<>();
+    r.getParameterMap().forEach((k, v) -> found.put(k, v == null ? null : v[0])); return found; }
+  protected void doGet(HttpServletRequest r, HttpServletResponse s) throws Exception {
+    String kind = all(r).get("kind"); if (kind == null) { kind = "text/csv"; }
+    LINE
+    Rows.write(s.getOutputStream()); } }
+"""
+        for line, count in (
+            ("s.setContentType(kind);", 1),
+            ('s.setHeader("Content-Type", kind);', 1),
+            ('s.setHeader("Content-Type", "image/" + kind);', 0),
+            ('s.setHeader("X-Kind", kind);', 0),
+            ("if (KINDS.contains(kind)) { s.setContentType(kind); }", 0),
+        ):
+            entries = found({"A.java": code.replace("LINE", line)})
+            self.assertEqual(
+                [(e["class"], e["line"], e["certainty"]) for e in entries],
+                [("xss", 6, "check")] * count,
+                line,
+            )
 
 
 class JavaXStream(unittest.TestCase):
@@ -385,6 +415,56 @@ class A { String resetToken() {
         self.assertEqual(found({"A.java": code.replace("KIND", "SecureRandom")}), [])
         dice = code.replace("resetToken", "roll").replace("token", "dice")
         self.assertEqual(found({"A.java": dice.replace("KIND", "Random")}), [])
+
+    def test_objects_from_what_is_handed_over(self):
+        code = """import java.io.*; class Packer { static Object unpack(byte[] data) throws Exception {
+  ByteArrayInputStream in = new ByteArrayInputStream(data);
+  ObjectInputStream objects = new KIND(in); MORE
+  return objects.readObject(); } }
+"""
+        for kind, more, count in (
+            ("ObjectInputStream", "", 1),
+            ("AppObjectInputStream", "", 1),
+            ("ValidatingObjectInputStream", "", 0),
+            ("ObjectInputStream", "objects.setObjectInputFilter(ONLY_OURS);", 0),
+        ):
+            text = code.replace("KIND", kind).replace("MORE", more)
+            entries = found({"A.java": text})
+            self.assertEqual(
+                [(e["class"], e["line"], e["certainty"]) for e in entries],
+                [("unsafe-deserialization", 4, "check")] * count,
+                kind + more,
+            )
+        file = code.replace("byte[] data", "File data")
+        file = file.replace("new ByteArray", "new File").replace("MORE", "")
+        entries = found({"A.java": file.replace("KIND", "ObjectInputStream")})
+        self.assertEqual(entries, [])
+        own = code.replace("byte[] data", "").replace("(data)", "(load())")
+        own = own.replace("MORE", "")
+        self.assertEqual(
+            found({"A.java": own.replace("KIND", "ObjectInputStream")}), []
+        )
+
+    def test_a_class_named_in_a_text(self):
+        code = """class Errors { static Object read(String text) throws Exception {
+  String[] parts = text.split("#"); MORE
+  Class<?> kind = Class.forName(NAME);
+  return kind.getConstructor(String.class).newInstance(parts[1]); } }
+"""
+        for name, more, count in (
+            ("parts[0]", "", 1),
+            ("parts[0]", "if (!KNOWN.contains(parts[0])) { return null; }", 0),
+            ("text", "", 0),
+            ('"shop.Error"', "", 0),
+        ):
+            entries = found(
+                {"A.java": code.replace("NAME", name).replace("MORE", more)}
+            )
+            self.assertEqual(
+                [(e["class"], e["line"], e["certainty"]) for e in entries],
+                [("code-injection", 3, "check")] * count,
+                name + more,
+            )
 
     def test_the_name_of_the_class(self):
         code = """import java.util.Random; class TokenService {

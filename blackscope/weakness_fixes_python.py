@@ -19,6 +19,8 @@ SOURCES = {
     "python-tarfile": ("Python, tarfile", LIBRARY + "tarfile.html"),
     "python-zipfile": ("Python, zipfile", LIBRARY + "zipfile.html"),
     "python-urllib-parse": ("Python, urllib.parse", LIBRARY + "urllib.parse.html"),
+    "python-ipaddress": ("Python, ipaddress", LIBRARY + "ipaddress.html"),
+    "python-http-client": ("Python, http.client", LIBRARY + "http.client.html"),
     "lxml": ("lxml, parsing", "https://lxml.de/parsing.html"),
     "python-xml": ("Python, XML security", LIBRARY + "xml.html"),
     "python-pickle": ("Python, pickle", LIBRARY + "pickle.html"),
@@ -364,6 +366,51 @@ response = requests.get(address, timeout=5, allow_redirects=False)
             "python-urllib-parse",
             "requests",
             "aiohttp",
+        ),
+        "any-address": fix(
+            "Only for places where visitors must be able to name any address, for example for webhooks. The connection looks the name up, checks every address and goes to exactly the one it checked. http.client follows no redirects. Block internal addresses for this program in the network as well.",
+            """\
+import http.client
+import ipaddress
+import json
+import socket
+import ssl
+from urllib.parse import urlsplit
+
+WORLD = ipaddress.ip_network("2000::/3")
+CLOSED = [ipaddress.ip_network(n) for n in ("192.88.99.0/24", "2002::/16", "3fff::/20")]
+
+def is_public(address):
+    if address.version == 6 and address not in WORLD:
+        return False
+    if any(address in network for network in CLOSED):
+        return False
+    return address.is_global and not address.is_multicast
+
+class PublicConnection(http.client.HTTPSConnection):
+    def connect(self):
+        found = socket.getaddrinfo(self.host, self.port, type=socket.SOCK_STREAM)
+        addresses = [ipaddress.ip_address(one[4][0]) for one in found]
+        if not addresses or not all(map(is_public, addresses)):
+            raise ValueError("Not allowed")
+        plain = socket.create_connection((str(addresses[0]), self.port), self.timeout)
+        self.sock = ssl.create_default_context().wrap_socket(plain, server_hostname=self.host)
+
+def call_hook(address, content):
+    parts = urlsplit(address)
+    if parts.scheme != "https" or not parts.hostname or parts.port not in (None, 443):
+        raise ValueError("Not allowed")
+    connection = PublicConnection(parts.hostname, 443, timeout=5)
+    path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+    try:
+        connection.request("POST", path, json.dumps(content), {"Content-Type": "application/json"})
+        return connection.getresponse().status
+    finally:
+        connection.close()
+""",
+            "python-ipaddress",
+            "python-http-client",
+            "python-ssl-module",
         ),
     },
     "show-input-as-text": {
@@ -753,8 +800,8 @@ with smtplib.SMTP(host, 587) as mail:
         "django": fix(
             "HttpOnly and SameSite are already set by default for the session. Remove settings that switch them off, and add Secure for the live app.",
             """\
-SESSION_COOKIE_SECURE = True
-CSRF_COOKIE_SECURE = True
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
 """,
             "django-settings",
             "django-deploy",
