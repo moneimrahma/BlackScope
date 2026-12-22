@@ -85,6 +85,8 @@ folder, so you can tell whether two runs used the same rules.
   install line above checks its hash once.
 - A program or link inside the folder to be checked is refused.
 - Ctrl-C, a termination request and a closed terminal end it with everything it started.
+  So does the end of BlackScope itself, also by `kill -9`. The temporary folder then stays,
+  and `blackscope status` names it.
 - What it writes stays in a private temporary folder and is removed. BlackScope keeps
   the rule's own text, the path, line and column. It leaves out Opengrep's messages and
   code excerpts, because they can contain your source code or a key.
