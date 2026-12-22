@@ -170,6 +170,12 @@ class World:
             if s.path not in found
             for _, path in s.file.imports
         }
+        served = {  # what the app itself imports, also from a folder with such a name
+            self.found(path)
+            for s in files
+            if s.path not in found and not TEST_FILES.search(s.path)
+            for _, path in s.file.imports
+        }
         taken = {}
         for function in self.functions:
             kinds = [strip(kind) for kind in function.signature[1]]
@@ -179,6 +185,7 @@ class World:
             s.path
             for s in files
             if TEST_FILES.search(s.path)
+            and s.package not in served
             or s.path in found
             and (
                 taken.get(s.path)

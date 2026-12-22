@@ -5,6 +5,8 @@ list of its own, or asks a function that nobody can judge from outside. If such 
 stands before a dangerous call and can leave the function, the result is a question.
 """
 
+import re
+
 from . import go_syntax as go
 from .go_routes import children, flat, walk
 from .go_types import Func
@@ -15,6 +17,8 @@ TESTED = (
 )
 EARLY = "Something that runs before this looks at the same part of the address. Does it only let safe values through?"
 PARTS = frozenset("PathValue Param URLParam URLParamFromCtx Params ByName".split())
+CLIENT = "Is this compared with the addresses that the client registered?"
+CLIENTS = re.compile(r"(?i)redirect_?ur[il]|callback_?ur[il]")
 TAKEN = "Signs are taken out of the input or doubled before this. Is that enough here?"
 UNUSED = "Does anything still use this function?"
 # Functions of the standard library that compare input with something of the app.
@@ -43,6 +47,7 @@ class Doubts:
 
     def __init__(self, world):
         self.world, self.by_path, self.known = world, {}, None
+        self.ends = {}
         self.early = None  # {part of the address: functions that read it beforehand}
         for function in world.functions:
             self.by_path.setdefault(function.path, []).append(function)
@@ -56,6 +61,11 @@ class Doubts:
             return UNUSED
         if self.before(way[0][1], steps[0].line):
             return EARLY
+        for node in walk(way[0][1].node.body or ()):
+            if node.line == steps[0].line:
+                said = getattr(node, "value", None) or getattr(node, "name", None)
+                if isinstance(said, str) and CLIENTS.search(said):
+                    return CLIENT
         look, position = None, 0
         while position < len(way):
             step, function = way[position]
@@ -65,7 +75,7 @@ class Doubts:
                 if way[last - 1][0].what == PASSED and way[last][0].what != GIVEN:
                     last -= 1
                     break  # it calls itself
-            before, look = look, Look(function, way[last][0].line, vague)
+            before, look = look, Look(function, way[last][0].line, vague, self.ends)
             if before is None or step.what == GIVEN:
                 look.made(step.line)
             else:
@@ -143,8 +153,9 @@ class Look:
     """One function between the place where input arrives in it and the line where it goes
     on. fields says which parts of a record matter, None for all of them."""
 
-    def __init__(self, function, goal, vague):
+    def __init__(self, function, goal, vague, ends):
         self.function, self.goal, self.vague = function, goal, vague
+        self.ends = ends  # {node: its last line}, for all functions
         self.body = function.node.body or []
         self.fields = {}  # {local variable with input: its fields that matter, or None}
         self.strict = set()  # variables of which nothing but these fields is input
@@ -177,7 +188,7 @@ class Look:
                     called.add(id(part))
                     part = part.base
             if isinstance(node, (go.Assign, go.Declare, go.Range)) and within(
-                node, line
+                node, line, self.ends
             ):
                 found.update(targets(node))
             if node.line != line:
@@ -199,7 +210,9 @@ class Look:
         mine, found = self.parameters(), set()
         name = self.function.name.rpartition(".")[2]
         for call in walk(before.body):
-            if not isinstance(call, go.Call) or not within(call, before.goal):
+            if not isinstance(call, go.Call) or not within(
+                call, before.goal, self.ends
+            ):
                 continue
             aim = call.aim if isinstance(call.aim, tuple) else ()
             said = getattr(call.func, "name", "")
@@ -343,11 +356,24 @@ class Look:
         return self.found
 
     def changed(self):
-        """Whether quotes in the input are replaced on the way."""
+        """Whether quotes in the input are replaced on the way, or each of its signs."""
+        if any(
+            isinstance(node, go.Call)
+            and node.aim in (("strings.Map",), ("bytes.Map",))
+            and (
+                within(node, self.start, self.ends)
+                or any(map(self.mentions, node.args))
+            )
+            for node in walk(self.body)
+        ):
+            return True
         return any(
             isinstance(node, go.Call)
             and "Replace" in getattr(node.func, "name", "")
-            and (within(node, self.start) or any(map(self.mentions, node.args)))
+            and (
+                within(node, self.start, self.ends)
+                or any(map(self.mentions, node.args))
+            )
             and any(
                 isinstance(arg, go.Text) and set("'\"<") & set(arg.value or "")
                 for arg in node.args
@@ -382,7 +408,7 @@ class Look:
             if number is None or not node.values:
                 continue
             value = node.values[index if len(node.values) == len(names) else 0]
-            first = within(node, self.start)
+            first = within(node, self.start, self.ends)
             if self.mentions(value) and not first and number not in self.fields:
                 self.fields[number] = None
             if not first and (
@@ -393,23 +419,34 @@ class Look:
     def test(self, node, tests, bodies, judged):
         # What the dangerous call itself answers comes too late to be a check.
         asked = [*node.first, *tests]
-        late = any(within(item, self.goal) for item in asked if item is not None)
+        late = any(
+            within(item, self.goal, self.ends) for item in asked if item is not None
+        )
         doubt = not late and self.doubtful(tests)
         if doubt:
             ends = any(map(leaves, bodies))
-            if ends or any(within(item, self.goal) for body in bodies for item in body):
+            if ends or any(
+                within(item, self.goal, self.ends) for body in bodies for item in body
+            ):
                 self.found = True
         for body in bodies:
             self.visit(body, judged or doubt)
 
 
-def within(node, line):
-    """Whether a line belongs to a node."""
+def within(node, line, ends=None):
+    """Whether a line belongs to a node. ends remembers where nodes end."""
     if node.line == line:
         return True
     if not line or node.line > line:
         return False
-    return max(getattr(n, "end", 0) or n.line for n in walk([node])) >= line
+    return last(node, {} if ends is None else ends) >= line
+
+
+def last(node, ends):
+    if id(node) not in ends:
+        own = max(node.line, getattr(node, "end", 0) or 0)
+        ends[id(node)] = max([own, *(last(item, ends) for item in children(node))])
+    return ends[id(node)]
 
 
 def numbers(node):

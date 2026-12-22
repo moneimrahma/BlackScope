@@ -384,7 +384,9 @@ class Flow:
         weighs = facts and self.rules[facts.language].weighs
         if not weighs or one.question or not one.steps:
             return one
-        question = weighs(self.project.linked(facts.language), one.steps)
+        question = NO_TIME
+        if time.process_time() - self.start < SECONDS + 2:
+            question = weighs(self.project.linked(facts.language), one.steps)
         return replace(one, certainty=CHECK, question=question) if question else one
 
     def once(self, results):

@@ -138,7 +138,7 @@ DUMMY = re.compile(r"(?i)insecure|invalid|dummy|fake|mock|fortests?$|^test")
 SWITCHES = re.compile(
     r"(?i)insecure|skip.?(?:tls|ssl|cert|verif)|"
     r"verify.?mode|ignore.?(?:tls|ssl|cert)|(?:tls|ssl|cert)\w*verif|probe|scann|"
-    r"latency|health|(?:^|/|_)(?:test|check|ping)"
+    r"latency|health|fingerprint|(?:^|/|_)(?:test|check(?!out|sum|redirect)|ping)"
 )
 # What cannot be worked out, also if something from math/rand stands beside it.
 STRONG = re.compile(r"crypto/rand\.|github\.com/(?:google/|gofrs/|satori/go\.)uuid")
@@ -148,7 +148,7 @@ SHOWN = re.compile(
     r"(?:[/_.-]|$)"
 )
 TIMES = re.compile(r"time\.")
-LOOKS = frozenset(("VerifyConnection", "VerifyPeerCertificate"))
+LOOKS = frozenset(("VerifyConnection", "VerifyPeerCertificate", "PeerCertificates"))
 MADE = "A predictable random number is made here"
 USED = "It becomes a secret value here"
 RANDOM_WHAT = "A secret value is made from math/rand, whose numbers can be worked out"
@@ -374,8 +374,8 @@ class Places:
                     line = rows["InsecureSkipVerify"].line
             elif isinstance(node, go.Assign):
                 for target, value in zip(node.targets, node.values, strict=False):
-                    named_so = getattr(target, "name", "") == "InsecureSkipVerify"
-                    if named_so and yes(value) and not self.verifies(inside):
+                    saidso = getattr(target, "name", "") == "InsecureSkipVerify"
+                    if saidso and yes(value) and not self.verifies(inside):
                         line = node.line
             elif isinstance(node, go.Call) and isinstance(node.aim, tuple) and node.aim:
                 if node.aim[0] == "golang.org/x/crypto/ssh.InsecureIgnoreHostKey":
@@ -408,14 +408,16 @@ class Places:
             if isinstance(node, go.Composite)
             and named(node.type) == "crypto/tls.Config"
         ]
-        return len(made) < 2 and any(
-            getattr(item, "name", "") in LOOKS
+        said = {
+            getattr(item, "name", "")
             for node in walk([inside] if inside else [])
             for item in (
+                node,
                 *getattr(node, "targets", ()),
                 *(key for key, _ in getattr(node, "rows", ())),
             )
-        )
+        }
+        return len(made) < 2 and not said.isdisjoint(LOOKS)
 
     def browser(self, place, node, inside):
         """Cookies that scripts can read, and connections open to pages of others."""
@@ -524,6 +526,9 @@ class Places:
             names.add(getattr(node, "name", ""))
             names |= {one for one in getattr(node, "names", ()) if isinstance(one, str)}
         names -= {"InsecureSkipVerify", "InsecureIgnoreHostKey"}
+        # Kept beside the functions it is one of several, and with certificates of its
+        # own it is often for a server, which does not use this setting.
+        asked = asked or getattr(place, "node", None) is None or "Certificates" in names
         asked = asked or any(isinstance(n, str) and SWITCHES.search(n) for n in names)
         ssh = "ssh" in api
         what = (

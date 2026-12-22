@@ -1105,18 +1105,10 @@ def checks_tokens(world):
 
 
 def certain(every, results, checked=False):
-    """Many routes are open on purpose. A missing sign-in is only certain if others on the
-    same server ask for one, and the app touches such records elsewhere behind it.
-    checked: whether the app checks the signature of tokens somewhere."""
+    """Nothing about who may do what was right nine times in ten on projects that were
+    never seen before, so all of it is asked. Many routes are open on purpose, and a check
+    can stand in a wrapper. checked: whether the app checks tokens somewhere."""
     places = {one.facts.place: one for one in every}
-    signed = {top(one.group) for one in every if one.facts.signed or one.facts.role}
-    guarded = {
-        (o.model, o.kind == "read")
-        for one in every
-        if one.facts.signed or one.facts.role
-        for o in one.facts.operations
-        if o.model
-    }
     for result in results:
         one = places.get(result.steps[0][0]) if result.steps else None
         if result.reason == "token-not-verified" and checked:
@@ -1130,17 +1122,15 @@ def certain(every, results, checked=False):
                 if PROFILES & {*words(one.facts.pattern), *words(one.facts.name)}:
                     question = "Is this what everybody may see of the others?"
             result = replace(result, certainty=CHECK, question=question)
-        if result.rule == SIGN_IN and result.certainty == FOUND and one is not None:
-            own = [
-                o
-                for o in one.facts.operations
-                if (o.model, o.kind == "read") in guarded
-                and (o.kind != "read" or private(o.model) == 2)
-            ]
-            changes = [o for o in own if o.kind != "read" and one.facts.pattern]
-            if top(one.group) not in signed or not changes:
-                question = "Is this meant to work for people who are not signed in?"
-                result = replace(result, certainty=CHECK, question=question)
+        if result.rule == SIGN_IN and result.certainty == FOUND:
+            question = "Is this meant to work for people who are not signed in?"
+            result = replace(result, certainty=CHECK, question=question)
+        if result.reason == "webhook-not-verified" and result.certainty == FOUND:
+            question = "What makes sure that the right server sent this?"
+            result = replace(result, certainty=CHECK, question=question)
+        if result.reason == "token-not-verified" and result.certainty == FOUND:
+            question = "Who hands this token over, and who checked its signature?"
+            result = replace(result, certainty=CHECK, question=question)
         yield result
 
 
@@ -1152,10 +1142,11 @@ HELD = frozenset(
 
 
 def worth(world, every, results):
-    """Leave out questions about owners that the names around them answer: routes for
-    administrators, lists that name no record, and functions such as loadOwnedOrder.
-    Of many, the first few stand for the others."""
-    routes, functions = {}, {}
+    """Leave out questions that the names around them answer: about owners for routes of
+    administrators, lists that name no record, and functions such as loadOwnedOrder, and
+    about a sign-in where the route is added together with something like LoginRequired or
+    the whole server is wrapped. Of many, the first few stand for the others."""
+    routes, functions, behind = {}, {}, wrapped(world)
     for one in every:
         routes.setdefault(one.facts.place, one)
     for function in world.functions:
@@ -1171,11 +1162,18 @@ def worth(world, every, results):
                         found |= {*words(getattr(node.func, "name", "") or "")}
         return found
 
-    kept, asked = [], []
+    kept, asked = [], {OWNER: [], SIGN_IN: []}
     for result in results:
         one = routes.get(result.steps[0][0]) if result.steps else None
-        if result.rule != OWNER or result.certainty != CHECK or one is None:
+        if result.rule not in asked or result.certainty != CHECK or one is None:
             kept.append(result)
+            continue
+        if result.rule == SIGN_IN:
+            place = one.facts.place
+            if one.facts.framework != "net/http" or not (
+                behind or beside(functions.get(place.path, ()), place.line)
+            ):
+                asked[SIGN_IN].append(result)
             continue
         changes = result.reason.startswith("changes")
         if not changes and not SEGMENT.search(one.facts.pattern):
@@ -1186,12 +1184,69 @@ def worth(world, every, results):
             name |= {*words(place.path)}
         if name & (ROLES | HELD):
             continue
-        asked.append(result)
-    asked.sort(key=lambda r: not r.reason.startswith("changes"))
-    if len(asked) > MOST:
-        more = f" {len(asked) - MOST} more routes raise the same question."
-        asked = [replace(one, question=one.question + more) for one in asked[:MOST]]
-    return kept + asked
+        asked[OWNER].append(result)
+    for some in asked.values():
+        some.sort(key=lambda r: not r.reason.startswith("changes"))
+        if len(some) > MOST:
+            more = f" {len(some) - MOST} more routes raise the same question."
+            some[:] = [
+                replace(one, question=one.question + more) for one in some[:MOST]
+            ]
+        kept += some
+    return kept
+
+
+def beside(functions, line):
+    """Whether the call that adds a route also names a check, such as LoginRequired."""
+    for function in functions:
+        for call in go_routes.walk(function.node.body or ()):
+            if not isinstance(call, go.Call) or call.line != line:
+                continue
+            waiting, said = [*call.args], []
+            while waiting:
+                node = waiting.pop()
+                if isinstance(node, go.Closure):
+                    continue
+                if isinstance(node, go.Call):
+                    said.append(node.func)
+                elif isinstance(node, go.Composite):
+                    said += [value for _, value in node.rows]
+                waiting += go_routes.children(node)
+            if any(GUARDS.search(getattr(n, "name", "") or "") for n in said):
+                return True
+    return False
+
+
+SERVER = "named", "net/http.ServeMux"
+
+
+def wrapped(world):
+    """Whether a check is put around a whole server, as in auth(settings, mux)."""
+    for function in world.functions:
+        nodes = [*go_routes.walk(function.node.body or ())]
+        served = any(
+            (strip(node.type) or ())[:2] == SERVER
+            for node in nodes
+            if isinstance(node, (go.Ident, go.Select)) and isinstance(node.type, tuple)
+        )
+        for call in nodes if served else ():
+            if isinstance(call, go.Call) and GUARDS.search(
+                getattr(call.func, "name", "") or ""
+            ):
+                for arg in call.args:
+                    kind = (strip(arg.type) or ())[:2]
+                    if isinstance(arg, (go.Ident, go.Select)) and kind in (
+                        SERVER,
+                        ("named", "net/http.Handler"),
+                    ):
+                        return True
+    return False
+
+
+GUARDS = re.compile(
+    r"(?i)auth(?!or(?!i[sz]))|log(?:ged)?_?in_?(?:required|only)|require|protect|signed_?in|"
+    r"admin_?(?:only|required)|session_?(?:check|required)"
+)
 
 
 def top(router):

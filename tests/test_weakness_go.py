@@ -1156,6 +1156,57 @@ class Doubts(Go):
                     more=more,
                 )
 
+    def test_input_that_loses_signs_or_was_registered(self):
+        self.handler(
+            """
+            name := strings.Map(func(r rune) rune {
+                if r == '/' {
+                    return -1
+                }
+                return r
+            }, r.FormValue("name"))
+            os.Remove("/srv/files/" + name)
+            """,
+            ("path-traversal", "check", "os.Remove"),
+            imports="os strings",
+        )
+        for name, certainty in (("next", "found"), ("redirect_uri", "check")):
+            self.handler(
+                f'http.Redirect(w, r, r.FormValue("{name}"), 302)',
+                ("open-redirect", certainty, "http.Redirect"),
+            )
+
+    def test_a_folder_named_like_tests_that_the_app_uses(self):
+        remove = """
+            package mocks
+
+            import (
+                "net/http"
+                "os"
+            )
+
+            func Remove(w http.ResponseWriter, r *http.Request) {
+                os.Remove("/srv/files/" + r.FormValue("name"))
+            }
+        """
+        main = """
+            package main
+
+            import (
+                "net/http"
+
+                "shop.example/app/mocks"
+            )
+
+            func main() { http.HandleFunc("/remove", mocks.Remove) }
+        """
+        files = {
+            "go.mod": "module shop.example/app\n",
+            "main.go": main,
+            "mocks/remove.go": remove,
+        }
+        self.check(files, ("path-traversal", "found", "mocks/remove.go", "os.Remove"))
+
     def test_tests_that_are_no_checks(self):
         more = """
             var limit = 90
@@ -1384,7 +1435,7 @@ class Settings(Go):
                     }
                 """
             },
-            ("unsafe-transport", "found", "client.go", "InsecureSkipVerify: true"),
+            ("unsafe-transport", "check", "client.go", "InsecureSkipVerify: true"),
             (
                 "unsafe-transport",
                 "check",
@@ -1392,6 +1443,24 @@ class Settings(Go):
                 "found.InsecureSkipVerify = true",
             ),
         )
+
+    def test_a_connection_made_in_a_function(self):
+        def client(rows, *more):
+            text = 'package client\n\nimport (\n\t"crypto/tls"\n\t"net/http"\n)\n\n'
+            text += "func Open() *http.Client {\n\tkept := http.Client{\n"
+            text += "\t\tCheckRedirect: nil,\n\t\tTransport: &http.Transport{\n"
+            text += "\t\t\tTLSClientConfig: &tls.Config{\n"
+            text += "".join(f"\t\t\t\t{row},\n" for row in rows)
+            return text + "\t\t\t},\n\t\t},\n\t}\n\treturn &kept\n}\n"
+
+        skip, path = "InsecureSkipVerify: true", "checkout/client.go"
+        for rows, certainty in (
+            ([skip], "found"),
+            ([skip, "Certificates: nil"], "check"),
+        ):
+            self.check(
+                {path: client(rows)}, ("unsafe-transport", certainty, path, skip)
+            )
 
     def test_random_numbers(self):
         files = {
@@ -1568,7 +1637,7 @@ class Access(Go):
             })
             r.Post("/clear", app.remove)
             """,
-            ("missing-sign-in-check", "found", '"/clear"'),
+            ("missing-sign-in-check", "check", '"/clear"'),
         )
 
     def test_a_record_of_somebody_else(self):
@@ -1594,6 +1663,35 @@ class Access(Go):
         )
         self.assertTrue(all("needs-sign-in" in e["facts"] for e in entries))
 
+    def test_a_server_that_is_wrapped_as_a_whole(self):
+        text = """
+            package main
+
+            import (
+                "database/sql"
+                "net/http"
+            )
+
+            var db *sql.DB
+
+            func remove(w http.ResponseWriter, r *http.Request) {
+                db.Exec("DELETE FROM invoices WHERE id = $1", r.PathValue("id"))
+            }
+
+            func requireKey(next http.Handler) http.Handler { return guard{next} }
+
+            type guard struct{ http.Handler }
+
+            func main() {
+                mux := http.NewServeMux()
+                mux.HandleFunc("POST /invoices/{id}/delete", remove)
+                http.ListenAndServe(":8080", WRAPPED)
+            }
+        """
+        open_ = ("missing-sign-in-check", "check", "main.go", "mux.HandleFunc")
+        self.check({"main.go": text.replace("WRAPPED", "mux")}, open_)
+        self.check({"main.go": text.replace("WRAPPED", "requireKey(mux)")})
+
     def test_a_token_that_is_only_read(self):
         text = """
             package main
@@ -1613,7 +1711,7 @@ class Access(Go):
         """
         self.check(
             {"main.go": text},
-            ("unverified-token-or-webhook", "found", "main.go", "ParseUnverified"),
+            ("unverified-token-or-webhook", "check", "main.go", "ParseUnverified"),
         )
 
     def test_a_limit_by_an_address_that_visitors_choose(self):
