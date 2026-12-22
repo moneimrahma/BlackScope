@@ -35,6 +35,7 @@ MAX_TEXT = 4096
 # end in fallthrough are followed. This keeps the work in proportion to the file.
 MAX_ELSE = 20
 MAX_FALLS = 10
+MAX_DEFERS = 5
 # Names that no Go program can use, for what the rules need to know about.
 TYPED = ":typed"
 ASSERTED = ":asserted"
@@ -166,6 +167,7 @@ class Reader:
         self.imports, self.dotted, self.count = {}, False, 0
         self.declared, self.wanted = set(), {}
         self.layouts, self.unnamed = {}, []
+        self.label, self.around, self.leaving = None, [], [(0, [])]
 
     # Tokens
 
@@ -489,7 +491,11 @@ class Reader:
         if own and own != "_":
             given.append((own, self.typed(shape)))
         self.results.append([n for n, _ in results])
+        self.leaving.append((self.depth + 1, []))
+        outer, self.around = self.around, []
         body = self.within(self.statements) or []
+        self.around = outer
+        body = self.last(body, self.leaving.pop()[1])
         self.results.pop()
         # What is written about the results counts where the values are not visible.
         values = [self.typed(shape) for shape in shapes]
@@ -503,6 +509,15 @@ class Reader:
             value = Function(*place, None, given, body)
             return Assign(target=method, value=value)
         return Function(*place, None if receiver else name, given, body)
+
+    @staticmethod
+    def last(body, leaving):
+        """Deferred code comes last, after every return, and the last defer first."""
+        for label, node in reversed(leaving):
+            index = next((i for i, n in enumerate(body) if n is node), len(body))
+            rest = Block(body=body[index + 1 :], always=True, label=label)
+            body = [*body[:index], rest, *body[index : index + 1]]
+        return body
 
     def receiver(self):
         name = None
@@ -624,6 +639,7 @@ class Reader:
             if self.kind in ("case", "default"):
                 break
             if self.kind == "name" and self.after(self.i + 1) == ":":
+                self.label = self.values[self.i]
                 self.i += 2
                 continue
             before = self.i
@@ -649,7 +665,7 @@ class Reader:
         return Block(body=body, scoped=True, always=True)
 
     def statement(self):
-        kind = self.kind
+        kind, label, self.label = self.kind, self.label, None
         if kind == "{":
             return [self.block()]
         if kind in ("const", "var", "type"):
@@ -663,27 +679,48 @@ class Reader:
         if kind == "if":
             return self.condition()
         if kind in ("for", "switch", "select"):
-            return self.repeated() if kind == "for" else self.choice()
+            return self.repeated(label) if kind == "for" else self.choice(label)
         if kind == "return":
-            self.i += 1
-            if self.kind in (";", ""):
-                names = [Name(name=name) for name in self.results[-1]]
-                return [Return(value=Group(items=names) if names else None)]
-            values = self.expressions()
-            single = len(values) == 1
-            return [Return(value=values[0] if single else Group(items=values))]
+            return self.returned()
         if kind in ("go", "defer"):
             self.i += 1
-            return [self.expression()]
+            called = self.kind == "func"
+            node = self.expression()
+            depth, leaving = self.leaving[-1]
+            late = kind == "defer" and called and self.depth == depth
+            if late and len(leaving) < MAX_DEFERS and not node.args:
+                leaving.append((self.temporary().name, node))
+            return [node]
         if kind in ("break", "continue", "goto", "fallthrough"):
             self.i += 1
-            if self.kind == "name":
+            label = self.values[self.i] if self.kind == "name" else None
+            if label:
                 self.i += 1
-            if kind in ("break", "continue"):
-                return [Exit(loop=True, again=kind == "continue")]
-            return []
+            return self.left(kind, label) if kind in ("break", "continue") else []
         found = self.simple()
         return [*found, Exit()] if found and self.is_ending(found[-1]) else found
+
+    def returned(self):
+        self.i += 1
+        if self.kind in (";", ""):
+            values = [Name(name=name) for name in self.results[-1]]
+            value = Group(items=values) if values else None
+        else:
+            values = self.expressions()
+            value = values[0] if len(values) == 1 else Group(items=values)
+        _, leaving = self.leaving[-1]
+        ends = [Exit(loop=True, label=label) for label, _ in leaving[-1:]]
+        return [Return(value=value), *ends]
+
+    def left(self, kind, label):
+        """Break or continue. A loop with a last part goes there to continue."""
+        again = kind == "continue"
+        for name, inner in reversed(self.around):
+            if label in (None, name) and (inner is not None or not again):
+                if again and inner:
+                    return [Exit(loop=True, label=inner)]
+                return [Exit(loop=True, again=again, label=label)]
+        return [Exit()]
 
     @staticmethod
     def is_ending(node):
@@ -760,12 +797,13 @@ class Reader:
         ]
 
     def heading(self):
-        """What stands between if, for or switch and the curly bracket."""
-        nodes, outer, self.pending = [], self.pending, []
+        """The parts between if, for or switch and the curly bracket."""
+        parts, outer, self.pending = [[]], self.pending, []
         header, self.header = self.header, True
         while self.kind not in ("{", ""):
             if self.kind == ";":
                 self.i += 1
+                parts.append([])
                 continue
             before = self.i
             if self.kind == "range":
@@ -773,19 +811,19 @@ class Reader:
                 found = [self.expression()]
             else:
                 found = self.simple()
-            nodes += self.pending + found
+            parts[-1] += self.pending + found
             self.pending = []
             if self.i == before or self.kind not in (";", "{"):
                 self.broken = True
                 break
         self.header, self.pending = header, outer
-        return nodes
+        return parts
 
     def condition(self):
         arms, last = [], None
         while True:
             self.i += 1
-            arms.append((self.heading(), self.block()))
+            arms.append((sum(self.heading(), []), self.block()))
             if self.kind != "else":
                 break
             self.i += 1
@@ -805,25 +843,37 @@ class Reader:
             last = [Block(body=[branch], scoped=True, always=True)]
         return last
 
-    def repeated(self):
+    def repeated(self, label):
         self.i += 1
-        heading = self.heading()
-        body = Block(body=[self.block()], always=not heading, loop=True)
-        return [Block(body=[*heading, body], scoped=True, always=True)]
+        first, *rest = self.heading()
+        test, *last = rest or [first]
+        last = sum(last, [])
+        inner = self.temporary().name if last else ""
+        self.around.append((label, inner))
+        body = [self.block()]
+        self.around.pop()
+        if last:
+            body = [Block(body=body, always=True, label=inner), *last]
+        always = not test or isinstance(test[0], Const) and test[0].value is True
+        loop = Block(body=body, always=always, loop=True, label=label, endless=always)
+        heading = [*first, *test] if rest else first
+        return [Block(body=[*heading, loop], scoped=True, always=True)]
 
-    def choice(self):
+    def choice(self, label):
         select = self.kind == "select"
         self.i += 1
         outer, self.switched = self.switched, False
-        body = self.heading()
+        body = sum(self.heading(), [])
         by_type, self.switched = self.switched, outer
         subject = body[-1] if by_type and body else None
         if self.kind == "{":
+            self.around.append((label, None))
             paths, default = self.within(self.clauses, select, subject) or ([], False)
+            self.around.pop()
             body.append(Branch(paths=paths, complete=select or default))
         else:
             self.broken = True
-        return [Block(body=body, scoped=True, always=True, leaves=True)]
+        return [Block(body=body, scoped=True, always=True, leaves=True, label=label)]
 
     def clauses(self, select, subject):
         """What each case does, and whether there is a default."""

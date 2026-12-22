@@ -688,6 +688,117 @@ func f(x bool, n int) {
 }
 """)
 
+    def test_a_loop_without_an_end_goes_on_only_after_break(self):
+        self.check("""
+func f(x bool, n int) {
+	one := 1024
+	for { one = 4096; if x { break } }
+	rsa.GenerateKey(rand.Reader, one) //= RSA q ?
+	two := 1024
+	for i := 0; ; i++ { two = 4096; if i > 3 { break } }
+	rsa.GenerateKey(rand.Reader, two) //= RSA q ?
+	three := 1024
+	for true { if x { three = 512; continue }; three = 4096; break }
+	rsa.GenerateKey(rand.Reader, three) //= RSA q ?
+	four := 4096
+	for { if x { four = 1024; break }; four = 3072 }
+	rsa.GenerateKey(rand.Reader, four) //= RSA qo ?
+	five := 1024
+	for n < 9 { five = 4096; if x { break } }
+	rsa.GenerateKey(rand.Reader, five) //= RSA qo ?
+	six := 1024
+	for range names { six = 4096 }
+	rsa.GenerateKey(rand.Reader, six) //= RSA qo ?
+}
+""")
+
+    def test_break_and_continue_with_a_label(self):
+        self.check("""
+func f(x bool, n int) {
+	one := 1024
+outer:
+	for {
+		for { one = 4096; break outer }
+	}
+	rsa.GenerateKey(rand.Reader, one) //= RSA q ?
+	two := 1024
+wait:
+	for {
+		select {
+		case <-ready: two = 4096; break wait
+		case <-late: break
+		}
+	}
+	rsa.GenerateKey(rand.Reader, two) //= RSA q ?
+	three := 4096
+again:
+	for i := 0; i < n; i++ {
+		rsa.GenerateKey(rand.Reader, three) //= RSA qo ?
+		for { three = 1024; continue again }
+	}
+	four := 1024
+choice:
+	switch n {
+	case 1: for { four = 4096; break choice }
+	default: four = 3072
+	}
+	rsa.GenerateKey(rand.Reader, four) //= RSA q ?
+}
+""")
+
+    def test_the_last_part_of_a_loop_comes_after_its_body(self):
+        entries = self.check("""
+func f(x bool) {
+	for bits := 1024; bits < 9000; bits *= 2 { rsa.GenerateKey(rand.Reader, bits) } //= RSA qo ?
+	for bits := 4096; ; bits = 1024 {
+		rsa.GenerateKey(rand.Reader, bits) //= RSA q ?
+		break
+	}
+	for bits := 4096; ; bits = 1024 {
+		rsa.GenerateKey(rand.Reader, bits) //= RSA qo ?
+		if x { continue }
+		bits = 3072
+	}
+}
+""")
+        self.assertEqual(entries[0]["parameters"], {"key_bits": 1024})
+
+    def test_deferred_code_runs_after_every_return(self):
+        self.check("""
+func f(x bool) {
+	one := 1024
+	defer func() { rsa.GenerateKey(rand.Reader, one) }() //= RSA q ?
+	one = 4096
+}
+func g(x bool) error {
+	two := 1024
+	defer func() { rsa.GenerateKey(rand.Reader, two) }() //= RSA qo ?
+	if x { return nil }
+	two = 4096
+	return nil
+}
+func h(x bool) error {
+	three, four := 1024, 4096
+	defer func() { rsa.GenerateKey(rand.Reader, three) }() //= RSA q ?
+	three = 3072
+	defer func() { rsa.GenerateKey(rand.Reader, four) }() //= RSA qo ?
+	for { if x { four = 1024; return nil }; four = 3072 }
+}
+func i() {
+	five := 1024
+	defer rsa.GenerateKey(rand.Reader, five) //= RSA qo ?
+	five = 4096
+	six := 4096
+	defer func() { six = 1024 }()
+	rsa.GenerateKey(rand.Reader, six) //= RSA q ?
+}
+func j() (bits int) {
+	defer func() { close() }()
+	return 1024
+}
+func k() { rsa.GenerateKey(rand.Reader, j()) } //= RSA qo ?
+""")
+
     def test_18_a_lowest_version_of_tls_1_0_says_more(self):
         entries = self.check("""
 func f() {
