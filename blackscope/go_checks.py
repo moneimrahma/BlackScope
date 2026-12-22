@@ -23,7 +23,7 @@ GIVES = re.compile(
 )
 JUDGES = re.compile(
     r"(?i)valid|verif|allow|match|safe|permit|trust|check|local|relative|inside|within|"
-    r"legal|legit|internal|private|blocked|forbidden|risky|"
+    r"legal|legit|stays|under|escap|travers|contain|internal|private|blocked|forbidden|risky|"
     r"(?:own|same|current).*(?:site|host|url|address|origin|domain)"
 )
 # Such a function also looks at a whole record, not only at a text.
@@ -115,7 +115,25 @@ class Checks:
             and self.once("deep", function, self.deep)
         ):
             return VAGUE
+        if kind and len(kinds) == 1 and last == ("basic", "error"):
+            if self.once("refuses", function, self.refuses):
+                return VAGUE
         return VAGUE if name_says.search(name) else NOTHING
+
+    @staticmethod
+    def refuses(function):
+        """Whether an error comes from a test of something else than another error."""
+        for node in walk(function.node.body or ()):
+            if not isinstance(node, go.If) or go_signs.empty(node.test):
+                continue
+            names = {getattr(item, "name", "") for item in walk([node.test])}
+            if "nil" in names or "len" in names:
+                continue
+            for item in node.body:
+                if isinstance(item, go.Return) and item.values:
+                    if getattr(item.values[-1], "name", "") != "nil":
+                        return True
+        return False
 
     @staticmethod
     def tried(function):

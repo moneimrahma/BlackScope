@@ -1119,7 +1119,8 @@ class Lower:
         if name in EITHER or name.startswith(BUILDERS):
             position = EITHER.get(name, 0)
             kind = node.args[position].type if position < len(node.args) else None
-            if self.world.under(kind) != go_types.STRING:
+            # GORM takes a type of its own, such as UserID, as a value.
+            if strip(kind) != go_types.STRING:
                 return f"{name}>object"
         if name in ("net/http.Header.Set", "net/http.Header.Add") and node.args:
             first = node.args[0]
@@ -1284,6 +1285,9 @@ class Lower:
                 rows.append((found, value))
         if listed:
             return Group(*place, rows)
+        if named == "net/url.URL":
+            # The rest of an address comes behind the host, which is not in it then.
+            rows = [r for r in rows if r[0].value in ("Scheme", "Host", "Opaque")]
         table = Table(*place, rows)
         if named and named not in self.world.types:
             name = Name(*place, named)

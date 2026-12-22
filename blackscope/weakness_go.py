@@ -125,6 +125,12 @@ READABLE = "Scripts in the page can read the cookie of the sign-in"
 REFLECTED = "Every site may ask in the name of a visitor who is signed in"
 ANY_ORIGIN = "Pages of other sites can open this connection"
 KEPT = re.compile(r"(?i)^(?:key|value|code|hash|id|string|text|data)$")
+DUMMY = re.compile(r"(?i)insecure|invalid|dummy|fake|mock")
+SWITCHES = re.compile(
+    r"(?i)insecure(?!SkipVerify$|IgnoreHostKey$)|skip.?(?:tls|ssl|cert|verif)|"
+    r"verify.?mode|ignore.?(?:tls|ssl|cert)|(?:tls|ssl|cert)\w*verif|probe|scann|"
+    r"latency|health|(?:^|/|_)(?:test|check|ping)"
+)
 # What cannot be worked out, also if something from math/rand stands beside it.
 STRONG = re.compile(r"crypto/rand\.|github\.com/(?:google/|gofrs/|satori/go\.)uuid")
 # Folders and files with data that is only for show.
@@ -263,6 +269,8 @@ class Places:
 
     def secrets(self, function, numbers, calls):
         path, name = function.path, function.name.rpartition(".")[2]
+        if DUMMY.search(name):
+            return
         if numbers and secret(name) and self.gives(function):
             self.weak(path, numbers[0].line, (path, numbers[0].line), name)
             return
@@ -359,13 +367,23 @@ class Places:
             elif isinstance(node, go.Call) and isinstance(node.aim, tuple) and node.aim:
                 if node.aim[0] == "golang.org/x/crypto/ssh.InsecureIgnoreHostKey":
                     self.open(
-                        place, node.line, "x/crypto/ssh.InsecureIgnoreHostKey", asked
+                        place,
+                        node.line,
+                        "x/crypto/ssh.InsecureIgnoreHostKey",
+                        asked,
+                        inside or node,
                     )
             self.browser(place, node, inside)
             if line:
-                self.open(place, line, "crypto/tls.Config.InsecureSkipVerify", asked)
+                self.open(
+                    place,
+                    line,
+                    "crypto/tls.Config.InsecureSkipVerify",
+                    asked,
+                    inside or node,
+                )
             inner = asked or isinstance(node, (go.If, go.Switch))
-            self.connections(place, children(node), inner, inside)
+            self.connections(place, children(node), inner, inside or node)
 
     @staticmethod
     def verifies(inside):
@@ -480,7 +498,13 @@ class Places:
                 )
             )
 
-    def open(self, place, line, api, asked):
+    def open(self, place, line, api, asked, inside):
+        # A setting switches it on, or it is there to try or look at a server.
+        names = {getattr(place, "name", "").rpartition(".")[2], place.path}
+        for node in walk([inside]):
+            names.add(getattr(node, "name", ""))
+            names |= {one for one in getattr(node, "names", ()) if isinstance(one, str)}
+        asked = asked or any(isinstance(n, str) and SWITCHES.search(n) for n in names)
         ssh = "ssh" in api
         what = (
             "An SSH connection accepts any server"

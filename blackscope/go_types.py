@@ -39,6 +39,9 @@ SYSTEMS = re.compile(
     r"_(?:windows|darwin|freebsd|netbsd|openbsd|plan9|js|wasm|solaris|aix|android|ios|"
     r"dragonfly|illumos|arm|arm64|386)\.go"
 )
+TEST_FILES = re.compile(
+    r"(?i)(?:^|/)(?:tests?|testdata|testutils?|e2e|mocks?|testing)/|_testing\.go$"
+)
 TESTS = frozenset(("testing", "net/http/httptest"))
 MODULE = re.compile(r"(?m)^[ \t]*module[ \t]+\"?([^\s\"]{1,300})")
 REPLACE = re.compile(
@@ -175,7 +178,8 @@ class World:
         return {
             s.path
             for s in files
-            if s.path in found
+            if TEST_FILES.search(s.path)
+            or s.path in found
             and (
                 taken.get(s.path)
                 or s.package not in used

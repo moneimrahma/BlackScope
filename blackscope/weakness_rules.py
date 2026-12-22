@@ -22,6 +22,9 @@ FOLDER = "folder"  # anywhere, and two dots alone do harm as well
 TEXT = "text"  # as it is or in a longer text, not only handed to some library
 WORDED = "worded"  # in a text that begins like an SQL command
 WHOLE = "whole"  # only the value itself, such as an object used as a query
+# Steps of the way that input takes.
+PASSED = "It is handed to a function of the project"
+GIVEN = "The function hands it back"
 ALL = frozenset(("*",))  # in clean: for every rule
 
 
@@ -157,6 +160,10 @@ class Rules:
     # excused(flow, unit, site, sink): whether something else at this place makes the
     # call harmless, such as a content type that is no page.
     excused: object = None
+    # doubts(sink, base, whole, way): a question if a result is not certain, because the
+    # way is long or because such a call is often meant. whole: nothing stands around the
+    # input. Questions about the same input are then asked once.
+    doubts: object = None
     # Decorators of a method that checks the fields of a model which they name.
     validators: frozenset = frozenset()
 

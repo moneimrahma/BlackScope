@@ -1124,10 +1124,12 @@ def certain(every, results, checked=False):
             result = replace(result, certainty=CHECK, question=question)
         if result.rule == SIGN_IN and one is not None and one.facts.verified:
             continue  # a message of another server with a signature
-        if result.rule == OWNER and result.certainty == FOUND and one is not None:
-            if PROFILES & {*words(one.facts.pattern), *words(one.facts.name)}:
-                question = "Is this what everybody may see of the others?"
-                result = replace(result, certainty=CHECK, question=question)
+        if result.rule == OWNER and result.certainty == FOUND:
+            question = "May everybody who is signed in use the records of the others?"
+            if one is not None:
+                if PROFILES & {*words(one.facts.pattern), *words(one.facts.name)}:
+                    question = "Is this what everybody may see of the others?"
+            result = replace(result, certainty=CHECK, question=question)
         if result.rule == SIGN_IN and result.certainty == FOUND and one is not None:
             own = [
                 o

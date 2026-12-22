@@ -8,7 +8,18 @@ import re
 
 from . import go_patterns
 from .go_checks import excused, proves
-from .weakness_rules import FOLDER, HOST, START, Clean, Guard, Rules, Sink, Source
+from .weakness_rules import (
+    FOLDER,
+    GIVEN,
+    HOST,
+    PASSED,
+    START,
+    Clean,
+    Guard,
+    Rules,
+    Sink,
+    Source,
+)
 
 QUERY = Source("Input: query of the request", "query")
 ROUTE = Source("Input: part of the address of the request", "path")
@@ -150,6 +161,8 @@ FLAGS = ("-c", "/c", "/C", "-lc", "-ec", "-Command", "-command", "-xc", "-exc", 
 ARGUMENTS = tuple(range(2, 6))
 # Every kind of input that can hold a slash.
 WHOLE_PATHS = ("query", "field", "body", "header", "cookie", "file", "path", "input")
+# What somebody else can send to a visitor of a page, unlike cookies and headers.
+SENT_BY_OTHERS = ("query", "field", "path", "segment", "body", "file", "input")
 FILES = "Open OpenFile Create ReadFile WriteFile Remove Mkdir MkdirAll"
 
 
@@ -354,6 +367,7 @@ def tables():
             MARKUP,
             None,
             ("html/template", "HTML JS HTMLAttr JSStr Srcset CSS", (0,)),
+            kinds=SENT_BY_OTHERS,
         ),
         sinks(
             "xss",
@@ -368,6 +382,7 @@ def tables():
             ("text/template.Template", "Execute>html", (1,)),
             ("text/template.Template", "ExecuteTemplate>html", (2,)),
             ("github.com/gin-gonic/gin.ResponseWriter", "WriteString>html", (0,)),
+            kinds=SENT_BY_OTHERS,
         ),
         sinks(
             "xss",
@@ -451,6 +466,7 @@ CLEANERS = {
     "net/url.QueryEscape": ENCODED,
     "net/url.PathEscape": ENCODED,
     "net/url.Values.Encode": ENCODED,
+    "golang.org/x/oauth2.Config.AuthCodeURL": ENCODED,
     "encoding/json.Marshal": NO_MARKUP,
     "encoding/json.MarshalIndent": NO_MARKUP,
     "encoding/hex.EncodeToString": NOT_INPUT,
@@ -497,6 +513,28 @@ GUARDS = {
     "regexp.Regexp.MatchString>unknown": Guard(frozenset(("vague",)), 0, True),
     "regexp.MatchString>unknown": Guard(frozenset(("vague",)), 1, True),
 }
+FAR = "Does one of the functions on the way check this input?"
+CHOICE = "Is whoever sends this meant to choose any file?"
+ANYWHERE = "May everybody who can send this let the server open any address, also in its own network?"
+RUNS = "Is whoever sends this meant to choose the program?"
+
+
+def doubts(sink, base, whole, way):
+    """On projects that were never seen before, input that went through one function at
+    most was nearly always as dangerous as it looked. Longer ways were often checked in
+    a place that was not understood, and many apps open addresses that people enter."""
+    handed = sum(step.what == PASSED for step in way)
+    back = sum(step.what == GIVEN for step in way)
+    if sink.what == FETCH:
+        return ANYWHERE
+    if sink.what == PROGRAM and handed:
+        return RUNS
+    if sink.what == PATH and whole and handed:
+        return CHOICE
+    most = 2 if base[2] == ENTRY.what else 1
+    return FAR if handed > most or handed + back > most + 1 else None
+
+
 DROPS = frozenset(
     (
         *(
@@ -584,4 +622,5 @@ RULES = Rules(
     texts=(*STANDARD, *KNOWN),
     proves=proves,
     excused=excused,
+    doubts=doubts,
 )

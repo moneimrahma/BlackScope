@@ -25,7 +25,9 @@ from .weakness import CHECK, FOUND, MAX_STEPS, Step, Weakness
 from .weakness_rules import (
     ANY,
     FOLDER,
+    GIVEN,
     HOST,
+    PASSED,
     START,
     TEXT,
     WHOLE,
@@ -87,8 +89,6 @@ READING = 30  # for reading alone, so that time is left to follow what was read
 MANY = 4000
 MEMORY = crypto_registry.MEMORY * 3 // 4
 INPUT = "Input arrives here"
-PASSED = "It is handed to a function of the project"
-GIVEN = "The function hands it back"
 VAGUE = "vague"
 THROUGH = "Can the input still do harm here, after all that happens to it on its way?"
 PARTNER = (
@@ -188,6 +188,7 @@ def together(first, second):
     merged.says = first.says or second.says
     merged.settles = first.settles or second.settles
     merged.excused = first.excused or second.excused
+    merged.doubts = first.doubts or second.doubts
     merged.builders = first.builders + second.builders
     merged.starts = first.starts or second.starts
     merged.validators = first.validators | second.validators
@@ -332,7 +333,27 @@ class Flow:
                     self.found.setdefault(key, one)
             elif done:
                 self.ask()
-        return [self.found[key] for key in sorted(self.found, key=repr)]
+        return self.once([self.found[key] for key in sorted(self.found, key=repr)])
+
+    def once(self, results):
+        """Ask once about an input that reaches several calls, for the shortest way."""
+        asked = {}
+        for one in results:
+            facts = self.files.get(one.path)
+            if one.question and facts and self.rules[facts.language].doubts:
+                key = one.rule, one.question, one.steps[0].path, one.steps[0].line
+                known = asked.setdefault(key, one)
+                if len(one.steps) < len(known.steps):
+                    asked[key] = one
+        dropped = {id(one) for one in results if one.question} - {
+            id(one) for one in asked.values()
+        }
+        return [
+            one
+            for one in results
+            if id(one) not in dropped
+            or not self.rules[self.files[one.path].language].doubts
+        ]
 
     # Large projects
 
@@ -2045,9 +2066,12 @@ class Flow:
             return  # whoever has the secret may choose where the visitor goes
         asks = CLIENT if sink.rule == "open-redirect" and OAUTH in clean else None
         asks = asks or (THROUGH if VAGUE in clean else None)
-        self.report(base, sink, place, trail, steps, SIGNED in clean, asks)
+        whole = exact and not lead
+        self.report(base, sink, place, trail, steps, SIGNED in clean, asks, whole)
 
-    def report(self, base, sink, place, trail, steps, signed=False, asks=None):
+    def report(
+        self, base, sink, place, trail, steps, signed=False, asks=None, whole=False
+    ):
         end, column = place
         first = trail[:1]
         if not first or first[0].what in (PASSED, GIVEN):
@@ -2060,6 +2084,9 @@ class Flow:
         key = sink.rule, end.path, end.line, column
         known = self.found.get(key)
         question = sink.check or (PARTNER if signed else asks)
+        doubts = self.language(self.units[self.unit]).doubts
+        if doubts and not question:
+            question = doubts(sink, base, whole, way)
         rank = question is not None, len(way), way[0].line
         if known is not None and rank >= (
             known.question is not None,
