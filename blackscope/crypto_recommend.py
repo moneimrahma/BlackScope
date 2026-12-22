@@ -76,9 +76,11 @@ SOURCES = {
     "rfc-6150": ("RFC 6150, MD4 to historic status. March 2011", RFC + "6150"),
     "rfc-6151": ("RFC 6151, security of MD5. March 2011", RFC + "6151"),
     "rfc-6176": ("RFC 6176, no SSL 2.0. March 2011", RFC + "6176"),
+    "rfc-7914": ("RFC 7914, scrypt. August 2016", RFC + "7914"),
     "rfc-7465": ("RFC 7465, no RC4 in TLS. February 2015", RFC + "7465"),
     "rfc-7568": ("RFC 7568, no SSL 3.0. June 2015", RFC + "7568"),
     "rfc-8996": ("RFC 8996, no TLS 1.0 and 1.1. March 2021", RFC + "8996"),
+    "rfc-9106": ("RFC 9106, Argon2. September 2021", RFC + "9106"),
     "rfc-9155": (
         "RFC 9155, no MD5 and SHA-1 signatures in TLS 1.2. December 2021",
         RFC + "9155",
@@ -107,9 +109,9 @@ SOURCES = {
         "Post-quantum and hybrid algorithms for HPKE. Draft",
         DRAFT + "draft-ietf-hpke-pq/",
     ),
-    "draft-jose-hpke": (
-        "HPKE in JSON Web Encryption. Draft, approved but not yet an RFC",
-        DRAFT + "draft-ietf-jose-hpke-encrypt/",
+    "draft-jose-hpke-pq": (
+        "Post-quantum algorithms for HPKE in JSON Web Encryption. Draft",
+        DRAFT + "draft-ietf-jose-hpke-pq-pqt/",
     ),
     "cabf-br": (
         "CA/Browser Forum requirements for public TLS certificates 2.3.2, December 2026",
@@ -341,7 +343,15 @@ RULES = {
             "Do not mark a use as not for security just to silence a result.",
             KEEP_AES,
         ),
-        ("nist-sha-1", "rfc-6151", "rfc-6150", "rfc-6149", "nist-sp-800-63b"),
+        (
+            "nist-sha-1",
+            "rfc-6151",
+            "rfc-6150",
+            "rfc-6149",
+            "nist-sp-800-63b",
+            "rfc-7914",
+            "rfc-9106",
+        ),
         {
             "python": (
                 "hashlib.sha256, and hashlib.scrypt for passwords. If the value is truly not for security, usedforsecurity=False says so in the code.",
@@ -516,7 +526,7 @@ RULES = {
         EXCHANGE_FIRST,
         "Plan the change of encrypted tokens",
         "Somebody can keep an encrypted token now and read it later, once a large quantum computer exists.",
-        "Do not invent a format. The document for hybrid public key encryption in JSON Web Encryption was still a draft on the date checked. Until it is final and your library supports it, send tokens only over TLS with a hybrid of X25519 and ML-KEM-768, and keep secrets out of them. If the same party encrypts and decrypts, a shared AES-256 key does the job without a public key.",
+        "Do not invent a format. The document that brings ML-KEM to JSON Web Encryption was still a draft on the date checked. Until it is final and your library supports it, send tokens only over TLS with a hybrid of X25519 and ML-KEM-768, and keep secrets out of them. If the same party encrypts and decrypts, a shared AES-256 key does the job without a public key.",
         "Write down what each encrypted token contains and how long that must stay secret. If the answer is nothing or minutes, this can wait.",
         (
             "The party that issues tokens and all parties that read them must change together.",
@@ -528,7 +538,7 @@ RULES = {
             "Do not let the token choose its algorithm. Accept only the one you expect.",
             OWN,
         ),
-        ("nist-fips-203", "draft-jose-hpke", "rfc-10024", "nist-ir-8547"),
+        ("nist-fips-203", "draft-jose-hpke-pq", "rfc-10024", "nist-ir-8547"),
         {},
         "Follow the release notes of your token library for ML-KEM support.",
     ),

@@ -141,7 +141,7 @@ sources with the address.
 | ML-DSA in certificates (RFC 9881) and in JSON tokens (RFC 9964) | Final, October 2025 and May 2026 |
 | ML-DSA for authentication in TLS 1.3 | Draft, approved but not yet an RFC |
 | ML-KEM in the general encryption format HPKE | Draft |
-| HPKE in encrypted JSON tokens | Draft, approved but not yet an RFC |
+| ML-KEM in encrypted JSON tokens | Draft |
 | Public TLS certificates (CA/Browser Forum 2.3.2) | Only RSA and ECDSA keys allowed |
 
 NIST [IR 8547](https://csrc.nist.gov/pubs/ir/8547/final), final since October 2026, plans to
