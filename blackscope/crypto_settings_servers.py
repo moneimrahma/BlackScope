@@ -27,7 +27,7 @@ MAX_LINE = 65536
 TOO_LONG = "$"
 OPEN, CLOSE, SET, GAP, ENTER = "open", "close", "set", "gap", "enter"
 ALL_WORD = "The word all includes this version unless OpenSSL was built without it."
-RANGE = "The lowest allowed version is this one or an older one."
+NEWER = "Newer outdated versions are allowed too."
 DATAGRAM = "DTLS 1.0 is based on TLS 1.1."
 NO_PARAMETERS = "nginx uses DHE ciphers only with ssl_dhparam, which is not set here."
 GROUPS, CIPHERS = "OpenSSL default groups", "OpenSSL default cipher list"
@@ -70,6 +70,8 @@ class Result:
     hints: list = field(default_factory=list)
     reached: set = field(default_factory=set)
     complete: bool = True
+    # Whether a file that is part of the same scan was left out.
+    cut: bool = False
     count: int = 0
 
     def add(self, node, api, listed, hint=None):
@@ -124,7 +126,9 @@ def events(nodes, resolve, result):
             yield GAP, node
             return
         if node.name in ("include", "includeoptional", ".include"):
-            files = resolve(node) if resolve and depth < MAX_INCLUDES else None
+            files = resolve(node) if resolve else None
+            if files and depth >= MAX_INCLUDES:
+                result.cut, files = True, None
             if not files:
                 yield GAP, node
             result.count += len(files or ())
@@ -145,6 +149,11 @@ CURRENT = ("TLS 1.2", "TLS 1.3")
 WEAKEST = "TLS 1.3"
 
 
+def _all_versions():
+    old = {n: Named(n, None, {}, ALL_WORD) for n in catalog.ORDER[1:4]}
+    return old | {n: Named(n) for n in CURRENT}
+
+
 def versions(words):
     """A plain list of versions, as nginx has it."""
     if any(OUTSIDE.search(word) for word in words):
@@ -160,13 +169,6 @@ def _bound(value):
     if datagram:
         text = {"dtlsv1": "tlsv1.1", "dtlsv1.2": "tlsv1.2"}.get(text, "")
     return catalog.version(text), datagram
-
-
-def _range(low, high):
-    """The versions that a lowest and a highest version allow."""
-    order = catalog.ORDER
-    last = order.index(high) if high else len(order) - 1
-    return [name for name in order[order.index(low) : last + 1] if name in OLD]
 
 
 def _kind(name, value):
@@ -212,25 +214,30 @@ def _lowest(value, top):
         return Listed([Named(low)])
     if datagram:
         return Listed([Named(low, EXCHANGE, {}, DATAGRAM)])
-    names = _range(low, _bound(top)[0])
-    return Listed([Named(name, EXCHANGE, {}, RANGE) for name in names])
+    following = catalog.ORDER[catalog.ORDER.index(low) + 1]
+    more = following in OLD and _bound(top)[0] != low
+    return Listed([Named(low, EXCHANGE, {}, NEWER if more else None)])
 
 
 def _enabled(value):
-    """The deprecated Protocol command. Only names it adds are known to be on."""
+    """The deprecated Protocol command. It changes the default, unless ALL is named."""
     if OUTSIDE.search(value):
         return unknown(EXCHANGE, VARIABLE)
-    chosen = {}
+    chosen, default = {}, True
     for word in value.split(","):
         word = word.strip()
-        name = _bound(word.lstrip("+-"))[0]
-        if word.casefold() == "-all":
-            chosen = {}
-        elif name and word.startswith("-"):
+        name, datagram = _bound(word.lstrip("+-"))
+        if word.lstrip("+-").casefold() == "all":
+            default = False
+            chosen = {} if word[0] == "-" else _all_versions()
+        elif datagram:
+            # DTLS has versions of its own, so TLS stays as it is.
+            continue
+        elif name and word[0] == "-":
             chosen.pop(name, None)
         elif name:
             chosen[name] = Named(name)
-    return Listed(list(chosen.values()))
+    return Listed(list(chosen.values()), default)
 
 
 def _parameters(value):
@@ -244,7 +251,7 @@ COMMANDS = {
     "groups": (lists.groups, GROUPS),
     "signaturealgorithms": (lists.signatures, None),
     "clientsignaturealgorithms": (lists.signatures, None),
-    "protocol": (_enabled, None),
+    "protocol": (_enabled, VERSIONS),
     "dhparameters": (_parameters, None),
 }
 SPELLED = {
@@ -590,8 +597,7 @@ def apache_versions(words):
         sign = word[0] if word[0] in "+-" else ""
         name = word[len(sign) :]
         if name.casefold() == "all":
-            given = {n: Named(n, None, {}, ALL_WORD) for n in catalog.ORDER[1:4]}
-            given |= {n: Named(n) for n in CURRENT}
+            given = _all_versions()
         elif known := catalog.version(name):
             given = {known: Named(known)}
         else:
@@ -842,6 +848,7 @@ SSH_NAMES = {
     "hostbasedacceptedkeytypes": ("HostbasedAcceptedAlgorithms", "key"),
     "casignaturealgorithms": ("CASignatureAlgorithms", "key"),
     "requiredrsasize": ("RequiredRSASize", "size"),
+    "fingerprinthash": ("FingerprintHash", "hash"),
 }
 SSH_FILES = {
     "hostkey": "HostKey",
@@ -905,6 +912,9 @@ def openssh(nodes, resolve=None):
 
 
 def _ssh_value(kind, text):
+    if kind == "hash":
+        name = catalog.digest(text)
+        return Listed([Named(name)] if name else [])
     if kind != "size":
         return lists.ssh_list(kind, text)
     if text.isascii() and text.isdigit() and 0 < int(text[:6]) < 2048:
@@ -943,16 +953,28 @@ class Files:
         for path in sorted(files):
             self.names.setdefault(path.rpartition("/")[2], []).append(path)
         self.known, self.compared = {}, 0
+        # Files with an include that was not followed because of a limit.
+        self.cut = set()
 
     def paths(self, node):
         key = node.args[0] if node.args else "", node.path.rpartition("/")[0]
         if key not in self.known and len(self.known) >= lists.MAX_WORDS:
+            self.cut.add(node.path)
             return []
         if key not in self.known:
-            self.known[key] = [p for p in self._find(*key) if p != node.path]
-        return self.known[key]
+            found = self._find(*key)
+            # A file whose directives were not kept cannot be read in its place.
+            if found and any(self.files[path] is None for path in found):
+                found = None
+            self.known[key] = found
+        found = self.known[key]
+        if found is None:
+            self.cut.add(node.path)
+            return []
+        return [path for path in found if path != node.path]
 
     def _find(self, pattern, folder):
+        """The paths that fit, or None if there are too many to compare."""
         if not pattern or len(pattern) > 500 or OUTSIDE.search(pattern):
             return []
         parts = [part for part in pattern.split("/") if part not in ("", ".", "..")]
@@ -962,7 +984,7 @@ class Files:
         names = [parts[-1]] if plain else self.names
         self.compared += len(names)
         if self.compared > MAX_COMPARED:
-            return []
+            return None
         paths = [
             path
             for name in names
@@ -971,7 +993,7 @@ class Files:
         ]
         self.compared += len(paths)
         if self.compared > MAX_COMPARED:
-            return []
+            return None
         scored = {}
         for path in paths:
             score = _shared(path.split("/"), parts)

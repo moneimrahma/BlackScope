@@ -398,7 +398,7 @@ def ssh_exchange(text):
             return [Named(base, EXCHANGE, {}, catalog.NOT_NIST)]
         if name.startswith(("ecdh-sha2-", "ecmqv-sha2")):
             return [Named("ECDH", EXCHANGE)]
-        named = catalog.post_quantum(base)
+        named = catalog.post_quantum(name)
         return [named] if named and named.purpose == EXCHANGE else []
     if match[2] == "sha1":
         found.append(Named("SHA-1", EXCHANGE))

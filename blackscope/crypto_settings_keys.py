@@ -434,6 +434,7 @@ def _openssh_private(data):
 
 
 PRIVATE, PUBLIC, SIGNED = "private key", "public key", "certificate"
+SSH_PRIVATE, SSH_PUBLIC = "SSH private key", "SSH public key"
 GROUP, CURVE = "Diffie-Hellman parameters", "curve parameters"
 # label: (what it is, how to read it, what the label alone says)
 LABELS = {
@@ -452,7 +453,7 @@ LABELS = {
     "X509 CRL": ("revocation list", _revoked, Named(UNKNOWN, SIGNATURE)),
     "PUBLIC KEY": (PUBLIC, public_key, Named(UNKNOWN)),
     "RSA PUBLIC KEY": (PUBLIC, _first_number("RSA"), Named("RSA")),
-    "SSH2 PUBLIC KEY": (PUBLIC, ssh_blob, Named(UNKNOWN, SIGNATURE)),
+    "SSH2 PUBLIC KEY": (SSH_PUBLIC, ssh_blob, Named(UNKNOWN, SIGNATURE)),
     **dict.fromkeys(
         ("DH PARAMETERS", "X9.42 DH PARAMETERS"),
         (GROUP, _first_number("DH", EXCHANGE), Named("DH", EXCHANGE)),
@@ -472,7 +473,11 @@ LABELS = {
         Named("DSA", SIGNATURE),
     ),
     "EC PRIVATE KEY": (PRIVATE, _elliptic, Named("EC")),
-    "OPENSSH PRIVATE KEY": (PRIVATE, _openssh_private, Named(UNKNOWN, SIGNATURE)),
+    "OPENSSH PRIVATE KEY": (
+        SSH_PRIVATE,
+        _openssh_private,
+        Named(UNKNOWN, SIGNATURE),
+    ),
     "PGP PUBLIC KEY BLOCK": ("OpenPGP public key", None, Named(UNKNOWN, note=OPENPGP)),
     "PGP PRIVATE KEY BLOCK": (
         "OpenPGP private key",
@@ -496,7 +501,7 @@ BINARY = (
 
 def _use(kind, named, line=1, column=1):
     parameters = named.parameters
-    if kind == PRIVATE:
+    if kind in (PRIVATE, SSH_PRIVATE):
         # The size or curve is named only if it makes the key outdated.
         weak = catalog.OUTDATED in catalog.classify(named.algorithm, parameters)
         parameters = {
@@ -557,7 +562,7 @@ def pem(content):
                 opened[3].append(line.strip())
             elif match := PUTTY.match(line):
                 named = ssh_name(match[1].decode()) or Named(UNKNOWN, note=UNNAMED)
-                uses.append(_use(PRIVATE, named._replace(parameters={}), number))
+                uses.append(_use(SSH_PRIVATE, named._replace(parameters={}), number))
             continue
         side, label = mark[2] or mark[4], (mark[3] or mark[5]).decode()
         if side == b"END" and opened and opened[0] == label:
@@ -577,7 +582,7 @@ def pem(content):
     if opened:
         uses += _cut(opened)
         complete = False
-    if any(use.api == PRIVATE for use in uses):
+    if any(use.api in (PRIVATE, SSH_PRIVATE) for use in uses):
         # openssl writes the curve once more in front of the key it belongs to.
         uses = [use for use in uses if use.api != CURVE]
     return uses, complete
