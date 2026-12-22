@@ -661,11 +661,11 @@ def _program(asked):
 
 
 def _hybrid_key(asked):
-    """A named hybrid that is made of two keys. They are not results of their own."""
+    """A named hybrid made of two keys. A key is a result only if it is used alone too."""
     use = asked.found(Named("ML-KEM hybrid", EXCHANGE))
     for part in [o for value in asked.args for o in options(value)]:
         for inner in part.uses if isinstance(part, Thing) else ():
-            inner.absorbed = True
+            inner.absorbed = not inner.purposes
     return Thing(PYCA_KEY, use.algorithm, (use,))
 
 
@@ -1111,6 +1111,16 @@ WORDS = re.compile(
 )
 
 
+def _silent(content):
+    """Whether no known library can be named. Python also reads other spellings of a
+    name, so this is only certain for plain text without an encoding of its own."""
+    return (
+        content.isascii()
+        and not any(b"coding" in line for line in content.split(b"\n", 2)[:2])
+        and not WORDS.search(content)
+    )
+
+
 def wants(path, head):
     return path.endswith(SUFFIXES) or (
         "." not in path.rpartition("/")[2] and SHEBANG.match(head) is not None
@@ -1120,7 +1130,7 @@ def wants(path, head):
 def analyze(path, content):
     tree, broken = parse(content)
     problem = BROKEN if broken else None
-    if not WORDS.search(content):
+    if _silent(content):
         return Analysis(LANGUAGE, problem=problem)
     flow = Flow(RULES)
     uses = flow.run(Reader(content).many(tree.body))

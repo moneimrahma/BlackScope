@@ -247,6 +247,25 @@ curve.exchange(ec.ECDH(), peer)
         self.assertIn("MD5, SHA-2", entries[0]["note"])
         self.assertEqual(entries[0]["api"], "Crypto.Hash")
 
+    def test_a_key_of_a_hybrid_that_is_also_used_alone(self):
+        lines = [
+            "hpke.MLKEM768X25519PrivateKey(other, part)",
+            "part.exchange(peer)",
+        ]
+        start = PYCA + (
+            "from cryptography.hazmat.primitives import hpke\n"
+            "part = x25519.X25519PrivateKey.generate()\n"
+        )
+        for order in (lines, lines[::-1]):
+            found = self.found(start + "\n".join(order))
+            self.assertEqual([a for a, _, _ in found], ["X25519", "ML-KEM hybrid"])
+
+    def test_other_spellings_of_a_name_are_read(self):
+        wide = "".join(chr(ord(c) + 0xFEE0) for c in "hashlib")
+        self.assertEqual(self.places(f"import {wide} as h\nh.md5()\n"), [(2, "MD5")])
+        text = "# coding: utf-7\nimport +AGgAYQBzAGgAbABpAGI- as h\nh.md5()\n"
+        self.assertEqual(self.places(text), [(3, "MD5")])
+
     def test_a_used_field_is_no_hint(self):
         found, _, hints, _ = scan(
             """
