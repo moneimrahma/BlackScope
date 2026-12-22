@@ -398,6 +398,8 @@ class Exchange(Suggest):
         item = self.suggest("order")["items"][0]["id"]
         self.act("needs-evidence", item)
         with Service(self.home, backwards) as service:
+            _, _, err = self.raw("findings", "suggest", self.key, "order", *command)
+            self.assertIn("Nothing was sent", err)
             self.denied("suggest", self.key, "order", *command, reason="reviewed")
         self.assertEqual(service.connections, 0)
 
@@ -770,7 +772,8 @@ class Permission(Suggest):
 
     def unfinished(self):
         path = self.folder / "tmpabcdefgh"
-        path.write_bytes(policy.encode({"assessment_id": self.key}))
+        record = {"assessment_id": self.key, "revoked": policy.stamp(policy.now())}
+        path.write_bytes(policy.encode(record))
         path.chmod(0o600)
 
     def test_an_unfinished_withdrawal_stops_sending_and_showing(self):

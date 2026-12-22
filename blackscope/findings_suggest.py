@@ -1,13 +1,11 @@
 """The findings suggest command. It prints suggestions and writes nothing."""
 
-import os
-import sys
 import unicodedata
 
 from . import findings_advice, findings_store, findings_triage, local_chat
 from .findings_export import NO_GAPS
 from .findings_redact import UNSUPPORTED
-from .policy import Denied, encode, require
+from .policy import encode, require
 
 TASKS = {
     "order": "Items waiting for a review decision",
@@ -20,7 +18,6 @@ LIMITS = (
     "Suggestions change nothing. A person decides and runs the command.",
     "Fixed rules use what the sources reported. They do not verify it.",
 )
-UNCHECKED = "The record could not be checked"
 UNVERIFIED = (
     "The local model's choices are unverified and can be wrong or steered by "
     "text inside a finding."
@@ -31,46 +28,6 @@ MEASURED = {
     "duplicates": "The one small model tested called every pair a duplicate.",
     "claims": "The one small model tested missed 7 of 12 unsupported claims.",
 }
-
-
-class Delivery:
-    """Remember what left this process, for every way the command can end."""
-
-    def __init__(self):
-        self.request = None
-
-    @property
-    def sent(self):
-        return self.request is not None and self.request.sent
-
-    def note(self):
-        if self.sent:
-            return (
-                "The request was already sent to the local service, which may keep it"
-            )
-        return "Nothing was sent to the local service"
-
-
-def permitted(key, context):
-    """The one check before sending and before an answer is shown.
-
-    A file this record does not know can be a withdrawal that was not finished.
-    """
-    folder, present = findings_store._valid(key)
-    require(present == context, "Authorization changed")
-    known = {
-        "authorization.json",
-        findings_store.HEAD,
-        findings_store.PARTIAL,
-        *findings_store.EXPORTS.values(),
-    }
-    require(
-        all(
-            name in known or findings_store.is_event(name)
-            for name in os.listdir(folder)
-        ),
-        "A withdrawal or another change to this record was not finished",
-    )
 
 
 def arguments(add):
@@ -137,7 +94,7 @@ def _describe(task, key, entry, position, answer):
     }
 
 
-def _result(args, record, context, delivery):
+def _result(args, record, current, delivery):
     """Build the whole answer from fixed rules first, then ask at most once."""
     task, truncated = args.task, False
     if task == "duplicates":
@@ -178,14 +135,8 @@ def _result(args, record, context, delivery):
                     args.confirm_text in (None, request.sha256),
                     "The request differs from the one you reviewed",
                 )
-                delivery.request = request
-
-                def current():
-                    permitted(record.key, context)
-
-                answers, reason = request.ask(current)
-                current()
-                model["sent"] = request.sent
+                answers, reason = request.ask(current, delivery)
+                model["sent"] = delivery.sent
                 model["status"] = "no usable answer" if reason else "answered"
                 if reason:
                     model["reason"] = reason
@@ -225,14 +176,14 @@ def _width(text):
     return sum(1 + (unicodedata.east_asian_width(c) in "WF") for c in text)
 
 
-def _row(prefix, title):
-    """Keep a title on its own row, so it cannot wrap into a forged one."""
-    title, room = " ".join(title.split()), COLUMNS - 1 - _width(prefix)
+def _row(title):
+    """Keep a title on one marked row, so it cannot pass for BlackScope's own."""
+    title, room = " ".join(title.split()), COLUMNS - 5
     if _width(title) > room:
         while _width(title) > room - 3:
             title = title[:-1]
         title += "..."
-    return prefix + title
+    return f"  | {title}"
 
 
 def _quoted(text):
@@ -310,14 +261,17 @@ def _model_text(model, task):
 def _entry_text(task, entry):
     if task == "duplicates":
         lines = [
-            _row(f"- {first}  ", title)
+            line
             for first, title in zip(entry["items"], entry["titles"], strict=True)
+            for line in (f"- {first}", _row(title))
         ]
         lines.append(f"  suspected because: {', '.join(entry['reasons'])}")
     else:
         mark = f"{entry['rules']:>3}." if task == "order" else "-"
-        prefix = f"{mark} {entry['id']}  {entry['severity']:<13}  "
-        lines = [_row(prefix, entry["title"])]
+        lines = [
+            f"{mark} {entry['id']}  {entry['state']}, reported as {entry['severity']}",
+            _row(entry["title"]),
+        ]
     if task == "order":
         lines.append(f"     {'; '.join(entry['why'])}")
     else:
@@ -366,19 +320,15 @@ def run(args):
         not args.provider or args.include_text or args.task == "order",
         "For this task facts alone add nothing to the fixed rules",
     )
-    delivery = Delivery()
-    try:
-        with findings_store.opened(args.id) as (record, context):
-            result = _result(args, record, context, delivery)
-            if args.json:
-                return encode(result).decode()
-            return "\n".join(_text(result)) + "\n"
-    except KeyboardInterrupt:
-        if delivery.request:
-            print(f"{delivery.note()}.", file=sys.stderr)
-        raise
-    except (Denied, OSError, ValueError, RuntimeError, OverflowError) as error:
-        if not delivery.request:
-            raise
-        reason = str(error) if isinstance(error, Denied) else UNCHECKED
-        raise Denied(f"{reason}. {delivery.note()}") from None
+    delivery = local_chat.Delivery()
+    with delivery.told(), findings_store.opened(args.id) as (record, context):
+
+        def current():
+            require(
+                findings_store._valid(args.id)[1] == context, "Authorization changed"
+            )
+
+        result = _result(args, record, current, delivery)
+        if args.json:
+            return encode(result).decode()
+        return "\n".join(_text(result)) + "\n"

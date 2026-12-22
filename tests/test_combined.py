@@ -39,6 +39,7 @@ def findings_commands(key, item, path):
         "distinct": (item, item, *person),
         "confirm": (item, *person, "--evidence", "a"),
         "close": (item, *person, "--evidence", "a"),
+        "suggest": ("order",),
     }
     for name in findings_cli.COMMANDS:
         if name != "init":
