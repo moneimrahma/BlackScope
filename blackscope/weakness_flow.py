@@ -1385,7 +1385,7 @@ class Flow:
         """The unit of a method. Where a class only names it, those of its heirs."""
         found = self.method(kind, name)
         if found is None:
-            return []
+            return self.of_heirs(kind, name) if self.language_of(kind).member else []
         unit = self.units[found]
         marks = {
             e[1][1].rpartition(".")[2]
@@ -1400,7 +1400,14 @@ class Flow:
             or self.language(unit).member is None
         ):
             return [found]
-        made, waiting, seen = {}, [unit.owner or kind], set()
+        return self.of_heirs(unit.owner or kind, name, found) or [found]
+
+    def language_of(self, kind):
+        return self.rules[self.files[kind[0]].language]
+
+    def of_heirs(self, kind, name, found=None):
+        """The methods of this name in the classes that are based on a class."""
+        made, waiting, seen = {}, [kind], set()
         while waiting and len(made) < MAX_KINDS:
             one = waiting.pop(0)
             if one in seen:
@@ -1412,7 +1419,7 @@ class Flow:
             if own and own != found:
                 made[own] = None
             waiting += self.inherit(one)
-        return [*made] or [found]
+        return [*made]
 
     def inherit(self, kind):
         """The classes that are based on a class of the project."""
@@ -1662,6 +1669,8 @@ class Flow:
         for number, name in enumerate(callee.params):
             if number < position or number == callee.rest or name in named:
                 continue
+            if number == 0 and callee.owner and not callee.plain:
+                continue  # the object itself has no name for whoever calls
             for item, trail in whole.items():
                 if number == callee.more:
                     if not item[0] or item[0][0] not in callee.params:
@@ -1957,6 +1966,8 @@ class Flow:
         own = any(e[1][0] in ("input", "const") for e in before)
         carries = rules.carries
         text = carries is None or last in carries or name.startswith(rules.texts)
+        if unknown and any(e[1][0] == "new" and not e[0] for e in before):
+            before = {}  # a method from a library, of an object of the project
         if unknown and not text:
             # Nobody knows what a method makes of an object that a library made.
             before = {i: t for i, t in before.items() if HANDLED not in i[5]}

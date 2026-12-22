@@ -1169,10 +1169,28 @@ class Body:
         for source in self.derived.get(name, ()) if depth < 3 else ():
             self.label(source, labels, depth + 1)
 
+    def keys(self, node):
+        """Every variable or field that stands in a test."""
+        found, waiting = set(), [node]
+        while waiting:
+            node = waiting.pop()
+            if node is None:
+                continue
+            found.add(self.key(node))
+            waiting += children(node)
+        return found
+
     def empty(self, items, number, holds):
         """if x and not good(x): raise. Without x there is nothing to look at."""
         one = self.test(items[number])
-        if holds or len(items) < 2 or not isinstance(one, Name):
+        if holds or len(items) < 2:
+            return False
+        if isinstance(one, Compare) and one.operators == ["in"]:
+            # if "to" in values and not good(values["to"])
+            place = self.key(Index(base=one.items[1], key=one.items[0]))
+            others = [i for n, i in enumerate(items) if n != number]
+            return bool(place) and all(place in self.keys(item) for item in others)
+        if not isinstance(one, Name):
             return False
         waiting, names = [n for i, n in enumerate(items) if i != number], set()
         while waiting:
