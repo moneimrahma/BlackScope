@@ -2153,6 +2153,11 @@ class JavaScriptRules(Rules):
 RULES = JavaScriptRules(
     calls=CALLS,
     names=NAMES,
+    grows={
+        "push": (0, False, False),
+        "unshift": (0, True, False),
+        "splice": (2, True, False),
+    },
     bare={
         name: Named(algorithm)
         for name, algorithm in {**HASH_PACKAGES, **NOBLE_HASH}.items()

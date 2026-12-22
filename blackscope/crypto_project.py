@@ -628,8 +628,8 @@ class Group:
             self.open((number, index, None), depth)
         else:
             whole = self.project.files[number].outline.parts[index]
-            for place, member in enumerate(whole.members):
-                (name,) = member.names
+            for place, method in enumerate(whole.members):
+                (name,) = method.names
                 if self.named(name, number):
                     self.include((number, index, place), depth + 1)
                 else:

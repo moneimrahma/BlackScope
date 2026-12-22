@@ -185,6 +185,31 @@ class Project(Code):
             },
         )
 
+    def test_a_file_that_hands_the_function_on_under_another_name(self):
+        script = NODE + "export function make(modulusLength) {\n"
+        script += 'return generateKeyPairSync("rsa", { modulusLength });\n}\n'
+        python = RSA + "def new(size): return rsa.generate_private_key(65537, size)\n"
+        found = self.found(
+            {
+                "a/make.mjs": script,
+                "a/large.mjs": 'import { make } from "./make.mjs";\nmake(3072);\n',
+                "a/on.mjs": 'import { make } from "./make.mjs";\n'
+                "export { make as key };\n",
+                "a/small.mjs": 'import { key } from "./on.mjs";\nkey(1024);\n',
+                "b/make.py": python,
+                "b/large.py": "from b.make import new\nnew(3072)\n",
+                "b/on.py": 'from b.make import new\nKINDS = {"rsa": new}\n',
+                "b/small.py": 'from b.on import KINDS\nKINDS["rsa"](1024)\n',
+            }
+        )
+        self.assertEqual(
+            found,
+            {
+                ("a/make.mjs", 3): [("RSA", 1024, SHORT)],
+                ("b/make.py", 2): [("RSA", 1024, SHORT)],
+            },
+        )
+
     def test_a_setting_stays_after_a_function_of_another_file_was_followed(self):
         found = self.found(
             {

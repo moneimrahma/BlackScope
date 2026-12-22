@@ -151,6 +151,57 @@ class Values(unittest.TestCase):
         code = JAVA % ("int[] s = {3072}; s[0] = 1024; g.initialize(s[0]);", "")
         self.assertEqual(self.sizes("A.java", code), [1024])
 
+    def test_what_is_added_to_a_list_counts(self):
+        each = "for n in c: gen(n)\n"
+        self.check(
+            "a.py",
+            [
+                ("append", f"c = [3072]\nc.append(1024)\n{each}", 1024),
+                ("extend", f"c = [3072]\nc.extend([1024])\n{each}", 1024),
+                ("+=", f"c = [3072]\nc += [1024]\n{each}", 1024),
+                ("insert", "c = [3072]\nc.insert(0, 1024)\ngen(c[0])\n", 1024),
+                ("update", "c = {'n': 3072}\nc.update(n=1024)\ngen(c['n'])\n", 1024),
+                ("last", "c = [1024]\nif x: c.append(3072)\ngen(c[-1])\n", 1024),
+                ("stays", "c = [3072]\nc.append(1024)\ngen(c[0])\n", 3072),
+                (
+                    "in a function",
+                    f"def add(to): to.append(1024)\nc = [3072]\nadd(c)\n{each}",
+                    1024,
+                ),
+            ],
+            PYTHON,
+        )
+        each = f"for (const n of c) {SIZE % 'n'}"
+        self.check(
+            "a.mjs",
+            [
+                ("push", f"const c = [3072]; c.push(1024); {each}", 1024),
+                ("spread", f"const c = [3072]; c.push(...[1024]); {each}", 1024),
+                ("splice", f"const c = [3072]; c.splice(0, 1, 1024); {each}", 1024),
+                (
+                    "first",
+                    f"const c = []; if (x) c.push(3072); c.push(1024); {SIZE % 'c[0]'}",
+                    1024,
+                ),
+            ],
+            NODE,
+        )
+        made = "var c = new java.util.ArrayList<Integer>();"
+        self.check(
+            "A.java",
+            [
+                ("first", "if (x) c.add(3072); c.add(1024);", 1024),
+                ("place", "c.add(3072); c.add(0, 1024);", 1024),
+                ("set", "c.add(3072); c.set(0, 1024);", 1024),
+                ("all", "c.addAll(java.util.List.of(1024, 3072));", 1024),
+            ],
+            JAVA % (f"{made} %s g.initialize(c.get(0));", ""),
+        )
+
+    def test_a_long_list_does_not_stop_the_file(self):
+        more = "".join(f"c.append('name{n}')\n" for n in range(2000))
+        self.check("a.py", [("long", f"c = []\n{more}gen(1024)\n", 1024)], PYTHON)
+
 
 class Suites(unittest.TestCase):
     def names(self, code):

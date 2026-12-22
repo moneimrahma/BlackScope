@@ -1371,6 +1371,12 @@ RULES = Rules(
         ("jose.backends", "jose"),
     ),
     explicit_self=True,
+    grows={
+        "append": (0, False, False),
+        "add": (0, False, False),
+        "extend": (0, False, True),
+        "insert": (1, True, False),
+    },
 )
 
 

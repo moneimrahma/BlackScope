@@ -35,7 +35,7 @@ the newest one with 0.2.0.dev0 (`5dd6e10`).
 - A weaker key size or algorithm is no longer hidden behind a stronger one when a loop counts
   through a list, a function sets a variable or a table of the file, a field is changed
   through its class, a Java enum or record changes what it gets, an entry of a list is
-  replaced, or a size is changed in a branch.
+  replaced or added, or a size is changed in a branch.
 - A TLS cipher list that is made longer in the code keeps the names it had, and `!kRSA` and
   similar parts take out what they exclude.
 - A code scan of 0.4 that holds results of Opengrep can be inspected and deleted. Version 0.4

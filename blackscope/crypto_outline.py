@@ -116,8 +116,11 @@ def _renames(statement):
     waiting = [statement]
     while waiting:
         node = waiting.pop()
-        if isinstance(node, (Export, Assign)) and isinstance(node.value, (Attr, Name)):
-            return True
+        if isinstance(node, (Export, Assign)):
+            inner = isinstance(node.value, (Group, Table))
+            given = children(node.value) if inner else [node.value]
+            if any(isinstance(value, (Attr, Name)) for value in given):
+                return True
         if isinstance(node, (Block, Other)):
             waiting += children(node)
     return False
@@ -215,7 +218,7 @@ def around(node, names):
             # Java: a method of this class, or one that is imported.
             func = func.items[0] if isinstance(func, Either) and func.items else func
             called = plain(func.name) if isinstance(func, (Name, Attr)) else None
-            first = {_root(func.base)} if isinstance(func, Attr) else set()
+            first = {_root(func.base)} if isinstance(func, (Attr, Index)) else set()
             passed = {_root(arg) for arg in (*node.args, *node.named.values())}
             steps.append((first - OWN, passed - OWN, called, used))
             direct = first | passed | {called}

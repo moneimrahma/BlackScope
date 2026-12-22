@@ -241,8 +241,8 @@ A weak value **can be missed**, or a stronger one named in its place, when:
 
 - a function gets the same object twice, under two names. It changes the object through one
   name and reads it through the other.
-- a weak value is added to a list or a table later, as in `sizes.append(1024)`, or stored
-  under a name that is only known when the program runs, as in `options[name] = 1024`.
+- a weak value is stored in a table under a name that is only known when the program runs,
+  as in `options[name] = 1024`.
 - a loop replaces an object with a copy of itself, and the copy is then changed through a
   second name.
 - a variable of the whole file is weak at first, is used through a function, and is set to a
@@ -261,7 +261,8 @@ A weak value **can be reported although it is not used** when:
 - a value is shared by the whole file or by several, and a function sets it. Both values
   count, because nobody knows when the function runs: the earlier one, even if the function
   always runs before the value is used, and the new one, even if it never runs.
-- one entry of a list is replaced. What was there before still counts.
+- one entry of a list is replaced. What was there before still counts. Values that are
+  added to a list later count for each of the added places, and what is taken out stays.
 - a Java method sets a weak size on a path that returns before it makes the key.
 - a JavaScript class adds its own defaults to the options it gets, as in
   `this.o = { bits: 2048, ...o }`. The values of several objects of that class can be mixed.

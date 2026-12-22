@@ -901,19 +901,38 @@ def _known_lists(asked):
 
 
 def _add(asked):
+    """add(value) and add(place, value). Which entries were there before can depend on
+    a condition."""
     _mentioned(asked)
     for known in _known_lists(asked):
-        if len(known.values) < MAX_ITEMS:
-            known.values += asked.args[-1:]
-        else:
+        asked.flow.grow(known, asked.args[-1:], len(asked.args) > 1)
+        if known.added > MAX_ITEMS:
             asked.flow.problem = COMPLEX
+
+
+def _add_all(asked):
+    """addAll(list) and addAll(place, list)"""
+    more = asked.flow.listed(asked.value(len(asked.args) - 1))
+    for known in _known_lists(asked):
+        asked.flow.grow(known, more, len(asked.args) > 1)
+
+
+def _set(asked):
+    place = whole(asked.value(0))
+    for known in _known_lists(asked):
+        if len(asked.args) == 2:
+            known.values = [
+                merged(value, asked.args[1]) if place in (None, index) else value
+                for index, value in enumerate(known.values)
+            ]
 
 
 def _get(asked):
     """A known position gives its value. Any other is a choice made at run time."""
     lists, place = _known_lists(asked), whole(asked.value(0))
     if place is not None:
-        return merged(*[o.values[place] for o in lists if place < len(o.values)])
+        known = [o for o in lists if place < len(o.values) or o.own is not None]
+        return merged(*[o.values[min(place, len(o.values) - 1)] for o in known])
     found = merged(*[value for o in lists for value in o.values])
     return replace(found, picked=True) if isinstance(found, Many) else found
 
@@ -1290,6 +1309,8 @@ def _by_key(asked, keys, purpose):
         if key.algorithm == SYMMETRIC
         else read_key("XDH")
         if key.algorithm == "XDH"
+        else Named(UNKNOWN, purpose, note=HIDDEN)
+        if key.algorithm == UNKNOWN
         else Named(curved if key.algorithm == "EC" else key.algorithm, purpose)
         for key in keys
         if key.algorithm
@@ -2276,6 +2297,8 @@ RULES = Rules(
             "signWith": _signed_token,
             "encryptWith": _encrypted_token,
             "add": _add,
+            "addAll": _add_all,
+            "set": _set,
             "get": _get,
             # Names of the JDK. The text must be known, because the object is not.
             "setEnabledProtocols": _on_any(_protocols),

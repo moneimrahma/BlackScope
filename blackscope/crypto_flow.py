@@ -44,6 +44,7 @@ MAX_NAME = 200
 MAX_NUMBER = 1 << 32
 MAX_WANTED = 50
 MAX_INNER = 3
+MAX_ADDED = 10
 # After a third of them the objects of a class share their fields, for the whole file.
 MAX_STEPS = 3_000_000
 MAX_TOGETHER = 600_000  # for a file with parts of others
@@ -57,7 +58,7 @@ ANY_OBJECT = (
 )
 # Kinds of facts, see Flow.facts.
 LOOSE, MADE, DOES, GOT, SEEN = "loose", "made", "does", "got", "seen"
-SETS, FILLED = "sets", "filled"
+SETS, FILLED, GROWN = "sets", "filled", "grown"
 
 
 @dataclass(slots=True, eq=False)
@@ -357,10 +358,16 @@ class Rows:
 
 @dataclass(slots=True, eq=False)
 class Seq:
-    """places: the calls that passed it to a function of this file, by their id."""
+    """places: the calls that passed it to a function of this file, by their id.
+
+    own: how many entries still stand where the list was written, once others were added.
+    added: how many these are.
+    """
 
     values: list
     places: dict = field(default_factory=dict)
+    own: int = None
+    added: int = 0
 
 
 @dataclass(slots=True, eq=False)
@@ -1535,7 +1542,8 @@ class Flow:
         self._start([*scopes, names], owner)
         self.current = local
         for name, value in names.items():
-            self.tables[name] = [o for o in options(value) if isinstance(o, Rows)]
+            tables = (o for o in options(value) if isinstance(o, (Rows, Seq)))
+            self.tables[name] = [*tables]
         builds = self.apart and owner is not None and self._builds(local)
         if owner is not None and self.apart:
             given = local.given.get(None, ())
@@ -1941,7 +1949,7 @@ class Flow:
         for parameter, name in keys:
             item = passed.get(parameter)
             several = self._several(item)
-            if not isinstance(item, (Object, Rows)) and not several:
+            if not isinstance(item, (Object, Rows, Seq)) and not several:
                 continue
             value = self._fact((DOES, local), (parameter, name))
             sure = KEPT not in options(value)
@@ -1952,6 +1960,11 @@ class Flow:
                     found = joined([option.values.get(name), (value, node)])
                     self._shared(found[0])
                     self._put(option.values, name, found)
+                elif isinstance(option, Seq) and value is not None:
+                    if isinstance(name, tuple):
+                        self.grow(option, [value], name[1])
+                    else:
+                        self._store_entry(option, name, value)
             if isinstance(item, Object):
                 self._member(item, name, value, sure, own=False)
             elif several and sure:
@@ -2296,6 +2309,8 @@ class Flow:
                 self._store(node.target, value, node)
                 return old if node.after else value
         if not plain:
+            if node.operator == "+":
+                self.grow(old, self.listed(part), False)
             return old
         kept = [option for option in options(old) if not isinstance(option, Lit)]
         if self._written(node.target, old) and id(part) in self.fixed:
@@ -2363,6 +2378,7 @@ class Flow:
                         self._store_field(option, key.value, value, target, base, outer)
                     elif isinstance(option, Seq):
                         self._store_entry(option, key.value, value)
+                        self._tell(option, key.value, value)
                     elif isinstance(option, (Type, Object)):
                         self._member(option, key.value, value, option is base)
                 self._remark(target, base, key.value, value, outer)
@@ -2419,6 +2435,48 @@ class Flow:
         return next(iter(found), None)
 
     @staticmethod
+    def listed(value):
+        return [v for o in options(value) if isinstance(o, Seq) for v in o.values]
+
+    def _added(self, node, holder, args, named):
+        """names.append(value), or fields.update(name=value)"""
+        name = node.func.name
+        if name in self.rules.grows:
+            start, moves, lists = self.rules.grows[name]
+            more = args[start:]
+            more = [v for value in more for v in self.listed(value)] if lists else more
+            self.grow(holder, more, moves)
+        elif name == "update" and self.rules.explicit_self:
+            rows = [
+                o.values
+                for o in options(args[0] if args else None)
+                if isinstance(o, Rows)
+            ]
+            found = [item for table in rows for item in table.items()]
+            found += [(key, (value, node.named[key])) for key, value in named.items()]
+            for option in options(holder):
+                self.steps += len(found)
+                for key, (value, place) in found if isinstance(option, Rows) else ():
+                    self._store_field(option, key, value, place, holder)
+
+    def grow(self, lists, more, moves):
+        """Add entries to a list. If that depends on a condition, a new one can stand at
+        any place after those that were written, and the last one of these can be last."""
+        for seq in options(lists) if more else ():
+            if not isinstance(seq, Seq):
+                continue
+            own = len(seq.values) if seq.own is None else seq.own
+            seq.own = own = 0 if moves else own
+            seq.added += len(more)
+            count = min(len(seq.values) - own + len(more), MAX_ADDED)
+            found = [*seq.values[max(own - 1, 0) :], *more]
+            unknown = [None] if None in found else []
+            every = merged(*{id(value): value for value in found}.values())
+            self.steps += len(found)
+            seq.values[own:] = [every] * count + unknown
+            self._tell(seq, (GROWN, moves), merged(*more))
+
+    @staticmethod
     def _store_entry(seq, index, value):
         """An entry of a list is replaced. What was there still counts."""
         if type(index) is int and -len(seq.values) <= index < len(seq.values):
@@ -2453,13 +2511,17 @@ class Flow:
                 self._learn((FILLED, other), name, value)
         return True
 
+    def _tell(self, table, name, value):
+        """Remember what this function does to a list or a table that it gets."""
+        for parameter, got in self.tables.items():
+            if any(table is one for one in got):
+                known = joined([value, KEPT])
+                self._learn((DOES, self.current), (parameter, name), known)
+
     def _store_field(self, rows, name, value, node, base, outer=False):
         """Replace a field, or add a value if base can be another object as well."""
         self._overwritten(name, value)
-        for parameter, got in self.tables.items():
-            if any(rows is table for table in got):
-                known = joined([value, KEPT])
-                self._learn((DOES, self.current), (parameter, name), known)
+        self._tell(rows, name, value)
         found = value, node
         if rows is not base or outer or id(rows) in self.passed:
             # A function that has got it before can have seen what was there.
@@ -2661,6 +2723,8 @@ class Flow:
                         option.values
                     ):
                         found.append(option.values[literal])
+                    elif type(literal) is int and option.own is not None:
+                        found += option.values[-1:]
                 elif isinstance(literal, str):
                     found.append(self._field(option, literal, node))
                 self.steps += 1 + len(found) // 4
@@ -2804,6 +2868,8 @@ class Flow:
             if handler:
                 asked = Asked(self, node, node.func.name, None, args, named, places)
                 results.append(handler(asked))
+        if func is None and holder is not None:
+            self._added(node, holder, args, named)
         for option in options(func):
             if isinstance(option, Local):
                 results.append(self._called(option, node, args, named, receiver))
@@ -2983,6 +3049,8 @@ class Rules:
     explicit_self: bool = False
     implicit: bool = False
     assigns_outward: bool = False
+    # Methods that add to a list: (first argument, moves the others, takes a list).
+    grows: dict = field(default_factory=dict)
 
     @cached_property
     def meant(self):
