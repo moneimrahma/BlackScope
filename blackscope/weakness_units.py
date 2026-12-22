@@ -2045,13 +2045,20 @@ class Body:
         self.handed(node, args, result)
         if self.repeats and (same := self.repeated(node)) in self.env:
             return self.env[same]
+        python = self.builder.language == "python"
         if (
             isinstance(node.func, Attr)
             and node.func.name in FILLS
+            and not (
+                python
+                and node.func.name == "update"
+                and not args
+                and {*named} == {NAMES}
+            )
             and not self.hashes(node.func.base)
         ):
             values = [v for v, _ in args] + [*named.values()]
-            if node.func.name == "update" and self.builder.language == "python":
+            if node.func.name == "update" and python:
                 for name, value in named.items():
                     if name != NAMES:
                         self.fill(node.func.base, (name,), value, before)

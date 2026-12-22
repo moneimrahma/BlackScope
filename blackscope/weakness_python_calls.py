@@ -238,7 +238,7 @@ SINKS = {
     **{
         f"~sql.{n}": sql("sql." + n, 0, "sql", "query")
         for n in (
-            *("execute", "executemany", "executescript", "mogrify"),
+            *("execute", "executemany", "executescript"),
             *("fetch", "fetchrow", "fetchval", "execute_fetchall"),
         )
     },
@@ -288,7 +288,17 @@ SINKS = {
     "jinja2.Template": runs("jinja2.Template", TEMPLATE, 1336),
     "~jinja.from_string": runs("jinja2.from_string", TEMPLATE, 1336),
     "mako.template.Template": runs("mako.Template", TEMPLATE, 1336),
-    "django.template.Template": runs("django.Template", TEMPLATE, 1336),
+    # It runs no code, but it reads what the page knows, if someone renders it.
+    "django.template.Template": (
+        Sink(
+            "code-injection",
+            (0,),
+            TEMPLATE,
+            "django.Template",
+            cwe=1336,
+            check="Who can write this template? Whoever does reads what the page knows.",
+        ),
+    ),
     "open": path("python.open", 0, "file"),
     "io.open": path("python.open", 0, "file"),
     "*.open_file": path("open_file"),

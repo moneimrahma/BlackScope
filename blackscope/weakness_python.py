@@ -53,7 +53,12 @@ CHECKS = re.compile(
     r"(?:ensure|assert)(?!_?(?:dir|str|text|list|exist|equal|bytes|unicode))|_ok$|^ok_|"
     r"is_(?:public|private|local|internal|external|good|bad|known|legal|clean)"
 )
-CLEANS = re.compile(
+FINDS = re.compile(
+    r"(?i)_*(?!\w*(?:request|url|http|respon|page|content|input|param|header|json|form|"
+    r"body|text|file|data$))(?:(?:get|load|query|select)_\w+|(?:find|fetch|lookup|exist|"
+    r"first|scalar|one_or|has_)\w*)$"
+)
+GIVES_CLEAN = re.compile(
     r"(?i)^_*(?:sanit|escap|quot|clean|safe(?!_load|_dump|_eval|_exec|string|text)|"
     r"secure|neutral|purif|bleach|strip_(?:tags|html))"
 )
@@ -368,6 +373,13 @@ def filled(flow, unit, site, receiver, args, named):
     return found
 
 
+def tupled(flow, unit, site, receiver, args, named):
+    """Query = namedtuple("Query", ["where", "vars"]), and Query(where=x, vars=y)"""
+    if args or not named or NAMES in named:
+        return None
+    return filled(flow, unit, site, receiver, args, named)
+
+
 def entries(names, values):
     """fields.keys(), fields.values() and fields.items()"""
 
@@ -516,8 +528,9 @@ def said(flow, unit, site, receiver, args, named):
 
 
 def typed(flow, unit, site, receiver, args, named):
-    """request.args.get("page", type=int)"""
-    kinds = {i[1][1] for i in named.get("type", ()) if i[1][0] == "name"}
+    """request.args.get("page", type=int), and get("page", 1, int)"""
+    given = named.get("type") or (args[2][0] if len(args) == 3 else ())
+    kinds = {i[1][1] for i in given if i[1][0] == "name"}
     return {} if kinds and kinds <= {"int", "float", "bool", "uuid.UUID"} else None
 
 
@@ -569,6 +582,10 @@ def shared(flow, unit, site, argument, holds, depth):
             return NOTHING  # the visitor chooses the folder as well
     value = flow.object(site) if argument else site.args[0][0]
     value = flow.solve(unit, value, depth + 1)
+    if not argument:
+        places = {e[0][:1] for e in value}
+        if places == {e[0][:1] for e in value if e[1][0] == "input"}:
+            return NOTHING
     return in_folder(flow, value if argument else flow.inside(value))
 
 
@@ -580,16 +597,18 @@ def routed(flow, unit, site, argument, holds, depth):
 def proves(flow, unit, kind, holds=None):
     """valid_name(x), ensure_public(url): what it refuses is not fully understood."""
     name = unit.name.rpartition(".")[2]
-    return doubts(name) if kind else says(name)
+    return doubts(name, holds) if kind else says(name)
 
 
-def doubts(name):
-    return frozenset((DOUBTED,)) if CHECKS.search(name) else NOTHING
+def doubts(name, holds=None):
+    """A check, or a search in a list or a database that found something."""
+    known = CHECKS.search(name) or holds and FINDS.match(name)
+    return frozenset((DOUBTED,)) if known else NOTHING
 
 
 def says(name):
     """sanitize_path(x)"""
-    return frozenset((DOUBTED,)) if CLEANS.match(name) else NOTHING
+    return frozenset((DOUBTED,)) if GIVES_CLEAN.match(name) else NOTHING
 
 
 SPECIAL = {
@@ -621,6 +640,8 @@ SPECIAL = {
     **dict.fromkeys(("list", "tuple", "set", "sorted", "reversed", "iter"), listed),
     **dict.fromkeys(("copy.copy", "copy.deepcopy"), listed),
     "dict": filled,
+    "collections.namedtuple()": tupled,
+    "types.SimpleNamespace": tupled,
     "*._replace": changed(False),
     "*.model_copy": changed(False),
     "dataclasses.replace": changed(True),
