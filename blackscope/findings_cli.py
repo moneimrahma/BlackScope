@@ -254,7 +254,18 @@ def _wide(text):
     return sum(1 + (unicodedata.east_asian_width(c) in "WF") for c in text)
 
 
-def _block(text, *, lines=None):
+def _line(text):
+    """Imported text on one marked line, shortened only where a person reads it."""
+    text = "  | " + " ".join(text.split())
+    columns = max(40, shutil.get_terminal_size().columns) - 1
+    if not console.terminal(sys.stdout) or _wide(text) <= columns:
+        return text
+    while _wide(text) > columns - 3:
+        text = text[:-1]
+    return text.rstrip() + "..."
+
+
+def _block(text):
     """Imported text on marked lines, so that none can pass for BlackScope's own."""
     columns = max(40, min(shutil.get_terminal_size().columns, 100)) - 1
     result = []
@@ -264,8 +275,6 @@ def _block(text, *, lines=None):
         result += textwrap.wrap(
             paragraph, width, initial_indent="  | ", subsequent_indent="  | "
         )
-    if lines and len(result) > lines:
-        result = [*result[: lines - 1], result[lines - 1][: columns // 2] + "..."]
     return result or ["  none given"]
 
 
@@ -292,7 +301,7 @@ COLUMNS = (
 
 def _list_text(item):
     yield _heading(item)
-    yield from _block(item["title"], lines=1)
+    yield _line(item["title"])
     if item["checks"]:
         yield f"    Missing: {_gaps_text(item)}"
 
