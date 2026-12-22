@@ -921,9 +921,14 @@ def finish_token(purpose):
             if not key.uses or not key.algorithm:
                 continue
             used_for(key, purpose)
+            near = asked.near(key)
             for use in owner.uses if isinstance(owner, Thing) else ():
-                if use.algorithm in (key.algorithm, UNKNOWN) or key.algorithm == "EC":
+                unknown = use.algorithm == UNKNOWN
+                same = use.algorithm == key.algorithm or key.algorithm == "EC"
+                if unknown or near and same:
                     asked.absorb(use, True)
+                if unknown and not near:
+                    asked.report(key.algorithm, purpose)
 
     return rule
 
