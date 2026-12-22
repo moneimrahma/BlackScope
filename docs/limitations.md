@@ -79,6 +79,8 @@ This page lists the important limits in one place. Each links to the detail.
 - Tests replace git's network part with a local stand-in. One real download, of
   BlackScope itself, was compared with a clone and was the same.
 - After `kill -9` or a power failure, the temporary copy stays until you remove it.
+  [`status` names it](github.md#why-the-repository-cannot-act-on-your-computer), but not if
+  it is in a `TMPDIR` that is no longer set.
 
 ## Private data
 
