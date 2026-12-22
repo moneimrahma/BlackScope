@@ -116,6 +116,47 @@ class Reviewed(unittest.TestCase):
         self.check(files, "main.ts", "db", ("src/lib/db.ts", "db"))
 
 
+class Limits(unittest.TestCase):
+    def test_files_that_export_each_other_end(self):
+        names = [f"m{n}" for n in range(12)]
+        files = {
+            f"{name}.js": "".join(
+                f"export * from './{other}'\n" for other in names if other != name
+            )
+            for name in names
+        }
+        files["main.js"] = "import { gone } from './m0'"
+        self.assertIsNone(project(files).resolve("main.js", "gone"))
+        stars = {
+            f"{name}.py": "".join(
+                f"from {other} import *\n" for other in names if other != name
+            )
+            for name in names
+        }
+        self.assertIsNone(project(stars).resolve("m0.py", "gone"))
+
+    def test_a_long_dotted_name_is_refused(self):
+        from blackscope import weakness_registry, weakness_scan
+
+        content = b"import a" + b".a" * 300
+        detectors = weakness_registry.choose("a.py", content)
+        self.assertEqual(
+            weakness_scan.examine("a.py", detectors, content)[1], "too-complex"
+        )
+
+    def test_nested_assignments_do_not_double(self):
+        text = "x"
+        for _ in range(40):
+            text = f"x[{text} += 1]"
+        code = File("a.js", text.encode(), "javascript").code()
+        self.assertLess(len([*weakness_code.walk(code.body)]), 1000)
+
+    def test_except_without_brackets(self):
+        text = "try:\n    f()\nexcept A, b.C:\n    pass\ndef g(): pass\n"
+        code = File("a.py", text.encode(), "python").code()
+        self.assertIsNone(code.problem)
+
+
 class Scan(unittest.TestCase):
     def test_a_detector_gets_files_and_connects_them(self):
         import tempfile
