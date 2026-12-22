@@ -91,9 +91,10 @@ class _Packed:
         return self.opened[name]
 
 
-def _batches(files, languages):
+def _batches(walk, languages):
     batch, size = [], 0
-    for path, chosen, content in files:
+    for path, chosen, content in walk.files():
+        walk.waiting += 1
         if chosen[0] not in (None, crypto_settings) and not chosen[1]:
             languages[path] = chosen[0].LANGUAGE
         batch.append((path, content, *_numbers(chosen)))
@@ -128,6 +129,7 @@ class _Outcome:
         self.problem(path, problem)
 
     def count(self, walk, paths):
+        walk.waiting = 0
         for path in paths:
             reason = self.problems.get(path)
             if not reason:
@@ -144,7 +146,7 @@ def _read(walk, jobs, progress):
     """Read every file. Return what it showed, apart for both kinds."""
     outcome, facts, paths, languages, together = _Outcome(), {}, [], {}, {}
     with workers.Crew(examine, jobs) as crew:
-        batches = _batches(walk.files(), languages)
+        batches = _batches(walk, languages)
         for (path, _, analyzer, _), result in crew.results(batches):
             paths.append(path)
             if len(paths) % EVERY == 0:

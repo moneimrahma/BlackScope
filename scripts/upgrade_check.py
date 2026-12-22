@@ -27,7 +27,7 @@ BASELINES = {
 }
 OLDEST = next(iter(BASELINES))
 # Version 0.4 could run Opengrep. Its results are in records that must stay usable.
-WITH_SCANNER = "6499f1b"
+WITH_SCANNER = "6499f1bbe7ce4723c1401c9a2f17118b0f058c39"
 SCANNER = """
 import json, sys
 if sys.argv[1:] == ["--version"]:
