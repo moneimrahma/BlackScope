@@ -346,6 +346,52 @@ class Redaction(unittest.TestCase):
                     self.assertEqual(counts, {kind: 1})
                     self.assertRegex(result, r"\ASee .*\[redacted:[a-z-]+\] now\Z")
 
+    def test_nothing_of_a_token_is_kept(self):
+        body = "Zq7Xw3" * 7
+        tokens = {
+            "api-key": (
+                "AKIA" + "ABCD" * 4,
+                "gh" + "p_" + body[:36],
+                "github" + "_pat_" + body,
+                "gl" + "pat-" + body[:20],
+                "sk" + "_live_" + body[:24],
+                "sk" + "-" + body,
+                "xox" + "b-" + body,
+                "AI" + "za" + body[:35],
+                "np" + "m_" + body[:36],
+            ),
+            "jwt": (
+                ".".join(("eyJ" + body[:12], "eyJ" + body[1:20], body[2:30])),
+                ".".join(("eyJ" + body[:12], "eyJ" + body[1:20], "")),
+            ),
+        }
+        for kind, values in tokens.items():
+            for value in values:
+                with self.subTest(kind=kind, start=value[:4]):
+                    result, counts = sanitize(f"Found {value} here")
+                    self.assertEqual(result, f"Found [redacted:{kind}] here")
+                    self.assertEqual(counts, {kind: 1})
+
+    def test_length_does_not_decide_what_is_secret(self):
+        for size in (1, 2, 4, 7, 8, 11, 12, 13, 40):
+            for value in (("x7" * 20)[:size], ("Zebra" * 8)[:size]):
+                for form, expected in (
+                    ("password={}", "password=#"),
+                    ("password: {}", "password: #"),
+                    ('{{"token": "{}"}}', '{{"token": "#"}}'),
+                    ("secret='{}'", "secret='#'"),
+                    (
+                        "https://a.example/?token={}&x=1",
+                        "https://a.example/?token=#&x=1",
+                    ),
+                ):
+                    with self.subTest(form=form, size=size):
+                        result, _ = sanitize(form.format(value))
+                        self.assertEqual(
+                            result.replace("[redacted:assignment]", "#"),
+                            expected.format(),
+                        )
+
     def test_characters_that_draw_nothing_are_removed(self):
         ranges = (
             (0xAD, 0xAD),
