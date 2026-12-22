@@ -107,7 +107,11 @@ WRITERS = ("net/http.ResponseWriter", "github.com/gin-gonic/gin.ResponseWriter")
 WRITER_NAMES = {**dict.fromkeys(WRITERS, "net/http.ResponseWriter")}
 # Parts of library objects that are tested in one place and used in another.
 PARTS = ("archive/zip.File", "archive/tar.Header.", "net/http.Request.URL.")
-CLEANED = ("path.Clean", "path/filepath.Clean", "path.Join", "path/filepath.Join")
+PATHS = ("net/url.URL.EscapedPath",), ("github.com/gofiber/fiber.Ctx.Path",)
+CLEANED = (
+    *("path.Clean", "path/filepath.Clean", "path.Join", "path/filepath.Join"),
+    *("path.Dir", "path/filepath.Dir"),
+)
 MAKES_ERRORS = frozenset(
     "New Errorf Error Wrap Wrapf WithMessage WithStack NewHTTPError NewError".split()
 )
@@ -1037,6 +1041,13 @@ class Lower:
                 return self.said(node.aim.node.values[node.aim.index], depth + 1)
         return ""
 
+    def address(self, node):
+        """Whether it is the path of a request, which begins with a slash."""
+        node = self.once.get(getattr(node, "aim", None), node)
+        if isinstance(node, go.Select):
+            return node.name == "Path" and full(node.base.type) == "net/url.URL"
+        return isinstance(node, go.Call) and node.aim in PATHS
+
     def special(self, node, name, args):
         """A more exact name where the rules need to know more than the function."""
         last = name.rpartition(".")[2]
@@ -1052,6 +1063,8 @@ class Lower:
         if name in CLEANED and args:
             first = args[0]
             spread = node.args[0]
+            if not name.endswith("Join") and self.address(spread):
+                return f"{name}>rooted"
             if isinstance(spread, go.Call) and spread.aim == ("builtin.append",):
                 if isinstance(first, Group) and first.items:
                     first = first.items[0]
@@ -1060,7 +1073,7 @@ class Lower:
             if isinstance(first, Join) and first.items:
                 first = first.items[0]
             if isinstance(first, Const) and str(first.value or "").startswith("/"):
-                rooted = name.endswith("Clean") or first.value == "/"
+                rooted = not name.endswith("Join") or first.value == "/"
                 return f"{name}>rooted" if rooted else name
         said = self.page
         if said is None and any(
@@ -1073,6 +1086,12 @@ class Lower:
             return f"{name}>{said or 'net/http.ResponseWriter'}"
         if name == "net/http.ResponseWriter.Write" and said:
             return f"{name}>{said}"
+        if name.endswith(".SendFile") and any(
+            isinstance(arg, go.Composite)
+            and any(getattr(key, "name", "") == "FS" for key, _ in arg.rows)
+            for arg in node.args[1:]
+        ):
+            return f"{name}>inside"  # a file system of its own, which has an end
         if name in SENDS and "html" in self.said(node.args[1]):
             return f"{name}>html"
         if name in TEMPLATES and node.args:

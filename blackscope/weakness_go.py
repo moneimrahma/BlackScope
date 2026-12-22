@@ -113,7 +113,7 @@ def routes(world):
 
 SECRET = frozenset(
     "token tokens secret secrets password passwords passwd pwd passcode otp totp csrf xsrf "
-    "salt apikey credential credentials sessionid sessionkey resetcode invitecode "
+    "apikey credential credentials sessionid sessionkey resetcode invitecode "
     "authcode verifycode verificationcode activationcode recoverycode confirmcode".split()
 )
 PAIRS = frozenset(
@@ -127,9 +127,10 @@ PAIRS = frozenset(
 PLAIN = frozenset("id name type kind count ttl expiry length size".split())
 RANDOM = re.compile(
     r"math/rand(?:/v2)?\.(?:Rand\.)?(?:Int|Intn|IntN|N|Int31|Int31n|Int32|Int32N|Int63|"
-    r"Int63n|Int64|Int64N|Uint32|Uint32N|Uint64|Uint64N|UintN|Float64|Float32|Read|Perm)$"
+    r"Int63n|Int64|Int64N|Uint32|Uint32N|Uint64|Uint64N|UintN|Read|Perm)$"
 )
 SESSION = re.compile(r"(?i)sess|token|auth|jwt|sid$|login")
+STATES = re.compile(r"(?i)state|nonce|verifier")  # used once, and shown in the address
 READABLE = "Scripts in the page can read the cookie of the sign-in"
 REFLECTED = "Every site may ask in the name of a visitor who is signed in"
 ANY_ORIGIN = "Pages of other sites can open this connection"
@@ -144,13 +145,15 @@ SWITCHES = re.compile(
 STRONG = re.compile(r"crypto/rand\.|github\.com/(?:google/|gofrs/|satori/go\.)uuid")
 # Folders and files with data that is only for show.
 SHOWN = re.compile(
-    r"(?i)(?:^|[/_])(?:demo|samples?|seeds?|seeder|mocks?|fakes?|examples?)"
+    r"(?i)(?:^|[/_])(?:demo|samples?|seeds?|seeder|mocks?|fakes?|examples?|simulat\w*)"
     r"(?:[/_.-]|$)"
 )
 TIMES = re.compile(r"time\.")
 LOOKS = frozenset(("VerifyConnection", "VerifyPeerCertificate"))
+SEEN = frozenset(("Certificates", "PeerCertificates", "ConnectionState"))
 MADE = "A predictable random number is made here"
 USED = "It becomes a secret value here"
+RELIED = "Does something rely on nobody being able to guess this?"
 RANDOM_WHAT = "A secret value is made from math/rand, whose numbers can be worked out"
 
 
@@ -162,6 +165,22 @@ def secret(name):
     if SECRET.intersection(parts) or "".join(parts) in SECRET:
         return True
     return any(pair in PAIRS for pair in zip(parts, parts[1:], strict=False))
+
+
+def named_values(node):
+    """Pairs of a name and the value that a statement or a record gives it."""
+    if isinstance(node, (go.Assign, go.Declare)):
+        targets = node.targets if isinstance(node, go.Assign) else node.names
+        return [
+            (t if isinstance(t, str) else getattr(t, "name", ""), value)
+            for t, value in zip(targets, node.values, strict=False)
+        ]
+    if isinstance(node, go.Composite):
+        return [
+            (getattr(k, "name", "") or getattr(k, "value", "") or "", v)
+            for k, v in node.rows
+        ]
+    return []
 
 
 def asks(function):
@@ -284,7 +303,8 @@ class Places:
         if DUMMY.search(name):
             return
         if numbers and secret(name) and self.gives(function):
-            self.weak(path, numbers[0].line, (path, numbers[0].line), name)
+            question = None if self.relied(function) else RELIED
+            self.weak(path, numbers[0].line, (path, numbers[0].line), name, question)
             return
         given = {id(n): (n.line, path) for n in numbers}
         for call in calls:
@@ -294,21 +314,31 @@ class Places:
         if given:
             self.used(function, given)
 
+    def relied(self, function):
+        """Whether what a function gives back gets the name of a secret somewhere."""
+        for one in self.world.functions:
+            if one.path in self.world.tests:
+                continue
+            for node in walk(one.node.body or ()):
+                pairs = named_values(node)
+                if isinstance(node, go.Return) and secret(one.name.rpartition(".")[2]):
+                    pairs = [(one.name.rpartition(".")[2], v) for v in node.values]
+                for name, value in pairs:
+                    if secret(name) and any(
+                        isinstance(item, go.Call)
+                        and isinstance(item.aim, tuple)
+                        and function in item.aim
+                        for item in walk([value])
+                    ):
+                        return True
+        return False
+
     def used(self, function, given):
         waiting = [*flat(function.node.body or ())]
         while waiting:
             node = waiting.pop()
             waiting += children(node)
-            pairs = []
-            if isinstance(node, (go.Assign, go.Declare)):
-                targets = node.targets if isinstance(node, go.Assign) else node.names
-                pairs = [
-                    (t if isinstance(t, str) else getattr(t, "name", ""), value)
-                    for t, value in zip(targets, node.values, strict=False)
-                ]
-            elif isinstance(node, go.Composite):
-                pairs = [(getattr(k, "name", ""), v) for k, v in node.rows]
-            for name, value in pairs:
+            for name, value in named_values(node):
                 if secret(name) and (made := self.holds(value, given)):
                     line, path = made
                     self.weak(function.path, node.line, (path, line), function.name)
@@ -335,7 +365,7 @@ class Places:
             waiting += children(node)
         return None
 
-    def weak(self, path, line, made, name):
+    def weak(self, path, line, made, name, question=None):
         steps = [Step(made[0], made[1], MADE)]
         if (path, line) != made:
             steps.append(Step(path, line, USED))
@@ -344,8 +374,9 @@ class Places:
                 "weak-random",
                 path,
                 line,
-                FOUND,
+                CHECK if question else FOUND,
                 RANDOM_WHAT,
+                question=question,
                 api="math/rand",
                 steps=tuple(steps),
                 key=name,
@@ -445,6 +476,7 @@ class Places:
                 )
                 fixed = value is None or go_access.written(value)
                 fixed = fixed or isinstance(value, go.Text)
+                fixed = fixed or bool(STATES.search(name))
                 if SESSION.search(name) and not (fixed or later or asks(inside)):
                     api, what = "net/http.Cookie.HttpOnly", READABLE
         elif isinstance(node, go.Call) and isinstance(node.aim, tuple) and node.aim:
@@ -530,7 +562,7 @@ class Places:
         # own it is often for a server, which does not use this setting. The function may
         # also look at the certificate that came.
         asked = asked or getattr(place, "node", None) is None
-        asked = asked or bool(names & {"Certificates", "PeerCertificates"})
+        asked = asked or bool(names & SEEN)
         asked = asked or any(isinstance(n, str) and SWITCHES.search(n) for n in names)
         ssh = "ssh" in api
         what = (

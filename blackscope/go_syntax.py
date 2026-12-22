@@ -4,6 +4,7 @@ The parser never fails. A declaration that it cannot read is left out and sets b
 Nothing is run or evaluated, and every token is looked at a fixed number of times.
 """
 
+import re
 from dataclasses import dataclass, field
 
 from .crypto_go_reader import (
@@ -298,6 +299,7 @@ class File:
     types: list = field(default_factory=list)
     values: list = field(default_factory=list)
     broken: bool = False
+    aside: bool = False  # it is run by hand and not part of the program
     lines: int = 0
 
 
@@ -1015,4 +1017,9 @@ class Parser:
 
 
 def parse(content):
-    return Parser(content).file()
+    found = Parser(content).file()
+    found.aside = bool(ASIDE.search(content[:4000]))
+    return found
+
+
+ASIDE = re.compile(rb"(?m)^//go:build ignore[ \t]*\r?$")

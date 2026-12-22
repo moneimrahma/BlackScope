@@ -1062,7 +1062,7 @@ class Checks(Go):
 
     def test_a_function_inside_sees_what_was_tested_before_it(self):
         body = """
-            ask := Ask{To: r.FormValue("to"), State: r.FormValue("state")}
+            ask := Ask{To: r.FormValue("to"), Back: r.FormValue("back")}
             if !known(ask.To) {
                 return
             }
@@ -1072,7 +1072,7 @@ class Checks(Go):
             leave("bye")
         """
         more = """
-            type Ask struct{ To, State string }
+            type Ask struct{ To, Back string }
 
             func known(to string) bool {
             \tfor _, one := range []string{"/a", "/b"} {
@@ -1086,8 +1086,8 @@ class Checks(Go):
         more = textwrap.dedent(more)
         self.handler(body, more=more)
         self.handler(
-            body.replace("ask.To, 302", "ask.State, 302"),
-            ("open-redirect", "found", "ask.State, 302"),
+            body.replace("ask.To, 302", "ask.Back, 302"),
+            ("open-redirect", "found", "ask.Back, 302"),
             more=more,
         )
 
@@ -1214,11 +1214,93 @@ class Doubts(Go):
                 """.replace("TEXT", text),
                 *found,
             )
-        for name, certainty in (("next", "found"), ("redirect_uri", "check")):
+        for name, certainty in (
+            ("next", "found"),
+            ("redirect_uri", "check"),
+            ("state", "check"),
+        ):
             self.handler(
                 f'http.Redirect(w, r, r.FormValue("{name}"), 302)',
                 ("open-redirect", certainty, "http.Redirect"),
             )
+
+    def test_a_part_of_an_address_that_browsers_encode(self):
+        self.handler(
+            """
+            w.Header().Set("Content-Type", "text/html")
+            w.Write([]byte("<form action='/ask?" + r.URL.RawQuery + "'>"))
+            """,
+            ("xss", "check", "w.Write"),
+        )
+
+    def test_a_path_that_cannot_leave_its_folder(self):
+        for text in (
+            'filepath.Join("/srv/files", path.Dir(r.URL.EscapedPath()))',
+            'filepath.Join("/srv/files", path.Clean(r.URL.Path))',
+        ):
+            self.handler(f"os.Remove({text})", imports="os path path/filepath")
+        self.handler(
+            'os.Remove(filepath.Join("/srv/files", path.Dir(r.FormValue("name"))))',
+            ("path-traversal", "found", "os.Remove"),
+            imports="os path path/filepath",
+        )
+        self.handler(
+            """
+            target := filepath.Join("/srv/files", r.FormValue("name"))
+            if !filepath.HasPrefix(target, "/srv/files/") {
+                return
+            }
+            os.Remove(target)
+            """,
+            imports="os path/filepath",
+        )
+
+    def test_a_file_system_that_has_an_end(self):
+        text = """
+            package main
+
+            import (
+                "io/fs"
+
+                "github.com/gofiber/fiber/v3"
+            )
+
+            var pages fs.FS
+
+            func main() {
+                app := fiber.New()
+                app.Get("/page", func(c fiber.Ctx) error {
+                    return c.SendFile(c.Query("name")MORE)
+                })
+            }
+        """
+        inside = text.replace("MORE", ", fiber.SendFile{FS: pages}")
+        self.check({"main.go": inside})
+        self.check(
+            {"main.go": text.replace("MORE", "")},
+            ("path-traversal", "found", "main.go", "c.SendFile"),
+        )
+
+    def test_examples_and_programs_that_are_run_by_hand(self):
+        text = """
+            package main
+
+            import (
+                "net/http"
+                "os"
+            )
+
+            func main() {
+                http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+                    os.Remove(r.FormValue("name"))
+                })
+            }
+        """
+        text = textwrap.dedent(text).lstrip()
+        path = "examples/shop/main.go"
+        self.check({path: text}, ("path-traversal", "check", path, "os.Remove"))
+        self.check({"main.go": text}, ("path-traversal", "found", "main.go", "os.Rem"))
+        self.check({"main.go": "//go:build ignore\n\n" + text})
 
     def test_a_folder_named_like_tests_that_the_app_uses(self):
         remove = """
@@ -1565,6 +1647,51 @@ class Settings(Go):
             files, ("weak-random", "found", "account/account.go", "u.ResetToken")
         )
         self.assertEqual(entry["steps"][0]["path"], "text/text.go")
+
+    def test_who_relies_on_a_random_number(self):
+        text = """
+            package account
+
+            import "math/rand"
+
+            type User struct{ Password, Label, Salt string }
+
+            func randomToken() string {
+                found := make([]byte, 20)
+                for i := range found {
+                    found[i] = byte('a' + rand.Intn(26))
+                }
+                return string(found)
+            }
+
+            func fill(u *User) {
+                u.FIELD = randomToken()
+            }
+        """
+        path = "account/account.go"
+        for name, certainty in (("Password", "found"), ("Label", "check")):
+            self.check(
+                {path: text.replace("FIELD", name)},
+                ("weak-random", certainty, path, "rand.Intn"),
+            )
+        plain = text.replace("randomToken", "letters").replace("FIELD", "Salt")
+        self.check({path: plain})
+        shown = {"simulation/account.go": text.replace("FIELD", "Password")}
+        self.check(shown)
+
+    def test_a_cookie_that_only_holds_the_state_of_a_sign_in(self):
+        for name, *found in (
+            ("oauthstate",),
+            ("session", ("unsafe-cookie-or-cors", "found", "http.SetCookie")),
+        ):
+            self.handler(
+                """
+                made := create()
+                http.SetCookie(w, &http.Cookie{Name: "NAME", Value: made})
+                """.replace("NAME", name),
+                *found,
+                more="func create() string { return stored.Next() }",
+            )
 
 
 APP = """

@@ -19,6 +19,10 @@ EARLY = "Something that runs before this looks at the same part of the address. 
 PARTS = frozenset("PathValue Param URLParam URLParamFromCtx Params ByName".split())
 CLIENT = "Is this compared with the addresses that the client registered?"
 CLIENTS = re.compile(r"(?i)redirect_?ur[il]|callback_?ur[il]")
+STATE = "Is this state compared with the one that the visitor was given?"
+RAW = "Browsers encode this part of an address. Is it decoded before it gets here?"
+EXAMPLE = "This is in a folder with examples. Is it used by the app?"
+EXAMPLES = re.compile(r"(?i)(?:^|/)_?(?:examples?|samples?|demos?)/")
 TAKEN = "Signs are taken out of the input or doubled before this. Is that enough here?"
 UNUSED = "Does anything still use this function?"
 # Functions of the standard library that compare input with something of the app.
@@ -40,6 +44,7 @@ ENDS = frozenset(
 # Methods that a library calls by their name.
 CALLED = frozenset("ServeHTTP ServeDNS Handle Handler Execute Run main init".split())
 MAX_ROUNDS = 40
+SENT, PAGE = "sent", "page"
 
 
 class Doubts:
@@ -52,13 +57,15 @@ class Doubts:
         for function in world.functions:
             self.by_path.setdefault(function.path, []).append(function)
 
-    def question(self, steps, vague):
-        """A question about a result with these steps, or None."""
+    def question(self, steps, vague, kind):
+        """A question about a result with these steps, or None. kind: SENT, PAGE or None."""
         way = [(step, self.function(step)) for step in steps]
         if any(function is None for _, function in way):
             return None  # a value of a package
         if steps[0].what != ENTRY and not self.used(way[0][1]):
             return UNUSED
+        if EXAMPLES.search(steps[-1].path):
+            return EXAMPLE
         if self.before(way[0][1], steps[0].line):
             return EARLY
         for node in walk(way[0][1].node.body or ()):
@@ -69,6 +76,10 @@ class Doubts:
                 said = getattr(node, "value", None) or getattr(node, "name", None)
                 if isinstance(said, str) and CLIENTS.search(said):
                     return CLIENT
+                if said == "state" and kind == SENT:
+                    return STATE
+                if said == "RawQuery" and kind == PAGE:
+                    return RAW
         look, position = None, 0
         while position < len(way):
             step, function = way[position]

@@ -43,6 +43,8 @@ TEST_FILES = re.compile(
     r"(?i)(?:^|/)(?:tests?|testdata|testutils?|e2e[\w-]*|mocks?|testing)/|_testing\.go$"
 )
 TESTS = frozenset(("testing", "net/http/httptest"))
+# An old name for the same function.
+ALIKE = {"path/filepath.HasPrefix": "strings.HasPrefix"}
 MODULE = re.compile(r"(?m)^[ \t]*module[ \t]+\"?([^\s\"]{1,300})")
 REPLACE = re.compile(
     r"(?m)^[ \t]*(?:replace[ \t]+)?(\S{1,300})(?:[ \t]+v\S+)?[ \t]+=>[ \t]+(\.{1,2}/\S{0,300})"
@@ -184,7 +186,8 @@ class World:
         return {
             s.path
             for s in files
-            if TEST_FILES.search(s.path)
+            if s.file.aside
+            or TEST_FILES.search(s.path)
             and s.package not in served
             or s.path in found
             and (
@@ -848,6 +851,7 @@ class Names:
 
     def outside(self, node, full):
         """Something in a library."""
+        full = ALIKE.get(full, full)
         node.aim = (full,)
         return TYPES.get(full)
 

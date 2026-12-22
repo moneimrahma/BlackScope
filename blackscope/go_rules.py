@@ -448,6 +448,8 @@ CLEANERS = {
     "path.Ext": ANY_PATH,
     "path/filepath.Ext": ANY_PATH,
     "path.Clean>rooted": ANY_PATH,
+    "path.Dir>rooted": ANY_PATH,
+    "path/filepath.Dir>rooted": ANY_PATH,
     "path/filepath.Clean>rooted": ANY_PATH,
     "path.Join>rooted": Clean(frozenset(("path-traversal", "open-redirect"))),
     "path/filepath.Join>rooted": ANY_PATH,
@@ -566,7 +568,8 @@ def doubts(sink, base, whole, way):
 def weighs(linked, steps):
     if linked.doubts is None:
         linked.doubts = go_doubts.Doubts(linked.world)
-    return linked.doubts.question(steps, vague)
+    kinds = {SENT: go_doubts.SENT, PAGE: go_doubts.PAGE}
+    return linked.doubts.question(steps, vague, kinds.get(steps[-1].what))
 
 
 DROPS = frozenset(
@@ -619,6 +622,8 @@ STANDARD = tuple(
 
 def vague(name):
     """The standard library has no dot in the first part of its names."""
+    if name.startswith("golang.org/x/oauth2"):
+        return True  # answers of another server
     return name.startswith("?") or (
         "." in name.partition("/")[0] and "/" in name and not name.startswith(KNOWN)
     )
