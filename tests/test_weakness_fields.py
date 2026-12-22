@@ -2482,6 +2482,66 @@ export async function GET(request, { params }) {
         )
 
 
+class Logs(Case):
+    HELPER = """
+    export async function quietly(what: string, id: string, work: () => Promise<void>) {
+      try {
+        await work();
+      } catch (e) {
+        console.error("Not sent", what, id, e instanceof Error ? e.message : "unknown");
+      }
+    }
+    """
+
+    def test_helper_that_logs_an_id_and_the_text_of_an_error(self):
+        text = """
+        "use server";
+        import { hash } from "bcryptjs";
+        import { db } from "../lib/db";
+        import { quietly } from "../lib/quietly";
+        export async function change(personId: string, form: FormData) {
+          const passwordHash = await hash(form.get("password"), 12);
+          const person = await db.user.update({ where: { id: personId }, data: { passwordHash } });
+          await quietly("mail", personId, async () => {
+            await fetch("https://mail.example", { body: JSON.stringify(person.email) });
+          });
+        }
+        """
+        self.found({**NEXT, "lib/quietly.ts": self.HELPER}, "app/actions.ts", text)
+
+    def test_what_is_logged(self):
+        text = """
+        import { db } from "../lib/db";
+        import { note } from "../lib/note";
+        export async function POST(request) {
+          const body = await request.json();
+          const user = await db.user.findUnique({ where: { email: body.email } });
+          if (!check(body.password, user.passwordHash)) return new Response(null);
+          WRITES;
+          return new Response(null);
+        }
+        """
+        note = "export function note(what) { console.log(what); }\n"
+        for writes, expected in (
+            ("console.log(body)", ((EXPOSED, "found", 7),)),
+            ("console.log(body.password)", ((EXPOSED, "found", 7),)),
+            ("console.log(user)", ((EXPOSED, "found", 7),)),
+            ("console.log(user.passwordHash)", ((EXPOSED, "found", 7),)),
+            ("console.log(body.refreshToken)", ((EXPOSED, "check", 7),)),
+            ("console.log(user.passwordHash.slice(0, 3))", ()),
+            ("console.log(user.id, body.email)", ()),
+            ("note(user)", ((EXPOSED, "check", 1),)),
+            ("note(user.id)", ()),
+        ):
+            with self.subTest(writes):
+                self.found(
+                    {**NEXT, "lib/note.ts": note},
+                    "app/route.ts",
+                    text.replace("WRITES", writes),
+                    *expected,
+                )
+
+
 class Robust(Case):
     APP = """
     const app = require("express")();
@@ -2506,6 +2566,24 @@ class Robust(Case):
             """,
             (DECIDES, "found", 4),
         )
+
+    def test_function_with_much_to_follow_gets_a_second_turn(self):
+        calls = "".join(
+            f"  use({{ a: {i}, b: [x, {i}] }}, y.z[{i}]);\n" for i in range(90)
+        )
+        text = f"""
+const app = require("express")();
+const User = require("./models/user");
+app.post("/users", async (req, res) => {{
+  const x = req.body.x, y = req.query;
+{calls}  await User.create(req.body);
+}});
+"""
+        base = {"models/user.js": MONGOOSE_USER}
+        with mock.patch.object(weakness_fields, "MAX_EACH", 200):
+            result = scan({**base, "app.js": text})
+        self.assertTrue(result["complete"], result["skipped"])
+        self.assertEqual([e["class"] for e in result["entries"]], [DECIDES])
 
     def test_entry_with_an_empty_name(self):
         old = "function P() { this.kept = []; this.kept[''] = { a: 1 }; this.kept['*'] = 1; }\n"
@@ -2706,6 +2784,26 @@ class Decided(Case):
                     *expected,
                 )
 
+    def test_other_writes_of_the_same_field_still_count(self):
+        self.found(
+            NEXT,
+            "app/route.ts",
+            """
+            import { getServerSession } from "next-auth";
+            import { db } from "../lib/db";
+            export async function PATCH(request) {
+              const { user } = await getServerSession();
+              const body = await request.json();
+              const changes = {};
+              if (user.role === "admin") changes.role = body.role;
+              await db.user.update({ where: { id: user.id }, data: changes });
+              await db.user.update({ where: { id: user.id }, data: { role: body.role } });
+              return new Response(null);
+            }
+            """,
+            (DECIDES, "found", 9),
+        )
+
     def test_middleware_is_read_and_not_only_its_name(self):
         text = """
         const app = require("express")();
@@ -2728,7 +2826,15 @@ class Decided(Case):
           next();
         };
         """
+        nobody = """
+        exports.first = (req, res, next) => {
+          if (req.user.role === "admin") return next();
+          return next(NEXT);
+        };
+        """
         for files, expected in (
+            ({"first.js": nobody.replace("NEXT", "null")}, ((DECIDES, "found", 5),)),
+            ({"first.js": nobody.replace("NEXT", "new Error('no')")}, ()),
             ({"first.js": chief}, ()),
             ({"first.js": counts}, ((DECIDES, "found", 5),)),
             ({}, ((DECIDES, "check", 5),)),

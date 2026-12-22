@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, replace
 from . import weakness_models as models
 
 MAX_CALLS = 7  # functions of the project inside each other
-MAX_STEPS = 4_000_000  # for the whole project
+MAX_STEPS = 40_000_000  # for the whole project
 MAX_EACH = 40_000  # for one function and all that it calls
 EACH_SECONDS = 10  # for the same, where single steps are slow
 MAX_PARTS = 60
@@ -424,16 +424,17 @@ class Reader:
             for name, kind in found.classes.items():
                 self.classes.setdefault(name, []).append(Cls(path, kind))
         self.touched = set()  # places of a body from which a password is read
+        self.proves = None  # tells whether a test leaves only people with rights
         self.signed = set()  # functions that use the signed-in user
         self.resolved = {}
         self.entries = {}  # with the object and the frame, so that no id is used again
 
-    def fresh(self):
+    def fresh(self, each=MAX_EACH):
         """Begin with a new function, which gets its own share of the steps."""
         self.entries.clear()
         self.signs.clear()
         self.cut = self.steps >= MAX_STEPS
-        self.until = min(self.steps + MAX_EACH, MAX_STEPS)
+        self.until = min(self.steps + each, MAX_STEPS)
         self.end = time.process_time() + EACH_SECONDS
 
     def spent(self):
@@ -539,6 +540,13 @@ class Reader:
         if not self.cut:
             frame.cache[key] = value, found
         return found
+
+    def _when(self, value, frame):
+        """What only somebody with a right puts into an object."""
+        for test, holds in value[2]:
+            if self.proves is not None and self.proves(self.read(test, frame), holds):
+                return Lib("chosen by somebody with a right")
+        return self.read(value[1], frame)
 
     def _name(self, value, frame):
         return self.named(frame.file, value[1], value[2])
@@ -774,7 +782,7 @@ class Reader:
         if name == "length" or not base.allows(name) and name not in COPIES:
             return None
         if models.protects(name) == models.SECRET:
-            self.touched.add((base.file, base.line))
+            self.touched.add((base.file, base.line, base.label))
         return replace(
             base,
             base=base,
@@ -1231,6 +1239,8 @@ class Reader:
                 return self.item(base)
             if name in SAME or name == "concat":
                 return base
+        if name == "slice" and isinstance(base, (Lib, FieldOf, Session)):
+            return Of(plain, "part")  # key.slice(0, 4) does not give the key away.
         if isinstance(base, Obj) and name in SAME:
             return base
         found = self.database(plain, file, line)

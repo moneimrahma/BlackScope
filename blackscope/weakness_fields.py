@@ -24,6 +24,7 @@ from . import (
 from .crypto_analysis import COMPLEX, FAILED
 from .weakness import CHECK, FOUND, Step, Weakness
 from .weakness_meaning import (
+    MAX_EACH,
     REPLIES,
     UNKNOWN_SCHEMA,
     Cls,
@@ -67,6 +68,7 @@ NAME = "fields"
 MAX_DEPTH = 6
 MAX_SECONDS = 40  # of the 60 that a detector has, after which it would lose everything
 MAX_WALKS = 4_000  # for one function and all that it calls
+MAX_AGAIN = 1_000_000  # steps for a function whose first share was not enough
 ROUTE_CALLS = frozenset("get post put patch delete all route use options head".split())
 ROUTE_DECORATORS = re.compile(
     r"(?:.*\.)?(?:route|get|post|put|patch|delete|Get|Post|Put|Patch|Delete|All|api_view"
@@ -148,6 +150,9 @@ LOGS = re.compile(
     r"|(?:.*\.)?(?:_?logger|logging|log|logs|winston|pino|getLogger|get_logger)\.(?:log|info|warn|warning|error"
     r"|debug|exception|critical|trace|verbose))"
 )
+PASSWORD = re.compile(
+    r"(?:.* )?(?:password|passwd|pwd|passcode)(?: (?:confirm.*|again))?"
+)
 SIGNS = re.compile(
     r"(?:.*\.)?(?:jwt\.sign|jsonwebtoken\.sign|jwt\.encode|signToken|jose\.jwt\.encode)"
 )
@@ -203,6 +208,7 @@ RETURNS_QUESTION = (
 LOGGED = "A stored record is written to the log with private fields in it"
 LOGGED_SENT = "A password or token that a visitor sent is written to the log"
 LOGGED_NEW = "A new sign-in token is written to the log"
+LOGGED_QUESTION = "Can this value hold a password or token, and who can read this log?"
 LOGGED_KEY = "A secret from the settings of the server is written to the log"
 
 
@@ -290,6 +296,7 @@ class Judge:
         declared = {p: f.declared for p, f in facts.items() if f.declared}
         held = {p: f.held for p, f in facts.items() if f.held}
         self.reader = Reader(project, self.values, self.models, declared, held)
+        self.reader.proves = self.proves
         self.found, self.seen, self.walks = {}, set(), 0
         self.handlers, self.files = {}, {}
         self.setters = {}  # {(file, number of the function): names of the body}
@@ -316,12 +323,20 @@ class Judge:
             if not body.inner
         ]
         # What a request reaches comes first, in case that the time is not enough.
-        for path, body in sorted(bodies, key=lambda found: not self.reached(*found)):
-            self.begin()
-            if not self.reader.cut:
-                self.trying(path, self.start, path, body)
-            if self.reader.cut or self.walks > MAX_WALKS:
-                self.project.partial(path, COMPLEX)
+        bodies.sort(key=lambda found: not self.reached(*found))
+        # Functions with much to follow come again, when all others had their turn.
+        for each, last in ((MAX_EACH, False), (MAX_AGAIN, True)):
+            waiting = []
+            self.seen.clear()  # A call that was cut short is followed again.
+            for path, body in bodies:
+                self.begin(each)
+                if not self.reader.cut:
+                    self.trying(path, self.start, path, body)
+                if self.walks > MAX_WALKS or self.reader.cut and last:
+                    self.project.partial(path, COMPLEX)
+                elif self.reader.cut:
+                    waiting.append((path, body))
+            bodies = waiting
         self.end = None
         self.begin()
         self.finish_logs()
@@ -346,9 +361,9 @@ class Judge:
         if self.reader.cut:
             self.project.partial(path, COMPLEX)
 
-    def begin(self):
+    def begin(self, each=MAX_EACH):
         """Every function gets its own share, so that one cannot use up everything."""
-        self.reader.fresh()
+        self.reader.fresh(each)
         if self.end is not None and time.process_time() > self.end:
             self.reader.cut = True
         self.walks = 0
@@ -599,8 +614,7 @@ class Judge:
             for other in (inside[body.number :] if python else (body,))
             for does in other.does
             if does.kind == "call" and does.value[1] in goes_on
-            # next(error) goes to what answers with an error.
-            if python or not does.value[2]
+            if python or not leaves_with_error(does.value[2])
         ]
         if not ways:
             return False, False
@@ -1001,30 +1015,10 @@ class Judge:
                 self.look(path, body, does, frame, here, depth)
             elif does.kind == "set":
                 self.set_field(path, does, frame, here)
-                # if (user.role === "admin") changes.role = body.role
-                name = self.sent_name(does, frame) if here.admin else None
-                if name and not context.admin and self.only_there(body, does, frame):
-                    context = context.but(before=context.before | {name})
             elif does.kind == "return" and here.handler and depth == 0:
                 value = read(does.value, frame)
                 if not self.answers(value):
                     self.returned(value, path, does.line, here, "return")
-
-    def sent_name(self, does, frame):
-        """The name of the body whose value this puts into an object."""
-        value = self.reader.read(does.new, frame)
-        if isinstance(value, In) and len(value.path) == 1:
-            return value.path[0]
-        return None
-
-    def only_there(self, body, does, frame):
-        """Whether nothing else in the function sets this entry without a test."""
-        return all(
-            other.name != does.name
-            or any(self.proves(self.reader.read(t, frame), h) for t, h in other.guards)
-            for other in body.does
-            if other.kind == "set"
-        )
 
     @staticmethod
     def answers(value):
@@ -2147,40 +2141,45 @@ class Judge:
         }:
             return  # Run by hand, by those who know the data
         api = "console.log" if text.startswith("console") else "log"
+        # Only what the function itself has in hand is sure to be what it writes.
+        near = context.entry in (None, (path, body.number))
         for value in (*call.args, *(v for k, v in call.named.items() if k)):
             plain = []
             for rec, names, single in self.secrets(value):
                 if path.endswith(".py") and not single and not rec.plain:
                     continue  # print(user) shows what __str__ gives, not the fields.
                 strong = [n for n in names if NEVER_SHOWN.fullmatch(words(n))]
-                if strong or single:
-                    shown = ", ".join(sorted(strong or names)[:4])
+                if strong and "*" not in rec.drop:
+                    shown = ", ".join(sorted(strong)[:4])
+                    sure = near and person(rec.model)
                     self.add(
                         "private-data-exposed",
                         path,
                         line,
-                        FOUND,
+                        FOUND if sure else CHECK,
                         LOGGED,
                         api,
                         context,
                         end="Written to the log",
+                        question=None if sure else LOGGED_QUESTION,
                         subject=f"{rec.model.name}: {shown}",
                         cwe=532,
                     )
             items = leaves(value) if not isinstance(value, Lit) else plain
             for item in items:
                 if isinstance(item, In) and item.kind in ("body", "query"):
-                    self.logged.append((item, path, line, api, context))
+                    self.logged.append((item, path, line, api, context, near))
                 elif isinstance(item, Res) and SIGNS.fullmatch(dotted(item) or ""):
                     self.add(
                         "private-data-exposed",
                         path,
                         line,
-                        FOUND,
+                        FOUND if near else CHECK,
                         LOGGED_NEW,
                         api,
                         context,
                         end="Written to the log",
+                        question=None if near else LOGGED_QUESTION,
                         cwe=532,
                     )
                 elif isinstance(item, Lib) and (match := ENV.fullmatch(item.name)):
@@ -2209,15 +2208,17 @@ class Judge:
 
     def finish_logs(self):
         """A logged body counts if its handler reads a password or token from it."""
-        for sent, path, line, api, context in self.logged:
-            last = sent.last if sent.path else ""
+        for sent, path, line, api, context, near in self.logged:
+            last = words(sent.last) if sent.path else ""
             secret = protects(last) == SECRET if last else False
+            sure = near and (not last or bool(PASSWORD.fullmatch(last)))
             if not secret and not sent.path:
                 first, last_line = self.span(context.entry)
                 secret = (
                     any(
-                        file == sent.file and first <= line_ <= last_line
-                        for file, line_ in self.reader.touched
+                        (file, label) == (sent.file, sent.label)
+                        and first <= line_ <= last_line
+                        for file, line_, label in self.reader.touched
                     )
                     or isinstance(sent.allow, dict)
                     and any(
@@ -2229,11 +2230,12 @@ class Judge:
                     "private-data-exposed",
                     path,
                     line,
-                    FOUND,
+                    FOUND if sure else CHECK,
                     LOGGED_SENT,
                     api,
                     context,
                     origin=sent,
+                    question=None if sure else LOGGED_QUESTION,
                     end="Written to the log",
                     cwe=532,
                 )
@@ -2247,6 +2249,14 @@ def within_guards(some, more):
 def dotted_value(value):
     """The last name of an expression."""
     return value[2] if value and value[0] == "attr" else value and value[1]
+
+
+def leaves_with_error(args):
+    """Whether next(...) goes to what answers with an error and not to the handler."""
+    first = args[0] if args else None
+    if not first:
+        return False
+    return first[0] == "call" or bool(ERRORS.search(spelled(first)))
 
 
 def somebody(test, holds, level=0):
@@ -2277,6 +2287,7 @@ def somebody(test, holds, level=0):
 
 # What a record has that keeps the access to another service.
 OUTSIDE = re.compile(r"(?:.* )?(?:client (?:id|secret)|(?:access|refresh) token)")
+ERRORS = re.compile(r"\b(?:e|ex|err|errors?|exception)\b")
 TESTED = "a private name"
 RIGHTS_CHECK = re.compile(
     r"\b(?:permissions?|authori[sz]e|require (?:user|auth|role))\b"
