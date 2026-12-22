@@ -963,7 +963,15 @@ class Flow(weakness_flow.Flow):
                     touched = set().union(*(self.made_from(other, p)[0] for p in parts))
                     if key in helpers or not own.isdisjoint(touched):
                         return True
-        return False
+        if any(key[0] == "call" for key in own):
+            return False
+        # It was handed over, so whoever makes one for the project may have limited it.
+        return any(
+            LIMITS.match(self.name_of(maker, call)) and self.lists(maker, call)
+            for maker in self.units.values()
+            if (maker.result or "").rpartition(".")[2] == "XStream"
+            for call in maker.sites
+        )
 
     def lists(self, unit, call):
         """Whether it allows some classes, and not all of them."""

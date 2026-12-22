@@ -163,6 +163,18 @@ class JavaXStream(unittest.TestCase):
             entries = found({"A.java": code.replace("LIST", listed)})
             self.assertEqual(len(entries), count, listed)
 
+    def test_one_that_is_handed_over(self):
+        web = """import com.thoughtworks.xstream.XStream; import org.springframework.web.bind.annotation.*;
+@RestController class A { @Autowired XStream xs;
+  @PostMapping("/a") Object a(@RequestBody String q) { return xs.fromXML(q); } }
+"""
+        setup = """import com.thoughtworks.xstream.XStream;
+@Configuration class Setup { @Bean XStream xstream() { XStream x = new XStream(); LIST return x; } }
+"""
+        for listed, count in (("", 1), ("x.allowTypes(new Class[] {Note.class});", 0)):
+            files = {"A.java": web, "Setup.java": setup.replace("LIST", listed)}
+            self.assertEqual(len(found(files)), count, listed)
+
 
 class JavaXml(unittest.TestCase):
     CODE = """import org.springframework.web.bind.annotation.*; import javax.xml.parsers.*; import java.io.*; import org.xml.sax.InputSource;
@@ -355,14 +367,18 @@ class A { String resetToken() {
         code = """import java.util.Random; class TokenService {
   long NAME() { return 1000 + new Random().nextInt(100); } }
 """
-        for name, count in (
-            ("resetToken", 1),
-            ("generate", 1),
-            ("waitTime", 0),
-            ("pickServer", 0),
+        for name, *expected in (
+            ("resetToken", "found"),
+            ("generate", "check"),
+            ("waitTime",),
+            ("pickServer",),
         ):
             entries = found({"A.java": code.replace("NAME", name)})
-            self.assertEqual(len(entries), count, name)
+            self.assertEqual([e["certainty"] for e in entries], expected, name)
+        code = code.replace("TokenService", "CaptchaImage").replace("NAME", "token")
+        entries = found({"A.java": code})
+        self.assertEqual([e["certainty"] for e in entries], ["check"])
+        self.assertIn("picture", entries[0]["question"])
 
     def test_certificates(self):
         code = """import javax.net.ssl.*; class A implements X509TrustManager {
