@@ -320,6 +320,57 @@ class Killed(Store):
             for key in self.keys():
                 self.settle(key)
 
+    def test_a_signal_during_any_poll_of_a_child_never_hangs(self):
+        """A signal just after Popen takes its lock leaves the lock taken."""
+        script = """
+import os, subprocess, sys
+from blackscope import cli
+turn, number = int(sys.argv[1]), int(sys.argv[2])
+create = subprocess.Popen.__init__
+
+class Lock:
+    def __init__(self, lock):
+        self.lock = lock
+
+    def acquire(self, *args):
+        global turn
+        taken = self.lock.acquire(*args)
+        turn -= 1
+        if turn == 0:
+            os.kill(os.getpid(), number)
+        return taken
+
+    def release(self):
+        self.lock.release()
+
+    def __enter__(self):
+        self.lock.acquire()
+
+    def __exit__(self, *_):
+        self.lock.release()
+
+def created(self, *args, **options):
+    create(self, *args, **options)
+    self._waitpid_lock = Lock(self._waitpid_lock)
+
+subprocess.Popen.__init__ = created
+sys.exit(cli.main(["rehearse"]))
+"""
+        for turn in (1, 2, 5):
+            for number in (signal.SIGINT, signal.SIGTERM):
+                with self.subTest(turn=turn, number=number):
+                    self.fresh()
+                    done = subprocess.run(
+                        [sys.executable, "-B", "-c", script, str(turn), str(number)],
+                        env=os.environ | {"PYTHONPATH": str(Path(CRASH).parents[1])},
+                        capture_output=True,
+                        timeout=20,
+                    )
+                    self.assertEqual(done.returncode, 128 + number, done.stderr)
+                    self.assertTrue(done.stderr.startswith(b"Interrupted: "))
+                    for key in self.keys():
+                        self.settle(key)
+
 
 ID, LIVE = object(), object()
 
