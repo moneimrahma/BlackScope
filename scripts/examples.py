@@ -53,9 +53,9 @@ def command(clock):
     expiry = (START + timedelta(days=1)).timestamp()
     ssl.cert_time_to_seconds = lambda _: expiry
 
-    from blackscope import cli, crypto_scan, rehearsal
+    from blackscope import check_report, cli, rehearsal
 
-    crypto_scan.version = lambda: "example"
+    check_report.version = lambda: "example"
 
     rehearsal.time = SimpleNamespace(monotonic=rehearsal.time.monotonic, sleep=advance)
     return cli.main()
@@ -109,8 +109,8 @@ def generate():
         record = other / ".blackscope" / summary.split()[0]
         files |= {
             "code-check.txt": summary.encode(),
-            "code-check.md": (record / "crypto-report.md").read_bytes(),
-            "code-check.json": (record / "crypto-report.json").read_bytes(),
+            "code-check.md": (record / "check-report.md").read_bytes(),
+            "code-check.json": (record / "check-report.json").read_bytes(),
             "code-check-brief.txt": (record / "brief.txt").read_bytes(),
         }
         return output, files

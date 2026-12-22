@@ -26,10 +26,10 @@ SECRET = re.compile(
 DEMO_DIGEST = "8b0764a9da5fc5b3ccfd7377f7ba94d34114f0173ffec08dbf98ee10ab257a18"
 EXAMPLE_REPORTS = Path("examples/reports")
 EXAMPLE_DIGESTS = {
-    "code-check-brief.txt": "067985288c426cfa1ec2daa92b4e0c91e6cc3a42214ca53679b836bfbbb9fe69",
-    "code-check.json": "41b18df458d46b74c0188b94aba1a7fd7981aff5c4b9eda476a16da9c0b14192",
-    "code-check.md": "5027d7ab6feb3f91aeab15c74cdd9e8d093212d6f848a475d17a6c71632f43f9",
-    "code-check.txt": "16596bb5c902fd8f1021e5acea86a0ae942ef968122dab742f9c6589fabf5b68",
+    "code-check-brief.txt": "89403fd83e9ba880468cf13f885b6d020402177a49e7896ee13cd32fa35f75ac",
+    "code-check.json": "1422c3eea47c38b37308e38f8237a06de41bb89eeb6214b067e8599758e7bdaf",
+    "code-check.md": "ca1098479adc5b2c2dd531b8e6415400615d6fe13f6cb053b8c678de3e1ca46b",
+    "code-check.txt": "8991d7ffd5937fbce46a3d719c9f3f378fb0266f67c620409588f1ee9857df83",
     "configuration-review.json": "3ceca4b9df8653520294ad5cdbcf2e9d4e22633723c207c4160c409b539ae303",
     "configuration-review.md": "059ea1f8abfd63ddfff98c84d40b403caa02b65e08c292ae9a7f275197370894",
     "findings.json": "b4be075fb9d3f01e720b19450bbb30fcc6cc5e3cec4db8ebbf66c20b1a54e08e",
@@ -37,7 +37,7 @@ EXAMPLE_DIGESTS = {
     "findings.sarif": "e8b6943f30bd006d6641c7f7ca1beca732300c0f526726f3b81bcec7fba3596a",
 }
 SCAN_TEXT = re.compile(
-    rb"\s*(?:[0-9a-f]{32}  code scan of |FIX (?:PLAN|BRIEF: [^\n]*)\n\nWHAT THIS TEXT IS\n)"
+    rb"\s*(?:[0-9a-f]{32}  code (?:scan|check) of |FIX (?:PLAN|BRIEF: [^\n]*)\n\nWHAT THIS TEXT IS\n)"
 )
 PRIVATE_FIELDS = (
     {"owner", "reference", "assets", "activities"},
@@ -83,6 +83,7 @@ def check_file(path, data):
             (
                 "# BlackScope · Private review".encode(),
                 "# BlackScope · Private code scan".encode(),
+                "# BlackScope · Private code check".encode(),
                 "# Hacking Your Startup · ".encode(),
             )
         ),

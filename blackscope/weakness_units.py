@@ -1586,10 +1586,8 @@ class Body:
                     value = read(value, EVERY)
                     key = f"+{min(number, 19)}"
                     value = {((key, *e[0])[:MAX_PATH], *e[1:]) for e in value}
-                else:
-                    places = {e[0][0] for e in value if e[0]}
-                    while str(number) in places:
-                        number += 1  # so many at least, in a list that is written out
+                elif any(e[0][:1] == ("0",) for e in value):
+                    number = 1  # a list that is written out holds one at least
                 found |= value
                 continue
             key = f"{number}" if sure else f"+{number}" if number else EVERY

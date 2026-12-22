@@ -60,6 +60,9 @@ CHUNK = 1024 * 1024
 _VALUE = rb"\s{0,64}:\s{0,64}\"([0-9a-f]{0,32})"
 _JSON_ID = rb'"(?:assessment_id|record_id|blackscope/recordId)"' + _VALUE + rb'("|\Z)'
 _APPROVAL_ID = rb'"finding"' + _VALUE + rb"(-|\Z)"
+# A scan of 0.4 with results of Opengrep also names the record that holds them, one
+# level deeper than its own ID. No other key is written there at that depth.
+_TRACKED_ID = re.compile(rb'\n    "record_id": "[0-9a-f]{0,32}(?:"|\Z)')
 _REPORT_ID = rb"\*\*Assessment:\*\* `([0-9a-f]{0,32})(`|\Z)"
 # A notice may stand between the title and the organization, whatever it says.
 _EXPORT_ID = (
@@ -185,6 +188,8 @@ def names_record(stream, name, key):
     found, first, tail = False, True, b""
     while chunk := stream.read(CHUNK):
         data = tail + chunk
+        if name == crypto_store.REPORT:
+            data = _TRACKED_ID.sub(b"", data)
         if first:
             if data.startswith(b"#") or (
                 name.endswith(".md") and not data.startswith(b"{")

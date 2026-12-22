@@ -214,7 +214,8 @@ jobs:
           git fetch --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" \
             0ddf85238d3571c7bb97f39bbadabf22ab9deca6 \
             5dd6e10408e3007e7558044d78091535ce276659 \
-            284694d667dde62eee7d67bce7503a94a9e1a160
+            284694d667dde62eee7d67bce7503a94a9e1a160 \
+            6499f1bbe7ce4723c1401c9a2f17118b0f058c39
           python3.12 -m venv .venv
           source .venv/bin/activate
           python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.txt

@@ -13,7 +13,7 @@ from collections import Counter
 from contextlib import closing
 from pathlib import Path
 
-from . import programs, stopping
+from . import programs, stopping, weakness_registry
 from .crypto_walk import shown
 from .policy import Denied, require
 
@@ -38,6 +38,7 @@ FETCH_SECONDS = 600
 READ_SECONDS = 300
 DEEP = 64
 LISTED = 1000
+MORE = 200
 COPY = "refs/blackscope/copy"
 PLAIN = "[core]\n\trepositoryformatversion = 0\n\tbare = true\n"
 POINTER = b"version https://git-lfs.github.com/spec/"
@@ -70,6 +71,8 @@ SETTINGS = (
     "core.fsmonitor=false",
     "core.askPass=",
     "credential.interactive=false",
+    # Or the server takes files that were left out for ones that are here already.
+    "fetch.negotiationAlgorithm=noop",
     "fetch.recurseSubmodules=false",
     "fetch.uriProtocols=",
     "fetch.writeCommitGraph=false",
@@ -207,7 +210,7 @@ class _Git:
             raise programs.Failed("space")
         _room(self.folder)
 
-    def fetch(self, address, reference):
+    def fetch(self, address, wanted, *extra):
         """The only step that uses the network."""
         settings = (
             *SETTINGS,
@@ -231,13 +234,12 @@ class _Git:
             self.command(
                 "fetch",
                 "--quiet",
-                "--depth=1",
                 "--no-tags",
                 "--no-recurse-submodules",
-                f"--filter=blob:limit={FILE + 1}",
+                *extra,
                 "--",
                 address,
-                f"{reference}:{COPY}",
+                *wanted,
                 settings=settings,
             ),
             seconds=FETCH_SECONDS,
@@ -250,12 +252,20 @@ class _Git:
                 (text for mark, text in MESSAGES if mark in errors),
                 "The download did not succeed",
             )
-            if reference == "HEAD" and reason == NO_BRANCH:
-                reason = "The repository is empty"
             raise Denied(reason)
         self._space()
         # Forget where the copy came from, so that reading it cannot download more.
         (self.store / "config").write_text(PLAIN)
+
+    def copy(self, address, reference):
+        """Download one state of the files, without history and large files."""
+        size = f"--filter=blob:limit={FILE + 1}"
+        try:
+            self.fetch(address, [f"{reference}:{COPY}"], "--depth=1", size)
+        except Denied as error:
+            if reference == "HEAD" and str(error) == NO_BRANCH:
+                raise Denied("The repository is empty") from None
+            raise
 
     def entries(self, commit):
         """Yield (mode, kind, hash, path as bytes) for each entry of the commit."""
@@ -354,7 +364,27 @@ def _write(folder, path, content):
         stream.write(content)
 
 
-def _unpack(git, commit, folder):
+def _largest(path):
+    """The size up to which a file is read. Lists of packages are often large."""
+    name = path.decode("utf-8", "surrogateescape")
+    detectors = weakness_registry.choose(name, b"")
+    return max(FILE, weakness_registry.largest(name, detectors) if detectors else 0)
+
+
+def _fetch_more(git, address, files, sizes):
+    """Download the large files that are read all the same, by their hashes."""
+    wanted = [n for n, path in files if n not in sizes and _largest(path) > FILE]
+    if not wanted:
+        return {}
+    wanted = list(dict.fromkeys(name.decode() for name in wanted))[:MORE]
+    try:
+        git.fetch(address, wanted)
+    except Denied:
+        return {}  # They are then listed as too large.
+    return git.sizes([name.encode() for name in wanted])
+
+
+def _unpack(git, address, commit, folder):
     left, files = _LeftOut(), []
     with closing(git.entries(commit)) as entries:
         for mode, kind, name, path in entries:
@@ -367,9 +397,10 @@ def _unpack(git, commit, folder):
             else:
                 files.append((name, path))
     sizes = git.sizes([name for name, _ in files])
+    sizes |= _fetch_more(git, address, files, sizes)
     kept = []
     for name, path in files:
-        if sizes.get(name, FILE + 1) > FILE:
+        if name not in sizes or sizes[name] > _largest(path):
             left.add(path, LARGE)
         else:
             kept.append((name, path))
@@ -417,13 +448,13 @@ def fetch(address, workspace, args, progress):
         folder.mkdir(mode=0o700, parents=True)
         git.read("init", "--quiet", "--bare", "--template=")
         progress(f"Downloading {address} with git")
-        git.fetch(address, reference)
+        git.copy(address, reference)
         progress("Unpacking the files without running anything")
         found = git.read("rev-parse", "--verify", f"{COPY}^{{commit}}")
         commit = found.decode("ascii", "replace").strip()
         require(COMMIT.fullmatch(commit), "The downloaded copy cannot be read")
         require(args.commit in (None, commit), "That commit is not in the repository")
-        left = _unpack(git, commit, folder)
+        left = _unpack(git, address, commit, folder)
     except BaseException as error:
         with stopping.held():
             shutil.rmtree(folder.parent, ignore_errors=True)
