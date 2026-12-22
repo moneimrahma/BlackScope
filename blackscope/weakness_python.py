@@ -28,8 +28,9 @@ def replaced(number):
         if not number or not patterns:
             patterns = compiled(flow, unit, site, number, 0)
         labels = NOTHING
+        patterns = [str(pattern) for pattern in patterns]
         listed = SET.fullmatch(patterns[0]) if len(patterns) == 1 else None
-        if listed and isinstance(patterns[0], str):
+        if listed:
             kept = re.sub(r"\\([-.\[\]_])", r"\1", listed[1].replace("\\w", "a"))
             if not RISKY.search(kept):
                 labels = PLAIN if "." in kept else EVERYTHING

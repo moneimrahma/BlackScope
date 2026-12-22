@@ -688,6 +688,9 @@ class Flow:
         value = facts.units[0].vars.get(target.name, NOTHING)
         if self.made(value, rules):
             return True
+        written = {".".join((e[1][1], *e[2])) for e in value if e[1][0] == "name"}
+        if written and all(re.match(r"(?:\w+\.)?Literal\b", one) for one in written):
+            return "typing.Literal" in rules.plain  # Field = Literal["name", "date"]
         names = [n for e in value if e[1][0] == "name" for n in [e[1][1]]]
         return bool(names) and all(
             n.endswith("()")
