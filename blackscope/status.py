@@ -2,6 +2,7 @@
 
 import os
 import re
+import shlex
 import stat
 
 from . import crypto_store, findings_store, recovery, retention, workflow
@@ -433,6 +434,7 @@ def survey(key=None):
         "command_running": recovery.busy(),
         "records": records,
         "other_entries": other,
+        "temporary_folders": recovery.leftovers() if key is None else [],
     }
 
 
@@ -572,3 +574,11 @@ def render(view):
             f"{view['other_entries']} other item(s) in ~/.blackscope are not records and were left alone.",
             None,
         )
+    if view["temporary_folders"]:
+        yield "", None
+        yield (
+            "Left behind by a check that was killed. Each may hold a copy of your code. Remove it with:",
+            "yellow",
+        )
+        for path in view["temporary_folders"]:
+            yield f"  rm -rf -- {shlex.quote(path)}", "bold"
