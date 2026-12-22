@@ -24,6 +24,20 @@ MAX_SECONDS = 900
 MAX_LISTED = 2000
 MAX_LISTED_OTHER = 200
 OTHER = "not-code-or-settings"
+# Left out on purpose, because it is not code or settings that people of this project
+# write. Every other reason means that something was not read that belongs to it.
+ON_PURPOSE = {
+    OTHER,
+    "dependency-folder",
+    "version-control",
+    "cache-folder",
+    "private-records",
+    "generated",
+    "minified",
+    "binary",
+    "symbolic-link",
+    "special-file",
+}
 FOLDERS = {
     **dict.fromkeys(
         (
@@ -120,9 +134,14 @@ class Walk:
         self.counts = Counter()
         self.entries = []
         self.not_listed = self.others = 0
-        self.complete = True
+        self.ended = True
         self.stop = None
         self.deadline = time.monotonic() + MAX_SECONDS
+
+    @property
+    def complete(self):
+        """Whether all code and settings of the project were read to their end."""
+        return self.ended and not self.partly and self.counts.keys() <= ON_PURPOSE
 
     def skip(self, path, reason, files=1):
         self.found += files
@@ -155,7 +174,7 @@ class Walk:
 
     def limit(self, reason):
         """From here on files are only counted, with this reason."""
-        self.complete = False
+        self.ended = False
         self.stop = self.stop or reason
 
     def files(self):
@@ -194,7 +213,7 @@ class Walk:
             path = prefix + shown(name)
             try:
                 if len(path) > MAX_PATH:
-                    self.complete = False
+                    self.ended = False
                     self.skip(path, "too-deep")
                 elif entry.is_symlink():
                     self.skip(path, "symbolic-link")
@@ -218,7 +237,7 @@ class Walk:
                 reason = "private-records"
             elif not reason and depth + 1 >= MAX_FOLDERS:
                 reason = "too-deep"
-                self.complete = False
+                self.ended = False
             if reason:
                 self.skip(path, reason, self._count(fd))
             else:
@@ -259,7 +278,7 @@ class Walk:
                     elif len(levels) < MAX_LEVELS:
                         enter(entry.name, fd)
                     else:
-                        self.complete = False
+                        self.ended = False
                 except OSError:
                     continue
         except OSError:

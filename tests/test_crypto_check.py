@@ -535,6 +535,59 @@ class Walk(Code):
             report = self.scan()
         self.assertEqual(self.reasons(report), {"app.py": "changed-during-scan"})
 
+    def test_complete_means_that_all_code_was_read(self):
+        self.write("README.md", "# Fictional")
+        self.write("logo.png", b"\x89PNG\x00")
+        self.write("node_modules/a/index.js", "x")
+        self.write("build.min.js", "a;" * 5000)
+        (self.code / "link.py").symlink_to("app.py")
+        report = self.scan()
+        self.assertEqual(report["summary"]["files"]["skipped"], 5)
+        self.assertTrue(report["complete"])
+        self.assertNotIn(
+            "Not all code", self.call("crypto", "show", report["record_id"])
+        )
+        for name, content, reason in (
+            ("broken.py", "def (", "broken-syntax"),
+            ("large.py", "#" * (1 << 20) + "#", "too-large"),
+            ("page.php", "<?php md5('a');", "unsupported-language"),
+        ):
+            with self.subTest(reason=reason):
+                path = self.write(name, content)
+                report = self.scan()
+                self.assertEqual(self.reasons(report)[name], reason)
+                self.assertFalse(report["complete"])
+                shown = self.call("crypto", "show", report["record_id"])
+                self.assertIn("Not all code and settings were read", shown)
+                folder = self.root / report["record_id"]
+                self.assertIn(
+                    "Not all code and settings were read",
+                    (folder / "crypto-report.md").read_text(),
+                )
+                path.unlink()
+        with patch.object(
+            crypto_registry,
+            "analyze",
+            lambda *_: Analysis("python", problem="too-complex"),
+        ):
+            self.assertFalse(self.scan()["complete"])
+
+    def test_a_file_read_only_in_part_is_not_complete(self):
+        self.write("part.py", "import hashlib\nhashlib.md5(b'a')\n")
+        real = crypto_registry.analyze
+
+        def analyze(analyzer, path, content):
+            analysis = real(analyzer, path, content)
+            if path == "part.py":
+                analysis.problem = "too-complex"
+            return analysis
+
+        with patch.object(crypto_registry, "analyze", analyze):
+            report = self.scan()
+        self.assertEqual(report["summary"]["files"]["partly_examined"], 1)
+        self.assertEqual(report["skipped"]["counts"], {})
+        self.assertFalse(report["complete"])
+
     def test_limits_stop_the_scan_and_are_said(self):
         for number in range(5):
             self.write(f"{number}.py", WEAK)
