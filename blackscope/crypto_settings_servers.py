@@ -13,14 +13,18 @@ from itertools import chain
 
 from . import crypto_catalog as catalog
 from . import crypto_settings_lists as lists
-from .crypto_analysis import BROKEN, NESTED, Hint, Use
+from .crypto_analysis import BROKEN, DEFAULT, LOADED_KEY, NESTED, Hint, Use
 from .crypto_catalog import CERTIFICATE, EXCHANGE, SIGNATURE, Named
 from .crypto_settings_lists import OUTSIDE, VARIABLE, Listed, unknown
 
 MAX_EVENTS = 200_000
 MAX_INCLUDES = 16
+MAX_COMPARED = 1_000_000
 MAX_NESTING = 100
 MAX_VALUE = 4096
+MAX_LINE = 65536
+# Stands for a value that is too long to follow, and is reported as unknown.
+TOO_LONG = "$"
 OPEN, CLOSE, SET, GAP, ENTER = "open", "close", "set", "gap", "enter"
 ALL_WORD = "The word all includes this version unless OpenSSL was built without it."
 RANGE = "The lowest allowed version is this one or an older one."
@@ -28,6 +32,9 @@ DATAGRAM = "DTLS 1.0 is based on TLS 1.1."
 NO_PARAMETERS = "nginx uses DHE ciphers only with ssl_dhparam, which is not set here."
 GROUPS, CIPHERS = "OpenSSL default groups", "OpenSSL default cipher list"
 VERSIONS = "OpenSSL default protocol versions"
+INSTALLED = "The result depends on the installed version."
+KEY_FILE = "The algorithm is in the file that this setting names."
+BESIDE = "Another setting in this file has a post-quantum hybrid. Check whether it covers this one."
 
 
 @dataclass(slots=True)
@@ -62,8 +69,11 @@ class Result:
     uses: list = field(default_factory=list)
     hints: list = field(default_factory=list)
     reached: set = field(default_factory=set)
+    complete: bool = True
+    count: int = 0
 
     def add(self, node, api, listed, hint=None):
+        self.complete &= listed.complete
         for named in listed.found:
             self.uses.append((node.path, _use(node, api, named)))
         if listed.default and hint:
@@ -72,9 +82,12 @@ class Result:
     def hint(self, node, name):
         self.hints.append((node.path, default_hint(name, node.line)))
 
+    def key_file(self, node, name):
+        self.hints.append((node.path, Hint(name, LOADED_KEY, node.line, KEY_FILE)))
+
 
 def default_hint(name, line):
-    return Hint(name, "library-default", line)
+    return Hint(name, DEFAULT, line, INSTALLED)
 
 
 def _use(node, api, named):
@@ -89,11 +102,10 @@ def _use(node, api, named):
     )
 
 
-def events(nodes, resolve):
+def events(nodes, resolve, result):
     """Walk the directives in order, with included files in their place."""
     entry = Node(ENTER, [], "", 0, 0)
-    stack, count = [(iter(nodes), None)], 0
-    depth = 0
+    stack, depth = [(iter(nodes), None)], 0
     while stack:
         node = next(stack[-1][0], None)
         if node is None:
@@ -102,13 +114,16 @@ def events(nodes, resolve):
                 depth -= closed.body is None
                 yield CLOSE, closed
             continue
-        count += 1
         if node is entry:
-            yield ENTER, node
-        elif count > MAX_EVENTS:
+            yield ENTER, stack[-1][1]
+            continue
+        result.count += 1
+        result.reached.add(node.path)
+        if result.count > MAX_EVENTS:
+            result.complete = False
             yield GAP, node
             return
-        elif node.name in ("include", "includeoptional", ".include"):
+        if node.name in ("include", "includeoptional", ".include"):
             files = resolve(node) if resolve and depth < MAX_INCLUDES else None
             if not files:
                 yield GAP, node
@@ -133,7 +148,7 @@ def versions(words):
     """A plain list of versions, as nginx has it."""
     if any(OUTSIDE.search(word) for word in words):
         return unknown(EXCHANGE, VARIABLE)
-    names = [catalog.version(word) for word in words[: lists.MAX_WORDS]]
+    names = [catalog.version(word) for word in words]
     return Listed([Named(name) for name in dict.fromkeys(names) if name])
 
 
@@ -194,7 +209,7 @@ def _enabled(value):
     if OUTSIDE.search(value):
         return unknown(EXCHANGE, VARIABLE)
     chosen = {}
-    for word in value.split(",")[: lists.MAX_WORDS]:
+    for word in value.split(","):
         word = word.strip()
         name = _bound(word.lstrip("+-"))[0]
         if word.casefold() == "-all":
@@ -366,9 +381,8 @@ class Servers:
 def nginx(nodes, resolve=None):
     result, root = Result(), Scope()
     stack, scopes, others = [root], [root], []
-    for event, node in events(nodes, resolve):
+    for event, node in events(nodes, resolve, result):
         scope = stack[-1]
-        result.reached.add(node.path)
         if event == OPEN:
             inner = scope
             if node.name in CONTEXTS and scope is root:
@@ -418,6 +432,8 @@ def _nginx_set(scope, node, others):
         return
     elif node.name in NGINX_SETTINGS:
         scope.own.setdefault(node.name, []).append(node)
+    elif node.name == "ssl_certificate":
+        others.append((node.name, node))
     elif node.name.startswith(("proxy_", "grpc_", "uwsgi_")):
         others.append((node.name.partition("_")[2], node))
 
@@ -470,7 +486,9 @@ def _without_parameters(listed):
 
 
 def _nginx_other(result, name, node):
-    if name == "ssl_protocols":
+    if name == "ssl_certificate":
+        result.key_file(node, node.name)
+    elif name == "ssl_protocols":
         result.add(node, node.name, versions(node.args))
     elif name == "ssl_ciphers":
         result.add(node, node.name, lists.ciphers(node.args[0]), CIPHERS)
@@ -493,6 +511,10 @@ APACHE_NAMES = {
     "sslproxyciphersuite": "SSLProxyCipherSuite",
     "sslopensslconfcmd": "SSLOpenSSLConfCmd",
 }
+APACHE_FILES = {
+    "sslcertificatefile": "SSLCertificateFile",
+    "sslproxymachinecertificatefile": "SSLProxyMachineCertificateFile",
+}
 APACHE_OTHER = ("sslengine", "sslpolicy", "define", "include", "includeoptional")
 
 
@@ -507,7 +529,7 @@ def parse_apache(source):
     while position < len(text):
         match = APACHE_LINE.match(text, position)
         start, position = position, match.end() + 1
-        line = match[0].replace("\\\n", "  ")
+        line = match[0].replace("\\\n", "")
         plain = line.lstrip()
         start += len(line) - len(plain)
         if not plain or plain[0] == "#":
@@ -530,7 +552,7 @@ def parse_apache(source):
                 whole = False
             continue
         name = re.match(r"\S+", plain)[0]
-        if name.lower() in APACHE_NAMES or name.lower() in APACHE_OTHER:
+        if name.lower() in (*APACHE_NAMES, *APACHE_OTHER, *APACHE_FILES):
             args = _words(plain[len(name) :])
             body.append(source.node(name.lower(), args, start))
     whole &= not stack
@@ -541,16 +563,16 @@ def _filled(value, known):
     """Put in values that Define sets in the same settings."""
     if "${" not in value:
         return value
-    value = re.sub(
-        r"\$\{([^{}\s]{1,100})\}", lambda m: known.get(m[1], m[0]), value[:MAX_VALUE]
-    )
-    return value[:MAX_VALUE]
+    if len(value) > MAX_VALUE:
+        return TOO_LONG
+    value = re.sub(r"\$\{([^{}\s]{1,100})\}", lambda m: known.get(m[1], m[0]), value)
+    return value if len(value) <= MAX_VALUE else TOO_LONG
 
 
 def apache_versions(words):
     """SSLProtocol: a name without a sign replaces what stands before it."""
     chosen = {}
-    for word in " ".join(words).split()[: lists.MAX_WORDS]:
+    for word in " ".join(words).split():
         if OUTSIDE.search(word):
             return unknown(EXCHANGE, VARIABLE)
         sign = word[0] if word[0] in "+-" else ""
@@ -572,9 +594,8 @@ def apache_versions(words):
 def apache(nodes, resolve=None):
     result, root = Result(), Scope()
     stack, scopes, defined = [(root, False)], [root], {}
-    for event, node in events(nodes, resolve):
+    for event, node in events(nodes, resolve, result):
         scope, conditional = stack[-1]
-        result.reached.add(node.path)
         if event == OPEN:
             if node.name in CONDITIONS:
                 stack.append((scope, True))
@@ -613,6 +634,9 @@ def _apache_set(scope, conditional, node, defined, result):
     if node.name == "sslengine":
         if args and args[0].casefold() in ("on", "optional"):
             scope.starts = scope.starts or node
+        return
+    if node.name in APACHE_FILES:
+        result.key_file(node, APACHE_FILES[node.name])
         return
     if node.name == "sslpolicy":
         result.hint(node, "Apache SSLPolicy")
@@ -714,7 +738,8 @@ def parse_openssl(source):
                 path = _value(plain[pragma.end() :])
                 body.append(source.node(".include", [path], start))
         elif setting := SETTING.match(plain):
-            value = _value(plain[setting.end() : setting.end() + 65536])
+            whole &= len(plain) - setting.end() <= MAX_LINE
+            value = _value(plain[setting.end() : setting.end() + MAX_LINE])
             body.append(source.node(setting[1], [value], start))
         else:
             whole = False
@@ -723,8 +748,7 @@ def parse_openssl(source):
 
 def openssl(nodes, resolve=None):
     result, sections, current, gap = Result(), {"default": {}}, "default", False
-    for event, node in events(nodes, resolve):
-        result.reached.add(node.path)
+    for event, node in events(nodes, resolve, result):
         if event == GAP:
             gap = True
         elif event == SET and node.name == "[":
@@ -750,6 +774,8 @@ def openssl(nodes, resolve=None):
 def _expanded(value, sections, current):
     if "$" not in value:
         return value
+    if len(value) > MAX_VALUE:
+        return TOO_LONG
 
     def one(match):
         section, _, name = (match[1] or match[2] or match[3]).rpartition("::")
@@ -758,7 +784,8 @@ def _expanded(value, sections, current):
                 return sections[place][name][0]
         return match[0]
 
-    return REFERENCE.sub(one, value[:MAX_VALUE])[:MAX_VALUE]
+    value = REFERENCE.sub(one, value)
+    return value if len(value) <= MAX_VALUE else TOO_LONG
 
 
 def _active(sections):
@@ -784,8 +811,7 @@ def _signing(result, key, value, node):
         if OUTSIDE.search(value):
             result.add(node, key, unknown(purpose, VARIABLE))
             return
-        words = value.split(",")[: lists.MAX_WORDS]
-        names = dict.fromkeys(map(catalog.digest, words))
+        names = dict.fromkeys(map(catalog.digest, value.split(",")))
         result.add(node, key, Listed([Named(n, purpose) for n in names if n]))
 
 
@@ -807,6 +833,12 @@ SSH_NAMES = {
     "casignaturealgorithms": ("CASignatureAlgorithms", "key"),
     "requiredrsasize": ("RequiredRSASize", "size"),
 }
+SSH_FILES = {
+    "hostkey": "HostKey",
+    "hostcertificate": "HostCertificate",
+    "identityfile": "IdentityFile",
+    "certificatefile": "CertificateFile",
+}
 
 
 def parse_ssh(source):
@@ -815,6 +847,7 @@ def parse_ssh(source):
         match = SSH_LINE.match(source.text, start, end or len(source.text))
         if match is None or match[1].lower() not in (
             *SSH_NAMES,
+            *SSH_FILES,
             *("host", "match", "include"),
         ):
             continue
@@ -838,8 +871,7 @@ def openssh(nodes, resolve=None):
     server = any("sshd" in node.path.rpartition("/")[2] for node in nodes[:1])
     server = server or "sshd_config.d/" in (nodes[0].path if nodes else "")
     result, always, block, stack = Result(), set(), None, []
-    for event, node in events(nodes, resolve):
-        result.reached.add(node.path)
+    for event, node in events(nodes, resolve, result):
         if event == ENTER:
             stack.append(block)
         elif event == CLOSE:
@@ -849,6 +881,9 @@ def openssh(nodes, resolve=None):
         if node.name in ("host", "match"):
             every = node.args == ["*"] or [a.lower() for a in node.args] == ["all"]
             block = None if every and not server else set()
+            continue
+        if node.name in SSH_FILES:
+            result.key_file(node, SSH_FILES[node.name])
             continue
         api, kind = SSH_NAMES[node.name]
         seen = always if block is None else block
@@ -897,7 +932,7 @@ class Files:
         self.names = {}
         for path in sorted(files):
             self.names.setdefault(path.rpartition("/")[2], []).append(path)
-        self.known = {}
+        self.known, self.compared = {}, 0
 
     def paths(self, node):
         key = node.args[0] if node.args else "", node.path.rpartition("/")[0]
@@ -915,6 +950,9 @@ class Files:
             return []
         plain = not re.search(r"[*?\[]", parts[-1])
         names = [parts[-1]] if plain else self.names
+        self.compared += len(names)
+        if self.compared > MAX_COMPARED:
+            return []
         paths = [
             path
             for name in names

@@ -9,9 +9,14 @@ from dataclasses import dataclass, field
 from . import crypto_settings_keys as key_files
 from . import crypto_settings_manifests as manifests
 from . import crypto_settings_servers as servers
-from .crypto_analysis import UNSUPPORTED, Analysis
+from .crypto_analysis import COMPLEX, UNSUPPORTED, Analysis
+from .crypto_catalog import EXCHANGE, POST_QUANTUM, VULNERABLE
 
 LANGUAGE = "certificate"
+# A file with more directives is read alone. Real settings files have far fewer.
+MAX_KEPT = 20_000
+MAX_WORK = 300_000
+MAX_USES = 20_000
 
 
 @dataclass(slots=True)
@@ -123,22 +128,44 @@ def analyze(path, content):
     parse, evaluate = servers.KINDS[kind]
     nodes, problem = parse(servers.Text(path, text))
     result = evaluate(nodes)
-    uses, hints = _of(path, result.uses), _of(path, result.hints)
-    if kind == "openssh" and _main(path) and not _sets_exchange(nodes):
-        hints.append(servers.default_hint("OpenSSH default KexAlgorithms", 1))
-    return Settings(kind, uses, hints, problem, nodes)
+    uses, hints = _noted(_of(path, result.uses)), _of(path, result.hints)
+    if kind == "openssh" and _main(path):
+        hints += _exchange_default(nodes)
+    if not result.complete or len(uses) > MAX_USES:
+        problem = problem or COMPLEX
+    return Settings(
+        kind,
+        uses[:MAX_USES],
+        hints[:MAX_USES],
+        problem,
+        nodes if result.count < MAX_KEPT else [],
+    )
 
 
 def _main(path):
     return _base(path).endswith(("sshd_config", "ssh_config"))
 
 
-def _sets_exchange(nodes):
-    return any(node.name in ("kexalgorithms", "include") for node in nodes)
+def _exchange_default(nodes):
+    """OpenSSH chooses the key exchange if no file that can be seen does."""
+    if any(node.name == "kexalgorithms" for node in nodes):
+        return []
+    return [servers.default_hint("OpenSSH default KexAlgorithms", 1)]
 
 
 def _of(path, found):
     return [part for place, part in found if place == path]
+
+
+def _noted(uses):
+    """Say so where a file has a hybrid in one setting and a classical one in another."""
+    hybrid = any(
+        POST_QUANTUM in use.classes() and use.settled() == EXCHANGE for use in uses
+    )
+    for use in uses if hybrid else ():
+        if VULNERABLE in use.classes() and use.settled() == EXCHANGE:
+            use.note = use.note or servers.BESIDE
+    return uses
 
 
 def connect(analyses):
@@ -159,10 +186,19 @@ def _connect(evaluate, group):
         if inside:
             included[path] = inside
     parts = {path for inside in included.values() for path in inside}
-    uses, hints = {}, {}
-    for root in included.keys() - parts:
+    uses, hints, work = {}, {}, 0
+    for root in sorted(included.keys() - parts):
+        if work > MAX_WORK:
+            break
         result = evaluate(group[root].nodes, files.resolve)
-        for path in result.reached | {root}:
+        work += result.count
+        if not result.complete:
+            # What each file shows on its own is more than a part of all of them.
+            continue
+        if group[root].language == "openssh" and _main(root):
+            nodes = [n for p in result.reached | {root} for n in group[p].nodes]
+            result.hints += [(root, hint) for hint in _exchange_default(nodes)]
+        for path in result.reached:
             uses.setdefault(path, {})
             hints.setdefault(path, {})
         for path, use in result.uses:
@@ -170,5 +206,5 @@ def _connect(evaluate, group):
         for path, hint in result.hints:
             hints[path][hint.line, hint.name] = hint
     for path, found in uses.items():
-        group[path].uses = list(found.values())
+        group[path].uses = _noted(list(found.values()))
         group[path].hints = list(hints[path].values())

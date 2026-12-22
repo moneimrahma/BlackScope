@@ -11,12 +11,14 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from blackscope import crypto_catalog as catalog
-from blackscope import crypto_scan, crypto_settings
+from blackscope import crypto_registry, crypto_scan, crypto_settings
 from blackscope import crypto_settings_keys as keys
 from blackscope import crypto_settings_lists as lists
 from blackscope import crypto_settings_manifests as manifests
+from blackscope import crypto_settings_servers as servers
 
 VULNERABLE, OUTDATED, MODERN = "quantum-vulnerable", "outdated", "post-quantum"
 EXCHANGE, SIGNATURE = "key-exchange-or-encryption", "signature"
@@ -25,6 +27,8 @@ EXCHANGE, SIGNATURE = "key-exchange-or-encryption", "signature"
 def scan(path, content):
     """(findings as (line, algorithm, classes, purpose), all entries, hints, problem)"""
     content = content.encode() if isinstance(content, str) else content
+    if crypto_registry.choose(path, content[:4096]) is not crypto_settings:
+        return set(), [], [], None
     entries, hints, problem = crypto_scan.examine(path, content)
     found = {
         (e["line"], e["algorithm"], "+".join(e["classes"]), e["purpose"])
@@ -385,6 +389,7 @@ class Keys(unittest.TestCase):
             ("cut", whole.replace("\n", "", 1)[:200]),
             ("not base64", whole.replace("M", "!", 3)),
             ("wrong content", pem("CERTIFICATE", b"fictional")),
+            ("another end", whole.replace("END CERTIFICATE", "END X509 CERTIFICATE")),
             ("two starts", whole.splitlines()[0] + "\n" + whole),
         ):
             with self.subTest(name):
@@ -394,9 +399,9 @@ class Keys(unittest.TestCase):
         found, _, _, problem = scan("a.pem", whole + whole[:300])
         self.assertEqual(problem, "broken-syntax")
         self.assertEqual({entry[1] for entry in found}, {"RSA", "unknown"})
-        for size in range(0, 300, 7):
-            data = certificate(rsa_key())[:size]
-            self.assertEqual(scan("a.der", data)[3], "broken-syntax")
+        data = certificate(rsa_key())
+        for size in (*range(0, 300, 7), len(data) - 1):
+            self.assertEqual(scan("a.der", data[:size])[3], "broken-syntax")
 
     def test_files_that_only_look_alike(self):
         text = "The file starts with -----BEGIN CERTIFICATE----- and so on.\n"
@@ -558,8 +563,8 @@ class Apache(unittest.TestCase):
         text = """
             <IfModule mod_ssl.c>
             SSLProtocol all -SSLv3
-            sslciphersuite ECDHE-ECDSA-AES128-GCM-SHA256:\\
-              RC4-SHA
+            sslciphersuite "ECDHE-ECDSA-AES128-GCM-SHA256:\\
+              RC4-SHA"
             <VirtualHost *:443>
               SSLEngine on
               SSLOpenSSLConfCmd Curves secp384r1
@@ -610,6 +615,15 @@ class Apache(unittest.TestCase):
                 self.assertLessEqual(
                     {name for _, name in names("apache2.conf", text)}, {HYBRID}
                 )
+
+    def test_lines_that_continue(self):
+        for end in ("\n", "\r\n", "\r"):
+            text = (
+                f"ServerName a{end}SSLCipherSuite RC4-\\{end}SHA{end}SSLProtocol TLSv1"
+            )
+            self.assertEqual(
+                names("httpd.conf", text), {(2, "RC4"), (2, "RSA"), (4, "TLS 1.0")}
+            )
 
     def test_a_condition_may_be_false(self):
         text = "SSLProtocol TLSv1\n<IfDefine NEW>\nSSLProtocol TLSv1.3\n</IfDefine>"
@@ -670,7 +684,7 @@ class OpenSSL(unittest.TestCase):
         for text, expected in (
             ("MinProtocol = SSLv3\nMaxProtocol = TLSv1", {"SSL 3.0", "TLS 1.0"}),
             ("MaxProtocol = TLSv1.1", {"TLS 1.1"}),
-            ("MinProtocol = DTLSv1\nMinProtocol = TLSv1.2", {"TLS 1.1"}),
+            ("a.MinProtocol = DTLSv1\nb.MinProtocol = TLSv1.2", {"TLS 1.1"}),
             ("Protocol = -ALL, TLSv1, TLSv1.2", {"TLS 1.0"}),
             ("Protocol = ALL, -TLSv1", set()),
         ):
@@ -796,7 +810,7 @@ class Lists(unittest.TestCase):
             ("TLS_RSA_WITH_RC4_128_MD5", {"RSA", "RC4"}, False),
             ("TLS_AES_128_GCM_SHA256", set(), False),
             ("EXP-RC2-CBC-MD5", {"RSA", "RC2"}, False),
-            ("LOW:!DES", set(), True),
+            ("LOW:!DES", set(), False),
             ("nothing-that-exists", {"unknown"}, False),
         ):
             with self.subTest(text):
@@ -820,7 +834,7 @@ class Lists(unittest.TestCase):
 
     def test_a_fallback_beside_a_hybrid_says_so(self):
         found = {n.algorithm: n.note for n in lists.groups(f"{HYBRID}:X25519").found}
-        self.assertEqual(found, {HYBRID: None, "X25519": lists.FALLBACK})
+        self.assertEqual(found, {HYBRID: None, "X25519": catalog.FALLBACK})
         self.assertIsNone(lists.groups("X25519").found[0].note)
 
     def test_every_word_is_in_the_catalog(self):
@@ -831,6 +845,71 @@ class Lists(unittest.TestCase):
         ):
             for name in names_:
                 self.assertTrue(read(name), name)
+
+
+class Rulings(unittest.TestCase):
+    """What the contract says about files, defaults and lists that are not read in full."""
+
+    def test_a_file_that_a_setting_names_is_a_hint(self):
+        for path, text, name in (
+            ("nginx.conf", "ssl_certificate rsa.pem;", "ssl_certificate"),
+            ("nginx.conf", "server { ssl_certificate $x; }", "ssl_certificate"),
+            ("httpd.conf", "SSLCertificateFile rsa.pem", "SSLCertificateFile"),
+            ("ssh_config.d/a.conf", "IdentityFile ~/.ssh/id_rsa", "IdentityFile"),
+            ("sshd_config.d/a.conf", "HostKey /etc/ssh_host_rsa_key", "HostKey"),
+        ):
+            with self.subTest(text):
+                _, entries, hints, problem = scan(path, text)
+                self.assertEqual((entries, problem), ([], None))
+                self.assertEqual(
+                    [(h["name"], h["kind"], h["note"]) for h in hints],
+                    [(name, "loaded-key", servers.KEY_FILE)],
+                )
+
+    def test_a_default_says_that_the_version_decides(self):
+        for path, text in (
+            ("nginx.conf", "server { listen 443 ssl; }"),
+            ("sshd_config", "Port 22"),
+        ):
+            (hint,) = scan(path, text)[2]
+            self.assertEqual(
+                (hint["kind"], hint["note"]), ("library-default", servers.INSTALLED)
+            )
+
+    def test_a_hybrid_in_another_setting_is_mentioned(self):
+        text = f"ssl_ciphers ECDHE-RSA-AES128-GCM-SHA256;\nssl_ecdh_curve {HYBRID}%s;"
+        notes = {e["algorithm"]: e["note"] for e in scan("nginx.conf", text % "")[1]}
+        self.assertEqual(notes["ECDH"], servers.BESIDE)
+        self.assertIsNone(notes["RSA"])
+        text %= ":X25519"
+        notes = {e["algorithm"]: e["note"] for e in scan("nginx.conf", text)[1]}
+        self.assertEqual(notes["X25519"], catalog.FALLBACK)
+
+    def test_what_is_read_only_in_part_says_so(self):
+        many = ":".join(f"P-256-{n}" for n in range(lists.MAX_WORDS)) + ":X25519"
+        ssh = "a," * lists.MAX_WORDS + "3des-cbc"
+        for path, text in (
+            ("nginx.conf", f"ssl_ecdh_curve {many};"),
+            ("nginx.conf", f"ssl_ciphers RC4-SHA:{many};"),
+            ("sshd_config", f"Ciphers {ssh}"),
+            ("openssl.cnf", f"[a]\nSignatureAlgorithms = {many}"),
+            ("openssl.cnf", "[a]\n" * (servers.MAX_EVENTS + 1)),
+            ("nginx.conf", "ssl_ciphers RC4-SHA;\n" * crypto_settings.MAX_USES),
+        ):
+            with self.subTest(text[:30]):
+                self.assertEqual(scan(path, text)[3], "too-complex")
+        long = "[a]\nMinProtocol = TLSv1\nx = " + "a" * (servers.MAX_LINE + 1)
+        found, _, _, problem = scan("openssl.cnf", long)
+        self.assertEqual((len(found), problem), (2, "broken-syntax"))
+
+    def test_a_value_that_is_too_long_to_follow_is_unknown(self):
+        value = "x" * servers.MAX_VALUE
+        for path, text in (
+            ("httpd.conf", f'Define A "{value}"\nSSLCipherSuite RC4-SHA:${{A}}'),
+            ("openssl.cnf", f"[a]\nb = {value}\nCipherString = RC4-SHA:$b"),
+        ):
+            with self.subTest(path):
+                self.assertEqual({n for _, n in names(path, text)}, {"unknown"})
 
 
 class Together(unittest.TestCase):
@@ -877,6 +956,17 @@ class Together(unittest.TestCase):
             },
         )
 
+    def test_the_default_of_openssh_needs_all_files(self):
+        for part, expected in (("KexAlgorithms ecdh-sha2-nistp256", 0), ("Port 1", 1)):
+            files = {
+                "sshd_config": b"Include sshd_config.d/*.conf",
+                "sshd_config.d/a.conf": part.encode(),
+            }
+            analyses = {p: crypto_settings.analyze(p, c) for p, c in files.items()}
+            self.assertEqual(len(analyses["sshd_config"].hints), 1)
+            crypto_settings.connect(analyses)
+            self.assertEqual(len(analyses["sshd_config"].hints), expected)
+
     def test_apache_and_openssl(self):
         files = {
             "a/httpd.conf": "SSLProtocol TLSv1\nInclude conf/new.conf",
@@ -889,12 +979,31 @@ class Together(unittest.TestCase):
     def test_circles_end(self):
         files = {
             "nginx.conf": "ssl_protocols TLSv1; include a.conf;",
-            "a.conf": "include b.conf; ssl_ciphers RC4-SHA;",
+            "a.conf": "include b.conf;\nssl_ciphers RC4-SHA;",
             "b.conf": "include a.conf; include nginx.conf;",
         }
         result = self.scan(files)
         self.assertEqual(result["nginx.conf"], {"TLS 1.0"})
         self.assertEqual(result["a.conf"], {"RC4", "RSA"})
+
+    def test_too_much_to_join_keeps_what_each_file_shows(self):
+        files = {
+            "nginx.conf": "include a.conf;\ninclude a.conf;\nssl_protocols TLSv1;",
+            "a.conf": "ssl_protocols TLSv1.1;\n" + "listen 80;\n" * 9000,
+        }
+        expected = {"nginx.conf": {"TLS 1.0"}, "a.conf": {"TLS 1.1"}}
+        self.assertEqual(self.scan(files), expected)
+        with mock.patch.object(servers, "MAX_EVENTS", 10_000):
+            self.assertEqual(self.scan(files), expected)
+
+    def test_a_file_in_the_middle_is_not_read_as_the_first(self):
+        files = {
+            "sshd_config": "KexAlgorithms mlkem768x25519-sha256\nInclude b/1.conf",
+            "b/1.conf": "KexAlgorithms diffie-hellman-group14-sha1\nInclude 2.conf",
+            "b/2.conf": "KexAlgorithms diffie-hellman-group1-sha1\nPermitRootLogin no",
+        }
+        expected = {"sshd_config": {"ML-KEM hybrid"}, "b/1.conf": set()}
+        self.assertEqual(self.scan(files), expected | {"b/2.conf": set()})
 
     def test_two_folders_with_the_same_name_are_not_guessed(self):
         site = "server { listen 443 ssl; ssl_protocols TLSv1.3; }"
@@ -914,9 +1023,7 @@ class Manifests(unittest.TestCase):
         return {(h["line"], h["name"]) for h in hints}
 
     def test_python(self):
-        text = (
-            "# rsa\ncryptography==46.0\nrequests\nPyJWT[crypto]>=2\nrsa-tools\nmy-rsa\n"
-        )
+        text = "# rsa\ncryptography==46.0\nrequests\nPyJWT[crypto]>=2\nrsa-tools\nmy-rsa\nrsa is old\n"
         expected = {(2, "cryptography"), (4, "pyjwt")}
         self.assertEqual(self.hints("requirements-dev.txt", text), expected)
         text = """
@@ -974,7 +1081,9 @@ class Manifests(unittest.TestCase):
         text = (
             f"<project>{inside % ('com.auth0', 'java-jwt')}\n"
             f"<!-- <dependency>{good}</dependency> -->\n"
-            f"<dependency>{good}</dependency></project>"
+            f"<dependency>{good}<exclusions><exclusion>"
+            f"{inside % ('com.jcraft', 'jsch')}</exclusion></exclusions>"
+            "</dependency></project>"
         )
         self.assertEqual(
             self.hints("pom.xml", text), {(5, "org.bouncycastle:bcprov-jdk18on")}

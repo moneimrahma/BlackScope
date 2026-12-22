@@ -16,12 +16,6 @@ MAX_WORDS = 1000
 VARIABLE = "The value comes from outside this file."
 ADDED = "Added to the defaults of a version that the file does not name."
 UNLISTED = "The setting names nothing that BlackScope knows."
-FALLBACK = (
-    "It may be a fallback for older clients beside the hybrid in the same list. Keep"
-    " the hybrid first and remove this one when the clients allow it."
-)
-BOTH = "The same list also allows RSA signatures."
-OLD_HASH = "Not a finding, but new designs use HMAC with SHA-2."
 # Text that a template, a shell or a deployment tool replaces later.
 OUTSIDE = re.compile(
     r"\$|\{\{|\{%|<%|(?<![\w.])@\w+@(?![\w.])|(?<!\w)%\w+%|__[A-Z]\w*__"
@@ -36,31 +30,12 @@ class Listed(NamedTuple):
     complete: bool = True
 
 
-def unknown(purpose, note):
-    return Listed([Named(UNKNOWN, purpose, {}, note)])
-
-
-def _modern(named):
-    return catalog.ALGORITHMS[named.algorithm][0] == (catalog.POST_QUANTUM,)
-
-
-def _outdated(named):
-    return catalog.OUTDATED in catalog.classify(named.algorithm, named.parameters)
+def unknown(purpose, note, complete=True):
+    return Listed([Named(UNKNOWN, purpose, {}, note)], False, complete)
 
 
 def _noted(found, note):
     return [named._replace(note=named.note or note) for named in found]
-
-
-def together(found):
-    """One entry for each algorithm. A classical one beside a hybrid says so."""
-    merged = catalog.distinct(found)
-    if not any(map(_modern, merged)):
-        return merged
-    return [
-        n if _modern(n) or _outdated(n) else n._replace(note=n.note or FALLBACK)
-        for n in merged
-    ]
 
 
 # --- TLS groups ---------------------------------------------------------------------
@@ -92,8 +67,8 @@ def groups(text):
             else:
                 names[key] = named
     if not names and words and not default:
-        return unknown(EXCHANGE, UNLISTED)
-    found = together(list(names.values()))
+        return unknown(EXCHANGE, UNLISTED, len(words) <= MAX_WORDS)
+    found = catalog.offered(list(names.values()))
     return Listed(found, default, len(words) <= MAX_WORDS)
 
 
@@ -294,9 +269,11 @@ def ciphers(text):
             if mark == "!":
                 bans[frozenset(facts.items())] = facts
     if words and not known and not default:
-        return unknown(EXCHANGE, UNLISTED)
+        return unknown(EXCHANGE, UNLISTED, len(words) <= MAX_WORDS)
     # A word that names no key exchange, such as HIGH, leaves it to the version.
-    default |= any("kx" not in facts for facts in kept.values())
+    default |= any(
+        "kx" not in facts and facts.get("enc") != {"NULL"} for facts in kept.values()
+    )
     return Listed(
         _allowed(kept.values(), bans.values()), default, len(words) <= MAX_WORDS
     )
@@ -320,7 +297,9 @@ def _allowed(kept, bans):
     found = [Named(name, EXCHANGE) for way in ways if (name := EXCHANGES.get(way))]
     signed = [Named(name, SIGNATURE) for au in signers if (name := SIGNERS.get(au))]
     if {"RSA"} == {n.algorithm for n in found} & {n.algorithm for n in signed}:
-        found = [n._replace(note=BOTH) if n.algorithm == "RSA" else n for n in found]
+        found = [
+            n._replace(note=catalog.BOTH) if n.algorithm == "RSA" else n for n in found
+        ]
     found = catalog.distinct([*found, *signed])
     names = {name if name in _WEAK else catalog.cipher(name) for name in bulk}
     found += [Named(name, EXCHANGE) for name in names if name]
@@ -331,9 +310,11 @@ def modern_ciphers(text):
     """The cipher suites of TLS 1.3, which say nothing about the key exchange."""
     if OUTSIDE.search(text):
         return Listed([])
-    found = [_suite(w.upper().replace("_", "-")) for w in text.split(":")[:MAX_WORDS]]
+    words = text.split(":")
+    found = [_suite(w.upper().replace("_", "-")) for w in words[:MAX_WORDS]]
     names = [catalog.cipher(name) for facts in found if facts for name in facts["enc"]]
-    return Listed(catalog.distinct([Named(n, EXCHANGE) for n in names if n]))
+    found = catalog.distinct([Named(n, EXCHANGE) for n in names if n])
+    return Listed(found, complete=len(words) <= MAX_WORDS)
 
 
 # --- TLS signature algorithms -------------------------------------------------------
@@ -355,11 +336,11 @@ def signatures(text):
     """The signature algorithms of SSL_CONF_cmd(3)."""
     if OUTSIDE.search(text):
         return unknown(SIGNATURE, VARIABLE)
-    words = [w.lstrip("?") for w in re.split(r"[:,\s]+", text) if w][:MAX_WORDS]
-    found = [named for w in words if len(w) <= 80 and (named := _scheme(w))]
+    words = [w.lstrip("?") for w in re.split(r"[:,\s]+", text) if w]
+    found = [named for w in words[:MAX_WORDS] if len(w) <= 80 and (named := _scheme(w))]
     if not found and words:
-        return unknown(SIGNATURE, UNLISTED)
-    return Listed(together(found))
+        return unknown(SIGNATURE, UNLISTED, len(words) <= MAX_WORDS)
+    return Listed(catalog.offered(found), complete=len(words) <= MAX_WORDS)
 
 
 # --- OpenSSH ------------------------------------------------------------------------
@@ -440,7 +421,7 @@ def _ssh_mac(text):
     if not text.startswith("hmac-"):
         return []
     old = text.startswith(("hmac-md5", "hmac-sha1", "hmac-ripemd"))
-    return [Named("HMAC", None, {}, OLD_HASH if old else None)]
+    return [Named("HMAC", None, {}, catalog.WEAK_MAC if old else None)]
 
 
 # kind of list: (how to read a name, purpose, names a pattern can match)
@@ -470,7 +451,7 @@ def ssh_list(kind, text):
             names.append(word)
     found = [named for name in dict.fromkeys(names) for named in read(name)]
     if not found and text and kind != "mac":
-        return unknown(purpose, UNLISTED)
-    found = together(found)
+        return unknown(purpose, UNLISTED, len(words) <= MAX_WORDS)
+    found = catalog.offered(found)
     complete = len(words) <= MAX_WORDS
     return Listed(_noted(found, ADDED) if mark else found, bool(mark), complete)

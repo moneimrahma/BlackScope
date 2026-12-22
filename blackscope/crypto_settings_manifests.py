@@ -291,7 +291,6 @@ GO_LINE = re.compile(r"\s*+(require\s++)?([^\s()]++)\s++v[0-9]")
 def go_mod(text):
     inside = False
     for number, line in enumerate(text.split("\n"), 1):
-        line = line.partition("//")[0]
         words = line.split(None, 2)[:2]
         if words[:1] == ["require("] or words == ["require", "("]:
             inside = True
