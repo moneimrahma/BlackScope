@@ -1,0 +1,661 @@
+{
+ "version": 1,
+ "split": "development",
+ "contract": {
+  "version": "1.1",
+  "sha256": "06b4c91ef55e75af9e14a24f162c5b501cbcc25d0f77d5d5966249bc2702e83b"
+ },
+ "origin": "Written for this dataset, fictional",
+ "license": "Apache-2.0",
+ "id": "parcel-post",
+ "items": [
+  {
+   "file": "requirements.txt",
+   "line": 2,
+   "lines": [
+    2
+   ],
+   "language": "Dependency manifests",
+   "algorithm": "cryptography",
+   "kind": "hint"
+  },
+  {
+   "file": "requirements.txt",
+   "line": 3,
+   "lines": [
+    3
+   ],
+   "language": "Dependency manifests",
+   "algorithm": "PyJWT",
+   "kind": "hint"
+  },
+  {
+   "file": "requirements.txt",
+   "line": 4,
+   "lines": [
+    4
+   ],
+   "language": "Dependency manifests",
+   "algorithm": "paramiko",
+   "kind": "hint"
+  },
+  {
+   "file": "parcel/labels.py",
+   "line": 21,
+   "lines": [
+    21
+   ],
+   "language": "Python",
+   "algorithm": "RSA-2048",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature",
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose",
+    "ml-dsa"
+   ],
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "parcel/labels.py",
+   "line": 25,
+   "lines": [
+    25,
+    26,
+    27,
+    28,
+    29
+   ],
+   "language": "Python",
+   "algorithm": "RSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": [
+    "multiline"
+   ]
+  },
+  {
+   "file": "parcel/labels.py",
+   "line": 41,
+   "lines": [
+    41
+   ],
+   "language": "Python",
+   "algorithm": "SHA-256",
+   "kind": "inventory"
+  },
+  {
+   "file": "parcel/labels.py",
+   "line": 46,
+   "lines": [
+    46
+   ],
+   "language": "Python",
+   "algorithm": "MD5",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "parcel/labels.py",
+   "line": 52,
+   "lines": [
+    52,
+    53,
+    54,
+    55,
+    56,
+    57
+   ],
+   "language": "Python",
+   "algorithm": "RSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": [
+    "multiline"
+   ]
+  },
+  {
+   "file": "parcel/sessions.py",
+   "line": 14,
+   "lines": [
+    8,
+    14
+   ],
+   "language": "Python",
+   "algorithm": "ES256",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "unknown_accepted": true,
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": [
+    "variable"
+   ]
+  },
+  {
+   "file": "parcel/sessions.py",
+   "line": 18,
+   "lines": [
+    18
+   ],
+   "language": "Python",
+   "algorithm": null,
+   "kind": "cryptography",
+   "classes": [
+    "unknown"
+   ],
+   "finding": null,
+   "purposes": [
+    "signature",
+    "unknown"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [
+    "variable"
+   ]
+  },
+  {
+   "file": "parcel/sessions.py",
+   "line": 22,
+   "lines": [
+    22
+   ],
+   "language": "Python",
+   "algorithm": "HS256",
+   "kind": "inventory"
+  },
+  {
+   "file": "parcel/sessions.py",
+   "line": 26,
+   "lines": [
+    26
+   ],
+   "language": "Python",
+   "algorithm": "SHA-1",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [
+    "alias"
+   ]
+  },
+  {
+   "file": "parcel/sessions.py",
+   "line": 30,
+   "lines": [
+    30
+   ],
+   "language": "Python",
+   "algorithm": "HMAC-SHA-512",
+   "kind": "inventory"
+  },
+  {
+   "file": "parcel/sessions.py",
+   "line": 31,
+   "lines": [
+    31
+   ],
+   "language": "Python",
+   "algorithm": "HMAC-SHA-512",
+   "kind": "inventory"
+  },
+  {
+   "file": "parcel/vault.py",
+   "line": 16,
+   "lines": [
+    16
+   ],
+   "language": "Python",
+   "algorithm": "RSA-1024",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable",
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption",
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose",
+    "ml-kem"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [
+    "alias"
+   ]
+  },
+  {
+   "file": "parcel/vault.py",
+   "line": 21,
+   "lines": [
+    12,
+    21
+   ],
+   "language": "Python",
+   "algorithm": "RSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "parcel/vault.py",
+   "line": 25,
+   "lines": [
+    25
+   ],
+   "language": "Python",
+   "algorithm": "AES-128",
+   "kind": "inventory"
+  },
+  {
+   "file": "parcel/vault.py",
+   "line": 27,
+   "lines": [
+    27
+   ],
+   "language": "Python",
+   "algorithm": "AES-GCM",
+   "kind": "inventory"
+  },
+  {
+   "file": "parcel/vault.py",
+   "line": 32,
+   "lines": [
+    32
+   ],
+   "language": "Python",
+   "algorithm": "ECDH-P-256",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption",
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose",
+    "ml-kem"
+   ],
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "parcel/vault.py",
+   "line": 33,
+   "lines": [
+    33
+   ],
+   "language": "Python",
+   "algorithm": "ECDH",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "parcel/vault.py",
+   "line": 34,
+   "lines": [
+    34
+   ],
+   "language": "Python",
+   "algorithm": "HKDF",
+   "kind": "inventory"
+  },
+  {
+   "file": "parcel/depots.py",
+   "line": 5,
+   "lines": [
+    5
+   ],
+   "language": "Python",
+   "algorithm": "RSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature",
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose",
+    "ml-dsa"
+   ],
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "parcel/quantum_trial.py",
+   "line": 7,
+   "lines": [
+    7
+   ],
+   "language": "Python",
+   "algorithm": "ML-KEM-768",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "parcel/old_import.py",
+   "line": 6,
+   "lines": [
+    6
+   ],
+   "language": "Python",
+   "algorithm": "MD5",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [
+    "broken"
+   ]
+  },
+  {
+   "file": "tests/test_labels.py",
+   "line": 11,
+   "lines": [
+    11
+   ],
+   "language": "Python",
+   "algorithm": "DSA-1024",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable",
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": null,
+   "test": true,
+   "tags": []
+  },
+  {
+   "file": "tests/test_labels.py",
+   "line": 16,
+   "lines": [
+    16
+   ],
+   "language": "Python",
+   "algorithm": "MD5",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": null,
+   "test": true,
+   "tags": []
+  },
+  {
+   "file": "keys/depot.pem",
+   "line": 1,
+   "lines": [
+    1
+   ],
+   "language": "Certificates and keys",
+   "algorithm": "RSA-2048",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose"
+   ],
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "keys/label.pub.pem",
+   "line": 1,
+   "lines": [
+    1
+   ],
+   "language": "Certificates and keys",
+   "algorithm": "EC-P-256",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose"
+   ],
+   "step": null,
+   "test": false,
+   "tags": []
+  }
+ ],
+ "negatives": [
+  {
+   "file": "parcel/labels.py",
+   "line": 3,
+   "kind": "docstring",
+   "language": "Python"
+  },
+  {
+   "file": "parcel/labels.py",
+   "line": 40,
+   "kind": "comment",
+   "language": "Python"
+  },
+  {
+   "file": "parcel/reports.py",
+   "line": 6,
+   "kind": "string",
+   "language": "Python"
+  },
+  {
+   "file": "parcel/reports.py",
+   "line": 8,
+   "kind": "string",
+   "language": "Python"
+  },
+  {
+   "file": "parcel/reports.py",
+   "line": 9,
+   "kind": "name",
+   "language": "Python"
+  },
+  {
+   "file": "parcel/reports.py",
+   "line": 14,
+   "kind": "marked",
+   "language": "Python"
+  },
+  {
+   "file": "parcel/reports.py",
+   "line": 20,
+   "kind": "name",
+   "language": "Python"
+  },
+  {
+   "file": "parcel/reports.py",
+   "line": 21,
+   "kind": "string",
+   "language": "Python"
+  },
+  {
+   "file": "parcel/reports.py",
+   "line": 25,
+   "kind": "name",
+   "language": "Python"
+  },
+  {
+   "file": "parcel/reports.py",
+   "line": 33,
+   "kind": "name",
+   "language": "Python"
+  }
+ ],
+ "unscored": [
+  {
+   "file": "parcel/vault.py",
+   "line": 28,
+   "question": "wrapper-call"
+  },
+  {
+   "file": "parcel/depots.py",
+   "line": 8,
+   "question": "library-default"
+  }
+ ],
+ "skipped": [
+  {
+   "path": "README.md",
+   "reason": "documentation",
+   "expect": "unscored"
+  },
+  {
+   "path": "parcel/old_import.py",
+   "reason": "broken-syntax",
+   "expect": "skipped or found"
+  },
+  {
+   "path": ".venv/lib/python3.12/site-packages/oldcrypt/core.py",
+   "reason": "dependencies",
+   "expect": "skipped"
+  },
+  {
+   "path": "parcel/route_pb2.py",
+   "reason": "generated",
+   "expect": "skipped"
+  },
+  {
+   "path": "scripts/rotate.rb",
+   "reason": "unsupported-language",
+   "expect": "skipped"
+  }
+ ]
+}

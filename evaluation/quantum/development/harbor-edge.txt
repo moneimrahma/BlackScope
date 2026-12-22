@@ -1,0 +1,139 @@
+-- nginx/nginx.conf --
+user www-data;
+worker_processes auto;
+
+events {
+    worker_connections 1024;
+}
+
+http {
+    # ssl_protocols TLSv1; was removed in spring
+    ssl_protocols TLSv1.1 TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:md5:10m;
+
+    include /etc/nginx/sites-enabled/*;
+}
+-- nginx/sites-enabled/harbor.conf --
+server {
+    listen 443 ssl;
+    server_name harbor.example;
+
+    ssl_certificate     /etc/ssl/harbor.crt;
+    ssl_certificate_key /etc/ssl/harbor.key;
+    ssl_ecdh_curve      X25519MLKEM768;
+    ssl_dhparam         /etc/ssl/dh.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        add_header X-Note "ssl_ciphers RC4-SHA";
+    }
+}
+
+server {
+    listen 8443 ssl;
+    server_name old.harbor.example;
+    ssl_protocols TLSv1.3;
+    ssl_ecdh_curve secp384r1;
+}
+-- apache/harbor.conf --
+<VirtualHost *:443>
+    ServerName tide.harbor.example
+    SSLEngine on
+    SSLProtocol -all +TLSv1 +TLSv1.2
+    SSLCipherSuite DES-CBC3-SHA
+    SSLOpenSSLConfCmd Curves X25519
+    # SSLCipherSuite RC4-MD5
+</VirtualHost>
+-- openssl/openssl.cnf --
+openssl_conf = settings
+
+[settings]
+ssl_conf = ssl_settings
+
+[ssl_settings]
+system_default = defaults
+
+[defaults]
+MinProtocol = TLSv1
+Groups = X25519MLKEM768
+
+[req]
+default_bits = 2048
+default_md = sha256
+distinguished_name = names
+
+[names]
+commonName = Common Name
+-- ssh/sshd_config --
+Port 22
+KexAlgorithms curve25519-sha256
+HostKeyAlgorithms ssh-ed25519
+Ciphers aes256-gcm@openssh.com,chacha20-poly1305@openssh.com
+#Ciphers 3des-cbc
+PermitRootLogin no
+-- ssh/ssh_config --
+Host quay
+    HostName quay.harbor.example
+    KexAlgorithms mlkem768x25519-sha256
+    Ciphers 3des-cbc
+-- certs/harbor.crt --
+-----BEGIN CERTIFICATE-----
+MIIDODCCAiCgAwIBAgIUQZxytStdDjc9MePk1pscTjvruF0wDQYJKoZIhvcNAQEL
+BQAwLTESMBAGA1UECgwJRmljdGlvbmFsMRcwFQYDVQQDDA5oYXJib3IuZXhhbXBs
+ZTAeFw0yNjEyMjIwNTU4MTVaFw0yNzAzMjIwNTU4MTVaMC0xEjAQBgNVBAoMCUZp
+Y3Rpb25hbDEXMBUGA1UEAwwOaGFyYm9yLmV4YW1wbGUwggEiMA0GCSqGSIb3DQEB
+AQUAA4IBDwAwggEKAoIBAQC4HcHN8um3NdNRdLjm6TmU/HsR9R3hXrrpMJ61lvVQ
+8JE7geTNGP+WiFxGEkhW21VsBVs1HJity6dwWL77P6zbipocKq/1byfvmxsS2ybt
+KQ2w6Z0U+j9qSINCi0ykEvz/4Whaj4F4t5FM6ERcyEp3QXvZY5S48bFCZfMWNKMW
+dKAPDZRSgYALzwv5UuMqIsMJIfjzagZXLY4YdXe4+a8TkLiWO9p0TLrTVNcQvazf
+HeyvEtok4D5FCz/QDo6bYXeB/DZx2p17xhzz5RrTaSaN/Z+FQaRZNAdSHMimu6/r
+3h+Eec5XfgGHN2P5MZH2zCDDVQbqMsN9RDJhpHfl+FGbAgMBAAGjUDBOMB0GA1Ud
+DgQWBBR/BaInrqXYB59MZcmIfZtE+hvozDAfBgNVHSMEGDAWgBR/BaInrqXYB59M
+ZcmIfZtE+hvozDAMBgNVHRMBAf8EAjAAMA0GCSqGSIb3DQEBCwUAA4IBAQBDI31P
+WdY06llc0z8TeKEhvEeCPLdFmWUYiOprGi4XgcayeP+lKNIPZBlaJE+dJMvP9Lym
+QNFa5ol18YD6zHa0F7k7DkK2RCtOUazDHYDYCqTFLax2zPE1GGjAbMUsIC78JCei
+4jEe41pW3eHxNwIQxwoudPeBpmekk6p+VtkEQcOONJDqhpInyGPuCMkWgs5R9i+u
+CLDtMVFDMRO7nwqDopD+Yod5eMiryx9kkaLCxPdb6mBsBycIDI13k9wcEolqf6Ke
+wgAZEaJyuuH1PrTVVftWWcvJ8VKM8IGXMhevTeIcC7BCqHSMphQSmWhRvXSDbD+w
+gWsG+Pip5eTu2F1l
+-----END CERTIFICATE-----
+-- certs/root.pem --
+-----BEGIN CERTIFICATE-----
+MIIB5zCCAW6gAwIBAgIUVach24SiuCKBDuAVVx3ocNmrb8EwCgYIKoZIzj0EAwMw
+KzESMBAGA1UECgwJRmljdGlvbmFsMRUwEwYDVQQDDAxyb290LmV4YW1wbGUwHhcN
+MjYxMjIyMDU1ODE2WhcNNDYxMjE3MDU1ODE2WjArMRIwEAYDVQQKDAlGaWN0aW9u
+YWwxFTATBgNVBAMMDHJvb3QuZXhhbXBsZTB2MBAGByqGSM49AgEGBSuBBAAiA2IA
+BBaaHrj4MRW0+O1oMo2djzNEM2yo5Ptl0CLVqu7V6JgPt5evr7TUNN3ATBOeb49m
+Sig6q7reGOH1QvuLjuBHQLtP6v2gzS24pruxMa2rVWBbY7J1yEb6rENYUjhIAEK8
+DqNTMFEwHQYDVR0OBBYEFIkpeHRbH26+WwZpNx/T64dGUETqMB8GA1UdIwQYMBaA
+FIkpeHRbH26+WwZpNx/T64dGUETqMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0E
+AwMDZwAwZAIwEE53mqZuSuBGDK7TQ1iqHN9G+dls8QqKW0Sr5FXgW4sY8wkcKJ5h
+PNNxUVa4xvyZAjBcbMh1IW61yfT1qVsP4Lz+VG/+8HmyfYSqeuoYq/xwBoUPgY1i
+biRenWxg3Uljx2c=
+-----END CERTIFICATE-----
+-- certs/old.pem --
+-----BEGIN CERTIFICATE-----
+MIICLTCCAZagAwIBAgIUM+rXvWu5z/kbS3sUZZIt2BSWg4IwDQYJKoZIhvcNAQEF
+BQAwKjESMBAGA1UECgwJRmljdGlvbmFsMRQwEgYDVQQDDAtvbGQuZXhhbXBsZTAe
+Fw0yNjEyMjIwNTU4MTZaFw0yNzEyMjIwNTU4MTZaMCoxEjAQBgNVBAoMCUZpY3Rp
+b25hbDEUMBIGA1UEAwwLb2xkLmV4YW1wbGUwgZ8wDQYJKoZIhvcNAQEBBQADgY0A
+MIGJAoGBAJ3sEEUt7Prmv0EJQkjw4dC3WplnBiw51mger3KxSaVwQ3H/fSQY0zbp
+n9YPj6FtlFje3oRmSRi6EJGYYlBXido0iFPIaUzq1L/b7lyjFFEWzTUk6Hr706vZ
+XdtzLoN1sYOrbMZc1tGkZtFJ7avRcrY9sRsTBxtA6cECodd/mS9LAgMBAAGjUDBO
+MB0GA1UdDgQWBBTfOUDAIscBZzgcS1NrmmIV3JdrBzAfBgNVHSMEGDAWgBTfOUDA
+IscBZzgcS1NrmmIV3JdrBzAMBgNVHRMBAf8EAjAAMA0GCSqGSIb3DQEBBQUAA4GB
+ACWeF2nz2W2PIDTYHlJAGiz7k4HLm1EAJjZ5E4Wr1DClEgsJ9cV4Zir59u0Ro6Aw
+Rj4Nd08I26SdM1lmB8CjuhNqIoEeQE5jg9MQS+wZ9OJ1OM9ZsRiIOzBQMC9XqX4S
+cT4nMjPUmHPOz/Y65X+IjYCsof3zJcmxXydi2lpJU1Ih
+-----END CERTIFICATE-----
+-- certs/pump.der | base64 --
+MIIBaDCCARqgAwIBAgIUQ2kAbuzo9UYSl7CU5eCUVYMD8cswBQYDK2VwMCsxEjAQBgNVBAoMCUZp
+Y3Rpb25hbDEVMBMGA1UEAwwMcHVtcC5leGFtcGxlMB4XDTI2MTIyMjA1NTgxNloXDTI3MTIyMjA1
+NTgxNlowKzESMBAGA1UECgwJRmljdGlvbmFsMRUwEwYDVQQDDAxwdW1wLmV4YW1wbGUwKjAFBgMr
+ZXADIQCRgPw6ld4TCFm+3lXFobz06P6n6Ct3K9+k3M4I+VMwJaNQME4wHQYDVR0OBBYEFPNoRdiD
+Ga8fpEn7UB4GH+o55q4nMB8GA1UdIwQYMBaAFPNoRdiDGa8fpEn7UB4GH+o55q4nMAwGA1UdEwEB
+/wQCMAAwBQYDK2VwA0EAtTepOv0e4b31eHCf5pp85e297aGpW1B29uuQDqs+UEHfJl7a0ZUUk35s
+WU4m/90qq5jZkI+Gsxgn2g45EgXyAQ==
+-- keys/quay.key | key ed25519 pkcs8 --
+-- keys/notes.txt --
+The key file is kept next to this note. RSA was used before.

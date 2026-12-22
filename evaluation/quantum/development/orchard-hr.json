@@ -1,0 +1,386 @@
+{
+ "version": 1,
+ "split": "development",
+ "contract": {
+  "version": "1.1",
+  "sha256": "06b4c91ef55e75af9e14a24f162c5b501cbcc25d0f77d5d5966249bc2702e83b"
+ },
+ "origin": "Written for this dataset, fictional",
+ "license": "Apache-2.0",
+ "id": "orchard-hr",
+ "items": [
+  {
+   "file": "pom.xml",
+   "line": 10,
+   "lines": [
+    9,
+    10
+   ],
+   "language": "Dependency manifests",
+   "algorithm": "bcprov",
+   "kind": "hint"
+  },
+  {
+   "file": "src/main/java/example/orchard/hr/Contracts.java",
+   "line": 24,
+   "lines": [
+    24,
+    25
+   ],
+   "language": "Java",
+   "algorithm": "RSA-2048",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature",
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose",
+    "ml-dsa"
+   ],
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/main/java/example/orchard/hr/Contracts.java",
+   "line": 30,
+   "lines": [
+    19,
+    30
+   ],
+   "language": "Java",
+   "algorithm": "RSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "unknown_accepted": true,
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": [
+    "variable"
+   ]
+  },
+  {
+   "file": "src/main/java/example/orchard/hr/Contracts.java",
+   "line": 38,
+   "lines": [
+    38
+   ],
+   "language": "Java",
+   "algorithm": "DSA-SHA1",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable",
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/main/java/example/orchard/hr/Contracts.java",
+   "line": 45,
+   "lines": [
+    45
+   ],
+   "language": "Java",
+   "algorithm": "SHA-256",
+   "kind": "inventory"
+  },
+  {
+   "file": "src/main/java/example/orchard/hr/Contracts.java",
+   "line": 51,
+   "lines": [
+    51
+   ],
+   "language": "Java",
+   "algorithm": "MD5",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/main/java/example/orchard/hr/Payroll.java",
+   "line": 18,
+   "lines": [
+    18
+   ],
+   "language": "Java",
+   "algorithm": "RSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/main/java/example/orchard/hr/Payroll.java",
+   "line": 26,
+   "lines": [
+    26
+   ],
+   "language": "Java",
+   "algorithm": "AES-GCM",
+   "kind": "inventory"
+  },
+  {
+   "file": "src/main/java/example/orchard/hr/Payroll.java",
+   "line": 32,
+   "lines": [
+    32
+   ],
+   "language": "Java",
+   "algorithm": "3DES",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption",
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/main/java/example/orchard/hr/Payroll.java",
+   "line": 38,
+   "lines": [
+    38
+   ],
+   "language": "Java",
+   "algorithm": "X25519",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/main/java/example/orchard/hr/Payroll.java",
+   "line": 45,
+   "lines": [
+    45
+   ],
+   "language": "Java",
+   "algorithm": null,
+   "kind": "cryptography",
+   "classes": [
+    "unknown"
+   ],
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption",
+    "unknown"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [
+    "variable"
+   ]
+  },
+  {
+   "file": "src/main/java/example/orchard/hr/Archive.java",
+   "line": 11,
+   "lines": [
+    11
+   ],
+   "language": "Java",
+   "algorithm": "ML-KEM-768",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/main/java/example/orchard/hr/Archive.java",
+   "line": 15,
+   "lines": [
+    15
+   ],
+   "language": "Java",
+   "algorithm": "ML-KEM",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/test/java/example/orchard/hr/ContractsTest.java",
+   "line": 7,
+   "lines": [
+    7,
+    8
+   ],
+   "language": "Java",
+   "algorithm": "RSA-512",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable",
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose"
+   ],
+   "step": null,
+   "test": true,
+   "tags": []
+  },
+  {
+   "file": "src/main/java/example/orchard/hr/Draft.java",
+   "line": 7,
+   "lines": [
+    7
+   ],
+   "language": "Java",
+   "algorithm": "SHA-1",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [
+    "broken"
+   ]
+  }
+ ],
+ "negatives": [
+  {
+   "file": "src/main/java/example/orchard/hr/Contracts.java",
+   "line": 16,
+   "kind": "comment",
+   "language": "Java"
+  },
+  {
+   "file": "src/main/java/example/orchard/hr/Payroll.java",
+   "line": 13,
+   "kind": "string",
+   "language": "Java"
+  },
+  {
+   "file": "src/main/java/example/orchard/hr/Areas.java",
+   "line": 22,
+   "kind": "string",
+   "language": "Java"
+  },
+  {
+   "file": "src/main/java/example/orchard/hr/Areas.java",
+   "line": 23,
+   "kind": "string",
+   "language": "Java"
+  },
+  {
+   "file": "src/main/java/example/orchard/hr/Areas.java",
+   "line": 27,
+   "kind": "name",
+   "language": "Java"
+  }
+ ],
+ "unscored": [
+  {
+   "file": "src/main/java/example/orchard/hr/Contracts.java",
+   "line": 33,
+   "question": "later-use"
+  },
+  {
+   "file": "src/main/java/example/orchard/hr/Contracts.java",
+   "line": 41,
+   "question": "later-use"
+  }
+ ],
+ "skipped": [
+  {
+   "path": "src/main/java/example/orchard/hr/Draft.java",
+   "reason": "broken-syntax",
+   "expect": "skipped or found"
+  },
+  {
+   "path": "src/main/kotlin/example/orchard/hr/Later.kt",
+   "reason": "unsupported-language",
+   "expect": "skipped"
+  }
+ ]
+}

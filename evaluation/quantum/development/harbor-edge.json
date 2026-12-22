@@ -1,0 +1,504 @@
+{
+ "version": 1,
+ "split": "development",
+ "contract": {
+  "version": "1.1",
+  "sha256": "06b4c91ef55e75af9e14a24f162c5b501cbcc25d0f77d5d5966249bc2702e83b"
+ },
+ "origin": "Written for this dataset, fictional",
+ "license": "Apache-2.0",
+ "id": "harbor-edge",
+ "items": [
+  {
+   "file": "nginx/nginx.conf",
+   "line": 10,
+   "lines": [
+    10
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "TLS-1.1",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": null,
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "nginx/sites-enabled/harbor.conf",
+   "line": 7,
+   "lines": [
+    7
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "X25519MLKEM768",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [
+    "hybrid"
+   ]
+  },
+  {
+   "file": "nginx/sites-enabled/harbor.conf",
+   "line": 8,
+   "lines": [
+    8
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "DH",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "nginx/sites-enabled/harbor.conf",
+   "line": 20,
+   "lines": [
+    20
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "ECDH-P-384",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "apache/harbor.conf",
+   "line": 4,
+   "lines": [
+    4
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "TLS-1.0",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": null,
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "apache/harbor.conf",
+   "line": 5,
+   "lines": [
+    5
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "3DES",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": null,
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "apache/harbor.conf",
+   "line": 6,
+   "lines": [
+    6
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "X25519",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "openssl/openssl.cnf",
+   "line": 10,
+   "lines": [
+    10
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "TLS-1.0",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": null,
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "openssl/openssl.cnf",
+   "line": 11,
+   "lines": [
+    11
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "X25519MLKEM768",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [
+    "hybrid"
+   ]
+  },
+  {
+   "file": "openssl/openssl.cnf",
+   "line": 14,
+   "lines": [
+    14
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "RSA-2048",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "certificate",
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose",
+    "ml-dsa"
+   ],
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "openssl/openssl.cnf",
+   "line": 15,
+   "lines": [
+    15
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "SHA-256",
+   "kind": "inventory"
+  },
+  {
+   "file": "ssh/sshd_config",
+   "line": 2,
+   "lines": [
+    2
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "X25519",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "ssh/sshd_config",
+   "line": 3,
+   "lines": [
+    3
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "Ed25519",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "ssh/sshd_config",
+   "line": 4,
+   "lines": [
+    4
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "AES-256-GCM",
+   "kind": "inventory"
+  },
+  {
+   "file": "ssh/ssh_config",
+   "line": 3,
+   "lines": [
+    3
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "mlkem768x25519",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [
+    "hybrid"
+   ]
+  },
+  {
+   "file": "ssh/ssh_config",
+   "line": 4,
+   "lines": [
+    4
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "3DES",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": null,
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "certs/harbor.crt",
+   "line": 1,
+   "lines": [
+    1
+   ],
+   "language": "Certificates and keys",
+   "algorithm": "RSA-2048",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "certificate"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "certs/root.pem",
+   "line": 1,
+   "lines": [
+    1
+   ],
+   "language": "Certificates and keys",
+   "algorithm": "ECDSA-P-384",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "certificate"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 3,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "certs/old.pem",
+   "line": 1,
+   "lines": [
+    1
+   ],
+   "language": "Certificates and keys",
+   "algorithm": "RSA-1024",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable",
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "certificate"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "certs/pump.der",
+   "line": 1,
+   "lines": [
+    1
+   ],
+   "whole_file": true,
+   "language": "Certificates and keys",
+   "algorithm": "Ed25519",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "certificate"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "keys/quay.key",
+   "line": 1,
+   "lines": [
+    1
+   ],
+   "language": "Certificates and keys",
+   "algorithm": "Ed25519",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  }
+ ],
+ "negatives": [
+  {
+   "file": "nginx/nginx.conf",
+   "line": 9,
+   "kind": "comment",
+   "language": "TLS and SSH settings"
+  },
+  {
+   "file": "nginx/nginx.conf",
+   "line": 11,
+   "kind": "name",
+   "language": "TLS and SSH settings"
+  },
+  {
+   "file": "nginx/sites-enabled/harbor.conf",
+   "line": 12,
+   "kind": "string",
+   "language": "TLS and SSH settings"
+  },
+  {
+   "file": "apache/harbor.conf",
+   "line": 7,
+   "kind": "comment",
+   "language": "TLS and SSH settings"
+  },
+  {
+   "file": "ssh/sshd_config",
+   "line": 5,
+   "kind": "comment",
+   "language": "TLS and SSH settings"
+  }
+ ],
+ "unscored": [],
+ "skipped": [
+  {
+   "path": "keys/notes.txt",
+   "reason": "documentation",
+   "expect": "unscored"
+  }
+ ]
+}

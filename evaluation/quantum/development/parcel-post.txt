@@ -1,0 +1,244 @@
+-- README.md --
+# Parcel Post
+
+Fictional parcel tracking. Labels are signed with RSA-2048 and old labels used
+MD5. See `parcel/labels.py`.
+-- requirements.txt --
+flask==3.1.2
+cryptography==46.0.3
+PyJWT==2.10.1
+paramiko==4.0.0
+requests==2.32.5
+-- parcel/__init__.py --
+-- parcel/labels.py --
+"""Create and check the signed label that is printed on each parcel.
+
+Labels were signed with RSA and SHA-1 until the 2019 season.
+"""
+
+import base64
+import hashlib
+import json
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+
+
+class LabelSigner:
+    def __init__(self, private_key):
+        self._private_key = private_key
+
+    @classmethod
+    def create(cls):
+        return cls(rsa.generate_private_key(public_exponent=65537, key_size=2048))
+
+    def sign(self, label):
+        body = json.dumps(label, sort_keys=True).encode()
+        signature = self._private_key.sign(
+            body,
+            padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=32),
+            hashes.SHA256(),
+        )
+        return base64.urlsafe_b64encode(signature).decode()
+
+    def public_pem(self):
+        return self._private_key.public_key().public_bytes(
+            serialization.Encoding.PEM,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+
+
+def barcode_check(code):
+    # The old scanner used md5 here. Do not bring it back.
+    return hashlib.sha256(code.encode()).hexdigest()[:8]
+
+
+def legacy_seal(route, stop):
+    """Seal printed by depots that still run the 2016 terminals."""
+    return hashlib.md5(f"{route}/{stop}/seal".encode()).hexdigest()
+
+
+def verify(public_key, label, signature):
+    body = json.dumps(label, sort_keys=True).encode()
+    try:
+        public_key.verify(
+            base64.urlsafe_b64decode(signature),
+            body,
+            padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=32),
+            hashes.SHA256(),
+        )
+    except InvalidSignature:
+        return False
+    return True
+-- parcel/sessions.py --
+import datetime
+import hmac
+import os
+from hashlib import sha1 as short_digest, sha512
+
+import jwt
+
+ALGORITHM = "ES256"
+
+
+def issue(courier, private_key):
+    now = datetime.datetime.now(datetime.UTC)
+    claims = {"sub": courier, "iat": now, "exp": now + datetime.timedelta(hours=8)}
+    return jwt.encode(claims, private_key, algorithm=ALGORITHM)
+
+
+def read(text, public_key):
+    return jwt.decode(text, public_key, algorithms=[os.environ["SESSION_ALG"]])
+
+
+def internal(claims, shared):
+    return jwt.encode(claims, shared, algorithm="HS256")
+
+
+def pin_digest(pin, salt):
+    return short_digest(salt + pin.encode()).digest()
+
+
+def same(left, right, shared):
+    one = hmac.new(shared, left, sha512).digest()
+    two = hmac.new(shared, right, sha512).digest()
+    return hmac.compare_digest(one, two)
+-- parcel/vault.py --
+"""Encrypt recipient addresses before they are stored."""
+
+import os
+
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import padding as pad
+from cryptography.hazmat.primitives.asymmetric import rsa as r
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+OAEP = pad.OAEP(pad.MGF1(hashes.SHA256()), hashes.SHA256(), None)
+
+
+def depot_key():
+    return r.generate_private_key(65537, 1024)
+
+
+def wrap(depot_public_key, data_key):
+    """Wrap a data key for one depot."""
+    return depot_public_key.encrypt(data_key, OAEP)
+
+
+def store(address, depot_public_key):
+    data_key = AESGCM.generate_key(bit_length=128)
+    nonce = os.urandom(12)
+    sealed = AESGCM(data_key).encrypt(nonce, address.encode(), None)
+    return wrap(depot_public_key, data_key), nonce, sealed
+
+
+def agree(peer):
+    mine = ec.generate_private_key(ec.SECP256R1())
+    shared = mine.exchange(ec.ECDH(), peer)
+    key = HKDF(hashes.SHA256(), 32, None, b"parcel").derive(shared)
+    return mine.public_key(), key
+-- parcel/reports.py --
+import hashlib
+import logging
+
+log = logging.getLogger(__name__)
+
+DESCRIPTION = "Parcels are sorted by rsa.generate_private_key order"
+HELP = {
+    "md5": "Show the md5 column",
+    "des": "Destination",
+}
+
+
+def cache_name(url):
+    return hashlib.md5(url.encode(), usedforsecurity=False).hexdigest()
+
+
+class Rsa:
+    """Regional sorting area."""
+
+    def sign(self, driver):
+        log.info("driver %s signs at the RSA desk", driver)
+        return driver
+
+    def generate(self, size):
+        return [self.sign(n) for n in range(size)]
+
+
+def des(rows):
+    return sorted(rows, reverse=True)
+
+
+def by_destination(rows):
+    return des(rows)
+-- parcel/depots.py --
+import paramiko
+
+
+def upload(host, user, path, key_path):
+    key = paramiko.RSAKey.from_private_key_file(key_path)
+    client = paramiko.SSHClient()
+    client.load_system_host_keys()
+    client.connect(host, username=user, pkey=key)
+    with client.open_sftp() as sftp:
+        sftp.put(path, "/incoming/manifest.csv")
+-- parcel/quantum_trial.py --
+"""Trial with the west depot."""
+
+from cryptography.hazmat.primitives.asymmetric.mlkem import MLKEM768PrivateKey
+
+
+def trial_key():
+    return MLKEM768PrivateKey.generate()
+-- parcel/old_import.py --
+import hashlib
+
+
+def convert(row)
+    print "converting", row
+    return hashlib.md5(row).hexdigest(
+-- tests/test_labels.py --
+import hashlib
+import unittest
+
+from cryptography.hazmat.primitives.asymmetric import dsa
+
+from parcel.labels import LabelSigner
+
+
+class Labels(unittest.TestCase):
+    def test_old_key_is_refused(self):
+        key = dsa.generate_private_key(key_size=1024)
+        with self.assertRaises(TypeError):
+            LabelSigner(key).sign({"to": "Elm Street"})
+
+    def test_seal(self):
+        self.assertEqual(len(hashlib.md5(b"4/2/seal").hexdigest()), 32)
+-- .venv/lib/python3.12/site-packages/oldcrypt/core.py --
+import hashlib
+from Crypto.PublicKey import RSA
+
+
+def make():
+    return RSA.generate(1024), hashlib.md5(b"x").digest()
+-- parcel/route_pb2.py --
+# -*- coding: utf-8 -*-
+# Generated by the protocol buffer compiler.  DO NOT EDIT!
+# source: route.proto
+import hashlib
+
+_checksum = hashlib.md5(b"route.proto").hexdigest()
+-- scripts/rotate.rb --
+require "openssl"
+
+key = OpenSSL::PKey::RSA.new(1024)
+puts key.public_key.to_pem
+-- keys/depot.pem | key rsa-2048 pkcs8 --
+-- keys/label.pub.pem --
+-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEJQNQj92UyJlB1AJhziIAIoqWL9sW
+bWC0sHwhNwNP/bFHasJ0+gf3tI8UVRdsDPe8itVEucJbunfz6Wtemqqrgw==
+-----END PUBLIC KEY-----

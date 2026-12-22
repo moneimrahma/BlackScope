@@ -1,0 +1,549 @@
+{
+ "version": 1,
+ "split": "held-out",
+ "contract": {
+  "version": "1.1",
+  "sha256": "06b4c91ef55e75af9e14a24f162c5b501cbcc25d0f77d5d5966249bc2702e83b"
+ },
+ "origin": "Written for this dataset, fictional",
+ "license": "Apache-2.0",
+ "id": "mill-registry",
+ "items": [
+  {
+   "file": "requirements.in",
+   "line": 1,
+   "lines": [
+    1
+   ],
+   "language": "Dependency manifests",
+   "algorithm": "cryptography",
+   "kind": "hint"
+  },
+  {
+   "file": "requirements.in",
+   "line": 2,
+   "lines": [
+    2
+   ],
+   "language": "Dependency manifests",
+   "algorithm": "ecdsa",
+   "kind": "hint"
+  },
+  {
+   "file": "requirements.in",
+   "line": 3,
+   "lines": [
+    3
+   ],
+   "language": "Dependency manifests",
+   "algorithm": "rsa",
+   "kind": "hint"
+  },
+  {
+   "file": "registry/firmware.py",
+   "line": 12,
+   "lines": [
+    12
+   ],
+   "language": "Python",
+   "algorithm": "Ed25519",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 3,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "registry/firmware.py",
+   "line": 16,
+   "lines": [
+    16
+   ],
+   "language": "Python",
+   "algorithm": "ECDSA-P-384",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 3,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "registry/firmware.py",
+   "line": 20,
+   "lines": [
+    20
+   ],
+   "language": "Python",
+   "algorithm": "ML-DSA-65",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "registry/firmware.py",
+   "line": 25,
+   "lines": [
+    25
+   ],
+   "language": "Python",
+   "algorithm": "SHA-512",
+   "kind": "inventory"
+  },
+  {
+   "file": "registry/firmware.py",
+   "line": 31,
+   "lines": [
+    31
+   ],
+   "language": "Python",
+   "algorithm": "SHA-1",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "registry/packages.py",
+   "line": 10,
+   "lines": [
+    10
+   ],
+   "language": "Python",
+   "algorithm": "SHA-256",
+   "kind": "inventory"
+  },
+  {
+   "file": "registry/packages.py",
+   "line": 14,
+   "lines": [
+    14
+   ],
+   "language": "Python",
+   "algorithm": "MD5",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [
+    "alias"
+   ]
+  },
+  {
+   "file": "registry/packages.py",
+   "line": 18,
+   "lines": [
+    18
+   ],
+   "language": "Python",
+   "algorithm": "RSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "registry/packages.py",
+   "line": 22,
+   "lines": [
+    22
+   ],
+   "language": "Python",
+   "algorithm": "RSA-SHA1",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable",
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "registry/packages.py",
+   "line": 26,
+   "lines": [
+    26
+   ],
+   "language": "Python",
+   "algorithm": "RSA-1536",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable",
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "registry/packages.py",
+   "line": 31,
+   "lines": [
+    31
+   ],
+   "language": "Python",
+   "algorithm": "RSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "registry/channel.py",
+   "line": 13,
+   "lines": [
+    13
+   ],
+   "language": "Python",
+   "algorithm": "HKDF",
+   "kind": "inventory"
+  },
+  {
+   "file": "registry/channel.py",
+   "line": 18,
+   "lines": [
+    18
+   ],
+   "language": "Python",
+   "algorithm": "ML-KEM-1024",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "registry/algorithms.py",
+   "line": 12,
+   "lines": [
+    12
+   ],
+   "language": "Python",
+   "algorithm": "RSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose"
+   ],
+   "step": null,
+   "test": false,
+   "tags": [
+    "variable"
+   ]
+  },
+  {
+   "file": "registry/algorithms.py",
+   "line": 13,
+   "lines": [
+    13
+   ],
+   "language": "Python",
+   "algorithm": "EC-P-384",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose"
+   ],
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "registry/algorithms.py",
+   "line": 17,
+   "lines": [
+    17
+   ],
+   "language": "Python",
+   "algorithm": null,
+   "kind": "cryptography",
+   "classes": [
+    "unknown"
+   ],
+   "finding": null,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [
+    "variable"
+   ]
+  },
+  {
+   "file": "registry/algorithms.py",
+   "line": 22,
+   "lines": [
+    22
+   ],
+   "language": "Python",
+   "algorithm": "RSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": [
+    "wrapper"
+   ]
+  },
+  {
+   "file": "tests/test_firmware.py",
+   "line": 13,
+   "lines": [
+    13
+   ],
+   "language": "Python",
+   "algorithm": "EC-secp256k1",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose"
+   ],
+   "step": null,
+   "test": true,
+   "tags": []
+  },
+  {
+   "file": "keys/mirror.pub",
+   "line": 1,
+   "lines": [
+    1
+   ],
+   "language": "Certificates and keys",
+   "algorithm": "RSA-2048",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose"
+   ],
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "keys/release.pem",
+   "line": 1,
+   "lines": [
+    1
+   ],
+   "language": "Certificates and keys",
+   "algorithm": "EC-P-256",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose"
+   ],
+   "step": null,
+   "test": false,
+   "tags": []
+  }
+ ],
+ "negatives": [
+  {
+   "file": "registry/packages.py",
+   "line": 35,
+   "kind": "comment",
+   "language": "Python"
+  },
+  {
+   "file": "registry/packages.py",
+   "line": 36,
+   "kind": "string",
+   "language": "Python"
+  },
+  {
+   "file": "registry/power.py",
+   "line": 5,
+   "kind": "name",
+   "language": "Python"
+  },
+  {
+   "file": "registry/power.py",
+   "line": 10,
+   "kind": "name",
+   "language": "Python"
+  },
+  {
+   "file": "tests/test_firmware.py",
+   "line": 14,
+   "kind": "string",
+   "language": "Python"
+  }
+ ],
+ "unscored": [
+  {
+   "file": "registry/packages.py",
+   "line": 6,
+   "question": "algorithm-in-data"
+  },
+  {
+   "file": "registry/channel.py",
+   "line": 10,
+   "question": "handmade-hybrid"
+  },
+  {
+   "file": "registry/channel.py",
+   "line": 11,
+   "question": "handmade-hybrid"
+  },
+  {
+   "file": "registry/channel.py",
+   "line": 12,
+   "question": "handmade-hybrid"
+  },
+  {
+   "file": "registry/algorithms.py",
+   "line": 26,
+   "question": "wrapper-call"
+  },
+  {
+   "file": "registry/algorithms.py",
+   "line": 30,
+   "question": "wrapper-argument"
+  },
+  {
+   "file": "tests/test_firmware.py",
+   "line": 10,
+   "question": "wrapper-call"
+  }
+ ],
+ "skipped": [
+  {
+   "path": "registry/_vendor/tinymd5.py",
+   "reason": "vendored-in-source",
+   "expect": "unscored"
+  },
+  {
+   "path": "tools/sign.sh",
+   "reason": "unsupported-language",
+   "expect": "skipped"
+  }
+ ]
+}
