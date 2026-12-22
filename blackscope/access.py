@@ -351,7 +351,7 @@ def _owner(facts, owned, many=False, near=()):
         # somebody's.
         mine = level == 2 or PERSONAL.intersection(operation.model.split("_"))
         # An app of some size without such a field has one user, or does not show it.
-        sure = operation.model in owned or not owned and mine and not many
+        sure = bool(operation.model in owned or not owned and mine and not many)
         sure |= beside and (operation.kind != READ or level > 0)
         yield _result(
             OWNER,
@@ -520,11 +520,24 @@ def _others(facts):
         )
 
 
-def judge(routes, owned=(), has_sign_in=None):
+def _about(facts, others, owned, has_sign_in, many):
+    """All results for one route."""
+    role = _role(facts, others, owned)
+    entrance = _sign_in(facts, owned, has_sign_in, others) or _beside(facts, others)
+    records = () if role else _owner(facts, owned, many, others)
+    return [
+        result
+        for result in (entrance, _webhook(facts), role, *records, *_others(facts))
+        if result is not None
+    ]
+
+
+def judge(routes, owned=(), has_sign_in=None, failed=None):
     """Return the results for all routes of a project, each place and rule once.
 
     owned: names, as model() writes them, of records with a field for their owner.
     has_sign_in: whether the project has a sign-in, if the finder knows it otherwise.
+    failed: a set that gets the paths of routes that could not be judged.
     """
     if has_sign_in is None:
         has_sign_in = any(facts.signed or facts.role for facts in routes)
@@ -534,25 +547,26 @@ def judge(routes, owned=(), has_sign_in=None):
     for facts in routes:
         near = groups[facts.group or facts.place.path]
         others = [f for f in near if f is not facts]
-        role = _role(facts, others, owned)
-        entrance = _sign_in(facts, owned, has_sign_in, others)
-        entrance = entrance or _beside(facts, others)
-        single_ones = (entrance, _webhook(facts), role)
-        records = () if role else _owner(facts, owned, len(routes) > MANY, others)
-        for result in (*single_ones, *records, *_others(facts)):
-            if result is not None:
-                key = result.rule, result.place
-                if result.certainty == CHECK and result.method == "PAGE":
-                    # Many pages that share one helper are one question.
-                    key = result.rule, result.steps[-1][0]
-                if result.rule == SIGN_IN and not has_sign_in:
-                    # Without any sign-in the app is one question, not one a route.
-                    key = result.rule, None
-                known = found.get(key)
-                if known is None or (known.certainty, result.certainty) == (
-                    CHECK,
-                    FOUND,
-                ):
-                    found[key] = result
+        try:
+            results = _about(facts, others, owned, has_sign_in, len(routes) > MANY)
+        except Exception:
+            if failed is None:
+                raise
+            failed.add(facts.place.path)
+            continue
+        for result in results:
+            key = result.rule, result.place
+            if result.certainty == CHECK and result.method == "PAGE":
+                # Many pages that share one helper are one question.
+                key = result.rule, result.steps[-1][0]
+            if result.rule == SIGN_IN and not has_sign_in:
+                # Without any sign-in the app is one question, not one a route.
+                key = result.rule, None
+            known = found.get(key)
+            if known is None or (known.certainty, result.certainty) == (
+                CHECK,
+                FOUND,
+            ):
+                found[key] = result
     place = lambda r: (r.place.path, r.place.line, r.place.column, r.rule)  # noqa: E731
     return sorted(found.values(), key=place)

@@ -45,7 +45,9 @@ class Apps(unittest.TestCase):
     def check(self, text):
         for name, expected, files in cases(text):
             with self.subTest(name):
-                found = weakness_access.connect(project(files))
+                app = project(files)
+                found = [*weakness_access.connect(app)]
+                self.assertFalse(app.access.partly)
                 marks = [SHORT[w.rule] + "?" * (w.certainty == CHECK) for w in found]
                 self.assertEqual(sorted(marks), expected)
 
@@ -131,6 +133,13 @@ class Rules(unittest.TestCase):
         self.assertEqual(self.rules(self.facts(signed=True)), found)
         self.assertEqual(self.rules(self.facts(signed=True, owner=True)), [])
         self.assertEqual(self.rules(self.facts("read", "product", signed=True)), [])
+
+    def test_an_error_costs_only_its_route(self):
+        broken = self.facts()
+        broken.operations, broken.place = [None], Place("broken.go")
+        failed = set()
+        found = judge([broken, self.facts()], (), True, failed)
+        self.assertEqual((len(found), failed), (1, {"broken.go"}))
 
     def test_public_names_stay_silent(self):
         facts = self.facts("read", "user")

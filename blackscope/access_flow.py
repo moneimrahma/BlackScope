@@ -1188,10 +1188,13 @@ class Flow:
             if test is None:
                 break
             before, seen.touched = seen.touched, None
+            role = seen.role
             seen.testing += 1
             self.tested(self.value(test, names), test)
             seen.testing -= 1
             at, seen.touched = seen.touched, before
+            if only_sets(node.paths):
+                seen.role = role  # a lower price for some, but nobody is kept out
             if at is None:
                 continue
             inner = test
@@ -1438,6 +1441,8 @@ class Flow:
         found = self.token(target, name, args, named, node, known)
         if found is not None:
             return found
+        if name == "decode" and "jws" in target.path and CRED in known:
+            return Value(marks=frozenset((USER,)), path=("token",))
         if REQ in around and base.query is None and name in ("get", "pop", "getlist"):
             if args and args[0].text and base.kind is None:
                 return Value(marks=around, path=(*base.path, args[0].text)[-MAX_PATH:])
@@ -2316,6 +2321,22 @@ def leaves(paths):
         elif isinstance(node, Try):
             waiting += node.body
     return False
+
+
+def only_sets(paths):
+    """Whether these ways do nothing but give names a value, without any call."""
+    waiting = [node for path in paths for node in path if node is not None]
+    if not waiting:
+        return False
+    while waiting:
+        node = waiting.pop()
+        if isinstance(node, Block):
+            waiting += node.body
+        elif not isinstance(node, Assign) or not isinstance(node.target, Name):
+            return False
+        elif isinstance(node.value, Call):
+            return False
+    return True
 
 
 def refusal(nodes):

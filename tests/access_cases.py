@@ -1657,4 +1657,47 @@ def b(key): Invoice.query.filter_by(id=key).delete()
 def c(key): Invoice.query.filter_by(id=key).delete()
 @app.delete("/d/invoices/<int:key>")
 def d(key): Invoice.query.filter_by(id=key).delete()
+
+##### a token that is read and then proved, in front of a role|
+=== server.js
+const express = require("express");
+const jws = require("jws");
+const jwt = require("jsonwebtoken");
+const app = express();
+const key = process.env.KEY;
+const verify = (token) => token ? jws.verify(token, "RS256", key) : false;
+const decode = (token) => { return jws.decode(token)?.payload };
+const clerk = () => (req, res, next) => {
+  const content = verify(req.headers.authorization) && decode(req.headers.authorization);
+  if (content?.data?.role === roles.clerk) next();
+  else res.status(403).json({ error: "no" });
+};
+app.use((req, res, next) => {
+  const shown = jwt.decode(req.headers.authorization);
+  if (shown === null) return next();
+  jwt.verify(req.headers.authorization, key, (error) => { if (!error) console.log(shown.email); });
+  next();
+});
+app.put("/orders/:id/sent", clerk(), async (req, res) => { await Order.update({ sent: true }, { where: { id: req.params.id } }); res.end(); });
+
+##### nothing in the project shows an owner|O?
+=== main.py
+from flask import Flask
+from flask_login import login_required
+app = Flask(__name__)
+@app.delete("/shelves/<int:key>")
+@login_required
+def remove(key): db.execute("DELETE FROM shelves WHERE id = ?", (key,))
+##### a lower price for some is no check|O
+=== server.js
+const express = require("express");
+const { requireAuth } = require("./auth");
+const app = express();
+app.use(requireAuth);
+app.delete("/baskets/:id", async (req, res) => {
+  let price;
+  if (req.user.role === "gold") { price = 1 } else { price = 2 }
+  await Order.destroy({ where: { id: req.params.id } });
+  res.json({ price });
+});
 """

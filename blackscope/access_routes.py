@@ -2194,7 +2194,8 @@ class App:
             ):
                 # It only looks and always lets the request on.
                 for name in FLAGS:
-                    setattr(seen, name, False)
+                    if name != "proved":
+                        setattr(seen, name, False)
 
     def follow(self, entry):
         """Go through one route and write down what was seen."""
@@ -2436,7 +2437,7 @@ class App:
             source.signs_in for source in self.sources.values()
         )
         signs_in = signs_in or any(f.signed or f.role or f.unsure for f in found)
-        return judge(found, self.flow.owned, signs_in)
+        return judge(found, self.flow.owned, signs_in, self.partly)
 
     def function(self, entry):
         """The function that answers, inside its wrappers, and the file it is in."""
