@@ -1,5 +1,7 @@
 """Which module reads which file. The first one that wants a file gets it."""
 
+import gc
+
 from . import (
     crypto_go,
     crypto_java,
@@ -31,6 +33,8 @@ def choose(path, head):
 
 def analyze(analyzer, path, content):
     """Run one analyzer. Whatever goes wrong in it ends here, not the scan."""
+    collecting = gc.isenabled()
+    gc.disable()  # It takes half of the time, and one file makes little to collect.
     try:
         return analyzer.analyze(path, content)
     except RecursionError:
@@ -39,4 +43,7 @@ def analyze(analyzer, path, content):
         problem = COMPLEX
     except Exception:
         problem = FAILED
+    finally:
+        if collecting:
+            gc.enable()
     return Analysis(analyzer.LANGUAGE, problem=problem)
