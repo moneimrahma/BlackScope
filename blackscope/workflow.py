@@ -3,6 +3,7 @@ import re
 from copy import deepcopy
 from uuid import uuid4
 
+from . import stopping
 from .assessment import (
     consistent_cookies,
     declarations,
@@ -14,10 +15,30 @@ from .assessment import (
     validate_live,
 )
 from .collection import collect
-from .policy import authorize, digest, exact, now, require, stamp, timestamp
+from .guidance import recorded
+from .policy import (
+    Denied,
+    authorize,
+    digest,
+    exact,
+    now,
+    permit_findings,
+    require,
+    stamp,
+    timestamp,
+)
 from .reporting import markdown, outline
 from .reviewer import check_findings
-from .storage import LIMIT, RETIRED, load, regular, require_absent, save, workspace
+from .storage import (
+    LIMIT,
+    RETIRED,
+    TEMPORARY,
+    load,
+    regular,
+    require_absent,
+    save,
+    workspace,
+)
 
 ATTESTATIONS = (
     "founder_notified",
@@ -36,12 +57,15 @@ def revalidate(*contexts):
 
 def pair(first, value, second, other, *, contexts=()):
     revalidate(*contexts)
+    require_absent(second, "Already written")
     save(first, value)
     try:
         revalidate(*contexts)
         save(second, other)
     except BaseException:
-        first.unlink()
+        with stopping.held():
+            if not os.path.lexists(second):
+                first.unlink()
         raise
 
 
@@ -83,12 +107,15 @@ def check_grant(record, at, source):
             "Invalid isolated exercise",
         )
         require(start <= at < timestamp(record["expires"]), "Exercise expired")
+    elif source == "findings":
+        permit_findings(record, at)
     else:
         require(source in ("https", "synthetic", "operator"))
         authorize(record, at, live=source == "https")
 
 
-def begin(record, source, current):
+def begin(record, source, current, prepare=None):
+    """Open a record. Saving the permission comes last and makes it one."""
     check_grant(record, current, source)
     key = grant_id(record) if source in ("https", "lab") else uuid4().hex
     folder = workspace(key, create=True)
@@ -99,21 +126,58 @@ def begin(record, source, current):
         "opened": stamp(current),
     }
     try:
+        if prepare:
+            prepare(folder, key)
         save(folder / "authorization.json", context | {"seal": digest(context)})
     except BaseException:
-        folder.rmdir()
+        with stopping.held():
+            # Once the permission is in place, another command may have used it.
+            if not os.path.lexists(folder / "authorization.json"):
+                for path in sorted(folder.iterdir()):
+                    path.unlink()
+                folder.rmdir()
         raise
     return key
 
 
+def is_withdrawal(folder, name, key):
+    """A complete withdrawal that was never linked into place."""
+    try:
+        record = load(folder / name)
+        return record.keys() == {"assessment_id", "revoked"} and (
+            record["assessment_id"] == key
+        )
+    except (Denied, OSError, ValueError, RecursionError, AttributeError):
+        return False
+
+
+def _require_permitted(folder, key):
+    """An interrupted withdrawal blocks use until the operator settles it."""
+    pending = any(
+        TEMPORARY.fullmatch(name) and is_withdrawal(folder, name, key)
+        for name in os.listdir(folder)
+    )
+    require_absent(folder / RETIRED, "Assessment retired")
+    require_absent(folder / "revoked.json", "Authorization revoked")
+    require(not pending, "Withdrawal was started but not finished")
+
+
 def validate(key):
     folder = workspace(key)
-    require_absent(folder / RETIRED, "Assessment retired")
-    require_absent(folder / "revoked.json", "Authorization revoked")
+    _require_permitted(folder, key)
     context = _stored_context(folder, key)
     check_grant(context["authorization"], now(), context["source"])
-    require_absent(folder / RETIRED, "Assessment retired")
-    require_absent(folder / "revoked.json", "Authorization revoked")
+    _require_permitted(folder, key)
+    return folder, context
+
+
+def _review_record(key):
+    """Validate a record that holds a configuration review, not findings."""
+    folder, context = validate(key)
+    require(
+        context["source"] != "findings",
+        "This command does not apply to imported findings",
+    )
     return folder, context
 
 
@@ -146,7 +210,7 @@ def revoke(key):
 
 
 def assess(key, snapshot=None):
-    folder, context = validate(key)
+    folder, context = _review_record(key)
     require(
         context["source"] in ("synthetic", "operator"), "Snapshot assessment required"
     )
@@ -165,7 +229,7 @@ def collect_once(key, *, confirmed):
 
 
 def _capture(key, source, *, confirmed=False, hardened=None):
-    folder, context = validate(key)
+    folder, context = _review_record(key)
     require(
         context["source"] == source
         and (
@@ -260,13 +324,13 @@ def check_observation(folder, context, evidence):
 
 
 def review(key, *, mock=False):
-    folder, context = validate(key)
+    folder, context = _review_record(key)
     result = _checked_result(folder, context, mock=mock)
     revalidate(context)
     return folder, context, result
 
 
-def _checked_result(folder, context, *, mock=False):
+def _checked_result(folder, context, *, mock=False, receipt=None):
     key = context["assessment_id"]
     evidence = load(folder / "evidence.json")
     live = context["source"] in ("https", "lab")
@@ -287,8 +351,10 @@ def _checked_result(folder, context, *, mock=False):
             *(("transport", "attempt_sha256", "resource") if live else ()),
         ),
     )
+    if receipt is None:
+        receipt = load(folder / "receipt.json")
     require(
-        load(folder / "receipt.json") == {"sha256": digest(evidence)}
+        receipt == {"sha256": digest(evidence)}
         and evidence["authorization_sha256"] == digest(context)
         and evidence["assessment_id"] == key
         and evidence["source"] == context["source"],
@@ -386,12 +452,10 @@ def reviewed_report(key, fingerprint):
         context["authorization"]["disclosure"] == "separate-approval",
         "Private-only authorization",
     )
-    require(
-        digest(result) == fingerprint and load(folder / "report.json") == result,
-        "Review the current report before approving",
-    )
+    stored = recorded(result, load(folder / "report.json"))
+    require(digest(stored) == fingerprint, "Review the current report before approving")
     with regular(folder / "report.md", private=True) as stream:
-        require(stream.read(LIMIT + 1) == markdown(result).encode(), "Report changed")
+        require(stream.read(LIMIT + 1) == markdown(stored).encode(), "Report changed")
     revalidate(context)
     return folder, context, result
 
@@ -454,3 +518,10 @@ def approve(key, rule, fingerprint, *, after=None, after_sha256=None, **attestat
         ),
         contexts=contexts,
     )
+    try:
+        revalidate(*contexts)
+    except Denied:
+        with stopping.held():
+            (folder / "education.md").unlink()
+            (folder / "approval.json").unlink()
+        raise

@@ -1,6 +1,7 @@
 """Run two pinned development audits of committed HEAD from the checkout root."""
 
 import hashlib
+import json
 import subprocess
 import sys
 import tarfile
@@ -19,6 +20,9 @@ PINS = {
         "14970ef52920b926a53cd858ca98dced1c85c5b06415cc8a9298a641a41cb772",
     ),
 }
+
+
+FOUND = {"gitleaks": 9, "zizmor": 14}
 
 
 def install(archives, root):
@@ -68,35 +72,79 @@ def snapshot(target):
     print(f"Scanning {commit}: {len(entries)} tracked blobs")
 
 
+def isolated(root, *command):
+    return subprocess.run(
+        ["/usr/bin/unshare", "-Urn", *command],
+        cwd=root,
+        env={"PATH": "/usr/bin:/bin", "HOME": str(root), "TMPDIR": str(root)},
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        timeout=60,
+    )
+
+
+def check_versions(root):
+    """The inventory names a version; ask the program itself."""
+    listed = json.loads((root / "tree/dependencies.cdx.json").read_bytes())
+    versions = {item["name"]: item["version"] for item in listed["components"]}
+    for name in PINS:
+        output = isolated(root, f"./{name}", "--version").stdout.decode().split()
+        actual = output[-1] if output else "nothing"
+        if actual != versions[name]:
+            raise SystemExit(
+                f"{name} reports {actual}, inventory says {versions[name]}"
+            )
+        print(f"{name} {actual}")
+
+
+def scan(root, tree):
+    """Return each scanner's exit code; a finding and a crash have different ones."""
+    commands = {
+        "gitleaks": (
+            *("dir", "--redact=100", "--ignore-gitleaks-allow"),
+            *(f"--exit-code={FOUND['gitleaks']}", tree),
+        ),
+        "zizmor": (
+            *("--offline", "--no-config", "--no-ignores"),
+            f"{tree}/.github/workflows/checks.yml",
+        ),
+    }
+    return {
+        name: isolated(root, f"./{name}", *args).returncode
+        for name, args in commands.items()
+    }
+
+
+def plant(tree):
+    """A made-up key and an unsafe workflow that both scanners must report."""
+    workflow = tree / ".github/workflows/checks.yml"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text(
+        "on: pull_request_target\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n"
+        "      - run: echo ${{ github.event.pull_request.title }}\n"
+    )
+    key = "AKIA" + "Z7Q2M5X3K6W4T2RB"
+    (tree / "settings.py").write_text(f'aws_access_key_id = "{key}"\n')
+
+
 def main(archives):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
+        if isolated(root, "/usr/bin/true").returncode:
+            raise SystemExit(
+                "This system does not allow unprivileged network namespaces"
+            )
         install(archives, root)
         snapshot(root / "tree")
-        commands = [
-            ["./gitleaks", "dir", "--redact=100", "--ignore-gitleaks-allow", "tree"],
-            [
-                "./zizmor",
-                "--offline",
-                "--no-config",
-                "--no-ignores",
-                "tree/.github/workflows/checks.yml",
-            ],
-        ]
-        failed = False
-        for command in commands:
-            result = subprocess.run(
-                ["/usr/bin/unshare", "-Urn", *command],
-                cwd=root,
-                env={"PATH": "/usr/bin:/bin", "HOME": tmp, "TMPDIR": tmp},
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=60,
-            )
-            print(f"{command[0]} exit {result.returncode}")
-            failed |= result.returncode != 0
-        if failed:
+        check_versions(root)
+        plant(root / "planted")
+        if scan(root, "planted") != FOUND:
+            raise SystemExit("A scanner missed a planted problem; do not trust it")
+        results = scan(root, "tree")
+        for name, code in results.items():
+            print(f"{name} exit {code}")
+        if any(results.values()):
             raise SystemExit("Finding or scanner failure; review privately")
 
 

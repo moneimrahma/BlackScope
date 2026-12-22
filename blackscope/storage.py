@@ -6,10 +6,14 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
+from . import stopping
 from .policy import Denied, decode, encode, require
 
 LIMIT = 65536
 RETIRED = ".retired"
+TEMPORARY = re.compile("tmp[a-z0-9_]{8}")
+# Files the running command itself wrote or removed, as (record ID, name).
+WRITTEN = set()
 
 
 def require_absent(path, reason, *, dir_fd=None):
@@ -44,8 +48,7 @@ def trusted(directory):
     require(not os.path.lexists(directory / ".git"), "Git storage denied")
 
 
-def workspace(key, *, create=False):
-    require(re.fullmatch("[0-9a-f]{32}", key), "Invalid assessment ID")
+def store(*, create=False):
     home = Path.home()
     require(home.is_absolute() and home.resolve(strict=True) == home)
     info = home.stat()
@@ -59,15 +62,33 @@ def workspace(key, *, create=False):
     if create:
         root.mkdir(mode=0o700, exist_ok=True)
     trusted(root)
-    folder = root / key
+    return root
+
+
+def workspace(key, *, create=False):
+    require(re.fullmatch("[0-9a-f]{32}", key), "Invalid record ID")
+    folder = store(create=create) / key
     if create:
+        stopping.check()
         folder.mkdir(mode=0o700)
     trusted(folder)
     return folder
 
 
 @contextmanager
-def regular(path, *, private=False):
+def writing(folder, name):
+    """Note a write before it happens, so an interruption cannot hide it."""
+    mark = folder.name, name
+    WRITTEN.add(mark)
+    try:
+        yield
+    except OSError:
+        WRITTEN.discard(mark)
+        raise
+
+
+@contextmanager
+def regular(path, *, private=False, limit=LIMIT):
     path = Path(path)
     require(path.absolute() == path.resolve(strict=True), "Indirect paths denied")
     require(stat.S_ISREG(path.lstat().st_mode), "Regular files only")
@@ -81,7 +102,7 @@ def regular(path, *, private=False):
                 info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o600,
                 "Unsafe private file",
             )
-        require(info.st_size <= LIMIT, "Input exceeds 64 KiB")
+        require(info.st_size <= limit, f"Input exceeds {limit // 1024} KiB")
         yield stream
 
 
@@ -95,11 +116,41 @@ def load(path, *, private=True, canonical=True):
         return record
 
 
-def save(path, value):
-    data = value.encode() if isinstance(value, str) else encode(value)
-    require(len(data) <= LIMIT, "Output exceeds 64 KiB")
-    with locked(path.parent), tempfile.NamedTemporaryFile(dir=path.parent) as stream:
+def commit(folder, name, data, partial):
+    """Replace one file while the caller holds the exclusive folder lock.
+
+    The rename is the commit point. A leftover partial file is never read.
+    """
+    stopping.check()
+    staged = folder / partial
+    staged.unlink(missing_ok=True)
+    fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as stream:
         stream.write(data)
         stream.flush()
         os.fsync(stream.fileno())
-        os.link(stream.name, path)
+    stopping.check()
+    with writing(folder, name):
+        os.rename(staged, folder / name)
+    descriptor = os.open(folder, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def save(path, value):
+    data = value.encode() if isinstance(value, str) else encode(value)
+    require(len(data) <= LIMIT, "Output exceeds 64 KiB")
+    stopping.check()
+    with (
+        locked(path.parent) as fd,
+        tempfile.NamedTemporaryFile(dir=path.parent) as stream,
+    ):
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+        stopping.check()
+        with writing(path.parent, path.name):
+            os.link(stream.name, path)
+        os.fsync(fd)

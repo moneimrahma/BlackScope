@@ -1,0 +1,422 @@
+{
+  "attention": "No item was flagged. That does not mean the text is free of secrets.",
+  "expires": "2035-01-01T00:00:00Z",
+  "generated": "2026-01-05T09:16:00Z",
+  "imports": [
+    {
+      "at": "2026-01-05T09:05:00Z",
+      "findings": 3,
+      "format": "blackscope",
+      "ignored": {
+        "embedded_contents": 0,
+        "external_property_files": 0,
+        "remote_uris": 0,
+        "unresolved_rules": 0,
+        "unsupported_properties": 0
+      },
+      "prepared": "2026-01-05",
+      "redactions": {
+        "email": 1
+      },
+      "sequence": 1,
+      "sources": [
+        "Example Manual Review"
+      ]
+    },
+    {
+      "at": "2026-01-05T09:06:00Z",
+      "findings": 2,
+      "format": "sarif",
+      "ignored": {
+        "embedded_contents": 0,
+        "external_property_files": 0,
+        "remote_uris": 0,
+        "unresolved_rules": 0,
+        "unsupported_properties": 0
+      },
+      "prepared": null,
+      "redactions": {},
+      "sequence": 2,
+      "sources": [
+        "Example Analyzer"
+      ]
+    }
+  ],
+  "items": [
+    {
+      "category": "Access Control",
+      "checks": [],
+      "component": "src/bookings.py",
+      "conflicts": [
+        "severity",
+        "source-claims"
+      ],
+      "description": "The booking page does not check who owns the booking.\nSeen in the fictional Paper Workshop application.",
+      "duplicate_of": null,
+      "duplicates": [
+        "F-8491638d78d46a3c"
+      ],
+      "evidence": [
+        {
+          "digest_malformed": false,
+          "held": true,
+          "kind": "document",
+          "reference": "evidence/ex-1-notes.txt",
+          "reference_malformed": false,
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        }
+      ],
+      "history": [
+        {
+          "action": "import",
+          "at": "2026-01-05T09:05:00Z",
+          "by": null,
+          "evidence": [],
+          "from": null,
+          "reason": null,
+          "sequence": 1,
+          "to": "external-report"
+        },
+        {
+          "action": "confirm",
+          "at": "2026-01-05T09:11:00Z",
+          "by": "Ann Lee",
+          "evidence": [
+            "evidence/ex-1-notes.txt"
+          ],
+          "from": "external-report",
+          "reason": "Reproduced from the notes",
+          "sequence": 4,
+          "to": "confirmed"
+        },
+        {
+          "action": "claim-fixed",
+          "at": "2026-01-05T09:13:00Z",
+          "by": "Bo Kim",
+          "evidence": [],
+          "from": "confirmed",
+          "reason": "Owner check added",
+          "sequence": 6,
+          "to": "remediation-claimed"
+        },
+        {
+          "action": "close",
+          "at": "2026-01-05T09:15:00Z",
+          "by": "Cy Fox",
+          "evidence": [
+            "retest/ex-1.txt"
+          ],
+          "from": "remediation-claimed",
+          "reason": "Retested with two members",
+          "sequence": 7,
+          "to": "closed"
+        }
+      ],
+      "id": "F-521565ee1114b0a3",
+      "location": null,
+      "occurrences": [
+        {
+          "claims": {
+            "verified": true
+          },
+          "component": "src/bookings.py",
+          "format": "blackscope",
+          "location": null,
+          "position": "findings[0]",
+          "redactions": {},
+          "sequence": 1,
+          "severity": "high",
+          "source": "Example Manual Review",
+          "source_baseline": null,
+          "source_id": "EX-1",
+          "source_kind": null,
+          "source_version": "1.0"
+        },
+        {
+          "claims": {},
+          "component": "src/bookings.py",
+          "format": "blackscope",
+          "location": null,
+          "position": "findings[2]",
+          "redactions": {},
+          "sequence": 1,
+          "severity": "medium",
+          "source": "Example Manual Review",
+          "source_baseline": null,
+          "source_id": "EX-1",
+          "source_kind": null,
+          "source_version": "1.0"
+        }
+      ],
+      "present_in_latest_import": true,
+      "remediation": "Compare the booking owner with the signed-in member.",
+      "reported_after_closure": false,
+      "rule": null,
+      "severities": [
+        "high",
+        "medium"
+      ],
+      "severity": "high",
+      "source_claims": [
+        "verified"
+      ],
+      "state": "closed",
+      "title": "Members can open another member's booking"
+    },
+    {
+      "category": "access-control",
+      "checks": [],
+      "component": "src/bookings.py",
+      "conflicts": [],
+      "description": "Record returned without an owner check.",
+      "duplicate_of": "F-521565ee1114b0a3",
+      "duplicates": [],
+      "evidence": [
+        {
+          "digest_malformed": false,
+          "held": true,
+          "kind": "location",
+          "reference": "src/bookings.py:42:5",
+          "reference_malformed": false,
+          "sha256": null
+        }
+      ],
+      "history": [
+        {
+          "action": "import",
+          "at": "2026-01-05T09:06:00Z",
+          "by": null,
+          "evidence": [],
+          "from": null,
+          "reason": null,
+          "sequence": 2,
+          "to": "external-report"
+        },
+        {
+          "action": "duplicate",
+          "at": "2026-01-05T09:10:00Z",
+          "by": "Ann Lee",
+          "evidence": [],
+          "from": "external-report",
+          "reason": "Same missing owner check",
+          "sequence": 3,
+          "target": "F-521565ee1114b0a3",
+          "to": "duplicate"
+        }
+      ],
+      "id": "F-8491638d78d46a3c",
+      "location": "src/bookings.py:42:5",
+      "occurrences": [
+        {
+          "claims": {},
+          "component": "src/bookings.py",
+          "format": "sarif",
+          "location": "src/bookings.py:42:5",
+          "position": "runs[0].results[0]",
+          "redactions": {},
+          "sequence": 2,
+          "severity": "high",
+          "source": "Example Analyzer",
+          "source_baseline": null,
+          "source_id": null,
+          "source_kind": null,
+          "source_version": "3.1"
+        }
+      ],
+      "present_in_latest_import": true,
+      "remediation": "Check the owner before returning a record.",
+      "reported_after_closure": false,
+      "rule": "access-control",
+      "severities": [
+        "high"
+      ],
+      "severity": "high",
+      "source_claims": [],
+      "state": "duplicate",
+      "title": "Missing owner check"
+    },
+    {
+      "category": "debug-enabled",
+      "checks": [],
+      "component": "settings/sample.py",
+      "conflicts": [],
+      "description": "Debug mode is enabled in the sample settings.",
+      "duplicate_of": null,
+      "duplicates": [],
+      "evidence": [
+        {
+          "digest_malformed": false,
+          "held": true,
+          "kind": "location",
+          "reference": "settings/sample.py:7",
+          "reference_malformed": false,
+          "sha256": null
+        }
+      ],
+      "history": [
+        {
+          "action": "import",
+          "at": "2026-01-05T09:06:00Z",
+          "by": null,
+          "evidence": [],
+          "from": null,
+          "reason": null,
+          "sequence": 2,
+          "to": "external-report"
+        }
+      ],
+      "id": "F-c463e43aeb5c03be",
+      "location": "settings/sample.py:7",
+      "occurrences": [
+        {
+          "claims": {
+            "suppressed": true
+          },
+          "component": "settings/sample.py",
+          "format": "sarif",
+          "location": "settings/sample.py:7",
+          "position": "runs[0].results[1]",
+          "redactions": {},
+          "sequence": 2,
+          "severity": "low",
+          "source": "Example Analyzer",
+          "source_baseline": null,
+          "source_id": null,
+          "source_kind": null,
+          "source_version": "3.1"
+        }
+      ],
+      "present_in_latest_import": true,
+      "remediation": "",
+      "reported_after_closure": false,
+      "rule": "debug-enabled",
+      "severities": [
+        "low"
+      ],
+      "severity": "low",
+      "source_claims": [
+        "suppressed"
+      ],
+      "state": "external-report",
+      "title": "Debug mode is on"
+    },
+    {
+      "category": "Rate Limiting",
+      "checks": [
+        "no-evidence",
+        "claim-without-evidence",
+        "severity-without-evidence"
+      ],
+      "component": "src/signin.py",
+      "conflicts": [],
+      "description": "No limit was described. Contact [redacted:email] for the notes.",
+      "duplicate_of": null,
+      "duplicates": [],
+      "evidence": [],
+      "history": [
+        {
+          "action": "import",
+          "at": "2026-01-05T09:05:00Z",
+          "by": null,
+          "evidence": [],
+          "from": null,
+          "reason": null,
+          "sequence": 1,
+          "to": "external-report"
+        },
+        {
+          "action": "needs-evidence",
+          "at": "2026-01-05T09:12:00Z",
+          "by": "Ann Lee",
+          "evidence": [],
+          "from": "external-report",
+          "reason": "Rated critical without any evidence",
+          "sequence": 5,
+          "to": "needs-evidence"
+        }
+      ],
+      "id": "F-d22e496b944badec",
+      "location": null,
+      "occurrences": [
+        {
+          "claims": {
+            "fixed": true
+          },
+          "component": "src/signin.py",
+          "format": "blackscope",
+          "location": null,
+          "position": "findings[1]",
+          "redactions": {
+            "email": 1
+          },
+          "sequence": 1,
+          "severity": "critical",
+          "source": "Example Manual Review",
+          "source_baseline": null,
+          "source_id": "EX-2",
+          "source_kind": null,
+          "source_version": "1.0"
+        }
+      ],
+      "present_in_latest_import": true,
+      "remediation": "Add a per-account limit and an alert.",
+      "reported_after_closure": false,
+      "rule": null,
+      "severities": [
+        "critical"
+      ],
+      "severity": "critical",
+      "source_claims": [
+        "fixed"
+      ],
+      "state": "needs-evidence",
+      "title": "Sign-in form accepts unlimited attempts"
+    }
+  ],
+  "limits": [
+    "Imported findings are reports from their source. BlackScope did not discover, test or reproduce them.",
+    "BlackScope records evidence references as typed. It does not open them or check that they exist.",
+    "Reviewer names are local attestations, not authenticated identities.",
+    "Closure records a decision under a second name. It does not prove that a fix works or that two people were involved.",
+    "An item missing from a later file is not present in that file. It is not fixed.",
+    "The history detects accidental or partial changes. It is not tamper proof.",
+    "Redaction removes only the secret formats that docs/findings.md lists. It does not recognize personal names, postal addresses, confidential facts or encoded secrets. Other secrets can remain, also in items that are not marked."
+  ],
+  "organization": "Workshop Example",
+  "record_id": "00000000000000000000000000000001",
+  "revision": 7,
+  "schema": "blackscope-findings-report/1",
+  "summary": {
+    "awaiting_independent_review": [],
+    "checks": {
+      "claim-without-evidence": 1,
+      "contradictory-claims": 0,
+      "digest-malformed": 0,
+      "no-evidence": 1,
+      "possible-secret": 0,
+      "reference-digest-conflict": 0,
+      "reference-malformed": 0,
+      "severity-without-evidence": 1
+    },
+    "counts": {
+      "closed": 1,
+      "confirmed": 0,
+      "duplicate": 1,
+      "external-report": 1,
+      "false-positive": 0,
+      "needs-evidence": 1,
+      "remediation-claimed": 0
+    },
+    "imports": 2,
+    "items": 4,
+    "possible_secrets": [],
+    "source_claims": {
+      "fixed": 1,
+      "suppressed": 1,
+      "verified": 1
+    },
+    "suspected_duplicates": 0,
+    "suspected_truncated": false
+  },
+  "suspected_duplicates": []
+}

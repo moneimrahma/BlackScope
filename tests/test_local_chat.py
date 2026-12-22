@@ -1,9 +1,11 @@
 import io
 import json
 import os
+import signal
 import socket
 import struct
 import tempfile
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
@@ -81,7 +83,7 @@ class LocalChat(unittest.TestCase):
         self.assertNotIn("CANARY", out.getvalue() + err.getvalue())
         if denied:
             self.assertEqual(out.getvalue(), "")
-            return
+            return err.getvalue()
         if args[0] == "explain":
             self.assertEqual(err.getvalue(), "")
         return json.loads(out.getvalue())
@@ -150,6 +152,7 @@ class LocalChat(unittest.TestCase):
         self.path.unlink()
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(workflow.review(self.key)[2], self.report)
+        self.assertIs(result["sent"], True)
         return result
 
     def test_real_http_selection(self):
@@ -190,6 +193,7 @@ class LocalChat(unittest.TestCase):
             with patch("socket.socket", side_effect=AssertionError):
                 result = self.invoke([*self.args, "--confirm-local"])
             self.assertEqual(result["status"], "deterministic fallback")
+            self.assertIs(result["sent"], False)
 
         fallback()
         self.path.touch(mode=0o600)
@@ -256,6 +260,44 @@ class LocalChat(unittest.TestCase):
             result = self.invoke([*self.args, "--confirm-local"])
             self.assertEqual(result["status"], "deterministic fallback")
 
+    def flooded(self, part, pause, limit):
+        """Send the same bytes until the client hangs up, for at most 4 seconds."""
+        gone = []
+
+        class Endless(Fixture):
+            def do_POST(self):
+                end = time.monotonic() + 4
+                try:
+                    while time.monotonic() < end:
+                        self.connection.sendall(part)
+                        time.sleep(pause)
+                except OSError:
+                    gone.append(True)
+
+        with (
+            UnixStreamServer(str(self.path), Endless) as server,
+            patch.object(local_chat, "TIMEOUT", limit),
+            ThreadPoolExecutor(1) as pool,
+        ):
+            self.path.chmod(0o600)
+            server.timeout = 2
+            done = pool.submit(server.handle_request)
+            started = time.monotonic()
+            result = self.invoke([*self.args, "--confirm-local"])
+            taken = time.monotonic() - started
+            done.result()
+        self.path.unlink()
+        self.assertEqual(gone, [True])
+        self.assertEqual(result["status"], "deterministic fallback")
+        self.assertIs(result["sent"], True)
+        return taken
+
+    def test_endless_answer_is_cut_off_before_the_deadline(self):
+        self.assertLess(self.flooded(b"x" * 65536, 0, 5), 3)
+
+    def test_slow_answer_ends_at_one_deadline(self):
+        self.assertLess(self.flooded(b"x", 0.05, 0.5), 2)
+
     def test_wrong_peer_gets_no_bytes(self):
         with UnixStreamServer(str(self.path), Fixture) as server:
             self.path.chmod(0o600)
@@ -282,10 +324,45 @@ class LocalChat(unittest.TestCase):
             self.path.chmod(0o600)
             server.socket.settimeout(1)
             with patch("socket.socket.getsockopt", after_peer):
-                self.invoke([*self.args, "--confirm-local"], denied=True)
+                told = self.invoke([*self.args, "--confirm-local"], denied=True)
+            self.assertIn("Nothing was sent to the local service", told)
             connection, _ = server.get_request()
             with connection:
                 self.assertEqual(connection.recv(1), b"")
+
+    def after_sending(self, change):
+        """Run something once the service holds the whole request."""
+
+        class Changing(Fixture):
+            def do_POST(self):
+                self.server.requests.append(
+                    self.rfile.read(int(self.headers["Content-Length"]))
+                )
+                change()
+
+        out, err = io.StringIO(), io.StringIO()
+        with UnixStreamServer(str(self.path), Changing) as server:
+            self.path.chmod(0o600)
+            server.timeout, server.requests = 2, []
+            with ThreadPoolExecutor(1) as pool:
+                done = pool.submit(server.handle_request)
+                with redirect_stdout(out), redirect_stderr(err):
+                    code = cli.main([*self.args, "--confirm-local"])
+                done.result()
+        self.path.unlink()
+        self.assertEqual((len(server.requests), out.getvalue()), (1, ""))
+        self.assertIn("already sent to the local service", err.getvalue())
+        return code
+
+    def test_withdrawal_after_sending_says_the_request_was_sent(self):
+        self.assertEqual(self.after_sending(lambda: workflow.revoke(self.key)), 2)
+
+    def test_interruption_after_sending_says_the_request_was_sent(self):
+        def interrupt():
+            os.kill(os.getpid(), signal.SIGINT)
+            time.sleep(0.5)
+
+        self.assertEqual(self.after_sending(interrupt), 130)
 
     def test_expiry_after_connect_prevents_post(self):
         expires = workflow.validate(self.key)[1]["authorization"]["expires"]

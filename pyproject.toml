@@ -8,7 +8,7 @@ include = ["build_support/backend.py"]
 
 [project]
 name = "blackscope"
-version = "0.2.0.dev0"
+version = "0.3.0.dev0"
 description = "Authorized configuration review and single-resource HTTPS metadata"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -26,4 +26,8 @@ select = ["E4", "E7", "E9", "F", "I", "S"]
 "tests/*" = ["S"]
 "scripts/offline_checks.py" = ["S603"]
 "scripts/audit.py" = ["S603"]
+"scripts/demo.py" = ["S603"]
+"scripts/examples.py" = ["S603"]
+"scripts/install.py" = ["S603"]
+"scripts/upgrade_check.py" = ["S603"]
 "blackscope/rehearsal.py" = ["S603"]

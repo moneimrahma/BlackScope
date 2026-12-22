@@ -1,0 +1,36 @@
+name: Documentation problem
+description: Something is wrong, missing or hard to follow
+labels: [documentation]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue is public.** Do not include real assessment records, reports,
+        findings, company names, hosts, credentials or personal details. Use the
+        built-in demo or fictional `.example` data.
+        Security flaws in BlackScope go through the [private route](https://github.com/moneimrahma/BlackScope/security/policy), not here.
+  - type: input
+    id: page
+    attributes:
+      label: Page and section
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is wrong or unclear?
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested wording
+    validations:
+      required: false
+  - type: checkboxes
+    id: public
+    attributes:
+      label: Safe to publish
+      options:
+        - label: This contains only fictional or already public information and is not a security flaw.
+          required: true

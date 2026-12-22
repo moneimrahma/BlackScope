@@ -1,0 +1,309 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "properties": {
+    "blackscope/attention": "No item was flagged. That does not mean the text is free of secrets.",
+    "blackscope/generated": "2026-01-05T09:16:00Z",
+    "blackscope/limits": [
+      "Imported findings are reports from their source. BlackScope did not discover, test or reproduce them.",
+      "BlackScope records evidence references as typed. It does not open them or check that they exist.",
+      "Reviewer names are local attestations, not authenticated identities.",
+      "Closure records a decision under a second name. It does not prove that a fix works or that two people were involved.",
+      "An item missing from a later file is not present in that file. It is not fixed.",
+      "The history detects accidental or partial changes. It is not tamper proof.",
+      "Redaction removes only the secret formats that docs/findings.md lists. It does not recognize personal names, postal addresses, confidential facts or encoded secrets. Other secrets can remain, also in items that are not marked."
+    ],
+    "blackscope/recordId": "00000000000000000000000000000001"
+  },
+  "runs": [
+    {
+      "results": [
+        {
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/bookings.py"
+                },
+                "region": {
+                  "startColumn": 5,
+                  "startLine": 42
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "Record returned without an owner check."
+          },
+          "properties": {
+            "blackscope/checks": [],
+            "blackscope/duplicateOf": "F-521565ee1114b0a3",
+            "blackscope/history": [
+              {
+                "action": "import",
+                "at": "2026-01-05T09:06:00Z",
+                "by": null,
+                "evidence": [],
+                "from": null,
+                "reason": null,
+                "sequence": 2,
+                "to": "external-report"
+              },
+              {
+                "action": "duplicate",
+                "at": "2026-01-05T09:10:00Z",
+                "by": "Ann Lee",
+                "evidence": [],
+                "from": "external-report",
+                "reason": "Same missing owner check",
+                "sequence": 3,
+                "target": "F-521565ee1114b0a3",
+                "to": "duplicate"
+              }
+            ],
+            "blackscope/id": "F-8491638d78d46a3c",
+            "blackscope/occurrences": 1,
+            "blackscope/state": "duplicate",
+            "source/claims": [],
+            "source/evidence": [
+              "src/bookings.py:42:5"
+            ],
+            "source/severities": [
+              "high"
+            ],
+            "source/title": "Missing owner check",
+            "source/version": "3.1"
+          },
+          "ruleId": "access-control"
+        },
+        {
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "settings/sample.py"
+                },
+                "region": {
+                  "startLine": 7
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "Debug mode is enabled in the sample settings."
+          },
+          "properties": {
+            "blackscope/checks": [],
+            "blackscope/duplicateOf": null,
+            "blackscope/history": [
+              {
+                "action": "import",
+                "at": "2026-01-05T09:06:00Z",
+                "by": null,
+                "evidence": [],
+                "from": null,
+                "reason": null,
+                "sequence": 2,
+                "to": "external-report"
+              }
+            ],
+            "blackscope/id": "F-c463e43aeb5c03be",
+            "blackscope/occurrences": 1,
+            "blackscope/state": "external-report",
+            "source/claims": [
+              "suppressed"
+            ],
+            "source/evidence": [
+              "settings/sample.py:7"
+            ],
+            "source/severities": [
+              "low"
+            ],
+            "source/title": "Debug mode is on",
+            "source/version": "3.1"
+          },
+          "ruleId": "debug-enabled"
+        }
+      ],
+      "tool": {
+        "driver": {
+          "name": "Example Analyzer",
+          "rules": [
+            {
+              "id": "access-control",
+              "shortDescription": {
+                "text": "Missing owner check"
+              }
+            },
+            {
+              "id": "debug-enabled",
+              "shortDescription": {
+                "text": "Debug mode is on"
+              }
+            }
+          ],
+          "version": "3.1"
+        }
+      }
+    },
+    {
+      "results": [
+        {
+          "level": "error",
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "src/bookings.py"
+                }
+              ]
+            }
+          ],
+          "message": {
+            "text": "Members can open another member's booking\n\nThe booking page does not check who owns the booking.\nSeen in the fictional Paper Workshop application."
+          },
+          "properties": {
+            "blackscope/checks": [],
+            "blackscope/duplicateOf": null,
+            "blackscope/history": [
+              {
+                "action": "import",
+                "at": "2026-01-05T09:05:00Z",
+                "by": null,
+                "evidence": [],
+                "from": null,
+                "reason": null,
+                "sequence": 1,
+                "to": "external-report"
+              },
+              {
+                "action": "confirm",
+                "at": "2026-01-05T09:11:00Z",
+                "by": "Ann Lee",
+                "evidence": [
+                  "evidence/ex-1-notes.txt"
+                ],
+                "from": "external-report",
+                "reason": "Reproduced from the notes",
+                "sequence": 4,
+                "to": "confirmed"
+              },
+              {
+                "action": "claim-fixed",
+                "at": "2026-01-05T09:13:00Z",
+                "by": "Bo Kim",
+                "evidence": [],
+                "from": "confirmed",
+                "reason": "Owner check added",
+                "sequence": 6,
+                "to": "remediation-claimed"
+              },
+              {
+                "action": "close",
+                "at": "2026-01-05T09:15:00Z",
+                "by": "Cy Fox",
+                "evidence": [
+                  "retest/ex-1.txt"
+                ],
+                "from": "remediation-claimed",
+                "reason": "Retested with two members",
+                "sequence": 7,
+                "to": "closed"
+              }
+            ],
+            "blackscope/id": "F-521565ee1114b0a3",
+            "blackscope/occurrences": 2,
+            "blackscope/state": "closed",
+            "source/claims": [
+              "verified"
+            ],
+            "source/evidence": [
+              "evidence/ex-1-notes.txt"
+            ],
+            "source/severities": [
+              "high",
+              "medium"
+            ],
+            "source/title": "Members can open another member's booking",
+            "source/version": "1.0"
+          },
+          "ruleId": "Access Control"
+        },
+        {
+          "level": "error",
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "src/signin.py"
+                }
+              ]
+            }
+          ],
+          "message": {
+            "text": "Sign-in form accepts unlimited attempts\n\nNo limit was described. Contact \\[redacted:email\\] for the notes."
+          },
+          "properties": {
+            "blackscope/checks": [
+              "no-evidence",
+              "claim-without-evidence",
+              "severity-without-evidence"
+            ],
+            "blackscope/duplicateOf": null,
+            "blackscope/history": [
+              {
+                "action": "import",
+                "at": "2026-01-05T09:05:00Z",
+                "by": null,
+                "evidence": [],
+                "from": null,
+                "reason": null,
+                "sequence": 1,
+                "to": "external-report"
+              },
+              {
+                "action": "needs-evidence",
+                "at": "2026-01-05T09:12:00Z",
+                "by": "Ann Lee",
+                "evidence": [],
+                "from": "external-report",
+                "reason": "Rated critical without any evidence",
+                "sequence": 5,
+                "to": "needs-evidence"
+              }
+            ],
+            "blackscope/id": "F-d22e496b944badec",
+            "blackscope/occurrences": 1,
+            "blackscope/state": "needs-evidence",
+            "source/claims": [
+              "fixed"
+            ],
+            "source/evidence": [],
+            "source/severities": [
+              "critical"
+            ],
+            "source/title": "Sign-in form accepts unlimited attempts",
+            "source/version": "1.0"
+          },
+          "ruleId": "Rate Limiting"
+        }
+      ],
+      "tool": {
+        "driver": {
+          "name": "Example Manual Review",
+          "rules": [
+            {
+              "id": "Access Control"
+            },
+            {
+              "id": "Rate Limiting"
+            }
+          ],
+          "version": "1.0"
+        }
+      }
+    }
+  ],
+  "version": "2.1.0"
+}

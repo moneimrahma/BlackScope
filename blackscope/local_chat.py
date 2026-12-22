@@ -8,8 +8,10 @@ import stat
 import struct
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
+from . import console, stopping
 from .policy import Denied, encode, exact, require
 
 TIMEOUT = 10
@@ -86,13 +88,50 @@ class AuthorizationChanged(Denied):
     """Permission failure, never a provider failure."""
 
 
-def _exchange(packet, current):
+UNCHECKED = "The record could not be checked"
+
+
+class Delivery:
+    """Remember whether a request left, for every way a command can end."""
+
+    def __init__(self):
+        self.tried = self.sent = False
+
+    def note(self):
+        if self.sent:
+            return (
+                "The request was already sent to the local service, which may keep it"
+            )
+        return "Nothing was sent to the local service"
+
+    def after(self, reason):
+        """The reason for a refusal, then what had left by then."""
+        return f"{reason}. {self.note()}"
+
+    @contextmanager
+    def told(self):
+        """Add the note to a denial or an interruption after an attempt."""
+        try:
+            yield
+        except KeyboardInterrupt:
+            if self.tried:
+                console.message(f"{self.note()}.")
+            raise
+        except (Denied, OSError, ValueError, RuntimeError, OverflowError) as error:
+            if not self.tried:
+                raise
+            reason = str(error) if isinstance(error, Denied) else UNCHECKED
+            raise Denied(self.after(reason)) from None
+
+
+def _exchange(packet, current, delivery):
     require(sys.platform == "linux" and hasattr(socket, "SO_PEERCRED"))
     endpoint = _endpoint()
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
         deadline = time.monotonic() + TIMEOUT
 
         def budget():
+            stopping.check()
             remaining = deadline - time.monotonic()
             require(remaining > 0)
             client.settimeout(remaining)
@@ -110,6 +149,7 @@ def _exchange(packet, current):
                 "Authorization unavailable before disclosure"
             ) from error
         budget()
+        delivery.sent = True
         client.sendall(packet)
         response = bytearray()
         while True:
@@ -124,14 +164,17 @@ def _exchange(packet, current):
         return body
 
 
-def complete(projection, current):
+def complete(projection, current, delivery):
+    packet = _request(projection)
+    delivery.tried = True
+
     def unique(pairs):
         record = dict(pairs)
         require(len(record) == len(pairs))
         return record
 
     data = json.loads(
-        _exchange(_request(projection), current).decode(), object_pairs_hook=unique
+        _exchange(packet, current, delivery).decode(), object_pairs_hook=unique
     )
     exact(data, ("id", "object", "created", "model", "choices", "usage"))
     require(

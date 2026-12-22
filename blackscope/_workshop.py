@@ -10,6 +10,7 @@ import socket
 import ssl
 import sys
 import termios
+from contextlib import suppress
 
 
 def confine():
@@ -257,6 +258,8 @@ def serve():
                 MemberWorkshop(True).respond(stream)
             else:
                 Workshop(profile == "hardened").respond(stream)
+            with suppress(OSError):  # The client may leave first.
+                stream.unwrap()
 
 
 if __name__ == "__main__":

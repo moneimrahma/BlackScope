@@ -77,9 +77,10 @@ The fixed instruction asks for one JSON selection, for example
 `{"rule":"hsts","choice":"condition"}`. Only the matching rule and one of
 the three choices are accepted. The CLI shows the existing observation and
 missing evidence plus a local business-impact, risk-condition or limitations
-sentence. It prints no model text. Selection and token totals are unverified,
-not evidence or billing records. No state is written, and no selection affects
-verification, actions, reporting, approval or publication.
+sentence, and `sent` says whether the request left. A denial or Ctrl-C after an
+attempt to send says so too. It prints no model text. Selection and token totals
+are unverified, not evidence or billing records. No state is written, and no
+selection affects verification, actions, reporting, approval or publication.
 
 **Strict OpenAI-compatible subset:** one HTTP/1.1 POST to `/v1/chat/completions`,
 fixed Host `localhost` over Unix only, no credentials, proxy, redirect, retry,
@@ -105,3 +106,16 @@ or timeouts yield deterministic limitations. This cannot cap the service's
 actual compute or prevent repeated operator invocations. The isolated HTTP
 fixture tests the protocol and rejection behavior, not model inference,
 quality or compatibility with any particular runtime.
+
+## Optional suggestions for imported findings
+
+[`blackscope findings suggest`](findings.md#decide-what-to-look-at-next) uses fixed
+rules only. It asks no model and sends nothing.
+
+A development version could also ask a local model. That option was removed
+before release because it was not shown to help. In one test on 2026-12-22,
+Qwen2.5-1.5B-Instruct got the text of fictional findings, labeled before the run
+by the author of the rules. It put 63 of 126 comparisons in the labeled order,
+the same as chance, against 84 for the fixed rules. It called all 30 suspected
+pairs a duplicate, and 15 were. It missed 7 of 12 unsupported claims and flagged
+2 supported ones. This says nothing about larger models.

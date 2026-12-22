@@ -1,0 +1,72 @@
+# Capabilities, before and after
+
+**Before** is commit `5dd6e10` (0.2.0.dev0). **After** is the 0.3.0 candidate.
+"Works" means the named tests pass on fictional data. It does not mean the feature
+was used in real life. Evaluation figures are from the
+[one blind run](evaluation.md#results) on commit `da5d5ef`; read its cautions first.
+
+| Capability | Before | After | Evidence | Status |
+| --- | --- | --- | --- | --- |
+| **Reviews** | | | | |
+| Review your own answers offline | Yes | Yes. Snapshot files must now be private | [test_workflow](../tests/test_workflow.py) | Works |
+| One permitted HTTPS request | Yes | Yes, same request. Permission is checked more often | [test_collection](../tests/test_collection.py), local sockets only | Works in tests. Real servers not measured |
+| Fictional rehearsal | Yes | Yes. Also runs on OpenSSL 3.5 | [test_rehearsal](../tests/test_rehearsal.py) | Works |
+| Compare two records | Yes | Yes | [test_review](../tests/test_review.py) | Works |
+| Markdown and JSON reports | Yes | Adds a short summary, first action, exceptions and how to check a fix | [test_cli](../tests/test_cli.py) | Works. Not tried by founders |
+| One lesson with four attestations | Yes | Yes. Simulated consent is labeled | [test_workflow](../tests/test_workflow.py), [test_retention](../tests/test_retention.py) | Works |
+| **Findings from elsewhere** | | | | |
+| Import SARIF 2.1.0 or JSON | No | Yes, a [documented part](findings.md#prepare-your-own-files) of SARIF | [test_findings](../tests/test_findings.py), [evaluation](evaluation.md#results) | Works |
+| Remove secrets before storage | No | Nine classes in [listed formats](findings.md#removed). Some other text is [flagged](findings.md#only-flagged) | [test_findings_redaction](../tests/test_findings_redaction.py), evaluation 45/45, [harder reviews](#how-far-redaction-goes) | Partial. A safety net, not a cleaner |
+| Find duplicates | No | Exact ones joined, likely ones suggested | [test_findings_matching](../tests/test_findings_matching.py), evaluation 12/12 exact, 20/20 suspected | Works. No synonyms |
+| Point out missing or conflicting evidence | No | Eight checks | [test_findings_matching](../tests/test_findings_matching.py), evaluation 52/52, without the `possible-secret` check | Works. References are never opened |
+| Track decisions, fixes and closure | No | Yes. Closing needs another name | [test_findings](../tests/test_findings.py), evaluation 73/73 steps | Works. Names not authenticated. A confirmation cannot be taken back |
+| Export JSON, Markdown and SARIF | No | Yes | [test_findings](../tests/test_findings.py) | Works |
+| **Optional advice** | | | | |
+| Fixed explanation by file exchange | Yes | Yes | [test_review](../tests/test_review.py) | Works |
+| Choice by a local service | No | Yes, with separate consent | [test_local_chat](../tests/test_local_chat.py), scripted stand-in | Works in tests. No real model measured |
+| Suggest which finding to look at next, likely repeats and unsupported claims | No | `findings suggest`, with fixed rules | [test_findings_suggest](../tests/test_findings_suggest.py) | Works. Relies on what sources reported |
+| **Care of records** | | | | |
+| Show where each record stands | No | `status`, also as JSON | [test_recovery](../tests/test_recovery.py) | Works |
+| Continue after an interruption | No, half-written records stayed | `recover` shows its plan first | [test_recovery](../tests/test_recovery.py), processes stopped at each write | Works. Power loss not tested |
+| Withdraw permission | Yes | Yes. An unfinished withdrawal also blocks a review | [test_workflow](../tests/test_workflow.py), [test_recovery](../tests/test_recovery.py) | Works in this home folder only |
+| Inspect and delete a record | No, by hand | `retention` and `delete`, by hand, after inspection | [test_retention](../tests/test_retention.py), [test_cli](../tests/test_cli.py) | Works. Not secure erasure |
+| Explain a refusal | One line, often general | What changed, why, what next; separate exit codes | [test_cli](../tests/test_cli.py) | Works |
+| Check this computer | No | `doctor` | [test_cli](../tests/test_cli.py) | Works |
+| **Installation and supply chain** | | | | |
+| Install, upgrade, go back, remove | Manual `pip` steps | One script, old version kept on failure | CI follows [install.md](install.md), [test_install](../tests/test_install.py) | Works on [listed systems](install.md#what-was-tested) |
+| Keep records across versions | Not tested | Records from 0.1.0 and 0.2.0 checked | `scripts/upgrade_check.py` in CI | Works, with [stated exceptions](install.md#upgrade) |
+| Same bytes from the same commit | No, two builds differed | Yes | [test_packaging](../tests/test_packaging.py), builds with Python 3.12 and 3.15 in CI | Works. Not signed |
+| Python versions tested | 3.12 | 3.12 to 3.15 | CI | Works. Linux x86-64 only |
+| Dependency list and advisories | PyPI metadata only | CycloneDX inventory and a dated OSV check | CI | Works for pinned Python tools |
+| Secret and workflow scan | Pattern check, optional scanners | Gitleaks and zizmor on every change | CI | Works. History not scanned |
+| **Not provided** | | | | |
+| Find vulnerabilities in an application | No | No | None | Not supported, never measured |
+| Discovery, crawling, login, redirects | No | No | Redirect refusal: [test_collection](../tests/test_collection.py) | Not supported |
+| Verify identity, permission or a fix | No | No | None | Not supported. Recorded as statements |
+| Publish or send anything | No | No | None | Not supported |
+| Use on a real organization | Never | Never | None | Not measured |
+
+## How far redaction goes
+
+Read these three results together. None is a rate for real files.
+
+| Check | Version | Result |
+| --- | --- | --- |
+| [Evaluation](evaluation.md#results) | `da5d5ef` | 45 of 45 secrets removed |
+| First privacy review, 73 secrets in common forms | `da5d5ef` | 13 stayed |
+| Retest with 607 cases chosen to be difficult | `a08f6cb` | 18 stayed without a flag: 3 of 271 from tools (97 before the rewrite) and 15 of 336 written by hand (208 before) |
+
+Later fixes closed a gap that the retest found in the documented formats. The difficult
+cases were not run again. [What stays without a flag](findings.md#neither-removed-nor-flagged)
+is listed in the guide.
+
+## Measured time and memory
+
+On a 4-core Linux x86-64 cloud machine with Python 3.12, at `6512d23`:
+
+| Command | Time | Peak memory |
+| --- | ---: | ---: |
+| `rehearse`, three runs | 1.3 s each (before: 1.2 s) | 26 MiB |
+| `findings import`, 5,000 findings in 4.4 MiB, two runs | 4.6 s and 4.7 s | 71 MiB |
+| `findings status` on that record | 0.9 s | 78 MiB |
+| `findings export`, all three formats | 3.4 s | 105 MiB |

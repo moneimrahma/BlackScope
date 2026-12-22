@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security flaw privately
+    url: https://github.com/moneimrahma/BlackScope/security/policy
+    about: Do not open a public issue. Read how to report it first.

@@ -20,16 +20,29 @@ SECRET = re.compile(
     rb"sk-[a-zA-Z0-9_-]{30,}|(?i:(?:password|api_key|token)['\"]?\s*[:=]\s*['\"][^'\"\n]{12,})"
 )
 DEMO_DIGEST = "8b0764a9da5fc5b3ccfd7377f7ba94d34114f0173ffec08dbf98ee10ab257a18"
+EXAMPLE_REPORTS = Path("examples/reports")
+EXAMPLE_DIGESTS = {
+    "configuration-review.json": "3ceca4b9df8653520294ad5cdbcf2e9d4e22633723c207c4160c409b539ae303",
+    "configuration-review.md": "059ea1f8abfd63ddfff98c84d40b403caa02b65e08c292ae9a7f275197370894",
+    "findings.json": "b4be075fb9d3f01e720b19450bbb30fcc6cc5e3cec4db8ebbf66c20b1a54e08e",
+    "findings.md": "54e284c047ec187b6604f44db69829b66e0cd0c3d53bfecadbf6860ac0b85185",
+    "findings.sarif": "e8b6943f30bd006d6641c7f7ca1beca732300c0f526726f3b81bcec7fba3596a",
+}
 PRIVATE_FIELDS = (
     {"owner", "reference", "assets", "activities"},
     {"assessment_id", "authorization"},
     {"assessment_id", "authorization_sha256"},
     {"assessment_id", "revoked"},
+    {"checked_at", "command_running", "records"},
     {"assessment_id", "evidence_sha256"},
     {"finding", "report_sha256"},
     {"before_evidence", "after_evidence"},
     {"rule", "observed", "choices"},
     {"status", "advice", "tokens"},
+    {"schema", "record_id"},
+    {"version", "runs", "properties"},
+    {"record_id", "items"},
+    {"record_id", "events"},
 )
 
 
@@ -45,6 +58,12 @@ def check_file(path, data):
         check(
             sha256(data).hexdigest() == DEMO_DIGEST,
             "Review changed demo authorization",
+        )
+        return
+    if path.parent == EXAMPLE_REPORTS and path.name != "README.md":
+        check(
+            sha256(data).hexdigest() == EXAMPLE_DIGESTS.get(path.name),
+            "Review changed example report",
         )
         return
     check(
@@ -127,9 +146,17 @@ def files():
         workflows == [Path(".github/workflows/checks.yml")], "Review workflow inventory"
     )
     check(stat.S_ISREG(workflows[0].lstat().st_mode), "Unexpected workflow file")
-    text = workflows[0].read_text()
-    for required in ("permissions: {}", "runs-on: ubuntu-24.04", "timeout-minutes: 5"):
-        check(required in text, "Missing workflow restriction")
+    text = workflows[0].read_text().replace("${{ matrix.python }}", "")
+    lines = [line.strip() for line in text.splitlines()]
+    runners = [line for line in lines if line.startswith("runs-on:")]
+    check(
+        [line for line in lines if line.startswith("permissions:")]
+        == ["permissions: {}"]
+        and runners
+        and set(runners) <= {"runs-on: ubuntu-24.04", "runs-on: ubuntu-26.04"}
+        and lines.count("timeout-minutes: 5") == len(runners),
+        "Missing workflow restriction",
+    )
     for forbidden in (
         "pull_request_target",
         "secrets.",
@@ -161,6 +188,10 @@ def build(commit, destination):
         for name in (wheel, sdist):
             with (destination / name).open("xb") as output:
                 output.write((Path(stage) / name).read_bytes())
+        with (destination / "SHA256SUMS").open("x") as output:
+            for name in (wheel, sdist):
+                digest = sha256((destination / name).read_bytes()).hexdigest()
+                output.write(f"{digest}  {name}\n")
 
 
 def packages():
@@ -175,8 +206,13 @@ def packages():
         },
         "Review backend",
     )
-    requirements = Path("requirements-ci.txt").read_text().splitlines()
-    check(len(requirements) == len(PINS), "Review CI dependencies")
+    build = Path("requirements-build.txt").read_text().splitlines()
+    include, *lint = Path("requirements-ci.txt").read_text().splitlines()
+    requirements = build + lint
+    check(
+        include == "-r requirements-build.txt" and len(requirements) == len(PINS),
+        "Review CI dependencies",
+    )
     for (package, version), requirement in zip(PINS.items(), requirements, strict=True):
         prefix = f"{package}=={version} --hash=sha256:"
         check(requirement.startswith(prefix), "Unexpected CI pin")

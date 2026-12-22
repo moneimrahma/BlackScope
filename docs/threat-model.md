@@ -1,42 +1,34 @@
 # Threat model
 
-**Protect:** authorization, scope, operator identity, raw inputs, observations
-and consent. Assume a malicious snapshot, misleading model suggestion,
-malicious HTTPS response, mixed DNS results, untrusted contributor or accidental
-attempt to share a report.
+**Protected:** permission and its scope, private inputs, evidence, reports,
+imported findings, and each person's consent.
 
-**Trust:** the operator, authorization provenance, OS, interpreter, clock,
-installed package, local home and its ancestors, and private terminal. Use a
-dedicated non-root account on a trusted local Linux filesystem. The code
-checks ownership and modes, rejects symlinks and hard-linked inputs, refuses
-world/group-writable homes, checks `.git` markers above the data directory
-and refuses existing outputs. Do not put the home under version control, in a
-synced folder or on a shared mount. A marker check cannot identify every VCS setup.
+**Trusted:** you, the origin of the permission, the operating system, Python,
+OpenSSL, the clock, the installed package, your home folder and your terminal.
+For HTTPS also the system resolver, routing and certificate list. The installer
+also trusts the checkout it runs from.
 
-**Limits:** only the [lab application worker](rehearsal.md) is sandboxed.
-No general CLI sandbox, encryption, immutable ledger or signature
-verification. Private inventory and deletion take an exclusive advisory
-directory lock against cooperating saves, not a lock across whole workflows.
-Use one operator and one command at a time. A compromised account, malicious Python module, concurrent
-filesystem substitution or administrator can bypass local safeguards. Receipts
-detect inconsistency, not an attacker rewriting the entire store. Local records
-cannot prove identity, ongoing consent or the accuracy of observations.
+Use a separate account without root access, on a local Linux filesystem that is
+not shared, synced or under version control.
 
-**Network:** offline consent never permits a network call. HTTPS mode assumes
-trusted routing, system resolver and CA bundle. A single public IPv4 peer is
-pinned after screening all returned addresses. No redirects, retries or proxy
-settings. Authorization is checked before resolution, connection, handshake,
-request and evidence creation. A concurrent revocation cannot undo in-flight
-I/O. Public IP classification does not prove ownership or exclude private
-routing, interception or a malicious public server. Use independent egress
-controls. See the [collection boundary](https.md).
+| Threat | What BlackScope does | What remains |
+| --- | --- | --- |
+| Use without permission, or after it ended | Checks the exact scope, kind and time window at each command, before each save and before output | It cannot check who gave permission. A check and the next write are two steps, so a withdrawal in between can come too late |
+| A repeated or redirected request | Spends the attempt first. One request, no retry, no redirect | Another account, home folder or a restored backup does not know the attempt was used |
+| Misleading DNS answers | Refuses the whole answer if any address is not public, then connects to one checked IPv4 address | A public address does not prove ownership. Interception or a hostile public server is still possible. Use your own egress controls |
+| A hostile response or snapshot | Size and time limits, fixed patterns, typed yes or no facts. Text, cookie values and links are dropped | A server can send misleading headers |
+| A hostile findings file | Size, depth and count limits, all or nothing. References are never opened. Listed secret formats are removed, some doubtful text is flagged, and exports escape text | [Some private data is neither removed nor flagged](findings.md#neither-removed-nor-flagged). A slow file can keep an import busy for over a minute. `revoke` works while it is read |
+| A source or person who overstates a fix | Source claims never change state. Closing needs another name and new evidence | Names are typed, not authenticated. One person can use two names |
+| A misleading local model | Accepts only fixed choices, prints no model text and changes no record. Only `explain` uses one, and it sends one rule name | The answer can be wrong. BlackScope cannot see what the service keeps or forwards. The socket owner check does not identify the program |
+| Edited, missing or swapped files | Hashes and links between files are checked before use | Someone who can write to the account can rewrite a whole record. Hashes are not signatures |
+| Other local users | Owner and mode checks, no links, refuses a shared home and Git folders | No encryption. An administrator or a program in your account can read everything |
+| An interrupted command | [Confirmed recovery](cli.md#after-an-interruption) for stopped processes | Power loss and disk faults are not covered |
+| Private data in Git or a package | `scripts/audit.py` refuses recognized records and secrets. Builds accept only listed files | Excerpts and changed copies can pass. CI runs after upload |
+| A changed dependency or build | Pinned hashes and identical builds from one commit | Nothing is signed. A match does not show that the source is safe |
 
-**Local advice:** separately confirming [local selection](prompt-injection-defenses.md#optional-local-selection)
-allows a minimal request to a same-user Unix socket. Peer ownership does not
-authenticate service code. Independently ensure the service is offline and
-does not retain requests. No backend is launched or sandboxed by the client.
+Only the [rehearsal application](rehearsal.md#boundaries) runs in a sandbox. The
+command line itself does not. Run one command at a time: records are locked during
+a save, not for a whole workflow.
 
-**Failure handling:** reject unknown data rather than silently accepting partial
-results. Pair rollback handles ordinary second-write errors, not power loss,
-directory durability or concurrent writers. A live attempt is consumed even if
-its evidence cannot be stored. Disk use and filesystem latency are not bounded.
+When something is unknown, BlackScope refuses it. It does not accept part of an
+input. See [Limitations](limitations.md) for what this means in practice.

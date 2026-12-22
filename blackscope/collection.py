@@ -9,6 +9,7 @@ import threading
 import time
 from datetime import UTC, datetime
 
+from . import stopping
 from .markers import cookie_markers, expiry, policies
 from .policy import Denied, authorize, now, require, stamp
 
@@ -31,6 +32,7 @@ BLOCKED = tuple(
 
 
 def remaining(deadline):
+    stopping.check()
     seconds = deadline - time.monotonic()
     require(seconds > 0, "HTTPS deadline exceeded")
     return seconds
@@ -48,6 +50,7 @@ def resolve(asset, deadline):
             result = []
         answers.put(result)
 
+    stopping.check()
     threading.Thread(target=lookup, daemon=True).start()
     try:
         result = answers.get(timeout=remaining(deadline))
@@ -92,6 +95,7 @@ def tls_context():
 def receive(stream, deadline, size):
     stream.settimeout(remaining(deadline))
     data = stream.recv(size)
+    stopping.check()
     require(data, "Truncated HTTPS response")
     return data
 
@@ -210,6 +214,7 @@ def collect(record, current):
         current()
         raw.settimeout(remaining(deadline))
         authorize(record, now(), live=True)
+        stopping.check()
         raw.connect((address, 443))
         require(raw.getpeername() == (address, 443), "Peer did not match resolved IP")
         current()
@@ -227,6 +232,7 @@ def collect(record, current):
             current()
             stream.settimeout(remaining(deadline))
             authorize(record, now(), live=True)
+            stopping.check()
             stream.sendall(request.encode("ascii"))
             fields, body = headers(stream, deadline)
             controls = {"https": True, "tls_modern": True, "certificate_valid": True}
