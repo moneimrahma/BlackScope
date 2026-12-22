@@ -47,11 +47,13 @@ from .weakness_units import (
     WITHIN,
     cleaned,
     entry,
+    led,
 )
 
 NAME = "flow"
 MAX_VALUE = 36
 MAX_KNOWN = 24
+BUNDLED = 300  # functions in one file of JavaScript
 MAX_TURNS = 12
 MAX_TARGETS = 24
 MAX_DEPTH = 32
@@ -221,12 +223,32 @@ def add(found, key, trail):
     known = found.get(key)
     if known is None:
         if len(found) >= MAX_KNOWN:
-            # Room for input is worth more than one more thing a value can be.
-            if len(found) >= MAX_VALUE or key[1][0] not in ("input", "param"):
+            # Room for input is worth more than one more thing a value can be. The
+            # fields of an object do not take the room of what the value itself can be.
+            ways = len(found) if key[0] else sum(not at for at, *_ in found)
+            matters = key[1][0] in ("input", "param")
+            if ways >= (MAX_VALUE if matters else MAX_KNOWN):
                 return
         found[key] = trail
     elif len(trail) < len(known):
         found[key] = trail
+
+
+def covered(table, key):
+    """Whether the same input reaches the same place with fewer checks already."""
+    item, *rest = key
+    return any(
+        known[:5] == item[:5] and known[5] < item[5] and other == rest
+        for known, *other in table
+    )
+
+
+def bundled(path, found):
+    """Whether this looks like a library that was copied into the project."""
+    *folders, name = path.lower().split("/")
+    if not name.endswith((".js", ".cjs", ".mjs")):
+        return False
+    return "libs" in folders or len(found.units) > BUNDLED
 
 
 def longer(trail, *steps):
@@ -264,6 +286,7 @@ class Flow:
         self.aside = set()  # units that nothing needed yet
         self.nested, self.named_by = defaultdict(list), {}
         self.order, self.now = {}, (0, -1)
+        self.bundled = set()  # files whose functions wait until all others are done
         self.found = {}
         self.callers = defaultdict(set)  # {unit: (unit, number) of each call}
         self.dependencies = set()  # units that a framework calls for a parameter
@@ -301,6 +324,9 @@ class Flow:
         units = sorted(self.sorted(), key=lambda key: (test[key[0]], key[1] > 0))
         self.order = {key: number for number, key in enumerate(units)}
         self.limit, done, rest = FIRST, True, units
+        self.bundled = {
+            path for path, found in self.files.items() if bundled(path, found)
+        }
         if len(units) > MANY:
             near = {
                 u for u in self.reached() | {(p, 0) for p in test} if not test[u[0]]
@@ -633,7 +659,17 @@ class Flow:
         self.looks += 1
         if self.looks % 256 == 0 and crypto_registry._memory() > self.used + MEMORY:
             self.full_up = True
-        return self.full_up or time.process_time() - self.start > self.limit
+        return self.full_up or self.elapsed() > self.limit
+
+    def elapsed(self):
+        return time.process_time() - self.start
+
+    def leave(self):
+        """Stop with what is still waiting."""
+        for path in sorted({key[0] for key in self.queued}):
+            self.project.partial(path, "too-complex")
+        self.queue.clear()
+        self.queued.clear()
 
     def settle(self, units):
         """Work on units until nothing changes. Returns whether the time was enough."""
@@ -643,12 +679,12 @@ class Flow:
         while self.queue:
             stopping.check()
             if self.spent():
-                for path in sorted({key[0] for key in self.queued}):
-                    self.project.partial(path, "too-complex")
-                self.queue.clear()
-                self.queued.clear()
+                self.leave()
                 return False
-            turn, number, key = heappop(self.queue)
+            if self.queue[0][0] and self.elapsed() > self.limit * 2 / 3:
+                self.leave()  # the rest of the time is for the project's own code
+                break
+            _, turn, number, key = heappop(self.queue)
             self.now = turn, number
             self.queued.discard(key)
             self.turns[key] += 1
@@ -710,7 +746,8 @@ class Flow:
             self.queued.add(key)
             turn, now = self.now
             number = self.order[key]
-            heappush(self.queue, (turn + (number <= now), number, key))
+            late = key[0] in self.bundled
+            heappush(self.queue, (late, turn + (number <= now), number, key))
 
     def use(self, *key):
         """The unit that is worked on depends on this."""
@@ -990,7 +1027,7 @@ class Flow:
                     base,
                     path2,
                     exact2,
-                    (lead + lead2)[: weakness_units.MAX_LEAD] if lead else lead2,
+                    led(lead, lead2) if lead else lead2,
                     clean | clean2 if clean else clean2,
                 )
                 return
@@ -1006,7 +1043,7 @@ class Flow:
                 base,
                 path2,
                 exact and exact2,
-                (lead + lead2)[: weakness_units.MAX_LEAD],
+                led(lead, lead2),
                 clean | clean2,
             )
 
@@ -1478,20 +1515,26 @@ class Flow:
                 key = base[1], base[2], place[0]
                 left = ("param", "input") if self.language(unit).apart else ("param",)
                 put = {
-                    ((*place[1:], *e[0]), *e[1:]): trail
+                    ((*place[1:], *e[0])[: weakness_units.MAX_PATH], *e[1:]): trail
                     for e, trail in value.items()
                     if e[1][0] not in left
                 }
                 self.writers[key].add(self.unit)
                 self.grow(self.fields, key, put, "field", *key)
             if base[0] == "param":
-                put = {((*place, *e[0]), *e[1:]): t for e, t in value.items()}
+                put = {
+                    ((*place, *e[0])[: weakness_units.MAX_PATH], *e[1:]): t
+                    for e, t in value.items()
+                }
                 key = base[1], base[2]
                 self.grow(self.effects, key, put, "effects", base[1])
         for one in target:
             if one[1][0] == "call" and one[1][1] == unit.id and not one[0]:
                 place = (*one[2], *path)[: weakness_units.MAX_PATH]
-                put = {((*place, *e[0]), *e[1:]): t for e, t in value.items()}
+                put = {
+                    ((*place, *e[0])[: weakness_units.MAX_PATH], *e[1:]): t
+                    for e, t in value.items()
+                }
                 key = one[1][1], one[1][2]
                 self.grow(self.results, key, put, "call", *key)
 
@@ -2053,6 +2096,11 @@ class Flow:
         if base[0] == "param":
             key = item, sink, place
             table = self.sinks[base[1]]
+            if key not in table and covered(table, key):
+                return
+            if key not in table and len(table) >= MAX_VALUE * 4:
+                for known in [k for k in table if covered(table, k)]:
+                    del table[known]
             if key not in table and len(table) >= MAX_VALUE * 4:
                 self.project.partial(base[1][0], "too-complex")
             elif key not in table:
