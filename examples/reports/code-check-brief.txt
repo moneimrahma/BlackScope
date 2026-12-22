@@ -1,9 +1,23 @@
 FIX PLAN
 
 WHAT THIS TEXT IS
+BlackScope wrote it from fixed rules after reading the code once. It changed nothing, ran
+nothing and tested nothing. A place is something that was seen in the code, not a proven
+weakness. Files that were skipped or read only in part are named in the report. More
+places may exist.
+
+Examined 7 of 8 files.
+
+========================================================================
+CRYPTOGRAPHY, 8 steps
+========================================================================
+
+FIX PLAN
+
+WHAT THIS TEXT IS
 BlackScope wrote it from fixed rules after reading the code once. It changed
-nothing, ran nothing and tested nothing. It looked for cryptography only, not for
-other weaknesses. 1 of 8 files were skipped and 0 were read only in part.
+nothing, ran nothing and tested nothing. This text is about cryptography only, not
+about other weaknesses. 1 of 8 files were skipped and 0 were read only in part.
 Not read, or only in part:
 - 1 neither code nor known settings
 

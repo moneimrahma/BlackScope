@@ -24,6 +24,7 @@ MODULES = {
         "advisory",
         "assessment",
         "check",
+        "check_brief",
         "check_report",
         "cli",
         "code_scan",

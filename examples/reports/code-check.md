@@ -1,24 +1,30 @@
-# BlackScope · Private code scan
+# BlackScope · Private code check
 
 Record 00000000000000000000000000000001, 2026-01-05T09:17:00Z
 
-Private. This report says where weak cryptography is.
+Private. This report says where your code may be weak.
 
 ## Summary
 
-**Scanned:** code\_check
+**Checked:** code\_check
 
-**Found:** 8 quantum-vulnerable, 3 outdated. Also 1 with a post-quantum name. 1 in test code.
+**Result:** No problem was found that the code itself shows.
 
-**First:** Turn off TLS versions below 1.2
+**Cryptography:** 8 quantum-vulnerable, 3 outdated. Also 1 with a post-quantum name.
 
 **Coverage:** Examined 7 of 8 files.
 
-## What to do, in order
+## Fix, the most serious first
+
+No problem was found that the code itself shows.
+
+## Cryptography
+
+### What to do, in order
 
 Outdated cryptography comes first, then what protects secrets, then signatures.
 
-### Step 1: Turn off TLS versions below 1.2
+#### Step 1: Turn off TLS versions below 1.2
 
 Equal rank with step 2. The order among them says nothing.
 
@@ -52,7 +58,7 @@ Equal rank with step 2. The order among them says nothing.
 
 Sources: rfc-6176, rfc-7568, rfc-8996, rfc-9325, rfc-10024, node-tls, listed at the end.
 
-### Step 2: Replace MD5, SHA-1 and older hashes
+#### Step 2: Replace MD5, SHA-1 and older hashes
 
 Equal rank with step 1. The order among them says nothing.
 
@@ -93,7 +99,7 @@ Equal rank with step 1. The order among them says nothing.
 
 Sources: nist-sp-800-63b, nist-sha-1, rfc-2104, rfc-6149, rfc-6150, rfc-6151, rfc-7914, rfc-9106, node-crypto, listed at the end.
 
-### Step 3: Use a hybrid post-quantum key exchange in TLS
+#### Step 3: Use a hybrid post-quantum key exchange in TLS
 
 Equal rank with steps 4 and 5. The order among them says nothing.
 
@@ -131,7 +137,7 @@ Equal rank with steps 4 and 5. The order among them says nothing.
 
 Sources: nist-fips-203, nist-ir-8547, rfc-10024, openssl-3.5, nginx-ssl, listed at the end.
 
-### Step 4: Keep the hybrid first and plan the end of the classical fallback
+#### Step 4: Keep the hybrid first and plan the end of the classical fallback
 
 Equal rank with steps 3 and 5. The order among them says nothing.
 
@@ -165,7 +171,7 @@ Equal rank with steps 3 and 5. The order among them says nothing.
 
 Sources: nist-fips-203, nist-ir-8547, rfc-10024, rfc-10042, nginx-ssl, listed at the end.
 
-### Step 5: Use a hybrid with ML-KEM for encryption and key agreement in your code
+#### Step 5: Use a hybrid with ML-KEM for encryption and key agreement in your code
 
 Equal rank with steps 3 and 4. The order among them says nothing.
 
@@ -206,7 +212,7 @@ Equal rank with steps 3 and 4. The order among them says nothing.
 
 Sources: nist-fips-203, nist-ir-8547, nist-sp-800-227, nist-sp-800-57, rfc-9936, draft-hpke-pq, node-crypto, node-webcrypto, node-24-webcrypto, listed at the end.
 
-### Step 6: Prepare signed tokens with ML-DSA
+#### Step 6: Prepare signed tokens with ML-DSA
 
 Equal rank with step 7. The order among them says nothing.
 
@@ -244,7 +250,7 @@ Equal rank with step 7. The order among them says nothing.
 
 Sources: nist-fips-204, nist-ir-8547, rfc-7518, rfc-9964, listed at the end.
 
-### Step 7: Prepare signatures with ML-DSA
+#### Step 7: Prepare signatures with ML-DSA
 
 Equal rank with step 6. The order among them says nothing.
 
@@ -281,7 +287,7 @@ Equal rank with step 6. The order among them says nothing.
 
 Sources: nist-fips-204, nist-fips-205, nist-ir-8547, pyca-changes, listed at the end.
 
-### Step 8: Find out what these keys are for
+#### Step 8: Find out what these keys are for
 
 Not ranked. Do it when it helps you with another step.
 
@@ -315,13 +321,7 @@ Not ranked. Do it when it helps you with another step.
 
 Sources: nist-fips-203, nist-fips-204, nist-ir-8547, listed at the end.
 
-## Other weaknesses
-
-- Other weaknesses, such as injection, missing access checks and leaked keys, were not checked: Opengrep is not installed. To install it:
--   curl -fL -o \~/.local/bin/opengrep https:/\/github.com/opengrep/opengrep/releases/download/v2.2.0/opengrep\_linux\_x86 &amp;&amp; echo "c5c4eaa125fb86348107e90faedee4fb8dfcd69b02eede3d035a7dd798e73a74 \$HOME/.local/bin/opengrep" \| sha256sum -c &amp;&amp; chmod 755 \~/.local/bin/opengrep
-- Then name a folder with rules: --general-rules FOLDER. See docs/general-check.md in the source checkout.
-
-## Every result
+### Every result
 
 - deploy/nginx.conf, line 5, column 5: **ECDH**, quantum-vulnerable, purpose key-exchange-or-encryption. Found as ssl\_ciphers. (C-b34cd05a2a225ac0)
 - deploy/nginx.conf, line 5, column 5: **RSA**, quantum-vulnerable, purpose key-exchange-or-encryption. Found as ssl\_ciphers. The same setting also allows it for signatures. (C-397182e27bfb6f7f)
@@ -335,11 +335,11 @@ Sources: nist-fips-203, nist-fips-204, nist-ir-8547, listed at the end.
 - src/session.ts, line 6, column 10: **RSA**, quantum-vulnerable, purpose signature. Found as jsonwebtoken.sign. (C-5cd80edd939362d0)
 - src/session.ts, line 13, column 10: **RSA**, quantum-vulnerable, purpose signature. Found as jsonwebtoken.verify. (C-74faffa11d561f95)
 
-## Results in test code
+### Results in test code
 
 - tests/notes.test.ts, line 6, column 33: **MD5**, outdated, purpose unknown. Found as crypto.createHash. The author may not mean this for security. The code does not say so. (C-54f16fbc1ef9664a)
 
-## Inventory
+### Inventory
 
 All cryptography that was seen, also what needs no change.
 
@@ -355,27 +355,26 @@ All cryptography that was seen, also what needs no change.
 - X25519: 1 use, quantum-vulnerable
 - X25519MLKEM768: 1 use, post-quantum
 
-## Hints
+### Hints
 
 Worth a look, but not results, because no use or no algorithm was visible.
 
 - deploy/nginx.conf, line 2: OpenSSL default groups, The result depends on the installed version.
 - package.json, line 6: jsonwebtoken, a package that can do cryptography is listed
 
-## Not examined, or only in part
+## Not read, or not judged
 
-- 1 neither code nor known settings
+- 1 file left out on purpose: neither code nor known settings
 
 ## Limits
 
-- This scan looks at the use of cryptography only. It is not a check for other vulnerabilities.
 - Each result is an observation by BlackScope, not a confirmed vulnerability. A person has to decide.
+- Nothing found does not mean that nothing is there. BlackScope knows certain frameworks and kinds of weaknesses, and it does not see how the program runs.
+- Files that were skipped or read only in part can hold more.
+- A result that is missing from a later scan is not present in that scan. That does not show that it was fixed.
 - A post-quantum algorithm is listed when the code names it. Whether the installed library can use it was not tried.
-- Nothing found does not mean that nothing is there. Skipped files were not looked at.
-- Names are followed inside one file. An algorithm chosen in another file, by a setting or at run time is not seen, or is listed as unknown.
 - Code that calls cryptography through a library or a framework without a rule here is not seen.
 - Hints are packages and imports without a visible use. They are not results.
-- A result that is missing from a later scan is not present in that scan. That does not show that it was fixed.
 
 ## Sources
 

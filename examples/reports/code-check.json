@@ -11,807 +11,818 @@
     "brief.txt"
   ],
   "complete": true,
+  "cryptography": {
+    "hints": [
+      {
+        "certainty": "hint",
+        "kind": "library-default",
+        "language": "nginx",
+        "line": 2,
+        "name": "OpenSSL default groups",
+        "note": "The result depends on the installed version.",
+        "path": "deploy/nginx.conf"
+      },
+      {
+        "certainty": "hint",
+        "kind": "dependency",
+        "language": "javascript",
+        "line": 6,
+        "name": "jsonwebtoken",
+        "note": null,
+        "path": "package.json"
+      }
+    ],
+    "inventory": [
+      {
+        "algorithm": "AES",
+        "classes": [],
+        "places": [
+          {
+            "api": "ssl_ciphers",
+            "column": 5,
+            "line": 5,
+            "note": null,
+            "path": "deploy/nginx.conf"
+          },
+          {
+            "api": "crypto.createCipheriv",
+            "column": 18,
+            "line": 7,
+            "note": null,
+            "path": "src/notes.ts"
+          }
+        ],
+        "uses": 2
+      },
+      {
+        "algorithm": "EC",
+        "classes": [
+          "quantum-vulnerable"
+        ],
+        "places": [
+          {
+            "api": "cryptography.hazmat.primitives.asymmetric.ec.generate_private_key",
+            "column": 12,
+            "line": 8,
+            "note": null,
+            "path": "reports/weekly.py"
+          }
+        ],
+        "uses": 1
+      },
+      {
+        "algorithm": "ECDH",
+        "classes": [
+          "quantum-vulnerable"
+        ],
+        "places": [
+          {
+            "api": "ssl_ciphers",
+            "column": 5,
+            "line": 5,
+            "note": null,
+            "path": "deploy/nginx.conf"
+          }
+        ],
+        "uses": 1
+      },
+      {
+        "algorithm": "ECDSA",
+        "classes": [
+          "quantum-vulnerable"
+        ],
+        "places": [
+          {
+            "api": "cryptography.hazmat.primitives.asymmetric.ec.EllipticCurvePrivateKey.sign",
+            "column": 12,
+            "line": 12,
+            "note": null,
+            "path": "reports/weekly.py"
+          }
+        ],
+        "uses": 1
+      },
+      {
+        "algorithm": "MD5",
+        "classes": [
+          "outdated"
+        ],
+        "places": [
+          {
+            "api": "crypto.createHash",
+            "column": 10,
+            "line": 13,
+            "note": "The author may not mean this for security. The code does not say so.",
+            "path": "src/notes.ts"
+          },
+          {
+            "api": "crypto.createHash",
+            "column": 33,
+            "line": 6,
+            "note": "The author may not mean this for security. The code does not say so.",
+            "path": "tests/notes.test.ts"
+          }
+        ],
+        "uses": 2
+      },
+      {
+        "algorithm": "RSA",
+        "classes": [
+          "quantum-vulnerable"
+        ],
+        "places": [
+          {
+            "api": "ssl_ciphers",
+            "column": 5,
+            "line": 5,
+            "note": "The same setting also allows it for signatures.",
+            "path": "deploy/nginx.conf"
+          },
+          {
+            "api": "crypto.publicEncrypt",
+            "column": 53,
+            "line": 9,
+            "note": null,
+            "path": "src/notes.ts"
+          },
+          {
+            "api": "jsonwebtoken.sign",
+            "column": 10,
+            "line": 6,
+            "note": null,
+            "path": "src/session.ts"
+          },
+          {
+            "api": "jsonwebtoken.verify",
+            "column": 10,
+            "line": 13,
+            "note": null,
+            "path": "src/session.ts"
+          }
+        ],
+        "uses": 4
+      },
+      {
+        "algorithm": "TLS 1.1",
+        "classes": [
+          "outdated"
+        ],
+        "places": [
+          {
+            "api": "https.createServer.minVersion",
+            "column": 9,
+            "line": 10,
+            "note": null,
+            "path": "src/server.ts"
+          }
+        ],
+        "uses": 1
+      },
+      {
+        "algorithm": "TLS 1.2",
+        "classes": [],
+        "places": [
+          {
+            "api": "ssl_protocols",
+            "column": 5,
+            "line": 4,
+            "note": null,
+            "path": "deploy/nginx.conf"
+          }
+        ],
+        "uses": 1
+      },
+      {
+        "algorithm": "TLS 1.3",
+        "classes": [],
+        "places": [
+          {
+            "api": "ssl_protocols",
+            "column": 5,
+            "line": 4,
+            "note": null,
+            "path": "deploy/nginx.conf"
+          }
+        ],
+        "uses": 1
+      },
+      {
+        "algorithm": "X25519",
+        "classes": [
+          "quantum-vulnerable"
+        ],
+        "places": [
+          {
+            "api": "https.createServer.ecdhCurve",
+            "column": 9,
+            "line": 11,
+            "note": "It may be a fallback for older clients. Keep the hybrid first, and remove this when clients allow it.",
+            "path": "src/server.ts"
+          }
+        ],
+        "uses": 1
+      },
+      {
+        "algorithm": "X25519MLKEM768",
+        "classes": [
+          "post-quantum"
+        ],
+        "places": [
+          {
+            "api": "https.createServer.ecdhCurve",
+            "column": 9,
+            "line": 11,
+            "note": null,
+            "path": "src/server.ts"
+          }
+        ],
+        "uses": 1
+      }
+    ],
+    "items": [
+      {
+        "algorithm": "ECDH",
+        "api": "ssl_ciphers",
+        "certainty": "found-in-code",
+        "classes": [
+          "quantum-vulnerable"
+        ],
+        "column": 5,
+        "id": "C-b34cd05a2a225ac0",
+        "language": "nginx",
+        "line": 5,
+        "note": null,
+        "parameters": {},
+        "path": "deploy/nginx.conf",
+        "purpose": "key-exchange-or-encryption",
+        "recommendations": [
+          "hybrid-key-exchange-tls"
+        ],
+        "test_code": false
+      },
+      {
+        "algorithm": "RSA",
+        "api": "ssl_ciphers",
+        "certainty": "found-in-code",
+        "classes": [
+          "quantum-vulnerable"
+        ],
+        "column": 5,
+        "id": "C-397182e27bfb6f7f",
+        "language": "nginx",
+        "line": 5,
+        "note": "The same setting also allows it for signatures.",
+        "parameters": {},
+        "path": "deploy/nginx.conf",
+        "purpose": "key-exchange-or-encryption",
+        "recommendations": [
+          "hybrid-key-exchange-tls"
+        ],
+        "test_code": false
+      },
+      {
+        "algorithm": "EC",
+        "api": "cryptography.hazmat.primitives.asymmetric.ec.generate_private_key",
+        "certainty": "found-in-code",
+        "classes": [
+          "quantum-vulnerable"
+        ],
+        "column": 12,
+        "id": "C-62a419a811c745c8",
+        "language": "python",
+        "line": 8,
+        "note": null,
+        "parameters": {
+          "curve": "P-256"
+        },
+        "path": "reports/weekly.py",
+        "purpose": "unknown",
+        "recommendations": [
+          "find-out-purpose"
+        ],
+        "test_code": false
+      },
+      {
+        "algorithm": "ECDSA",
+        "api": "cryptography.hazmat.primitives.asymmetric.ec.EllipticCurvePrivateKey.sign",
+        "certainty": "found-in-code",
+        "classes": [
+          "quantum-vulnerable"
+        ],
+        "column": 12,
+        "id": "C-e48fee08aae58196",
+        "language": "python",
+        "line": 12,
+        "note": null,
+        "parameters": {
+          "signature_hash": "SHA-2"
+        },
+        "path": "reports/weekly.py",
+        "purpose": "signature",
+        "recommendations": [
+          "post-quantum-signatures"
+        ],
+        "test_code": false
+      },
+      {
+        "algorithm": "RSA",
+        "api": "crypto.publicEncrypt",
+        "certainty": "found-in-code",
+        "classes": [
+          "quantum-vulnerable"
+        ],
+        "column": 53,
+        "id": "C-8a747e2d5b124702",
+        "language": "typescript",
+        "line": 9,
+        "note": null,
+        "parameters": {},
+        "path": "src/notes.ts",
+        "purpose": "key-exchange-or-encryption",
+        "recommendations": [
+          "hybrid-encryption-in-code"
+        ],
+        "test_code": false
+      },
+      {
+        "algorithm": "MD5",
+        "api": "crypto.createHash",
+        "certainty": "found-in-code",
+        "classes": [
+          "outdated"
+        ],
+        "column": 10,
+        "id": "C-e46a9a06df95ec25",
+        "language": "typescript",
+        "line": 13,
+        "note": "The author may not mean this for security. The code does not say so.",
+        "parameters": {},
+        "path": "src/notes.ts",
+        "purpose": "unknown",
+        "recommendations": [
+          "replace-old-hash"
+        ],
+        "test_code": false
+      },
+      {
+        "algorithm": "TLS 1.1",
+        "api": "https.createServer.minVersion",
+        "certainty": "found-in-code",
+        "classes": [
+          "outdated"
+        ],
+        "column": 9,
+        "id": "C-0c7b96735fb9a90f",
+        "language": "typescript",
+        "line": 10,
+        "note": null,
+        "parameters": {},
+        "path": "src/server.ts",
+        "purpose": "key-exchange-or-encryption",
+        "recommendations": [
+          "replace-old-tls-version"
+        ],
+        "test_code": false
+      },
+      {
+        "algorithm": "X25519",
+        "api": "https.createServer.ecdhCurve",
+        "certainty": "found-in-code",
+        "classes": [
+          "quantum-vulnerable"
+        ],
+        "column": 9,
+        "id": "C-2d0cbf2417e8040b",
+        "language": "typescript",
+        "line": 11,
+        "note": "It may be a fallback for older clients. Keep the hybrid first, and remove this when clients allow it.",
+        "parameters": {},
+        "path": "src/server.ts",
+        "purpose": "key-exchange-or-encryption",
+        "recommendations": [
+          "keep-hybrid-drop-fallback"
+        ],
+        "test_code": false
+      },
+      {
+        "algorithm": "X25519MLKEM768",
+        "api": "https.createServer.ecdhCurve",
+        "certainty": "found-in-code",
+        "classes": [
+          "post-quantum"
+        ],
+        "column": 9,
+        "id": "C-3be7eb868a142ebc",
+        "language": "typescript",
+        "line": 11,
+        "note": null,
+        "parameters": {},
+        "path": "src/server.ts",
+        "purpose": "key-exchange-or-encryption",
+        "recommendations": [],
+        "test_code": false
+      },
+      {
+        "algorithm": "RSA",
+        "api": "jsonwebtoken.sign",
+        "certainty": "found-in-code",
+        "classes": [
+          "quantum-vulnerable"
+        ],
+        "column": 10,
+        "id": "C-5cd80edd939362d0",
+        "language": "typescript",
+        "line": 6,
+        "note": null,
+        "parameters": {},
+        "path": "src/session.ts",
+        "purpose": "signature",
+        "recommendations": [
+          "post-quantum-tokens"
+        ],
+        "test_code": false
+      },
+      {
+        "algorithm": "RSA",
+        "api": "jsonwebtoken.verify",
+        "certainty": "found-in-code",
+        "classes": [
+          "quantum-vulnerable"
+        ],
+        "column": 10,
+        "id": "C-74faffa11d561f95",
+        "language": "typescript",
+        "line": 13,
+        "note": null,
+        "parameters": {},
+        "path": "src/session.ts",
+        "purpose": "signature",
+        "recommendations": [
+          "post-quantum-tokens"
+        ],
+        "test_code": false
+      },
+      {
+        "algorithm": "MD5",
+        "api": "crypto.createHash",
+        "certainty": "found-in-code",
+        "classes": [
+          "outdated"
+        ],
+        "column": 33,
+        "id": "C-54f16fbc1ef9664a",
+        "language": "typescript",
+        "line": 6,
+        "note": "The author may not mean this for security. The code does not say so.",
+        "parameters": {},
+        "path": "tests/notes.test.ts",
+        "purpose": "unknown",
+        "recommendations": [
+          "replace-old-hash"
+        ],
+        "test_code": true
+      }
+    ],
+    "recommendations": [
+      {
+        "also_change": [
+          "Partners, devices and old clients that only speak the old version must be updated or will no longer connect.",
+          "Look for the same setting in load balancers, proxies and hosting panels in front of this code."
+        ],
+        "avoid": [
+          "Do not lower the security level of the library to keep an old client working.",
+          "Do not turn off certificate checks to make a connection work."
+        ],
+        "check": "Connect with TLS 1.2 and TLS 1.3 and confirm that both work. Then connect with TLS 1.1 and confirm that it is refused. For a server, with OpenSSL: openssl s_client -connect HOST:443 -tls1_1 -cipher 'DEFAULT:@SECLEVEL=0' must show Cipher is (NONE). For a client, use a test server of your own. Do the same before the change. If the connection was already refused then, this test shows nothing about your change, so also read the setting itself.",
+        "first_step": "Find out who still connects with an old version. If no log shows it, write the version of each connection to a log for a while. Then set the lowest version to TLS 1.2 in a test system.",
+        "found": "TLS 1.1 in 1 place in 1 file (JavaScript and TypeScript).",
+        "id": "replace-old-tls-version",
+        "items": [
+          "C-0c7b96735fb9a90f"
+        ],
+        "libraries": [
+          "JavaScript and TypeScript: In Node.js, set minVersion to 'TLSv1.2' or remove the option, because that is the default. Remove secureProtocol, which cannot stand next to minVersion, and maxVersion if it names an old version. This is the same in a server and a client. getProtocol() of the connected socket shows what is in use."
+        ],
+        "order": 1,
+        "replacement": "TLS 1.3, with TLS 1.2 as the lowest version for partners that cannot do 1.3 yet. The post-quantum hybrid groups exist for TLS 1.3 only.",
+        "sources": [
+          "rfc-6176",
+          "rfc-7568",
+          "rfc-8996",
+          "rfc-9325",
+          "rfc-10024",
+          "node-tls"
+        ],
+        "tied_with": [
+          "replace-old-hash"
+        ],
+        "title": "Turn off TLS versions below 1.2",
+        "why": "SSL 2.0, SSL 3.0, TLS 1.0 and TLS 1.1 must no longer be used, because attacks on them are known today."
+      },
+      {
+        "also_change": [
+          "Stored values must be calculated again from the original data.",
+          "Passwords: replace the value at the next login. Set a date after which the old values of everybody who did not log in are deleted, and those people choose a new password.",
+          "The result is longer: 32 bytes instead of 16 for MD5 or 20 for SHA-1. Check database columns and file formats.",
+          "Everybody who compares the value must change at the same time, or accept both for a while.",
+          "Values already sent out, such as signed links, cannot be calculated again. Set a date after which the old value is refused. Until then the scan still reports the place that checks it.",
+          "If a protocol or file format fixes the hash, it changes only with that protocol."
+        ],
+        "avoid": [
+          "Do not cut the new value to the old length.",
+          "Do not use SHA-256 alone for passwords, and do not use one salt for all of them.",
+          "Do not mark a use as not for security just to silence a result.",
+          "Do not replace AES-256 or SHA-2 because of quantum computers. They need no replacement."
+        ],
+        "check": "Run the tests that compare stored values. Search for places that still expect 32 or 40 hexadecimal characters.",
+        "first_step": "For each place, write down what the hash is for: passwords, a signature with a secret, a check against tampering, a name for a cache entry, or something a protocol fixes. Change the first three first.",
+        "found": "MD5 in 2 places in 2 files (JavaScript and TypeScript). 1 of them in test code.",
+        "id": "replace-old-hash",
+        "items": [
+          "C-e46a9a06df95ec25",
+          "C-54f16fbc1ef9664a"
+        ],
+        "libraries": [
+          "JavaScript and TypeScript: In Node.js, crypto.createHash('sha256'). With a secret: crypto.createHmac('sha256', secret), compared with crypto.timingSafeEqual, which needs two values of the same length. For passwords: crypto.scrypt(password, crypto.randomBytes(16), 32, { N: 2 ** 14, r: 8, p: 1 }, callback) with a new salt for each password. Store the salt, N, r and p with the value. Choose N as high as your server can bear. Above 2 ** 14 it needs more memory: maxmem: 2 * 128 * N * r."
+        ],
+        "order": 1,
+        "replacement": "SHA-256. If a secret goes into the hash, for example to sign a link, use HMAC with SHA-256: with a plain hash of secret and text, somebody who does not know the secret can make a valid value for a longer text. For stored passwords a plain hash is the wrong tool: use a password hashing function such as scrypt or Argon2id.",
+        "sources": [
+          "nist-sp-800-63b",
+          "nist-sha-1",
+          "rfc-2104",
+          "rfc-6149",
+          "rfc-6150",
+          "rfc-6151",
+          "rfc-7914",
+          "rfc-9106",
+          "node-crypto"
+        ],
+        "tied_with": [
+          "replace-old-tls-version"
+        ],
+        "title": "Replace MD5, SHA-1 and older hashes",
+        "why": "Two different inputs with the same MD5 or SHA-1 value can be made today, so these hashes cannot show that data is unchanged."
+      },
+      {
+        "also_change": [
+          "Both sides must support the group. Until the partner does, the connection uses the classical group.",
+          "TLS 1.3 must be allowed. TLS 1.2 cannot use these groups.",
+          "The first message grows by about 1200 bytes and the answer by about 1100. Test through your firewalls and proxies.",
+          "A load balancer or content network in front of this code ends the connection, so it needs the change too."
+        ],
+        "avoid": [
+          "Do not drop the classical half of the hybrid without a reason. It still protects you if a flaw is found in the newer half.",
+          "Do not use the names with Kyber768Draft00. They are obsolete.",
+          "Do not replace AES-256 or SHA-2 because of quantum computers. They need no replacement."
+        ],
+        "check": "Connect with OpenSSL 3.5 or later: openssl s_client -connect HOST:443 must print X25519MLKEM768 as the negotiated group. A connection with X25519 only must still work while you support older partners.",
+        "first_step": "Find out which OpenSSL, Node.js, Go or Java version runs in production. In many cases an update and the removal of a fixed list of curves is the whole change.",
+        "found": "ECDH and RSA in 2 places in 1 file (nginx).",
+        "id": "hybrid-key-exchange-tls",
+        "items": [
+          "C-b34cd05a2a225ac0",
+          "C-397182e27bfb6f7f"
+        ],
+        "libraries": [
+          "nginx: With OpenSSL 3.5 or later: ssl_ecdh_curve \"X25519MLKEM768 / X25519:prime256v1\"; and TLSv1.3 in ssl_protocols. nginx -V shows the OpenSSL version."
+        ],
+        "order": 2,
+        "replacement": "TLS 1.3 with the group X25519MLKEM768 first. It joins X25519 with ML-KEM-768. Keep X25519 and P-256 after it for partners that cannot do it yet.",
+        "sources": [
+          "nist-fips-203",
+          "nist-ir-8547",
+          "rfc-10024",
+          "openssl-3.5",
+          "nginx-ssl"
+        ],
+        "tied_with": [
+          "keep-hybrid-drop-fallback",
+          "hybrid-encryption-in-code"
+        ],
+        "title": "Use a hybrid post-quantum key exchange in TLS",
+        "why": "Somebody can record this traffic now and read it later, once a large quantum computer exists."
+      },
+      {
+        "also_change": [
+          "Clients that cannot do the hybrid will no longer connect once the classical entries are gone. Tell them before.",
+          "With TLS 1.2 an ECDSA certificate needs its curve in the list, so remove that curve only together with TLS 1.2."
+        ],
+        "avoid": [
+          "Do not remove the classical entries at once. Older partners may still need them.",
+          "Do not remove the hybrid if an old client has trouble with it. Update the client."
+        ],
+        "check": "Connect with a current client and confirm that the hybrid is used. After the removal, confirm that a client with classical methods only is refused.",
+        "first_step": "Measure how many connections still use the classical entries, for example by logging the negotiated group or key exchange.",
+        "found": "X25519 in 1 place in 1 file (JavaScript and TypeScript).",
+        "id": "keep-hybrid-drop-fallback",
+        "items": [
+          "C-2d0cbf2417e8040b"
+        ],
+        "libraries": [
+          "JavaScript and TypeScript: Leave the order as it is, with the hybrid first."
+        ],
+        "order": 2,
+        "replacement": "Nothing new is needed. The setting already offers a post-quantum hybrid, such as one with ML-KEM-768. Keep it first, and remove the classical entries beside it when your clients allow that.",
+        "sources": [
+          "nist-fips-203",
+          "nist-ir-8547",
+          "rfc-10024",
+          "rfc-10042",
+          "nginx-ssl"
+        ],
+        "tied_with": [
+          "hybrid-key-exchange-tls",
+          "hybrid-encryption-in-code"
+        ],
+        "title": "Keep the hybrid first and plan the end of the classical fallback",
+        "why": "Connections that fall back to the classical method can be recorded now and read later, once a large quantum computer exists."
+      },
+      {
+        "also_change": [
+          "Stored data: decrypt it with the old key, encrypt it again in the new way, then remove the old copies, also in backups. Copies that somebody else already took cannot be repaired.",
+          "The protocol: ML-KEM is not a drop-in for RSA encryption or Diffie-Hellman. The receiver publishes a key, the sender gets a shared secret and a ciphertext, and sends the ciphertext along.",
+          "Sizes: the hybrid of ML-KEM-768 and X25519 has a public key of 1216 bytes and a ciphertext of 1120. ML-KEM-768 alone has 1184 and 1088. RSA with 2048 bits has 256. Leave room for the encrypted data and the 16 bytes of its check value as well. Base64 makes everything a third longer. Check columns, headers and message limits.",
+          "Everybody who sends to this key needs the new public key.",
+          "The real private key: its owner makes it outside the project and decides where it is kept and who has a copy. Whoever loses it loses the data.",
+          "If the same key also signs, make a separate key for signatures and plan that change as its own step."
+        ],
+        "avoid": [
+          "Do not write your own version of an algorithm or of the step that joins two keys. Use a maintained library.",
+          "Do not drop the classical half of the hybrid without a reason. It still protects you if a flaw is found in the newer half.",
+          "Do not delete the old private key before all stored data is converted and checked.",
+          "Do not replace AES-256 or SHA-2 because of quantum computers. They need no replacement.",
+          "Do not print, copy or commit private keys while you work."
+        ],
+        "check": "Encrypt on one side and decrypt on the other. Change one byte and confirm that it fails. Confirm that nothing writes the old format any more and that old data can still be read until it is converted.",
+        "first_step": "Write down what is encrypted to this key and how long it must stay secret. Start with stored data that must stay secret for years.",
+        "found": "RSA in 1 place in 1 file (JavaScript and TypeScript).",
+        "id": "hybrid-encryption-in-code",
+        "items": [
+          "C-8a747e2d5b124702"
+        ],
+        "libraries": [
+          "JavaScript and TypeScript: The ready hybrid is 'MLKEM768-X25519' in the Web Crypto of Node.js, from 24.22.0 and 26.10.0, still marked as in development. encapsulateBits gives a shared secret of 32 bytes for AES-256 and a ciphertext to send along. The functions are asynchronous, so the callers change too. The TypeScript types may not know them yet. If the type check fails, declare encapsulateBits and decapsulateBits for SubtleCrypto in a .d.ts file of the project, and do not turn the check off. This is not the HPKE format, so the Python package cryptography cannot open what it makes. If two languages share the data, choose a library that does HPKE in both and test it first. crypto.encapsulate with 'ml-kem-768' is ML-KEM alone, without the classical half, so it is not a replacement for the hybrid."
+        ],
+        "order": 2,
+        "replacement": "A ready hybrid of ML-KEM-768 and a classical algorithm from a maintained library, then AES-256 in GCM mode for the data. ML-KEM itself is final. The general format for such hybrids, HPKE with ML-KEM, was still a draft on the date checked, so store the version of the format with the data. If this code only protects a connection, use TLS 1.3 with a hybrid group in place of your own exchange.",
+        "sources": [
+          "nist-fips-203",
+          "nist-ir-8547",
+          "nist-sp-800-227",
+          "nist-sp-800-57",
+          "rfc-9936",
+          "draft-hpke-pq",
+          "node-crypto",
+          "node-webcrypto",
+          "node-24-webcrypto"
+        ],
+        "tied_with": [
+          "hybrid-key-exchange-tls",
+          "keep-hybrid-drop-fallback"
+        ],
+        "title": "Use a hybrid with ML-KEM for encryption and key agreement in your code",
+        "why": "Data that somebody copies now can be opened later, once a large quantum computer exists."
+      },
+      {
+        "also_change": [
+          "Everybody who checks tokens must accept the new algorithm and have the new public key before the first token is signed with it.",
+          "Tokens already issued stay valid until they expire. Keep the old public key until then, and no longer. Meanwhile, check each kind with its own key and a list of exactly one algorithm.",
+          "Size: the signature has 3309 bytes, more in the token. That is too large for many cookies and close to header limits. Test your proxies."
+        ],
+        "avoid": [
+          "Do not let the token choose its algorithm. Accept only the one you expect.",
+          "Do not change only the name of the algorithm. The key must fit it.",
+          "Do not use a public key or a password as an HMAC key.",
+          "Do not write your own version of an algorithm or of the step that joins two keys. Use a maintained library."
+        ],
+        "check": "Make a real token with your library first. If it refuses the new name, the change is not possible yet. Then check a new token with every party that reads tokens. Confirm that a changed token and a token with another algorithm are refused.",
+        "first_step": "Read in the documentation of your token library whether it supports RFC 9964. If it does not, plan the change and keep the library up to date.",
+        "found": "RSA in 2 places in 1 file (JavaScript and TypeScript).",
+        "id": "post-quantum-tokens",
+        "items": [
+          "C-5cd80edd939362d0",
+          "C-74faffa11d561f95"
+        ],
+        "libraries": [
+          "JavaScript and TypeScript: The algorithm name is set where the token is signed and in the list of accepted names where it is checked."
+        ],
+        "order": 4,
+        "replacement": "ML-DSA-65, with the algorithm name \"ML-DSA-65\" of RFC 9964. If the same party signs and checks, HMAC with SHA-256 needs no public key and no change for quantum computers. It needs its own random secret of at least 32 bytes in place of the key pair.",
+        "sources": [
+          "nist-fips-204",
+          "nist-ir-8547",
+          "rfc-7518",
+          "rfc-9964"
+        ],
+        "tied_with": [
+          "post-quantum-signatures"
+        ],
+        "title": "Prepare signed tokens with ML-DSA",
+        "why": "A large quantum computer could forge signed tokens, but only from the day it exists, so short-lived tokens are less urgent."
+      },
+      {
+        "also_change": [
+          "Everybody who checks the signature needs the new public key and a library that knows ML-DSA.",
+          "Signatures that must stay valid for years must be made again, or be stored with proof of when they were made.",
+          "Sizes: ML-DSA-65 has a public key of 1952 bytes and a signature of 3309. Check columns and message limits."
+        ],
+        "avoid": [
+          "Do not write your own version of an algorithm or of the step that joins two keys. Use a maintained library.",
+          "Do not stop accepting the old kind before every signer has changed.",
+          "Do not print, copy or commit private keys while you work.",
+          "Do not replace AES-256 or SHA-2 because of quantum computers. They need no replacement."
+        ],
+        "check": "Sign and check test data on both sides. Change one byte and confirm that it is refused. Confirm that old signatures are still accepted as long as you planned.",
+        "first_step": "Find every place that checks these signatures. Teach those places to accept the old and the new kind before anybody signs with the new one.",
+        "found": "ECDSA in 1 place in 1 file (Python).",
+        "id": "post-quantum-signatures",
+        "items": [
+          "C-e48fee08aae58196"
+        ],
+        "libraries": [
+          "Python: cryptography 48.0.0 or later: MLDSA65PrivateKey in cryptography.hazmat.primitives.asymmetric.mldsa."
+        ],
+        "order": 4,
+        "replacement": "ML-DSA-65 for most uses. SLH-DSA if larger signatures are acceptable and you want one that depends only on hash functions.",
+        "sources": [
+          "nist-fips-204",
+          "nist-fips-205",
+          "nist-ir-8547",
+          "pyca-changes"
+        ],
+        "tied_with": [
+          "post-quantum-tokens"
+        ],
+        "title": "Prepare signatures with ML-DSA",
+        "why": "A large quantum computer could forge these signatures, but only from the day it exists."
+      },
+      {
+        "also_change": [
+          "Until you know, treat it as encryption. That is the careful choice.",
+          "A key used for both purposes should become two keys."
+        ],
+        "avoid": [
+          "Do not guess from the name of the key.",
+          "Do not print, copy or commit private keys while you work."
+        ],
+        "check": "Scan again after the code shows the use. If the scan still cannot see it, keep the answer in a findings record. Make it first with blackscope findings init and findings import, as docs/crypto-scan.md shows under Track a fix. The items there have their own IDs, which begin with F-. blackscope findings show FINDINGS_ID ITEM names the file. Then: blackscope findings confirm FINDINGS_ID ITEM --by NAME --reason 'what the key is for' --evidence REFERENCE",
+        "first_step": "Follow the key from the place shown to where it is used. Write down whether it encrypts, agrees on a key or signs, and for how long that matters.",
+        "found": "EC in 1 place in 1 file (Python).",
+        "id": "find-out-purpose",
+        "items": [
+          "C-62a419a811c745c8"
+        ],
+        "libraries": [
+          "Python: Look for calls that encrypt, decrypt, exchange, sign or verify with this key."
+        ],
+        "order": 5,
+        "replacement": "It depends on the answer. For encryption or key exchange: a hybrid with ML-KEM-768, and it comes before all signatures. For signatures: ML-DSA-65, and first where the key must be trusted for many years.",
+        "sources": [
+          "nist-fips-203",
+          "nist-fips-204",
+          "nist-ir-8547"
+        ],
+        "tied_with": [],
+        "title": "Find out what these keys are for",
+        "why": "The scan sees a key or algorithm that a large quantum computer would break, but not what it is used for, and that decides how urgent it is."
+      }
+    ],
+    "summary": {
+      "classes": {
+        "outdated": 3,
+        "post-quantum": 1,
+        "quantum-vulnerable": 8,
+        "unknown": 0
+      },
+      "findings": 11,
+      "hints": 2,
+      "in_test_code": 1,
+      "purposes": {
+        "certificate": 0,
+        "key-exchange-or-encryption": 6,
+        "signature": 3,
+        "unknown": 3
+      }
+    }
+  },
   "date": "2026-01-05T09:17:00Z",
   "directory": "code_check",
   "findings_left_out": 0,
-  "general": {
-    "findings": 0,
-    "status": "not-installed",
-    "text": [
-      "Other weaknesses, such as injection, missing access checks and leaked keys, were not checked: Opengrep is not installed. To install it:",
-      "  curl -fL -o ~/.local/bin/opengrep https://github.com/opengrep/opengrep/releases/download/v2.2.0/opengrep_linux_x86 && echo \"c5c4eaa125fb86348107e90faedee4fb8dfcd69b02eede3d035a7dd798e73a74 $HOME/.local/bin/opengrep\" | sha256sum -c && chmod 755 ~/.local/bin/opengrep",
-      "Then name a folder with rules: --general-rules FOLDER. See docs/general-check.md in the source checkout."
-    ],
-    "version": null
-  },
-  "hints": [
-    {
-      "certainty": "hint",
-      "kind": "library-default",
-      "language": "nginx",
-      "line": 2,
-      "name": "OpenSSL default groups",
-      "note": "The result depends on the installed version.",
-      "path": "deploy/nginx.conf"
-    },
-    {
-      "certainty": "hint",
-      "kind": "dependency",
-      "language": "javascript",
-      "line": 6,
-      "name": "jsonwebtoken",
-      "note": null,
-      "path": "package.json"
-    }
-  ],
-  "inventory": [
-    {
-      "algorithm": "AES",
-      "classes": [],
-      "places": [
-        {
-          "api": "ssl_ciphers",
-          "column": 5,
-          "line": 5,
-          "note": null,
-          "path": "deploy/nginx.conf"
-        },
-        {
-          "api": "crypto.createCipheriv",
-          "column": 18,
-          "line": 7,
-          "note": null,
-          "path": "src/notes.ts"
-        }
-      ],
-      "uses": 2
-    },
-    {
-      "algorithm": "EC",
-      "classes": [
-        "quantum-vulnerable"
-      ],
-      "places": [
-        {
-          "api": "cryptography.hazmat.primitives.asymmetric.ec.generate_private_key",
-          "column": 12,
-          "line": 8,
-          "note": null,
-          "path": "reports/weekly.py"
-        }
-      ],
-      "uses": 1
-    },
-    {
-      "algorithm": "ECDH",
-      "classes": [
-        "quantum-vulnerable"
-      ],
-      "places": [
-        {
-          "api": "ssl_ciphers",
-          "column": 5,
-          "line": 5,
-          "note": null,
-          "path": "deploy/nginx.conf"
-        }
-      ],
-      "uses": 1
-    },
-    {
-      "algorithm": "ECDSA",
-      "classes": [
-        "quantum-vulnerable"
-      ],
-      "places": [
-        {
-          "api": "cryptography.hazmat.primitives.asymmetric.ec.EllipticCurvePrivateKey.sign",
-          "column": 12,
-          "line": 12,
-          "note": null,
-          "path": "reports/weekly.py"
-        }
-      ],
-      "uses": 1
-    },
-    {
-      "algorithm": "MD5",
-      "classes": [
-        "outdated"
-      ],
-      "places": [
-        {
-          "api": "crypto.createHash",
-          "column": 10,
-          "line": 13,
-          "note": "The author may not mean this for security. The code does not say so.",
-          "path": "src/notes.ts"
-        },
-        {
-          "api": "crypto.createHash",
-          "column": 33,
-          "line": 6,
-          "note": "The author may not mean this for security. The code does not say so.",
-          "path": "tests/notes.test.ts"
-        }
-      ],
-      "uses": 2
-    },
-    {
-      "algorithm": "RSA",
-      "classes": [
-        "quantum-vulnerable"
-      ],
-      "places": [
-        {
-          "api": "ssl_ciphers",
-          "column": 5,
-          "line": 5,
-          "note": "The same setting also allows it for signatures.",
-          "path": "deploy/nginx.conf"
-        },
-        {
-          "api": "crypto.publicEncrypt",
-          "column": 53,
-          "line": 9,
-          "note": null,
-          "path": "src/notes.ts"
-        },
-        {
-          "api": "jsonwebtoken.sign",
-          "column": 10,
-          "line": 6,
-          "note": null,
-          "path": "src/session.ts"
-        },
-        {
-          "api": "jsonwebtoken.verify",
-          "column": 10,
-          "line": 13,
-          "note": null,
-          "path": "src/session.ts"
-        }
-      ],
-      "uses": 4
-    },
-    {
-      "algorithm": "TLS 1.1",
-      "classes": [
-        "outdated"
-      ],
-      "places": [
-        {
-          "api": "https.createServer.minVersion",
-          "column": 9,
-          "line": 10,
-          "note": null,
-          "path": "src/server.ts"
-        }
-      ],
-      "uses": 1
-    },
-    {
-      "algorithm": "TLS 1.2",
-      "classes": [],
-      "places": [
-        {
-          "api": "ssl_protocols",
-          "column": 5,
-          "line": 4,
-          "note": null,
-          "path": "deploy/nginx.conf"
-        }
-      ],
-      "uses": 1
-    },
-    {
-      "algorithm": "TLS 1.3",
-      "classes": [],
-      "places": [
-        {
-          "api": "ssl_protocols",
-          "column": 5,
-          "line": 4,
-          "note": null,
-          "path": "deploy/nginx.conf"
-        }
-      ],
-      "uses": 1
-    },
-    {
-      "algorithm": "X25519",
-      "classes": [
-        "quantum-vulnerable"
-      ],
-      "places": [
-        {
-          "api": "https.createServer.ecdhCurve",
-          "column": 9,
-          "line": 11,
-          "note": "It may be a fallback for older clients. Keep the hybrid first, and remove this when clients allow it.",
-          "path": "src/server.ts"
-        }
-      ],
-      "uses": 1
-    },
-    {
-      "algorithm": "X25519MLKEM768",
-      "classes": [
-        "post-quantum"
-      ],
-      "places": [
-        {
-          "api": "https.createServer.ecdhCurve",
-          "column": 9,
-          "line": 11,
-          "note": null,
-          "path": "src/server.ts"
-        }
-      ],
-      "uses": 1
-    }
-  ],
-  "items": [
-    {
-      "algorithm": "ECDH",
-      "api": "ssl_ciphers",
-      "certainty": "found-in-code",
-      "classes": [
-        "quantum-vulnerable"
-      ],
-      "column": 5,
-      "id": "C-b34cd05a2a225ac0",
-      "language": "nginx",
-      "line": 5,
-      "note": null,
-      "parameters": {},
-      "path": "deploy/nginx.conf",
-      "purpose": "key-exchange-or-encryption",
-      "recommendations": [
-        "hybrid-key-exchange-tls"
-      ],
-      "test_code": false
-    },
-    {
-      "algorithm": "RSA",
-      "api": "ssl_ciphers",
-      "certainty": "found-in-code",
-      "classes": [
-        "quantum-vulnerable"
-      ],
-      "column": 5,
-      "id": "C-397182e27bfb6f7f",
-      "language": "nginx",
-      "line": 5,
-      "note": "The same setting also allows it for signatures.",
-      "parameters": {},
-      "path": "deploy/nginx.conf",
-      "purpose": "key-exchange-or-encryption",
-      "recommendations": [
-        "hybrid-key-exchange-tls"
-      ],
-      "test_code": false
-    },
-    {
-      "algorithm": "EC",
-      "api": "cryptography.hazmat.primitives.asymmetric.ec.generate_private_key",
-      "certainty": "found-in-code",
-      "classes": [
-        "quantum-vulnerable"
-      ],
-      "column": 12,
-      "id": "C-62a419a811c745c8",
-      "language": "python",
-      "line": 8,
-      "note": null,
-      "parameters": {
-        "curve": "P-256"
-      },
-      "path": "reports/weekly.py",
-      "purpose": "unknown",
-      "recommendations": [
-        "find-out-purpose"
-      ],
-      "test_code": false
-    },
-    {
-      "algorithm": "ECDSA",
-      "api": "cryptography.hazmat.primitives.asymmetric.ec.EllipticCurvePrivateKey.sign",
-      "certainty": "found-in-code",
-      "classes": [
-        "quantum-vulnerable"
-      ],
-      "column": 12,
-      "id": "C-e48fee08aae58196",
-      "language": "python",
-      "line": 12,
-      "note": null,
-      "parameters": {
-        "signature_hash": "SHA-2"
-      },
-      "path": "reports/weekly.py",
-      "purpose": "signature",
-      "recommendations": [
-        "post-quantum-signatures"
-      ],
-      "test_code": false
-    },
-    {
-      "algorithm": "RSA",
-      "api": "crypto.publicEncrypt",
-      "certainty": "found-in-code",
-      "classes": [
-        "quantum-vulnerable"
-      ],
-      "column": 53,
-      "id": "C-8a747e2d5b124702",
-      "language": "typescript",
-      "line": 9,
-      "note": null,
-      "parameters": {},
-      "path": "src/notes.ts",
-      "purpose": "key-exchange-or-encryption",
-      "recommendations": [
-        "hybrid-encryption-in-code"
-      ],
-      "test_code": false
-    },
-    {
-      "algorithm": "MD5",
-      "api": "crypto.createHash",
-      "certainty": "found-in-code",
-      "classes": [
-        "outdated"
-      ],
-      "column": 10,
-      "id": "C-e46a9a06df95ec25",
-      "language": "typescript",
-      "line": 13,
-      "note": "The author may not mean this for security. The code does not say so.",
-      "parameters": {},
-      "path": "src/notes.ts",
-      "purpose": "unknown",
-      "recommendations": [
-        "replace-old-hash"
-      ],
-      "test_code": false
-    },
-    {
-      "algorithm": "TLS 1.1",
-      "api": "https.createServer.minVersion",
-      "certainty": "found-in-code",
-      "classes": [
-        "outdated"
-      ],
-      "column": 9,
-      "id": "C-0c7b96735fb9a90f",
-      "language": "typescript",
-      "line": 10,
-      "note": null,
-      "parameters": {},
-      "path": "src/server.ts",
-      "purpose": "key-exchange-or-encryption",
-      "recommendations": [
-        "replace-old-tls-version"
-      ],
-      "test_code": false
-    },
-    {
-      "algorithm": "X25519",
-      "api": "https.createServer.ecdhCurve",
-      "certainty": "found-in-code",
-      "classes": [
-        "quantum-vulnerable"
-      ],
-      "column": 9,
-      "id": "C-2d0cbf2417e8040b",
-      "language": "typescript",
-      "line": 11,
-      "note": "It may be a fallback for older clients. Keep the hybrid first, and remove this when clients allow it.",
-      "parameters": {},
-      "path": "src/server.ts",
-      "purpose": "key-exchange-or-encryption",
-      "recommendations": [
-        "keep-hybrid-drop-fallback"
-      ],
-      "test_code": false
-    },
-    {
-      "algorithm": "X25519MLKEM768",
-      "api": "https.createServer.ecdhCurve",
-      "certainty": "found-in-code",
-      "classes": [
-        "post-quantum"
-      ],
-      "column": 9,
-      "id": "C-3be7eb868a142ebc",
-      "language": "typescript",
-      "line": 11,
-      "note": null,
-      "parameters": {},
-      "path": "src/server.ts",
-      "purpose": "key-exchange-or-encryption",
-      "recommendations": [],
-      "test_code": false
-    },
-    {
-      "algorithm": "RSA",
-      "api": "jsonwebtoken.sign",
-      "certainty": "found-in-code",
-      "classes": [
-        "quantum-vulnerable"
-      ],
-      "column": 10,
-      "id": "C-5cd80edd939362d0",
-      "language": "typescript",
-      "line": 6,
-      "note": null,
-      "parameters": {},
-      "path": "src/session.ts",
-      "purpose": "signature",
-      "recommendations": [
-        "post-quantum-tokens"
-      ],
-      "test_code": false
-    },
-    {
-      "algorithm": "RSA",
-      "api": "jsonwebtoken.verify",
-      "certainty": "found-in-code",
-      "classes": [
-        "quantum-vulnerable"
-      ],
-      "column": 10,
-      "id": "C-74faffa11d561f95",
-      "language": "typescript",
-      "line": 13,
-      "note": null,
-      "parameters": {},
-      "path": "src/session.ts",
-      "purpose": "signature",
-      "recommendations": [
-        "post-quantum-tokens"
-      ],
-      "test_code": false
-    },
-    {
-      "algorithm": "MD5",
-      "api": "crypto.createHash",
-      "certainty": "found-in-code",
-      "classes": [
-        "outdated"
-      ],
-      "column": 33,
-      "id": "C-54f16fbc1ef9664a",
-      "language": "typescript",
-      "line": 6,
-      "note": "The author may not mean this for security. The code does not say so.",
-      "parameters": {},
-      "path": "tests/notes.test.ts",
-      "purpose": "unknown",
-      "recommendations": [
-        "replace-old-hash"
-      ],
-      "test_code": true
-    }
-  ],
+  "items": [],
   "limits": [
-    "This scan looks at the use of cryptography only. It is not a check for other vulnerabilities.",
     "Each result is an observation by BlackScope, not a confirmed vulnerability. A person has to decide.",
+    "Nothing found does not mean that nothing is there. BlackScope knows certain frameworks and kinds of weaknesses, and it does not see how the program runs.",
+    "Files that were skipped or read only in part can hold more.",
+    "A result that is missing from a later scan is not present in that scan. That does not show that it was fixed.",
     "A post-quantum algorithm is listed when the code names it. Whether the installed library can use it was not tried.",
-    "Nothing found does not mean that nothing is there. Skipped files were not looked at.",
-    "Names are followed inside one file. An algorithm chosen in another file, by a setting or at run time is not seen, or is listed as unknown.",
     "Code that calls cryptography through a library or a framework without a rule here is not seen.",
-    "Hints are packages and imports without a visible use. They are not results.",
-    "A result that is missing from a later scan is not present in that scan. That does not show that it was fixed."
+    "Hints are packages and imports without a visible use. They are not results."
   ],
-  "recommendations": [
-    {
-      "also_change": [
-        "Partners, devices and old clients that only speak the old version must be updated or will no longer connect.",
-        "Look for the same setting in load balancers, proxies and hosting panels in front of this code."
-      ],
-      "avoid": [
-        "Do not lower the security level of the library to keep an old client working.",
-        "Do not turn off certificate checks to make a connection work."
-      ],
-      "check": "Connect with TLS 1.2 and TLS 1.3 and confirm that both work. Then connect with TLS 1.1 and confirm that it is refused. For a server, with OpenSSL: openssl s_client -connect HOST:443 -tls1_1 -cipher 'DEFAULT:@SECLEVEL=0' must show Cipher is (NONE). For a client, use a test server of your own. Do the same before the change. If the connection was already refused then, this test shows nothing about your change, so also read the setting itself.",
-      "first_step": "Find out who still connects with an old version. If no log shows it, write the version of each connection to a log for a while. Then set the lowest version to TLS 1.2 in a test system.",
-      "found": "TLS 1.1 in 1 place in 1 file (JavaScript and TypeScript).",
-      "id": "replace-old-tls-version",
-      "items": [
-        "C-0c7b96735fb9a90f"
-      ],
-      "libraries": [
-        "JavaScript and TypeScript: In Node.js, set minVersion to 'TLSv1.2' or remove the option, because that is the default. Remove secureProtocol, which cannot stand next to minVersion, and maxVersion if it names an old version. This is the same in a server and a client. getProtocol() of the connected socket shows what is in use."
-      ],
-      "order": 1,
-      "replacement": "TLS 1.3, with TLS 1.2 as the lowest version for partners that cannot do 1.3 yet. The post-quantum hybrid groups exist for TLS 1.3 only.",
-      "sources": [
-        "rfc-6176",
-        "rfc-7568",
-        "rfc-8996",
-        "rfc-9325",
-        "rfc-10024",
-        "node-tls"
-      ],
-      "tied_with": [
-        "replace-old-hash"
-      ],
-      "title": "Turn off TLS versions below 1.2",
-      "why": "SSL 2.0, SSL 3.0, TLS 1.0 and TLS 1.1 must no longer be used, because attacks on them are known today."
-    },
-    {
-      "also_change": [
-        "Stored values must be calculated again from the original data.",
-        "Passwords: replace the value at the next login. Set a date after which the old values of everybody who did not log in are deleted, and those people choose a new password.",
-        "The result is longer: 32 bytes instead of 16 for MD5 or 20 for SHA-1. Check database columns and file formats.",
-        "Everybody who compares the value must change at the same time, or accept both for a while.",
-        "Values already sent out, such as signed links, cannot be calculated again. Set a date after which the old value is refused. Until then the scan still reports the place that checks it.",
-        "If a protocol or file format fixes the hash, it changes only with that protocol."
-      ],
-      "avoid": [
-        "Do not cut the new value to the old length.",
-        "Do not use SHA-256 alone for passwords, and do not use one salt for all of them.",
-        "Do not mark a use as not for security just to silence a result.",
-        "Do not replace AES-256 or SHA-2 because of quantum computers. They need no replacement."
-      ],
-      "check": "Run the tests that compare stored values. Search for places that still expect 32 or 40 hexadecimal characters.",
-      "first_step": "For each place, write down what the hash is for: passwords, a signature with a secret, a check against tampering, a name for a cache entry, or something a protocol fixes. Change the first three first.",
-      "found": "MD5 in 2 places in 2 files (JavaScript and TypeScript). 1 of them in test code.",
-      "id": "replace-old-hash",
-      "items": [
-        "C-e46a9a06df95ec25",
-        "C-54f16fbc1ef9664a"
-      ],
-      "libraries": [
-        "JavaScript and TypeScript: In Node.js, crypto.createHash('sha256'). With a secret: crypto.createHmac('sha256', secret), compared with crypto.timingSafeEqual, which needs two values of the same length. For passwords: crypto.scrypt(password, crypto.randomBytes(16), 32, { N: 2 ** 14, r: 8, p: 1 }, callback) with a new salt for each password. Store the salt, N, r and p with the value. Choose N as high as your server can bear. Above 2 ** 14 it needs more memory: maxmem: 2 * 128 * N * r."
-      ],
-      "order": 1,
-      "replacement": "SHA-256. If a secret goes into the hash, for example to sign a link, use HMAC with SHA-256: with a plain hash of secret and text, somebody who does not know the secret can make a valid value for a longer text. For stored passwords a plain hash is the wrong tool: use a password hashing function such as scrypt or Argon2id.",
-      "sources": [
-        "nist-sp-800-63b",
-        "nist-sha-1",
-        "rfc-2104",
-        "rfc-6149",
-        "rfc-6150",
-        "rfc-6151",
-        "rfc-7914",
-        "rfc-9106",
-        "node-crypto"
-      ],
-      "tied_with": [
-        "replace-old-tls-version"
-      ],
-      "title": "Replace MD5, SHA-1 and older hashes",
-      "why": "Two different inputs with the same MD5 or SHA-1 value can be made today, so these hashes cannot show that data is unchanged."
-    },
-    {
-      "also_change": [
-        "Both sides must support the group. Until the partner does, the connection uses the classical group.",
-        "TLS 1.3 must be allowed. TLS 1.2 cannot use these groups.",
-        "The first message grows by about 1200 bytes and the answer by about 1100. Test through your firewalls and proxies.",
-        "A load balancer or content network in front of this code ends the connection, so it needs the change too."
-      ],
-      "avoid": [
-        "Do not drop the classical half of the hybrid without a reason. It still protects you if a flaw is found in the newer half.",
-        "Do not use the names with Kyber768Draft00. They are obsolete.",
-        "Do not replace AES-256 or SHA-2 because of quantum computers. They need no replacement."
-      ],
-      "check": "Connect with OpenSSL 3.5 or later: openssl s_client -connect HOST:443 must print X25519MLKEM768 as the negotiated group. A connection with X25519 only must still work while you support older partners.",
-      "first_step": "Find out which OpenSSL, Node.js, Go or Java version runs in production. In many cases an update and the removal of a fixed list of curves is the whole change.",
-      "found": "ECDH and RSA in 2 places in 1 file (nginx).",
-      "id": "hybrid-key-exchange-tls",
-      "items": [
-        "C-b34cd05a2a225ac0",
-        "C-397182e27bfb6f7f"
-      ],
-      "libraries": [
-        "nginx: With OpenSSL 3.5 or later: ssl_ecdh_curve \"X25519MLKEM768 / X25519:prime256v1\"; and TLSv1.3 in ssl_protocols. nginx -V shows the OpenSSL version."
-      ],
-      "order": 2,
-      "replacement": "TLS 1.3 with the group X25519MLKEM768 first. It joins X25519 with ML-KEM-768. Keep X25519 and P-256 after it for partners that cannot do it yet.",
-      "sources": [
-        "nist-fips-203",
-        "nist-ir-8547",
-        "rfc-10024",
-        "openssl-3.5",
-        "nginx-ssl"
-      ],
-      "tied_with": [
-        "keep-hybrid-drop-fallback",
-        "hybrid-encryption-in-code"
-      ],
-      "title": "Use a hybrid post-quantum key exchange in TLS",
-      "why": "Somebody can record this traffic now and read it later, once a large quantum computer exists."
-    },
-    {
-      "also_change": [
-        "Clients that cannot do the hybrid will no longer connect once the classical entries are gone. Tell them before.",
-        "With TLS 1.2 an ECDSA certificate needs its curve in the list, so remove that curve only together with TLS 1.2."
-      ],
-      "avoid": [
-        "Do not remove the classical entries at once. Older partners may still need them.",
-        "Do not remove the hybrid if an old client has trouble with it. Update the client."
-      ],
-      "check": "Connect with a current client and confirm that the hybrid is used. After the removal, confirm that a client with classical methods only is refused.",
-      "first_step": "Measure how many connections still use the classical entries, for example by logging the negotiated group or key exchange.",
-      "found": "X25519 in 1 place in 1 file (JavaScript and TypeScript).",
-      "id": "keep-hybrid-drop-fallback",
-      "items": [
-        "C-2d0cbf2417e8040b"
-      ],
-      "libraries": [
-        "JavaScript and TypeScript: Leave the order as it is, with the hybrid first."
-      ],
-      "order": 2,
-      "replacement": "Nothing new is needed. The setting already offers a post-quantum hybrid, such as one with ML-KEM-768. Keep it first, and remove the classical entries beside it when your clients allow that.",
-      "sources": [
-        "nist-fips-203",
-        "nist-ir-8547",
-        "rfc-10024",
-        "rfc-10042",
-        "nginx-ssl"
-      ],
-      "tied_with": [
-        "hybrid-key-exchange-tls",
-        "hybrid-encryption-in-code"
-      ],
-      "title": "Keep the hybrid first and plan the end of the classical fallback",
-      "why": "Connections that fall back to the classical method can be recorded now and read later, once a large quantum computer exists."
-    },
-    {
-      "also_change": [
-        "Stored data: decrypt it with the old key, encrypt it again in the new way, then remove the old copies, also in backups. Copies that somebody else already took cannot be repaired.",
-        "The protocol: ML-KEM is not a drop-in for RSA encryption or Diffie-Hellman. The receiver publishes a key, the sender gets a shared secret and a ciphertext, and sends the ciphertext along.",
-        "Sizes: the hybrid of ML-KEM-768 and X25519 has a public key of 1216 bytes and a ciphertext of 1120. ML-KEM-768 alone has 1184 and 1088. RSA with 2048 bits has 256. Leave room for the encrypted data and the 16 bytes of its check value as well. Base64 makes everything a third longer. Check columns, headers and message limits.",
-        "Everybody who sends to this key needs the new public key.",
-        "The real private key: its owner makes it outside the project and decides where it is kept and who has a copy. Whoever loses it loses the data.",
-        "If the same key also signs, make a separate key for signatures and plan that change as its own step."
-      ],
-      "avoid": [
-        "Do not write your own version of an algorithm or of the step that joins two keys. Use a maintained library.",
-        "Do not drop the classical half of the hybrid without a reason. It still protects you if a flaw is found in the newer half.",
-        "Do not delete the old private key before all stored data is converted and checked.",
-        "Do not replace AES-256 or SHA-2 because of quantum computers. They need no replacement.",
-        "Do not print, copy or commit private keys while you work."
-      ],
-      "check": "Encrypt on one side and decrypt on the other. Change one byte and confirm that it fails. Confirm that nothing writes the old format any more and that old data can still be read until it is converted.",
-      "first_step": "Write down what is encrypted to this key and how long it must stay secret. Start with stored data that must stay secret for years.",
-      "found": "RSA in 1 place in 1 file (JavaScript and TypeScript).",
-      "id": "hybrid-encryption-in-code",
-      "items": [
-        "C-8a747e2d5b124702"
-      ],
-      "libraries": [
-        "JavaScript and TypeScript: The ready hybrid is 'MLKEM768-X25519' in the Web Crypto of Node.js, from 24.22.0 and 26.10.0, still marked as in development. encapsulateBits gives a shared secret of 32 bytes for AES-256 and a ciphertext to send along. The functions are asynchronous, so the callers change too. The TypeScript types may not know them yet. If the type check fails, declare encapsulateBits and decapsulateBits for SubtleCrypto in a .d.ts file of the project, and do not turn the check off. This is not the HPKE format, so the Python package cryptography cannot open what it makes. If two languages share the data, choose a library that does HPKE in both and test it first. crypto.encapsulate with 'ml-kem-768' is ML-KEM alone, without the classical half, so it is not a replacement for the hybrid."
-      ],
-      "order": 2,
-      "replacement": "A ready hybrid of ML-KEM-768 and a classical algorithm from a maintained library, then AES-256 in GCM mode for the data. ML-KEM itself is final. The general format for such hybrids, HPKE with ML-KEM, was still a draft on the date checked, so store the version of the format with the data. If this code only protects a connection, use TLS 1.3 with a hybrid group in place of your own exchange.",
-      "sources": [
-        "nist-fips-203",
-        "nist-ir-8547",
-        "nist-sp-800-227",
-        "nist-sp-800-57",
-        "rfc-9936",
-        "draft-hpke-pq",
-        "node-crypto",
-        "node-webcrypto",
-        "node-24-webcrypto"
-      ],
-      "tied_with": [
-        "hybrid-key-exchange-tls",
-        "keep-hybrid-drop-fallback"
-      ],
-      "title": "Use a hybrid with ML-KEM for encryption and key agreement in your code",
-      "why": "Data that somebody copies now can be opened later, once a large quantum computer exists."
-    },
-    {
-      "also_change": [
-        "Everybody who checks tokens must accept the new algorithm and have the new public key before the first token is signed with it.",
-        "Tokens already issued stay valid until they expire. Keep the old public key until then, and no longer. Meanwhile, check each kind with its own key and a list of exactly one algorithm.",
-        "Size: the signature has 3309 bytes, more in the token. That is too large for many cookies and close to header limits. Test your proxies."
-      ],
-      "avoid": [
-        "Do not let the token choose its algorithm. Accept only the one you expect.",
-        "Do not change only the name of the algorithm. The key must fit it.",
-        "Do not use a public key or a password as an HMAC key.",
-        "Do not write your own version of an algorithm or of the step that joins two keys. Use a maintained library."
-      ],
-      "check": "Make a real token with your library first. If it refuses the new name, the change is not possible yet. Then check a new token with every party that reads tokens. Confirm that a changed token and a token with another algorithm are refused.",
-      "first_step": "Read in the documentation of your token library whether it supports RFC 9964. If it does not, plan the change and keep the library up to date.",
-      "found": "RSA in 2 places in 1 file (JavaScript and TypeScript).",
-      "id": "post-quantum-tokens",
-      "items": [
-        "C-5cd80edd939362d0",
-        "C-74faffa11d561f95"
-      ],
-      "libraries": [
-        "JavaScript and TypeScript: The algorithm name is set where the token is signed and in the list of accepted names where it is checked."
-      ],
-      "order": 4,
-      "replacement": "ML-DSA-65, with the algorithm name \"ML-DSA-65\" of RFC 9964. If the same party signs and checks, HMAC with SHA-256 needs no public key and no change for quantum computers. It needs its own random secret of at least 32 bytes in place of the key pair.",
-      "sources": [
-        "nist-fips-204",
-        "nist-ir-8547",
-        "rfc-7518",
-        "rfc-9964"
-      ],
-      "tied_with": [
-        "post-quantum-signatures"
-      ],
-      "title": "Prepare signed tokens with ML-DSA",
-      "why": "A large quantum computer could forge signed tokens, but only from the day it exists, so short-lived tokens are less urgent."
-    },
-    {
-      "also_change": [
-        "Everybody who checks the signature needs the new public key and a library that knows ML-DSA.",
-        "Signatures that must stay valid for years must be made again, or be stored with proof of when they were made.",
-        "Sizes: ML-DSA-65 has a public key of 1952 bytes and a signature of 3309. Check columns and message limits."
-      ],
-      "avoid": [
-        "Do not write your own version of an algorithm or of the step that joins two keys. Use a maintained library.",
-        "Do not stop accepting the old kind before every signer has changed.",
-        "Do not print, copy or commit private keys while you work.",
-        "Do not replace AES-256 or SHA-2 because of quantum computers. They need no replacement."
-      ],
-      "check": "Sign and check test data on both sides. Change one byte and confirm that it is refused. Confirm that old signatures are still accepted as long as you planned.",
-      "first_step": "Find every place that checks these signatures. Teach those places to accept the old and the new kind before anybody signs with the new one.",
-      "found": "ECDSA in 1 place in 1 file (Python).",
-      "id": "post-quantum-signatures",
-      "items": [
-        "C-e48fee08aae58196"
-      ],
-      "libraries": [
-        "Python: cryptography 48.0.0 or later: MLDSA65PrivateKey in cryptography.hazmat.primitives.asymmetric.mldsa."
-      ],
-      "order": 4,
-      "replacement": "ML-DSA-65 for most uses. SLH-DSA if larger signatures are acceptable and you want one that depends only on hash functions.",
-      "sources": [
-        "nist-fips-204",
-        "nist-fips-205",
-        "nist-ir-8547",
-        "pyca-changes"
-      ],
-      "tied_with": [
-        "post-quantum-tokens"
-      ],
-      "title": "Prepare signatures with ML-DSA",
-      "why": "A large quantum computer could forge these signatures, but only from the day it exists."
-    },
-    {
-      "also_change": [
-        "Until you know, treat it as encryption. That is the careful choice.",
-        "A key used for both purposes should become two keys."
-      ],
-      "avoid": [
-        "Do not guess from the name of the key.",
-        "Do not print, copy or commit private keys while you work."
-      ],
-      "check": "Scan again after the code shows the use. If the scan still cannot see it, keep the answer in a findings record. Make it first with blackscope findings init and findings import, as docs/crypto-scan.md shows under Track a fix. The items there have their own IDs, which begin with F-. blackscope findings show FINDINGS_ID ITEM names the file. Then: blackscope findings confirm FINDINGS_ID ITEM --by NAME --reason 'what the key is for' --evidence REFERENCE",
-      "first_step": "Follow the key from the place shown to where it is used. Write down whether it encrypts, agrees on a key or signs, and for how long that matters.",
-      "found": "EC in 1 place in 1 file (Python).",
-      "id": "find-out-purpose",
-      "items": [
-        "C-62a419a811c745c8"
-      ],
-      "libraries": [
-        "Python: Look for calls that encrypt, decrypt, exchange, sign or verify with this key."
-      ],
-      "order": 5,
-      "replacement": "It depends on the answer. For encryption or key exchange: a hybrid with ML-KEM-768, and it comes before all signatures. For signatures: ML-DSA-65, and first where the key must be trusted for many years.",
-      "sources": [
-        "nist-fips-203",
-        "nist-fips-204",
-        "nist-ir-8547"
-      ],
-      "tied_with": [],
-      "title": "Find out what these keys are for",
-      "why": "The scan sees a key or algorithm that a large quantum computer would break, but not what it is used for, and that decides how urgent it is."
-    }
-  ],
+  "read_in_part": {},
+  "recommendations": [],
   "record_id": "00000000000000000000000000000001",
-  "schema": "blackscope-crypto/1",
+  "schema": "blackscope-check/1",
   "skipped": {
     "counts": {
       "not-code-or-settings": 1
@@ -1015,30 +1026,31 @@
     }
   ],
   "summary": {
-    "classes": {
-      "outdated": 3,
-      "post-quantum": 1,
-      "quantum-vulnerable": 8,
-      "unknown": 0
-    },
+    "cryptography": 11,
+    "cryptography_only": {},
+    "failed": [],
     "files": {
       "examined": 7,
       "found": 8,
       "partly_examined": 0,
       "skipped": 1
     },
-    "findings": 11,
-    "hints": 2,
-    "in_test_code": 1,
-    "purposes": {
-      "certificate": 0,
-      "key-exchange-or-encryption": 6,
-      "signature": 3,
-      "unknown": 3
+    "found": {
+      "high": 0,
+      "low": 0,
+      "medium": 0
+    },
+    "in_test_code": 0,
+    "not_kept": 0,
+    "to_check": {
+      "high": 0,
+      "low": 0,
+      "medium": 0
     }
   },
   "tool": {
     "name": "blackscope",
     "version": "example"
-  }
+  },
+  "tracked_in": null
 }

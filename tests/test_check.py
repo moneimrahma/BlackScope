@@ -72,6 +72,10 @@ class Checked(Code):
     def show(self, report, *args):
         return self.call("show", report["record_id"], *args)
 
+    def title(self, report, name):
+        (found,) = (r for r in report["recommendations"] if r["class"] == name)
+        return found["title"]
+
     def text(self, report):
         return (self.root / report["record_id"] / crypto_store.CHECK_TEXT).read_text()
 
@@ -166,7 +170,7 @@ class Reading(Checked):
         self.assertLess(len(text.splitlines()), 75)
         self.assertLess(max(map(len, text.splitlines())), 160)
         self.assertIn("and 98 more places", text)
-        self.assertEqual(text.count("Input becomes part of a database command"), 1)
+        self.assertEqual(text.count(self.title(report, "sql-injection")), 1)
         self.assertIn("and 198 more places", text)
         readable = self.text(report)
         for number in range(100):
@@ -180,8 +184,8 @@ class Reading(Checked):
         report = self.scan()
         for text in (self.show(report), self.text(report)):
             places = [
-                text.index("Input becomes part of a shell command"),
-                text.index("Input chooses where a visitor is sent"),
+                text.index(self.title(report, "command-injection")),
+                text.index(self.title(report, "open-redirect")),
                 text.index("Only a person can answer these"),
                 text.index("Is that so on purpose?"),
                 text.index("Replace MD5"),

@@ -185,17 +185,14 @@ def _source(args, address, folder):
 
 def save(report, start, args, *, subject, copied):
     """Write one record with the report in all its forms."""
-    from . import check_report, crypto_brief
+    from . import check_brief, check_report
 
     document = encode(report.pop("findings_file"))
 
     def build(key):
         report["record_id"] = key
         briefs = {
-            name: text.encode()
-            for name, text in crypto_brief.briefs(
-                check_report.cryptography(report)
-            ).items()
+            name: text.encode() for name, text in check_brief.briefs(report).items()
         }
         report["briefs"] = sorted(briefs)
         return briefs | {
