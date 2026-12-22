@@ -1132,6 +1132,16 @@ class Objects(unittest.TestCase):
                 self.assertTrue(uses)
                 self.assertEqual(told, [unsure] * len(uses))
 
+    def test_only_what_decides_the_result_gets_the_note(self):
+        code = "from hashlib import sha1\nfrom cryptography.hazmat.primitives.asymmetric import rsa\nclass P:\n def __init__(self,d,b):\n  self.d=d\n  self.b=b\n def r(self):\n  sha1(self.d)\n  rsa.generate_private_key(65537,self.b)\nP('a',1024)\nP('b',2048)"
+        uses = crypto_python.analyze("a.py", code.encode()).uses
+        told = {u.algorithm: crypto_flow.ANY_OBJECT in (u.note or "") for u in uses}
+        self.assertEqual(told, {"SHA-1": False, "RSA": True})
+        code = "import jwt\nclass P:\n def __init__(self,a): self.a=a\n def r(self): jwt.decode(t,k,algorithms=self.a)\nP(['HS256'])\nP(['RS256'])"
+        uses = crypto_python.analyze("a.py", code.encode()).uses
+        told = [crypto_flow.ANY_OBJECT in (u.note or "") for u in uses]
+        self.assertEqual(told, [True, True])
+
     def test_a_plain_name_gets_no_note_about_objects(self):
         code = "class P:\n def __init__(self,x): self.k='md5' if x else 'sha256'\n def run(self): new(self.k)\ndef f(x):\n k='sha256'\n if x: k='md5'\n new(k)"
         uses = crypto_python.analyze("a.py", (OBJECTS + code).encode()).uses
@@ -1218,6 +1228,11 @@ class Objects(unittest.TestCase):
                 "last in last",
                 "k='md5'\ntry: go()\nfinally:\n try: go()\n finally:\n  try: go()\n  finally:\n   try: go()\n   finally:\n    try: k='sha1'\n    finally:\n     go()\n     k='sha384'\nnew(k)",
                 "18 SHA-2",
+            ),
+            (
+                "object changed after its return",
+                "class P:\n def __init__(self): self.k='sha256'\ndef mk(a,b):\n p=P()\n try:\n  if a: return p\n  go()\n finally:\n  if b: return None\n  p.k='md5'\n return None\nnew(mk(1,0).k)",
+                "16 MD5",
             ),
             (
                 "return in a deep last",
@@ -1404,6 +1419,26 @@ class Hostile(unittest.TestCase):
         ):
             scan("import hashlib\n" + text)
         self.assertLess(time.process_time() - start, 20)
+
+    def test_many_returns_take_bounded_time(self):
+        code = "import hashlib\ndef f(x):\n k='md5'\n" + " if x: return k\n" * 20_000
+        start = time.process_time()
+        found, _, _, problem = scan(f"{code} hashlib.new(k)\n")
+        self.assertLess(time.process_time() - start, 8)
+        self.assertEqual(([entry[1] for entry in found], problem), (["MD5"], None))
+
+    def test_a_list_that_grows_in_branches_is_read_once(self):
+        for step, problem in (
+            ("    if x: a = [*a, 's']\n", "too-complex"),
+            ("    a = [*a, 's']\n", None),
+        ):
+            for count in (40, 3_000):
+                code = f"import hashlib\ndef f(x):\n    a = ['md5']\n{step * count}"
+                start = time.process_time()
+                found, _, _, told = scan(f"{code}    hashlib.new(a)\n")
+                self.assertLess(time.process_time() - start, 5)
+                self.assertEqual([entry[1] for entry in found], ["MD5"])
+                self.assertEqual(told, problem if count > 40 else None)
 
     def test_a_choice_that_is_cut_is_said(self):
         for count, expected in ((90, None), (400, "too-complex")):
