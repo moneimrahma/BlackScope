@@ -1300,6 +1300,13 @@ class Rulings(Case):
                 f"s.setEnabledProtocols(l.toArray({empty}));",
                 [],
             ),
+            # The array stays as it was made.
+            (
+                'List<String> l = new ArrayList<>(); l.add("TLSv1.3"); '
+                f'String[] a = l.toArray({empty}); l.add("TLSv1"); '
+                "s.setEnabledProtocols(a);",
+                [],
+            ),
             # A method of this file with the same name is followed as it is written.
             ("s.setEnabledProtocols(new Own().toArray());", ["TLS 1.1"]),
         ):

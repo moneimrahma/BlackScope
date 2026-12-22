@@ -844,8 +844,9 @@ def _list(asked):
 
 
 def _listed(asked):
-    """The list that a method was called on. Nothing if it is not a known list."""
-    return merged(*[o for o in options(asked.value(0)) if isinstance(o, Seq)])
+    """A copy of the list that a method was called on, if it is a known one."""
+    lists = [o for o in options(asked.value(0)) if isinstance(o, Seq)]
+    return merged(*[Seq(list(o.values), dict(o.places)) for o in lists])
 
 
 def _new_list(asked):
