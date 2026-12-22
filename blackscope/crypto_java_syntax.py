@@ -41,6 +41,8 @@ MAX_OVERLOADS = 300
 MAX_FALLS = 8
 # Helpers that crypto_java defines. A dollar sign and a dot cannot come from a file.
 TYPED, CONCAT, QUIET, HANDED = "$.typed", "$.concat", "$.quiet", "$.handed"
+# Methods of a list that give the same values, such as list.toArray(new String[0]).
+LISTED, SAME_LIST = "$.listed", ("toArray", "stream")
 
 TOKEN = re.compile(
     r"""
@@ -896,9 +898,12 @@ class Reader:
             full = known.get((name, count))
             if full is None and name in varargs and count >= varargs[name][0]:
                 full = varargs[name][1]
-            if full is None:
-                continue
             func = call.func
+            if full is None:
+                if name in SAME_LIST and isinstance(func, Attr):
+                    call.func = Name(func.line, func.column, LISTED)
+                    call.args = [func.base, *call.args]
+                continue
             if isinstance(func, Attr):
                 func.name = full
             else:
