@@ -1329,6 +1329,50 @@ def f():
             table.update().where(table.c.title == f"[{plant.title}]").values(place=f"[{plant.place}]")
         )  # fine
     return ""
+
+
+def helper(value):
+    return value
+
+
+@app.route("/g")
+def g():
+    given = BytesIO(b"ok") if request.args.get("look") else request.args["path"]
+    return send_file(given)  # found
+
+
+@app.route("/h")
+def h():
+    stream = BytesIO()
+    stream.write(request.args["text"].encode())
+    stream.seek(0)
+    return send_file(stream, mimetype="text/plain")  # fine
+
+
+@app.route("/i")
+def i():
+    known = {"call": helper, "path": request.args["path"]}
+    return send_file(known.get(request.args["key"]))  # found
+
+
+@app.route("/j")
+def j():
+    known = {"call": helper, "path": request.args["path"]}
+    return str(known.get("call"))
+"""
+BUILT_QUERY = r"""from flask import Flask, request
+from builder import Query
+from sqlalchemy import create_engine
+
+app = Flask(__name__)
+engine = create_engine("sqlite://")
+
+
+@app.route("/q")
+def q():
+    wanted = Query("plants").where("name = '" + request.args["n"] + "'")
+    with engine.connect() as connection:
+        return str(connection.exec_driver_sql(str(wanted)))  # check
 """
 SHOP_MODELS = r"""from flask_sqlalchemy import SQLAlchemy
 
@@ -1839,6 +1883,7 @@ class Checks(unittest.TestCase):
 
     def test_columns_are_no_values(self):
         self.check({"app.py": COLUMNS})
+        self.check({"app.py": BUILT_QUERY})
         files = {"models": SHOP_MODELS, "spec": SHOP_PARTS, "find": SHOP_FIND}
         shop = {f"shop/{name}.py": text for name, text in files.items()}
         self.check({"names.py": SHOP_NAMES, "shop/__init__.py": "", **shop})

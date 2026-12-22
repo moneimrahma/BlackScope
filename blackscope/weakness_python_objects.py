@@ -41,7 +41,7 @@ SHARED = "flask.views.", "flask_restful.", "flask_restx.", "tornado.", "starlett
 VIEWS = "django.views.", "rest_framework.", "django.contrib."
 MANAGERS = re.compile(r"objects$|^(?:query|_default_manager|_base_manager)$")
 # Fields of forms, serializers and models by the last part of their names.
-IN_MEMORY = ("name", "io.BytesIO()"), ("name", "io.StringIO()")
+IN_MEMORY = ("name", "io.BytesIO"), ("name", "io.StringIO")
 TEXTS = frozenset(
     "CharField TextField URLField RegexField JSONField DictField ListField HStoreField "
     "StringField TextAreaField HiddenField Field String Str Url Raw Dict List "
@@ -290,12 +290,21 @@ def apart(flow, kind):
     return flow.method(kind, "__init__") not in flow.dependencies
 
 
+def in_memory(flow, unit, value):
+    """Whether each thing that this can be is a stream which this function made."""
+    made = []
+    for at, base, path, *_ in value:
+        if at or path or base[0] != "call" or base[1] != unit.id:
+            return False
+        made += [target for target, _ in flow.targets(unit, unit.sites[base[2]])]
+    return bool(made) and all(target in IN_MEMORY for target in made)
+
+
 def excused(flow, unit, site, sink):
     """send_file(BytesIO(data)) opens no file, and record.save() and
     record.save(**fields) keep no uploaded one."""
     if sink.api == "flask.send_file":
-        given = flow.solve(unit, site.args[0][0]) if site.args else ()
-        return any(e[1] in IN_MEMORY and not e[0] for e in given)
+        return bool(site.args) and in_memory(flow, unit, site.args[0][0])
     if sink.api != "file.save":
         return False
     if any(spread for _, spread in site.args[:1]) or NAMES in site.named:
@@ -582,16 +591,14 @@ def fetched(flow, unit, site, receiver, args, named):
 
 
 def chosen(flow, unit, site, args):
-    """TOOLS.get(name, usual) gives one of the functions or classes in a table."""
+    """TOOLS.get(name, usual) gives one of the functions or classes in a table, or what
+    else stands there."""
     keys = constants(args[0][0]) if args else ()
     key = str(next(iter(keys))) if len(keys) == 1 else EVERY
-    table = flow.solve(unit, flow.object(site))
-    found = {
-        (e[0][1:], *e[1:]): trail
-        for e, trail in table.items()
-        if e[0] and e[1][0] in ("unit", "class") and key in (EVERY, e[0][0])
-    }
-    return {**found, **args[1][0]} if found and len(args) > 1 else found
+    found = flow.inside(flow.solve(unit, flow.object(site)), key)
+    if not any(e[1][0] in ("unit", "class") and not e[2] for e in found):
+        return {}
+    return {**found, **args[1][0]} if len(args) > 1 else found
 
 
 def asked(name=None):

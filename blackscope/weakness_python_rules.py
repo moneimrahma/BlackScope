@@ -332,7 +332,6 @@ RULES = Rules(
             "*.query",
             *("*.connect", "*.cursor", "*.temporary_file_path"),
             "*.commit",
-            "*.where",
             "*.get_absolute_url",
             "print",
             "flask.jsonify",
