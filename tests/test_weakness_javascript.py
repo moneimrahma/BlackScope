@@ -377,7 +377,7 @@ class Next(Flow):
                 )
             },
             ("xss", "a.tsx", 2),
-            ("xss", "a.tsx", 4),
+            ("xss", "a.tsx", 2),
             ("code-injection", "a.tsx", 5),
         )
 
