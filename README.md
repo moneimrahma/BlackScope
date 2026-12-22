@@ -57,6 +57,8 @@ to do next with each.
 The [tutorial](docs/tutorial.md) explains what you saw, what to try next and how to
 clean up. To look before you install, open the example reports:
 
+- Code check of [a small fictional shop](examples/code_check): [summary](examples/reports/code-check.txt),
+  [report](examples/reports/code-check.md), [text for your coding assistant](examples/reports/code-check-brief.txt)
 - Configuration review: [Markdown](examples/reports/configuration-review.md),
   [JSON](examples/reports/configuration-review.json)
 - Imported findings: [Markdown](examples/reports/findings.md),
