@@ -20,8 +20,8 @@ from .weakness_java_rules import BODY, FIELD, QUERY
 
 NAME = "java-access"
 SECONDS = 25
-MAX_UNITS = 250
-MAX_DEEP = 9
+MAX_UNITS = 600
+MAX_DEEP = 20
 STORES = frozenset(
     "JpaRepository CrudRepository PagingAndSortingRepository ListCrudRepository "
     "ListPagingAndSortingRepository MongoRepository ReactiveMongoRepository "
