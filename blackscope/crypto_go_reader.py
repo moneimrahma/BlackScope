@@ -979,7 +979,8 @@ class Reader:
 
     def called(self, node, place):
         name = self.i - 1
-        if isinstance(node, Attr) and self.lines[name] != place[0]:
+        chained = isinstance(node, Attr) and not isinstance(node.base, Name)
+        if chained and self.lines[name] != place[0]:
             place = self.lines[name], self.columns[name]
         return Call(*place, node, self.within(self.arguments) or [])
 

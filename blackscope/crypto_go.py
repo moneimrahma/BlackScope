@@ -14,6 +14,7 @@ from .crypto_analysis import (
 )
 from .crypto_catalog import CERTIFICATE, EXCHANGE, SIGNATURE, UNKNOWN, Named
 from .crypto_flow import (
+    Asked,
     Flow,
     Lit,
     Local,
@@ -82,6 +83,14 @@ class Following(Flow):
         """crypto.MD5.New() uses the constant, so it is not an unused name."""
         self.mentioned.pop(id(base), None)
         return super()._field(base, name, node)
+
+    def _library(self, function, node, args, named, places):
+        """web.Options{MinVersion: tls.VersionTLS10}. The name of the field is clear."""
+        if function.name not in self.rules.calls:
+            for name in named.keys() & SETTINGS:
+                asked = Asked(self, places[name], "", None, [named[name]], {}, {})
+                METHODS[f":{name}"](asked)
+        return super()._library(function, node, args, named, places)
 
     def _class(self, node):
         """Fields keep what the first pass learned, although it was set further down."""
@@ -172,7 +181,8 @@ def curve_of(asked, value):
     for item in curves:
         for use in item.uses:
             use.absorbed = use.loose
-    return next((item.data["curve"] for item in curves if "curve" in item.data), None)
+    names = {item.data.get("curve") for item in curves}
+    return names.pop() if len(names) == 1 else None
 
 
 # Keys
@@ -219,6 +229,8 @@ def operate(asked, keys, algorithm, purpose, hashed=()):
     Otherwise the operation itself is the first place that names the algorithm.
     """
     here = asked.node.line, asked.node.column
+    # An RSA key can do both. What it does is known after all calls.
+    open_purpose = None if algorithm in ("RSA", UNKNOWN) else purpose
     known = [
         use
         for key in keys
@@ -235,11 +247,12 @@ def operate(asked, keys, algorithm, purpose, hashed=()):
         return known
     curve = next((key.data["curve"] for key in keys if key.data.get("curve")), None)
     if purpose == EXCHANGE:
-        use = asked.report(algorithm, purpose, curve=curve)
+        use = asked.report(algorithm, open_purpose, curve=curve)
     else:
-        use = asked.signed(algorithm, purpose, hashed)
+        use = asked.signed(algorithm, open_purpose, hashed)
         if curve:
             use.parameters["curve"] = curve
+    use.purposes.add(purpose)
     for key in keys:
         key.uses = (use,)
     return [use]
@@ -356,6 +369,11 @@ def asserted(asked):
 def compared(asked):
     """A comparison inspects something. Only a token's algorithm is a rule by it."""
     by_name = False
+    asked.args = [
+        part
+        for value in asked.args
+        for part in (value.values if isinstance(value, Seq) else [value])
+    ]
     for value in asked.args:
         by_name = by_name or bool(things(value, "go.token-algorithm"))
     for value in asked.args:
@@ -438,7 +456,7 @@ def tls_version(asked, value, place=None):
         for name in dict.fromkeys(tls_names(asked, part, VERSION_NUMBERS)):
             if name in catalog.ORDER:
                 only = OLD_ONLY if highest and name != "TLS 1.3" else None
-                asked.report(name, note=only, place=passed or place)
+                asked.report(name, EXCHANGE, note=only, place=passed or place)
                 names.append(name)
     if not names and not empty(value):
         asked.report(UNKNOWN, EXCHANGE, place=place)
@@ -662,9 +680,15 @@ def curve(algorithm, name=None):
 def curve_key(asked):
     """ecdh.Curve.GenerateKey, NewPrivateKey and NewPublicKey."""
     owner = thing(asked.owner)
-    if not owner.uses:
+    if asked.flow.picking or not owner.uses:
+        # The curve is chosen at run time or out of sight, so this call is the place.
         asked.api = f"crypto/ecdh.{asked.api.rpartition('.')[2]}"
-        owner.uses = (asked.report("ECDH", EXCHANGE),)
+        for use in owner.uses:
+            use.absorbed = use.loose
+        named = Named(owner.algorithm, EXCHANGE, dict(owner.data))
+        return pair(Thing(KEY, owner.algorithm, (asked.found(named),), owner.data))
+    for use in owner.uses:
+        use.loose = use.absorbed = False
     return pair(Thing(KEY, owner.algorithm, owner.uses, owner.data))
 
 
@@ -1447,6 +1471,13 @@ CALLS = {
         )
     },
     "slices.Concat": appended,
+    **dict.fromkeys(
+        (
+            *("slices.Contains", "slices.Index", "crypto/tls.VersionName"),
+            "crypto/tls.CipherSuiteName",
+        ),
+        compared,
+    ),
     "slices.Clone": converted,
     "bytes.Clone": converted,
     # Hash functions

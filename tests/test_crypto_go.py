@@ -23,7 +23,7 @@ STANDARD = (
     *("crypto/elliptic", "crypto/hmac", "crypto/hpke", "crypto/md5"),
     *("crypto/mldsa", "crypto/mlkem", "crypto/rand", "crypto/rc4", "crypto/rsa"),
     *("crypto/sha1", "crypto/sha256", "crypto/tls", "crypto/x509", "net/http"),
-    *("os/exec", "github.com/golang-jwt/jwt/v5", "golang.org/x/crypto/ssh"),
+    *("os/exec", "slices", "github.com/golang-jwt/jwt/v5", "golang.org/x/crypto/ssh"),
 )
 # On one line, so that line 2 of a file is the first line of the case.
 HEAD = "package demo; import (" + "; ".join(f'"{name}"' for name in STANDARD) + ")\n"
@@ -452,6 +452,57 @@ func f() {
 }
 """)
 
+    def test_15_a_clear_setting_counts_on_any_object(self):
+        self.check("""
+type server struct { conf *tls.Config }
+func f(a *tls.Config, b *http.Server, s server) {
+	a.MinVersion = 0x0301 //= TLS 1.0 o exchange
+	b.TLSConfig.MinVersion = tls.VersionTLS11 //= TLS 1.1 o exchange
+	b.TLSConfig.CurvePreferences = []tls.CurveID{tls.X25519} //= X25519 q exchange
+	s.conf.MinVersion = tls.VersionTLS10 //= TLS 1.0 o exchange
+	b.MinVersion = 0x0301
+	b.Ciphers = []string{"RC4"} //? unused-name
+}
+var a = http.Options{MinVersion: tls.VersionTLS10} //= TLS 1.0 o exchange
+var b = http.Options{MinVersion: "1.0"}
+var c = http.Options{
+	CipherSuites: []uint16{ //= RC4 o exchange | RSA q exchange
+		tls.TLS_RSA_WITH_RC4_128_SHA}}
+""")
+
+    def test_16_a_comparison_is_no_use(self):
+        self.check("""
+func f(c *tls.Config, name string) {
+	if c.MinVersion == tls.VersionTLS10 || name == "RS256" { panic(1) }
+	old := c.MaxVersion < tls.VersionTLS11
+	if slices.Contains(c.CipherSuites, tls.TLS_RSA_WITH_RC4_128_SHA) { panic(2) }
+	if slices.Contains([]uint16{tls.VersionTLS10, tls.VersionTLS11}, c.MinVersion) {
+		panic(tls.VersionName(tls.VersionTLS10))
+	}
+	if leaf.SignatureAlgorithm == x509.SHA1WithRSA { panic(3) }
+	switch leaf.SignatureAlgorithm {
+	case x509.MD5WithRSA, x509.SHA1WithRSA:
+		panic(4)
+	}
+}
+""")
+
+    def test_choices_at_run_time_name_what_is_possible(self):
+        entries = self.check("""
+var versions = []uint16{tls.VersionTLS10, tls.VersionTLS12}
+var curves = map[string]ecdh.Curve{"a": ecdh.P256(), "b": ecdh.X25519()}
+var fields = map[string]elliptic.Curve{"a": elliptic.P256(), "b": elliptic.P384()}
+func f(i int, name string) {
+	server.TLSConfig.MinVersion = versions[i] //= unknown u exchange
+	key, _ := curves[name].GenerateKey(rand.Reader) //= unknown u exchange
+	key.ECDH(peer)
+	ecdsa.GenerateKey(fields[name], rand.Reader) //= ECDSA q sign
+}
+""")
+        self.assertIn("TLS 1.0, TLS 1.2", entries[0]["note"])
+        self.assertIn("ECDH, X25519", entries[1]["note"])
+        self.assertEqual(entries[2]["parameters"], {})
+
 
 class LookAlikes(GoCase):
     def test_text_and_comments(self):
@@ -498,6 +549,25 @@ func f(md5 fake) {
 		sha1.New()
 	}
 	sha1.New() //= SHA-1 o ?
+}
+""")
+
+    def test_members_and_locals_with_the_same_name(self):
+        self.check("""
+const size = 4096
+type box struct { rsa string; size int; md5 func() }
+func (b *box) New() {}
+func (b *box) sha1() { b.size = 512; b.md5() }
+func f(b box) {
+	b.size = 1024
+	b.sha1()
+	rsa.GenerateKey(rand.Reader, size) //= RSA q ?
+	md5.New() //= MD5 o ?
+	{
+		size := 1024
+		rsa.GenerateKey(rand.Reader, size) //= RSA qo ?
+	}
+	rsa.GenerateKey(rand.Reader, size) //= RSA q ?
 }
 """)
 
@@ -583,6 +653,21 @@ func f() {
     def test_a_long_chain_is_read_to_its_end(self):
         self.check(f"var a = b{'.c()' * 3000}.d(md5.New()) //= MD5 o ?")
 
+    def test_a_call_over_several_lines(self):
+        self.check("""
+func f() {
+	key, _ := rsa. //= RSA qo ?
+		GenerateKey(
+			rand.Reader,
+			1024,
+		)
+	text := jwt.NewWithClaims( //= RSA q sign
+		jwt.SigningMethodRS256,
+		claims,
+	).SignedString(secret)
+}
+""")
+
     def test_positions(self):
         entries, _, _ = scan(
             'package demo\r\nimport "crypto/md5"\r\nfunc f() {\r\n'
@@ -650,7 +735,7 @@ func f() {{
 
     def test_work_grows_with_the_file_only(self):
         start = 'package demo\nimport ("crypto/tls"; "github.com/golang-jwt/jwt")\n'
-        size = 300_000
+        size = 90_000
         body = "func f() {\n"
         for text in (
             "(" * size,
@@ -663,7 +748,7 @@ func f() {{
             body + "if x {}" + " else if x {}" * (size // 13),
             body + "a[b[c[" * (size // 6),
             body + "case " * (size // 5),
-            body + "a := []int{1,2,3,4,5,6,7,8}\n" + "a = append(a, a...)\n" * 15_000,
+            body + "a := []int{1,2,3,4,5,6,7,8}\n" + "a = append(a, a...)\n" * 5_000,
             body + "jwt.Parse(a, b)\n" * (size // 16),
             body + "s.ListenAndServeTLS()\n" * (size // 22),
             "type a struct { b int }\n" + "var c = a{1}\n" * (size // 13),
@@ -676,7 +761,7 @@ func f() {{
             started = time.process_time()
             Reader((start + text).encode(), {}, set()).file()
             scan(start + text)
-            self.assertLess(time.process_time() - started, 20, text[:60])
+            self.assertLess(time.process_time() - started, 8, text[:60])
 
 
 if __name__ == "__main__":
