@@ -1,0 +1,45 @@
+{
+ "version": 1,
+ "split": "held-out",
+ "contract": {
+  "version": "1.4",
+  "sha256": "f7b32aec01e7df6ec9c5f85a75952d177fde63b5118b0d2d1dacfdc97f02d36c"
+ },
+ "addition_to": {
+  "file": "held-out/copper-bank.json",
+  "sha256": "6ecccbf1574014b48232a7a2f56dbd602263b7c8a917047c384da2ada1571785"
+ },
+ "id": "copper-bank",
+ "items": [
+  {
+   "file": "src/main/java/example/copper/bank/web/Certificates.java",
+   "line": 34,
+   "lines": [
+    34
+   ],
+   "language": "Java",
+   "algorithm": "X.509",
+   "kind": "hint",
+   "ruling": 8
+  }
+ ],
+ "negatives": [
+  {
+   "file": "src/test/java/example/copper/bank/crypto/CryptoServiceTest.java",
+   "line": 10,
+   "kind": "wrapper call",
+   "language": "Java",
+   "ruling": 9
+  }
+ ],
+ "unscored": [],
+ "skipped": [
+  {
+   "path": "src/main/resources/application.properties",
+   "reason": "other",
+   "expect": "skipped",
+   "ruling": 13
+  }
+ ],
+ "changed": []
+}

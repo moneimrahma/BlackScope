@@ -1,0 +1,305 @@
+{
+ "version": 1,
+ "split": "held-out",
+ "contract": {
+  "version": "1.1",
+  "sha256": "06b4c91ef55e75af9e14a24f162c5b501cbcc25d0f77d5d5966249bc2702e83b"
+ },
+ "origin": "Written for this dataset, fictional",
+ "license": "Apache-2.0",
+ "id": "glacier-backup",
+ "items": [
+  {
+   "file": "seal/seal.go",
+   "line": 18,
+   "lines": [
+    18
+   ],
+   "language": "Go",
+   "algorithm": "ML-KEM-768",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "seal/seal.go",
+   "line": 23,
+   "lines": [
+    23
+   ],
+   "language": "Go",
+   "algorithm": "ML-KEM-768",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "seal/seal.go",
+   "line": 28,
+   "lines": [
+    28
+   ],
+   "language": "Go",
+   "algorithm": "HKDF",
+   "kind": "inventory"
+  },
+  {
+   "file": "seal/seal.go",
+   "line": 32,
+   "lines": [
+    32
+   ],
+   "language": "Go",
+   "algorithm": "AES-256",
+   "kind": "inventory"
+  },
+  {
+   "file": "seal/seal.go",
+   "line": 36,
+   "lines": [
+    36
+   ],
+   "language": "Go",
+   "algorithm": "GCM",
+   "kind": "inventory"
+  },
+  {
+   "file": "seal/seal.go",
+   "line": 45,
+   "lines": [
+    45
+   ],
+   "language": "Go",
+   "algorithm": "ML-KEM-768+X25519",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [
+    "hybrid"
+   ]
+  },
+  {
+   "file": "seal/seal.go",
+   "line": 49,
+   "lines": [
+    49
+   ],
+   "language": "Go",
+   "algorithm": "ML-DSA-87",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "seal/seal.go",
+   "line": 55,
+   "lines": [
+    55
+   ],
+   "language": "Go",
+   "algorithm": "SecP384r1MLKEM1024",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [
+    "hybrid"
+   ]
+  },
+  {
+   "file": "seal/seal.go",
+   "line": 66,
+   "lines": [
+    66
+   ],
+   "language": "Go",
+   "algorithm": "SHA3-256",
+   "kind": "inventory"
+  },
+  {
+   "file": "seal/seal.go",
+   "line": 71,
+   "lines": [
+    71
+   ],
+   "language": "Go",
+   "algorithm": "RSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "seal/seal.go",
+   "line": 75,
+   "lines": [
+    75
+   ],
+   "language": "Go",
+   "algorithm": "RSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "seal/seal.go",
+   "line": 79,
+   "lines": [
+    79
+   ],
+   "language": "Go",
+   "algorithm": "RSA-4096",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption",
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose",
+    "ml-kem"
+   ],
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "seal/plan.go",
+   "line": 24,
+   "lines": [
+    24
+   ],
+   "language": "Go",
+   "algorithm": "SHA-1",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  }
+ ],
+ "negatives": [
+  {
+   "file": "main.go",
+   "line": 13,
+   "kind": "string",
+   "language": "Go"
+  },
+  {
+   "file": "seal/plan.go",
+   "line": 9,
+   "kind": "string",
+   "language": "Go"
+  },
+  {
+   "file": "seal/plan.go",
+   "line": 13,
+   "kind": "name",
+   "language": "Go"
+  }
+ ],
+ "unscored": [
+  {
+   "file": "main.go",
+   "line": 26,
+   "question": "later-use"
+  },
+  {
+   "file": "seal/seal.go",
+   "line": 27,
+   "question": "later-use"
+  },
+  {
+   "file": "seal/seal.go",
+   "line": 61,
+   "question": "hybrid-with-classical-fallback"
+  },
+  {
+   "file": "seal/plan.go",
+   "line": 19,
+   "question": "md5-not-marked"
+  }
+ ],
+ "skipped": [
+  {
+   "path": "cmake/helper.cpp",
+   "reason": "unsupported-language",
+   "expect": "skipped"
+  }
+ ]
+}

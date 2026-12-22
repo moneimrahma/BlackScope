@@ -1,0 +1,369 @@
+{
+ "version": 1,
+ "split": "development",
+ "contract": {
+  "version": "1.1",
+  "sha256": "06b4c91ef55e75af9e14a24f162c5b501cbcc25d0f77d5d5966249bc2702e83b"
+ },
+ "origin": "Written for this dataset, fictional",
+ "license": "Apache-2.0",
+ "id": "quarry-gate",
+ "items": [
+  {
+   "file": "go.mod",
+   "line": 5,
+   "lines": [
+    5
+   ],
+   "language": "Dependency manifests",
+   "algorithm": "golang.org/x/crypto",
+   "kind": "hint"
+  },
+  {
+   "file": "cmd/gate/main.go",
+   "line": 21,
+   "lines": [
+    20,
+    21
+   ],
+   "language": "Go",
+   "algorithm": "X25519MLKEM768",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [
+    "hybrid"
+   ]
+  },
+  {
+   "file": "cmd/gate/main.go",
+   "line": 25,
+   "lines": [
+    25
+   ],
+   "language": "Go",
+   "algorithm": "TLS-1.0",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": null,
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "internal/pass/pass.go",
+   "line": 28,
+   "lines": [
+    28
+   ],
+   "language": "Go",
+   "algorithm": "ECDSA-P-256",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "internal/pass/pass.go",
+   "line": 36,
+   "lines": [
+    36
+   ],
+   "language": "Go",
+   "algorithm": "SHA-256",
+   "kind": "inventory"
+  },
+  {
+   "file": "internal/pass/pass.go",
+   "line": 37,
+   "lines": [
+    37
+   ],
+   "language": "Go",
+   "algorithm": "ECDSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "internal/pass/pass.go",
+   "line": 41,
+   "lines": [
+    41
+   ],
+   "language": "Go",
+   "algorithm": "SHA-256",
+   "kind": "inventory"
+  },
+  {
+   "file": "internal/pass/pass.go",
+   "line": 42,
+   "lines": [
+    42
+   ],
+   "language": "Go",
+   "algorithm": "RSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "internal/pass/pass.go",
+   "line": 47,
+   "lines": [
+    47
+   ],
+   "language": "Go",
+   "algorithm": "MD5",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "internal/link/link.go",
+   "line": 24,
+   "lines": [
+    24
+   ],
+   "language": "Go",
+   "algorithm": "X25519",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "internal/link/link.go",
+   "line": 37,
+   "lines": [
+    37
+   ],
+   "language": "Go",
+   "algorithm": "SHA-256",
+   "kind": "inventory"
+  },
+  {
+   "file": "internal/link/link.go",
+   "line": 42,
+   "lines": [
+    42
+   ],
+   "language": "Go",
+   "algorithm": "AES",
+   "kind": "inventory"
+  },
+  {
+   "file": "internal/link/link.go",
+   "line": 46,
+   "lines": [
+    46
+   ],
+   "language": "Go",
+   "algorithm": "GCM",
+   "kind": "inventory"
+  },
+  {
+   "file": "internal/link/link.go",
+   "line": 54,
+   "lines": [
+    54
+   ],
+   "language": "Go",
+   "algorithm": "3DES",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption",
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [
+    "alias"
+   ]
+  },
+  {
+   "file": "internal/link/link_test.go",
+   "line": 10,
+   "lines": [
+    10
+   ],
+   "language": "Go",
+   "algorithm": "Ed25519",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": null,
+   "test": true,
+   "tags": []
+  },
+  {
+   "file": "internal/hashes/choose.go",
+   "line": 10,
+   "lines": [
+    10
+   ],
+   "language": "Go",
+   "algorithm": null,
+   "kind": "cryptography",
+   "classes": [
+    "unknown"
+   ],
+   "finding": null,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [
+    "variable"
+   ]
+  }
+ ],
+ "negatives": [
+  {
+   "file": "internal/pass/pass.go",
+   "line": 3,
+   "kind": "comment",
+   "language": "Go"
+  },
+  {
+   "file": "internal/pass/pass.go",
+   "line": 20,
+   "kind": "string",
+   "language": "Go"
+  },
+  {
+   "file": "internal/link/link.go",
+   "line": 19,
+   "kind": "name",
+   "language": "Go"
+  }
+ ],
+ "unscored": [
+  {
+   "file": "cmd/gate/main.go",
+   "line": 19,
+   "question": "tls12-allowed"
+  },
+  {
+   "file": "internal/pass/pass.go",
+   "line": 53,
+   "question": "wrapper-call"
+  },
+  {
+   "file": "internal/link/link.go",
+   "line": 25,
+   "question": "later-use"
+  },
+  {
+   "file": "internal/link/link.go",
+   "line": 29,
+   "question": "later-use"
+  },
+  {
+   "file": "internal/link/link.go",
+   "line": 33,
+   "question": "later-use"
+  }
+ ],
+ "skipped": [
+  {
+   "path": "vendor/example.test/old/sum/sum.go",
+   "reason": "dependencies",
+   "expect": "skipped"
+  },
+  {
+   "path": "internal/api/api.pb.go",
+   "reason": "generated",
+   "expect": "skipped"
+  },
+  {
+   "path": "tools/barrier.c",
+   "reason": "unsupported-language",
+   "expect": "skipped"
+  }
+ ]
+}

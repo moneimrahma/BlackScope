@@ -1,0 +1,36 @@
+{
+ "version": 1,
+ "split": "held-out",
+ "contract": {
+  "version": "1.4",
+  "sha256": "f7b32aec01e7df6ec9c5f85a75952d177fde63b5118b0d2d1dacfdc97f02d36c"
+ },
+ "addition_to": {
+  "file": "held-out/stone-attic.json",
+  "sha256": "4bc297445102b8bb5d70ad1c3bef069fcfe0fd4b342bc19de8d82f54a1d1a940"
+ },
+ "id": "stone-attic",
+ "items": [],
+ "negatives": [],
+ "unscored": [],
+ "skipped": [
+  {
+   "path": "links/loop",
+   "reason": "symlink-inside",
+   "expect": "skipped",
+   "ruling": 13
+  },
+  {
+   "path": "certs/text.pem",
+   "reason": "other",
+   "expect": "unscored"
+  },
+  {
+   "path": "third_party/oldssl/__init__.py",
+   "reason": "vendored-in-source",
+   "expect": "skipped",
+   "ruling": 13
+  }
+ ],
+ "changed": []
+}

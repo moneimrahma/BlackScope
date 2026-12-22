@@ -1,0 +1,570 @@
+{
+ "version": 1,
+ "split": "held-out",
+ "contract": {
+  "version": "1.1",
+  "sha256": "06b4c91ef55e75af9e14a24f162c5b501cbcc25d0f77d5d5966249bc2702e83b"
+ },
+ "origin": "Written for this dataset, fictional",
+ "license": "Apache-2.0",
+ "id": "copper-bank",
+ "items": [
+  {
+   "file": "pom.xml",
+   "line": 11,
+   "lines": [
+    10,
+    11
+   ],
+   "language": "Dependency manifests",
+   "algorithm": "jjwt",
+   "kind": "hint"
+  },
+  {
+   "file": "pom.xml",
+   "line": 16,
+   "lines": [
+    15,
+    16
+   ],
+   "language": "Dependency manifests",
+   "algorithm": "bcpkix",
+   "kind": "hint"
+  },
+  {
+   "file": "src/main/java/example/copper/bank/crypto/CryptoService.java",
+   "line": 32,
+   "lines": [
+    32,
+    33
+   ],
+   "language": "Java",
+   "algorithm": "RSA-2048",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose"
+   ],
+   "step": null,
+   "test": false,
+   "tags": [
+    "wrapper"
+   ]
+  },
+  {
+   "file": "src/main/java/example/copper/bank/crypto/CryptoService.java",
+   "line": 39,
+   "lines": [
+    39
+   ],
+   "language": "Java",
+   "algorithm": "X448",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": [
+    "wrapper"
+   ]
+  },
+  {
+   "file": "src/main/java/example/copper/bank/crypto/CryptoService.java",
+   "line": 43,
+   "lines": [
+    43
+   ],
+   "language": "Java",
+   "algorithm": "Ed448",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": [
+    "wrapper"
+   ]
+  },
+  {
+   "file": "src/main/java/example/copper/bank/crypto/CryptoService.java",
+   "line": 49,
+   "lines": [
+    49
+   ],
+   "language": "Java",
+   "algorithm": "ECDH",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": [
+    "wrapper"
+   ]
+  },
+  {
+   "file": "src/main/java/example/copper/bank/crypto/CryptoService.java",
+   "line": 59,
+   "lines": [
+    59
+   ],
+   "language": "Java",
+   "algorithm": "RSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": [
+    "wrapper"
+   ]
+  },
+  {
+   "file": "src/main/java/example/copper/bank/crypto/CryptoService.java",
+   "line": 69,
+   "lines": [
+    69
+   ],
+   "language": "Java",
+   "algorithm": "AES-GCM",
+   "kind": "inventory"
+  },
+  {
+   "file": "src/main/java/example/copper/bank/crypto/CryptoService.java",
+   "line": 76,
+   "lines": [
+    76
+   ],
+   "language": "Java",
+   "algorithm": null,
+   "kind": "cryptography",
+   "classes": [
+    "unknown"
+   ],
+   "finding": null,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [
+    "variable"
+   ]
+  },
+  {
+   "file": "src/main/java/example/copper/bank/crypto/CryptoService.java",
+   "line": 80,
+   "lines": [
+    80
+   ],
+   "language": "Java",
+   "algorithm": "RSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": [
+    "wrapper"
+   ]
+  },
+  {
+   "file": "src/main/java/example/copper/bank/crypto/CryptoService.java",
+   "line": 84,
+   "lines": [
+    84
+   ],
+   "language": "Java",
+   "algorithm": "ML-KEM-1024",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [
+    "wrapper"
+   ]
+  },
+  {
+   "file": "src/main/java/example/copper/bank/crypto/CryptoService.java",
+   "line": 88,
+   "lines": [
+    88
+   ],
+   "language": "Java",
+   "algorithm": "ML-DSA-87",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [
+    "wrapper"
+   ]
+  },
+  {
+   "file": "src/main/java/example/copper/bank/web/Tokens.java",
+   "line": 10,
+   "lines": [
+    10
+   ],
+   "language": "Java",
+   "algorithm": "ES256",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/main/java/example/copper/bank/web/Tokens.java",
+   "line": 14,
+   "lines": [
+    14
+   ],
+   "language": "Java",
+   "algorithm": "RS384",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/main/java/example/copper/bank/web/Tokens.java",
+   "line": 18,
+   "lines": [
+    18
+   ],
+   "language": "Java",
+   "algorithm": "HS512",
+   "kind": "inventory"
+  },
+  {
+   "file": "src/main/java/example/copper/bank/web/Certificates.java",
+   "line": 21,
+   "lines": [
+    21
+   ],
+   "language": "Java",
+   "algorithm": "ECDSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "certificate",
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 3,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/main/java/example/copper/bank/ledger/Ledger.java",
+   "line": 15,
+   "lines": [
+    15
+   ],
+   "language": "Java",
+   "algorithm": "SHA-1",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/main/java/example/copper/bank/ledger/Ledger.java",
+   "line": 21,
+   "lines": [
+    21
+   ],
+   "language": "Java",
+   "algorithm": "SHA-512",
+   "kind": "inventory"
+  },
+  {
+   "file": "src/main/java/example/copper/bank/ledger/Ledger.java",
+   "line": 27,
+   "lines": [
+    27
+   ],
+   "language": "Java",
+   "algorithm": null,
+   "kind": "cryptography",
+   "classes": [
+    "unknown"
+   ],
+   "finding": null,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [
+    "variable"
+   ]
+  },
+  {
+   "file": "src/main/java/example/copper/bank/ledger/Terminal.java",
+   "line": 10,
+   "lines": [
+    10
+   ],
+   "language": "Java",
+   "algorithm": "3DES",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption",
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/main/java/example/copper/bank/ledger/Terminal.java",
+   "line": 11,
+   "lines": [
+    11
+   ],
+   "language": "Java",
+   "algorithm": "3DES",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption",
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/main/java/example/copper/bank/ledger/Terminal.java",
+   "line": 17,
+   "lines": [
+    17
+   ],
+   "language": "Java",
+   "algorithm": "TLS-1.0",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": null,
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/test/java/example/copper/bank/crypto/CryptoServiceTest.java",
+   "line": 8,
+   "lines": [
+    8,
+    9
+   ],
+   "language": "Java",
+   "algorithm": "RSA-1024",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable",
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown",
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "by-purpose",
+    "ml-kem"
+   ],
+   "step": null,
+   "test": true,
+   "tags": []
+  },
+  {
+   "file": "src/test/java/example/copper/bank/crypto/CryptoServiceTest.java",
+   "line": 14,
+   "lines": [
+    14
+   ],
+   "language": "Java",
+   "algorithm": "X25519",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": null,
+   "test": true,
+   "tags": []
+  }
+ ],
+ "negatives": [
+  {
+   "file": "pom.xml",
+   "line": 7,
+   "kind": "string",
+   "language": "Dependency manifests"
+  },
+  {
+   "file": "src/main/java/example/copper/bank/web/Tokens.java",
+   "line": 22,
+   "kind": "string",
+   "language": "Java"
+  },
+  {
+   "file": "src/main/java/example/copper/bank/ledger/Ledger.java",
+   "line": 11,
+   "kind": "string",
+   "language": "Java"
+  },
+  {
+   "file": "src/main/java/example/copper/bank/ledger/Ledger.java",
+   "line": 31,
+   "kind": "name",
+   "language": "Java"
+  }
+ ],
+ "unscored": [
+  {
+   "file": "src/main/java/example/copper/bank/web/Certificates.java",
+   "line": 34,
+   "question": "key-of-unknown-type"
+  },
+  {
+   "file": "src/test/java/example/copper/bank/crypto/CryptoServiceTest.java",
+   "line": 10,
+   "question": "wrapper-call"
+  }
+ ],
+ "skipped": [
+  {
+   "path": "src/main/resources/application.properties",
+   "reason": "other",
+   "expect": "unscored"
+  },
+  {
+   "path": "src/main/java/example/copper/bank/wsdl/BankPort.java",
+   "reason": "generated",
+   "expect": "skipped"
+  }
+ ]
+}

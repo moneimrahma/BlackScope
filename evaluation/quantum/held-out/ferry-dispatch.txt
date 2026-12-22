@@ -1,0 +1,259 @@
+-- go.mod --
+module example.test/ferry/dispatch
+
+go 1.27
+
+require (
+	github.com/golang-jwt/jwt/v5 v5.3.0
+	golang.org/x/crypto v0.46.0
+	golang.org/x/text v0.32.0
+)
+-- internal/pier/pier.go --
+// Package pier issues certificates and signs messages for piers.
+package pier
+
+import (
+	"crypto"
+	"crypto/dsa" //nolint:staticcheck // old piers
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	stdrsa "crypto/rsa"
+	"crypto/sha1"
+	"crypto/sha512"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"math/big"
+	"time"
+
+	ec "crypto/ecdsa"
+)
+
+/*
+Pier keys were once made with
+
+	rsa.GenerateKey(rand.Reader, 512)
+*/
+
+const keyBits = 1024
+
+// Pier is one landing place.
+type Pier struct {
+	Name string
+	key  *stdrsa.PrivateKey
+}
+
+func New(name string) (*Pier, error) {
+	key, err := stdrsa.GenerateKey(rand.Reader, keyBits)
+	if err != nil {
+		return nil, err
+	}
+	return &Pier{Name: name, key: key}, nil
+}
+
+// Certificate returns a certificate signed by the pier itself.
+func (p *Pier) Certificate() ([]byte, error) {
+	template := &x509.Certificate{
+		SerialNumber:       big.NewInt(time.Now().Unix()),
+		Subject:            pkix.Name{CommonName: p.Name},
+		NotAfter:           time.Now().AddDate(0, 3, 0),
+		SignatureAlgorithm: x509.SHA1WithRSA,
+	}
+	return x509.CreateCertificate(rand.Reader, template, template, &p.key.PublicKey, p.key)
+}
+
+func (p *Pier) Sign(notice []byte) ([]byte, error) {
+	digest := sha512.Sum512(notice)
+	return stdrsa.SignPSS(rand.Reader, p.key, crypto.SHA512, digest[:], nil)
+}
+
+func (p *Pier) SignOld(notice []byte) ([]byte, error) {
+	h := sha1.New()
+	h.Write(notice)
+	return stdrsa.SignPKCS1v15(rand.Reader, p.key, crypto.SHA1, h.Sum(nil))
+}
+
+// Ship makes the key that a ship uses for its log.
+func Ship() (ed25519.PublicKey, ed25519.PrivateKey, error) {
+	return ed25519.GenerateKey(nil)
+}
+
+func Captain() (*ec.PrivateKey, error) {
+	return ec.GenerateKey(elliptic.P521(), rand.Reader)
+}
+
+func CheckTicket(key *dsa.PublicKey, digest []byte, r, s *big.Int) bool {
+	return dsa.Verify(key, digest, r, s)
+}
+-- internal/radio/radio.go --
+package radio
+
+import (
+	"crypto/cipher"
+	"crypto/des"
+	"crypto/ecdh"
+	"crypto/hmac"
+	. "crypto/md5"
+	"crypto/rand"
+	"crypto/rc4"
+	"crypto/sha256"
+	"hash"
+
+	"golang.org/x/crypto/chacha20poly1305"
+	"golang.org/x/crypto/curve25519"
+	"golang.org/x/crypto/nacl/box"
+)
+
+// Harbor agrees on a key with the harbor master.
+func Harbor(private, peer []byte) ([]byte, error) {
+	return curve25519.X25519(private, peer)
+}
+
+func Beacon() (*[32]byte, *[32]byte, error) {
+	return box.GenerateKey(rand.Reader)
+}
+
+func Buoy() (*ecdh.PrivateKey, error) {
+	return ecdh.P384().GenerateKey(rand.Reader)
+}
+
+func Horn(key, text []byte) ([]byte, error) {
+	stream, err := rc4.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]byte, len(text))
+	stream.XORKeyStream(out, text)
+	return out, nil
+}
+
+func Lamp(key []byte) (cipher.Block, error) {
+	return des.NewCipher(key)
+}
+
+func Code(text []byte) [16]byte {
+	return Sum(text)
+}
+
+func Tag(key, text []byte) []byte {
+	mac := hmac.New(sha256.New, key)
+	mac.Write(text)
+	return mac.Sum(nil)
+}
+
+func Seal(key []byte) (cipher.AEAD, error) {
+	return chacha20poly1305.New(key)
+}
+
+// Checker returns the check that the station settings ask for.
+func Checker(make func() hash.Hash, text []byte) []byte {
+	h := make()
+	h.Write(text)
+	return h.Sum(nil)
+}
+-- internal/web/web.go --
+package web
+
+import (
+	"crypto/tls"
+	"net/http"
+
+	"github.com/golang-jwt/jwt/v5"
+	"golang.org/x/crypto/ssh"
+)
+
+const banner = "tls.VersionTLS10 and ssh.KeyAlgoRSA are not offered"
+
+func Client() *http.Client {
+	return &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{
+		MinVersion: tls.VersionTLS11,
+		CipherSuites: []uint16{
+			tls.TLS_RSA_WITH_RC4_128_SHA,
+		},
+	}}}
+}
+
+func Server() *tls.Config {
+	return &tls.Config{
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.CurveP256},
+	}
+}
+
+func Tunnel(user string, signer ssh.Signer) *ssh.ClientConfig {
+	return &ssh.ClientConfig{
+		Config: ssh.Config{KeyExchanges: []string{"diffie-hellman-group14-sha256"}},
+		User:   user,
+		Auth:   []ssh.AuthMethod{ssh.PublicKeys(signer)},
+	}
+}
+
+func Ticket(claims jwt.Claims, key any) (string, error) {
+	token := jwt.NewWithClaims(jwt.SigningMethodRS512, claims)
+	return token.SignedString(key)
+}
+
+func DayTicket(claims jwt.Claims, key []byte) (string, error) {
+	return jwt.NewWithClaims(jwt.SigningMethodHS384, claims).SignedString(key)
+}
+
+func Any(method jwt.SigningMethod, claims jwt.Claims) *jwt.Token {
+	return jwt.NewWithClaims(method, claims)
+}
+-- internal/names/names.go --
+package names
+
+import "strings"
+
+type ecdsa struct{}
+
+func (ecdsa) GenerateKey(name string) string { return strings.ToUpper(name) }
+
+// Rsa is the river services authority.
+type Rsa struct{ Des, Md5 string }
+
+func Key(name string) string {
+	return ecdsa{}.GenerateKey(name)
+}
+
+func Label(r Rsa) string {
+	return "RSA/" + r.Des + "/" + r.Md5
+}
+-- internal/names/names_test.go --
+package names
+
+import (
+	"crypto/md5"
+	"testing"
+)
+
+func TestKey(t *testing.T) {
+	if md5.Sum([]byte(Key("a"))) != md5.Sum([]byte("A")) {
+		t.Fatal("md5.Sum differs")
+	}
+}
+-- internal/pier/half.go --
+package pier
+
+import (
+	"crypto/rand"
+	"crypto/rsa"
+)
+
+func half() {
+	key, err := rsa.GenerateKey(rand.Reader, 2048
+	if err != nil {
+-- vendor/golang.org/x/crypto/md4/md4.go --
+package md4
+
+import "crypto/md5"
+
+func Sum(b []byte) [16]byte { return md5.Sum(b) }
+-- internal/web/routes_gen.go --
+// Code generated by routegen. DO NOT EDIT.
+
+package web
+
+import "crypto/md5"
+
+func routes() [16]byte { return md5.Sum([]byte("/tickets")) }

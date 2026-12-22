@@ -1,0 +1,95 @@
+{
+ "version": 1,
+ "split": "held-out",
+ "contract": {
+  "version": "1.4",
+  "sha256": "f7b32aec01e7df6ec9c5f85a75952d177fde63b5118b0d2d1dacfdc97f02d36c"
+ },
+ "addition_to": {
+  "file": "held-out/kite-chat.json",
+  "sha256": "ffebe8af54902a01b7fcddb935408b1951df2ad7f723c001f23ff4bd51395405"
+ },
+ "id": "kite-chat",
+ "items": [
+  {
+   "file": "src/server/upload.ts",
+   "line": 22,
+   "lines": [
+    22
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "key",
+   "kind": "hint",
+   "ruling": 8
+  },
+  {
+   "file": "src/server/pq.ts",
+   "line": 9,
+   "lines": [
+    9
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": null,
+   "kind": "cryptography",
+   "classes": [
+    "unknown"
+   ],
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [],
+   "ruling": 8
+  },
+  {
+   "file": "src/server/pq.ts",
+   "line": 13,
+   "lines": [
+    13
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": null,
+   "kind": "cryptography",
+   "classes": [
+    "unknown"
+   ],
+   "finding": null,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [],
+   "ruling": 8
+  }
+ ],
+ "negatives": [
+  {
+   "file": "test/device.test.ts",
+   "line": 8,
+   "kind": "later use",
+   "language": "JavaScript and TypeScript",
+   "ruling": 9
+  },
+  {
+   "file": "test/device.test.ts",
+   "line": 9,
+   "kind": "wrapper call",
+   "language": "JavaScript and TypeScript",
+   "ruling": 9
+  }
+ ],
+ "unscored": [
+  {
+   "file": "src/server/upload.ts",
+   "line": 6,
+   "question": "later-use"
+  }
+ ],
+ "skipped": [],
+ "changed": []
+}

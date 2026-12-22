@@ -1,0 +1,59 @@
+{
+ "version": 1,
+ "split": "development",
+ "contract": {
+  "version": "1.4",
+  "sha256": "f7b32aec01e7df6ec9c5f85a75952d177fde63b5118b0d2d1dacfdc97f02d36c"
+ },
+ "addition_to": {
+  "file": "development/harbor-edge.json",
+  "sha256": "aca3a888d17e19ce3295de377e4c43d8974ed86c191c14114dfa5847ed2406e1"
+ },
+ "id": "harbor-edge",
+ "items": [
+  {
+   "file": "apache/harbor.conf",
+   "line": 5,
+   "lines": [
+    5
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "RSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": [
+    "suite"
+   ],
+   "ruling": 7
+  }
+ ],
+ "negatives": [],
+ "unscored": [],
+ "skipped": [
+  {
+   "path": "keys/notes.txt",
+   "reason": "documentation",
+   "expect": "skipped",
+   "ruling": 13
+  }
+ ],
+ "changed": [
+  {
+   "file": "apache/harbor.conf",
+   "line": 5,
+   "ruling": 7,
+   "why": "the suite also means RSA key transport"
+  }
+ ]
+}

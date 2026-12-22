@@ -1,0 +1,554 @@
+{
+ "version": 1,
+ "split": "development",
+ "contract": {
+  "version": "1.1",
+  "sha256": "06b4c91ef55e75af9e14a24f162c5b501cbcc25d0f77d5d5966249bc2702e83b"
+ },
+ "origin": "Written for this dataset, fictional",
+ "license": "Apache-2.0",
+ "id": "tide-ledger",
+ "items": [
+  {
+   "file": "package.json",
+   "line": 8,
+   "lines": [
+    8
+   ],
+   "language": "Dependency manifests",
+   "algorithm": "jsonwebtoken",
+   "kind": "hint"
+  },
+  {
+   "file": "package.json",
+   "line": 9,
+   "lines": [
+    9
+   ],
+   "language": "Dependency manifests",
+   "algorithm": "node-forge",
+   "kind": "hint"
+  },
+  {
+   "file": "package.json",
+   "line": 10,
+   "lines": [
+    10
+   ],
+   "language": "Dependency manifests",
+   "algorithm": "@noble/post-quantum",
+   "kind": "hint"
+  },
+  {
+   "file": "src/keys.js",
+   "line": 7,
+   "lines": [
+    7,
+    8,
+    9,
+    10,
+    11
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "RSA-3072",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose"
+   ],
+   "step": null,
+   "test": false,
+   "tags": [
+    "multiline"
+   ]
+  },
+  {
+   "file": "src/keys.js",
+   "line": 15,
+   "lines": [
+    15
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "Ed25519",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": [
+    "alias"
+   ]
+  },
+  {
+   "file": "src/keys.js",
+   "line": 22,
+   "lines": [
+    22
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "SHA-256",
+   "kind": "inventory"
+  },
+  {
+   "file": "src/keys.js",
+   "line": 26,
+   "lines": [
+    26
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "SHA-1",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/keys.js",
+   "line": 33,
+   "lines": [
+    33
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": null,
+   "kind": "cryptography",
+   "classes": [
+    "unknown"
+   ],
+   "finding": null,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [
+    "variable"
+   ]
+  },
+  {
+   "file": "src/sign.js",
+   "line": 7,
+   "lines": [
+    7
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "RSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/sign.js",
+   "line": 13,
+   "lines": [
+    13
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "RSA-SHA1",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable",
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/sign.js",
+   "line": 18,
+   "lines": [
+    18
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "RS256",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/sign.js",
+   "line": 21,
+   "lines": [
+    21
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "HS256",
+   "kind": "inventory"
+  },
+  {
+   "file": "src/exchange.ts",
+   "line": 10,
+   "lines": [
+    10
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "ECDH-P-256",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/exchange.ts",
+   "line": 22,
+   "lines": [
+    22
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "DH-1024",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable",
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/exchange.ts",
+   "line": 28,
+   "lines": [
+    28
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "AES-256-GCM",
+   "kind": "inventory"
+  },
+  {
+   "file": "src/exchange.ts",
+   "line": 34,
+   "lines": [
+    34
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "3DES",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption",
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/browser.ts",
+   "line": 4,
+   "lines": [
+    4,
+    5,
+    6,
+    7,
+    8
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "ECDSA-P-256",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": [
+    "multiline"
+   ]
+  },
+  {
+   "file": "src/browser.ts",
+   "line": 12,
+   "lines": [
+    12
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "SHA-512",
+   "kind": "inventory"
+  },
+  {
+   "file": "src/hybrid.ts",
+   "line": 4,
+   "lines": [
+    4
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "ML-KEM-768",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/hybrid.ts",
+   "line": 8,
+   "lines": [
+    8
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "ML-KEM-768",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "src/server.js",
+   "line": 16,
+   "lines": [
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "TLS-1.1",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": null,
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "test/keys.test.js",
+   "line": 5,
+   "lines": [
+    5
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "RSA-1024",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable",
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose"
+   ],
+   "step": null,
+   "test": true,
+   "tags": []
+  },
+  {
+   "file": "src/legacy-import.js",
+   "line": 4,
+   "lines": [
+    4
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "MD5",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [
+    "broken"
+   ]
+  }
+ ],
+ "negatives": [
+  {
+   "file": "src/keys.js",
+   "line": 19,
+   "kind": "comment",
+   "language": "JavaScript and TypeScript"
+  },
+  {
+   "file": "src/browser.ts",
+   "line": 16,
+   "kind": "name",
+   "language": "JavaScript and TypeScript"
+  },
+  {
+   "file": "src/browser.ts",
+   "line": 17,
+   "kind": "string",
+   "language": "JavaScript and TypeScript"
+  },
+  {
+   "file": "src/server.js",
+   "line": 8,
+   "kind": "string",
+   "language": "JavaScript and TypeScript"
+  },
+  {
+   "file": "src/util.js",
+   "line": 6,
+   "kind": "name",
+   "language": "JavaScript and TypeScript"
+  },
+  {
+   "file": "src/util.js",
+   "line": 12,
+   "kind": "name",
+   "language": "JavaScript and TypeScript"
+  }
+ ],
+ "unscored": [
+  {
+   "file": "src/keys.js",
+   "line": 4,
+   "question": "algorithm-in-data"
+  },
+  {
+   "file": "src/sign.js",
+   "line": 9,
+   "question": "later-use"
+  },
+  {
+   "file": "src/sign.js",
+   "line": 14,
+   "question": "later-use"
+  },
+  {
+   "file": "src/exchange.ts",
+   "line": 13,
+   "question": "later-use"
+  },
+  {
+   "file": "src/exchange.ts",
+   "line": 17,
+   "question": "later-use"
+  }
+ ],
+ "skipped": [
+  {
+   "path": "node_modules/old-hash/index.js",
+   "reason": "dependencies",
+   "expect": "skipped"
+  },
+  {
+   "path": "public/app.min.js",
+   "reason": "minified",
+   "expect": "skipped"
+  },
+  {
+   "path": "src/legacy-import.js",
+   "reason": "broken-syntax",
+   "expect": "skipped or found"
+  }
+ ]
+}

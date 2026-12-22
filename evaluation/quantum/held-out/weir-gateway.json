@@ -1,0 +1,1123 @@
+{
+ "version": 1,
+ "split": "held-out",
+ "contract": {
+  "version": "1.1",
+  "sha256": "06b4c91ef55e75af9e14a24f162c5b501cbcc25d0f77d5d5966249bc2702e83b"
+ },
+ "origin": "Written for this dataset, fictional",
+ "license": "Apache-2.0",
+ "id": "weir-gateway",
+ "items": [
+  {
+   "file": "nginx/conf.d/public.conf",
+   "line": 13,
+   "lines": [
+    13
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "X25519MLKEM768",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [
+    "hybrid"
+   ]
+  },
+  {
+   "file": "nginx/conf.d/public.conf",
+   "line": 21,
+   "lines": [
+    19,
+    20,
+    21
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "TLS-1.0",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": null,
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [
+    "multiline"
+   ]
+  },
+  {
+   "file": "nginx/conf.d/public.conf",
+   "line": 22,
+   "lines": [
+    22
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "3DES",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": null,
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "nginx/conf.d/public.conf",
+   "line": 30,
+   "lines": [
+    30
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "ECDHE",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": null,
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "nginx/conf.d/public.conf",
+   "line": 31,
+   "lines": [
+    31
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "ECDH-P-256",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "nginx/conf.d/upstream.conf",
+   "line": 3,
+   "lines": [
+    3
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "TLS-1.1",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": null,
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "apache/weir-ssl.conf",
+   "line": 6,
+   "lines": [
+    6
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "TLS-1.1",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": null,
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "apache/weir-ssl.conf",
+   "line": 8,
+   "lines": [
+    8
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "ECDH-P-521",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "apache/weir-ssl.conf",
+   "line": 13,
+   "lines": [
+    13
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "X25519MLKEM768",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [
+    "hybrid"
+   ]
+  },
+  {
+   "file": "apache/weir-ssl.conf",
+   "line": 17,
+   "lines": [
+    17
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "TLS-1.0",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": null,
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "apache/weir-ssl.conf",
+   "line": 18,
+   "lines": [
+    18
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "RC4",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": null,
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "openssl/weir.cnf",
+   "line": 7,
+   "lines": [
+    7
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "SHA-1",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": null,
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "openssl/weir.cnf",
+   "line": 11,
+   "lines": [
+    11
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "RSA-1024",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable",
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "certificate",
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose",
+    "ml-dsa"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "openssl/weir.cnf",
+   "line": 20,
+   "lines": [
+    20
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "TLS-1.1",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": null,
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "openssl/weir.cnf",
+   "line": 22,
+   "lines": [
+    22
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "ECDH-P-384",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "openssl/weir.cnf",
+   "line": 23,
+   "lines": [
+    23
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "ECDSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "openssl/next.cnf",
+   "line": 3,
+   "lines": [
+    3
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "SecP256r1MLKEM768",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [
+    "hybrid"
+   ]
+  },
+  {
+   "file": "openssl/next.cnf",
+   "line": 4,
+   "lines": [
+    4
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "ML-DSA-65",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "ssh/sshd_config",
+   "line": 5,
+   "lines": [
+    5
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "DH-1024",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable",
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "ssh/sshd_config",
+   "line": 6,
+   "lines": [
+    6
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "RSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "ssh/sshd_config",
+   "line": 7,
+   "lines": [
+    7
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "ECDSA-P-256",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "ssh/sshd_config",
+   "line": 8,
+   "lines": [
+    8
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "RC4",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": null,
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "ssh/sshd_config",
+   "line": 13,
+   "lines": [
+    13
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "DSA-1024",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable",
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "ssh/ssh_config",
+   "line": 3,
+   "lines": [
+    3
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "ECDH-P-384",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "ssh/ssh_config",
+   "line": 4,
+   "lines": [
+    4
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "ChaCha20",
+   "kind": "inventory"
+  },
+  {
+   "file": "ssh/ssh_config",
+   "line": 9,
+   "lines": [
+    9
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "mlkem768x25519",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [
+    "hybrid"
+   ]
+  },
+  {
+   "file": "ssh/ssh_config",
+   "line": 10,
+   "lines": [
+    10
+   ],
+   "language": "TLS and SSH settings",
+   "algorithm": "HMAC-SHA-256",
+   "kind": "inventory"
+  },
+  {
+   "file": "certs/public.crt",
+   "line": 1,
+   "lines": [
+    1
+   ],
+   "language": "Certificates and keys",
+   "algorithm": "ECDSA-P-256",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "certificate"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": [
+    "multiline"
+   ]
+  },
+  {
+   "file": "certs/public.crt",
+   "line": 15,
+   "lines": [
+    15
+   ],
+   "language": "Certificates and keys",
+   "algorithm": "RSA-2048",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "certificate"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": [
+    "multiline"
+   ]
+  },
+  {
+   "file": "certs/lock.crt",
+   "line": 1,
+   "lines": [
+    1
+   ],
+   "language": "Certificates and keys",
+   "algorithm": "RSA-SHA1",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable",
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "certificate"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "certs/tail.pem",
+   "line": 1,
+   "lines": [
+    1
+   ],
+   "language": "Certificates and keys",
+   "algorithm": "RSA-1024",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable",
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "certificate"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "certs/levels.cer",
+   "line": 1,
+   "lines": [
+    1
+   ],
+   "whole_file": true,
+   "language": "Certificates and keys",
+   "algorithm": "ECDSA-P-256",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "certificate"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "certs/pump.der",
+   "line": 1,
+   "lines": [
+    1
+   ],
+   "whole_file": true,
+   "language": "Certificates and keys",
+   "algorithm": "RSA-3072",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "certificate"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "certs/signal.pem",
+   "line": 1,
+   "lines": [
+    1
+   ],
+   "language": "Certificates and keys",
+   "algorithm": "Ed448",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "certificate"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "certs/next.pem",
+   "line": 1,
+   "lines": [
+    1
+   ],
+   "language": "Certificates and keys",
+   "algorithm": "ML-DSA-65",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "certificate"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "certs/root-2045.pem",
+   "line": 1,
+   "lines": [
+    1
+   ],
+   "language": "Certificates and keys",
+   "algorithm": "RSA-4096",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "certificate"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 3,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "keys/levels.pub.pem",
+   "line": 1,
+   "lines": [
+    1
+   ],
+   "language": "Certificates and keys",
+   "algorithm": "Ed25519",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "keys/link.pub.der",
+   "line": 1,
+   "lines": [
+    1
+   ],
+   "whole_file": true,
+   "language": "Certificates and keys",
+   "algorithm": "X25519",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "keys/old.pub.pem",
+   "line": 1,
+   "lines": [
+    1
+   ],
+   "language": "Certificates and keys",
+   "algorithm": "DSA-1024",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable",
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "keys/next.pub.pem",
+   "line": 1,
+   "lines": [
+    1
+   ],
+   "language": "Certificates and keys",
+   "algorithm": "ML-KEM-768",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "keys/lock.key",
+   "line": 1,
+   "lines": [
+    1
+   ],
+   "language": "Certificates and keys",
+   "algorithm": "RSA-2048",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose"
+   ],
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "keys/tail.key",
+   "line": 1,
+   "lines": [
+    1
+   ],
+   "language": "Certificates and keys",
+   "algorithm": "RSA-1024",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable",
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "keys/id_ed25519",
+   "line": 1,
+   "lines": [
+    1
+   ],
+   "language": "Certificates and keys",
+   "algorithm": "Ed25519",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  }
+ ],
+ "negatives": [
+  {
+   "file": "nginx/nginx.conf",
+   "line": 1,
+   "kind": "comment",
+   "language": "TLS and SSH settings"
+  },
+  {
+   "file": "nginx/nginx.conf",
+   "line": 5,
+   "kind": "string",
+   "language": "TLS and SSH settings"
+  },
+  {
+   "file": "nginx/conf.d/public.conf",
+   "line": 3,
+   "kind": "string",
+   "language": "TLS and SSH settings"
+  },
+  {
+   "file": "nginx/conf.d/public.conf",
+   "line": 4,
+   "kind": "string",
+   "language": "TLS and SSH settings"
+  },
+  {
+   "file": "nginx/conf.d/upstream.conf",
+   "line": 5,
+   "kind": "name",
+   "language": "TLS and SSH settings"
+  },
+  {
+   "file": "apache/weir-ssl.conf",
+   "line": 7,
+   "kind": "string",
+   "language": "TLS and SSH settings"
+  },
+  {
+   "file": "apache/weir-ssl.conf",
+   "line": 11,
+   "kind": "name",
+   "language": "TLS and SSH settings"
+  },
+  {
+   "file": "openssl/weir.cnf",
+   "line": 1,
+   "kind": "comment",
+   "language": "TLS and SSH settings"
+  },
+  {
+   "file": "openssl/weir.cnf",
+   "line": 12,
+   "kind": "name",
+   "language": "TLS and SSH settings"
+  },
+  {
+   "file": "openssl/weir.cnf",
+   "line": 17,
+   "kind": "string",
+   "language": "TLS and SSH settings"
+  },
+  {
+   "file": "ssh/sshd_config",
+   "line": 1,
+   "kind": "comment",
+   "language": "TLS and SSH settings"
+  },
+  {
+   "file": "ssh/sshd_config",
+   "line": 3,
+   "kind": "name",
+   "language": "TLS and SSH settings"
+  }
+ ],
+ "unscored": [
+  {
+   "file": "nginx/conf.d/public.conf",
+   "line": 29,
+   "question": "tls12-allowed"
+  },
+  {
+   "file": "nginx/conf.d/public.conf",
+   "line": 38,
+   "question": "hybrid-with-classical-fallback"
+  },
+  {
+   "file": "nginx/conf.d/upstream.conf",
+   "line": 4,
+   "question": "rsa-key-transport-suite"
+  },
+  {
+   "file": "apache/weir-ssl.conf",
+   "line": 2,
+   "question": "tls12-allowed"
+  },
+  {
+   "file": "openssl/weir.cnf",
+   "line": 21,
+   "question": "library-default"
+  },
+  {
+   "file": "ssh/sshd_config",
+   "line": 4,
+   "question": "host-key-path"
+  },
+  {
+   "file": "ssh/sshd_config",
+   "line": 9,
+   "question": "hmac-with-outdated-hash"
+  },
+  {
+   "file": "ssh/ssh_config",
+   "line": 5,
+   "question": "host-key-path"
+  },
+  {
+   "file": "ssh/ssh_config",
+   "line": 13,
+   "question": "hybrid-not-nist"
+  },
+  {
+   "file": "ssh/ssh_config",
+   "line": 16,
+   "question": "hybrid-with-classical-fallback"
+  },
+  {
+   "file": "keys/locked.pem",
+   "line": 1,
+   "question": "encrypted-key"
+  },
+  {
+   "file": "keys/dh.pem",
+   "line": 1,
+   "question": "dh-parameter-file"
+  }
+ ],
+ "skipped": [
+  {
+   "path": "ssh/authorized_keys",
+   "reason": "other",
+   "expect": "unscored"
+  },
+  {
+   "path": "certs/broken.pem",
+   "reason": "unreadable-certificate",
+   "expect": "skipped or found"
+  },
+  {
+   "path": "notes/openssl.txt",
+   "reason": "documentation",
+   "expect": "unscored"
+  }
+ ]
+}

@@ -1,0 +1,142 @@
+-- go.mod --
+module example.test/glacier/backup
+
+go 1.27
+-- main.go --
+// Command backup seals folders for storage that lasts for decades.
+package main
+
+import (
+	"fmt"
+	"os"
+
+	"example.test/glacier/backup/seal"
+)
+
+const usage = `usage: backup seal|open FILE
+
+Archives before 2021 used rsa.EncryptOAEP. Open them with -old.
+`
+
+func main() {
+	if len(os.Args) != 3 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	key, err := seal.NewKey()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "backup:", err)
+		os.Exit(1)
+	}
+	fmt.Println(len(key.EncapsulationKey().Bytes()))
+}
+-- seal/seal.go --
+package seal
+
+import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hkdf"
+	"crypto/hpke"
+	"crypto/mldsa"
+	"crypto/mlkem"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha3"
+	"crypto/sha512"
+	"crypto/tls"
+)
+
+func NewKey() (*mlkem.DecapsulationKey768, error) {
+	return mlkem.GenerateKey768()
+}
+
+// Seal encrypts for a key that a later quantum computer should not open.
+func Seal(recipient, text []byte) ([]byte, []byte, error) {
+	key, err := mlkem.NewEncapsulationKey768(recipient)
+	if err != nil {
+		return nil, nil, err
+	}
+	shared, ciphertext := key.Encapsulate()
+	derived, err := hkdf.Key(sha512.New, shared, nil, "glacier", 32)
+	if err != nil {
+		return nil, nil, err
+	}
+	block, err := aes.NewCipher(derived)
+	if err != nil {
+		return nil, nil, err
+	}
+	aead, err := cipher.NewGCMWithRandomNonce(block)
+	if err != nil {
+		return nil, nil, err
+	}
+	return ciphertext, aead.Seal(nil, nil, text, nil), nil
+}
+
+// Hybrid picks the combined mechanism for shared archives.
+func Hybrid() (hpke.PrivateKey, error) {
+	return hpke.MLKEM768X25519().GenerateKey()
+}
+
+func SignKey() (*mldsa.PrivateKey, error) {
+	return mldsa.GenerateKey(mldsa.MLDSA87())
+}
+
+func Transport() *tls.Config {
+	return &tls.Config{
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.SecP384r1MLKEM1024},
+	}
+}
+
+func Mixed() *tls.Config {
+	return &tls.Config{
+		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768, tls.X25519},
+	}
+}
+
+func Index(text []byte) [32]byte {
+	return sha3.Sum256(text)
+}
+
+// SealOld is still used for customers with a key from before 2021.
+func SealOld(key *rsa.PublicKey, dataKey []byte) ([]byte, error) {
+	return rsa.EncryptOAEP(sha512.New(), rand.Reader, key, dataKey, []byte("glacier"))
+}
+
+func OpenOld(key *rsa.PrivateKey, sealed []byte) ([]byte, error) {
+	return rsa.DecryptOAEP(sha512.New(), nil, key, sealed, []byte("glacier"))
+}
+
+func OldKey() (*rsa.PrivateKey, error) {
+	return rsa.GenerateKey(rand.Reader, 4096)
+}
+-- seal/plan.go --
+package seal
+
+import "crypto/sha1"
+
+// Plan lists the steps of a run.
+type Plan struct{ Steps []string }
+
+// Rsa removes stale archives.
+func (p *Plan) Rsa() { p.Steps = append(p.Steps, "rsa") }
+
+func Run() *Plan {
+	p := &Plan{}
+	p.Rsa()
+	return p
+}
+
+// GitObject returns the object name that Git gives to a blob. Not for security.
+func GitObject(blob []byte) [20]byte {
+	return sha1.Sum(blob)
+}
+
+// Receipt proves to a customer that the archive has not changed.
+func Receipt(archive []byte) [20]byte {
+	return sha1.Sum(archive)
+}
+-- cmake/helper.cpp --
+#include <openssl/evp.h>
+const EVP_MD *digest() { return EVP_md5(); }

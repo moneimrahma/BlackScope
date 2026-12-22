@@ -1,0 +1,319 @@
+-- pyproject.toml --
+[project]
+name = "lantern-clinic"
+version = "3.2.0"
+requires-python = ">=3.12"
+dependencies = [
+    "django>=5.2",
+    "pycryptodome>=3.23",
+    "pynacl>=1.6",
+    "python-dateutil>=2.9",
+]
+-- docs/keys.md --
+# Keys
+
+Record keys are wrapped with `RSA.generate(1024)` in the oldest archive.
+-- clinic/__init__.py --
+-- clinic/records/__init__.py --
+-- clinic/records/envelope.py --
+"""Envelope encryption for clinical records.
+
+A record is encrypted with its own data key. The data key is wrapped for the
+clinic that owns the record, for example with
+``PKCS1_OAEP.new(RSA.import_key(pem)).encrypt(key)``.
+"""
+
+from dataclasses import dataclass
+
+from Crypto.Cipher import AES, DES3, PKCS1_OAEP
+from Crypto.PublicKey import RSA
+from Crypto.Random import get_random_bytes
+
+WRAP_BITS = 1024
+
+
+@dataclass(frozen=True)
+class Envelope:
+    wrapped: bytes
+    nonce: bytes
+    tag: bytes
+    body: bytes
+
+
+def new_clinic_key():
+    return RSA.generate(WRAP_BITS)
+
+
+def seal(record, clinic_key):
+    data_key = get_random_bytes(32)
+    cipher = AES.new(data_key, AES.MODE_GCM)
+    body, tag = cipher.encrypt_and_digest(record)
+    wrapped = PKCS1_OAEP.new(clinic_key).encrypt(data_key)
+    return Envelope(wrapped, cipher.nonce, tag, body)
+
+
+def unseal(envelope, clinic_key):
+    unwrap = PKCS1_OAEP.new(clinic_key)
+    data_key = unwrap.decrypt(envelope.wrapped)
+    cipher = AES.new(data_key, AES.MODE_GCM, nonce=envelope.nonce)
+    return cipher.decrypt_and_verify(envelope.body, envelope.tag)
+
+
+def read_1998_tape(block, key, iv):
+    """The tape library still holds records in the old format."""
+    return DES3.new(key, DES3.MODE_CBC, iv).decrypt(block)
+-- clinic/records/exchange.py --
+"""Key agreement with partner clinics."""
+
+from cryptography.hazmat.primitives.asymmetric import dh, x448
+from cryptography.hazmat.primitives.asymmetric.x25519 import (
+    X25519PrivateKey as LinkKey,
+)
+from nacl.public import Box, PrivateKey
+
+
+class Partner:
+    def __init__(self, name, public_key):
+        self.name = name
+        self.public_key = public_key
+
+
+def link(partner):
+    mine = LinkKey.generate()
+    return mine.public_key(), mine.exchange(partner.public_key)
+
+
+def long_link():
+    return x448.X448PrivateKey.generate()
+
+
+def message(partner, text):
+    mine = PrivateKey.generate()
+    box = Box(mine, partner.public_key)
+    return mine.public_key, box.encrypt(text.encode())
+
+
+def region_parameters():
+    # The region office asks for a group of its own.
+    return dh.generate_parameters(generator=2, key_size=2048)
+
+
+def pick(clinics, exchange):
+    """Let two clinics exchange a rota."""
+    first, second = clinics[:2]
+    return exchange.exchange(first, second)
+-- clinic/records/marks.py --
+"""Digests, checks and marks used across the application."""
+
+import functools
+import hashlib
+import hmac
+import zlib
+
+from Crypto.Hash import MD5, SHA256
+from nacl.signing import SigningKey
+
+fast_hash = functools.partial(hashlib.new, "md5")
+
+COLUMNS = ("name", "sha1", "rc4_ward", "dsa_score")
+
+
+def consent_mark(consent):
+    """Mark that proves which consent text a patient accepted."""
+    h = hashlib.new("sha1")
+    h.update(consent.encode())
+    return h.hexdigest()
+
+
+def file_mark(data):
+    return SHA256.new(data).hexdigest()
+
+
+def prescription_mark(text):
+    return MD5.new(text.encode()).hexdigest()
+
+
+def etag(body):
+    return hashlib.md5(body).hexdigest()
+
+
+def shard(patient):
+    digest = hashlib.sha1(patient.encode(), usedforsecurity=False)
+    return int(digest.hexdigest()[:4], 16) % 32
+
+
+def import_mark(line, kind):
+    return hashlib.new(kind, line).hexdigest()
+
+
+def machine_mark(shared, reading):
+    return hmac.new(shared, reading, hashlib.sha256).hexdigest()
+
+
+def scanner_mark(shared, reading):
+    return hmac.new(shared, reading, "md5").hexdigest()
+
+
+def quick(line):
+    return zlib.crc32(line)
+
+
+def doctor_key():
+    return SigningKey.generate()
+
+
+def pin_store(pin, salt):
+    return hashlib.pbkdf2_hmac("sha256", pin, salt, 600_000)
+
+
+def card_store(pin, salt):
+    return hashlib.scrypt(pin, salt=salt, n=2**14, r=8, p=1)
+-- clinic/network.py --
+import ssl
+import urllib.request
+
+
+def lab_context():
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_default_certs()
+    context.minimum_version = ssl.TLSVersion.TLSv1
+    return context
+
+
+def insurer_context():
+    return ssl.create_default_context()
+
+
+def pharmacy_context():
+    return ssl.SSLContext(ssl.PROTOCOL_TLSv1_1)
+
+
+def imaging_context():
+    context = ssl.create_default_context()
+    context.set_ciphers("RC4-SHA:DES-CBC3-SHA")
+    return context
+
+
+def fetch(url, context):
+    with urllib.request.urlopen(url, context=context, timeout=10) as answer:
+        return answer.read()
+-- clinic/exports.py --
+"""Signed exports for the health office."""
+
+import importlib
+
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec, ed448
+from cryptography.hazmat.primitives.asymmetric.utils import Prehashed
+
+CURVES = {"small": ec.SECP256R1, "large": ec.SECP521R1}
+
+
+class Exporter:
+    scheme = ec.ECDSA(hashes.SHA384())
+
+    def __init__(self, size):
+        self.key = ec.generate_private_key(CURVES[size]())
+
+    def sign(self, export):
+        return self.key.sign(export, self.scheme)
+
+    def sign_digest(self, digest):
+        return self.key.sign(
+            digest,
+            ec.ECDSA(Prehashed(hashes.SHA384())),
+        )
+
+
+def national_key():
+    return ed448.Ed448PrivateKey.generate()
+
+
+def plugin(name):
+    module = importlib.import_module(f"clinic.formats.{name}")
+    return module.sign
+
+
+SAMPLE = """
+from cryptography.hazmat.primitives.asymmetric import rsa
+key = rsa.generate_private_key(65537, 512)
+"""
+
+
+def explain():
+    return SAMPLE + f"{'RSA'} is explained in the course"
+-- clinic/ward.py --
+class ARC4:
+    """Admission room corridor 4."""
+
+    @classmethod
+    def new(cls, beds):
+        room = cls()
+        room.beds = beds
+        return room
+
+
+def open_ward():
+    return ARC4.new(12)
+
+
+def rsa(patient):
+    """Respiratory syncytial assessment."""
+    return patient.temperature > 38
+
+
+def assess(patients):
+    return [p for p in patients if rsa(p)]
+-- clinic/terminals.py --
+from Crypto.Cipher import ARC4, DES, ChaCha20_Poly1305
+
+
+def terminal(key, text):
+    return ARC4.new(key).encrypt(text)
+
+
+def pager(key, text):
+    padded = text.ljust(-(-len(text) // 8) * 8)
+    return DES.new(key, DES.MODE_ECB).encrypt(padded)
+
+
+def tablet(key, text):
+    return ChaCha20_Poly1305.new(key=key).encrypt_and_digest(text)
+-- clinic/only_import.py --
+"""Kept so that old plugins can still import the name."""
+
+from cryptography.hazmat.primitives.asymmetric import dsa  # noqa: F401
+-- clinic/broken_merge.py --
+from Crypto.PublicKey import RSA
+
+<<<<<<< ours
+def make():
+    return RSA.generate(2048)
+=======
+def make(bits):
+    return RSA.generate(bits)
+>>>>>>> theirs
+-- tests/test_envelope.py --
+from Crypto.PublicKey import DSA, RSA
+
+from clinic.records import envelope
+
+
+def test_round_trip():
+    key = RSA.generate(2048)
+    assert envelope.unseal(envelope.seal(b"record", key), key) == b"record"
+
+
+def test_other_keys_are_refused():
+    key = DSA.generate(2048)
+    try:
+        envelope.seal(b"record", key)
+    except (AttributeError, TypeError):
+        return
+    raise AssertionError("accepted")
+-- venv/lib/python3.12/site-packages/tinycrypt/__init__.py --
+from Crypto.PublicKey import RSA
+
+KEY = RSA.generate(1024)
+-- clinic/migrations/schema.sql --
+CREATE TABLE marks (id integer PRIMARY KEY, md5 text, sha1 text);
