@@ -84,6 +84,7 @@ MADE_PLAIN = frozenset(
     "normalize getCanonicalPath getCanonicalFile toRealPath cleanPath".split()
 )
 TEXTS = frozenset("getCanonicalPath getAbsolutePath getPath toString".split())
+KEEPS_PATH = TEXTS | {"toFile", "toPath", "toAbsolutePath", "getAbsoluteFile"}
 BESIDE = frozenset(("beside",))
 CONTENT = (
     *("getInputStream()", "getBytes()", "openStream()", "getString()", "upload.get()"),
@@ -379,6 +380,9 @@ class Flow(weakness_flow.Flow):
         """Methods with the same name and number of arguments differ by their types."""
         for number, (value, _) in enumerate(site.args):
             kinds, texts = set(), False
+            said = self.said_type(unit, site, number)
+            if said:
+                kinds, texts, value = {said}, said == "String", NOTHING
             for _, base, path, exact, *_ in self.solve(unit, value, depth):
                 if base[0] in ("name", "new") and exact and not path:
                     kinds.add(base[-1].removesuffix("()").rpartition(".")[2])
@@ -399,10 +403,18 @@ class Flow(weakness_flow.Flow):
                 position = number + (callee.owner is not None)
                 written = callee.types.get(position, ("",))[0].rpartition(".")[2]
                 text = written in ("String", "CharSequence", "T", "Object")
-                if kinds and written in kinds or not kinds and texts and text:
+                if kinds and written in kinds or (said or not kinds) and texts and text:
                     fits.append(target)
             targets = fits or targets
         return targets
+
+    @staticmethod
+    def said_type(unit, site, index):
+        for (number, place), kind in unit.handed.items():
+            if place == index and unit.sites[number] is site:
+                last = kind.rpartition(".")[2]
+                return None if last in ("Object", "var", "T") else last
+        return None
 
     def call(self, unit, number, site, rules):
         if site.kind == "return":
@@ -763,9 +775,11 @@ class Flow(weakness_flow.Flow):
                 return fits
         if last == "startsWith" and kind == "test":
             if argument == -1 and holds[0]:
-                for item in self.solve(unit, self.object(site), depth):
-                    if "plain" in item[5]:
-                        return BESIDE if self.no_end(unit, site) else FILES
+                if self.is_plain(unit, self.object(site)) or any(
+                    "plain" in item[5]
+                    for item in self.solve(unit, self.object(site), depth)
+                ):
+                    return BESIDE if self.no_end(unit, site) else FILES
                 if self.whole_address(unit, site, depth):
                     return frozenset(("ssrf", "open-redirect"))
             targets = self.targets(unit, site, depth)
@@ -775,6 +789,22 @@ class Flow(weakness_flow.Flow):
         if not found and CHECKING.match(self.name_of(unit, site)):
             return CHECKED
         return found
+
+    def is_plain(self, unit, value):
+        """Whether the method itself makes this path plain. This is known from the
+        start, and what the path holds only later."""
+        for _ in range(MAX_NESTED):
+            sites = [
+                unit.sites[base[2]]
+                for at, base, path, *_ in value
+                if base[0] == "call" and base[1] == unit.id and not at and not path
+            ]
+            if any(self.last(site) in MADE_PLAIN for site in sites):
+                return True
+            if len(sites) != 1 or self.last(sites[0]) not in KEEPS_PATH:
+                return False
+            value = self.object(sites[0])
+        return False
 
     def no_end(self, unit, site):
         """Two texts are compared, and the name of the folder ends without a slash. So

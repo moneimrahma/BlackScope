@@ -138,7 +138,8 @@ def textual(kind):
 class Task(weakness_units.Unit):
     """A method or a lambda. home: the class around it. result: the name of the type.
 
-    within: {number of a parameter: the types between < and >}.
+    within: {number of a parameter: the types between < and >}. handed: {(number of a
+    call, number of an argument): its type}, where the method itself says it.
     notes: annotations. given: {name of a parameter: notes}. A note is (name, {name: [texts]}).
     """
 
@@ -148,6 +149,7 @@ class Task(weakness_units.Unit):
     notes: list = field(default_factory=list)
     given: dict = field(default_factory=dict)
     within: dict = field(default_factory=dict)
+    handed: dict = field(default_factory=dict)
     flags: frozenset = frozenset()
     many: bool = False
     open: bool = False
@@ -919,6 +921,9 @@ class Body(weakness_units.Body):
             one = Place(place, node.column or 1, func, args, named)
             one.before = before
             unit.sites.append(one)
+            for index, item in enumerate(node.args):
+                if kind := self.kind_of(item):
+                    unit.handed[number, index] = kind
         else:
             known, unit.again = unit.sites[number], True
             known.func = union(known.func, func)
@@ -926,6 +931,15 @@ class Body(weakness_units.Body):
             for index, (value, _) in enumerate(args[: len(known.args)]):
                 known.args[index] = union(known.args[index][0], value), False
         return frozenset((entry(("call", unit.id, number)),))
+
+    def kind_of(self, node):
+        """The type of a variable or a new object, as far as this method says it."""
+        if isinstance(node, Made):
+            return None if node.inner else node.func.name
+        if isinstance(node, Name):
+            return self.declared.get(node.name)
+        text = isinstance(node, Const) and isinstance(node.value, str)
+        return "String" if text else None
 
     def written(self, node):
         return node.name.rpartition(".")[2] if isinstance(node, Name) else None
