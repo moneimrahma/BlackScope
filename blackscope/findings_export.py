@@ -351,30 +351,44 @@ def _message(text):
     return text.replace("](", "]\\(").replace("[", "\\[").replace("]", "\\]")
 
 
+def _rule_title(items, rule):
+    """Describe a rule only in words its source gave the rule itself."""
+    titles = {item["title"] for item in items if item["rule"] == rule}
+    if len(titles) != 1:
+        return {}
+    return {"shortDescription": {"text": _message(titles.pop())}}
+
+
+def _text(item):
+    """BlackScope JSON has no rule text, so its own title goes in the message."""
+    parts = [item["description"] or item["title"]]
+    if item["rule"] is None and item["description"]:
+        parts.insert(0, item["title"])
+    return _message("\n\n".join(parts))
+
+
 def sarif(report):
-    runs = {}
+    runs, versions = {}, {}
     for item in report["items"]:
-        latest = item["occurrences"][-1]
-        run = runs.setdefault((latest["source"], latest["format"]), {})
-        run.setdefault("items", []).append(item)
-        run["version"] = latest["source_version"]
+        for entry in item["occurrences"]:
+            source = entry["source"], entry["format"]
+            seen = entry["sequence"], entry["source_version"]
+            if source not in versions or seen[0] >= versions[source][0]:
+                versions[source] = seen
+        runs.setdefault(source, []).append(item)
     output = []
-    for (source, _), run in sorted(runs.items()):
-        rules, results = {}, []
-        for item in run["items"]:
-            rule = item["rule"] or item["category"]
-            rules.setdefault(
-                rule,
-                {
-                    "id": rule,
-                    "shortDescription": {"text": _message(item["title"] or rule)},
-                },
-            )
-            places = item["_places"]
+    for (source, form), items in sorted(runs.items()):
+        version = versions[source, form][1]
+        names = sorted({item["rule"] or item["category"] for item in items})
+        results = []
+        for item in items:
+            shown = item["_shown"]
+            places = shown["location"]
             result = {
-                "ruleId": rule,
+                "ruleId": item["rule"] or item["category"],
+                **({"kind": shown["source_kind"]} if shown["source_kind"] else {}),
                 "level": SARIF_LEVELS[item["severity"]],
-                "message": {"text": _message(item["description"] or item["title"])},
+                "message": {"text": _text(item)},
                 "properties": {
                     "blackscope/id": item["id"],
                     "blackscope/state": item["state"],
@@ -382,6 +396,8 @@ def sarif(report):
                     "blackscope/checks": item["checks"],
                     "blackscope/occurrences": len(item["occurrences"]),
                     "blackscope/history": item["history"],
+                    "source/title": item["title"],
+                    "source/version": shown["source_version"],
                     "source/claims": item["source_claims"],
                     "source/severities": item["severities"],
                     "source/evidence": [
@@ -415,8 +431,10 @@ def sarif(report):
                 "tool": {
                     "driver": {
                         "name": source,
-                        **({"version": run["version"]} if run["version"] else {}),
-                        "rules": [rules[name] for name in sorted(rules)],
+                        **({"version": version} if version else {}),
+                        "rules": [
+                            {"id": name, **_rule_title(items, name)} for name in names
+                        ],
                     }
                 },
                 "results": results,
@@ -441,6 +459,6 @@ def render(record, context, form):
         return markdown(report)
     if form == "sarif":
         for item in report["items"]:
-            item["_places"] = shown_occurrence(record.items[item["id"]])["location"]
+            item["_shown"] = shown_occurrence(record.items[item["id"]])
         report = sarif(report)
     return json.dumps(report, sort_keys=True, indent=2, allow_nan=False) + "\n"

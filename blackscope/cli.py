@@ -543,13 +543,13 @@ def suggestion(argv):
     return None
 
 
-class Stopped(KeyboardInterrupt):
-    """A signal asked this process to stop, so handled cleanup can run."""
-
-
 @contextmanager
 def stoppable():
-    """Turn stop signals into cleanup. Yields a list holding the first signal."""
+    """Turn stop signals into cleanup. Yields a list holding the first signal.
+
+    This raises KeyboardInterrupt itself. subprocess waits without a limit for any
+    other type, even a subclass, and then hangs if the signal came while it polled.
+    """
     received = []
     if threading.current_thread() is not threading.main_thread():
         yield received
@@ -558,7 +558,7 @@ def stoppable():
     def stop(number, _):
         if not received:
             received.append(number)
-            raise Stopped
+            raise KeyboardInterrupt
 
     previous = {}
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):

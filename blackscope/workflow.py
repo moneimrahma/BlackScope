@@ -112,7 +112,8 @@ def check_grant(record, at, source):
         authorize(record, at, live=source == "https")
 
 
-def begin(record, source, current):
+def begin(record, source, current, prepare=None):
+    """Open a record. Saving the permission comes last and makes it one."""
     check_grant(record, current, source)
     key = grant_id(record) if source in ("https", "lab") else uuid4().hex
     folder = workspace(key, create=True)
@@ -123,8 +124,12 @@ def begin(record, source, current):
         "opened": stamp(current),
     }
     try:
+        if prepare:
+            prepare(folder, key)
         save(folder / "authorization.json", context | {"seal": digest(context)})
     except BaseException:
+        for path in sorted(folder.iterdir()):
+            path.unlink()
         folder.rmdir()
         raise
     return key
