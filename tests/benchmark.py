@@ -94,11 +94,19 @@ def check(value, case):
 def check_report(case, key, report, text):
     controls, expected = SNAPSHOTS[case]
     header, *sections = text.split("\n### ")
+    needs = "needs" if len(expected) == 1 else "need"
+    answers = "supplied answer" + "s" * (len(controls) != 1)
+    check(
+        f"{len(expected)} of the {len(controls)} {answers} {needs} a decision. "
+        "None has been confirmed as a security problem." in header.splitlines(),
+        case,
+    )
+    check(
+        report["summary"]
+        == f"{len(expected)} observations across {len(controls)} supplied controls. No verified findings.",
+        case,
+    )
     claims = {
-        "summary": (
-            "",
-            f"{len(expected)} observations across {len(controls)} supplied controls. No verified findings.",
-        ),
         "method": (
             "**Method:** ",
             "Offline operator review. Only explicit negative declarations produce findings; confidence is low without direct observation.",
@@ -145,7 +153,8 @@ def check_report(case, key, report, text):
             and f"`{local}` · {severity} severity · low confidence · {kind}" in lines
             and f"Stable ID: `{stable}` · awaiting human review" in lines
             and f"**Next step (pending):** {remedy}" in lines
-            and f"Evidence: `{pointer}`. Private at report creation." in lines,
+            and f"Evidence: `{pointer}` (kept by the reviewer). Private at report creation."
+            in lines,
             case,
         )
 
