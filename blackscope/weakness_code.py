@@ -465,16 +465,21 @@ MARKS = {"typeof": "typeof", "+": "Number", "-": "Number", "~": "Number"}
 class Markup(Tokens):
     """Tokens that also say which tags and attributes stand in JSX."""
 
-    def jsx(self, position, depth, in_tag, angles):
-        text, size = self.text, len(self.text)
+    def jsx(self, position, depth, in_tag, angles, outer):
+        text, size, last = self.text, len(self.text), ""
         while position < size:
             start = position
             if in_tag:
                 match = IN_TAG.match(text, position)
                 position = match.end()
+                before, last = last, last if match[0].isspace() else match[0]
                 if match["end"]:
                     self.add(SELF_END, start)
                     depth, in_tag = depth - 1, False
+                elif match["mark"] == "<" and before == "=" and not angles:
+                    outer, in_tag, depth = (*outer, depth), False, 0
+                    position = start
+                    continue
                 elif match["mark"] == "<":
                     angles += 1
                 elif match["mark"] == ">" and angles:
@@ -485,7 +490,7 @@ class Markup(Tokens):
                 elif angles:
                     continue
                 elif match["mark"] == "{":
-                    self.push("{", start, (depth, True, 0))
+                    self.push("{", start, (depth, True, 0, outer))
                     self.value = False
                     return position
                 elif text[start] in "\"'" and position > start + 1:
@@ -498,7 +503,7 @@ class Markup(Tokens):
                     break
                 start = position
                 if text[position] == "{":
-                    self.push("{", position, (depth, False, 0))
+                    self.push("{", position, (depth, False, 0, outer))
                     self.value = False
                     return position + 1
                 closing = CLOSING_TAG.match(text, position)
@@ -511,7 +516,10 @@ class Markup(Tokens):
                     self.add(TAG, start, match[0] if named else None)
                     position = match.end() if named else position + 1
                     depth, in_tag, angles = depth + 1, True, 0
-            if depth <= 0 and not in_tag:
+            if depth <= 0 and not in_tag and outer:
+                *rest, depth = outer
+                outer, in_tag, last = tuple(rest), True, ""
+            elif depth <= 0 and not in_tag:
                 index, _, _ = self.pop()
                 self.match[index] = len(self.what)
                 self.match[len(self.what)] = index
@@ -644,6 +652,7 @@ class JavaScriptReader(crypto_javascript.Reader):
         self.i += 1
         root = Element(*self.at(start))
         stack, in_tag, height, levels = [root], False, 0, 0
+        around = []  # how many tags are open around an element as a bare value
         while self.i < close:
             i, word = self.i, what[self.i]
             pairs = stack[-1].pairs
@@ -651,7 +660,11 @@ class JavaScriptReader(crypto_javascript.Reader):
             if word == TAG:
                 node = Element(*self.at(i), tag=self.tag(i))
                 # Too many levels are put side by side.
-                pairs.append((None, node))
+                if in_tag and pairs and pairs[-1][0]:
+                    pairs[-1] = pairs[-1][0], node  # a=<b />
+                    around.append(len(stack))
+                else:
+                    pairs.append((None, node))
                 stack.append(node if len(stack) < MAX_TAGS else stack[-1])
                 levels, in_tag = max(levels, len(stack)), True
             elif word == ATTRIBUTE:
@@ -664,6 +677,9 @@ class JavaScriptReader(crypto_javascript.Reader):
                 in_tag = False
                 if len(stack) > 1:
                     stack.pop()
+                if around and around[-1] == len(stack):
+                    around.pop()
+                    in_tag = True
             elif word == "{":
                 end = self.match[i]
                 spread = what[self.i] == "..."

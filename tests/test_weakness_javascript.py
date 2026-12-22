@@ -365,6 +365,22 @@ class Quiet(Flow):
 
 
 class Next(Flow):
+    def test_unusual_markup(self):
+        html = "dangerouslySetInnerHTML={{ __html: location.hash }}"
+        self.check(
+            {
+                "a.tsx": (
+                    "const same = <T = unknown,>(x: T) => x\n"
+                    f"export const a = <Box label=<div {html} />\n"
+                    "  size={n > 0 ? <Icon of=<b /> /> : 2} title=<p>a <b title='c'>d > e</b></p>\n"
+                    f"  {html}>text <b /></Box>\neval(location.hash)\n"
+                )
+            },
+            ("xss", "a.tsx", 2),
+            ("xss", "a.tsx", 4),
+            ("code-injection", "a.tsx", 5),
+        )
+
     def test_server_actions_and_schemas(self):
         self.check(
             {
