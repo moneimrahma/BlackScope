@@ -134,8 +134,8 @@ there are too many results for one file, `findings_left_out` says how many are m
 
 ## What is not found
 
-- Code in other languages than Python. This version has no rules for them yet. Such files
-  are counted as `unsupported-language`, or as `not-code-or-settings`.
+- Code in other languages than Python, Go and Java. This version has no rules for them yet.
+  Such files are counted as `unsupported-language`, or as `not-code-or-settings`.
 - Servers other than nginx, Apache, OpenSSL and OpenSSH, and settings kept by a cloud
   service. Files with certificates, keys and lists of packages are read as well. The
   content of key stores such as `.p12` and `.jks` is not.

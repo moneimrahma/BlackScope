@@ -79,7 +79,8 @@ Each rule below was broken on purpose, one at a time. The named test then failed
 | After a stop signal, no request, step or new save starts | `stopping.check` | `test_stopping`: `test_a_permitted_request_is_never_opened_or_continued`<br>`test_stopping`: `test_a_findings_import_is_whole_or_absent_and_says_which` |
 | A GitHub address is confirmed first, and no setting sends it elsewhere | `repository.fetch` | `test_repository`: `test_nothing_is_contacted_without_the_same_address_twice`<br>`test_repository`: `test_settings_of_the_user_cannot_run_or_redirect` |
 | Nothing in a downloaded repository runs or leaves its folder | `repository` | `test_repository`: `test_nothing_in_the_repository_acts_or_leaves_the_folder` |
-| A stop ends other programs and all they started | `programs.started` | `test_repository`: `test_a_stop_ends_git_and_everything_it_started` |
+| A stop ends other programs and all they started, also if BlackScope is killed | `programs.started` | `test_repository`: `test_a_stop_ends_git_and_everything_it_started`<br>`test_killed`: `test_git_and_the_scanner_end_with_blackscope` |
+| `status` names a leftover temporary folder, and never one in use | `recovery.leftovers` | `test_killed`: `test_only_unused_folders_of_this_account_are_named` |
 | The scanner gets fixed arguments and almost no environment, and never comes from the code | `general_check` | `test_general_check`: `test_it_is_started_with_fixed_arguments_and_little_else`<br>`test_general_check`: `test_wrong_paths_are_refused` |
 | A failed or partial scanner run is never "nothing found" | `general_check` | `test_general_check`: `test_a_failed_run_is_never_no_result`<br>`test_general_check`: `test_what_was_left_out_is_counted` |
 | Text of the scanned code is not taken over from the scanner | `general_check` | `test_general_check`: `test_results_keep_the_place_and_the_words_of_the_rule_only` |

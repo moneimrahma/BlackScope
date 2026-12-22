@@ -50,6 +50,16 @@ LANGUAGE = "python"
 MAX_TYPE = 200
 SUFFIXES = (".py", ".pyw", ".pyi")
 SHEBANG = re.compile(rb"#![^\n]{0,80}python")
+# Decorators and base classes that write a constructor for the fields of a class.
+FILLED = {
+    "dataclass",
+    "define",
+    "frozen",
+    "mutable",
+    "attrs",
+    "NamedTuple",
+    "BaseModel",
+}
 OPERATORS = {ast.Add: "+", ast.Mult: "*", ast.LShift: "<<", ast.Sub: "-"}
 
 
@@ -61,6 +71,7 @@ class Reader:
         text = source.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
         self.lines = text.split(b"\n")
         self.inner = {}
+        self.inside = None  # the class whose body is read
 
     def place(self, line, offset):
         """Count characters. The syntax tree counts bytes."""
@@ -90,28 +101,35 @@ class Reader:
         return Other(items=self.parts(node))
 
     def _If(self, node):
-        paths = [self.many(node.body), self.many(node.orelse)]
-        return Branch(first=[self.read(node.test)], paths=paths, complete=True)
+        first, paths = [self.read(node.test)], [self.many(node.body)]
+        while len(node.orelse) == 1 and isinstance(node.orelse[0], ast.If):
+            # A long chain of elif is flat for the reader of the code, and here.
+            (node,) = node.orelse
+            first.append(self.read(node.test))
+            paths.append(self.many(node.body))
+        paths.append(self.many(node.orelse))
+        return Branch(first=first, paths=paths, complete=True)
 
     def _For(self, node):
         each = Index(base=self.read(node.iter))
         target = Assign(target=self.read(node.target), value=each)
-        loop = Block(body=[target, *self.many(node.body)], loop=True)
-        return Block(body=[loop, *self.many(node.orelse)], always=True)
+        body = [target, *self.many(node.body)]
+        return Block(body=body, loop=True, orelse=self.many(node.orelse))
 
     _AsyncFor = _For
 
     def _While(self, node):
-        loop = Block(body=self.many([node.test, *node.body]), loop=True)
-        return Block(body=[loop, *self.many(node.orelse)], always=True)
+        body, orelse = self.many([node.test, *node.body]), self.many(node.orelse)
+        endless = isinstance(node.test, ast.Constant) and bool(node.test.value)
+        return Block(body=body, loop=True, orelse=orelse, endless=endless)
 
     def _Try(self, node):
-        found = Try(
+        return Try(
             body=self.many(node.body),
             handlers=[self.many([h.type, *h.body]) for h in node.handlers],
             orelse=self.many(node.orelse),
+            last=self.many(node.finalbody),
         )
-        return Block(body=[found, *self.many(node.finalbody)], always=True)
 
     _TryStar = _Try
 
@@ -309,26 +327,57 @@ class Reader:
         ]
 
     def _FunctionDef(self, node):
-        static = any(
-            isinstance(d, ast.Name) and d.id == "staticmethod"
-            for d in node.decorator_list
-        )
+        kinds = {d.id for d in node.decorator_list if isinstance(d, ast.Name)}
+        parameters = self.parameters(node.args)
+        if "classmethod" in kinds and parameters and self.inside:
+            parameters[0] = parameters[0][0], Name(name=self.inside)
+        inside, self.inside = self.inside, None
         function = Function(
             *self.at(node),
             node.name,
-            self.parameters(node.args),
+            parameters,
             self.many(node.body),
-            method=not static,
+            method="staticmethod" not in kinds,
             returns=self.typed(node.returns),
         )
+        self.inside = inside
         return Other(items=[*self.many(node.decorator_list), function])
 
     _AsyncFunctionDef = _FunctionDef
 
     def _ClassDef(self, node):
-        before = self.many([*node.decorator_list, *node.bases])
-        body = Class(*self.at(node), node.name, self.many(node.body))
-        return Other(items=[*before, body])
+        inside, self.inside = self.inside, node.name
+        body = self.many(node.body)
+        self.inside = inside
+        if self.stores_fields(node):
+            body.append(self.filled(node))
+        found = Class(*self.at(node), node.name, body, self.many(node.bases))
+        return Other(items=[*self.many(node.decorator_list), found])
+
+    @staticmethod
+    def stores_fields(node):
+        """Whether the class gets a constructor from the names in it."""
+        if any(getattr(item, "name", None) == "__init__" for item in node.body):
+            return False
+        makers = [getattr(d, "func", d) for d in node.decorator_list] + node.bases
+        names = {getattr(m, "attr", getattr(m, "id", None)) for m in makers}
+        return not names.isdisjoint(FILLED)
+
+    def filled(self, node):
+        """def __init__(self, bits, kind="x"): self.bits = bits; self.kind = kind"""
+        parameters, body = [("self", None)], []
+        for item in node.body:
+            if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
+                name, value = item.target.id, item.value
+                if isinstance(value, ast.Call):
+                    # field(default=...)
+                    given = {k.arg: k.value for k in value.keywords}
+                    value = given.get("default", given.get("default_factory") and value)
+                value = self.read(value) if value else None
+                parameters.append((name, self.typed(item.annotation, value)))
+                target = Attr(*self.at(item), Name(name="self"), name)
+                body.append(Assign(target=target, value=Name(name=name)))
+        return Function(*self.at(node), "__init__", parameters, body, method=True)
 
     def _Return(self, node):
         return Return(value=self.read(node.value) if node.value else None)
