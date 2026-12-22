@@ -545,7 +545,7 @@ def curve_of(asked, value):
     curves = things(value, CURVE)
     for item in curves:
         for use in item.uses:
-            use.absorbed = use.loose
+            asked.absorb(use)
     names = {item.data.get("curve") for item in curves}
     return names.pop() if len(names) == 1 else None
 
@@ -994,7 +994,7 @@ def issued(template, key):
         lasting = next(filter(None, map(long_lived, templates)), None)
         schemes = [s for t in templates for s in t.data.get(":schemes", ())]
         for named, use in schemes:
-            use.absorbed = True
+            asked.absorb(use, True)
             asked.report(
                 named.algorithm,
                 CERTIFICATE,
@@ -1063,7 +1063,7 @@ def curve_key(asked):
         # The curve is chosen at run time or out of sight, so this call is the place.
         asked.api = f"crypto/ecdh.{asked.api.rpartition('.')[2]}"
         for use in owner.uses:
-            use.absorbed = use.loose
+            asked.absorb(use)
         curve = {k: v for k, v in owner.data.items() if k == "curve"}
         named = Named(owner.algorithm, EXCHANGE, curve)
         return pair(Thing(KEY, owner.algorithm, (asked.found(named),), owner.data))

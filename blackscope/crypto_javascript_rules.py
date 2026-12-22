@@ -401,7 +401,7 @@ def finish_signature(asked):
     if not known and not algorithm:
         return
     for use in owner.uses:
-        use.absorbed = True
+        asked.absorb(use, True)
     asked.api, hashed, place = owner.data[INSIDE]
     operate(
         asked,
@@ -923,7 +923,7 @@ def finish_token(purpose):
             used_for(key, purpose)
             for use in owner.uses if isinstance(owner, Thing) else ():
                 if use.algorithm in (key.algorithm, UNKNOWN) or key.algorithm == "EC":
-                    use.absorbed = True
+                    asked.absorb(use, True)
 
     return rule
 

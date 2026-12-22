@@ -31,7 +31,7 @@ from .crypto_flow import (
 from .crypto_go_reader import Given
 from .crypto_go_reader import module as plain
 from .crypto_java_syntax import Names as Names_
-from .crypto_outline import holder, without
+from .crypto_outline import around, holder, member, without
 from .weakness_names import Module as Listed
 from .weakness_names import Names
 
@@ -111,7 +111,8 @@ class Project:
         listed = {file.path: Listed(language) for file in files}
         self.names = Names({**settings, **listed})
         self.nodes, self.held = OrderedDict(), 0
-        self.around = {file.number: self._around(file) for file in files}
+        self.beside = {file.number: self._around(file) for file in files}
+        self.slices = {}
         self.importers = self._importers()
         self.index, self.writers = self._index(), self._writers()
         self.takers = self._takers()
@@ -196,7 +197,7 @@ class Project:
         """{number of a file: {number of a file that imports from it: None}}"""
         result = defaultdict(dict)
         for file in self.files:
-            targets = [*self.around[file.number]]
+            targets = [*self.beside[file.number]]
             targets += [
                 self.loaded(file, module, inner)
                 for part in file.outline.parts
@@ -266,7 +267,7 @@ class Project:
                         found = self.loaded(file, module, inner)
                         for one in self.all(*found) if found else ():
                             wanted[one].update((own,) if own else ())
-            for found in self.around[file.number]:
+            for found in self.beside[file.number]:
                 wanted[found].add(found[1])
             for (other, name), names in wanted.items():
                 places = self.origins(other, name)
@@ -325,6 +326,11 @@ class Project:
         """Whether a file imports from this one, without others in between."""
         return number == file.number or number in self.importers.get(file.number, ())
 
+    def together(self, number, file):
+        """Whether two files share the names at their top, as in a package of Go."""
+        package = self.go and self.files[number].outline.package
+        return number == file.number or package == file.outline.package
+
     def _index(self):
         """Where each name is used that some file of the project sets."""
         wanted = {
@@ -346,6 +352,16 @@ class Project:
         return found
 
 
+    def around(self, item, names):
+        """The words of a part that decide what these names get, see crypto_outline."""
+        key = item, names
+        if key not in self.slices:
+            number, index, inner = item
+            node = self.read(self.files[number])[0][index]
+            node = node if inner is None else member(node, inner)
+            self.slices[key] = tuple(sorted(around(node, names)))
+        return self.slices[key]
+
     def _writers(self):
         """The parts that set a name from outside, by that name."""
         wanted = {
@@ -358,7 +374,7 @@ class Project:
         for file in self.files:
             for index, part in enumerate(file.outline.parts):
                 for number, item in ((None, part), *enumerate(part.members)):
-                    for name in wanted.intersection(item.writes):
+                    for name in wanted.intersection((*item.writes, *item.outward)):
                         found[name].append((file.number, index, number))
         return found
 
@@ -502,11 +518,15 @@ class Group:
         self.waiting, self.seen, self.words = [], set(), defaultdict(set)
         self.unused = defaultdict(list)  # methods that no name calls so far
         self.called = set()
+        # The names because of which a part is here, if only what they get matters.
+        self.partly, self.looked = {}, {}
         self.kept, self.passes, self.modules = None, None, {}
         for index, part in enumerate(core.outline.parts):
             for number, item in ((None, part), *enumerate(part.members)):
-                if not names.isdisjoint(item.words) or not names.isdisjoint(item.names):
+                if not names.isdisjoint(item.names):
                     self.include((core.number, index, number), 0)
+                for name in sorted(names.intersection(item.words)):
+                    self.include((core.number, index, number), 0, name)
 
     # What belongs together
 
@@ -522,17 +542,28 @@ class Group:
         part = self.project.files[number].outline.parts[index]
         return part if inner is None else part.members[inner]
 
-    def include(self, item, depth):
-        """Follow this part as well, unless there is too much already."""
+    def include(self, item, depth, name=None):
+        """Follow this part as well, unless there is too much already.
+
+        name: only what the part passes to this, or sets it to, matters.
+        """
+        if item in self.partly and name not in self.partly[item]:
+            # It was looked at for something else, or it matters as a whole now.
+            self.seen.discard(item)
         if item in self.seen:
             return
+        if name is None:
+            self.partly.pop(item, None)
+        else:
+            self.partly.setdefault(item, set()).add(name)
         number, index, inner = item
         if self.parts.get(number, ()) is None:
             self.seen_in(item, depth)
             return
         known = self.parts.setdefault(number, {})
-        size = self.part(item).size
-        if inner is not None and (number, index, None) not in self.seen:
+        there = index in known and (inner is None or inner in known[index])
+        size = 0 if there else self.part(item).size
+        if inner is not None and index not in known:
             size += self.part((number, index, None)).size
         if self.size + size > MAX_NODES or len(self.parts) > MAX_FILES:
             if not known:
@@ -558,17 +589,21 @@ class Group:
                     self.include((number, index, place), depth + 1)
                 else:
                     self.unused[name].append((number, index, place))
-            self.writers(self.project.files[number], whole, depth)
         self.open(item, depth)
 
     def writers(self, file, part, depth):
         """Add what sets a variable or a field of a class from somewhere else."""
         for name in (*part.names, *part.fields):
             for place in self.project.writers.get(name, ())[:MAX_CALLERS]:
-                kind = None if name in part.names else part.names
-                if self.project.knows(place[0], file) and place not in self.seen:
-                    if kind is None or any(k in self.part(place).words for k in kind):
-                        self.include(place, depth + 1)
+                other = self.part(place)
+                if name in other.outward and name in part.names:
+                    near = self.project.together(place[0], file)
+                elif name in other.writes and self.project.knows(place[0], file):
+                    near = name in part.names or any(n in other.words for n in part.names)
+                else:
+                    near = False
+                if near:
+                    self.include(place, depth + 1, name)
 
     def named(self, name, number):
         """Whether a part names this method of a file, as far as names can show it."""
@@ -586,6 +621,14 @@ class Group:
     def uses(self, item, depth):
         """Add what a part needs: names of its own file, and of those it imports."""
         file, part = self.project.files[item[0]], self.part(item)
+        if item in self.partly:
+            names = frozenset(self.partly[item])
+            if names == self.looked.get(item):
+                return
+            self.looked[item] = names
+            part = replace(part, words=self.project.around(item, names))
+        elif item[2] is None:
+            self.writers(file, part, depth)
         for word in part.words:
             if file.number not in self.words.get(word, ()):
                 self.words[word].add(file.number)
@@ -616,9 +659,9 @@ class Group:
                     self.want(found[0], word, part, depth + 1)
 
     def load(self, file, index, module, inner, part, depth):
-        if index is not None:
-            self.include((file.number, index, None), depth)
         found = self.project.loaded(file, module, inner)
+        if index is not None and (found or self.project.known(module)):
+            self.include((file.number, index, None), depth)
         if found:
             self.want(*found, part, depth + 1)
 
@@ -716,13 +759,13 @@ class Group:
         waiting = []
         for line in lines:
             number, line = divmod(line, LINES)
-            waiting += [(number, *place) for place in files[number].at(line)]
+            waiting += [((number, *place), None) for place in files[number].at(line)]
         while waiting:
-            item = waiting.pop()
+            item, used = waiting.pop()
             if item in self.called:
                 continue
             self.called.add(item)
-            self.include(item, 1)
+            self.include(item, 1, used)
             number, index, inner = item
             file, part = files[number], files[number].outline.parts[index]
             names = dict.fromkeys((*part.names, *part.offers))
@@ -734,7 +777,7 @@ class Group:
             for name in names:
                 near = self.project.users(file, name)
                 found = self.project.index.get(name.rpartition(".")[2], ())
-                last = name.rpartition(".")[2] if self.project.go else name
+                last = name.rpartition(".")[2]
                 far = 1 if last in self.project.common else MAX_FAR
                 found = [p for p in found if near.get(p[0], far + 1) <= far and p != item]
                 if len(found) > MAX_CALLERS:
@@ -742,9 +785,9 @@ class Group:
                 found.sort(key=lambda p: (near[p[0]], *p[:2], -1 if p[2] is None else p[2]))
                 for place in found[:MAX_CALLERS]:
                     if place[0] == number:
-                        waiting.append(place)
-                    if place not in self.seen:
-                        self.include(place, 2)
+                        waiting.append((place, last))
+                    if place not in self.seen or place in self.partly:
+                        self.include(place, 2, last)
                         more = more or place in self.seen and place[0] != self.core.number
         self.grow()
         return more
@@ -822,7 +865,7 @@ class Group:
             file = self.project.files[number]
             found = [self.project.loaded(file, m, i) for m, i, _ in file.loads.values()]
             found = [one for item in found if item for one in self.project.all(*item)]
-            for other, _ in (*self.project.around[number], *found):
+            for other, _ in (*self.project.beside[number], *found):
                 if other.number in self.parts:
                     stack.append((other.number, False))
         return result

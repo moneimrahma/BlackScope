@@ -43,7 +43,7 @@ MAX_WANTED = 50
 MAX_INNER = 3
 # After a third of them the objects of a class share their fields, for the whole file.
 MAX_STEPS = 3_000_000
-MAX_TOGETHER = 1_000_000  # for a file with parts of others
+MAX_TOGETHER = 600_000  # for a file with parts of others
 # The lines of the second file of a project begin here, those of the third at twice this
 # number, and so on. No file has as many lines.
 LINES = 1 << 21
@@ -718,7 +718,7 @@ class Asked:
             elif isinstance(option, Thing):
                 known = option.algorithm
                 for use in option.uses:
-                    use.absorbed = use.loose
+                    self.absorb(use)
             else:
                 known = None
             if known:
@@ -749,6 +749,11 @@ class Asked:
         )
         use.loose, use.caller = loose, self.caller
         return use
+
+    def absorb(self, use, sure=False):
+        """Leave out a use that this call says more about, if both are in one file."""
+        if use.line // LINES == self.flow.site // LINES:
+            use.absorbed = sure or use.loose
 
     def hint(self, name, kind, note=None, *, place=None):
         """Say something that is not a result, such as a default of the library."""
@@ -890,13 +895,15 @@ class Flow:
 
     def _matters(self):
         """Whether the file has to do with a known library, or a rule was asked."""
-        return self.asked or self._relevant()
+        return self.asked or bool(self._relevant())
 
     def _relevant(self):
-        return any(
-            self.rules.library(node.full or node.target)
+        """The numbers of the files that import a known library."""
+        return {
+            node.line // LINES
             for node in self.imported.values()
-        )
+            if self.rules.library(node.full or node.target)
+        }
 
     def carried(self, module=None):
         """{name: members} of what holds something of a library, or gives it back.
@@ -944,16 +951,18 @@ class Flow:
 
     def hints(self):
         """What the rules told, and known libraries that nothing was seen of."""
-        found = dict(self.told)
-        for algorithm, line in self.mentioned.values() if self._relevant() else ():
-            self.hint(algorithm, UNUSED, line, found=found)
+        found, relevant = dict(self.told), self._relevant()
+        for algorithm, line in self.mentioned.values():
+            if line // LINES in relevant:
+                self.hint(algorithm, UNUSED, line, found=found)
         for node in self.imported.values():
             name = self.rules.library(node.full or node.target)
             if name and not any(
                 api == name or api.startswith((name + ".", name + "/"))
                 for api in self.reached.get(node.line // LINES, ())
             ):
-                found.setdefault(name, Hint(name, IMPORT, node.line))
+                key = name, node.line // LINES
+                found.setdefault(key, Hint(name, IMPORT, node.line))
         return sorted(found.values(), key=lambda h: (h.line, h.kind, h.name))
 
     def hint(self, name, kind, line, note=None, *, found=None):

@@ -50,8 +50,9 @@ class Part:
     it is a statement of Python, and that the module has no name in anything else.
     members: the methods that can be left out, if it is a class. They count for
     themselves only. stores: it is a method that sets a field. offers: names of
-    functions in an object literal. writes: names that it sets outside itself, such as
-    BITS for config.BITS = 1024. fields: what the body of a class or an object sets.
+    functions in an object literal. writes: names of fields that it sets, such as BITS
+    for config.BITS = 1024. outward: names that it sets and does not declare. fields:
+    what the body of a class or an object sets.
     """
 
     names: tuple = ()
@@ -64,6 +65,7 @@ class Part:
     stores: bool = False
     offers: tuple = ()
     writes: tuple = ()
+    outward: tuple = ()
     fields: tuple = ()
 
 
@@ -89,7 +91,7 @@ def outline(body, package=None, words=(), outward=True):
         methods = {}
         for item in whole.body if whole else ():
             name = method(item)
-            if name and not name.startswith("<init>") and name not in MAKERS:
+            if name and not _always(name):
                 methods[id(item)] = name
         part = _part(found, statement, methods, words, outward)
         part.names = tuple(set_by(statement))
@@ -112,7 +114,7 @@ def plain(name):
 def _part(found, node, left_out, words, outward):
     """What stands below a node, without the methods in left_out."""
     part, words, loads, offers = Part(), dict.fromkeys(words), {}, []
-    writes = {}
+    writes, outside, own = {}, {}, set()
     waiting, first, last, size = [node], 0, 0, 0
     while waiting:
         node = waiting.pop()
@@ -137,12 +139,18 @@ def _part(found, node, left_out, words, outward):
                 words[intern(node.local)] = None
             waiting.append(node.value)
         elif kind is not Const:
+            if isinstance(node, Function):
+                own.update(name for name, _ in node.parameters)
             if kind is Outward:
-                writes.update(dict.fromkeys(node.names))
+                outside.update(dict.fromkeys(node.names))
             elif kind in (Assign, Adjust) and isinstance(node.target, (Attr, Name)):
-                declares = not outward or getattr(node, "declares", False)
-                if isinstance(node.target, Attr) or not declares:
-                    writes[plain(node.target.name)] = None
+                name = plain(node.target.name)
+                if isinstance(node.target, Attr):
+                    writes[name] = None
+                elif getattr(node, "declares", False):
+                    own.add(name)
+                elif outward:
+                    outside[name] = None
             if kind is Assign:
                 part.stores = part.stores or isinstance(node.target, Attr)
                 loads.update(dict.fromkeys(_required(node)))
@@ -159,8 +167,88 @@ def _part(found, node, left_out, words, outward):
             waiting += children(node)
     part.words, part.size, part.loads = tuple(words), size, tuple(loads)
     part.offers, part.writes = tuple(offers), tuple(writes)
+    part.outward = tuple(name for name in outside if name not in own)
     part.first, part.last = first, last
     return part
+
+
+def member(node, number):
+    """The method with this number of the class that a statement declares."""
+    found = [i for i in holder(node).body if (n := method(i)) and not _always(n)]
+    return found[number]
+
+
+def _always(name):
+    """Whether this is a method that every object of a class runs."""
+    return name.startswith("<init>") or name in MAKERS
+
+
+def around(node, names):
+    """The words that decide what is passed to, or set as, one of these names.
+
+    It starts with the calls that have such a name, and with what is assigned to it. Then
+    it adds what gives the arguments of these calls their value.
+    """
+    steps, words, waiting = [], set(), [node]
+    while waiting:
+        node = waiting.pop()
+        kind = type(node)
+        if kind is Call:
+            used, func = _words(node), node.func
+            called = plain(func.name) if isinstance(func, (Name, Attr)) else None
+            first = {_root(func.base)} if isinstance(func, Attr) else set()
+            passed = {_root(arg) for arg in (*node.args, *node.named.values())}
+            steps.append((first - OWN, passed - OWN, called, used))
+            direct = first | passed | {called}
+            words.update(() if names.isdisjoint(direct) else used)
+        elif kind in (Assign, Adjust):
+            used, target = _words(node), node.target
+            named = isinstance(target, (Name, Attr)) and plain(target.name) in names
+            steps.append(({*set_by(node), _root(target)} - OWN, set(), None, used))
+            words.update(used if named else ())
+            calls = names & used
+            if calls and not named:
+                words |= steps[-1][0]
+        waiting += children(node)
+    known = None
+    while known != len(words):
+        known = len(words)
+        for first, passed, called, used in steps:
+            if not first.isdisjoint(words):
+                words |= used
+            elif called and not passed.isdisjoint(words):
+                words.add(called)
+    return words - {None}
+
+
+OWN = {"self", "this", "cls", "super", None}
+
+
+def _root(node):
+    """a for a.b[c].d(), or None."""
+    while node is not None:
+        if isinstance(node, Name):
+            return plain(node.name)
+        if isinstance(node, (Attr, Index)):
+            node = node.base
+        elif isinstance(node, Call):
+            node = node.func
+        elif isinstance(node, Typed):
+            node = node.value
+        else:
+            return None
+    return None
+
+
+def _words(node):
+    """Every name below a node."""
+    found, waiting = set(), [node]
+    while waiting:
+        node = waiting.pop()
+        if isinstance(node, (Name, Attr)):
+            found.add(plain(node.name))
+        waiting += children(node)
+    return found
 
 
 def keys(node):
@@ -289,7 +377,7 @@ def without(node, left_out):
         body, number = [], -1
         for item in node.body:
             name = method(item)
-            if name and not name.startswith("<init>") and name not in MAKERS:
+            if name and not _always(name):
                 number += 1
                 if number in left_out:
                     continue

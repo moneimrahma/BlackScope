@@ -894,7 +894,9 @@ def _hybrid_key(asked):
     use = asked.found(catalog.post_quantum(name))
     for part in [o for value in asked.args for o in options(value)]:
         for inner in part.uses if isinstance(part, Thing) else ():
-            inner.absorbed = not inner.purposes
+            inner.absorbed = False
+            if not inner.purposes:
+                asked.absorb(inner, True)
     return Thing(PYCA_KEY, use.algorithm, (use,))
 
 
