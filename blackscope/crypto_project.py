@@ -912,21 +912,21 @@ class Shown:
 
     def __init__(self, group, flow, uses):
         number, files = group.core.number, group.project.files
-        hints = flow.hints()
         self.cut, self.broken = group.cut, flow.problem == COMPLEX
         self.uses = [use for use in uses if number in use.sites]
         self.hints = [
             replace(hint, line=hint.line % LINES)
-            for hint in hints
+            for hint in flow.hints()
             if hint.line // LINES == number
         ]
-        left = {(hint.line, hint.name) for hint in hints if hint.kind == UNUSED}
+        left = {(line, name) for name, line in flow.mentioned.values()}
         self.used = set()
         for other, chosen in group.parts.items():
             for hint in files[other].analysis.hints if chosen else ():
                 line = other * LINES + hint.line
                 if hint.kind == UNUSED and (line, hint.name) not in left:
-                    if any(i in chosen for i, _ in files[other].at(hint.line)):
+                    places = files[other].at(hint.line)
+                    if any(n in (None, *chosen.get(i, ())) for i, n in places if i in chosen):
                         self.used.add((other, hint))
 
 
