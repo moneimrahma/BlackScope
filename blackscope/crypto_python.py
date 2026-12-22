@@ -660,6 +660,21 @@ def _program(asked):
         asked.hint("openssl", PROGRAM)
 
 
+def _hybrid_key(asked):
+    """A named hybrid that is made of two keys. They are not results of their own."""
+    use = asked.found(Named("ML-KEM hybrid", EXCHANGE))
+    for part in [o for value in asked.args for o in options(value)]:
+        for inner in part.uses if isinstance(part, Thing) else ():
+            inner.absorbed = True
+    return Thing(PYCA_KEY, use.algorithm, (use,))
+
+
+def _hpke(asked):
+    for name in asked.names(asked.value(0, "kem")) or [UNKNOWN]:
+        curve = name if name in catalog.CURVES else None
+        asked.report("ECDH" if curve else name, EXCHANGE, curve=curve)
+
+
 CIPHER_CLASSES = {
     "TripleDES": "3DES",
     "ARC4": "RC4",
@@ -742,6 +757,12 @@ PYCRYPTODOME = {
     "Crypto.Hash.CMAC.new": "CMAC",
     "Crypto.Protocol.KDF.scrypt": "scrypt",
     "Crypto.Protocol.KDF.bcrypt": "bcrypt",
+}
+HPKE = {
+    **dict.fromkeys(("MLKEM768_X25519", "MLKEM1024_P384"), "ML-KEM hybrid"),
+    **dict.fromkeys(("MLKEM768", "MLKEM1024"), "ML-KEM"),
+    **{f"P{n}": f"P-{n}" for n in (256, 384, 521)},
+    "X25519": "X25519",
 }
 KEM_SIZES = ("768", "1024")
 DSA_SIZES = ("44", "65", "87")
@@ -831,6 +852,12 @@ CALLS = {
             ("Public", "from_public_bytes"),
         )
     },
+    **{
+        f"{PYCA}.hpke.{name}{half}Key": _hybrid_key
+        for name in ("MLKEM768X25519", "MLKEM1024P384")
+        for half in ("Private", "Public")
+    },
+    f"{PYCA}.hpke.Suite": _hpke,
     f"{ASYMMETRIC}.padding.PSS": _scheme("RSA"),
     f"{ASYMMETRIC}.padding.PKCS1v15": _scheme("RSA"),
     f"{ASYMMETRIC}.padding.OAEP": _scheme("RSA", (0, "mgf"), (1, "algorithm")),
@@ -1028,6 +1055,7 @@ NAMES = {
         for name, algorithm in PYCRYPTODOME.items()
         if ".Hash." in name
     },
+    **{f"{PYCA}.hpke.KEM.{name}": known for name, known in HPKE.items()},
     "ecdsa.NIST192p": "P-192",
     "ecdsa.NIST224p": "P-224",
     "ecdsa.NIST256p": "P-256",
@@ -1072,6 +1100,17 @@ RULES = Rules(
 )
 
 
+# Without one of these words in a file, no rule above can apply.
+WORDS = re.compile(
+    "|".join(
+        sorted(
+            {name.partition(".")[0] for name in RULES.libraries}
+            | {"Cryptodome", "import_module", "__import__", "openssl"}
+        )
+    ).encode()
+)
+
+
 def wants(path, head):
     return path.endswith(SUFFIXES) or (
         "." not in path.rpartition("/")[2] and SHEBANG.match(head) is not None
@@ -1080,6 +1119,9 @@ def wants(path, head):
 
 def analyze(path, content):
     tree, broken = parse(content)
+    problem = BROKEN if broken else None
+    if not WORDS.search(content):
+        return Analysis(LANGUAGE, problem=problem)
     flow = Flow(RULES)
     uses = flow.run(Reader(content).many(tree.body))
-    return Analysis(LANGUAGE, uses, flow.hints(), BROKEN if broken else flow.problem)
+    return Analysis(LANGUAGE, uses, flow.hints(), problem or flow.problem)
