@@ -257,6 +257,62 @@ class Inside(Flow):
                 ("xss", "b.js", 2),
             )
 
+    def test_files_that_are_read_to_the_end(self):
+        """found() fails where a file is read in part only."""
+        names = [f"'n{n}': make('{n}')" for n in range(150)]
+        self.check(
+            {
+                "icons.ts": (
+                    "import { make } from 'icons'\n"
+                    f"export const icons = {{ {', '.join(names)}, last: location.hash }}\n"
+                    "document.body.innerHTML = icons.last\n"
+                    "document.body.innerHTML = icons.n1\n"
+                ),
+                "merge.ts": (
+                    "const texts = {}\n"
+                    "function merge(old, given) {\n  const all = { ...old }\n"
+                    "  for (const [key, one] of Object.entries(given)) {\n"
+                    "    all[key] = old[key] ? merge(old[key], one) : one\n  }\n"
+                    "  return all\n}\n"
+                    "export async function load(name) {\n"
+                    "  texts[name] = merge(texts, await (await fetch('/a')).json())\n}\n"
+                ),
+                "words.ts": (
+                    "function text(node) {\n"
+                    "  return node.word ? node.word : text(node.left) + ' ' + text(node.right)\n}\n"
+                    "export function go() {\n"
+                    "  document.body.innerHTML = '<p>' + text(JSON.parse(location.hash))\n}\n"
+                ),
+            },
+            ("xss", "icons.ts", 3),
+            ("xss", "words.ts", 5),
+        )
+
+    def test_bundled_libraries_come_last(self):
+        """What is left out if the time ends is not the code of the project itself."""
+        text = "function show() { document.body.innerHTML = location.hash }\n"
+        late = lambda flow: flow.limit * 0.9  # noqa: E731
+        with patch.object(weakness_flow.Flow, "elapsed", late):
+            result = scan({"libs/a.js": text, "z.js": text})
+        entries = [(e["class"], e["path"]) for e in result["entries"]]
+        self.assertEqual(entries, [("xss", "z.js")])
+        self.assertEqual(
+            [(e["path"], e["reason"]) for e in result["skipped"]["entries"]],
+            [("libs/a.js", "too-complex")],
+        )
+
+    def test_long_objects_leave_room_for_input(self):
+        fields = ", ".join(f"n{n}: 'v{n}'" for n in range(60))
+        self.check(
+            {
+                "a.js": (
+                    f"function long() {{ return {{ {fields} }} }}\n"
+                    "document.body.innerHTML = flag ? long() : location.hash\n"
+                )
+            },
+            ("xss", "a.js", 2),
+        )
+
     def test_state_and_messages(self):
         self.check(
             {
