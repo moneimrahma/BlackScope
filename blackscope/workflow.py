@@ -131,9 +131,11 @@ def begin(record, source, current, prepare=None):
         save(folder / "authorization.json", context | {"seal": digest(context)})
     except BaseException:
         with stopping.held():
-            for path in sorted(folder.iterdir()):
-                path.unlink()
-            folder.rmdir()
+            # Once the permission is in place, another command may have used it.
+            if not os.path.lexists(folder / "authorization.json"):
+                for path in sorted(folder.iterdir()):
+                    path.unlink()
+                folder.rmdir()
         raise
     return key
 
