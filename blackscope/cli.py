@@ -247,7 +247,12 @@ def run_revoke(args):
 
 
 def run_retention(args):
-    show(retention.inspect(args.id))
+    summary = retention.inspect(args.id, accept_unverified=args.unverified)
+    if not summary["verified"]:
+        console.message(
+            "This version cannot check the content of this record. It checked the ID, the file names and that each file is private and yours. Deleting it needs --unverified again."
+        )
+    show(summary)
 
 
 def run_delete(args):
@@ -255,7 +260,12 @@ def run_delete(args):
         len(args.confirm_delete) == len(args.inventory_sha256) == 1,
         "Repeat the exact assessment ID",
     )
-    retention.delete(args.id, args.confirm_delete[0], args.inventory_sha256[0])
+    retention.delete(
+        args.id,
+        args.confirm_delete[0],
+        args.inventory_sha256[0],
+        accept_unverified=args.unverified,
+    )
     console.result(
         "Assessment records unlinked. Retired ID retained. Not secure erasure."
     )
@@ -495,7 +505,18 @@ def arguments(name, command):
                 )
         case "recover":
             add("--confirm", metavar="CODE", help="code shown with the current plan")
+        case "retention":
+            add(
+                "--unverified",
+                action="store_true",
+                help="also accept a record whose content this version cannot check",
+            )
         case "delete":
+            add(
+                "--unverified",
+                action="store_true",
+                help="confirm deletion although the content cannot be checked",
+            )
             add(
                 "--confirm-delete",
                 metavar="ID",
@@ -584,7 +605,8 @@ def hint(args):
     if args.command == "recover" and args.confirm is None:
         return
     if args.command == "retention":
-        text = f"blackscope delete {key} --confirm-delete ID --inventory-sha256 SHA256 (only if you may discard every listed file)"
+        extra = " --unverified" if args.unverified else ""
+        text = f"blackscope delete {key} --confirm-delete ID --inventory-sha256 SHA256{extra} (only if you may discard every listed file)"
     elif key is None:
         text = "blackscope status (lists both exercise records)"
     else:

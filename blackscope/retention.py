@@ -8,6 +8,7 @@ from . import workflow
 from .assessment import demo, synthetic
 from .guidance import recorded
 from .policy import Denied, digest, exact, now, require, timestamp
+from .recovery import FILES, TEMPORARY
 from .reporting import markdown, outline
 from .storage import LIMIT, RETIRED, load, locked, regular, workspace
 
@@ -123,38 +124,87 @@ def _check_records(folder, key, names):
     }
 
 
+def unverified(folder, key, names):
+    """Allow removal of a record whose content this version cannot check.
+
+    It must still be the named record and hold only private regular files of ours.
+    """
+    require(
+        names and all(name in FILES or TEMPORARY.fullmatch(name) for name in names),
+        "Unrecognized file in record",
+    )
+    for name in names:
+        with regular(folder / name, private=True):
+            continue
+    context = {}
+    try:
+        context = load(folder / "authorization.json", canonical=False)
+        stored = context["assessment_id"]
+    except (Denied, OSError, ValueError, RecursionError, KeyError, TypeError):
+        stored = key
+    require(stored == key, "Permission belongs to another record")
+    source, expires = None, None
+    try:
+        if context["source"] in ("synthetic", "lab", "operator", "https"):
+            source = context["source"]
+        deadline = timestamp(context["authorization"]["expires"])
+        expires = context["authorization"]["expires"]
+    except (Denied, ValueError, KeyError, TypeError):
+        deadline = None
+    revoked = "revoked.json" in names
+    return {
+        "assessment_id": key,
+        "source": source,
+        "delete_by": expires,
+        "due": revoked or (None if deadline is None else now() >= deadline),
+        "revoked": revoked,
+        "files": sorted(names),
+        "verified": False,
+    }
+
+
+def _summary(folder, key, names, accept):
+    try:
+        return _check_records(folder, key, names) | {"verified": True}
+    except (Denied, OSError, ValueError, RecursionError, KeyError, TypeError):
+        if not accept:
+            raise
+    return unverified(folder, key, names)
+
+
 def _identity(fd, name):
     info = os.stat(name, dir_fd=fd, follow_symlinks=False)
     return info.st_dev, info.st_ino, info.st_ctime_ns
 
 
-def _inventory(folder, fd, key):
+def _inventory(folder, fd, key, accept):
     names = set(os.listdir(fd))
     identities = {name: _identity(fd, name) for name in names}
-    summary = _check_records(folder, key, names)
+    summary = _summary(folder, key, names, accept)
     hashes = {}
     for name in summary["files"]:
         with regular(folder / name, private=True) as stream:
             hashes[name] = sha256(stream.read(LIMIT + 1)).hexdigest()
     require(os.path.samestat(os.fstat(fd), folder.lstat()))
     require(identities == {name: _identity(fd, name) for name in os.listdir(fd)})
-    summary["inventory_sha256"] = digest(
-        {"id": key, "files": hashes, "identities": identities}
-    )
+    bound = {"id": key, "files": hashes, "identities": identities}
+    if not summary["verified"]:
+        bound["verified"] = False
+    summary["inventory_sha256"] = digest(bound)
     return summary, identities
 
 
-def inspect(key):
+def inspect(key, *, accept_unverified=False):
     folder = workspace(key)
     with locked(folder, exclusive=True) as fd:
-        return _inventory(folder, fd, key)[0]
+        return _inventory(folder, fd, key, accept_unverified)[0]
 
 
-def delete(key, confirmation, fingerprint):
+def delete(key, confirmation, fingerprint, *, accept_unverified=False):
     require(confirmation == key, "Repeat the exact assessment ID")
     folder = workspace(key)
     with locked(folder, exclusive=True) as fd:
-        summary, identities = _inventory(folder, fd, key)
+        summary, identities = _inventory(folder, fd, key, accept_unverified)
         require(summary["inventory_sha256"] == fingerprint, "Inspect inventory again")
         marker = os.open(
             RETIRED,

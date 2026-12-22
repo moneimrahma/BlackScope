@@ -31,6 +31,7 @@ and findings are left out. Record IDs are still private.
 | NEEDS RECOVERY | A command was interrupted. Use `recover`. |
 | DELETE DUE | Permission ended or was withdrawn. Inspect, then delete by hand. |
 | other kind of record | Another command group or version keeps it. Not checked here. |
+| report cannot be checked | The evidence is sound. The saved report was changed or written by another version. |
 | DO NOT USE | The files do not pass their checks. BlackScope leaves them alone. |
 | deleted | Only the reserved ID remains. |
 
@@ -90,6 +91,24 @@ Limits to know:
 - `recover` will not run while another BlackScope command is running. Code that
   imports the package directly, or an older version, is not detected.
 
+## Deleting a record that cannot be checked
+
+`retention` and `delete` normally check that every file still matches its
+permission and evidence. That fails for records from version 0.1.0, for reports
+whose wording came from another version, and for changed or damaged files. You can
+still delete your own record by saying so in both steps:
+
+```sh
+blackscope retention ID --unverified
+blackscope delete ID --confirm-delete ID --inventory-sha256 SHA256 --unverified
+```
+
+BlackScope then checks only that the stored permission does not name another
+record, that every file name is one it uses, and that each is a private regular
+file of yours with no links. The output says `"verified": false`, and its
+fingerprint does not work without `--unverified`. Such a record still cannot be
+approved. Files with other names are never deleted: move them out first.
+
 ## Reports
 
 `report.md` starts with what matters, the first action and what was not checked.
@@ -99,7 +118,8 @@ content with `"schema": "blackscope-report/2"`.
 
 Reports saved by the previous version have no `schema` field. They still verify,
 keep their fingerprint and can still be approved, inspected and deleted. They are
-never rewritten. A report that matches neither form is refused and left as it is.
+never rewritten. A report that matches neither form is left as it is. It cannot be
+approved, but its evidence can still be reviewed and the record can be deleted.
 Older versions of BlackScope refuse the new format.
 
 ## For contributors: adding a command group

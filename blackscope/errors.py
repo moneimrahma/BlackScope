@@ -71,8 +71,8 @@ REASONS = {
     ),
     "Report changed": ("report.md is not the text BlackScope wrote.", KEEP),
     "Report does not match its evidence": (
-        "The saved report was changed, or an older version wrote it from different wording. It was not rewritten.",
-        KEEP,
+        "The saved report was changed, or an older version wrote it with different wording. It was not rewritten, and it cannot be approved.",
+        "Review the current report text yourself. To approve one, make a new record under valid permission.",
     ),
     "Report format not supported by this version": (
         "A newer version of BlackScope wrote this report.",
@@ -239,7 +239,7 @@ REASONS = {
     ),
     "Sealed assessments only": (
         "This older record has no seal, so its original permission cannot be checked.",
-        "Delete it by hand under your own retention rules.",
+        KEEP,
     ),
     "Unexpected or incomplete inventory": (
         "The folder is missing a file or holds one that does not belong.",
@@ -251,6 +251,10 @@ REASONS = {
     ),
     "Record files are missing": (
         "Files are missing that an interrupted command would not have removed.",
+        KEEP,
+    ),
+    "Permission belongs to another record": (
+        "The permission file inside names a different record ID.",
         KEEP,
     ),
     "Inspect inventory again": (
@@ -356,6 +360,14 @@ def snapshot(key=None):
         return set()
 
 
+SETTLED = (
+    BUSY,
+    "Record is in use",
+    "Disk is full",
+    "Inspect inventory again",
+    "Repeat the exact assessment ID",
+    "Deletion incomplete or uncertain; preserve retirement marker and check privately",
+)
 WRITERS = (
     "init",
     "rehearse",
@@ -567,6 +579,19 @@ def explain(args, error, before):
                 "The request does not meet a safety rule for this command.",
                 f"blackscope {args.command} --help",
             )
+        )
+    if (
+        args.command in ("retention", "delete")
+        and not args.unverified
+        and record is not MISSING
+        and title not in SETTLED
+        and not (record and record["condition"] in ("interrupted", "retired"))
+        and known
+        and status.removable(known)
+    ):
+        found = (
+            f"{found[0]} Its content cannot be checked by this version.",
+            "If it is yours and you still want to delete it: blackscope retention {id} --unverified",
         )
     if args.command == "init" and title == "Already written":
         found = (

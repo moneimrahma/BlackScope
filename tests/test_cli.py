@@ -185,6 +185,123 @@ class Reports(Home):
         self.assertIn("does not show that the service is secure", str(summary))
 
 
+class Removal(Home):
+    """A person can always delete their own record, after saying so twice."""
+
+    def reported(self):
+        key = self.demo()
+        workflow.write_report(key)
+        return key
+
+    def delete(self, key, digest, *flags, code=0):
+        args = ("--confirm-delete", key, "--inventory-sha256", digest)
+        actual, _, err = self.call("delete", key, *args, *flags)
+        self.assertEqual(actual, code, err)
+
+    def files(self, key):
+        return {p.name: p.read_bytes() for p in workspace(key).iterdir()}
+
+    def test_records_that_cannot_be_checked(self):
+        def unsealed(folder):
+            path = folder / "authorization.json"
+            context = json.loads(path.read_bytes())
+            del context["seal"], context["opened"]
+            path.write_bytes(policy.encode(context))
+
+        def garbled(folder):
+            (folder / "authorization.json").write_text("{" + CANARY)
+
+        def evidence_changed(folder):
+            (folder / "evidence.json").write_text(CANARY)
+
+        def reworded(folder):
+            path = folder / "report.md"
+            path.write_bytes(path.read_bytes() + b"Older wording")
+
+        def incomplete(folder):
+            (folder / "receipt.json").unlink()
+
+        for change in (unsealed, garbled, evidence_changed, reworded, incomplete):
+            with self.subTest(change=change.__name__):
+                key = self.reported()
+                ordinary = json.loads(self.call("retention", key)[1])
+                self.assertIs(ordinary["verified"], True)
+                change(workspace(key))
+                before = self.files(key)
+                err = self.refused("retention", key)
+                self.assertIn(f"blackscope retention {key} --unverified", err)
+                self.assertIn("--unverified", self.call("status", key)[1])
+                code, out, err = self.call("retention", key, "--unverified")
+                summary = json.loads(out)
+                self.assertEqual(code, 0)
+                self.assertIs(summary["verified"], False)
+                self.assertEqual(summary["files"], sorted(before))
+                self.assertIn("cannot check the content", err)
+                digest = summary["inventory_sha256"]
+                self.delete(key, digest, code=2)
+                self.delete(key, ordinary["inventory_sha256"], "--unverified", code=2)
+                self.assertEqual(self.files(key), before)
+                self.delete(key, digest, "--unverified")
+                self.assertEqual(self.files(key), {".retired": b""})
+
+    def test_other_text_after_an_upgrade_blocks_approval_but_not_removal(self):
+        key = self.reported()
+        fingerprint = json.loads(self.call("status", key, "--json")[1])["records"][0][
+            "report_sha256"
+        ]
+        category, title, _ = RULES["hsts"]
+        with patch.dict(RULES, hsts=(category, title, "New advice.")):
+            self.assertIn("report cannot be checked", self.call("status", key)[1])
+            self.assertEqual(self.call("review", key)[0], 0)
+            flags = ["--" + name.replace("_", "-") for name in ATTEST]
+            err = self.refused(
+                *("approve", key, "--rule", "hsts"),
+                *("--report-sha256", fingerprint, *flags),
+            )
+            self.assertIn("an older version wrote it", err)
+            self.refused("retention", key)
+            out = self.call("retention", key, "--unverified")[1]
+            self.delete(key, json.loads(out)["inventory_sha256"], "--unverified")
+
+    def test_unverified_never_covers_the_wrong_record_or_unsafe_files(self):
+        other = self.reported()
+        for kind in ("wrong record", "extra", "link", "hard link", "mode", "folder"):
+            with self.subTest(kind=kind):
+                key = self.reported()
+                folder, target = workspace(key), workspace(key) / "report.md"
+                outside = self.home / kind
+                outside.write_text("mine")
+                outside.chmod(0o600)
+                match kind:
+                    case "wrong record":
+                        source = workspace(other) / "authorization.json"
+                        (folder / "authorization.json").write_bytes(source.read_bytes())
+                    case "extra":
+                        (folder / CANARY).touch(mode=0o600)
+                    case "link":
+                        target.unlink()
+                        target.symlink_to(outside)
+                    case "hard link":
+                        target.unlink()
+                        target.hardlink_to(outside)
+                    case "mode":
+                        target.chmod(0o644)
+                    case "folder":
+                        target.unlink()
+                        target.mkdir()
+                names = set(folder.iterdir())
+                self.refused("retention", key, "--unverified")
+                self.delete(key, "0" * 64, "--unverified", code=2)
+                self.assertEqual(set(folder.iterdir()), names)
+                self.assertEqual(outside.read_text(), "mine")
+
+    def test_a_record_that_checks_out_ignores_the_flag(self):
+        key = self.reported()
+        self.assertEqual(
+            self.call("retention", key), self.call("retention", key, "--unverified")
+        )
+
+
 class Messages(Home):
     def test_every_refusal_has_its_own_explanation(self):
         found = set()

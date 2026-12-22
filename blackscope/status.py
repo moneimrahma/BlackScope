@@ -4,7 +4,7 @@ import os
 import re
 import stat
 
-from . import recovery, workflow
+from . import recovery, retention, workflow
 from .guidance import recorded
 from .policy import Denied, digest, now, require, stamp, timestamp
 from .reporting import markdown
@@ -43,6 +43,13 @@ def _blank(key):
 
 def _step(command, why):
     return {"command": command, "why": why}
+
+
+def _unverified_step(key):
+    return _step(
+        f"blackscope retention {key} --unverified",
+        "to delete it, although this version cannot check its content",
+    )
 
 
 def _permission(context, names, at):
@@ -90,12 +97,20 @@ def _verify(folder, context, record):
         return None
     result = workflow._checked_result(folder, context)
     if record["report"] == "recorded":
-        document = recorded(result, load(folder / "report.json"))
-        with regular(folder / "report.md", private=True) as stream:
-            require(
-                stream.read(LIMIT + 1) == markdown(document).encode(), "Report changed"
+        try:
+            document = recorded(result, load(folder / "report.json"))
+            with regular(folder / "report.md", private=True) as stream:
+                require(
+                    stream.read(LIMIT + 1) == markdown(document).encode(),
+                    "Report changed",
+                )
+        except UNREADABLE:
+            record["report"] = "cannot be checked"
+            record["detail"] = (
+                "The saved report was changed, or another version wrote it. It cannot be approved."
             )
-        record["report_sha256"] = digest(document)
+        else:
+            record["report_sha256"] = digest(document)
     return result
 
 
@@ -104,10 +119,7 @@ def _next(record, context, result):
     housekeeping = (
         _step(f"blackscope retention {key}", "check what is stored, then delete it")
         if "seal" in context
-        else _step(
-            "Delete this older record by hand under your own retention rules",
-            "it has no seal, so BlackScope cannot check it for deletion",
-        )
+        else _unverified_step(key)
     )
     if record["permission"]["state"] in ("withdrawn", "ended"):
         return [housekeeping]
@@ -141,6 +153,11 @@ def _next(record, context, result):
             ]
         flag = " --snapshot FILE" if source == "operator" else ""
         return [_step(f"blackscope assess {key}{flag}", "record evidence once")]
+    if record["report"] == "cannot be checked":
+        return [
+            _step(f"blackscope review {key}", "read the observations again"),
+            _unverified_step(key),
+        ]
     if record["report"] == "none":
         return [
             _step(f"blackscope review {key}", "read the observations"),
@@ -236,16 +253,29 @@ def describe(key, at=None):
 
 def _damaged(record, error):
     reason = str(error) if isinstance(error, Denied) else "A file cannot be read"
+    steps = [
+        _step(
+            "Keep the folder private and unchanged, and ask the person responsible for these records",
+            "it was changed outside BlackScope or written by another version",
+        )
+    ]
+    if removable(record["assessment_id"]):
+        steps.append(_unverified_step(record["assessment_id"]))
     return record | {
         "condition": "damaged",
-        "detail": f"{reason}. BlackScope will not use or change this record.",
-        "next": [
-            _step(
-                "Keep the folder private and unchanged, and ask the person responsible for these records",
-                "it was changed outside BlackScope or written by another version",
-            )
-        ],
+        "detail": f"{reason}. BlackScope will not use this record.",
+        "next": steps,
     }
+
+
+def removable(key):
+    """Whether the operator may delete a record that cannot be checked."""
+    try:
+        folder = workspace(key)
+        retention.unverified(folder, key, set(os.listdir(folder)))
+    except UNREADABLE:
+        return False
+    return True
 
 
 def survey(key=None):
@@ -319,6 +349,8 @@ def headline(record):
         return "waiting for evidence", "bold"
     if record["report"] == "none":
         return "ready to report", "green"
+    if record["report"] == "cannot be checked":
+        return "report cannot be checked", "yellow"
     return "report written", "green"
 
 

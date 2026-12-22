@@ -166,7 +166,8 @@ Only sealed assessment records managed inside `~/.blackscope/<id>` qualify:
 built-in demos, isolated rehearsals, operator snapshots and HTTPS records
 (including a failed attempt without evidence). Original inputs are not
 managed. Legacy records without a seal and opening time cannot be bound to
-their original authorization window; arrange private manual disposition.
+their original authorization window. They need the
+[extra confirmation](cli.md#deleting-a-record-that-cannot-be-checked).
 
 Each ID's sealed grant expiry is its default deletion deadline (one day for
 demo and rehearsal). Agree retention before starting; if the agreement
