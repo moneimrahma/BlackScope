@@ -13,6 +13,7 @@ from .assessment import RULES, demo
 from .findings_store import EXPORTS, is_event
 from .policy import Denied, authorize, decode, now, permit_findings
 from .recovery import BUSY, FILES
+from .retention import Unidentified
 from .storage import LIMIT, RETIRED, regular, store
 
 GENERIC = "Invalid or incomplete record"
@@ -202,10 +203,6 @@ REASONS = {
     ),
     "The record could not be checked": (
         "A file could not be read while permission was checked again, so the answer was withheld.",
-        "blackscope status {id}",
-    ),
-    "A withdrawal or another change to this record was not finished": (
-        "The record holds a file that no finished command leaves.",
         "blackscope status {id}",
     ),
     "The request differs from the one you reviewed": (
@@ -399,9 +396,9 @@ REASONS = {
         "Files are missing that an interrupted command would not have removed.",
         KEEP,
     ),
-    "Permission belongs to another record": (
-        "The permission file inside names a different record ID.",
-        KEEP,
+    "A file here names another record": (
+        "The folder and its files disagree about which record this is. Nothing can be deleted under this ID.",
+        "If you renamed the folder, give it back the ID its files name. Otherwise keep it private and unchanged.",
     ),
     "Inspect inventory again": (
         "The record changed after you inspected it, or the fingerprint is wrong.",
@@ -527,8 +524,8 @@ PATTERNS = tuple(
             "Split them first. They are listed by: blackscope findings show {id} {item}",
         ),
         (
-            r"Nothing imported\. (findings|runs)\[",
-            "That entry is not in the accepted form. Positions count from 0, so [1] is the second. One bad entry stops the whole file.",
+            r"Nothing imported\. (Finding|Run|Result|Rule) [0-9]",
+            "That entry is not in the accepted form. Entries are counted from 1, in file order. One bad entry stops the whole file.",
             FINDINGS_FORMATS,
         ),
         (
@@ -897,11 +894,29 @@ def explain(args, error, before):
         and title not in SETTLED
         and not (record and record["condition"] in ("interrupted", "retired"))
         and known
-        and status.removable(known)
+        and (flags := status.removal(known))
     ):
         found = (
             f"{found[0]} Its content cannot be checked by this version.",
-            "If it is yours and you still want to delete it: blackscope retention {id} --unverified",
+            f"If it is yours and you still want to delete it: blackscope retention {{id}} {flags}",
+        )
+    if (
+        args.command == "recover"
+        and args.confirm
+        and record
+        and record is not MISSING
+        and record["condition"] == "interrupted"
+        and title not in (*SETTLED, "Recovery code does not match this record")
+        and (flags := status.removal(known))
+    ):
+        found = (
+            f"{found[0]} Recovery cannot finish this record.",
+            f"If it is yours and you want to delete it: blackscope retention {{id}} {flags}",
+        )
+    if isinstance(error, Unidentified):
+        found = (
+            f"It holds {', '.join(error.files)}. None of them names a record, so it may be another one.",
+            "Look at every file yourself. If all of it is yours to delete: blackscope retention {id} --unverified --unidentified",
         )
     if args.command == "init" and title == "Already written":
         found = (

@@ -78,6 +78,16 @@ def _repeated_path(document):
     return "file"
 
 
+def spoken(where):
+    """A position for people, counted from one. Stored positions count from zero."""
+    text = re.sub(
+        r"(finding|run|result|rule)s\[([0-9]+)\]",
+        lambda match: f"{match[1]} {int(match[2]) + 1}",
+        where,
+    ).replace(".", ", ")
+    return text[0].upper() + text[1:]
+
+
 def parse(raw):
     require(raw.strip(), "Nothing imported. The file is empty")
     _depth(raw)
@@ -128,7 +138,7 @@ def parse(raw):
         raise Denied("Nothing imported. The file is not valid JSON") from None
     if repeated:
         raise Denied(
-            f"Nothing imported. {_repeated_path(document)}: repeated field name"
+            f"Nothing imported. {spoken(_repeated_path(document))}: repeated field name"
         )
     require(isinstance(document, dict), "Nothing imported. Expected a JSON object")
     return document, ignored
@@ -143,7 +153,7 @@ class Item:
 
     def check(self, condition, reason):
         if not condition:
-            raise Denied(f"Nothing imported. {self.where}: {reason}")
+            raise Denied(f"Nothing imported. {spoken(self.where)}: {reason}")
 
     def text(self, value, name, *, required=True, limit=MAX_NAME, multiline=False):
         self.check(isinstance(value, str), f"{name} must be text")

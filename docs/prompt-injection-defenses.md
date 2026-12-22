@@ -77,9 +77,10 @@ The fixed instruction asks for one JSON selection, for example
 `{"rule":"hsts","choice":"condition"}`. Only the matching rule and one of
 the three choices are accepted. The CLI shows the existing observation and
 missing evidence plus a local business-impact, risk-condition or limitations
-sentence. It prints no model text. Selection and token totals are unverified,
-not evidence or billing records. No state is written, and no selection affects
-verification, actions, reporting, approval or publication.
+sentence, and `sent` says whether the request left. A denial or Ctrl-C after an
+attempt to send says so too. It prints no model text. Selection and token totals
+are unverified, not evidence or billing records. No state is written, and no
+selection affects verification, actions, reporting, approval or publication.
 
 **Strict OpenAI-compatible subset:** one HTTP/1.1 POST to `/v1/chat/completions`,
 fixed Host `localhost` over Unix only, no credentials, proxy, redirect, retry,

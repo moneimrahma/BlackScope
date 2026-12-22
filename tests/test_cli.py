@@ -4,6 +4,8 @@ import json
 import os
 import pty
 import re
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -14,7 +16,17 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from blackscope import cli, doctor, errors, guidance, policy, reporting, workflow
+from blackscope import (
+    cli,
+    doctor,
+    errors,
+    guidance,
+    local_chat,
+    policy,
+    recovery,
+    reporting,
+    workflow,
+)
 from blackscope.assessment import RULES, report
 from blackscope.storage import workspace
 
@@ -145,6 +157,46 @@ class Reports(Home):
                 )
                 self.assertIn(words, err)
                 self.assertEqual((workspace(key) / "report.json").read_bytes(), saved)
+
+    def test_listed_first_gives_its_reason_and_claims_no_ranking(self):
+        for gaps, first, reason in (
+            (("hsts", "renewal_ready", "same_site"), "renewal_ready", "can block"),
+            (("csp", "hsts", "same_site"), "hsts", "every visit"),
+            (("csp", "same_site"), "csp", "Others are rated the same"),
+            (("renewal_ready", "secure"), "secure", "highest severity"),
+        ):
+            with self.subTest(gaps=gaps):
+                record = evidence(False)
+                record["controls"] = dict.fromkeys(gaps, False)
+                result = report(record)
+                self.assertEqual(result["findings"][0]["rule"], first)
+                said = result["executive_summary"]["what_matters"]
+                self.assertIn(f"Listed first: {RULES[first][1]}. ", said)
+                self.assertIn(reason, said)
+                self.assertIn("not a ranking by risk", said)
+        record["controls"] = {"hsts": False}
+        said = report(record)["executive_summary"]["what_matters"]
+        self.assertIn("It is Strict Transport Security.", said)
+        self.assertNotIn("Listed first", said)
+
+    def test_supplied_answers_are_not_called_observed(self):
+        offline, live = (
+            reporting.markdown(
+                report(
+                    evidence(kind)
+                    | {"controls": evidence(kind)["controls"] | {"csp": True}}
+                )
+            )
+            for kind in (False, True)
+        )
+        self.assertIn("## Reported as in place", offline)
+        self.assertIn("BlackScope did not check them", offline)
+        self.assertNotIn("indicator was present", offline)
+        self.assertIn("## Recorded as present", live)
+        self.assertIn("settings we could read", live)
+        for text in (offline, live):
+            self.assertNotIn("Findings by severity", text)
+            self.assertIn("## Observations to decide on", text)
 
     def test_founder_reads_the_decision_first(self):
         self.assertEqual(guidance.GUIDANCE.keys(), RULES.keys())
@@ -295,6 +347,122 @@ class Removal(Home):
                 self.assertEqual(set(folder.iterdir()), names)
                 self.assertEqual(outside.read_text(), "mine")
 
+    def test_unverified_refuses_when_any_file_names_another_record(self):
+        def cut(path):
+            path.write_bytes(path.read_bytes()[:-20])
+
+        def number(path):
+            path.write_bytes(
+                path.read_bytes().replace(b'"source"', b'"n": 3, "source"')
+            )
+
+        flags = ["--" + name.replace("_", "-") for name in ATTEST]
+
+        def spaced(path):
+            path.write_bytes(path.read_bytes().replace(b'_id": ', b'_id":\n\t'))
+
+        def escaped(path):
+            path.write_bytes(path.read_bytes().replace(b'_id"', b'_\\u0069d"'))
+
+        for change in (spaced, escaped):
+            with self.subTest(change=change.__name__):
+                key, other = self.reported(), self.reported()
+                path = workspace(key) / "authorization.json"
+                path.write_bytes((workspace(other) / path.name).read_bytes())
+                change(path)
+                args = ("retention", key, "--unverified")
+                self.assertIn("names another record", self.refused(*args))
+        for change in (cut, number, Path.unlink):
+            with self.subTest(change=change.__name__):
+                key, other = self.reported(), self.reported()
+                shutil.rmtree(workspace(key))
+                workspace(other).rename(workspace(other).with_name(key))
+                change(workspace(key) / "authorization.json")
+                before = self.files(key)
+                for extra in ([], ["--unidentified"]):
+                    err = self.refused("retention", key, "--unverified", *extra)
+                    self.assertIn("names another record", err)
+                    self.assertNotIn(other, err)
+                    self.delete(key, "0" * 64, "--unverified", *extra, code=2)
+                self.assertNotIn("--unverified", self.call("status", key)[1])
+                self.assertEqual(self.files(key), before)
+
+        approved = self.reported()
+        fingerprint = sha256(self.files(approved)["report.json"]).hexdigest()
+        self.call(
+            *("approve", approved, "--rule", "hsts"),
+            *("--report-sha256", fingerprint, *flags),
+        )
+        for name, data in self.files(approved).items():
+            with self.subTest(name=name):
+                key = self.reported()
+                folder = workspace(key)
+                (folder / "tmpabcdefgh").write_bytes(data)
+                (folder / "tmpabcdefgh").chmod(0o600)
+                (folder / "authorization.json").write_text("{")
+                args = ("retention", key, "--unverified")
+                if name in ("receipt.json", "education.md"):
+                    summary = json.loads(self.call(*args)[1])
+                    self.assertNotIn("tmpabcdefgh", summary["named_by"])
+                else:
+                    self.assertIn("names another record", self.refused(*args))
+                    place = data.index(approved.encode())
+                    (folder / "tmpabcdefgh").write_bytes(data[: place + 9])
+                    self.assertIn("names another record", self.refused(*args))
+
+    def test_files_that_name_no_record_need_their_own_confirmation(self):
+        key = self.reported()
+        folder = workspace(key)
+        for name in ("report.json", "report.md"):
+            (folder / name).unlink()
+        (folder / "evidence.json").write_text("{")
+        (folder / "authorization.json").write_text("{" + CANARY)
+        before = self.files(key)
+        self.assertIn("--unverified --unidentified", self.refused("retention", key))
+        self.assertIn("--unverified --unidentified", self.call("status", key)[1])
+        err = self.refused("retention", key, "--unverified")
+        for text in (*before, "None of them names a record", "--unidentified"):
+            self.assertIn(text, err)
+        code, out, err = self.call("retention", key, "--unverified", "--unidentified")
+        summary = json.loads(out)
+        self.assertEqual((code, summary["files"]), (0, sorted(before)))
+        self.assertIs(summary["identified"], False)
+        self.assertIn("Nothing in the folder says which record this is", err)
+        self.assertNotIn("checked the ID", err)
+        digest = summary["inventory_sha256"]
+        self.delete(key, digest, code=2)
+        self.delete(key, digest, "--unverified", code=2)
+        self.assertEqual(self.files(key), before)
+        self.delete(key, digest, "--unverified", "--unidentified")
+        self.assertEqual(self.files(key), {".retired": b""})
+
+    def test_the_message_names_only_files_that_were_found_to_match(self):
+        key = self.reported()
+        (workspace(key) / "authorization.json").write_text("{")
+        _, out, err = self.call("retention", key, "--unverified")
+        named = ["evidence.json", "report.json", "report.md"]
+        self.assertEqual(json.loads(out)["named_by"], named)
+        self.assertIn(f"This record's ID is in: {', '.join(named)}.", err)
+
+    def test_an_id_is_found_across_read_boundaries(self):
+        key = "a" * 32
+        text = f'"assessment_id": "{key}"'.encode()
+        for cut in range(len(text) + 1):
+            data = b" " * (recovery.CHUNK - cut) + text + b" "
+            args = "report.json", key
+            self.assertTrue(recovery.names_record(io.BytesIO(data), *args))
+            with self.assertRaises(policy.Denied):
+                data = data.replace(b"a" * 32, b"a" * 31 + b"b")
+                recovery.names_record(io.BytesIO(data), *args)
+
+    def test_a_file_over_the_usual_size_can_be_deleted(self):
+        key = self.reported()
+        path = workspace(key) / "report.md"
+        path.write_bytes(path.read_bytes() + b"note\n" * 14000)
+        self.assertIn("--unverified", self.refused("retention", key))
+        out = self.call("retention", key, "--unverified")[1]
+        self.delete(key, json.loads(out)["inventory_sha256"], "--unverified")
+
     def test_a_record_that_checks_out_ignores_the_flag(self):
         key = self.reported()
         self.assertEqual(
@@ -326,6 +494,16 @@ class Messages(Home):
         found.discard("Stopped")
         self.assertGreater(len(found), 40)
         self.assertEqual({r for r in found if errors.guidance(r) is None}, set())
+
+    def test_a_refusal_keeps_its_explanation_after_the_delivery_note(self):
+        delivery = local_chat.Delivery()
+        for sent in (False, True):
+            delivery.sent = sent
+            for reason in ("Authorization revoked", local_chat.UNCHECKED):
+                self.assertIsNotNone(errors.guidance(reason))
+                self.assertEqual(
+                    errors.guidance(delivery.after(reason)), errors.guidance(reason)
+                )
 
     def test_bad_arguments_are_explained_without_repeating_them(self):
         key = self.demo()
@@ -491,13 +669,13 @@ class Terminal(Home):
         env = {k: v for k, v in os.environ.items() if k != "NO_COLOR"}
         return env | {"TERM": "xterm", "PYTHONPATH": str(ROOT)} | extra
 
-    def terminal(self, *args, **extra):
-        """Run with stderr on a real terminal and stdout in a pipe."""
+    def terminal(self, *args, both=False, **extra):
+        """Run with stderr on a real terminal and stdout in a pipe or there too."""
         master, slave = pty.openpty()
         try:
             process = subprocess.Popen(
                 self.command(*args),
-                stdout=subprocess.PIPE,
+                stdout=slave if both else subprocess.PIPE,
                 stderr=slave,
                 env=self.environment(**extra),
             )
@@ -514,7 +692,7 @@ class Terminal(Home):
             out = process.communicate(timeout=30)[0]
         finally:
             os.close(master)
-        return process.returncode, out.decode(), text.decode()
+        return process.returncode, (out or b"").decode(), text.decode()
 
     def test_progress_and_color_only_on_a_terminal(self):
         code, out, err = self.terminal("rehearse")
@@ -534,6 +712,56 @@ class Terminal(Home):
         self.assertNotIn(b"... ", done.stderr)
         self.assertNotIn(b"Next:", done.stderr)
         self.assertNotIn(b"\x1b", done.stdout + done.stderr)
+
+    def test_a_person_gets_the_next_command_instead_of_json(self):
+        code, _, text = self.terminal("rehearse", both=True)
+        self.assertEqual(code, 0)
+        self.assertNotIn("{", text)
+        command = text[text.index("blackscope compare ") :].split()[1:4]
+        self.assertEqual(self.call(*command)[0], 0)
+
+    def test_findings_list_names_its_columns_for_people_only(self):
+        for name in ("permission.json", "review.json"):
+            (self.home / name).write_bytes(
+                (ROOT / "examples/findings" / name).read_bytes()
+            )
+            (self.home / name).chmod(0o600)
+        grant = ("--authorization", self.home / "permission.json")
+        key = self.call("findings", "init", *grant)[1].strip()
+        listing = ("findings", "list", key)
+        self.assertNotIn("Item  ", self.terminal(*listing, both=True)[2])
+        self.call("findings", "import", key, self.home / "review.json")
+        text = self.terminal(*listing, both=True, NO_COLOR="1")[2].splitlines()
+        self.assertTrue(text[0].startswith("Item  "), text)
+        self.assertEqual(text[0].index("State"), text[2].index("external-report"))
+        self.assertNotIn("Item  ", self.terminal(*listing)[1])
+
+    def test_help_that_cannot_be_delivered_is_a_lost_result(self):
+        for args in (["--help"], ["--version"], ["findings", "list", "--help"]):
+            with self.subTest(args=args), open("/dev/full", "w") as full:
+                done = subprocess.run(
+                    self.command(*args),
+                    stdout=full,
+                    stderr=subprocess.PIPE,
+                    env=self.environment(),
+                )
+                self.assertEqual(done.returncode, 3)
+                self.assertIn(b"could not be written", done.stderr)
+                self.assertNotIn(b"Exception", done.stderr)
+
+    def test_ctrl_c_while_starting_prints_no_traceback(self):
+        (self.home / "difflib.py").write_text(
+            "import os, signal, time\n"
+            "os.kill(os.getpid(), signal.SIGINT)\n"
+            "time.sleep(5)\n"
+        )
+        done = subprocess.run(
+            self.command("status"),
+            capture_output=True,
+            env=self.environment(PYTHONPATH=f"{self.home}:{ROOT}"),
+            timeout=30,
+        )
+        self.assertEqual((done.returncode, done.stderr), (-signal.SIGINT, b""))
 
     def test_lost_result_is_reported_and_can_be_found_again(self):
         key = self.demo()

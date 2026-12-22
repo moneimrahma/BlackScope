@@ -1,6 +1,11 @@
+import signal
+
+if __name__ == "__main__":
+    # Until stoppable() takes over, Ctrl-C ends the program without a traceback.
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+
 import difflib
 import os
-import signal
 import sys
 import threading
 import traceback
@@ -11,6 +16,7 @@ from . import (
     doctor,
     errors,
     findings_cli,
+    local_chat,
     recovery,
     retention,
     status,
@@ -44,13 +50,18 @@ def run_rehearse(args):
     changes = run(
         approve_outline=args.approve_synthetic_outline, progress=console.progress
     )
-    show(changes)
+    if not console.terminal(sys.stdout):
+        show(changes)
     console.message("Synthetic lab only. Workers stopped; nothing published.")
     for stage in ("before", "after"):
         console.message(f"{stage}: ~/.blackscope/{changes[stage]}/report.md")
     if args.approve_synthetic_outline:
         console.message(
             f"Synthetic draft: ~/.blackscope/{changes['before']}/education.md"
+        )
+    if console.terminal(sys.stdout):
+        console.result(
+            f"See what changed: blackscope compare {changes['before']} {changes['after']}"
         )
 
 
@@ -116,20 +127,26 @@ def run_explain(args):
             "Authorization changed during explanation",
         )
 
-    if args.provider == "local":
-        from .interpretation import interpret
+    delivery = local_chat.Delivery()
+    with delivery.told():
+        if args.provider == "local":
+            from .interpretation import interpret
 
-        if args.response is not None:
-            raise Denied("Response files require manual exchange")
-        advice = interpret(
-            result, args.rule, consent=args.confirm_local, current=current
-        )
-    else:
-        if args.confirm_local:
-            raise Denied("Local consent requires the local provider")
-        advice = explain(result, args.rule, args.response)
-    output = encode(advice).decode()
-    current()
+            if args.response is not None:
+                raise Denied("Response files require manual exchange")
+            advice = interpret(
+                result,
+                args.rule,
+                consent=args.confirm_local,
+                current=current,
+                delivery=delivery,
+            )
+        else:
+            if args.confirm_local:
+                raise Denied("Local consent requires the local provider")
+            advice = explain(result, args.rule, args.response)
+        output = encode(advice).decode()
+        current()
     console.result(output)
 
 
@@ -168,6 +185,8 @@ def run_recover(args):
             console.result("Nothing to recover. This record was not interrupted.")
             return
         text = f"Found:  {plan.happened}\nAction: {plan.effect}\n"
+        if plan.spare:
+            text += f"Removes temporary files: {', '.join(plan.spare)}\nBlackScope names its own unfinished files this way. If one is yours, move it out first.\n"
         if plan.irreversible:
             text += f"Permanently removes: {', '.join(plan.irreversible)}\n"
         console.result(
@@ -186,11 +205,26 @@ def run_revoke(args):
     console.result("Local authorization revoked.")
 
 
+def _accepted(args):
+    return "".join(
+        f" --{name}" for name in ("unverified", "unidentified") if getattr(args, name)
+    )
+
+
 def run_retention(args):
-    summary = retention.inspect(args.id, accept_unverified=args.unverified)
+    summary = retention.inspect(
+        args.id,
+        accept_unverified=args.unverified,
+        accept_unidentified=args.unidentified,
+    )
     if not summary["verified"]:
+        named = (
+            f"This record's ID is in: {', '.join(summary['named_by'])}. No other record ID was found."
+            if summary["identified"]
+            else "Nothing in the folder says which record this is, so it may be another one. Look at every listed file yourself."
+        )
         console.message(
-            "This version cannot check the content of this record. It checked the ID, the file names and that each file is private and yours. Deleting it needs --unverified again."
+            f"This version cannot check the content of this record. It checked only the file names and that each file is private and yours. {named} Deleting it needs {_accepted(args).strip()} again."
         )
     show(summary)
 
@@ -205,6 +239,7 @@ def run_delete(args):
         args.confirm_delete[0],
         args.inventory_sha256[0],
         accept_unverified=args.unverified,
+        accept_unidentified=args.unidentified,
     )
     console.result(
         "Record files deleted. The ID stays reserved. This is not secure erasure."
@@ -439,11 +474,21 @@ def arguments(name, command):
                 action="store_true",
                 help="also accept a record whose content this version cannot check",
             )
+            add(
+                "--unidentified",
+                action="store_true",
+                help="with --unverified: also accept files that do not say which record they are",
+            )
         case "delete":
             add(
                 "--unverified",
                 action="store_true",
                 help="confirm deletion although the content cannot be checked",
+            )
+            add(
+                "--unidentified",
+                action="store_true",
+                help="with --unverified: confirm deletion although no file says which record it is",
             )
             add(
                 "--confirm-delete",
@@ -538,8 +583,7 @@ def hint(args):
     if args.command == "recover" and args.confirm is None:
         return
     if args.command == "retention":
-        extra = " --unverified" if args.unverified else ""
-        text = f"blackscope delete {key} --confirm-delete ID --inventory-sha256 SHA256{extra} (only if you may discard every listed file)"
+        text = f"blackscope delete {key} --confirm-delete ID --inventory-sha256 SHA256{_accepted(args)} (only if you may discard every listed file)"
     elif key is None:
         text = "blackscope status (lists both exercise records)"
     else:
