@@ -14,11 +14,19 @@ EXPORTS = ("findings.json", "findings.md", "findings.sarif")
 PARTIAL = "findings.partial"
 SPARE = "tmpabcdefgh"
 UNKNOWN = "a" * 32
-NAMELESS = ("receipt.json", "education.md", crypto_store.FINDINGS)
+NAMELESS = (
+    "receipt.json",
+    "education.md",
+    crypto_store.FINDINGS,
+    crypto_store.CHECK_FINDINGS,
+)
 SCAN = (
     crypto_store.REPORT,
     crypto_store.TEXT,
     crypto_store.FINDINGS,
+    crypto_store.CHECK_REPORT,
+    crypto_store.CHECK_TEXT,
+    crypto_store.CHECK_FINDINGS,
     crypto_store.RECEIPT,
     crypto_store.PARTIAL,
     "brief.txt",

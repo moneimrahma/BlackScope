@@ -48,7 +48,7 @@ def report(at, directory, result, *, source=None):
     items = []
     for entry in result["weaknesses"]:
         level, reason = weakness_recommend.severity(entry)
-        items.append(entry | {"severity": level, "severity_reason": reason})
+        items.append(_plain(entry) | {"severity": level, "severity_reason": reason})
     steps, sources = weakness_recommend.recommend(items)
     crypto, more = _cryptography(result)
     wanted = {}
@@ -82,6 +82,12 @@ def report(at, directory, result, *, source=None):
         "sources": [*sources, *(e for e in more if e["id"] not in known)],
         "limits": list(LIMITS),
     }
+
+
+def _plain(entry):
+    """The sentences without their last period, because some detectors leave it out."""
+    steps = [step | {"what": step["what"].rstrip(".")} for step in entry["steps"]]
+    return entry | {"what": entry["what"].rstrip("."), "steps": steps}
 
 
 def _levels(items, certainty):
@@ -355,11 +361,12 @@ def closing():
 
 def _place(item):
     """One result with its path, in Markdown."""
-    test = ", in test code" if item["test_code"] else ""
     text = f"- {escape(item['path'])}, line {item['line']}: "
     if item["subject"]:
         text += f"**{escape(shown(item['subject']))}**. "
-    text += f"{escape(item['what'])}. {item['severity'].capitalize()}, because {escape(item['severity_reason'])}{test}."
+    text += f"{escape(item['what'])}. Severity {item['severity']}: {escape(item['severity_reason'])}"
+    if item["test_code"]:
+        text += " In test code."
     if item["note"]:
         text += f" {escape(item['note'])}"
     text += f" ({item['id']})\n"
@@ -382,8 +389,7 @@ def _places(held):
 def _advice(step):
     text = ""
     for label, name in (
-        ("What a stranger could do", "could"),
-        ("Why it matters", "why"),
+        ("What is wrong", "why"),
         ("Change to", "replacement"),
         ("Start with", "first_step"),
         ("How to check the change", "check"),
@@ -408,7 +414,7 @@ def _advice(step):
 def _sources(step):
     if not step["sources"]:
         return ""
-    return f"\nSources: {', '.join(step['sources'])}, listed at the end.\n"
+    return f"Sources: {', '.join(step['sources'])}, listed at the end.\n"
 
 
 def _fixes(report):
@@ -419,8 +425,9 @@ def _fixes(report):
     for number, (step, held) in enumerate(found, 1):
         level = held[0]["severity"].capitalize()
         text += f"\n### {number}. {level}: {escape(step['title'])}\n\n"
-        text += _advice(step)
-        text += f"**{many(len(held), 'place')}:**\n\n{_places(held)}{_sources(step)}"
+        text += f"**What a stranger could do:** {escape(step['could'])}\n\n"
+        text += f"**{many(len(held), 'place')}:**\n\n{_places(held)}\n"
+        text += _advice(step) + _sources(step)
     return text
 
 
@@ -437,7 +444,10 @@ def _asked(report):
             groups.setdefault(item["question"], []).append(item)
         for question, some in groups.items():
             text += f"**{escape(question)}**\n\n{_places(some)}\n"
-        text += f"If the answer is no:\n\n{_advice(step)}{_sources(step)}"
+        text += (
+            f"**What a stranger could do if it is not:** {escape(step['could'])}\n\n"
+        )
+        text += _advice(step) + _sources(step)
     return text
 
 
