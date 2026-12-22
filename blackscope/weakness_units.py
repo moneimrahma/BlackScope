@@ -147,6 +147,10 @@ WORKED_OUT = "no dots left"
 BEGINS = "begins with a folder"
 # A label: this is no text, so it is no address and no path. What is in it can be one.
 LISTED = "no text"
+# A label: the part of a name behind its last dot. It can hold a slash.
+NO_DOTS = "no more dots"
+# A label: a field of an object that a library made of input.
+SUPPOSED = "kept by a library"
 # What only writes the same thing in another way.
 SAME = frozenset(
     "lower upper strip casefold rstrip toLowerCase toUpperCase trim as_posix resolve "
@@ -274,12 +278,12 @@ def read(value, key):
             continue
         if not at and FIELDS in clean:
             clean -= {FIELDS}
-        if not at and any(label[0] == "test" for label in clean):
+        if any(label[0] == "test" for label in clean):
             clean = frozenset(
                 ("item", label) if label[0] == "test" else label for label in clean
             )
         if not at and HANDLED in clean and key.isidentifier():
-            continue  # nobody knows what a library keeps in a field of its object
+            clean |= {SUPPOSED}
         if at and at[0] == NAMES:
             found |= read(((at[1:], base, path, exact, lead, clean),), key)
         elif at:
@@ -355,6 +359,14 @@ def more_than_dots(pattern):
 def crowded(labels):
     """Whether most labels only say which fields hold something else."""
     return sum(label[0] != "not" for label in labels) < MAX_CLEAN
+
+
+def joined(before, after):
+    """Labels from before a step and from after it. A folder test counts only if .. was
+    worked out before it."""
+    if WORKED_OUT in after and BEGINS in before and WORKED_OUT not in before:
+        before -= {BEGINS}
+    return before | after
 
 
 def cleaned(value, labels):
@@ -704,6 +716,27 @@ class Body:
         }
         self.env[SIGNED + " "] = NOTHING
 
+    def switch(self, node):
+        """if not LOCAL, if settings.debug: what whoever runs the server chooses."""
+        waiting, found = [node], False
+        while waiting:
+            node = waiting.pop()
+            if isinstance(node, (Call, Index)):
+                node = Attr(base=node.func if isinstance(node, Call) else node.base)
+                names = (dotted(node.base) or "").split(".")
+                if not {*names} & {"environ", "getenv", "config", "settings"}:
+                    return False
+            elif isinstance(node, (Name, Attr)):
+                names = (dotted(node) or "").split(".")
+            else:
+                waiting += [] if node is None else children(node)
+                continue
+            known = any(n.isupper() or n in SETTINGS or n == "getenv" for n in names)
+            if names[0] in self.local or not (known or "environ" in names):
+                return False
+            found = True
+        return found
+
     def settings(self, node):
         """Whether a test is only about how the server is set up."""
         waiting, found = [node], False
@@ -1036,7 +1069,7 @@ class Body:
                         self.vouched()
                         start, self.env = self.env, inside
                 if (len(self.exits), self.thrown) > left:
-                    if self.settings(tests[number]):  # if not LOCAL: refuse(url)
+                    if self.switch(tests[number]):  # if not LOCAL: refuse(url)
                         start = self.believed(start, self.env)
                 ends.append(self.env)
                 self.env = start
@@ -1169,10 +1202,28 @@ class Body:
         for source in self.derived.get(name, ()) if depth < 3 else ():
             self.label(source, labels, depth + 1)
 
+    def keys(self, node):
+        """Every variable or field that stands in a test."""
+        found, waiting = set(), [node]
+        while waiting:
+            node = waiting.pop()
+            if node is None:
+                continue
+            found.add(self.key(node))
+            waiting += children(node)
+        return found
+
     def empty(self, items, number, holds):
         """if x and not good(x): raise. Without x there is nothing to look at."""
         one = self.test(items[number])
-        if holds or len(items) < 2 or not isinstance(one, Name):
+        if holds or len(items) < 2:
+            return False
+        if isinstance(one, Compare) and one.operators == ["in"]:
+            # if "to" in values and not good(values["to"])
+            place = self.key(Index(base=one.items[1], key=one.items[0]))
+            others = [i for n, i in enumerate(items) if n != number]
+            return bool(place) and all(place in self.keys(item) for item in others)
+        if not isinstance(one, Name):
             return False
         waiting, names = [n for i, n in enumerate(items) if i != number], set()
         while waiting:
@@ -1320,12 +1371,15 @@ class Body:
                 if self.secret(one) and any(e[1][0] != "const" for e in other):
                     self.vouched()
                     break
-            for one, other, value in ((left, right, known[1]), (right, left, known[0])):
+            for one, other_side, value in (
+                (left, right, known[1]),
+                (right, left, known[0]),
+            ):
                 self.type_of(self.test(one), value, holds)
                 if isinstance(self.test(one), Call):
                     self.call_result(self.test(one), value, holds)
                     if holds:
-                        self.in_folder(self.test(one))
+                        self.in_folder(self.test(one), other_side)
                 if holds and self.visitors(value):
                     continue  # the visitor chooses both sides
                 if holds and isinstance(one, Attr) and one.name == "parent":
@@ -1344,12 +1398,19 @@ class Body:
         if len(fixed) == 1 and (one := next(iter(fixed))) in (True, False, None):
             self.assume(node, holds == bool(one))
 
-    def in_folder(self, node):
+    def in_folder(self, node, folder):
         """commonpath([folder, place]) == folder: the place is in the folder."""
         if (dotted(node.func) or "").rpartition(".")[2] == "commonpath" and node.args:
             labels = self.tested(self.sites[id(node)], 0, True)
-            for item in getattr(node.args[0], "items", ()):
+            items = [self.bare(item) for item in getattr(node.args[0], "items", ())]
+            place = self.sign(self.bare(folder))
+            others = [item for item in items if self.sign(item) != place]
+            for item in others if place and len(others) < len(items) else ():
                 self.label(item, labels)
+
+    def sign(self, node):
+        """What makes two mentions of a folder the same."""
+        return node.value if isinstance(node, Const) else self.key(node)
 
     def type_of(self, node, value, holds):
         """typeof x === "string": then it is no object, and a number is harmless."""

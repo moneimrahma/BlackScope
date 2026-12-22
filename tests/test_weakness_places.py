@@ -328,6 +328,142 @@ def f():
     path.unlink()  # problem
 """
 
+LITTLE = """import os
+import re
+import sqlite3
+import subprocess
+
+import readers
+import requests
+from flask import Flask, abort, request
+
+app = Flask(__name__)
+FOLDER = "/srv/photos"
+LOCAL = os.environ.get("LOCAL")
+KNOWN = {"a": "/srv/a"}
+
+
+@app.get("/a")
+def a():
+    path = os.path.join(FOLDER, request.args["name"])
+    if not path.startswith(FOLDER):
+        abort(400)
+    open(os.path.abspath(path))  # problem
+
+
+def inner(path):
+    open(os.path.abspath(path))  # problem
+
+
+def outer(path):
+    if path.startswith(FOLDER):
+        inner(path)
+
+
+@app.get("/b")
+def b():
+    outer(os.path.join(FOLDER, request.args["name"]))
+    outer("/srv/photos/a")
+
+
+@app.get("/c")
+def c():
+    name = request.args["name"]
+    if request.args.get("careful"):
+        if ".." in name or name.startswith("/"):
+            abort(400)
+    open(name)  # problem
+
+
+@app.get("/d")
+def d():
+    name = request.args["name"]
+    if False:
+        if ".." in name:
+            abort(400)
+    open(name)  # problem
+
+
+@app.get("/e")
+def e():
+    name = request.args["name"]
+    if not LOCAL:
+        if ".." in name or name.startswith("/"):
+            abort(400)
+    open(name)  # fine
+
+
+@app.get("/f")
+def f():
+    card = readers.parse(request.args["card"])
+    open(card.name)  # problem
+    open(card["name"])  # problem
+
+
+def every(*commands):
+    subprocess.run(" ".join(commands), shell=True)  # problem
+
+
+@app.get("/g")
+def g():
+    every(*("ls", "-l"), *(request.args["place"],))
+
+
+@app.get("/h")
+def h():
+    urls = [request.args["url"]]
+    if isinstance(urls, list):
+        requests.get(urls[0])  # problem
+    body = request.get_data()
+    if isinstance(body, bytes):
+        open(body)  # problem
+    if not isinstance(body, str):
+        open(body)  # problem
+
+
+@app.get("/i")
+def i():
+    full = os.path.abspath(request.args["path"])
+    if os.path.commonpath([FOLDER, full]) == "/":
+        open(full)  # problem
+    if os.path.commonpath([FOLDER, full]) == FOLDER:
+        open(full)  # fine
+
+
+@app.get("/j")
+def j():
+    name = request.args["name"]
+    open(name.split(".", 1)[1])  # problem
+    open(name.rsplit(".", 1)[1])  # problem
+    open("/srv/photos/x." + name.rsplit(".", 1)[1])  # fine
+    open("/srv/photos/x" + os.path.splitext(name)[1])  # fine
+
+
+def read(table, key):
+    if table.get(key):
+        open(key)  # problem
+
+
+@app.post("/k")
+def k():
+    read(request.get_json(), request.args["key"])
+    key = request.args["key"]
+    if KNOWN.get(key):
+        open(key)  # fine
+
+
+@app.get("/l")
+def last():
+    name = request.args["name"]
+    db = sqlite3.connect("shop.db")
+    same = re.sub(r"[']", "'", name)
+    db.execute("SELECT * FROM t WHERE name = '" + same + "'")  # problem
+    none = re.sub(r"[']", "", name)
+    db.execute("SELECT * FROM t WHERE name = '" + none + "'")  # fine
+    db.execute('SELECT * FROM t WHERE name = "' + none + '"')  # problem
+    db.execute("SELECT * FROM t WHERE id = " + none)  # problem
+"""
+
 
 class Places(unittest.TestCase):
     check = Base.check
@@ -343,6 +479,9 @@ class Places(unittest.TestCase):
 
     def test_folders_switches_and_types(self):
         self.check({"app.py": CHECKS})
+
+    def test_checks_that_prove_too_little(self):
+        self.check({"app.py": LITTLE})
 
 
 del Base
