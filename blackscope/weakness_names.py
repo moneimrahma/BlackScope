@@ -34,9 +34,8 @@ ENDINGS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
 MAX_HOPS = 20
 MAX_ALIASES = 200
 # Comments and commas at the end, which JSON does not have but tsconfig files do.
-LOOSE = re.compile(
-    r'("(?:[^"\\]|\\.)*+")|//[^\n]*|/\*(?:[^*]|\*(?!/))*+\*/|,(?=\s*[}\]])'
-)
+COMMENTS = re.compile(r'("(?:[^"\\]|\\.)*+")|//[^\n]*|/\*(?:[^*]|\*(?!/))*+\*/')
+COMMAS = re.compile(r'("(?:[^"\\]|\\.)*+")|,(?=\s*[}\]])')
 
 
 @dataclass(slots=True, frozen=True)
@@ -94,7 +93,10 @@ def read(file):
 
 def _settings(file):
     try:
-        data = json.loads(LOOSE.sub(lambda m: m[1] or "", file.text()))
+        text = file.text()
+        for extra in (COMMENTS, COMMAS):
+            text = extra.sub(lambda m: m[1] or " ", text)
+        data = json.loads(text)
     except (ValueError, RecursionError):
         return None
     if not isinstance(data, dict):
@@ -230,6 +232,7 @@ def _common(found, target, value, module):
     if not whole and not part:
         return False
     if whole and module is not None:
+        found.whole = True
         found.passed.append(module)
         found.exported.setdefault("default", ("default", module))
         return True
@@ -352,8 +355,6 @@ class Names:
         if first == "default":
             # require() gives the whole module, and so does a default of CommonJS.
             return self.exported(path, rest, hops + 1) if rest else Target(path, "", 1)
-        if first in module.defined:
-            return self._own(path, module, name)
         return None
 
     def _python(self, path, source, name, hops):
