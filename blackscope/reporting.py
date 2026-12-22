@@ -1,4 +1,5 @@
 from .assessment import IMPACT, RULES
+from .guidance import totals
 from .policy import require
 
 
@@ -92,7 +93,7 @@ Private. Share only with people the owner has agreed to. Not approved for public
 
 **What was not checked:** {overview["not_checked"]}
 
-{report["summary"]}
+{totals(report)}
 
 ## About this review
 
@@ -112,10 +113,10 @@ Private. Share only with people the owner has agreed to. Not approved for public
 
 **After a change:** {report["recheck"]}
 
-## Findings by severity and confidence
+## Observations to decide on
 """
     if not report["findings"]:
-        text += "\nNo explicit gaps recorded.\n"
+        text += "\nNothing to decide on was recorded.\n"
     for item in report["findings"]:
         context = f" {item['context']}" if item["context"] else ""
         text += f"""
@@ -127,7 +128,7 @@ Stable ID: `{item["finding_id"]}` · {item["review_status"]}
 
 **What was recorded:** {item["description"]}{context}
 
-Evidence: `{item["evidence"]}`. Private at report creation.
+Evidence: `{item["evidence"]}` (kept by the reviewer). Private at report creation.
 
 **Why it may matter:** {item["business_impact"]} {item["risk_condition"]}
 
@@ -144,7 +145,11 @@ Evidence: `{item["evidence"]}`. Private at report creation.
     if report["unknown_controls"]:
         text += "\n## Not recorded, so unknown\n\n" + _names(report["unknown_controls"])
     if positive:
-        text += "\n## Recorded as present\n\nAn indicator was present. This is not assurance that it works.\n\n"
+        text += (
+            "\n## Recorded as present\n\nAn indicator was present. This is not assurance that it works.\n\n"
+            if transport
+            else "\n## Reported as in place\n\nThe supplied answers say these are in place. BlackScope did not check them.\n\n"
+        )
         text += _names(positive)
     return text
 

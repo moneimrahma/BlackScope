@@ -9,6 +9,7 @@ from blackscope import (
     cli,
     findings_cli,
     findings_store,
+    findings_suggest,
     policy,
     recovery,
     status,
@@ -39,10 +40,15 @@ def findings_commands(key, item, path):
         "distinct": (item, item, *person),
         "confirm": (item, *person, "--evidence", "a"),
         "close": (item, *person, "--evidence", "a"),
-        "suggest": ("order",),
     }
+    for task in findings_suggest.TASKS:
+        yield "findings", "suggest", key, task
+        yield (
+            *("findings", "suggest", key, task),
+            *("--provider", "local", "--include-text"),
+        )
     for name in findings_cli.COMMANDS:
-        if name != "init":
+        if name not in ("init", "suggest"):
             extra = (item, *person) if name in findings_cli.ACTIONS else ()
             yield "findings", name, key, *options.get(name, extra)
 

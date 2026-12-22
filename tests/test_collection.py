@@ -194,6 +194,14 @@ class Collection(unittest.TestCase):
         with self.assertRaises(policy.Denied):
             workflow.review(key)
 
+    def test_another_connected_address_gets_no_request(self):
+        key = self.start()
+        self.exchange(b"HTTP/1.1 200 OK\r\n\r\n")
+        with patch.object(IsolatedSocket, "getpeername", return_value=("8.8.4.4", 443)):
+            self.invoke(key, denied=True)
+        self.assertEqual(self.requests, [])
+        self.assertTrue((workspace(key) / "attempt.json").exists())
+
     def test_contact_and_policy_presence_without_links(self):
         key = self.start(resource=CONTACT)
         body = b"Contact: mailto:SYNTHETIC-PRIVATE@example.org\r\nPolicy: https://other.example/path\r\n"

@@ -6,7 +6,7 @@
   "executive_summary": {
     "first_action": "Decide whether this applies to you. It may not apply if: Part of this host must still work over plain HTTP, or a parent domain policy already covers it. If it does apply: Check HTTPS coverage and certificate renewal first. Trial a short HSTS max-age on this host before extending it.",
     "not_checked": "Only one response from one address was read. Other pages, sign-in, server code and data access were not looked at. Controls with no recorded value: 16 of 28, listed at the end.",
-    "what_matters": "Exercise with fictional data. 5 of 12 recorded controls need a decision. None is a confirmed security issue. They are possible improvements. Start with Strict Transport Security. Returning visitors using HTTP links may lack an enforced upgrade to HTTPS."
+    "what_matters": "Exercise with fictional data. 5 of 12 recorded controls need a decision. None is a confirmed security issue. They are possible improvements. Listed first: Strict Transport Security. The severity is the same as for the next one, but every visit depends on the connection. The order is not a ranking by risk to your business. Returning visitors using HTTP links may lack an enforced upgrade to HTTPS."
   },
   "expiry_review": "Disposable lab certificate trusted only for this exercise. No renewal action.",
   "findings": [
