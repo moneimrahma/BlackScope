@@ -442,7 +442,7 @@ def g():
     checkout(request.form["u"])
     if not request.form.validate():
         return ""
-    requests.get(request.form["u"])  # found
+    requests.get(request.form["u"])  # check
 """
 LOADED = r"""import json
 import requests
@@ -885,7 +885,7 @@ def a():
 @app.get("/b")
 def b():
     kind = request.args["kind"].lower()
-    known = shelf.get_format(3, kind.upper())
+    known = shelf.find_format(3, kind.upper())
     if known:
         return open(os.path.join("/srv", "a." + kind)).read()  # check
     return ""
@@ -894,7 +894,7 @@ def b():
 @app.get("/c")
 def c():
     kind = request.args["kind"].split(".")[0]
-    known = shelf.get_format(3, kind.upper())
+    known = shelf.lookup_kind(3, kind.upper())
     if known:
         return give(kind)
     return ""
@@ -1023,7 +1023,8 @@ class Trimmed(BaseModel):
 @app.get("/a")
 async def a(request: Request, by: str):
     order = Order(by=by)
-    return engine.execute(text(f"SELECT * FROM rooms {order.sql()}")).all()  # check
+    # fine: the same question is asked at /c
+    return engine.execute(text(f"SELECT * FROM rooms {order.sql()}")).all()
 
 
 @app.get("/b")
@@ -1131,7 +1132,7 @@ def b():
 @app.post("/c")
 def c():
     if settings.ALLOW_PICKLE or request.args:
-        return pickle.loads(request.data)  # problem
+        return pickle.loads(request.data)  # found
 """
 
 

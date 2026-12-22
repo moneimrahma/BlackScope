@@ -38,7 +38,6 @@ from .weakness_rules import (
 )
 from .weakness_units import (
     BEGINS,
-    DOUBTED,
     EVERY,
     FIELDS,
     HANDLED,
@@ -55,6 +54,7 @@ from .weakness_units import (
     SIGNED,
     SUPPOSED,
     UNKNOWN,
+    UNSURE,
     WITHIN,
     WORKED_OUT,
     cleaned,
@@ -111,10 +111,6 @@ KEPT = (
     "A library made this object of the input. Is this field still what was sent? Then "
     "it has to be checked."
 )
-LOOKED = (
-    "The code checks this value first. Does that check refuse everything that is "
-    "dangerous here?"
-)
 PERMITTED = (
     "A setting seems to permit this. Can only whoever runs the server switch it on, and "
     "may every visitor who gets here do this then?"
@@ -149,6 +145,55 @@ CARRIES = frozenset(("input", "param", "unit"))
 CLEAN = Clean()
 # x.startsWith("/") && !x.startsWith("//")
 SLASHED = frozenset(("raw", "query", "body", "field", "input"))
+# A label: a library made something of the value, and nobody knows what.
+OPAQUE = "opaque "  # and the name of what the library has
+# What these make of a value is known. It can do the same harm.
+KEEPS = frozenset(
+    "sub re.sub re.subn urllib.parse.urlunsplit json.dumps json.loads markdown.markdown markdown2.markdown copy.copy "
+    "copy.deepcopy urllib.parse.unquote urllib.parse.unquote_plus base64.b64decode "
+    "yaml.safe_load collections.namedtuple JSON.parse JSON.stringify decodeURIComponent "
+    "decodeURI atob Buffer.from structuredClone marked marked.parse marked.marked "
+    "querystring.parse qs.parse".split()
+)
+CHECKS = re.compile(
+    r"(?i)(?:^|[._])(?:is|are|has|can|may|should|must)(?:_|(?-i:[A-Z]))|valid|safe|allow|"
+    r"check|verif|sanit|permit|trust|assert|ensure|guard|within|inside|contain|den(?:y|ied)|"
+    r"block|forbid|reject|refuse|restrict|secur|legal|whitelist|accept|protect|require|"
+    r"(?:^|_)ok(?:_|$)|(?-i:[a-z]O[kK]$)"
+)
+# These say what a value is, and not whether it may be used.
+KINDS = re.compile(
+    r"(?i)(?:is|has)_?(?:not_?)?(?:instance|array|string|str|nan|number|integer|finite|object|function|"
+    r"file|dir|directory|empty|null|none|undefined|defined|digit|alpha|absolute|"
+    r"authenticated|admin|logged_?in|callable|subclass|nil|set|blank|present|text|length)$|hasattr$|"
+    r"hasown\w*$"
+)
+# What comes with JavaScript, Node.js and the browser, or only moves values around.
+BUILT_IN = re.compile(
+    r"(?:node:)?(?:String|Object|Array|JSON|Promise|URL|URLSearchParams|Buffer|Number|"
+    r"Boolean|Map|Set|Date|Error|Request|Response|Headers|FormData|Blob|Function|RegExp|"
+    r"TextEncoder|TextDecoder|path|url|querystring|qs|util|fs|child_process|stream|events|"
+    r"window|document|location|globalThis|global|self|history|console|process|"
+    r"lodash|underscore|_|react|next|vue|express|koa|fastify|hono|axios|"
+    r"(?:en|de)codeURI(?:Component)?|escape|unescape|atob|btoa|structuredClone|fetch|"
+    r"parseInt|parseFloat|require|import|setTimeout|Symbol|Reflect|Proxy|Intl|Math)"
+    r"(?:$|[./(@])"
+)
+SEARCHES = frozenset(("test", "match", "fullmatch", "exec", "search"))
+VALIDATES = re.compile(r"(?i)valid|schema|sanit|use_?(?:args|kwargs)|expects")
+UNPROVEN = (
+    "A function checks this value first, but the scan could not tell what it refuses. "
+    "Does it stop every value that could do harm here?"
+)
+CHANGED = (
+    "A library works on this value first, and the scan does not know its result. "
+    "Can the result still do harm here?"
+)
+UNREAD = (
+    "The scan did not finish a file on this way. Is the value checked or cleaned there?"
+)
+# At most 3 of 23 such questions on real projects were worth a look.
+ASKS_UNSEEN = False
 CALLED = "()"  # in the path of a parameter: what it gives if it is called
 # Parts of an address in which a framework lets no other text through.
 NUMBERS = frozenset(("int", "float", "uuid", "any"))
@@ -227,7 +272,7 @@ def together(first, second):
     merged.member = first.member or second.member
     merged.says = first.says or second.says
     merged.doubts = first.doubts or second.doubts
-    merged.unseen = first.unseen and second.unseen
+    merged.serves = first.serves or second.serves
     merged.settles = first.settles or second.settles
     merged.excused = first.excused or second.excused
     merged.builders = first.builders + second.builders
@@ -276,6 +321,8 @@ def add(found, key, trail):
     """Keep the shortest way for each entry."""
     known = found.get(key)
     if known is None:
+        if key[5] and fewer(found, key):
+            return
         most = MAX_VALUE if key[1][0] in ("input", "param") else MAX_KNOWN
         if len(found) >= most:
             # Room for input is worth more than one more thing a value can be. The
@@ -285,6 +332,12 @@ def add(found, key, trail):
         found[key] = trail
     elif len(trail) < len(known):
         found[key] = trail
+
+
+def fewer(found, key):
+    """Whether the same is there already with fewer checks. It can do all this can."""
+    same, clean = key[:5], key[5]
+    return any(k[5] < clean and k[:5] == same for k in found)
 
 
 def bundled(path, found):
@@ -333,6 +386,8 @@ class Flow:
         self.aside = set()  # units that nothing needed yet
         self.nested, self.named_by = defaultdict(list), {}
         self.order, self.now = {}, (0, -1)
+        self.unread = set()  # files that were not worked on to the end
+        self.doubtful = {}  # {unit: name of a decorator}, whose input a framework checks in a way unknown
         self.bundled = set()  # files whose functions wait until all others are done
         self.found = {}
         self.callers = defaultdict(set)  # {unit: (unit, number) of each call}
@@ -366,7 +421,7 @@ class Flow:
     def run(self):
         for path, found in self.files.items():
             if found.cut:
-                self.project.partial(path, "too-complex")
+                self.partial(path, "too-complex")
         # Code outside functions comes first, as every function can use its values. Tests
         # come last, so that they are what is left out if the time ends.
         test = {path: self.project.is_test(path) for path in self.files}
@@ -389,9 +444,9 @@ class Flow:
             done = self.settle(rest)
         else:
             for path in sorted({unit[0] for unit in rest}):
-                self.project.partial(path, "too-complex")
+                self.partial(path, "too-complex")
         self.limit, self.aside = SECONDS, set()
-        if done:
+        if done and ASKS_UNSEEN:
             self.reporters |= {entry[0].id for entry in self.unclear()}
         if self.reporters and not self.full_up:
             needed, before = self.behind_results(), self.found
@@ -402,9 +457,23 @@ class Flow:
                 self.found = {k: v for k, v in self.found.items() if k in before}
             if not again:
                 self.found = {**before, **self.found}
-            elif done:
+            elif done and ASKS_UNSEEN:
                 self.ask()
-        return self.grouped([self.found[key] for key in sorted(self.found, key=repr)])
+        found = [self.sure(self.found[key]) for key in sorted(self.found, key=repr)]
+        return self.grouped(found)
+
+    def sure(self, entry):
+        """What was not worked on to the end is a question."""
+        paths = {entry.path, *(step.path for step in entry.steps)}
+        if entry.certainty != FOUND or paths.isdisjoint(
+            self.unread | self.project.unread.keys()
+        ):
+            return entry
+        return replace(entry, certainty=CHECK, question=UNREAD)
+
+    def partial(self, path, reason):
+        self.unread.add(path)
+        self.project.partial(path, reason)
 
     def by_admins(self, key, depth=0):
         """@admin_required, user=Depends(get_admin_user), @roles_required("admin")"""
@@ -446,16 +515,21 @@ class Flow:
 
     @staticmethod
     def grouped(found):
-        """One question for each stored value, however often it is used."""
+        """One question for each stored value, check or library that is not known."""
         kept, same = [], defaultdict(list)
         for one in found:
-            (same[one.rule, one.subject] if one.subject else kept).append(one)
+            key = one.rule, one.subject, one.question
+            (same[key] if one.subject else kept).append(one)
         for entries in same.values():
             first = min(entries, key=lambda e: (len(e.steps), e.path, e.line, e.column))
             more = len({(e.path, e.line) for e in entries}) - 1
             note = f"The same value gets into such a call at {more} other places."
             if more == 1:
                 note = "The same value gets into such a call at one other place."
+            if first.question in (UNPROVEN, CHANGED):
+                note = f"The same question stands at {more} other places."
+                if more == 1:
+                    note = "The same question stands at one other place."
             kept.append(replace(first, note=note) if more else first)
         return kept
 
@@ -613,11 +687,9 @@ class Flow:
         for key in sorted(self.sinks, key=repr):
             unit = self.units[key]
             if self.spent():
-                self.project.partial(key[0], "too-complex")
+                self.partial(key[0], "too-complex")
                 continue
             if self.project.is_test(key[0]) or OWN.search(key[0]):
-                continue
-            if not self.language(unit).unseen:
                 continue
             for (item, sink, _), hit in self.sinks[key].items():
                 _, base, path, _, lead, clean = item
@@ -775,7 +847,7 @@ class Flow:
     def leave(self):
         """Stop with what is still waiting."""
         for path in sorted({key[0] for key in self.queued}):
-            self.project.partial(path, "too-complex")
+            self.partial(path, "too-complex")
         self.queue.clear()
         self.queued.clear()
 
@@ -804,9 +876,9 @@ class Flow:
             except MemoryError:
                 raise
             except Exception:  # what one function brings up costs only its file
-                self.project.partial(key[0], FAILED)
+                self.partial(key[0], FAILED)
         for path in sorted({k[0] for k, n in self.turns.items() if n > MAX_TURNS}):
-            self.project.partial(path, "too-complex")
+            self.partial(path, "too-complex")
         return True
 
     def sorted(self):
@@ -929,7 +1001,7 @@ class Flow:
         path = target and target.path
         if path and path not in self.files and NAMED.fullmatch(path):
             if self.project.is_test(path) and not self.project.is_test(unit.id[0]):
-                self.project.partial(path, "too-complex")  # read() left it out
+                self.partial(path, "too-complex")  # read() left it out
         return target
 
     # Where input arrives
@@ -957,6 +1029,12 @@ class Flow:
                 maker, site = self.units[base[1]], self.units[base[1]].sites[base[2]]
                 args = [(self.solve(maker, v), spread) for v, spread in site.args]
                 named = {k: self.solve(maker, v) for k, v in site.named.items()}
+            made = [e[1] for e in self.solve(self.maker(unit), mark)]
+            for base in [e[1] for e in mark if e[1][0] == "call"]:
+                func = self.units[base[1]].sites[base[2]].func
+                made += [e[1] for e in self.solve(self.units[base[1]], func)]
+            if names := sorted(filter(None, map(self.validates, made))):
+                self.doubtful[unit.id] = names[0]
             for _, base, path, *_ in self.solve(self.maker(unit), mark):
                 if base[0] != "name":
                     continue
@@ -966,6 +1044,14 @@ class Flow:
                     self.views[unit.id] = view
                 if source := rules.handlers.get(name):
                     self.fed(unit, source, args, rules)
+
+    def validates(self, base):
+        """The name of a decorator, if it says that this checks what comes in."""
+        name = base[1] if base[0] == "name" else ""
+        if base[0] == "unit":
+            name = self.units[base[1]].name
+        name = name.removesuffix("()").rpartition(".")[2]
+        return name if VALIDATES.search(name) else None
 
     def fed(self, unit, source, args, rules):
         """The parameters of this function are what a visitor sends."""
@@ -1219,7 +1305,7 @@ class Flow:
         known = facts.classes.get(target.name) if facts else None
         self.models = self.models + 1 if depth else 0
         if self.models > MAX_SHAPED:
-            self.project.partial(unit.id[0], "too-complex")
+            self.partial(unit.id[0], "too-complex")
             return value
         if depth > 8 or facts is None:
             return value
@@ -1258,9 +1344,10 @@ class Flow:
                     yield path[0], labels
         for unit, site in self.validators(facts, kind):
             labels = self.labels(unit, unit.done.get(1, NOTHING), 1)
+            name = unit.name.rpartition(".")[2]
             texts = [t for v, _ in site.args for t in weakness_units.constants(v)]
             if not labels and self.throws(unit):
-                labels = {DOUBTED}  # it refuses something, and nobody knows what
+                labels = {UNSURE + name}  # it refuses something, and nobody knows what
             for text in (texts or [None]) if labels else ():
                 yield text, labels  # None: every field
 
@@ -1551,7 +1638,8 @@ class Flow:
             if isinstance(label, str) or label[0] == "not":
                 found.add(label)
             elif label[0] == "item":  # of a list, which is itself no address
-                some = self.labels(unit, frozenset(label[1:]), depth) - {DOUBTED}
+                some = self.labels(unit, frozenset(label[1:]), depth)
+                some = {one for one in some if not unsure(one)}
                 found |= some - {LISTED, *PLACES} if LISTED in some else some
             elif label[0] == "both":
                 ways = [self.labels(unit, frozenset(way), depth) for way in label[1:]]
@@ -1571,6 +1659,8 @@ class Flow:
         for target, receiver in self.targets(unit, site, depth):
             found = set()
             ways.append(found)
+            if asked := self.doubts(target, rules, kind):
+                found.add(UNSURE + asked)
             if target[0] == "unit":
                 callee = self.units[target[1]]
                 if receiver and receiver[1][0] == "param" and not callee.owner:
@@ -1599,7 +1689,7 @@ class Flow:
                 found |= self.labels(callee, some, depth + 1)
             elif target[0] == "name":
                 holds = holds or [True]
-                if rules.doubts and argument != -1:
+                if rules.doubts and argument != -1 and kind == "test":
                     found |= rules.doubts(target[1], *holds)
                 for name in (target[1], "*." + target[1].rpartition(".")[2]):
                     if kind == "done" and name not in rules.refuses:
@@ -1613,8 +1703,23 @@ class Flow:
                         found |= guard.rules
                         break
         # Which of them it is depends on the caller, so all of them have to say it.
-        doubted = {DOUBTED} if any(DOUBTED in found for found in ways) else set()
+        doubted = {label for found in ways for label in found if unsure(label)}
         return set.intersection(*ways) | doubted if ways else set()
+
+    def doubts(self, target, rules, kind):
+        """The name of a call that may refuse bad values in a way nobody followed."""
+        name = target[-1]  # of a library, or of a class: ("class", path, name)
+        if target[0] == "unit":
+            name = self.units[target[1]].name
+        elif not isinstance(name, str):
+            return None
+        last = name.rpartition(".")[2]
+        if target[0] == "name" and kind == "test" and name.startswith("?"):
+            if last in SEARCHES:  # a pattern that is put together elsewhere
+                return last
+        if any(n in rules.guards or n in rules.proofs for n in (name, "*." + last)):
+            return None
+        return last if CHECKS.search(last) and not KINDS.search(last) else None
 
     # Calls
 
@@ -1674,7 +1779,7 @@ class Flow:
                 made[own] = None
             waiting += self.inherit(one)
         if waiting:
-            self.project.partial(kind[0], "too-complex")
+            self.partial(kind[0], "too-complex")
         return [*made]
 
     def inherit(self, kind):
@@ -1835,7 +1940,7 @@ class Flow:
                 self.grow(self.fields, key, put, "field", *key)
             if base[0] == "param":
                 # What an inner function keeps of its request is for later requests.
-                later = base[1] != unit.id and not self.language(unit).unseen
+                later = base[1] != unit.id and self.language(unit).serves
                 if later:
                     self.use("callers", unit.id)
                     later = not self.callers[unit.id]
@@ -2300,6 +2405,10 @@ class Flow:
             before = {i: t for i, t in before.items() if HANDLED not in i[5]}
         if not text:
             labels = labels | {HANDLED}
+        known = name in KEEPS or text and carries is not None
+        if carries is None:  # such as JavaScript, where nobody says what a method keeps
+            known = known or name[:1] in "?~" or BUILT_IN.match(name)
+        opaque = NOTHING if known else frozenset((OPAQUE + last,))
         if last in READS and carries is not None:
             handed = given[1:]  # the first one is only the key
         elif not text and LOOKUP.match(last):
@@ -2312,7 +2421,10 @@ class Flow:
                 if base[0] in ("input", "param"):
                     clean -= {FIELDS}
                     ahead = front + (UNKNOWN if front and number else "")
-                    clean = weakness_units.joined(clean, labels)
+                    some = labels
+                    if not any(str(label).startswith(OPAQUE) for label in clean):
+                        some = labels | opaque  # one is enough for a question
+                    clean = weakness_units.joined(clean, some)
                     item = (), base, path, False, ahead + lead, clean
                     add(result, item, trail)
         self.callbacks(unit, site, before, given, result, not kept)
@@ -2534,7 +2646,7 @@ class Flow:
                 ways.discard(known)
                 table.pop(((*item[:5], known), sink, place), None)
             if key not in table and len(table) >= MAX_VALUE * 4:
-                self.project.partial(base[1][0], "too-complex")
+                self.partial(base[1][0], "too-complex")
             elif key not in table:
                 way = steps if len(steps) > 1 or not trail else (*trail, *steps)
                 table[key] = Hit(sink, place, longer((), *way))
@@ -2566,13 +2678,26 @@ class Flow:
             return  # a part of a path holds no slash of its own
         if sink.rule == "open-redirect" and SIGNED in clean:
             return  # whoever has the secret may choose where the visitor goes
-        labels = (SIGNED, PARTNER), (DOUBTED, LOOKED), (SUPPOSED, KEPT)
-        question = next((text for label, text in labels if label in clean), None)
+        subject = None
+        question = PARTNER if SIGNED in clean else KEPT if SUPPOSED in clean else None
         if sink.rule == "open-redirect" and OAUTH in clean:
             question = CLIENT
-        self.report(base, sink, place, trail, steps, question)
+        if question is None:
+            question, subject = self.doubt(clean)
+        self.report(base, sink, place, trail, steps, question, subject)
 
-    def report(self, base, sink, place, trail, steps, question=None):
+    def doubt(self, clean):
+        """(question, name of the function that it is about), or (None, None)."""
+        words = [label for label in clean if isinstance(label, str)]
+        for start, question in ((UNSURE, UNPROVEN), (OPAQUE, CHANGED)):
+            names = [w.removeprefix(start) for w in words if w.startswith(start)]
+            if names:
+                return question, min(names)[:60]
+            if start == UNSURE and self.unit in self.doubtful:
+                return question, self.doubtful[self.unit][:60]
+        return None, None
+
+    def report(self, base, sink, place, trail, steps, question=None, subject=None):
         end, column = place
         first = trail[:1]
         if not first or first[0].what in (PASSED, GIVEN):
@@ -2584,7 +2709,7 @@ class Flow:
         self.reporters.add(self.unit)
         key = sink.rule, end.path, end.line, column
         known = self.found.get(key)
-        subject = base[4] if len(base) > 4 else None
+        subject = base[4] if len(base) > 4 else subject
         if subject is None and base[1] == "stored":
             subject = f"{way[0].path}:{way[0].line}"
         question = sink.check or question
@@ -2623,6 +2748,10 @@ class Flow:
             if step.path == self.unit[0]:
                 return step.line
         return self.units[self.unit].line
+
+
+def unsure(label):
+    return isinstance(label, str) and label.startswith(UNSURE)
 
 
 def built(sink, lead, clean):

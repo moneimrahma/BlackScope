@@ -7,8 +7,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from blackscope import weakness_scan
+from blackscope import weakness_flow, weakness_scan
 from blackscope.weakness import FOUND, Weakness
 
 SHOP = r"""import os
@@ -823,9 +824,15 @@ def ends():
 
 
 class Unseen(unittest.TestCase):
-    def test_a_value_whose_origin_is_not_visible_is_no_question(self):
-        """Of 53 such questions on real applications about 8 were worth a look."""
-        self.assertEqual(scan({"app.py": UNSEEN})["entries"], [])
+    def test_a_value_whose_origin_is_not_visible_is_a_question(self):
+        self.assertEqual(scan({"app.py": UNSEEN})["entries"], [])  # it is switched off
+        with mock.patch.object(weakness_flow, "ASKS_UNSEEN", True):
+            entries = scan({"app.py": UNSEEN})["entries"]
+        self.assertEqual({e["certainty"] for e in entries}, {"check"})
+        self.assertEqual(
+            sorted((e["class"], e["line"]) for e in entries),
+            [("command-injection", 9), ("sql-injection", 13), ("xss", 20)],
+        )
 
 
 class Limits(unittest.TestCase):

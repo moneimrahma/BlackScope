@@ -5,7 +5,6 @@ import re
 from .weakness_units import (
     AHEAD,
     BEGINS,
-    DOUBTED,
     EVERY,
     HOSTED,
     KEYS,
@@ -16,6 +15,7 @@ from .weakness_units import (
     NO_DOTS,
     NOTHING,
     PLACES,
+    UNSURE,
     WORKED_OUT,
     entry,
     more_than_dots,
@@ -48,12 +48,6 @@ SEGMENT = frozenset(("segment",))  # no slash, but it can be two dots
 
 
 # Names of functions that check a value, and of those that give it back clean.
-CHECKS = re.compile(
-    r"(?i)(?<!in)valid(?!ity)|check(?!out|box|sum)|verif|safe(?!_load|_dump)|secure|"
-    r"allow|permit|forbid|refuse|reject|block|trust|sanit|restrict|guard|within|inside|"
-    r"(?:ensure|assert)(?!_?(?:dir|str|text|list|exist|equal|bytes|unicode))|_ok$|^ok_|"
-    r"is_(?:public|private|local|internal|external|good|bad|known|legal|clean)"
-)
 FINDS = re.compile(
     r"(?i)_*(?!\w*(?:request|url|http|respon|page|content|input|param|header|json|form(?!at)|"
     r"body|text|file|data$))(?:(?:get|load|query|select)_\w+|(?:find|fetch|lookup|exist|"
@@ -607,7 +601,7 @@ def routed(flow, unit, site, argument, holds, depth):
 
 
 def proves(flow, unit, kind, holds=None):
-    """valid_name(x), ensure_public(url): what it refuses is not fully understood."""
+    """find_room(x), clean_name(x): nobody knows what that says about x."""
     name = unit.name.rpartition(".")[2]
     if not kind:
         return says(name)
@@ -622,17 +616,17 @@ def proves(flow, unit, kind, holds=None):
 
 
 def doubts(full, holds=None):
-    """A check, or a search in a list or a database that found something."""
+    """A search in a list or a database that found something. The engine knows the names
+    of checks itself."""
     name = full.rpartition(".")[2]
     if full.startswith(("os.", "pathlib.")):
         return NOTHING  # that a file is there does not say that it may be read
-    known = CHECKS.search(name) or holds and FINDS.match(name)
-    return frozenset((DOUBTED,)) if known else NOTHING
+    return frozenset((UNSURE + name,)) if holds and FINDS.match(name) else NOTHING
 
 
 def says(name):
     """sanitize_path(x)"""
-    return frozenset((DOUBTED,)) if GIVES_CLEAN.match(name) else NOTHING
+    return frozenset((UNSURE + name,)) if GIVES_CLEAN.match(name) else NOTHING
 
 
 SPECIAL = {

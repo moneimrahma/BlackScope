@@ -171,8 +171,9 @@ LISTED = "no text"
 NO_DOTS = "no more dots"
 # A label: a field of an object that a library made of input.
 SUPPOSED = "kept by a library"
-# A label: a function whose name says that it checks this value was asked about it.
-DOUBTED = "looked at"
+# A label: a function whose name says that it checks was asked about the value, and
+# nobody knows what it refuses.
+UNSURE = "unsure "  # and the name of the function
 # What only writes the same thing in another way.
 SAME = frozenset(
     "lower upper strip casefold rstrip toLowerCase toUpperCase trim as_posix resolve "
@@ -841,7 +842,9 @@ class Body:
         if isinstance(node, Not):
             return self.allows(node.item, names, not holds)
         if isinstance(node, Logic):
-            return any(self.allows(item, names, holds) for item in node.items)
+            # if ALLOW_PICKLE or request.args: the second one is enough
+            every = all if node.operator == "or" and holds else any
+            return every(self.allows(item, names, holds) for item in node.items)
         if isinstance(node, Compare):
             turned = node.operators[0] in ("!=", "is not", "not in")
             fixed = [i.value for i in node.items if isinstance(i, Const)]
