@@ -94,6 +94,8 @@ ADDRESSES = {
     **dict.fromkeys(("is_reserved", "is_unspecified", "is_multicast"), False),
 }
 HOSTED = frozenset(("ssrf", "open-redirect"))
+# Input that is safe for every rule once its origin was compared.
+POSTED = "Input: message of another window"
 SAME_TEXT = frozenset(
     "toLowerCase toUpperCase trim toString String resolve normalize join relative "
     "decodeURIComponent decodeURI URL parse basename dirname realpath realpathSync "
@@ -432,6 +434,7 @@ class Builder:
         self.seen = {}  # {(unit id, name, value, time): name in vars}
         self.put, self.changed, self.time = set(), {}, 0
         self.looped = 0  # whether a loop is read for the second time
+        self.setters = {}  # {(unit id, "setName"): "name"} of useState in React
         self.marks = marks or {}
         self.waiting = []
         self.cut = False
@@ -456,12 +459,12 @@ class Builder:
             tidy(unit, same)
         return Units(self.language, self.units, self.classes, self.names, self.cut)
 
-    def note(self, unit, name, value):
+    def note(self, unit, name, value, node=None):
         """Something is put into a variable. A loop is read twice, which is no change."""
         unit.vars[name] = union(unit.vars.get(name, NOTHING), value)
         place = unit.id, name
-        if not self.looped or (*place, value) not in self.put:
-            self.put.add((*place, value))
+        if not self.looped or (*place, value, id(node)) not in self.put:
+            self.put.add((*place, value, id(node)))
             self.time += 1
             self.changed[place] = self.time
 
@@ -825,6 +828,7 @@ class Body:
             value = self.value(node.value)
         self.title(node.value, (dotted(node.target) or "").rpartition(".")[2])
         self.store(node.target, value, node.value)
+        self.state(node)
         self.prototype(node, value)
         if isinstance(node.value, Call) and self.builder.language != "python":
             name = (dotted(node.value.func) or "").rpartition(".")[2]
@@ -832,6 +836,29 @@ class Body:
                 vouched = VERIFIES.search(name) and "construct" not in name
                 if not vouched:
                     self.checked(node.value)
+
+    def state(self, node):
+        """const [name, setName] = useState(x): name is also what setName gets."""
+        pair = node.target.items if isinstance(node.target, Group) else ()
+        if len(pair) != 2 or not all(isinstance(one, Name) for one in pair):
+            return
+        made = dotted(node.value.func) if isinstance(node.value, Call) else None
+        if (made or "").rpartition(".")[2] != "useState" or self.env is None:
+            return
+        name, setter = pair[0].name, pair[1].name
+        self.builder.setters[self.unit.id, setter] = name
+        later = frozenset((entry(("var", self.unit.id, f"{name}=")),))
+        self.set_name(name, union(self.env[name], later))
+
+    def sets(self, name, args):
+        """setName(x) in the component or in a function inside it."""
+        unit = self.unit
+        if name not in self.local:
+            unit = next((u for u, names, _ in self.scopes if name in names), None)
+        state = self.builder.setters.get((unit.id, name)) if unit else None
+        if state:
+            value = frozenset(e for e in args[0][0] if e[1][0] != "unit")
+            self.builder.note(unit, f"{state}=", known(value))
 
     def title(self, node, name):
         """The name of a function is that of what holds it, if it has none itself."""
@@ -1281,7 +1308,7 @@ class Body:
             return None
         return ".".join((found[0], *found[1], f"({node.args[0].value!r})"))
 
-    def set_name(self, name, value):
+    def set_name(self, name, value, node=None):
         if self.env is None:
             return
         for same in self.repeats if self.repeats else ():
@@ -1292,7 +1319,7 @@ class Body:
         unit = self.unit
         if name in self.outward:
             unit = next((u for u, names, *_ in self.scopes if name in names), unit)
-        self.builder.note(unit, name, known(value))
+        self.builder.note(unit, name, known(value), node)
 
     def store(self, target, value, node=None):
         if isinstance(target, Typed):
@@ -1303,7 +1330,7 @@ class Body:
                 self.builder.itself.add(name)
             if self.env and name in self.unit.params:
                 old = self.env.get(name + FIRST, self.env.get(name))
-            self.set_name(name, value)
+            self.set_name(name, value, target)
             self.derived[name] = self.origins(node, name)
             if old and self.uses(node, name):
                 # url = url.strip(): what is learned about url counts for the old one.
@@ -1443,7 +1470,14 @@ class Body:
         if found is not None and self.env is not None:
             name, inner = found
             self.env[name] = put_path(self.look(name), (*inner, *path), value)
-            self.builder.note(self.unit, name, known(self.env[name]))
+            self.builder.note(self.unit, name, known(self.env[name]), node)
+            if name not in self.local and self.builder.language != "python":
+                # box.value = x in a function inside: the others see it as well.
+                for unit, names, _ in self.scopes:
+                    if name in names:
+                        put = put_path(NOTHING, (*inner, *path), known(value))
+                        self.builder.note(unit, name, put)
+                        break
         if value and any(e[1][0] != "const" for e in base):
             self.unit.effects.append((base, path, value))
 
@@ -1748,6 +1782,8 @@ class Body:
             args.append((self.value(item), spread))
         for name, item in node.named.items():
             named[name] = self.value(item)
+        if self.builder.setters and args and isinstance(node.func, Name):
+            self.sets(node.func.name, args)
         aims = node.targets if isinstance(node, Aimed) else ()
         result = self.site(node, func, args, named, aims, before=before)
         if isinstance(node, Awaited):

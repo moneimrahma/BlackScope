@@ -244,10 +244,15 @@ def together(flow, unit, site, receiver, args, named):
 
 def address(flow, unit, site, receiver, args, named):
     """new URL(address, base). The address of the request itself is no input: only its
-    query and path are, and the base does not matter once there is an address."""
+    query and path are. The base decides about the host if the first one is a path."""
     if not args:
         return {}
     found = {}
+    texts = [i[1][1] for i in args[0][0] if i[1][0] == "const"]
+    if len(args) > 1 and not any("://" in str(text) for text in texts):
+        for item, trail in args[1][0].items():
+            if item[1][0] in ("input", "param") and not item[0]:
+                found[(*item[:3], False, *item[4:])] = trail
     for item, trail in args[0][0].items():
         at, base, path, exact, lead, clean = item
         if at:
@@ -396,6 +401,24 @@ def wrapped(flow, unit, site, receiver, args, named):
     """cache(f), memo(f), useCallback(f) and asyncHandler(f) are f."""
     found = {i: t for i, t in args[0][0].items() if i[1][0] == "unit"} if args else {}
     return found or None
+
+
+def listened(flow, unit, site, receiver, args, named):
+    """addEventListener("message", f): f gets what any other page sends."""
+    texts = [i[1][1] for i in args[0][0] if i[1][0] == "const"] if args else []
+    if texts != ["message"]:
+        return None
+    return flow.handed_over(unit, site, args[1:], ("~browser.message",))
+
+
+def unwrapped(flow, unit, site, receiver, args, named):
+    """unref(x) is x.value if x is a ref, as everywhere in a template of Vue."""
+    if not args:
+        return {}
+    value = args[0][0]
+    found = {i: t for i, t in value.items() if not i[0]}
+    found |= {(i[0][1:], *i[1:]): t for i, t in value.items() if i[0][:1] == ("value",)}
+    return found
 
 
 def computed(flow, unit, site, receiver, args, named):
@@ -699,6 +722,12 @@ SPECIAL = {
     "react.forwardRef": wrapped,
     "react.useCallback": wrapped,
     "react.useMemo": computed,
+    "addEventListener": listened,
+    "window.addEventListener": listened,
+    **dict.fromkeys(("vue.computed", "computed"), computed),
+    **dict.fromkeys(("vue.ref", "ref", "vue.reactive", "reactive"), same()),
+    **dict.fromkeys(("vue.shallowRef", "vue.toRef", "vue.toRefs"), same()),
+    **dict.fromkeys(("vue.unref", "unref"), unwrapped),
     "next/cache.unstable_cache": wrapped,
     "express-async-handler": wrapped,
 }
@@ -855,10 +884,24 @@ def proves(flow, unit, kind, holds=None):
         file = (found[1] or found[2]).lower() in ("path", "file")
         return frozenset(("path-traversal",)) if file else AWAY
     if ADDRESSED.match(name):
-        return AWAY
+        return NOTHING if anywhere(flow, unit) else AWAY
     if PLACED.match(name):
         return frozenset(("path-traversal",))
     return frozenset(("ssrf",)) if looks_up(flow, unit) else NOTHING
+
+
+def anywhere(flow, unit):
+    """Whether a function only asks if an address has some text anywhere in it, as in
+    url.includes("shop.example"), which https://evil.example/?shop.example has, too."""
+    known, names = False, set()
+    for site in unit.sites:
+        name = site.name or _last(site)
+        base = {(e[1][0], e[2]) for e in site.func if not e[0]}
+        if name in ("includes", "indexOf") and base == {("param", (name,))}:
+            known = True
+        else:
+            names.add(name)
+    return known and not names - {"debug", "info", "log", "warn", "error"}
 
 
 def looks_up(flow, unit, depth=0):
@@ -1015,6 +1058,19 @@ def answers(flow, unit):
     return found
 
 
+def response(unit, site):
+    """The unit that got the response on which this is called. A function inside sees
+    it as a variable of that unit. None if that is not known."""
+    for _ in range(8):
+        bases = [e[1] for e in site.func if e[1][0] in ("param", "var", "call")]
+        if not bases:
+            break
+        if bases[0][0] != "call" or bases[0][1] != unit.id:
+            return bases[0][1]
+        site = unit.sites[bases[0][2]]
+    return unit.id
+
+
 def _texts(values):
     return {
         e[1][1]
@@ -1028,8 +1084,8 @@ def excused(flow, unit, site, sink):
     """Whether something beside the input makes a dangerous call harmless."""
     api = sink.api
     if api in ("express.send", "http.write", "http.end"):
-        types = answers(flow, unit)
-        while not types and unit.outer:
+        types, owner = answers(flow, unit), response(unit, site)
+        while not types and unit.outer and unit.id != owner:
             unit = flow.units[unit.outer]
             types = answers(flow, unit)
         return bool(types) and not any(map(PAGES.search, types))
@@ -1204,6 +1260,7 @@ HANDS = {
     "h3.defineEventHandler": ("~h3.event",),
     "defineEventHandler": ("~h3.event",),
     "eventHandler": ("~h3.event",),
+    "addEventListener": (),  # see listened
 }
 
 RULES = TABLES

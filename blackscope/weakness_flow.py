@@ -25,8 +25,10 @@ from .weakness_rules import ANY, FOLDER, HOST, START, TEXT, WHOLE, Clean, Rules,
 from .weakness_units import (
     EVERY,
     FIELDS,
+    HOSTED,
     MADE,
     NOTHING,
+    POSTED,
     SERVER_MADE,
     SIGNED,
     UNKNOWN,
@@ -36,7 +38,7 @@ from .weakness_units import (
 )
 
 NAME = "flow"
-MAX_VALUE = 64
+MAX_VALUE = 36
 MAX_KNOWN = 24
 MAX_TURNS = 12
 MAX_TARGETS = 24
@@ -60,6 +62,8 @@ ASKED = {
 }
 # The scan stops a detector after 60. What was found until then is kept.
 SECONDS = 45
+# With more functions than this, those that nothing asks for are left aside.
+MANY = 4000
 MEMORY = crypto_registry.MEMORY * 3 // 4
 INPUT = "Input arrives here"
 PASSED = "It is handed to a function of the project"
@@ -234,6 +238,8 @@ class Flow:
         self.readers = defaultdict(set)
         self.turns = defaultdict(int)
         self.queue, self.queued = [], set()
+        self.aside = set()  # units that nothing needed yet
+        self.nested, self.named_by = defaultdict(list), {}
         self.order, self.now = {}, (0, -1)
         self.found = {}
         self.callers = defaultdict(set)  # {unit: (unit, number) of each call}
@@ -270,7 +276,10 @@ class Flow:
         test = {path: self.project.is_test(path) for path in self.files}
         units = sorted(self.sorted(), key=lambda key: (test[key[0]], key[1] > 0))
         self.order = {key: number for number, key in enumerate(units)}
-        if self.settle(units):
+        if len(units) > MANY:
+            self.aside = set(units) - self.first_needed()
+        if self.settle([unit for unit in units if unit not in self.aside]):
+            self.aside = set()
             self.reporters |= {entry[0].id for entry in self.unclear()}
             if self.reporters:
                 needed = self.behind_results()
@@ -278,6 +287,91 @@ class Flow:
                 if self.settle([unit for unit in units if unit in needed]):
                     self.ask()
         return [self.found[key] for key in sorted(self.found, key=repr)]
+
+    # Large projects
+
+    def first_needed(self):
+        """Files outside functions, and functions where input or a dangerous call is.
+
+        The others are taken in when one of these depends on them.
+        """
+        words = {name: self.telling(rules) for name, rules in self.rules.items()}
+        found = {key[0] for key in self.inputs}
+        self.named_by = defaultdict(set)
+        for unit in self.units.values():
+            if unit.outer:
+                self.nested[unit.outer].append(unit.id)
+            called, known = set(), set()
+            for site in unit.sites:
+                for _, base, path, *_ in site.func:
+                    if path or base[0] == "name":
+                        called.add(path[-1] if path else base[1].rpartition(".")[2])
+                values = [site.func, *(value for value, _ in site.args)]
+                for value in (*values, *site.named.values()):
+                    known |= self.words(value)
+            for value in (unit.returns, *(value for *_, value in unit.effects)):
+                known |= self.words(value)
+            for name in called:
+                self.named_by[name].add(unit.id)
+            known |= called
+            for kinds in unit.types.values():
+                known |= {kind.rpartition(".")[2] for kind in kinds}
+            wanted = words.get(self.files[unit.id[0]].language, NOTHING)
+            if not unit.id[1] or unit.decorators or not known.isdisjoint(wanted):
+                found.add(unit.id)
+        return found
+
+    @staticmethod
+    def words(value):
+        """Every part of the names in a value."""
+        found = set()
+        for _, base, path, *_ in value:
+            found.update(path)
+            if base[0] == "name":
+                found.update(base[1].split("."))
+        return found
+
+    @staticmethod
+    def telling(rules):
+        """The last words of names from which input comes, and of dangerous calls."""
+        made = {v.lstrip("~") for v in rules.kinds.values()}
+        found = {
+            kind
+            for kind, short in rules.kinds.items()
+            if any(name.startswith(short.lstrip("~")) for name in rules.sources)
+        }
+        found |= {n for n in rules.sources if n.lstrip("~").split(".")[0] not in made}
+        found |= {*rules.hands}
+        for table in (rules.sinks, rules.assigned):
+            found |= {
+                name
+                for name, sinks in table.items()
+                if any(sink.rule in ASKED for sink in sinks)
+            }
+        return {name.rpartition(".")[2].replace("()", "") for name in found} - {"*"}
+
+    def wake(self, key):
+        if key in self.aside:
+            self.aside.discard(key)
+            self.enqueue(key)
+
+    def wake_for(self, key):
+        """Something depends on this entry of a table."""
+        kind, first, *rest = key
+        if kind in ("returns", "sinks", "effects", "call"):
+            self.wake(first)
+        elif kind == "field":
+            known = self.files[first].classes.get(rest[0]) if first in self.files else 0
+            for number in known.methods.values() if known else ():
+                unit = number if isinstance(number, tuple) else (first, number)
+                if unit in self.units and self.units[unit].effects:
+                    self.wake(unit)
+
+    def callers_of(self, key):
+        """A dangerous call depends on a parameter, so whoever calls this matters."""
+        unit = self.units[key]
+        for one in self.named_by.get(unit.name.rpartition(".")[2], ()):
+            self.wake(one)
 
     # Text for a dangerous call made of a value that nobody can see arrive
 
@@ -333,7 +427,7 @@ class Flow:
                     return True
         return False
 
-    def chosen(self, base):
+    def chosen(self, base, depth=0):
         """Whether a visitor chooses this parameter, as far as calls of it show."""
         _, target, number = base
         self.use("callers", target)
@@ -342,7 +436,14 @@ class Flow:
             values = self.handed_by(
                 maker, maker.sites[place], self.units[target], number
             )
-            if any(item[1][0] == "input" for value in values for item in value):
+            bases = {item[1] for value in values for item in value}
+            if any(
+                b[0] == "input"
+                or b[0] == "param"
+                and depth < 4
+                and self.chosen(b, depth + 1)
+                for b in sorted(bases, key=repr)
+            ):
                 return True
         return False
 
@@ -504,6 +605,8 @@ class Flow:
         """The unit that is worked on depends on this."""
         if self.unit is not None:
             self.readers[key].add(self.unit)
+        if self.aside:
+            self.wake_for(key)
         if self.open:
             self.deps.add(key)
 
@@ -1024,7 +1127,7 @@ class Flow:
             value = self.variable(module, first, depth)
             for item in value:
                 for found in self.compose(((), None, path, True, "", NOTHING), item):
-                    if found[3] and found[1][0] != "param":
+                    if found[3] and found[1][0] != "param" or found[1][0] == "input":
                         yield self.read_name(module, found)
 
     def read_name(self, unit, item):
@@ -1236,6 +1339,9 @@ class Flow:
         for _ in range(2 if unit.again else 1):
             for number, site in enumerate(unit.sites):
                 self.call(unit, number, site, rules)
+        if self.aside and unit.id[1]:
+            for one in self.nested[unit.id]:
+                self.wake(one)
         line = unit.lines.get(unit.id, unit.line)
         value = {
             item: longer(trail, Step(unit.id[0], line, GIVEN)) if trail else ()
@@ -1766,6 +1872,8 @@ class Flow:
             return
         if sink.part == HOST and clean >= SLASHES:
             return
+        if base[0] == "input" and base[2] == POSTED and clean >= HOSTED:
+            return
         if base[0] == "param":
             key = item, sink, place
             table = self.sinks[base[1]]
@@ -1774,6 +1882,8 @@ class Flow:
             elif key not in table:
                 way = steps if len(steps) > 1 or not trail else (*trail, *steps)
                 table[key] = Hit(sink, place, longer((), *way))
+                if self.aside:
+                    self.callers_of(base[1])
                 for unit in self.readers.get(("sinks", base[1]), ()):
                     self.enqueue(unit)
             return
