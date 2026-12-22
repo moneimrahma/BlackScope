@@ -1,0 +1,315 @@
+"""Go in the weakness scan: links the files, and what is no flow of input.
+
+Three things are reported here: routes without a needed check, connections that do not
+check who answers, and secret values from predictable random numbers. Input is followed
+by weakness_flow with the rules in go_rules.
+"""
+
+import re
+
+from . import access, go_access, go_link, go_rules, weakness_code
+from . import go_syntax as go
+from .go_routes import children, flat
+from .go_types import Func, settings, strip
+from .weakness import CHECK, FOUND, Step, Weakness
+
+NAME = "go"
+LANGUAGE = "go"
+EXTRA = {LANGUAGE: go_rules.RULES}
+MAX_RESULTS = 500
+
+
+def wants(path, head):
+    return path.rpartition("/")[2] == "go.mod"
+
+
+def read(file):
+    return settings(file.text())
+
+
+def link(files, project):
+    return go_link.Linked({p: c.body for p, c in files.items()}, project.facts(NAME))
+
+
+weakness_code.MORE[".go"] = LANGUAGE, go_link.read
+weakness_code.LINK[LANGUAGE] = link
+weakness_code.MADE.add(".go")
+
+
+def connect(project):
+    linked = project.linked(LANGUAGE)
+    if linked is None:
+        return
+    yield from routes(linked.world)
+    yield from Places(linked.world).find()
+
+
+# Routes
+
+WHAT = {
+    "changes-without-sign-in": "Stored records are changed and no sign-in check was seen",
+    "reads-without-sign-in": "Private records are read and no sign-in check was seen",
+    "check-without-effect": "A sign-in check is written here but has no effect",
+    "reads-record-of-others": "A record is read by an id from the request, and nothing ties it to the signed-in user",
+    "changes-record-of-others": "A record is changed by an id from the request, and nothing ties it to the signed-in user",
+    "webhook-not-verified": "A webhook is accepted and no check of its signature was seen",
+    "token-not-verified": "A token is read without a check of its signature",
+    "token-check-switched-off": "The check of a token is switched off",
+    "token-algorithm-none": "A token without a signature is accepted",
+    "address-forwarded": "A limit counts by an address that a visitor can write into a header",
+    "address-shared": "A limit counts by the address of the connection, which visitors behind a proxy share",
+    "role-neighbours-check": "Other routes next to this one ask for a role or right, and this one does not",
+}
+
+
+def routes(world):
+    every = go_access.facts(world)
+    found = access.judge([one.facts for one in every], go_access.owned(world))
+    names = {one.facts.place: one.facts.name for one in every}
+    for one in [*found, *go_access.roles(every)][:MAX_RESULTS]:
+        steps = tuple(Step(p.path, p.line, text) for p, text in one.steps)
+        signed = one.rule in (access.OWNER, go_access.ROLE)
+        yield Weakness(
+            one.rule,
+            one.place.path,
+            one.place.line,
+            one.certainty,
+            WHAT[one.reason],
+            api=f"{one.framework}.{one.reason}",
+            steps=steps,
+            question=one.question,
+            framework=one.framework,
+            facts=("needs-sign-in",) if signed else (),
+            key=names.get(one.steps[0][0], "") if one.steps else "",
+        )
+
+
+# Settings of connections, and random numbers
+
+SECRET = frozenset(
+    "token tokens secret secrets password passwords passwd pwd passcode otp totp csrf xsrf "
+    "salt nonce apikey credential credentials sessionid sessionkey resetcode invitecode "
+    "authcode verifycode verificationcode activationcode recoverycode confirmcode".split()
+)
+PAIRS = frozenset(
+    (a, b)
+    for a in "session api access secret private signing encryption auth reset verify "
+    "verification activation recovery confirm confirmation invite login sms email".split()
+    for b in ("id", "key", "code")
+    if not (b == "id" and a != "session")
+    and not (b == "key" and a in ("email", "login"))
+)
+RANDOM = re.compile(
+    r"math/rand(?:/v2)?\.(?:Rand\.)?(?:Int|Intn|IntN|N|Int31|Int31n|Int32|Int32N|Int63|"
+    r"Int63n|Int64|Int64N|Uint32|Uint32N|Uint64|Uint64N|UintN|Float64|Float32|Read|Perm)$"
+)
+TIMES = re.compile(r"time\.")
+MADE = "A predictable random number is made here"
+USED = "It becomes a secret value here"
+RANDOM_WHAT = "A secret value is made from math/rand, whose numbers can be worked out"
+
+
+def secret(name):
+    """Whether a name says that a value has to stay unknown to others."""
+    parts = access.words(name or "")
+    if SECRET.intersection(parts) or "".join(parts) in SECRET:
+        return True
+    return any(pair in PAIRS for pair in zip(parts, parts[1:], strict=False))
+
+
+class Places:
+    def __init__(self, world):
+        self.world = world
+        self.random = {}  # {function: line of the random number that it gives back}
+        self.found = []
+
+    def find(self):
+        inside = [(f, *self.inside(f)) for f in self.world.functions]
+        for function, numbers, _ in inside:
+            if numbers and self.gives(function):
+                self.random[function] = numbers[0].line, function.path
+        # Helpers that call such helpers.
+        for _ in range(3):
+            for function, _, calls in inside:
+                if function not in self.random and self.gives(function):
+                    for call in calls:
+                        if call.aim[0] in self.random and self.returned(function, call):
+                            self.random[function] = self.random[call.aim[0]]
+        for function, numbers, calls in inside:
+            self.secrets(function, numbers, calls)
+        for function in self.world.functions:
+            self.connections(function, flat(function.node.body or ()), False)
+        for package in self.world.packages.values():
+            for source in package.sources:
+                self.connections(source, flat(source.file.values), False)
+        return self.found[:MAX_RESULTS]
+
+    def inside(self, function):
+        """The random numbers and the calls of the project in one function."""
+        numbers, calls = [], []
+        waiting = [*flat(function.node.body or ())]
+        while waiting:
+            node = waiting.pop()
+            if isinstance(node, go.Call):
+                aim = node.aim if isinstance(node.aim, tuple) else ()
+                if aim and isinstance(aim[0], str):
+                    if TIMES.match(aim[0]):
+                        continue  # a random time to wait
+                    if RANDOM.match(aim[0]):
+                        numbers.append(node)
+                elif aim and isinstance(aim[0], Func):
+                    calls.append(node)
+                if node.aim == "convert" and named(node.type) == "time.Duration":
+                    continue
+            waiting += children(node)
+        numbers.sort(key=lambda n: n.line)
+        return numbers, calls
+
+    @staticmethod
+    def gives(function):
+        """Whether a function gives back text or a number."""
+        for kind in function.signature[2] if function.signature else ():
+            kind = strip(kind)
+            while kind and kind[0] == "list":
+                kind = strip(kind[1])
+            if kind and kind[0] == "basic" and kind[1] not in ("bool", "error"):
+                return True
+        return False
+
+    @staticmethod
+    def returned(function, call):
+        waiting = [*flat(function.node.body or ())]
+        while waiting:
+            node = waiting.pop()
+            if isinstance(node, go.Return):
+                inner = [*flat(node.values)]
+                while inner:
+                    item = inner.pop()
+                    if item is call:
+                        return True
+                    inner += children(item)
+            waiting += children(node)
+        return False
+
+    def secrets(self, function, numbers, calls):
+        path, name = function.path, function.name.rpartition(".")[2]
+        if numbers and secret(name) and self.gives(function):
+            self.weak(path, numbers[0].line, (path, numbers[0].line), name)
+            return
+        given = {id(n): (n.line, path) for n in numbers}
+        for call in calls:
+            made = self.random.get(call.aim[0])
+            if made and not secret(call.aim[0].name.rpartition(".")[2]):
+                given[id(call)] = made
+        if given:
+            self.used(function, given)
+
+    def used(self, function, given):
+        waiting = [*flat(function.node.body or ())]
+        while waiting:
+            node = waiting.pop()
+            waiting += children(node)
+            pairs = []
+            if isinstance(node, (go.Assign, go.Declare)):
+                targets = node.targets if isinstance(node, go.Assign) else node.names
+                pairs = [
+                    (t if isinstance(t, str) else getattr(t, "name", ""), value)
+                    for t, value in zip(targets, node.values, strict=False)
+                ]
+            elif isinstance(node, go.Composite):
+                pairs = [(getattr(k, "name", ""), v) for k, v in node.rows]
+            for name, value in pairs:
+                if secret(name) and (made := self.holds(value, given)):
+                    line, path = made
+                    self.weak(function.path, node.line, (path, line), function.name)
+
+    @staticmethod
+    def holds(value, given):
+        waiting = [value]
+        while waiting:
+            node = waiting.pop()
+            if id(node) in given:
+                return given[id(node)]
+            if isinstance(node, (go.Closure, go.Index)):
+                continue  # a random entry of a list is not the secret itself
+            waiting += children(node)
+        return None
+
+    def weak(self, path, line, made, name):
+        steps = [Step(made[0], made[1], MADE)]
+        if (path, line) != made:
+            steps.append(Step(path, line, USED))
+        self.found.append(
+            Weakness(
+                "weak-random",
+                path,
+                line,
+                FOUND,
+                RANDOM_WHAT,
+                api="math/rand",
+                steps=tuple(steps),
+                key=name,
+            )
+        )
+
+    # Connections
+
+    def connections(self, place, nodes, asked):
+        for node in nodes:
+            line = 0
+            if (
+                isinstance(node, go.Composite)
+                and named(node.type) == "crypto/tls.Config"
+            ):
+                rows = {getattr(key, "name", ""): value for key, value in node.rows}
+                own = {"VerifyConnection", "VerifyPeerCertificate"} & rows.keys()
+                if yes(rows.get("InsecureSkipVerify")) and not own:
+                    line = rows["InsecureSkipVerify"].line
+            elif isinstance(node, go.Assign):
+                for target, value in zip(node.targets, node.values, strict=False):
+                    if getattr(target, "name", "") == "InsecureSkipVerify" and yes(
+                        value
+                    ):
+                        line = node.line
+            elif isinstance(node, go.Call) and isinstance(node.aim, tuple) and node.aim:
+                if node.aim[0] == "golang.org/x/crypto/ssh.InsecureIgnoreHostKey":
+                    self.open(
+                        place, node.line, "x/crypto/ssh.InsecureIgnoreHostKey", asked
+                    )
+            if line:
+                self.open(place, line, "crypto/tls.Config.InsecureSkipVerify", asked)
+            inner = asked or isinstance(node, (go.If, go.Switch))
+            self.connections(place, children(node), inner)
+
+    def open(self, place, line, api, asked):
+        ssh = "ssh" in api
+        what = (
+            "An SSH connection accepts any server"
+            if ssh
+            else "A TLS connection accepts any certificate"
+        )
+        self.found.append(
+            Weakness(
+                "unsafe-transport",
+                place.path,
+                line,
+                CHECK if asked else FOUND,
+                what,
+                api=api,
+                steps=(Step(place.path, line, what),),
+                question="Who switches this on, and is it off by default?"
+                if asked
+                else None,
+                cwe=295,
+                key=getattr(place, "name", ""),
+            )
+        )
+
+
+def named(kind):
+    kind = strip(kind)
+    return kind[1] if kind and kind[0] == "named" else None
+
+
+def yes(node):
+    return isinstance(node, go.Ident) and node.name == "true"

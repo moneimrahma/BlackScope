@@ -36,7 +36,6 @@ from .weakness_code import Aimed, Code, Compare, Logic, Not
 from .weakness_names import Target
 
 LANGUAGE = "go"
-SETTINGS = "go-modules"
 NUMBERS = BASIC - {"any", "comparable", "error", "string", "byte", "rune", "uint8"}
 # Types of libraries whose values cannot hold text that somebody chose.
 PLAIN = frozenset(
@@ -110,10 +109,14 @@ MAKES_ERRORS = frozenset(
 )
 ENDINGS = frozenset(
     ("os.Exit", "runtime.Goexit", "builtin.panic")
-    + tuple(f"log.{kind}{form}" for kind in ("Fatal", "Panic") for form in ("", "f", "ln"))
+    + tuple(
+        f"log.{kind}{form}" for kind in ("Fatal", "Panic") for form in ("", "f", "ln")
+    )
 )
 FORMATS = {"fmt.Sprintf": 0, "fmt.Fprintf": 1}
-VERB = re.compile(r"%(?:%|[-+# 0]*(?:[0-9]+|\*)?(?:\.[0-9*]*)?(?:\[[0-9]+\])?([a-zA-Z]))")
+VERB = re.compile(
+    r"%(?:%|[-+# 0]*(?:[0-9]+|\*)?(?:\.[0-9*]*)?(?:\[[0-9]+\])?([a-zA-Z]))"
+)
 # Calls that take text as SQL but objects as conditions: {name: which argument}.
 EITHER = {
     f"{kind}.{name}": position
@@ -131,36 +134,24 @@ BUILDERS = (
 SWAPPED = {"<=": "<", ">": "<", ">=": "<"}
 
 
-def wants_settings(path):
-    return posixpath.basename(path) == "go.mod"
-
-
 def read(file):
     """The Code of one file, with a small tree of Go in it until link is called."""
     parsed = go.parse(file.content)
     return Code(LANGUAGE, parsed, BROKEN if parsed.broken else None)
 
 
-def world(files, others, made=()):
-    modules = {
-        posixpath.dirname(path): facts
-        for path, facts in others.items()
-        if wants_settings(path)
-    }
-    found = go_types.World(files, modules, made)
-    for function in found.functions:
-        go_types.resolve(found, function)
-    return found
-
-
-class link:
-    """The whole project. files: {path: go_syntax.File}.
+class Linked:
+    """The whole project. files: {path: go_syntax.File}, modules: {path of a go.mod: what
+    go_types.settings read in it}.
 
     names: {full name: Target} for its functions, types and variables.
     """
 
-    def __init__(self, files, others, made=()):
-        self.world = world(files, others, made)
+    def __init__(self, files, modules):
+        modules = {posixpath.dirname(path): facts for path, facts in modules.items()}
+        self.world = go_types.World(files, modules)
+        for function in self.world.functions:
+            go_types.resolve(self.world, function)
         self.names = {}
         for package in self.world.packages.values():
             for name, entry in package.names.items():
@@ -404,7 +395,9 @@ class Lower:
         if kind and kind[0] == "chan" and targets:
             first.append(Assign(*place, targets[0], entry, declares=node.declares))
         elif targets:
-            key = Other(*place, [base]) if kind and kind[0] == "map" else Const(*place, 0)
+            key = (
+                Other(*place, [base]) if kind and kind[0] == "map" else Const(*place, 0)
+            )
             if not (kind and kind[0] in ("map", "list", "basic")):
                 key = Index(*place, base)
             first.append(Assign(*place, targets[0], key, declares=node.declares))
@@ -533,7 +526,9 @@ class Lower:
         found = getattr(self, "x_" + type(node).__name__)(node)
         if plain and self.plain(node.type) and not isinstance(found, Const):
             target = (Target(None, "builtin.number"),)
-            found = Aimed(node.line, 1, Name(node.line, 1, "number"), [found], {}, target)
+            found = Aimed(
+                node.line, 1, Name(node.line, 1, "number"), [found], {}, target
+            )
         return found
 
     def x_Text(self, node):
@@ -649,7 +644,11 @@ class Lower:
     def formatted(node, position, args, place):
         """fmt.Sprintf("a %s", x) as the texts and values that it puts together."""
         form, values = args[position], iter(args[position + 1 :])
-        if not isinstance(form, Const) or not isinstance(form.value, str) or node.spread:
+        if (
+            not isinstance(form, Const)
+            or not isinstance(form.value, str)
+            or node.spread
+        ):
             return None
         parts, end = [], 0
         for match in VERB.finditer(form.value):
@@ -681,7 +680,9 @@ class Lower:
         named = full(node.type)
         if named:
             return Typed(*place, Name(*place, named))
-        return Table(*place, []) if node.type and node.type[0] == "map" else Group(*place)
+        return (
+            Table(*place, []) if node.type and node.type[0] == "map" else Group(*place)
+        )
 
     def converted(self, node, place):
         value = self.expression(node.args[0]) if node.args else Const(*place, None)
@@ -811,7 +812,9 @@ class Lower:
         under = self.world.under(go_types.Names.library_entry(strip(node.type)))
         listed = under and under[0] == "list"
         rows = []
-        fields = [f[0] for f in under[2].fields] if under and under[0] == "struct" else ()
+        fields = (
+            [f[0] for f in under[2].fields] if under and under[0] == "struct" else ()
+        )
         for index, (key, value) in enumerate(node.rows):
             value = self.expression(value)
             if listed:
@@ -822,7 +825,9 @@ class Lower:
             elif isinstance(key, go.Ident) and not (under and under[0] == "map"):
                 rows.append((Const(*place, key.name), value))
             else:
-                found = self.expression(key) if key is not None else Const(*place, index)
+                found = (
+                    self.expression(key) if key is not None else Const(*place, index)
+                )
                 rows.append((found, value))
         if listed:
             return Group(*place, rows)

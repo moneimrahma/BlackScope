@@ -50,7 +50,9 @@ SOURCES = {
     **calls(HTTP, ROUTE, "PathValue RequestURI URL.Path URL.RawPath URL.EscapedPath"),
     **calls(HTTP, QUERY, "URL URL.Query URL.RawQuery URL.String URL.RequestURI"),
     **calls(GIN, ROUTE, "Param Params"),
-    **calls(GIN, QUERY, "Query DefaultQuery GetQuery QueryArray GetQueryArray QueryMap"),
+    **calls(
+        GIN, QUERY, "Query DefaultQuery GetQuery QueryArray GetQueryArray QueryMap"
+    ),
     **calls(GIN, QUERY, "GetQueryMap ShouldBindQuery BindQuery"),
     **calls(GIN, FIELD, "PostForm DefaultPostForm GetPostForm PostFormArray"),
     **calls(GIN, FIELD, "GetPostFormArray PostFormMap GetPostFormMap Bind ShouldBind"),
@@ -95,7 +97,9 @@ def sinks(rule, what, part, *groups, **more):
         library = kind.rpartition("/")[2]
         for name in names.split():
             api = f"{library}.{name}"
-            entry = Sink(rule, args, what, api, **({"part": part} if part else {}), **more)
+            entry = Sink(
+                rule, args, what, api, **({"part": part} if part else {}), **more
+            )
             found.setdefault(f"{kind}.{name}", []).append(entry)
     return found
 
@@ -119,7 +123,9 @@ SHELLS = tuple(
 ) + ("cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh")
 FLAGS = ("-c", "/c", "/C", "-lc", "-ec", "-Command", "-command", "-xc", "-exc", "-euc")
 ARGUMENTS = tuple(range(2, 6))
-FILES = "Open OpenFile Create ReadFile WriteFile Remove RemoveAll Mkdir MkdirAll ReadDir"
+FILES = (
+    "Open OpenFile Create ReadFile WriteFile Remove RemoveAll Mkdir MkdirAll ReadDir"
+)
 
 
 def tables():
@@ -129,7 +135,11 @@ def tables():
             "sql-injection",
             SQL,
             None,
-            *((f"{lib}.{kind}", PLAIN, (0,)) for lib in SQLS for kind in ("DB", "Tx", "Conn")),
+            *(
+                (f"{lib}.{kind}", PLAIN, (0,))
+                for lib in SQLS
+                for kind in ("DB", "Tx", "Conn")
+            ),
             *(
                 (f"{lib}.{kind}", WITH_CONTEXT, (1,))
                 for lib in SQLS
@@ -163,14 +173,22 @@ def tables():
             ("gorm.io/gorm", "Expr", (0,)),
             ("github.com/jinzhu/gorm", "Expr", (0,)),
             *(
-                (kind, f"{XORM_CONDITIONS} OrderBy GroupBy Having Select Table Sql", (0,))
+                (
+                    kind,
+                    f"{XORM_CONDITIONS} OrderBy GroupBy Having Select Table Sql",
+                    (0,),
+                )
                 for kind in XORMS
             ),
             ("xorm.io/builder", "Expr", (0,)),
             (SQUIRREL, "Expr Select", (0,)),
             (f"{SQUIRREL}.?", "Where OrderBy Having From Join LeftJoin Suffix", (0,)),
             (f"{SQUIRREL}.?", "Prefix GroupBy Column Columns", (0,)),
-            (f"{SQUIRREL}.SelectBuilder", "Where OrderBy Having From Join Suffix", (0,)),
+            (
+                f"{SQUIRREL}.SelectBuilder",
+                "Where OrderBy Having From Join Suffix",
+                (0,),
+            ),
             (f"{SQUIRREL}.SelectBuilder", "LeftJoin Prefix GroupBy Column", (0,)),
             (f"{SQUIRREL}.UpdateBuilder", "Where OrderBy Suffix Prefix", (0,)),
             (f"{SQUIRREL}.DeleteBuilder", "Where OrderBy Suffix Prefix", (0,)),
@@ -186,7 +204,10 @@ def tables():
             "sql-injection",
             CONDITION,
             None,
-            *((kind, "First Last Take Find Delete FirstOrInit", (1,)) for kind in GORMS),
+            *(
+                (kind, "First Last Take Find Delete FirstOrInit", (1,))
+                for kind in GORMS
+            ),
             cwe=89,
         ),
         sinks(
@@ -264,7 +285,11 @@ def tables():
             ("net/http", "NewRequest", (1,)),
             ("net/http", "NewRequestWithContext", (2,)),
             ("net/http/httputil", "NewSingleHostReverseProxy", (0,)),
-            ("github.com/go-resty/resty.Request", "Get Post Put Patch Delete Head", (0,)),
+            (
+                "github.com/go-resty/resty.Request",
+                "Get Post Put Patch Delete Head",
+                (0,),
+            ),
             ("github.com/go-resty/resty.?", "Get Post Put Patch Delete Head", (0,)),
             ("github.com/gocolly/colly.Collector", "Visit", (0,)),
             ("github.com/gorilla/websocket.Dialer", "Dial", (0,)),
@@ -382,7 +407,11 @@ GUARDS = {
 }
 DROPS = frozenset(
     (
-        *("net/http.Request.Context", "net/http.Request.Method", "net/http.Request.TLS"),
+        *(
+            "net/http.Request.Context",
+            "net/http.Request.Method",
+            "net/http.Request.TLS",
+        ),
         *("net/http.Request.ParseForm", "net/http.Request.ParseMultipartForm"),
         *("strings.Contains", "strings.HasPrefix", "strings.HasSuffix", "errors.New"),
         *("crypto/sha256.Sum256", "crypto/md5.Sum", "crypto/sha1.Sum"),

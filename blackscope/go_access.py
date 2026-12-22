@@ -11,11 +11,28 @@ from dataclasses import dataclass, field
 
 from . import go_routes
 from . import go_syntax as go
-from .access import Facts, Operation, Place, model, words
+from .access import (
+    CHECK,
+    ENTRY,
+    FOUND,
+    MEDIUM,
+    MESSAGES,
+    Facts,
+    Operation,
+    Place,
+    Result,
+    is_public,
+    model,
+    private,
+    words,
+)
 from .go_rules import SOURCES
 from .go_types import Func, Global, strip
 
 ASKED, USER, ADDRESS, FAILED = "asked", "user", "address", "failed"
+# A parameter that is always true or false in this call.
+ON, OFF = "on", "off"
+SWITCH = {"true": frozenset((ON,)), "false": frozenset((OFF,))}
 NOTHING = frozenset()
 MAX_DEPTH = 9
 MAX_LOOKS = 60_000
@@ -59,7 +76,9 @@ REFUSED = re.compile(
     r"(?i)unauthori[sz]ed|forbidden|unauthenticated|not_?auth|access_?denied|"
     r"permission_?denied|not_?logged|login_?required|auth_?required|not_?allowed_?user"
 )
-SIGN_IN_PAGE = re.compile(r"(?i)(?:^|/)(?:log-?in|sign-?in|auth|session/new)(?:$|[/?#])")
+SIGN_IN_PAGE = re.compile(
+    r"(?i)(?:^|/)(?:log-?in|sign-?in|auth|session/new)(?:$|[/?#])"
+)
 # Library middleware that refuses a request without a sign-in.
 SIGNS = re.compile(
     r"gin-gonic/gin\.BasicAuth|echo/middleware\.(?:JWT|BasicAuth|KeyAuth)|echo-jwt\.|"
@@ -91,8 +110,12 @@ WHERE = re.compile(r"(?is)\bwhere\b(.*)")
 COLUMN = re.compile(r"(?i)([a-z_][\w]*)[\x60\"\]]?\s*(?:=|\bin\b|<=>)")
 VERBS = {"select": "read", "insert": "create", "update": "update", "delete": "delete"}
 TEXTS = {
-    **dict.fromkeys(("Query", "QueryRow", "Exec", "Queryx", "QueryRowx", "MustExec"), 0),
-    **dict.fromkeys(("NamedExec", "NamedQuery", "Raw", "SQL", "Prepare", "Preparex"), 0),
+    **dict.fromkeys(
+        ("Query", "QueryRow", "Exec", "Queryx", "QueryRowx", "MustExec"), 0
+    ),
+    **dict.fromkeys(
+        ("NamedExec", "NamedQuery", "Raw", "SQL", "Prepare", "Preparex"), 0
+    ),
     **dict.fromkeys(("QueryContext", "QueryRowContext", "ExecContext", "Get"), 1),
     **dict.fromkeys(("Select", "QueryxContext", "QueryRowxContext", "NewRaw"), 1),
     **dict.fromkeys(("NamedExecContext", "PrepareContext", "PreparexContext"), 1),
@@ -101,9 +124,13 @@ TEXTS = {
 DATABASES = ("database/sql.", "github.com/jmoiron/sqlx.", "github.com/jackc/pgx")
 ORMS = re.compile(r"(?:gorm|xorm)\.(?:DB|Session|Engine|EngineGroup)\.(\w+)$")
 ENDS = {
-    **dict.fromkeys("First Last Take Find Scan Rows Row Get Iterate FindInBatches".split(), "read"),
+    **dict.fromkeys(
+        "First Last Take Find Scan Rows Row Get Iterate FindInBatches".split(), "read"
+    ),
     **dict.fromkeys(("Create", "CreateInBatches", "Insert", "InsertOne"), "create"),
-    **dict.fromkeys(("Save", "Updates", "Update", "UpdateColumn", "UpdateColumns"), "update"),
+    **dict.fromkeys(
+        ("Save", "Updates", "Update", "UpdateColumn", "UpdateColumns"), "update"
+    ),
     **dict.fromkeys(("FirstOrCreate",), "create"),
     "Delete": "delete",
 }
@@ -126,6 +153,7 @@ class Seen:
     role: bool = False
     owner: bool = False
     unsure: bool = False
+    maybe: bool = False  # as unsure, but only about the sign-in
     verified: bool = False
     named: bool = False  # it asks who is signed in
     tokens: list = field(default_factory=list)
@@ -134,7 +162,7 @@ class Seen:
     gives: frozenset = NOTHING
 
     def join(self, other, all_of_it=True):
-        for name in ("signed", "role", "owner", "unsure", "verified", "named"):
+        for name in ("signed", "role", "owner", "unsure", "maybe", "verified", "named"):
             setattr(self, name, getattr(self, name) or getattr(other, name))
         self.guards += [g for g in other.guards if g not in self.guards][:MAX_PLACES]
         if all_of_it:
@@ -164,6 +192,12 @@ def written(node, depth=0):
     if isinstance(node, go.Call) and node.aim == ("fmt.Sprintf",) and node.args:
         return written(node.args[0], depth)
     return ""
+
+
+def switch(node):
+    if isinstance(node, go.Ident) and not node.aim:
+        return SWITCH.get(node.name, NOTHING)
+    return NOTHING
 
 
 class Reader:
@@ -197,10 +231,13 @@ class Reader:
             return self.outside(item)
         if isinstance(item[0], Func):
             found = Seen()
-            for function in item[:4]:
-                found.join(self.look(function))
-            if not (found.signed or found.role) and CHECKS & tokens(item[0].name):
-                found.unsure = True
+            args = getattr(item, "args", ())
+            given = tuple(switch(arg) for arg in args)
+            for function in [*item][:4]:
+                own = (NOTHING, *given) if function.node.receiver else given
+                found.join(self.look(function, own if any(given) else ()))
+            if not (found.signed or found.role):
+                self.doubt(found, tokens(item[0].name))
             return found
         closure, function = item
         body = Body(self, function, 0)
@@ -208,15 +245,23 @@ class Reader:
         return body.seen
 
     @staticmethod
+    def doubt(found, said):
+        """A name says that something is checked, but the code does not show it."""
+        if said & (ROLES | {"permission", "access", "allowed", "restrict", "owner"}):
+            found.unsure = True
+        elif CHECKS & said:
+            found.maybe = True
+
+    @staticmethod
     def outside(name):
         found = Seen()
         last = tokens(name.rpartition("/")[2])
         if SIGNS.search(name):
             found.signed = True
-        elif CHECKS & last and not last & {"csrf", "cors"}:
+        elif name == "?":
             found.unsure = True
-        elif name.startswith("?") and len(name) < 2:
-            found.unsure = True
+        elif not last & {"csrf", "cors"}:
+            Reader.doubt(found, last)
         return found
 
 
@@ -346,9 +391,27 @@ class Body:
         said = self.said([*node.first, node.test])
         self.compared(node.test, node)
         self.tests.append((labels, said))
-        self.block(node.body)
-        self.block(node.orelse)
+        fixed = self.fixed(node.test)
+        if fixed is not False:
+            self.block(node.body)
+        if fixed is not True:
+            self.block(node.orelse)
         self.tests.pop()
+
+    def fixed(self, test):
+        """True or False if the caller has decided a test, else None."""
+        if isinstance(test, go.Unary) and test.operator == "!":
+            found = self.fixed(test.value)
+            return None if found is None else not found
+        if isinstance(test, go.Binary) and test.operator in ("&&", "||"):
+            ends = test.operator == "||"
+            found = [self.fixed(item) for item in test.items]
+            return ends if ends in found else None
+        if isinstance(test, go.Ident) and isinstance(test.aim, int):
+            labels = self.names.get(test.aim, NOTHING)
+            if (ON in labels) != (OFF in labels):
+                return ON in labels
+        return None
 
     @staticmethod
     def said(nodes):
@@ -479,7 +542,7 @@ class Body:
         elif not isinstance(func, go.Ident):
             base = self.labels(func)
         args = [self.labels(arg) for arg in node.args]
-        given = frozenset().union(*args) if args else NOTHING
+        given = frozenset().union(*args) - {ON, OFF} if args else NOTHING
         self.status(node, func)
         name = getattr(func, "name", "")
         if not isinstance(aim, tuple) or not aim:
@@ -504,12 +567,15 @@ class Body:
         name = getattr(func, "name", "") or ""
         if REFUSED.search(name) and not name.startswith("Is"):
             self.refused(node, 403 if "orbidden" in name else 401)
-        elif "edirect" in name and any(SIGN_IN_PAGE.search(written(a)) for a in node.args):
+        elif "edirect" in name and any(
+            SIGN_IN_PAGE.search(written(a)) for a in node.args
+        ):
             self.refused(node, 401)
 
     def own(self, node, aim, base, args, given, name):
         first = aim[0]
         method = first.owner is not None and isinstance(node.func, go.Select)
+        args = [found | switch(a) for found, a in zip(args, node.args, strict=True)]
         labels = [base, *args] if method else args
         shape = first.node.shape
         if shape.variadic and len(args) > len(shape.parameters):
@@ -522,8 +588,10 @@ class Body:
             self.seen.join(found)
             gives |= found.gives
         text = " ".join(written(arg) for arg in node.args)
-        if GETS_USER.match(name) and ASKED not in given or (
-            IDENTITY.search(text) and USER in gives
+        if (
+            GETS_USER.match(name)
+            and ASKED not in given
+            or (IDENTITY.search(text) and USER in gives)
         ):
             self.seen.named = True
             return frozenset((USER,))
@@ -531,7 +599,16 @@ class Body:
             self.seen.addresses.append((self.place(node), "forwarded"))
         if ROLES & tokens(name) and USER in base | given:
             self.seen.role = self.seen.role or self.seen.signed
-        may = {"can", "may", "allowed", "access", "owns", "owner", "belongs", "permission"}
+        may = {
+            "can",
+            "may",
+            "allowed",
+            "access",
+            "owns",
+            "owner",
+            "belongs",
+            "permission",
+        }
         if may & tokens(name) and given & {USER, ASKED}:
             self.seen.owner = True
         return gives
@@ -577,7 +654,9 @@ class Body:
     def keeps(name):
         return name.startswith(
             ("github.com/gin-gonic/gin.", "github.com/labstack/echo.", "context.")
-        ) or name.startswith(("github.com/gofiber/fiber.", "github.com/gorilla/context."))
+        ) or name.startswith(
+            ("github.com/gofiber/fiber.", "github.com/gorilla/context.")
+        )
 
     # Stored records
 
@@ -623,7 +702,9 @@ class Body:
                 if last in ("Where", "Not", "Or"):
                     columns = COLUMN.findall(written(part.args[0]))
                     named = any(OWNERS.match(column) for column in columns)
-                    if named and any(ASKED not in self.labels(a) for a in part.args[1:]):
+                    if named and any(
+                        ASKED not in self.labels(a) for a in part.args[1:]
+                    ):
                         both |= {USER}
         return self.made(node, kind, table, both, NOTHING)
 
@@ -685,38 +766,128 @@ def owned(world):
     return found
 
 
+@dataclass(slots=True)
+class Asked:
+    """What one route has of its own, besides what stands before its whole group."""
+
+    facts: Facts
+    group: object
+    role: bool = False
+    unsure: bool = False
+
+
+def named(item):
+    """The words in the name of something that a request passes."""
+    if isinstance(item, str):
+        return tokens(item.rpartition("/")[2])
+    function = item[0] if isinstance(item[0], Func) else item[1]
+    return tokens(function.name.rpartition(".")[2]) if function else set()
+
+
 def facts(world, found=None):
-    """One Facts for each route of the project."""
+    """One Asked for each route of the project."""
     reader, result = Reader(world), []
     for route in found if found is not None else go_routes.routes(world):
         before, address, known = go_routes.chain(route)
-        whole = Seen()
+        whole, own = Seen(), Seen()
         for item in before:
             whole.join(reader.layer(item), False)
         *front, handler = route.layers or ["?"]
+        role = False
         for item in front:
-            whole.join(reader.layer(item), False)
-        whole.join(reader.layer(handler))
+            own.join(reader.layer(item), False)
+            role = role or bool(ROLES & named(item))
+        own.join(reader.layer(handler))
+        whole.join(own)
+        if route.method in ("POST", "PUT", "PATCH", "DELETE"):
+            # Such a route looks a record up to change something, not to show it.
+            for operation in whole.operations:
+                if operation.kind == "read":
+                    operation.by_request = False
         name = ""
         if not isinstance(handler, str) and isinstance(handler[0], Func):
             name = handler[0].name
+        one = Facts(
+            framework=route.framework,
+            method=route.method,
+            place=Place(route.path or "?", max(1, route.line)),
+            pattern=address,
+            name=name,
+            language="go",
+            operations=whole.operations,
+            signed=whole.signed,
+            role=whole.role,
+            owner=whole.owner,
+            unsure=whole.unsure or not known or whole.maybe and not whole.signed,
+            verified=whole.verified,
+            tokens=whole.tokens,
+            addresses=whole.addresses,
+            guards=whole.guards,
+        )
+        router = route.router.real() if route.router else None
         result.append(
-            Facts(
-                framework=route.framework,
-                method=route.method,
-                place=Place(route.path or "?", max(1, route.line)),
-                pattern=address,
-                name=name,
-                language="go",
-                operations=whole.operations,
-                signed=whole.signed,
-                role=whole.role,
-                owner=whole.owner,
-                unsure=whole.unsure or not known,
-                verified=whole.verified,
-                tokens=whole.tokens,
-                addresses=whole.addresses,
-                guards=whole.guards,
+            Asked(
+                one,
+                router,
+                role or own.role,
+                own.unsure or own.maybe and not whole.signed,
             )
         )
     return result
+
+
+READS = frozenset(("GET", "HEAD", "OPTIONS"))
+# Routes about the person who asks. They need no role.
+OWN = frozenset("me self my own mine current logout profile preferences".split())
+
+
+def roles(every):
+    """Routes that ask for no role although most others of their group do."""
+    groups = {}
+    for one in every:
+        groups.setdefault(id(one.group), []).append(one)
+    for group in groups.values():
+        for one in group:
+            facts_ = one.facts
+            if one.role or one.unsure or facts_.owner or facts_.secret:
+                continue
+            if not (facts_.signed or facts_.unsure) or is_public(facts_):
+                continue
+            if OWN & {*words(facts_.pattern), *words(facts_.name)}:
+                continue
+            reads = facts_.method in READS
+            near = [
+                other
+                for other in group
+                if other is not one and (other.facts.method in READS) == reads
+            ]
+            asked = [other for other in near if other.role]
+            if len(asked) < 2 or len(asked) * 3 < len(near) * 2:
+                continue
+            kept = [o for o in facts_.operations if not o.tied and not o.governed]
+            if facts_.operations and not kept:
+                continue
+            writes = [o for o in kept if o.kind != "read"]
+            private_ = [o for o in kept if private(o.model) == 2]
+            sure = not facts_.role and not facts_.unsure and (writes or private_)
+            if reads and not private_:
+                continue
+            steps = [(facts_.place, ENTRY), (asked[0].facts.place, NEIGHBOUR)]
+            steps += [(o.place, MESSAGES[o.kind]) for o in (writes or private_)[:1]]
+            yield Result(
+                ROLE,
+                FOUND if sure else CHECK,
+                MEDIUM,
+                facts_.place,
+                "role-neighbours-check",
+                facts_.framework,
+                facts_.method,
+                "go",
+                False,
+                tuple(steps),
+                None if sure else "May everybody who is signed in use this route?",
+            )
+
+
+ROLE = "missing-role-check"
+NEIGHBOUR = "A route next to it asks for a role or right"

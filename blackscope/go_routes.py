@@ -97,6 +97,15 @@ class Router:
         return found
 
 
+class Called(tuple):
+    """Funcs that make a handler, with the arguments that they are called with."""
+
+    def __new__(cls, functions, args):
+        found = super().__new__(cls, functions)
+        found.args = args
+        return found
+
+
 @dataclass(slots=True, eq=False)
 class Layers:
     """Functions that a request goes through. The last one answers.
@@ -548,7 +557,7 @@ class Finder:
             if isinstance(found, Router):
                 return found
         if handles or any(isinstance(g, Router) for g in given) and results:
-            return self.wrapped(Layers([aim]), given)
+            return self.wrapped(Layers([Called(aim, node.args)]), given)
         return None
 
     def handles(self, kind):
@@ -615,9 +624,21 @@ class Finder:
             return self.child(router, text(args[0]) if args else "", args[1:], frame)
         if kind == CHI and method == "Mount" and len(args) == 2:
             return self.mount(node, router, text(args[0]), args[1], frame)
-        if kind == MUX and method in ("PathPrefix", "Path", "Methods", "NewRoute", "Host"):
+        if kind == MUX and method in (
+            "PathPrefix",
+            "Path",
+            "Methods",
+            "NewRoute",
+            "Host",
+        ):
             return self.on_route(node, method, frame)
-        if upper in VERBS or method in ("Any", "All", "Handle", "HandleFunc", "Handler"):
+        if upper in VERBS or method in (
+            "Any",
+            "All",
+            "Handle",
+            "HandleFunc",
+            "Handler",
+        ):
             return self.verbs(node, router, kind, method, frame)
         if method in ("Add", "Method", "MethodFunc", "Match", "HandlerFunc"):
             return self.verbs(node, router, kind, method, frame)
@@ -626,7 +647,14 @@ class Finder:
     def verbs(self, node, router, kind, method, frame):
         args, upper = [*node.args], method.upper()
         name = upper if upper in VERBS else "ANY"
-        named = method in ("Add", "Method", "MethodFunc", "Match", "HandlerFunc", "Handler")
+        named = method in (
+            "Add",
+            "Method",
+            "MethodFunc",
+            "Match",
+            "HandlerFunc",
+            "Handler",
+        )
         if named or method == "Handle" and kind in (GIN, PARAMS):
             if len(args) < 3:
                 return None

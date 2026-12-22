@@ -92,7 +92,6 @@ class Source:
     package: str
     file: go.File
     imports: dict = field(default_factory=dict)
-    made: bool = False
 
 
 @dataclass(slots=True, eq=False)
@@ -122,7 +121,7 @@ class World:
     files: {path: go_syntax.File}. modules: {folder: (module path, replacements)}.
     """
 
-    def __init__(self, files, modules, made=()):
+    def __init__(self, files, modules):
         self.modules = {
             folder: name or f"local:{folder}" for folder, (name, _) in modules.items()
         }
@@ -137,7 +136,7 @@ class World:
             if path.endswith("_test.go"):
                 continue
             place = self.place(posixpath.dirname(path))
-            source = Source(path, place, file, made=path in made)
+            source = Source(path, place, file)
             self.packages.setdefault(place, Package(place)).sources.append(source)
         for package in self.packages.values():
             package.sources.sort(key=lambda s: (bool(SYSTEMS.search(s.path)), s.path))
@@ -329,7 +328,9 @@ class World:
             entry = self.types[kind[1]]
             if not entry.node.alias:
                 break
-            kind = self.under(("named", kind[1], ())) if entry.known else self.under(kind)
+            kind = (
+                self.under(("named", kind[1], ())) if entry.known else self.under(kind)
+            )
         return kind
 
     # Members
