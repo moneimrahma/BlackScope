@@ -25,6 +25,16 @@ This page lists the important limits in one place. Each links to the detail.
 - Leaving out names does not make a teaching draft anonymous.
 - A report changed by hand, or saved by 0.1.0 or a newer version, cannot be approved.
 
+## Code scan
+
+- One file may take about 20 seconds of processor time and 1 GiB of memory. BlackScope then
+  gives up on it, lists it as `too-complex` and goes on. **A slow computer can give up on a
+  file that a fast one reads**, so two reports on the same code can differ.
+- Python cannot stop in the middle of one of its own steps, such as reading the syntax of a
+  Python file. One step can go beyond these limits before BlackScope notices.
+- A scan ends after 15 minutes and counts the rest as skipped. The file it is reading then
+  is still finished, within the limits above.
+
 ## Imported findings
 
 - BlackScope does not test them. It records what the source and your reviewers say.
