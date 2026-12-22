@@ -56,7 +56,7 @@ earlier builds:
 | Records written by | After upgrading |
 | --- | --- |
 | 0.2.0 (`5dd6e10`, `284694d`) | Same review results. They can be revoked and removed. |
-| 0.1.0 (`0ddf852`) | Same observations, newer wording. They can be revoked. Removal with `delete` is refused because these records were never sealed, and so is approving a report saved by 0.1.0. Delete the folder by hand when it is due. |
+| 0.1.0 (`0ddf852`) | Same observations, newer wording. They can be revoked. Removal needs `--unverified` in both steps, see [Deleting a record that cannot be checked](cli.md#deleting-a-record-that-cannot-be-checked). A report saved by 0.1.0 cannot be approved. |
 
 If you installed with `pip` before, remove that copy first with
 `python -m pip uninstall blackscope` in its environment. Your records stay.
@@ -71,8 +71,10 @@ Commits before 0.3.0 have no install script. To run one of those, remove the
 current program as shown below, check out the old commit and use the commands
 under [Develop](#develop) up to the second `pip install`.
 
-Version 0.2.0 reads today's records and respects withdrawn and removed ones. Version 0.1.0 refuses all of them.
-Neither changes them, and they work again after you return.
+Version 0.2.0 can review today's configuration records and respects withdrawn and
+removed ones. It cannot approve or delete a record that holds a new report, and it
+refuses imported findings. Version 0.1.0 refuses all of them. Neither changes them,
+and they work again after you return.
 
 ## Remove
 
