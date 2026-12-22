@@ -18,6 +18,7 @@ from dataclasses import replace
 
 from . import crypto_go, crypto_java, crypto_javascript, crypto_python
 from .crypto_analysis import COMPLEX, UNUSED
+from .crypto_catalog import UNKNOWN
 from .crypto_flow import (
     LINES,
     Module,
@@ -45,6 +46,7 @@ LANGUAGES = {
 MODULE = re.compile(rb"^module[ \t]+[\"`]?([^\s\"`]{1,400})", re.M)
 MAX_NODES = 30_000  # of other files that are followed with one file
 MAX_FILES = 150  # that are followed with one file
+MAX_APART = 4_000  # of other files, or the objects of a class share their fields
 MAX_DEEP = 4  # how many functions lie between a call and what it uses at most
 MAX_FAR = 5  # how many files lie between a file and one that uses it at most
 MAX_ROUNDS = 4
@@ -1059,6 +1061,7 @@ def follow(project, file, names=frozenset()):
         if len(group.parts) < 2:
             return result
         flow = project.reader.follow(group)
+        flow.apart = group.size < MAX_APART
         uses = flow.run([])
         if flow.problem == COMPLEX and result:
             # With fewer callers it could be followed.
@@ -1142,7 +1145,8 @@ def _together(project, guarded, check, start):
 class Shown:
     """What is kept of a file that was followed with others.
 
-    uses: those of calls in this file, wherever the algorithm is written. used: hints of
+    uses: those of calls in this file, wherever the algorithm is written. others: those
+    of calls in other files, as this file makes them happen. used: hints of
     any file that say a name is not used, although it is.
     """
 
@@ -1150,6 +1154,7 @@ class Shown:
         number, files = group.core.number, group.project.files
         self.cut, self.broken = group.cut, flow.problem == COMPLEX
         self.uses = [use for use in uses if number in use.sites]
+        self.others = [use for use in uses if number not in use.sites]
         self.hints = [
             replace(hint, line=hint.line % LINES)
             for hint in flow.hints()
@@ -1182,6 +1187,9 @@ def _replace(project, found):
             key = use.line, use.column, use.api, use.algorithm
             uses[other][key] = _weaker(uses[other].get(key), use)
             changed.add(other)
+    for shown in found.values():
+        for use in shown.others:
+            _more(uses, changed, use)
     used = set().union(*(shown.used for shown in found.values()))
     changed.update(number for number, _ in used)
     for number in changed:
@@ -1190,6 +1198,19 @@ def _replace(project, found):
         analysis.uses = list(uses[number].values())
         analysis.hints = [hint for hint in hints if (number, hint) not in used]
     return [project.files[number] for number in sorted(changed)]
+
+
+def _more(uses, changed, use):
+    """What a file says about a call in another one, if that knows less by itself."""
+    other, line = divmod(use.line, LINES)
+    known = uses[other].get((line, use.column, use.api, use.algorithm))
+    if known is not None:
+        changed.update((other,) if use.purposes - known.purposes else ())
+        known.purposes |= use.purposes
+    elif (line, use.column, use.api, UNKNOWN) in uses[other]:
+        use.line = line
+        uses[other][line, use.column, use.api, use.algorithm] = use
+        changed.add(other)
 
 
 def _weaker(known, use):

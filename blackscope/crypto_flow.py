@@ -9,6 +9,7 @@ arithmetic is on small whole numbers and short strings that are written in the f
 import re
 from collections import deque
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 from itertools import islice, takewhile
 
 from .crypto_analysis import COMPLEX, IMPORT, UNUSED, Hint, Use
@@ -591,7 +592,7 @@ class Asked:
         # Options that a field holds in some object of a class, by their id.
         self.shared = ()
         # A name without a dot is a setting or method of an object nobody knows.
-        self.known = isinstance(owner, Thing) or bool(flow.rules.library(api))
+        self.known = bool(flow.rules.library(api))
         flow.asked = flow.asked or "." not in api or self.known
 
     def value(self, index=None, name=None):
@@ -842,18 +843,15 @@ class Flow:
     def run(self, body):
         """Return the uses. If the file is too large, those that were found so far."""
         try:
-            self._passes(body)
-        except TooMany:
-            self.apart = False
-            self._clear()
-            self.steps = self.limit // 2
-        except MemoryError:
-            self.problem = COMPLEX
-        if not self.apart:
             try:
                 self._passes(body)
-            except MemoryError:
-                self.problem = COMPLEX
+            except TooMany:
+                self.apart = False
+                self._clear()
+                self.steps = self.limit // 2
+                self._passes(body)
+        except MemoryError:
+            self.problem = COMPLEX
         if self.problem == COMPLEX:
             self.uses = {**self.earlier, **self.uses}
         return [use for use in self.uses.values() if not use.absorbed]
@@ -935,9 +933,11 @@ class Flow:
         for option in options(value):
             found = ()
             if isinstance(option, Thing):
-                return True
-            if isinstance(option, Ref):
-                if option.owner is not None or self.rules.library(option.name):
+                # Not a Map, a list or a text that is put together.
+                if option.uses or option.algorithm or self.rules.library(option.kind):
+                    return True
+            elif isinstance(option, Ref):
+                if option.name.partition("()")[0] in self.rules.meant:
                     return True
             elif isinstance(option, Local):
                 found = (option.result,)
@@ -987,6 +987,8 @@ class Flow:
 
     def want(self, value, depth=0):
         """Remember a value that a rule asks for, if other files may decide it."""
+        if self.linker and self.site // LINES != self.linker.core.number:
+            return
         for option in options(value) or (None,):
             line = None
             if option is None:
@@ -2848,6 +2850,16 @@ class Rules:
     explicit_self: bool = False
     implicit: bool = False
     assigns_outward: bool = False
+
+    @cached_property
+    def meant(self):
+        """The names that a rule knows, and those that they begin with."""
+        found = set(self.libraries)
+        for full in (*self.calls, *self.names, *self.bare, *self.types):
+            while full and full not in found:
+                found.add(full)
+                full = full.rpartition(".")[0]
+        return found
 
     def library(self, name):
         """The known library that an import belongs to, or None."""
