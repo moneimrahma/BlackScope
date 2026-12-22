@@ -2,8 +2,9 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from blackscope import weakness_scan
+from blackscope import weakness_fields, weakness_scan
 
 DECIDES, EXPOSED, UPLOAD = "client-decides", "private-data-exposed", "unsafe-upload"
 
@@ -2245,6 +2246,215 @@ class Others(Case):
             (DECIDES, "found", 4),
             (EXPOSED, "found", 15),
         )
+
+
+class Related(Case):
+    """What is chosen, taken out or replaced, and how often one record is asked about."""
+
+    BASE = {
+        "lib/db.ts": PRISMA_CLIENT,
+        "lib/auth.ts": AUTH,
+        "prisma/schema.prisma": """
+        model Person {
+          id       String  @id
+          email    String  @unique
+          name     String
+          password String
+          boats    Boat[]
+          club     Club?   @relation(fields: [clubId], references: [id])
+          clubId   String?
+        }
+        model Club {
+          id       String  @id
+          title    String
+          payer    Person  @relation(fields: [payerId], references: [id])
+          payerId  String
+        }
+        model Boat {
+          id       String  @id
+          label    String
+          keepers  Person[]
+        }
+        model Harbour {
+          id             String   @id
+          title          String
+          emailProtected Boolean  @default(true)
+          password       String?
+        }
+        """,
+    }
+    HEAD = """import { db } from "../lib/db";
+import { currentUser } from "../lib/auth";
+export async function GET(request, { params }) {
+  const me = await currentUser();
+"""
+
+    def route(self, body, *expected, more=None):
+        text = (
+            self.HEAD + textwrap.indent(textwrap.dedent(body).strip(), "  ") + "\n}\n"
+        )
+        self.found({**self.BASE, **(more or {})}, "app/route.ts", text, *expected)
+
+    def test_related_record_that_is_taken_out(self):
+        self.route(
+            """
+            const person = await db.person.findUnique({
+              where: { id: me.id }, include: { club: { include: { payer: true } } },
+            });
+            const { password, club, ...rest } = person;
+            return Response.json({ ...rest, club: { payer: { name: club.payer.name } } });
+            """
+        )
+
+    def test_related_record_that_stays(self):
+        self.route(
+            """
+            const person = await db.person.findUnique({
+              where: { id: me.id }, include: { club: { include: { payer: true } } },
+            });
+            const { password, ...rest } = person;
+            return Response.json(rest);
+            """,
+            (EXPOSED, "found", 9),
+        )
+
+    def test_select_inside_a_choice(self):
+        for chosen, expected in (
+            ("{ where: { id: me.id }, select: { id: true } }", ()),
+            ("true", ((EXPOSED, "found", 8),)),
+        ):
+            with self.subTest(chosen):
+                self.route(
+                    f"""
+                    const boats = await db.boat.findMany({{
+                      include: {{ keepers: me ? {chosen} : undefined }},
+                    }});
+                    return Response.json(boats);
+                    """,
+                    *expected,
+                )
+
+    def test_field_that_is_set_after_a_spread(self):
+        self.route(
+            """
+            const person = await db.person.findUnique({ where: { id: params.id } });
+            return Response.json({ ...person, password: person.password ? "set" : null });
+            """
+        )
+
+    def test_field_that_only_one_choice_sets(self):
+        self.route(
+            """
+            const person = await db.person.findUnique({ where: { id: params.id } });
+            const open = { ...person, name: "x" };
+            const shut = { ...person, password: null };
+            return Response.json(params.open ? open : shut);
+            """,
+            (EXPOSED, "check", 8),
+        )
+
+    def test_secret_of_a_thing_is_asked_once(self):
+        body = """
+        const all = await db.harbour.findMany();
+        return Response.json(all);
+        """
+        other = (
+            self.HEAD + textwrap.indent(textwrap.dedent(body).strip(), "  ") + "\n}\n"
+        )
+        files = {**self.BASE, "app/a/route.ts": other.replace("../lib", "../../lib")}
+        files["app/route.ts"] = other
+        entries = scan(files)["entries"]
+        self.assertEqual(
+            [(e["class"], e["certainty"]) for e in entries], [(EXPOSED, "check")]
+        )
+        places = {(s["path"], s["line"]) for s in entries[0]["steps"]}
+        self.assertLessEqual({("app/route.ts", 6), ("app/a/route.ts", 6)}, places)
+
+    def test_trpc_that_asks_for_a_sign_in(self):
+        self.found(
+            self.BASE,
+            "server/harbours.ts",
+            """
+            import { initTRPC, TRPCError } from "@trpc/server";
+            import { db } from "../lib/db";
+            const t = initTRPC.context().create();
+            const signedIn = t.procedure.use(({ ctx, next }) => {
+              if (!ctx.user) throw new TRPCError({ code: "UNAUTHORIZED" });
+              return next({ ctx: { user: ctx.user } });
+            });
+            export const harbours = t.router({
+              shown: signedIn.query(async ({ input }) => {
+                const row = await db.harbour.findUnique({ where: { id: input.id } });
+                return { ...row, password: input.edit ? row.password : null };
+              }),
+              whole: signedIn.query(async ({ input }) => {
+                const row = await db.harbour.findUnique({ where: { id: input.id } });
+                return row;
+              }),
+            });
+            """,
+            (EXPOSED, "check", 15),
+        )
+
+
+class Robust(Case):
+    APP = """
+    const app = require("express")();
+    const User = require("./models/user");
+    app.post("/users", async (req, res) => {
+      await User.create(req.body);
+      res.sendStatus(204);
+    });
+    """
+
+    def test_options_of_a_route_that_come_from_a_request(self):
+        """The options are read without a function around them."""
+        self.found(
+            {"models/user.js": MONGOOSE_USER, "app.js": self.APP},
+            "other.js",
+            """
+            const app = require("express")();
+            function add(req) {
+              app.post("/x", { ...req, a: 1 }, (request, response) => response.end());
+              app.post("/y", { ...req.request }, (request, response) => response.end());
+            }
+            """,
+            (DECIDES, "found", 4),
+        )
+
+    def test_entry_of_any_name_that_is_set_on_an_attribute(self):
+        result = scan(
+            {
+                "models/user.js": MONGOOSE_USER,
+                "app.js": self.APP,
+                "old.js": """
+                function fill(target, names) {
+                  for (var name in names) { target.list[name] = names[name]; }
+                  this.all["*"] = names;
+                  target["*"] = names;
+                  Object.assign(this.all, names);
+                }
+                """,
+            }
+        )
+        self.assertEqual(result["failed"], [])
+        self.assertEqual([e["path"] for e in result["entries"]], ["app.js"])
+
+    def test_a_function_that_cannot_be_read_costs_only_its_file(self):
+        start = weakness_fields.Judge.start
+
+        def fails(judge, path, body):
+            if path == "bad.js":
+                raise AttributeError("no such thing")
+            return start(judge, path, body)
+
+        files = {"models/user.js": MONGOOSE_USER, "app.js": self.APP}
+        with mock.patch.object(weakness_fields.Judge, "start", fails):
+            result = scan({**files, "bad.js": "function f(a) { return a; }\n"})
+        self.assertEqual(result["failed"], [])
+        self.assertEqual([e["path"] for e in result["entries"]], ["app.js"])
+        self.assertFalse(result["complete"])
+        self.assertEqual(result["files"]["partly_examined"], 1)
 
 
 if __name__ == "__main__":

@@ -1571,9 +1571,7 @@ class Judge:
     @staticmethod
     def asked_of_others(model, name):
         """The scopes of an access to another service are no rights in this app."""
-        return bool(
-            re.fullmatch(r"(?:scope|permission|group)s?", words(name))
-        ) and not person(model)
+        return words(name) in ("scope", "scopes") and not person(model)
 
     def shop(self, model):
         """Whether prices of this record can be looked up in another one."""

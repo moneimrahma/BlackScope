@@ -932,13 +932,17 @@ def _maybe_model(bases, node):
     return any(_call(getattr(item, "value", None)) in COLUMNS for item in node.body)
 
 
+# Not emailProtected or emailSentAt, which other records have as well.
+ADDRESS = re.compile(r"emails?(?: (?:id|addr|address|login|normalized))?")
+
+
 def person(model):
     """Whether a record stands for somebody who signs in."""
     if PEOPLE.fullmatch(words(model.name)):
         return True
     names = {words(name) for name in model.fields}
     names.discard(words(model.name) + " id")  # emailId of a table of mail servers
-    return any(n.startswith("email") for n in names) and any(
+    return any(map(ADDRESS.fullmatch, names)) and any(
         "password" in n.split() for n in names
     )
 
