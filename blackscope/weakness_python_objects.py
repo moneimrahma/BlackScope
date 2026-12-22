@@ -184,6 +184,7 @@ def starts(flow):
                         found.setdefault((one, number), TOOL)
     flow.memo.clear()
     flow.tests.clear()
+    flow.sets.clear()
     flow.variables.clear()
     flow.made_of.clear()
     return found

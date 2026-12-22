@@ -463,6 +463,8 @@ class Flow:
         self.trace, self.since, self.memo_from, self.tests_from = set(), 0, {}, {}
         # When entries of the tables changed, and {unit: {call: (when, what it read)}}.
         self.clock, self.when, self.looked = 0, {}, {}
+        self.ahead = None  # (call under work, value before its dot)
+        self.sets, self.sets_from, self.testing = {}, {}, 0  # what labels say together
         self.partly = {}  # the same, while a value that needs them is worked out
         self.short = False  # whether something was left out of the last value
         self.tests = {}  # what a label means, while one unit is worked on
@@ -789,6 +791,7 @@ class Flow:
             self.unit = owner
             self.memo.clear()
             self.tests.clear()
+            self.sets.clear()
             for value in self.handed_by(maker, maker.sites[place], unit, number):
                 outer = (), None, path, True, "", NOTHING
                 parts = [one for item in value for one in self.compose(outer, item)]
@@ -1731,8 +1734,18 @@ class Flow:
 
     def labels(self, unit, clean, depth):
         """Replace tests by the rules for which they make a value safe."""
+        if clean in self.sets:
+            self.again(self.sets_from[clean])
+            return self.sets[clean]
         if all(isinstance(label, str) for label in clean):
             return clean
+        if self.testing:  # a test that is under way can lack something
+            return self.labels_of(unit, clean, depth)
+        make = partial(self.labels_of, unit, clean, depth)
+        self.traced(self.sets_from, clean, make, self.sets)
+        return self.sets[clean]
+
+    def labels_of(self, unit, clean, depth):
         found = set()
         for label in sorted(clean, key=repr) if len(clean) > 1 else clean:
             if isinstance(label, str) or label[0] == "not":
@@ -1754,7 +1767,11 @@ class Flow:
                 self.tests[label] = NOTHING
                 self.tests_from[label] = self.clock, NOTHING
                 make = partial(self.tested, label, depth + 1)
-                self.traced(self.tests_from, label, make, self.tests)
+                self.testing += 1
+                try:
+                    self.traced(self.tests_from, label, make, self.tests)
+                finally:
+                    self.testing -= 1
                 found |= self.tests[label]
         if len(doubts := found & DOUBTS) > 1:
             found -= doubts - {max(doubts)}  # one is enough for a question
@@ -2004,6 +2021,7 @@ class Flow:
     def examine(self, unit):
         rules = self.language(unit)
         self.tests.clear()
+        self.sets.clear()
         self.memo.clear()
         looked = self.looked.setdefault(unit.id, {})
         if self.stale(looked, "handler"):
@@ -2028,7 +2046,7 @@ class Flow:
         return any(self.when.get(key, 0) > time for key in read)
 
     def look(self, looked, part, make):
-        self.trace, self.since = set(), self.clock
+        self.trace, self.since, self.ahead = set(), self.clock, None
         make()
         looked[part] = self.since, self.trace
 
@@ -2127,7 +2145,7 @@ class Flow:
     def same(self, unit, site, target):
         """The object of a call, without those that have another method of that name."""
         found, name = {}, self.last(site)
-        for item, trail in self.solve(unit, self.object(site)).items():
+        for item, trail in self.receiving(unit, site).items():
             if item[1][0] in ("new", "class") and not item[0] and not item[2]:
                 if target not in self.methods(item[1][1:], name):
                     continue
@@ -2480,7 +2498,7 @@ class Flow:
             for item in value:
                 if item[1][0] in CARRIES:
                     return True
-        before = self.solve(unit, self.object(site))
+        before = self.receiving(unit, site)
         return any(item[1][0] in CARRIES for item in before)
 
     def through(self, unit, site, name, receiver, args, named, labels, result):
@@ -2491,7 +2509,7 @@ class Flow:
             labels = labels | rules.says(last)
         kept = rules.passes and last not in rules.passes
         kept = kept and (site.awaited or "()" in name or name[:1] in "~?")
-        before = dict(self.solve(unit, self.object(site)))
+        before = dict(self.receiving(unit, site))
         if last == "toString":
             before = self.whole(before)
         visitors = ("input", "param")
@@ -2580,6 +2598,12 @@ class Flow:
                         made = facts.units[0]
                         waiting.append((made, made.vars[target.name]))
 
+    def receiving(self, unit, site):
+        """The value before the dot. All targets of a call ask for it."""
+        if self.ahead is None or self.ahead[0] is not site:
+            self.ahead = site, self.solve(unit, self.object(site))
+        return self.ahead[1]
+
     @staticmethod
     def object(site):
         """The value before the dot of a call."""
@@ -2636,7 +2660,7 @@ class Flow:
     def sink(self, unit, site, sinks, args, named, sure=False):
         for sink in sinks or ():
             if "this" in sink.args:
-                named = {**named, "this": self.solve(unit, self.object(site))}
+                named = {**named, "this": self.receiving(unit, site)}
             if not sure and not self.applies(sink, args, named):
                 continue
             excused = self.language(unit).excused
