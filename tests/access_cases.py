@@ -868,7 +868,7 @@ import { adminRoutes, publicRoutes } from "./groups";
 async function remove(ctx) { await prisma.invoice.delete({ where: { id: ctx.params.id } }); ctx.status = 204; }
 adminRoutes.delete("/api/invoices/:id", remove);
 publicRoutes.delete("/api/open/invoices/:id", remove);
-##### role that the neighbours ask for|R?
+##### role that the neighbours ask for|R? R?
 === server/groups.ts
 import express from "express";
 const router = express.Router();

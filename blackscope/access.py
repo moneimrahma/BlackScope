@@ -589,7 +589,7 @@ def _role(facts, near, owned):
     # Adding something is often open to more people than changing it.
     if operation.kind == CREATE:
         sure = operation.model in kept - mixed
-    if around and not sure and (writes or private(operation.model) != 2):
+    if around and not sure and (writes or private(operation.model) == 1):
         return None
     return _result(
         ROLE,
