@@ -181,9 +181,11 @@ class Express(Flow):
             "const rule = new Function('price', `return ${req.body.rule}`)\n"
             "const same = Function('a', 'b', req.body.rule)\n"
             "const fixed = new Function('price', 'return price * 2')\n"
+            "const more = new Function(...['a', req.body.rule])\n"
             "res.json(fixed(req.body.price))",
             ("code-injection", 1),
             ("code-injection", 2),
+            ("code-injection", 4),
         )
 
     def test_the_trace_of_an_error_is_no_question(self):
@@ -335,6 +337,24 @@ class Inside(Flow):
         self.assertLessEqual({"show", "list"}, set(first[0]))
         self.assertNotIn("nightly", first[0])
         self.assertIn("nightly", first[1])
+
+    def test_a_method_that_many_classes_have(self):
+        classes = "".join(
+            f"class {name} {{ value(x) {{ return '{name}' }} }}\n" for name in "BCDEF"
+        )
+        with patch.object(weakness_flow, "MANY", 0):
+            self.check(
+                {
+                    "app.js": EXPRESS
+                    + "const fs = require('fs')\n"
+                    + "class A { value(x) { return x } }\n"
+                    + classes
+                    + "const worker = new A()\n"
+                    + "app.get('/a', (req, res) => {\n"
+                    + "  fs.readFileSync(worker.value(req.query.file))\n})\n"
+                },
+                ("path-traversal", "app.js", 12),
+            )
 
     def test_state_and_messages(self):
         self.check(
