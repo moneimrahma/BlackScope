@@ -117,6 +117,12 @@ class DockerTests(unittest.TestCase):
             "FROM base\nCMD node a.js\n"
         )
 
+    def test_a_last_stage_for_development_does_not_count(self):
+        self.check(
+            "FROM node:22 AS live\nUSER node\nCMD node a.js\n"
+            "FROM live AS dev-envs\nUSER root\nCMD npm run dev\n"
+        )
+
     def test_secrets(self):
         end = "USER node\nCMD node a.js\n"
         self.check(

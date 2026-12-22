@@ -185,6 +185,9 @@ def _stages(steps):
 
 def _last(stages):
     """The stages that the image is made of, the first one first."""
+    # A stage for development at the end is not what goes live.
+    while len(stages) > 1 and for_development(stages[-1].name):
+        stages = stages[:-1]
     latest, before = {}, {}
     for index, stage in enumerate(stages):
         before[index] = latest.get(stage.image.lower())
