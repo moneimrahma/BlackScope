@@ -9,6 +9,7 @@ with its own arguments, so two callers do not mix.
 import re
 import time
 from collections import defaultdict
+from dataclasses import replace
 from heapq import heappop, heappush
 from itertools import takewhile
 
@@ -94,6 +95,7 @@ PARTNER = (
     "A signature or a secret is checked first. Can its holder be trusted with this?"
 )
 READER = "Can this model read text of other people, such as pages or messages?"
+LATE = "The time ended before every check was weighed. Is this value checked before?"
 BEFORE = "Does the check that runs before this let only safe values through?"
 CLIENT = "Is this compared with the addresses that the client registered?"
 LEADS = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#\\]+[/?#]")
@@ -325,12 +327,18 @@ class Flow:
         if self.reporters and not self.full_up:
             needed, before = self.behind_results(), self.found
             self.forget()
-            again = self.settle([unit for unit in units if unit in needed])
+            # Every function was looked at if the first turn is done. This one only
+            # weighs the checks, so what it does not get to is no gap.
+            again = self.settle([u for u in units if u in needed], gaps=not done)
             if not done:
                 # What appears only now rests on functions that were not worked on.
                 self.found = {k: v for k, v in self.found.items() if k in before}
             if not again:
-                self.found = {**before, **self.found}
+                late = {
+                    key: replace(one, certainty=CHECK, question=one.question or LATE)
+                    for key, one in before.items()
+                }
+                self.found = {**late, **self.found}
             elif done:
                 self.ask()
         return [self.found[key] for key in sorted(self.found, key=repr)]
@@ -639,7 +647,7 @@ class Flow:
             self.full_up = True
         return self.full_up or time.process_time() - self.start > self.limit
 
-    def settle(self, units):
+    def settle(self, units, gaps=True):
         """Work on units until nothing changes. Returns whether the time was enough."""
         self.now = 0, -1
         for unit in units:
@@ -647,7 +655,7 @@ class Flow:
         while self.queue:
             stopping.check()
             if self.spent():
-                for path in sorted({key[0] for key in self.queued}):
+                for path in sorted({key[0] for key in self.queued if gaps}):
                     self.project.partial(path, "too-complex")
                 self.queue.clear()
                 self.queued.clear()

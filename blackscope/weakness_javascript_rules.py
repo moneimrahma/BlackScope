@@ -915,6 +915,8 @@ CLEANERS = {
     "encodeURIComponent": ONE_PART,
     "encodeURI": Clean(frozenset(("xss",))),
     "querystring.escape": ONE_PART,
+    # These put the address of the site in front.
+    "@nextcloud/router.generateUrl": Clean(frozenset(("ssrf", "open-redirect"))),
     "path.basename": ONE_NAME,
     "path.posix.basename": ONE_NAME,
     "path.extname": Clean(frozenset(("path-traversal", "ssrf", "open-redirect"))),

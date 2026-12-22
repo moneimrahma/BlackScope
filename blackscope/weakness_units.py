@@ -236,6 +236,23 @@ def later(place, key):
     return len(key) > 2 or int(key) >= int(place[1:])
 
 
+def written_pattern(args):
+    """new RegExp(`^https://${HOST}/`, "i") as /^https:\\/\\/\\0\\//i"""
+    parts = [
+        [
+            one.value if isinstance(one, Const) else UNKNOWN
+            for one in (node.items if isinstance(node, Join) else [node])
+        ]
+        for node in args[:2]
+    ]
+    if not parts or not all(isinstance(p, str) for part in parts for p in part):
+        return None
+    text, flags = ("".join(part) for part in (*parts, [])[:2])
+    if not text.replace(UNKNOWN, "") or UNKNOWN in flags:
+        return None
+    return "/" + re.sub(r"\\?/", r"\\/", text)[:MAX_TEXT] + "/" + flags
+
+
 def read(value, key):
     """The part of a value behind .key or [key]."""
     found = set()
@@ -1796,6 +1813,9 @@ class Body:
             func = self.part(node.func, before)
         else:
             func = self.value(node.func)
+        if isinstance(node.func, Name) and node.func.name == "RegExp":
+            if text := written_pattern(node.args):
+                return frozenset((entry(("pattern", text)),))
         args, named = [], {}
         for item in node.args:
             spread = isinstance(item, Spread)

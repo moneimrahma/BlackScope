@@ -828,7 +828,11 @@ def _inside(flow, unit, site, depth):
     return INSIDE - {"path-traversal"} if raw else INSIDE
 
 
-FIRM = re.compile(r"/\^(?:https\??:|\(\?:https\??\)):?(?:\\/){2}[\w\\.-]+(?:\\/|\$)")
+# A part of the text that is worked out is \0. It names a host of the project's own.
+FIRM = re.compile(
+    r"/\^(?:https\??:|\(\?:https\??\)):?(?:\\/){2}"
+    r"(?:\(\?:\[[\w-]+\][+*]\\\.\)[?*])?[\w\\.\0-]+(?:\\/|\$)"
+)
 SUBDOMAIN = re.compile(r"/\^[^|]*\\\.[a-z0-9-]+\\\.[a-z]+\$/[a-z]*")
 
 
@@ -839,6 +843,8 @@ NO_PATH = frozenset(
 
 def settled(text):
     """The rules for which a text is safe if this regular expression fits it."""
+    if UNKNOWN in text:
+        return AWAY if FIRM.match(text) else NOTHING
     if strict_pattern(text):
         first = re.match(r"/\^\(*\[([^\]]*)\]", text)
         inner = text[text.index("^") + 1 : text.rindex("$")]
@@ -1063,8 +1069,7 @@ def _narrow(method):
 def _chain(flow, unit, site):
     """body("name").trim().isEmail(): the first call and what it got as text."""
     for _ in range(12):
-        name = site.name or next((e[1][1] for e in site.func if e[1][0] == "name"), "")
-        name = name.rpartition(".")[2] if isinstance(name, str) else ""
+        name = site.name or _last(site)
         if name in CHECKED or name in PLACES:
             texts = [e[1][1] for v, _ in site.args[:1] for e in v if e[1][0] == "const"]
             yield name, [text for text in texts if isinstance(text, str)]
@@ -1252,6 +1257,8 @@ PROOFS = {
 WHITELIST = re.compile(r"/\[\^([^\]]*)\]\+?/g?[a-z]*")
 
 
+# Two slashes at the start, which would name another host
+DOUBLE = re.compile(r"/\\/(?:(?:\\/)?\+|\{2,\})/g|/\^\\/(?:\\/)?\+/g?")
 OPENING = re.compile(r"</?|/(?:<|\[[^\]^]*<[^\]]*\])/g[a-z]*")
 
 
@@ -1275,6 +1282,8 @@ def replaced(flow, unit, site, receiver, args, named):
                 labels |= {"path-traversal", "xss"}
         elif OPENING.fullmatch(str(patterns[0])) and "<" not in texts[0]:
             labels |= {"xss"}
+        elif DOUBLE.fullmatch(str(patterns[0])) and texts[0] in ("", "/"):
+            labels |= {"does not begin with //"}
     result = {}
     # What is put in stands somewhere inside, so it does not choose the beginning.
     given = [

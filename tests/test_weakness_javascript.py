@@ -176,6 +176,154 @@ class Express(Flow):
         result = scan({"app.js": "const a = {}\na.b['*'] = 1\na['*'].c = 2\n"})
         self.assertEqual(result["files"]["partly_examined"], 0)
 
+    def routes(self, text, *expected, **more):
+        """Routes of an app with a mongoose model. Expected: (certainty, line)"""
+        head = EXPRESS + "const { User } = require('./user')\n"
+        entries = found(
+            {
+                "user.js": (
+                    "const mongoose = require('mongoose')\n"
+                    "exports.User = mongoose.model('User', new mongoose.Schema({ a: String }))\n"
+                ),
+                "app.js": head + text,
+                **more,
+            }
+        )
+        self.assertEqual(
+            sorted(
+                (e["certainty"], e["path"], e["line"] - 3 * (e["path"] == "app.js"))
+                for e in entries
+            ),
+            sorted(expected),
+        )
+
+    def test_a_check_before_the_handler(self):
+        self.routes(
+            "const { body } = require('express-validator')\n"
+            "const { find } = require('./find')\n"
+            "app.route('/a').post(body('a').isEmail().withMessage('No'), find)\n",
+            **{
+                "find.js": (
+                    "const { User } = require('./user')\n"
+                    "const find = async (req, res) => {\n"
+                    "  const { a } = req.body\n"
+                    "  res.json(await User.findOne({ a }))\n}\n"
+                    "module.exports = { find }\n"
+                )
+            },
+        )
+
+    def test_what_middleware_writes_into_the_request(self):
+        tools = {
+            "tools.js": (
+                "const jwt = require('jsonwebtoken')\n"
+                "function text(value) {\n"
+                "  if (typeof value !== 'string') throw new Error('No text')\n"
+                "  return value.trim()\n}\n"
+                "exports.texts = (req, _, next) => { req.body = { a: text(req.body.a) }; next() }\n"
+                "exports.signedIn = (req, res, next) => {\n"
+                "  req.body.id = jwt.verify(req.headers.token, process.env.KEY).id\n"
+                "  next()\n}\n"
+                "exports.same = (req, res, next) => { req.body.a = req.body.a; next() }\n"
+            )
+        }
+        self.routes(
+            "const { texts, signedIn, same } = require('./tools')\n"
+            "app.post('/a', texts, async (req, res) => {\n"
+            "  res.json(await User.findOne({ a: req.body.a }))\n})\n"
+            "app.post('/b', signedIn, async (req, res) => {\n"
+            "  await User.findOne({ a: req.body.id })\n"
+            "  res.json(await User.findOne({ a: req.body.a }))\n})\n"
+            "app.post('/c', same, async (req, res) => {\n"
+            "  res.json(await User.findOne({ a: req.body.a }))\n})\n",
+            ("found", "app.js", 7),
+            ("found", "app.js", 10),
+            **tools,
+        )
+
+    def test_a_check_that_is_not_understood_is_a_question(self):
+        tools = {
+            "tools.js": (
+                "exports.validate = (schema) => (req, res, next) => {\n"
+                "  const { error } = schema.validate(req.body)\n"
+                "  if (error) return res.status(400).json({ error })\n"
+                "  next()\n}\n"
+                "exports.logged = (req, res, next) => { console.log(req.body); next() }\n"
+                "exports.clean = (req, res, next) => { req.body.a = String(req.body.a); next() }\n"
+            ),
+            "more.js": (
+                "const router = require('express').Router()\n"
+                "const { User } = require('./user')\n"
+                "router.post('/a', async (req, res) => {\n"
+                "  await User.findOne({ a: req.body.a })\n"
+                "  res.json(await User.findOne({ b: req.body.b }))\n})\n"
+                "module.exports = router\n"
+            ),
+        }
+        self.routes(
+            "const { celebrate } = require('celebrate')\n"
+            "const { validate, logged, clean } = require('./tools')\n"
+            "app.post('/a', validate(schema), async (req, res) => {\n"
+            "  res.json(await User.findOne({ a: req.body.a }))\n})\n"
+            "app.post('/b', celebrate({ body: schema }), async (req, res) => {\n"
+            "  res.json(await User.findOne({ a: req.body.a }))\n})\n"
+            "app.post('/c', logged, async (req, res) => {\n"
+            "  res.json(await User.findOne({ a: req.body.a }))\n})\n"
+            "app.use('/more', clean, require('./more'))\n"
+            "app.post('/d', async (req, res) => {\n"
+            "  res.json(await User.findOne({ a: req.body.a }))\n})\n",
+            ("check", "app.js", 4),
+            ("check", "app.js", 7),
+            ("found", "app.js", 10),
+            ("found", "app.js", 14),
+            ("found", "more.js", 5),
+            **tools,
+        )
+
+    def test_names_of_uploads_and_objects_as_answers(self):
+        head = (
+            "const fs = require('fs')\nconst path = require('path')\n"
+            "const upload = require('multer')()\n"
+        )
+        body = (
+            "fs.writeFileSync(path.join('/a', req.file.originalname), 'x')\n"
+            "const page = { title: req.body.title }\n"
+            "if (req.body.b) return res.send(page)\n"
+            "res.send(req.body.html)"
+        )
+        self.handler(body, ("xss", 4), head=head)
+        self.handler(
+            body,
+            ("path-traversal", 1),
+            ("xss", 4),
+            head=head.replace("()", "({ preservePath: true })"),
+        )
+
+    def test_text_of_a_model(self):
+        entries = found(
+            {
+                "a.tsx": (
+                    "import { marked } from 'marked'\n"
+                    "import { useCompletion } from 'ai/react'\n"
+                    "export function A() {\n"
+                    "  const { completion } = useCompletion({ api: '/a' })\n"
+                    "  return <p dangerouslySetInnerHTML={{ __html: marked(completion) }} />\n}\n"
+                )
+            }
+        )
+        self.assertEqual([(e["certainty"], e["line"]) for e in entries], [("check", 5)])
+
+    def test_a_pattern_with_the_own_host_in_it(self):
+        self.handler(
+            "const url = String(req.query.url)\n"
+            "if (new RegExp(`^https://(?:[a-z0-9-]+\\\\.)?${HOST}/`, 'i').test(url)) await fetch(url)\n"
+            "if (new RegExp(`^https://${HOST}`).test(url)) await fetch(url)\n"
+            "if (new RegExp(HOST).test(url)) await fetch(url)",
+            ("ssrf", 3),
+            ("ssrf", 4),
+            head="const HOST = process.env.HOST",
+        )
+
     def test_every_part_of_a_new_function(self):
         self.handler(
             "const rule = new Function('price', `return ${req.body.rule}`)\n"
@@ -310,9 +458,9 @@ class Inside(Flow):
     def test_what_input_can_get_to_comes_first(self):
         first, settle = [], weakness_flow.Flow.settle
 
-        def watched(flow, units):
+        def watched(flow, units, **more):
             first.append([flow.units[key].name for key in units])
-            return settle(flow, units)
+            return settle(flow, units, **more)
 
         with (
             patch.object(weakness_flow, "MANY", 0),
