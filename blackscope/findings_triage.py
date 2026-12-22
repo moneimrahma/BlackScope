@@ -166,18 +166,13 @@ def _merge(first, second):
     return None
 
 
-def commands(key, pair, decisions):
+def commands(key, pair):
     """Print what a person would run. Empty values are refused until filled in."""
-    first, second = (item["id"] for item in pair["items"])
-    lines = []
-    if "duplicate" in decisions and pair["merge"]:
+    if pair["decision"] == "duplicate" and pair["merge"]:
         repeat, kept = pair["merge"]
-        lines.append(
-            f"blackscope findings duplicate {key} {repeat} --of {kept} {FILL_IN}"
-        )
-    if "separate" in decisions:
-        lines.append(f"blackscope findings distinct {key} {first} {second} {FILL_IN}")
-    return lines or [
+        return [f"blackscope findings duplicate {key} {repeat} --of {kept} {FILL_IN}"]
+    first, second = (item["id"] for item in pair["items"])
+    return [
         f"blackscope findings show {key} {first}",
         f"blackscope findings show {key} {second}",
     ]

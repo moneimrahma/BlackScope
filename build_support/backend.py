@@ -28,7 +28,6 @@ MODULES = {
         "console",
         "doctor",
         "errors",
-        "findings_advice",
         "findings_checks",
         "findings_cli",
         "findings_dedup",

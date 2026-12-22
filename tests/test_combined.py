@@ -43,10 +43,6 @@ def findings_commands(key, item, path):
     }
     for task in findings_suggest.TASKS:
         yield "findings", "suggest", key, task
-        yield (
-            *("findings", "suggest", key, task),
-            *("--provider", "local", "--include-text"),
-        )
     for name in findings_cli.COMMANDS:
         if name not in ("init", "suggest"):
             extra = (item, *person) if name in findings_cli.ACTIONS else ()

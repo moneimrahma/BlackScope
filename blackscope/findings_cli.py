@@ -67,7 +67,7 @@ COMMANDS = {
     "suggest": (
         "suggest what to look at next, by fixed rules",
         "ID order",
-        "Changes nothing. order lists items to review, duplicates compares suspected pairs, claims lists what lacks support. The local model option is experimental, off by default, and did worse than the fixed rules in the one test made.",
+        "Changes nothing. order lists items to review, duplicates compares suspected pairs, claims lists what lacks support.",
     ),
     "confirm": (
         "confirm reported items as real issues",

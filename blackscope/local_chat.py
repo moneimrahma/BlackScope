@@ -34,37 +34,27 @@ def _endpoint():
 
 
 def _request(projection):
-    return packet(
-        "Select the most useful explanation for this unverified "
-        "hardening observation: impact (business relevance), "
-        "condition (when it matters), or limits (missing evidence). "
-        'Return only JSON {"rule":"<same rule>","choice":"<one choice>"}.',
-        encode(projection).decode(),
-        tokens=MAX_TOKENS,
-        limit=1024,
-    )
-
-
-class TooLarge(Denied):
-    """The request does not fit. It is never cut to fit."""
-
-
-def packet(instruction, data, *, tokens, limit):
-    """Return the complete request, so a caller can show it before sending."""
     body = encode(
         {
             "model": "local",
             "stream": False,
             "temperature": 0,
-            "max_tokens": tokens,
+            "max_tokens": MAX_TOKENS,
             "messages": [
-                {"role": "system", "content": instruction},
-                {"role": "user", "content": data},
+                {
+                    "role": "system",
+                    "content": (
+                        "Select the most useful explanation for this unverified "
+                        "hardening observation: impact (business relevance), "
+                        "condition (when it matters), or limits (missing evidence). "
+                        'Return only JSON {"rule":"<same rule>","choice":"<one choice>"}.'
+                    ),
+                },
+                {"role": "user", "content": encode(projection).decode()},
             ],
         }
     )
-    if len(body) > limit:
-        raise TooLarge("The local request is too large")
+    require(len(body) <= 1024)
     return (
         b"POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\n"
         b"Content-Type: application/json\r\nConnection: close\r\n"
@@ -134,16 +124,15 @@ class Delivery:
             raise Denied(self.after(reason)) from None
 
 
-def _exchange(packet, current, seconds, delivery):
+def _exchange(packet, current, delivery):
     require(sys.platform == "linux" and hasattr(socket, "SO_PEERCRED"))
     endpoint = _endpoint()
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-        deadline = time.monotonic() + seconds
+        deadline = time.monotonic() + TIMEOUT
 
         def budget():
             remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError
+            require(remaining > 0)
             client.settimeout(remaining)
 
         budget()
@@ -175,19 +164,7 @@ def _exchange(packet, current, seconds, delivery):
 
 
 def complete(projection, current, delivery):
-    return converse(
-        _request(projection),
-        current,
-        delivery,
-        seconds=TIMEOUT,
-        characters=256,
-        prompt_tokens=1024,
-        tokens=MAX_TOKENS,
-    )
-
-
-def converse(packet, current, delivery, *, seconds, characters, prompt_tokens, tokens):
-    """Send one request once. Return the message text and reported tokens."""
+    packet = _request(projection)
     delivery.tried = True
 
     def unique(pairs):
@@ -196,7 +173,7 @@ def converse(packet, current, delivery, *, seconds, characters, prompt_tokens, t
         return record
 
     data = json.loads(
-        _exchange(packet, current, seconds, delivery).decode(), object_pairs_hook=unique
+        _exchange(packet, current, delivery).decode(), object_pairs_hook=unique
     )
     exact(data, ("id", "object", "created", "model", "choices", "usage"))
     require(
@@ -221,14 +198,14 @@ def converse(packet, current, delivery, *, seconds, characters, prompt_tokens, t
     require(
         message["role"] == "assistant"
         and type(message["content"]) is str
-        and len(message["content"]) <= characters
+        and len(message["content"]) <= 256
     )
     usage = data["usage"]
     exact(usage, ("prompt_tokens", "completion_tokens", "total_tokens"))
     require(
         all(type(value) is int and value > 0 for value in usage.values())
-        and usage["prompt_tokens"] <= prompt_tokens
-        and usage["completion_tokens"] <= tokens
+        and usage["prompt_tokens"] <= 1024
+        and usage["completion_tokens"] <= MAX_TOKENS
         and usage["total_tokens"] == usage["prompt_tokens"] + usage["completion_tokens"]
     )
     return message["content"], usage["total_tokens"]
