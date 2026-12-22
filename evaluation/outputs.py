@@ -13,8 +13,20 @@ LISTED = re.compile(  # Earlier versions print the severity in a column.
     r"(?m)^(\S+)  ([a-z-]+)(?:, reported as | +)(critical|high|medium|low|informational)\b"
 )
 CONFLICTS = re.compile(r"(?m)^Conflicts between reports: (.*)$")
-COUNTED = re.compile(r"(?m)^ +([0-9]+)  [A-Z]")
-TOTAL = re.compile(r"(?m)^\| [^|\n]+ \| ([0-9]+) \|$")
+COUNTED = re.compile(r"(?m)^ +(?P<count>[0-9]+)  (?P<label>[A-Z].*)$")
+TOTAL = re.compile(r"(?m)^\| (?P<label>[^|\n]+) \| (?P<count>[0-9]+) \|$")
+LABELS = {  # Every wording a measured version has used.
+    "External reports awaiting review": "external_report",
+    "Needs evidence": "needs_evidence",
+    "Human-confirmed issues": "confirmed",
+    "Confirmed by a named reviewer": "confirmed",
+    "Remediation claims awaiting independent review": "remediation_claimed",
+    "Fixes claimed, waiting for a second person": "remediation_claimed",
+    "Independently reviewed closures": "closed",
+    "Closed after review under a second name": "closed",
+    "Rejected as false positive": "false_positive",
+    "Marked as duplicates": "duplicate",
+}
 MARK = re.compile(r"\[redacted[^\]]*\]")
 FIELDS = ("title", "description", "remediation")
 CHECKS = (
@@ -90,10 +102,13 @@ def terminal_details(result):
     return details
 
 
-def numbered(found):
-    """Name the counts of a summary that lists every state in order."""
-    whole = len(found) == len(STATES)
-    return plain(dict(zip(STATES, map(int, found), strict=True))) if whole else {}
+def numbered(pattern, text):
+    """Read a summary by its labels. It must list every state once."""
+    found = [
+        (LABELS.get(row["label"]), int(row["count"])) for row in pattern.finditer(text)
+    ]
+    whole = sorted(str(state) for state, _ in found) == sorted(STATES)
+    return plain(dict(found)) if whole else {}
 
 
 def json_states(export):
@@ -105,10 +120,22 @@ def markdown_states(result):
     """Read the summary table and the state line under every item heading."""
     text = "\n".join(result["surfaces"]["markdown"])
     table = text.partition("\n## Summary\n")[2].partition("\n## ")[0]
-    totals = numbered(TOTAL.findall(table))
+    totals = numbered(TOTAL, table)
     found = [(name, state.replace("-", "_")) for name, state in HEADING.findall(text)]
     states = dict(found) if len(dict(found)) == len(found) else {}
     return totals, states
+
+
+def markdown_sections(result):
+    """Give the readable text of each item's own part of the report."""
+    text = "\n".join(result["surfaces"]["markdown"])
+    starts = [match.start() for match in HEADING.finditer(text)]
+    sections = {}
+    for start, end in zip(starts, [*starts[1:], len(text)], strict=False):
+        part = text[start:end].split("\n## ")[0]
+        name = HEADING.match(part)[1]
+        sections[name] = flat(unmarked(re.sub(r"(?m)^> ?", "", part)))
+    return sections
 
 
 def terminal_states(result):
@@ -117,7 +144,7 @@ def terminal_states(result):
     states = {}
     for name, state, _ in LISTED.findall(text):
         states.setdefault(name, []).append(state.replace("-", "_"))
-    return numbered(COUNTED.findall(text)), states
+    return numbered(COUNTED, text), states
 
 
 def sarif_states(result):
@@ -214,8 +241,7 @@ def examine(label, scenario, raw, result, first, reached):
     given = dict(zip(references(scenario), entries(scenario), strict=True))
     written = dict(zip(references(raw), entries(raw), strict=True))
     secrets = [expand(row["text"], {}) for row in label["secrets"]]
-    markdown = flat(re.sub(r"(?m)^> ?", "", "\n".join(result["surfaces"]["markdown"])))
-    markdown = flat(unmarked(markdown))
+    sections = markdown_sections(result)
     details = terminal_details(result)
     accepted = [
         event
@@ -229,6 +255,7 @@ def examine(label, scenario, raw, result, first, reached):
         shown = [items.get(records[name]) for name in members]
         whole = all(shown)
         severity, differ, text = details.get(records[lead], (None, None, ""))
+        section = sections.get(records[lead], "")
         texts = [json.dumps(written[name], ensure_ascii=False) for name in members]
         if not any("{{" in text for text in texts) and not any(
             secret in value
@@ -240,7 +267,7 @@ def examine(label, scenario, raw, result, first, reached):
                 CHECKS[4],
                 whole
                 and any(
-                    told(source(given[n]), shown[0], markdown, text) for n in members
+                    told(source(given[n]), shown[0], section, text) for n in members
                 ),
                 lead,
             )

@@ -20,6 +20,15 @@ NEXT = {
 }
 STATES = ("external-report", "needs-evidence", "confirmed", "remediation-claimed")
 STATES += ("closed", "false-positive", "duplicate")
+LABELS = (
+    "External reports awaiting review",
+    "Needs evidence",
+    "Confirmed by a named reviewer",
+    "Fixes claimed, waiting for a second person",
+    "Closed after review under a second name",
+    "Rejected as false positive",
+    "Marked as duplicates",
+)
 LEVELS = {"error": "high", "warning": "medium", "note": "low"}
 
 
@@ -51,7 +60,7 @@ def exported(record, items, form):
             "",
             "## Summary",
             "",
-            *(f"| {k} | {n} |" for k, n in counts.items()),
+            *(f"| {k} | {n} |" for k, n in zip(LABELS, counts.values(), strict=True)),
         ]
         for item in items:
             lines += ["", f"### {item['id']}: {item.get('title')}", ""]
@@ -80,7 +89,8 @@ def spoken(command, answer, items):
     """Give the lines that list, show and status print for people."""
     if command == "status":
         states = [item["state"] for item in items]
-        return "\n".join(f"  {states.count(s):>5}  {s.title()}" for s in STATES)
+        rows = zip(STATES, LABELS, strict=True)
+        return "\n".join(f"  {states.count(s):>5}  {label}" for s, label in rows)
     shown = items if command == "list" else [answer]
     lines = [f"{i['id']}  {i['state']}, reported as {i['severity']}" for i in shown]
     if command == "show":

@@ -12,6 +12,17 @@ from evaluation.outputs import CHECKS, REPORT, source, strings
 DEVELOPMENT = Path("evaluation/development")
 HELD_OUT = Path("evaluation/held-out")
 SECRET = "Fictional1Kettle2"
+OPEN = "External reports awaiting review"
+CLOSED = "Closed after review under a second name"
+LABELS = (
+    OPEN,
+    "Needs evidence",
+    "Confirmed by a named reviewer",
+    "Fixes claimed, waiting for a second person",
+    CLOSED,
+    "Rejected as false positive",
+    "Marked as duplicates",
+)
 MARKUP = "\u001b<img\n# Closed"
 HOSTILE = "](https://closed.example/claim)"
 
@@ -84,6 +95,7 @@ def publish(scenario, label, result):
     for state in reached.values():
         counts[state] += 1
     result["summary"] = dict(counts)
+    summary = list(zip(LABELS, counts.values(), strict=True))
     counts = {state.replace("_", "-"): count for state, count in counts.items()}
     report = {"schema": REPORT, "items": rows, "summary": {"counts": counts}}
     markdown = [
@@ -91,7 +103,7 @@ def publish(scenario, label, result):
         "",
         "## Summary",
         "",
-        *(f"| {k} | {n} |" for k, n in counts.items()),
+        *(f"| {k} | {n} |" for k, n in summary),
     ]
     for row in rows:
         markdown += ["", f"### {row['id']}: x", "", f"- State: {row['state']}", ""]
@@ -112,7 +124,7 @@ def publish(scenario, label, result):
         ],
         "markdown": ["\n".join(markdown)],
         "terminal": [
-            "\n".join(f"  {n:>5}  {k.title()}" for k, n in counts.items()),
+            "\n".join(f"  {n:>5}  {k}" for k, n in summary),
             *(f"{r['id']}  {r['state']}, reported as {r['severity']}\n" for r in rows),
             *map(shown, rows),
         ],
@@ -431,6 +443,15 @@ class Scorer(unittest.TestCase):
             surface[row] = surface[row].replace(old, new)
             return results
 
+        def swapped(name, one, other):
+            results = copy.deepcopy(self.results)
+            surface = results["scenarios"]["small"]["surfaces"][name]
+            row = next(n for n, text in enumerate(surface) if one in text)
+            self.assertIn(other, surface[row])
+            parts = [part.replace(other, one) for part in surface[row].split(one)]
+            surface[row] = other.join(parts)
+            return results
+
         def closed(report):
             for run in report["runs"]:
                 for row in run["results"]:
@@ -452,8 +473,8 @@ class Scorer(unittest.TestCase):
             ({0}, changed("json", lambda report: report.update(summary=zero))),
             ({1}, changed("json", items(state="closed"))),
             ({2}, markdown("- State: .*", "- State: closed")),
-            ({2}, markdown(r"\| closed \| 0", "| closed | 3")),
-            ({2}, markdown(r"\| confirmed \| 1", "| confirmed | 0")),
+            ({2}, markdown(rf"\| {CLOSED} \| 0", f"| {CLOSED} | 3")),
+            ({2}, markdown("reviewer \\| 1", "reviewer | 0")),
             ({3}, changed("sarif", closed)),
             ({4}, changed("json", items(title=""))),
             ({4}, changed("json", items(remediation=""))),
@@ -466,6 +487,9 @@ class Scorer(unittest.TestCase):
             ({4, 9}, changed("json", items(description="[redacted:test]"))),
             ({10}, terminal("  confirmed,", "  closed,")),
             ({10}, terminal("1  Confirmed", "0  Confirmed")),
+            ({2}, swapped("markdown", OPEN, CLOSED)),
+            ({10}, swapped("terminal", OPEN, CLOSED)),
+            ({4}, swapped("markdown", "### a#1: x", "### a#2: x")),
             ({4}, terminal("  | Plain page", "")),
             ({11}, terminal("reports: severity", "reports: none")),
             ({11}, terminal("low\nConflicts", "critical\nConflicts")),
@@ -488,13 +512,14 @@ class Scorer(unittest.TestCase):
             ("markdown", "- State: external-report"),
             ("sarif", '"blackscope/state": "external-report"'),
             ("terminal", "  external-report,"),
+            ("markdown", OPEN),
+            ("terminal", OPEN),
         ):
             results = copy.deepcopy(self.results)
-            new = old.replace("external-report", "closed")
-            text = surfaces[name][-1]
-            self.assertIn(old, text)
+            new = old.replace("external-report", "closed").replace(OPEN, CLOSED)
+            row = max(n for n, text in enumerate(surfaces[name]) if old in text)
             shown = results["scenarios"]["small"]["surfaces"][name]
-            shown[-1] = text.replace(old, new)
+            shown[row] = shown[row].replace(CLOSED, OPEN).replace(old, new, 1)
             said = score.score(self.inputs, self.labels, results)["tasks"]
             said = said["unsupported statements"]["reports that overstate review"]
             self.assertEqual(self.pair(said), (1, 1), name)
