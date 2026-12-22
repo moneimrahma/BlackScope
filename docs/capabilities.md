@@ -18,7 +18,7 @@ was used in real life. Evaluation figures are from the
 | One lesson with four attestations | Yes | Yes. Simulated consent is labeled | [test_workflow](../tests/test_workflow.py), [test_retention](../tests/test_retention.py) | Works |
 | **Findings from elsewhere** | | | | |
 | Import SARIF 2.1.0 or JSON | No | Yes, a [documented part](findings.md#prepare-your-own-files) of SARIF | [test_findings](../tests/test_findings.py), [evaluation](evaluation.md#results) | Works |
-| Remove secrets before storage | No | Nine classes | [test_findings](../tests/test_findings.py), evaluation 45/45 | Works for listed classes. Names and prose not supported |
+| Remove secrets before storage | No | Nine classes | [test_findings](../tests/test_findings.py), evaluation 45/45 | Partial. A later review found common header and password forms that it misses. Names and prose not supported |
 | Find duplicates | No | Exact ones joined, likely ones suggested | [test_findings_matching](../tests/test_findings_matching.py), evaluation 12/12 exact, 20/20 suspected | Works. No synonyms |
 | Point out missing or conflicting evidence | No | Seven checks | [test_findings_matching](../tests/test_findings_matching.py), evaluation 52/52 | Works. References are never opened |
 | Track decisions, fixes and closure | No | Yes. Closing needs another name | [test_findings](../tests/test_findings.py), evaluation 73/73 steps | Works. Names not authenticated |
@@ -30,7 +30,7 @@ was used in real life. Evaluation figures are from the
 | **Care of records** | | | | |
 | Show where each record stands | No | `status`, also as JSON | [test_recovery](../tests/test_recovery.py) | Works |
 | Continue after an interruption | No, half-written records stayed | `recover` shows its plan first | [test_recovery](../tests/test_recovery.py), processes stopped at each write | Works. Power loss not tested |
-| Withdraw permission | Yes | Yes. An unfinished withdrawal also blocks use | [test_workflow](../tests/test_workflow.py), [test_recovery](../tests/test_recovery.py) | Works in this home folder only |
+| Withdraw permission | Yes | Yes. An unfinished withdrawal also blocks a review | [test_workflow](../tests/test_workflow.py), [test_recovery](../tests/test_recovery.py) | Works in this home folder only |
 | Inspect and delete a record | No, by hand | `retention` and `delete`, by hand, after inspection | [test_retention](../tests/test_retention.py), [test_cli](../tests/test_cli.py) | Works. Not secure erasure |
 | Explain a refusal | One line, often general | What changed, why, what next; separate exit codes | [test_cli](../tests/test_cli.py) | Works |
 | Check this computer | No | `doctor` | [test_cli](../tests/test_cli.py) | Works |

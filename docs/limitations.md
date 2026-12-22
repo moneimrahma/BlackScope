@@ -29,9 +29,11 @@ This page lists the important limits in one place. Each links to the detail.
 - BlackScope does not test them. It records what the source and your reviewers say.
 - Names are not authenticated. One person can use two names, and an evidence
   reference is text that is never opened. "Closed" means that another name was given.
-- Redaction misses names, postal addresses, facts in prose, encoded or split
-  secrets, and some phone numbers. It can also remove harmless text.
-  [Details](findings.md#what-redaction-covers).
+- Redaction knows fixed patterns. A secret written another way stays, even next to a
+  `[redacted]` mark. Names, postal addresses, facts in prose, encoded or split secrets
+  and some phone numbers are not covered. Harmless text can be removed.
+  Read the result before you share it. [Details](findings.md#what-redaction-covers).
+- Exports include the record ID, reviewer names and reasons.
 - What you type after `--reason` or `--by` can stay in your shell history.
 - Duplicates are suggested by fixed rules that know no synonyms.
 - One file: 5 MiB, 5,000 findings, 32 levels. One record: 64 imports, 20,000 results,
