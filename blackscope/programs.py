@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from . import stopping
 
 TICK = 0.1
-ERRORS = 64 * 1024
+ERRORS = 1024 * 1024
 MEMORY = 4 * 1024**3
 # Names the program may need to find its settings, folders and proxy. Values are passed
 # on and never looked at.

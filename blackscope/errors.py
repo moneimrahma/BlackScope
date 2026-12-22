@@ -481,6 +481,26 @@ REASONS = {
         "Another command is using this record.",
         "Wait for it to finish, then repeat this one.",
     ),
+    "The scanner is not a program": (
+        "The path after --scanner is not a file that can be run.",
+        "Give the path of the opengrep program, as printed by: command -v opengrep",
+    ),
+    "The scanner is inside the code to be checked": (
+        "A program that comes with the code would be run, and nothing from that code is ever run.",
+        "Install Opengrep elsewhere, and leave the code's own folders out of PATH.",
+    ),
+    "The rules folder is not a folder": (
+        "--general-rules takes a folder on this computer, not a name or an address.",
+        "Give the path of the folder that holds your rules.",
+    ),
+    "The rules folder holds no rules": (
+        "It has no file that ends in .yml or .yaml.",
+        "Give the path of the folder that holds your rules.",
+    ),
+    "The rules folder is too big": (
+        "The limits are 20,000 rule files and 64 MiB.",
+        "Give a folder with only the rules you need.",
+    ),
     "That address is not accepted": (
         "Only a repository on github.com can be downloaded, without a login, branch or file in its address.",
         "Give https://github.com/OWNER/REPO, and a branch with --branch. For any other place, make a copy yourself and give its directory.",
