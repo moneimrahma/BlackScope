@@ -290,6 +290,8 @@ class Plainer(ast.NodeTransformer):
         if name == "Literal":
             return node.value
         node = self.generic_visit(node)
+        if name == "Mapped":  # a column of SQLAlchemy
+            return node.slice
         inner = getattr(node.slice, "attr", getattr(node.slice, "id", ""))
         if name in LISTS and inner in ("int", "float", "bool", "UUID", "Literal"):
             return node.slice

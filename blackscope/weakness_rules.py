@@ -21,6 +21,7 @@ START = "start"  # any fixed text in front of the input makes it safe
 FOLDER = "folder"  # anywhere, and two dots alone do harm as well
 TEXT = "text"  # as it is or in a longer text, not only handed to some library
 WHOLE = "whole"  # only the value itself, such as an object used as a query
+COMMAND = "command"  # behind text that is the beginning of an SQL command
 ALL = frozenset(("*",))  # in clean: for every rule
 
 
@@ -29,7 +30,8 @@ class Source:
     """what: BlackScope's words for a step, such as "Input: query of the request".
 
     An attribute, entry or method result of a source is input as well. kind: body,
-    field, query, path, header, cookie, file, or input if none of these fits.
+    field, query, path, header, cookie, file, or input if none of these fits. What was
+    stored first is of the kind stored, and its results are checks.
     """
 
     what: str
@@ -145,6 +147,10 @@ class Rules:
     # excused(flow, unit, site, sink): whether something else at this place makes the
     # call harmless, such as a content type that is no page.
     excused: object = None
+    # member(flow, unit, kind, path): entries for what an object of a class (path, name)
+    # of the project has from the library that the class is based on. None if it is
+    # not known here.
+    member: object = None
     # Decorators of a method that checks the fields of a model which they name.
     validators: frozenset = frozenset()
 

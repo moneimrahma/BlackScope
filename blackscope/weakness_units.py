@@ -381,6 +381,7 @@ class Unit:
     rest: int | None = None  # the parameter that takes all further arguments
     again: bool = False  # whether a call can get the result of a later one
     outer: tuple | None = None  # the id of the unit around it
+    gives: tuple = ()  # names of the type that is written for its result
 
 
 @dataclass(slots=True)
@@ -749,6 +750,8 @@ class Body:
         unit = builder.unit(node.name or "", node.line)
         self.sites[id(node)] = unit
         unit.owner, unit.outer = owner, self.unit.id
+        if isinstance(node.returns, Typed):
+            unit.gives = tuple(self.types(node.returns.type))
         names = [str(name) for name, _ in node.parameters]
         if owner and builder.language != "python":
             names.insert(0, "this")

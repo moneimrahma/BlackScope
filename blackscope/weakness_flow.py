@@ -21,7 +21,18 @@ from . import (
 )
 from .crypto_analysis import FAILED
 from .weakness import CHECK, FOUND, MAX_STEPS, Step, Weakness
-from .weakness_rules import ANY, FOLDER, HOST, START, TEXT, WHOLE, Clean, Rules, Source
+from .weakness_rules import (
+    ANY,
+    COMMAND,
+    FOLDER,
+    HOST,
+    START,
+    TEXT,
+    WHOLE,
+    Clean,
+    Rules,
+    Source,
+)
 from .weakness_units import (
     EVERY,
     FIELDS,
@@ -67,6 +78,13 @@ GIVEN = "The function hands it back"
 PARTNER = (
     "A signature or a secret is checked first. Can its holder be trusted with this?"
 )
+STORED = "Who can write this record? If it is not only you, check or escape the value."
+SQL = re.compile(
+    r"(?i)\s*\(?(?:select|insert\s+into|insert\s+or|update|delete\s+from|with|create|drop|"
+    r"alter|truncate|replace\s+into|merge\s+into|pragma|set|show|describe|explain|copy|"
+    r"grant|call|exec)\s"
+)
+MAX_KINDS = 6
 LEADS = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#\\]+[/?#]")
 # Reads one entry of what it is called on.
 READS = frozenset(("get", "pop", "getlist", "get_all", "getAll"))
@@ -142,6 +160,7 @@ def together(first, second):
     merged.plain = first.plain | second.plain
     merged.passes = first.passes | second.passes
     merged.proves = first.proves or second.proves
+    merged.member = first.member or second.member
     merged.settles = first.settles or second.settles
     merged.excused = first.excused or second.excused
     merged.builders = first.builders + second.builders
@@ -245,6 +264,7 @@ class Flow:
         self.open, self.deps, self.cycle = {}, set(), MAX_DEPTH * 99
         self.half = {}  # {variable in a circle: (value so far, where it leads back to)}
         self.notes = {}  # what rules want to remember about a unit
+        self.ancestry, self.heirs = {}, None
         self.start = time.process_time()
         self.inputs = self.entries()
         for start in {r.starts for r in self.rules.values() if r.starts}:
@@ -897,9 +917,40 @@ class Flow:
             return
         if base[0] == "new" and path and exact:
             outer = at, None, (), exact, lead, clean
-            for inner in [*self.field(unit, base, path, depth)]:
+            for inner in self.members(unit, base, path, depth):
                 yield from self.compose(outer, inner)
         yield item
+
+    def members(self, unit, base, path, depth):
+        """What a field of an object of the project holds, or has from a library."""
+        member = self.language(unit).member
+        if member and self.method(base[1:], path[0]) is None:
+            found = member(self, unit, base[1:], path)
+            if found is not None:
+                return [*found]
+        return [*self.field(unit, base, path, depth)]
+
+    def libraries(self, kind):
+        """Full names of the library classes that a class of the project is based on."""
+        if kind in self.ancestry:
+            return self.ancestry[kind]
+        facts = self.files.get(kind[0])
+        known = facts.classes.get(kind[1]) if facts else None
+        self.ancestry[kind] = found = []  # a class that is based on itself
+        sure = True
+        for base in known.bases if known else ():
+            first, *rest = base.split(".")
+            behind = [*self.name(facts.units[0], first, tuple(rest), 0)]
+            sure = sure and bool(behind)
+            for _, own, path, *_ in behind:
+                if own[0] == "class" and not path and own[1:] != kind:
+                    found += self.libraries(own[1:])
+                elif own[0] == "name" and not path:
+                    found.append(own[1])
+        found[:] = dict.fromkeys(found)
+        if not sure:  # not known yet
+            del self.ancestry[kind]
+        return found
 
     def field(self, unit, base, path, depth):
         """What methods of the class put into a field, looked up once for each unit."""
@@ -1116,6 +1167,53 @@ class Flow:
                     return found
         return None
 
+    def methods(self, kind, name):
+        """The unit of a method. Where a class only names it, those of its heirs."""
+        found = self.method(kind, name)
+        if found is None:
+            return []
+        unit = self.units[found]
+        marks = {
+            e[1][1].rpartition(".")[2]
+            for m in unit.decorators
+            for e in m
+            if e[1][0] == "name"
+        }
+        if "abstractmethod" not in marks and (
+            unit.sites
+            or unit.returns
+            or unit.effects
+            or self.language(unit).member is None
+        ):
+            return [found]
+        made, waiting, seen = {}, [unit.owner], set()
+        while waiting and len(made) < MAX_KINDS:
+            one = waiting.pop(0)
+            if one in seen:
+                continue
+            seen.add(one)
+            own = self.files[one[0]].classes[one[1]].methods.get(name)
+            if own and own != found:
+                made[own] = None
+            waiting += self.inherit(one)
+        return [*made] or [found]
+
+    def inherit(self, kind):
+        """The classes that are based on a class of the project."""
+        if self.heirs is None:
+            self.heirs = defaultdict(list)
+            for path, facts in self.files.items():
+                for name, known in facts.classes.items():
+                    for base in known.bases:
+                        target = self.project.resolve(path, base)
+                        if (
+                            target
+                            and target.path
+                            and (target.path, target.name) != (path, name)
+                        ):
+                            self.heirs[target.path, target.name].append((path, name))
+        return self.heirs.get(kind, [])
+
     def targets(self, unit, site, depth=0):
         """What a call reaches: (("unit", id) or ("name", name) or ("class", ...),
         entry of the object before the dot)."""
@@ -1151,10 +1249,10 @@ class Flow:
                 else:
                     found["name", "?." + path[-1]] = before
             elif base[0] == "new" and path:
-                method = self.method(base[1:], path[0]) if len(path) == 1 else None
-                if method:
+                methods = self.methods(base[1:], path[0]) if len(path) == 1 else []
+                for method in methods:
                     found["unit", method] = before
-                elif len(path) == 1:
+                if not methods and len(path) == 1:
                     found["name", "?." + path[-1]] = before
             elif base[0] == "param":
                 for target in self.handed(base, path):
@@ -1198,8 +1296,7 @@ class Flow:
                 elif own[0] == "unit" and not inner:
                     yield own
                 elif own[0] == "new" and len(inner) == 1:
-                    method = self.method(own[1:], inner[0])
-                    if method:
+                    for method in self.methods(own[1:], inner[0]):
                         yield "unit", method
 
     def examine(self, unit):
@@ -1347,7 +1444,24 @@ class Flow:
             for found, before in self.replaced(target, item, bound).items():
                 way = longer(before, step, *trail) if before else trail
                 add(result, found, way)
+        if callee.gives and not any(
+            i[1][0] in ("new", "name") and not i[0] for i in result
+        ):
+            for kind in callee.gives:
+                for item in self.written(callee, kind):
+                    add(result, item, ())
         return result
+
+    def written(self, unit, kind):
+        """What a function gives back by its written type, if that says something."""
+        for item in self.typed(unit, kind):
+            base = item[1]
+            if base[0] == "new":
+                yield item
+            elif base[0] == "name":
+                full = self.named(self.language(unit), base[1], item[2])
+                if full != base[1]:
+                    yield entry(("name", full))
 
     def handed_on(self, item):
         """What the callers of this function gave for a parameter that goes on."""
@@ -1408,8 +1522,9 @@ class Flow:
             full = self.named(rules, base[1], path)
             item = at, self.source(rules, full, None), (), exact, lead, clean
         elif base[0] == "new" and path and exact:
-            for inner in [*self.fields.get((base[1], base[2], path[0]), {})]:
-                yield from self.compose((at, None, path[1:], exact, lead, clean), inner)
+            unit = self.units[self.unit]
+            for inner in self.members(unit, base, path, 0):
+                yield from self.compose((at, None, (), exact, lead, clean), inner)
         yield item
 
     def make(self, unit, site, kind, args, named):
@@ -1764,6 +1879,8 @@ class Flow:
         key = sink.rule, end.path, end.line, column
         known = self.found.get(key)
         question = PARTNER if signed and not sink.check else sink.check
+        if base[1] == "stored" and not question:
+            question = STORED
         rank = question is not None, len(way), way[0].line
         if (
             known is not None
@@ -1801,6 +1918,8 @@ def reaches(part, exact, lead):
         return exact and not lead
     if part == TEXT:
         return True
+    if part == COMMAND:
+        return SQL.match(lead) is not None
     if part == HOST:
         if not lead:
             return True
