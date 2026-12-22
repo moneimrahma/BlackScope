@@ -70,14 +70,18 @@ OLD_SUITES = "Go uses this list for TLS 1.2 and older only."
 class Following(Flow):
     """groups remembers the settings objects that get their groups later on.
 
-    parsed holds the calls that read a token of any kind, and checked says whether
-    the file limits the kinds it accepts.
+    checking holds the functions that look at the algorithm of a token themselves.
     """
 
     def __init__(self, rules):
         super().__init__(rules)
         self.groups = set()
-        self.parsed, self.checked = set(), False
+        self.checking, self.inside = set(), None
+
+    def _body(self, local, defaults):
+        self.inside = id(local.node)
+        super()._body(local, defaults)
+        self.inside = None
 
     def _field(self, base, name, node):
         """crypto.MD5.New() uses the constant, so it is not an unused name."""
@@ -90,7 +94,10 @@ class Following(Flow):
             for name in named.keys() & SETTINGS:
                 asked = Asked(self, places[name], "", None, [named[name]], {}, {})
                 METHODS[f":{name}"](asked)
-        return super()._library(function, node, args, named, places)
+        found = super()._library(function, node, args, named, places)
+        if function.name in TYPES and function.name not in self.rules.calls:
+            return made_by_hand(function.name, args, named)
+        return found
 
     def _class(self, node):
         """Fields keep what the first pass learned, although it was set further down."""
@@ -107,8 +114,6 @@ def analyze(path, content):
     nodes = reader.file()
     flow = Following(RULES)
     uses = flow.run(nodes)
-    if flow.checked:
-        uses = [use for use in uses if use not in flow.parsed]
     problem = NESTED if reader.nested else BROKEN if reader.broken else flow.problem
     return Analysis(LANGUAGE, uses + directives(reader), flow.hints(), problem)
 
@@ -217,7 +222,7 @@ def single(rule):
 def loaded(purpose=None):
     def rule(asked):
         asked.hint(asked.api.rpartition(".")[0], LOADED_KEY, LOADED)
-        return pair(Thing(KEY, None, data={"loaded": True}))
+        return pair(Thing(KEY, None, data={}))
 
     return rule
 
@@ -345,6 +350,17 @@ def typed(asked):
     return merged(*found)
 
 
+def made_by_hand(name, args, named):
+    """ecdsa.PublicKey{Curve: elliptic.P256()} or ed25519.PrivateKey(data)"""
+    if args and things(args[0]):
+        return args[0]
+    kind, algorithm, data = TYPES[name]
+    uses = [use for item in things(named.get("Curve"), CURVE) for use in item.uses]
+    for use in uses:
+        use.loose = False
+    return Thing(kind, algorithm, tuple(uses), dict(data))
+
+
 def asserted(asked):
     """key.(*rsa.PrivateKey) shows the kind of a key that was loaded."""
     found = []
@@ -354,7 +370,7 @@ def asserted(asked):
         if named := METHOD_TYPES.get(option.name):
             asked.api = option.name
             asked.found(named)
-            asked.flow.checked = True
+            asked.flow.checking.add(asked.flow.inside)
         elif option.name in TYPES:
             kind, algorithm, data = TYPES[option.name]
             item = Thing(kind, algorithm, data=dict(data))
@@ -390,7 +406,7 @@ def compared(asked):
         for text in [*(names if refs else ()), *texts]:
             if named := catalog.jose(text):
                 asked.found(named)
-                asked.flow.checked = True
+                asked.flow.checking.add(asked.flow.inside)
 
 
 # TLS
@@ -807,7 +823,6 @@ def token_field(field, purpose, read=catalog.jose):
         if not asked.given(0, field):
             return
         asked.api += f".{field}"
-        asked.flow.checked = True
         for key in things(asked.value(1, "Key")):
             for use in key.uses:
                 use.purposes.add(purpose)
@@ -820,22 +835,49 @@ def token_field(field, purpose, read=catalog.jose):
     return rule
 
 
-def valid_methods(rule):
-    def limited(asked):
-        asked.flow.checked = True
-        return rule(asked)
+PARSER = "go.token-parser"
+CHECKED = "go.token-check"
 
-    return limited
+
+def limited(uses):
+    """What WithValidMethods returns."""
+    return Thing(CHECKED)
+
+
+def is_limited(values):
+    parts = [
+        part
+        for value in values
+        for part in (value.values if isinstance(value, Seq) else [value])
+    ]
+    return any(things(part, CHECKED) for part in parts)
+
+
+def token_parser(asked):
+    """jwt.NewParser(jwt.WithValidMethods(...)) or jwt.Parser{ValidMethods: ...}"""
+    if asked.given(name="ValidMethods"):
+        token_field("ValidMethods", SIGNATURE)(asked)
+    known = asked.given(name="ValidMethods") or is_limited(asked.args)
+    return Thing(PARSER, data={"limited": known})
 
 
 def parsed_token(index):
     """jwt.Parse(text, key function). The key shows the algorithm if it is visible."""
 
     def rule(asked):
+        finders = [o for o in options(asked.value(index)) if isinstance(o, Local)]
+        parser = thing(asked.owner)
+        if parser:
+            asked.api = f"{JWT[0]}.Parser.{asked.api.rpartition('.')[2]}"
+        limits = (
+            parser
+            and parser.data["limited"]
+            or is_limited(asked.args[index + 1 :])
+            or any(id(o.node) in asked.flow.checking for o in finders)
+        )
         returned = [
             part
-            for option in options(asked.value(index))
-            if isinstance(option, Local)
+            for option in finders
             for result in options(option.result)
             if isinstance(result, Seq)
             for part in result.values[:1]
@@ -847,9 +889,8 @@ def parsed_token(index):
         if any(is_bytes(option) for part in returned for option in options(part)):
             # Only HMAC takes plain bytes as its key.
             asked.report("HMAC")
-        elif not keys:
-            use = asked.found(Named(UNKNOWN, SIGNATURE, note=NAMED_BY_DATA))
-            asked.flow.parsed.add(use)
+        elif not keys and not limits:
+            asked.found(Named(UNKNOWN, SIGNATURE, note=NAMED_BY_DATA))
 
     return rule
 
@@ -1659,9 +1700,10 @@ CALLS = {
             ),
             (
                 "WithValidMethods",
-                valid_methods(by_text(catalog.jose, 0, SIGNATURE)),
+                by_text(catalog.jose, 0, SIGNATURE, result=limited),
             ),
-            ("Parser", token_field("ValidMethods", SIGNATURE)),
+            ("Parser", token_parser),
+            ("NewParser", token_parser),
             ("Parse", parsed_token(1)),
             ("ParseWithClaims", parsed_token(2)),
             ("ParseRSAPrivateKeyFromPEM", made("RSA")),
@@ -1681,6 +1723,8 @@ CALLS = {
     },
     **{f"{name}.Alg": named_method for name in TOKENS if ".SigningMethod" in name},
     "go.token.SignedString": signed_token,
+    f"{PARSER}.Parse": parsed_token(1),
+    f"{PARSER}.ParseWithClaims": parsed_token(2),
     **{
         f"{path}.{name}": rule
         for path in JOSE

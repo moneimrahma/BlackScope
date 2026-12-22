@@ -121,6 +121,20 @@ func keys() {
             ["P-224", "P-256", "P-384", None, None],
         )
 
+    def test_keys_made_by_hand(self):
+        entries = self.check("""
+func f() {
+	public := ecdsa.PublicKey{
+		Curve: elliptic.P256(), X: x, Y: y} //= ECDSA q sign
+	ecdsa.VerifyASN1(&public, digest, sig)
+	rsa.VerifyPSS(&rsa.PublicKey{N: n, E: 65537}, crypto.SHA256, digest, sig, nil) //= RSA q sign
+	ed25519.PrivateKey(data).Sign(nil, text, crypto.Hash(0)) //= Ed25519 q sign
+	key, _ := rsa.GenerateKey(rand.Reader, 2048) //= RSA q sign
+	crypto.Signer(key).Sign(rand.Reader, digest, crypto.SHA256)
+}
+""")
+        self.assertEqual(entries[0]["parameters"], {"curve": "P-256"})
+
     def test_dsa_and_old_ciphers(self):
         self.check("""
 func old() {
@@ -306,6 +320,17 @@ func f() {
 	jose.NewSigner(jose.SigningKey{jose.HS256, key}, nil)
 }
 """,
+    '"github.com/open-quantum-safe/liboqs-go/oqs"': """
+func f() {
+	kem := oqs.KeyEncapsulation{}
+	kem.Init("ML-KEM-768", nil) //= ML-KEM p exchange
+	defer kem.Clean()
+	signer := &oqs.Signature{}
+	signer.Init("ML-DSA-65", nil) //= ML-DSA p sign
+	var other oqs.Signature
+	other.Init(name, nil) //= unknown u sign
+}
+""",
     '"github.com/lestrrat-go/jwx/v3/jwa"; "github.com/lestrrat-go/jwx/v3/jwt"': """
 func f() {
 	jwt.Sign(token, jwt.WithKey(jwa.RS256(), key)) //= RSA q sign
@@ -367,6 +392,26 @@ func f() {
 	jwt.Parse(text, func(t *jwt.Token) (any, error) { return key, nil })""",
         ):
             self.check("func f() {" + body + "\n}")
+
+    def test_a_check_counts_for_its_own_call_only(self):
+        self.check("""
+func f(options []jwt.ParserOption) {
+	jwt.Parse(a, find, jwt.WithValidMethods([]string{"HS256"}))
+	jwt.Parse(b, find) //= unknown u sign
+	jwt.NewParser(jwt.WithValidMethods([]string{"HS256"})).Parse(a, find)
+	jwt.NewParser().ParseWithClaims(b, claims, find) //= unknown u sign
+	jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	parser := jwt.Parser{ValidMethods: []string{"RS256"}} //= RSA q sign
+	parser.Parse(a, find)
+	jwt.Parse(a, checked)
+	jwt.Parse(b, unchecked) //= unknown u sign
+}
+func checked(t *jwt.Token) (any, error) {
+	if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok { return nil, bad }
+	return key, nil
+}
+func unchecked(t *jwt.Token) (any, error) { return key, nil }
+""")
 
     def test_other_libraries(self):
         for imports, code in TOKENS.items():
