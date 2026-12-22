@@ -2020,6 +2020,7 @@ class Nest(Case):
             ("map", interceptor, ()),
             ("map", helper, ()),
             ("map", copies, ()),
+            ("map", copies.replace("!hidden.has(key)", 'key !== "passwordHash"'), ()),
             ("map", whole, seen),
             ("tap", interceptor, seen),
             ("map", logs, seen),
