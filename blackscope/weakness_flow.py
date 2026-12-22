@@ -98,6 +98,8 @@ SECONDS = 54
 FIRST = 42  # for the first turn, after which the results so far are worked out again
 # With more functions than this, those that nothing asks for are left aside.
 MANY = 4000
+MAX_SAME = 4  # methods of one name that a call may stand for when names alone decide
+COMMON = frozenset("document files query params search values router headers".split())
 MEMORY = crypto_registry.MEMORY * 3 // 4
 INPUT = "Input arrives here"
 PASSED = "It is handed to a function of the project"
@@ -354,6 +356,7 @@ class Flow:
         self.notes = {}  # what rules want to remember about a unit
         self.ancestry, self.heirs = {}, None
         self.models = 0  # that were looked at for the value under way
+        self.later = None  # {units to work on after those that input can get to}
         self.inputs = self.entries()
         for start in {r.starts for r in self.rules.values() if r.starts}:
             self.inputs |= start(self)
@@ -369,20 +372,35 @@ class Flow:
         test = {path: self.project.is_test(path) for path in self.files}
         units = sorted(self.sorted(), key=lambda key: (test[key[0]], key[1] > 0))
         self.order = {key: number for number, key in enumerate(units)}
+        self.limit, done, rest = FIRST, True, units
         self.bundled = {
             path for path, found in self.files.items() if bundled(path, found)
         }
         if len(units) > MANY:
-            self.aside = set(units) - self.first_needed()
-        self.limit = FIRST
-        done = self.settle([unit for unit in units if unit not in self.aside])
+            near = {
+                u for u in self.reached() | {(p, 0) for p in test} if not test[u[0]]
+            }
+            self.later, self.aside = self.first_needed(), set(units) - near
+            done = self.settle([unit for unit in units if unit in near])
+            rest = [u for u in units if u in self.later and u in self.aside]
+            self.later = None
+            self.aside.difference_update(rest)
+        if done:
+            done = self.settle(rest)
+        else:
+            for path in sorted({unit[0] for unit in rest}):
+                self.project.partial(path, "too-complex")
         self.limit, self.aside = SECONDS, set()
         if done:
             self.reporters |= {entry[0].id for entry in self.unclear()}
         if self.reporters and not self.full_up:
             needed, before = self.behind_results(), self.found
             self.forget()
-            if not self.settle([unit for unit in units if unit in needed]):
+            again = self.settle([unit for unit in units if unit in needed])
+            if not done:
+                # What appears only now rests on functions that were not worked on.
+                self.found = {k: v for k, v in self.found.items() if k in before}
+            if not again:
                 self.found = {**before, **self.found}
             elif done:
                 self.ask()
@@ -442,6 +460,64 @@ class Flow:
         return kept
 
     # Large projects
+
+    def reached(self):
+        """Functions that input can get to, as far as names tell. They come first, so
+        that what is left out if the time ends holds no input."""
+        named = defaultdict(list)
+        for key, unit in self.units.items():
+            named[unit.name.rpartition(".")[2]].append(key)
+        marks = {name: self.arriving(rules) for name, rules in self.rules.items()}
+        found, ways = {key[0] for key in self.inputs}, {}
+        for key, unit in self.units.items():
+            words, out = set(), set(self.called(unit))
+            if unit.outer and unit.outer[1]:
+                out.add(unit.outer)
+            values = [*unit.vars.values()]
+            for site in unit.sites:
+                values += (site.func, *(v for v, _ in site.args), *site.named.values())
+                for _, _, path, *_ in site.func:
+                    if path and len(known := named.get(path[-1], ())) <= MAX_SAME:
+                        out.update(known)
+            for value in values:
+                words |= self.words(value)
+                for _, base, path, *_ in value:
+                    out |= self.standing(unit, base, path)
+            if not words.isdisjoint(marks.get(self.files[key[0]].language, ())):
+                found.add(key)
+            ways[key] = out
+        waiting = [*found]
+        while waiting:
+            new = {key for key in ways.get(waiting.pop(), ()) if key in self.units}
+            waiting += new - found
+            found |= new
+        return found
+
+    def standing(self, unit, base, path):
+        """The functions that a name stands for, or a variable that holds them."""
+        value = NOTHING
+        if base[0] == "unit":
+            return {base[1]}
+        if base[0] == "var":
+            value = self.units[base[1]].vars.get(base[2], NOTHING)
+        elif base[0] == "name" and isinstance(base[1], str):
+            target = self.resolve(unit, ".".join((base[1], *path)))
+            facts = target and target.path and self.files.get(target.path)
+            if facts and target.name in facts.names:
+                return {(target.path, facts.names[target.name])}
+            if facts:
+                name = target.name.partition(".")[0]
+                value = facts.units[0].vars.get(name, NOTHING)
+        return {one[1][1] for one in value if one[1][0] == "unit"}
+
+    @staticmethod
+    def arriving(rules):
+        """Words of the names under which input comes, apart from very common ones."""
+        found = {"addEventListener"}
+        for name in rules.sources:
+            if name[0] != "~":
+                found.update(re.split(r"[./]", name.replace("()", "")))
+        return {word for word in found if len(word) > 4 and word not in COMMON}
 
     def first_needed(self):
         """Files outside functions, and functions where input or a dangerous call is.
@@ -524,7 +600,10 @@ class Flow:
         """A dangerous call depends on a parameter, so whoever calls this matters."""
         unit = self.units[key]
         for one in self.named_by.get(unit.name.rpartition(".")[2], ()):
-            self.wake(one)
+            if self.later is None:
+                self.wake(one)
+            else:
+                self.later.add(one)
 
     # Text for a dangerous call made of a value that nobody can see arrive
 
@@ -545,6 +624,7 @@ class Flow:
                 front = lead.replace(UNKNOWN, "").strip(" \"'`(")
                 if (
                     CALLED in path
+                    or path[-1:] == ("stack",)  # of an error: nobody sets it
                     or sink.check
                     or sink.part not in (ANY, WORDED)
                     or not reaches(sink.part, True, lead)
@@ -1973,6 +2053,8 @@ class Flow:
                 for given in value
                 for item in (given, *self.handed_on(given))
                 if item[1][0] in WRITTEN and item[1][0] != "const" and item[3]
+                # request.params is input of this call only
+                if all(one[1][0] != "input" for one in self.normal_name(item))
             }
             self.grow(self.facts, (target, number), facts, "facts", target, number)
         self.use("returns", target)
@@ -2374,7 +2456,8 @@ class Flow:
     def argument(self, sink, spec, args, named):
         """The entries of one argument that the rule is about."""
         if spec == EVERY:
-            values = [value for value, _ in args] + [*named.values()]
+            values = [self.inside(v) if spread else v for v, spread in args]
+            values += named.values()
             path = ()
         else:
             first, *path = spec.split(".") if isinstance(spec, str) else [spec]
