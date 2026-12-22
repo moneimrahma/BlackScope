@@ -45,6 +45,7 @@ MAX_NUMBER = 1 << 32
 MAX_WANTED = 50
 MAX_INNER = 3
 MAX_ADDED = 10
+MAX_TESTS = 100
 # After a third of them the objects of a class share their fields, for the whole file.
 MAX_STEPS = 3_000_000
 MAX_TOGETHER = 600_000  # for a file with parts of others
@@ -236,11 +237,16 @@ class Block(Node):
 
 @dataclass(slots=True, eq=False)
 class Branch(Node):
-    """first runs, then at most one of the paths. complete: exactly one of them."""
+    """first runs, then at most one of the paths. complete: exactly one of them.
+
+    tests: what has to hold for each path, see Tests. None if that is not known, and
+    ELSE for the path that runs if no other one does.
+    """
 
     first: list = field(default_factory=list)
     paths: list = field(default_factory=list)
     complete: bool = False
+    tests: tuple = ()
 
 
 @dataclass(slots=True, eq=False)
@@ -536,6 +542,82 @@ CHANGED = Lit(object())
 ENOUGH = 2048
 
 
+def _same(left, right):
+    kinds = {type(left.value), type(right.value)}
+    return left.value == right.value if len(kinds) == 1 else None
+
+
+def _less(left, right):
+    kinds = {type(left.value), type(right.value)}
+    return left.value < right.value if kinds == {int} else None
+
+
+def _opposite(compare):
+    def opposite(left, right):
+        held = compare(left, right)
+        return None if held is None else not held
+
+    return opposite
+
+
+def _more(left, right):
+    return _less(right, left)
+
+
+# The path of a Branch that runs if no other one does.
+ELSE = ("else",)
+SAME = ("==", "===", "!=", "!==")
+COMPARES = {
+    **dict.fromkeys(("==", "==="), _same),
+    **dict.fromkeys(("!=", "!=="), _opposite(_same)),
+    "<": _less,
+    ">": _more,
+    "<=": _opposite(_more),
+    ">=": _opposite(_less),
+}
+
+
+def _places(option):
+    """The ids of the calls that passed a value."""
+    if isinstance(option, (Rows, Seq)):
+        return option.places
+    place = getattr(option, "place", None)
+    return () if place is None else (id(place),)
+
+
+def _only(option, calls):
+    places = _places(option)
+    return bool(places) and all(place in calls for place in places)
+
+
+def _constant(value):
+    """The name of a constant of an enum in Java, see enum in crypto_java_syntax."""
+    named = value.values.get("name()0") if isinstance(value, Rows) else None
+    if named is None or not isinstance(named[0], Local):
+        return None
+    body = named[0].node.body
+    known = len(body) == 1 and isinstance(body[0], Return)
+    return body[0].value.value if known and isinstance(body[0].value, Const) else None
+
+
+def _named(node, name):
+    return isinstance(node, Name) and node.name == name
+
+
+def _tested(test):
+    """The names in a test."""
+    found, waiting = {}, [test]
+    while waiting and len(found) < MAX_EARLY:
+        kind, *rest = waiting.pop() or ("",)
+        if kind in ("and", "or"):
+            waiting += rest[0]
+        elif kind == "not":
+            waiting += rest
+        else:
+            found.update((n.name, None) for n in rest if isinstance(n, Name))
+    return found
+
+
 def stripped(value):
     if value is KEPT:
         return None
@@ -814,6 +896,63 @@ class Asked:
         return self.report(algorithm, purpose, signature_hash=weak or strong)
 
 
+class Tests:
+    """What the conditions of a file compare, by the node that a reader made of them.
+
+    A test is ("is", node), ("not", test), ("and", tests), ("or", tests) or a sign
+    with two nodes, such as ("<", node, node). None is one that nobody can judge.
+    """
+
+    def __init__(self):
+        self.known = {}
+
+    def add(self, node, test):
+        self.known[id(node)] = node, test
+        return node
+
+    def of(self, node):
+        if id(node) in self.known:
+            return self.known[id(node)][1]
+        if isinstance(node, (Name, Attr)):
+            return "is", node
+        if isinstance(node, Other) and node.quiet and len(node.items) == 1:
+            return self.of(node.items[0])
+        if isinstance(node, Call) and isinstance(node.func, Attr) and node.args:
+            equal = (
+                node.func.name.partition("()")[0] == "equals" and len(node.args) == 1
+            )
+            return self.pair("==", node.func.base, node.args[0]) if equal else None
+        return None
+
+    def flat(self, signs, items):
+        """a < 1 && b, as the parts and the signs between them"""
+        if len(items) != len(signs) + 1:
+            return None  # such as instanceof, which has a type behind it
+        for sign, name in (("||", "or"), ("&&", "and")):
+            if sign in signs:
+                parts, start = [], 0
+                for end in [n for n, s in enumerate(signs) if s == sign] + [len(signs)]:
+                    parts.append(self.flat(signs[start:end], items[start : end + 1]))
+                    start = end + 1
+                return name, parts
+        if not signs:
+            return self.of(items[0])
+        return self.pair(signs[0], *items) if len(signs) == 1 else None
+
+    def inside(self, node):
+        while isinstance(node, Other) and node.quiet and len(node.items) == 1:
+            if id(node) in self.known:
+                break
+            node = node.items[0]
+        return node
+
+    def pair(self, sign, left, right):
+        left, right = self.inside(left), self.inside(right)
+        plain = isinstance(left, (Name, Attr, Const))
+        known = plain and isinstance(right, (Name, Attr, Const))
+        return (sign, left, right) if known and sign in COMPARES else None
+
+
 class Flow:
     """Go through one file to learn its names, and again until nothing new is learned.
 
@@ -871,6 +1010,7 @@ class Flow:
     def _clear(self):
         """Know nothing yet about the values in the file."""
         self.steps, self.uses, self.earlier = 0, {}, {}
+        self.sizes = {}  # of each generator that one call has made, in this pass
         self.module, self.types, self.members, self.objects = {}, {}, {}, {}
         # blind: methods that are called on objects nobody knows, by name.
         self.index, self.blind = {}, set()
@@ -908,6 +1048,7 @@ class Flow:
                 break
             self.again = False
             self.earlier, self.uses, self.later = self.uses, {}, deque()
+            self.sizes = {}
             self.told, self.mentioned, self.picking = {}, Mentions(), False
             # What fields hold in some object of a class, in this pass and the one before.
             self.mixed = {}, self.mixed[0]
@@ -1116,6 +1257,13 @@ class Flow:
                 use.note = f"{use.note} {ANY_OBJECT}" if use.note else ANY_OBJECT
             use.api, use.algorithm, use.possible = api, named.algorithm, {}
             use.sites = set()
+        elif use.algorithm == named.algorithm:
+            size, known = (
+                p.get("key_bits") for p in (named.parameters, use.parameters)
+            )
+            if size is not None and (known is None or size < known):
+                # The same call on another path, with a smaller size.
+                use.parameters["key_bits"] = size
         if picked:
             self._possible(use, api, named)
         use.sites.add(self.site // LINES)
@@ -1429,11 +1577,117 @@ class Flow:
 
     def _branch(self, node):
         self.statements(node.first)
-        paths = [self._path(body, (), None) for body in node.paths]
+        begin = [self._holding(test) for test in self._conditions(node)]
+        begin += [()] * (len(node.paths) - len(begin))
+        bodies = [*node.paths]
+        if len(begin) > len(bodies) and begin[-1]:
+            bodies.append([])  # what is left if no path runs
+        begins = zip(bodies, begin, strict=False)
+        paths = [self._path(body, start, None) for body, start in begins]
         ends = [end for _, end, _ in paths if end is not None]
-        if not node.complete:
+        if not node.complete and len(bodies) == len(node.paths):
             ends.append({})
         self._merge([changes for changes, _, _ in paths], ends)
+
+    @staticmethod
+    def _conditions(node):
+        """What holds in each path, and at the end what does if none of them runs."""
+        if not any(node.tests) or len(node.tests) != len(node.paths):
+            return []
+        known = [test for test in node.tests if test is not ELSE]
+        others = "not", ("or", known[:MAX_TESTS])
+        found, before = [], []
+        for test in node.tests:
+            if test is ELSE:
+                found.append(others)
+            else:
+                found.append(("and", [test, ("not", ("or", before[-MAX_EARLY:]))]))
+                before.append(test)
+        return found if node.complete else [*found, others]
+
+    def _holding(self, test):
+        """The names that can only have some of their values if this test holds.
+
+        If a call of this function gave one of the others, what it gave as the other
+        parameters does not get here either.
+        """
+        found, gone = {}, set()
+        for name in _tested(test):
+            scope = next((s for s in self.scopes[self.base :] if name in s), None)
+            old = options(scope[name]) if scope is not None else ()
+            if name in self.outer or not old:
+                continue
+            self.steps += len(old)
+            kept = [o for o in old if self._holds_for(test, name, o) is not False]
+            if len(kept) == len(old):
+                continue
+            found[name] = scope, kept
+            here = {place for o in kept for place in _places(o)}
+            gone.update(p for o in old for p in _places(o) if p not in here)
+        calls = self.current.calls if self.current is not None else ()
+        gone = gone.intersection(calls)
+        if gone:
+            scope = self.scopes[self.base]
+            for name, _ in self.current.node.parameters:
+                known = found.get(name, (scope, options(scope.get(name))))[1]
+                kept = [o for o in known if not _only(o, gone)]
+                if len(kept) < len(known) and name not in self.outer:
+                    found[name] = scope, kept
+        return [(s, name, self._some(s[name], k)) for name, (s, k) in found.items()]
+
+    @staticmethod
+    def _some(value, kept):
+        if len(kept) < 2:
+            return kept[0] if kept else None
+        return replace(value, options=tuple(kept))
+
+    def _holds_for(self, test, name, option):
+        """Whether a test holds if a name has this value. None if that is not known."""
+        self.steps += 1
+        if test is None:
+            return None
+        kind, *rest = test
+        if kind == "not":
+            held = self._holds_for(rest[0], name, option)
+            return None if held is None else not held
+        if kind in ("and", "or"):
+            stops, known = kind == "or", True
+            for part in rest[0]:
+                held = self._holds_for(part, name, option)
+                if held is stops:
+                    return stops
+                known = known and held is not None
+            return not stops if known else None
+        if kind == "case":
+            constant = _constant(self._tested_value(rest[0], name, option))
+            if constant:
+                return constant == rest[1].name
+            kind = "=="
+        values = [self._tested_value(node, name, option) for node in rest]
+        if None in values:
+            return None
+        if any(isinstance(value, Rows) for value in values):
+            known = [_constant(value) for value in values]
+            if kind not in SAME or None in known:
+                return None
+            if known[0] == known[1] and values[0] is not values[1]:
+                return None
+            return (known[0] == known[1]) is not kind.startswith("!")
+        return bool(values[0].value) if kind == "is" else COMPARES[kind](*values)
+
+    def _tested_value(self, node, name, option):
+        """A plain value or a constant of an enum. None if there are several, or if a
+        caller can have given one that nobody knows."""
+        if _named(node, name):
+            value = option
+        elif isinstance(node, Name) and any(
+            node.name in scope for scope in self.scopes[max(self.base, 1) :]
+        ):
+            return None
+        else:
+            value = self.value(node)
+        plain = isinstance(value, Lit) and type(value.value) in (bool, int, str)
+        return value if plain or _constant(value) else None
 
     def _try(self, node):
         if not node.last:
@@ -2475,12 +2729,30 @@ class Flow:
                 for key, (value, place) in found if isinstance(option, Rows) else ():
                     self._store_field(option, key, value, place, holder)
 
+    @staticmethod
+    def _apart(value, seq):
+        """Whether a value is small and does not hold this list, or it would never end."""
+        waiting, seen = [(value, 0)], 0
+        while waiting:
+            value, depth = waiting.pop()
+            for option in options(value):
+                if not isinstance(option, (Rows, Seq)):
+                    continue
+                held = option.values
+                inner = [v for v, _ in held.values()] if type(held) is dict else held
+                seen += 1 + len(inner)
+                if option is seq or depth == MAX_INNER or seen > MAX_WANTED:
+                    return False
+                waiting += [(item, depth + 1) for item in inner]
+        return True
+
     def grow(self, lists, more, moves):
         """Add entries to a list. If that depends on a condition, a new one can stand at
         any place after those that were written, and the last one of these can be last."""
         for seq in options(lists) if more else ():
             if not isinstance(seq, Seq):
                 continue
+            more = [value if self._apart(value, seq) else None for value in more]
             own = len(seq.values) if seq.own is None else seq.own
             seq.own = own = 0 if moves else own
             seq.added += len(more)

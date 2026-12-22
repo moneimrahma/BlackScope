@@ -135,14 +135,9 @@ class JavaScriptFlow(Flow):
             super()._return(node)
 
     def report(self, api, named, place, **more):
-        """One call can get several option objects. The weakest size and hash count."""
+        """One call can get several option objects. The weakest hash counts."""
         use = super().report(api, named, place, **more)
         if use.algorithm == named.algorithm:
-            size, known = (
-                p.get("key_bits") for p in (named.parameters, use.parameters)
-            )
-            if size is not None and (known is None or size < known):
-                use.parameters["key_bits"] = size
             if named.parameters.get("signature_hash") in WEAK_HASHES:
                 use.parameters["signature_hash"] = named.parameters["signature_hash"]
         return use

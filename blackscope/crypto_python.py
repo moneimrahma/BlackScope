@@ -10,6 +10,7 @@ from . import crypto_catalog as catalog
 from .crypto_analysis import BROKEN, DEFAULT, LOADED_KEY, PROGRAM, Analysis
 from .crypto_catalog import CERTIFICATE, EXCHANGE, SIGNATURE, UNKNOWN, Named
 from .crypto_flow import (
+    ELSE,
     Adjust,
     Assign,
     Attr,
@@ -37,6 +38,7 @@ from .crypto_flow import (
     Rules,
     Seq,
     Table,
+    Tests,
     Thing,
     Try,
     Typed,
@@ -65,6 +67,10 @@ FILLED = {
 }
 # What describes a field in such a class, instead of being its default.
 FIELDS = {"field", "Field", "attrib", "ib"}
+SIGNS = {
+    **{ast.Eq: "==", ast.Is: "==", ast.NotEq: "!=", ast.IsNot: "!="},
+    **{ast.Lt: "<", ast.LtE: "<=", ast.Gt: ">", ast.GtE: ">="},
+}
 OPERATORS = {ast.Add: "+", ast.Mult: "*", ast.LShift: "<<", ast.Sub: "-"}
 
 
@@ -82,6 +88,7 @@ class Reader:
         self.inner = {}
         self.inside = None  # the class whose body is read
         self.outward = []  # names that the function being read sets outside itself
+        self.tests = Tests()
 
     def place(self, line, offset):
         """Count characters. The syntax tree counts bytes."""
@@ -126,7 +133,8 @@ class Reader:
             first.append(self.read(node.test))
             paths.append(self.many(node.body))
         paths.append(self.many(node.orelse))
-        return Branch(first=first, paths=paths, complete=True)
+        tests = *map(self.tests.of, first), ELSE
+        return Branch(first=first, paths=paths, complete=True, tests=tests)
 
     def _For(self, node):
         each = Index(base=self.read(node.iter))
@@ -156,7 +164,24 @@ class Reader:
         last = node.cases[-1]
         every = isinstance(last.pattern, ast.MatchAs) and last.pattern.pattern is None
         complete = every and last.guard is None
-        return Branch(first=[self.read(node.subject)], paths=paths, complete=complete)
+        subject = self.read(node.subject)
+        tests = [self.matched(subject, case) for case in node.cases]
+        tests = (*tests[:-1], ELSE) if complete else tests
+        return Branch(first=[subject], paths=paths, complete=complete, tests=(*tests,))
+
+    def matched(self, subject, case):
+        """What has to hold for a case with plain values."""
+        found, waiting = [], [case.pattern]
+        while waiting:
+            pattern = waiting.pop()
+            if isinstance(pattern, ast.MatchOr):
+                waiting += pattern.patterns
+            elif isinstance(pattern, ast.MatchValue):
+                value = self.read(pattern.value)
+                found.append(self.tests.pair("==", subject, value))
+            else:
+                return None
+        return ("or", found) if case.guard is None else ("and", [("or", found), None])
 
     def _Raise(self, node):
         items = Other(items=self.many([node.exc, node.cause]))
@@ -207,7 +232,14 @@ class Reader:
         return Either(items=[Other(items=[self.read(node.test)]), chosen])
 
     def _BoolOp(self, node):
-        return Either(items=self.many(node.values))
+        found = Either(items=self.many(node.values))
+        kind = "and" if isinstance(node.op, ast.And) else "or"
+        return self.tests.add(found, (kind, [*map(self.tests.of, found.items)]))
+
+    def _UnaryOp(self, node):
+        found = Other(items=self.parts(node))
+        opposite = isinstance(node.op, ast.Not) and self.tests.of(found.items[-1])
+        return self.tests.add(found, ("not", opposite) if opposite else None)
 
     def _BinOp(self, node):
         operator = OPERATORS.get(type(node.op))
@@ -280,7 +312,10 @@ class Reader:
     _Nonlocal = _Global
 
     def _Compare(self, node):
-        return Other(items=self.many([node.left, *node.comparators]), quiet=True)
+        items = self.many([node.left, *node.comparators])
+        signs = [SIGNS.get(type(sign)) for sign in node.ops]
+        test = self.tests.pair(signs[0], *items) if len(signs) == 1 else None
+        return self.tests.add(Other(items=items, quiet=True), test)
 
     def _MatchValue(self, node):
         return Other(items=[self.read(node.value)], quiet=True)

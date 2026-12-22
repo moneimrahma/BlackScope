@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 
 from .crypto_analysis import BROKEN, NESTED
 from .crypto_flow import (
+    ELSE,
     Adjust,
     Assign,
     Attr,
@@ -31,6 +32,7 @@ from .crypto_flow import (
     Other,
     Return,
     Table,
+    Tests,
     Try,
     Typed,
 )
@@ -154,6 +156,7 @@ class Reader:
         self.unclear = self.nested = False
         self.made = 0  # compound assignments, such as +=
         self.inside, self.wide = 0, []  # inner blocks, and the var names in them
+        self.tests = Tests()
         self.cases = {}  # case and default by id: the node, whether it is default
         self.labels = {}  # of several labels for one statement, the last stands for all
         self.last = 0  # finally blocks around this place
@@ -766,7 +769,8 @@ class Reader:
                 paths.append([self.body(end)])
                 height, complete = max(height, self.height), True
                 break
-        node = Branch(first=tests, paths=paths, complete=complete)
+        known = [*map(self.tests.of, tests), ELSE][: len(paths)]
+        node = Branch(first=tests, paths=paths, complete=complete, tests=(*known,))
         return self.low(node, height + 1)
 
     def _for(self, end):
@@ -888,18 +892,32 @@ class Reader:
         height = max(height, self.height)
         if not isinstance(body, Block):
             return self.low(Block(body=[test, body], always=True), height + 1)
-        tests, groups, complete = [test], [], False
+        on = test.items[0] if len(test.items) == 1 else None
+        tests, groups, complete, known = [test], [], False, []
         for node in body.body:
             if id(node) in self.cases:
                 complete = complete or self.cases[id(node)][1]
                 tests.append(node)
                 if not groups or groups[-1]:
                     groups.append([])
+                    known.append([])
+                known[-1].append(self.meant(on, node))
             else:
                 (groups[-1] if groups else tests).append(node)
-        node = Branch(first=tests, paths=self.falling(groups), complete=complete)
+        known = tuple(ELSE if ELSE in some else ("or", some) for some in known)
+        paths = self.falling(groups)
+        node = Branch(first=tests, paths=paths, complete=complete, tests=known)
         body.body, body.leaves = [node], True
         return self.low(body, height + 2)
+
+    def meant(self, on, case):
+        """What has to hold for a case, or ELSE for the default."""
+        if self.cases[id(case)][1]:
+            return ELSE
+        value = case.items[0]
+        if isinstance(on, Const) and on.value is True:
+            return self.tests.of(value)
+        return on and self.tests.pair("==", on, value)
 
     def falling(self, groups):
         """The statements of each case, with those of the next ones up to a break."""
@@ -1314,7 +1332,11 @@ class Reader:
         height = self.height
 
         def finish():
-            kept.append(self.joined(run, used) if used else run[0])
+            if used:
+                node = self.joined(run, used)
+                kept.append(self.tests.add(node, self.compared(run, used)))
+            else:
+                kept.append(run[0])
 
         for mark, item in zip(marks, items[1:], strict=True):
             if LEVEL[mark] == level:
@@ -1332,6 +1354,15 @@ class Reader:
             kept, self.height = [Other() for _ in kept], 0
         return kept, open_marks
 
+    def compared(self, items, used):
+        """What has to hold for items between these marks, see Tests."""
+        if len(used) > 1:
+            return None
+        (mark,) = used
+        if mark in ("||", "&&"):
+            return "or" if mark == "||" else "and", [*map(self.tests.of, items)]
+        return self.tests.pair(mark, *items) if len(items) == 2 else None
+
     @staticmethod
     def joined(items, used):
         place = items[0].line, items[0].column
@@ -1346,7 +1377,7 @@ class Reader:
 
     def operand(self, end, keys=True):
         """Marks in front, a value, and what is called or read on it."""
-        what, plain, changes = self.what, True, False
+        what, plain, changes, start = self.what, True, False, self.i
         while self.i < end:
             word = what[self.i]
             if word in PREFIXES and what[self.i + 1] not in (",", ")", ":", "=>"):
@@ -1363,11 +1394,11 @@ class Reader:
         node = self.chain(self.primary(end), first, end, keys=keys)
         if changes:
             node = self.low(Adjust(target=node), self.height + 1)
-        return (
-            node
-            if plain
-            else self.low(Other(items=[node], quiet=True), self.height + 1)
-        )
+        if plain:
+            return node
+        test = self.tests.of(node) if what[start:first] == ["!"] else None
+        node = self.tests.add(Other(items=[node], quiet=True), test and ("not", test))
+        return self.low(node, self.height + 1)
 
     def primary(self, end):
         what, i = self.what, self.i

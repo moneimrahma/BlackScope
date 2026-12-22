@@ -559,16 +559,23 @@ def initialize(asked):
             return owner
         owner.data["settings"] = [*kept, new]
         flow._put(owner.data, "now", new)
-        _settle(owner, dropped)
+        _settle(flow, owner, dropped)
     return owner
 
 
-def _settle(owner, dropped=()):
+def _settle(flow, owner, dropped=()):
     """Give the uses of a generator what its settings say, and say if one is unsure."""
     settings, noted = owner.data["settings"], owner.data.get("noted")
     for use in owner.uses if noted else ():
         use.note = (use.note or "").removesuffix(ANY_OBJECT).rstrip() or None
     settle(owner.uses, [s.data for s in settings], [s.data for s in dropped])
+    for use in owner.uses:
+        # The same call can run on several paths, and make a generator on each.
+        sizes = flow.sizes.setdefault(id(use), {})
+        sizes[id(owner)] = owner, use.parameters.get("key_bits")
+        least = min((s for _, s in sizes.values() if s), default=None)
+        if least is not None:
+            use.parameters["key_bits"] = least
     owner.data["noted"] = any(setting.unsure for setting in settings)
     for use in owner.uses if owner.data["noted"] else ():
         if not (use.note or "").endswith(ANY_OBJECT):
@@ -604,7 +611,7 @@ def generators(flow, value):
     return found
 
 
-def handed(owner):
+def handed(flow, owner):
     """A key is made, or something else gets the generator: its settings count now."""
     fresh = [s for s in options(owner.data.get("now")) if not s.used]
     known = owner.data.get("settings", ())
@@ -612,12 +619,12 @@ def handed(owner):
         setting.used = True
     if missing := [s for s in fresh if s not in known]:
         owner.data["settings"] = [*known, *missing]
-        _settle(owner)
+        _settle(flow, owner)
 
 
 def generates(asked):
     if isinstance(asked.owner, Thing):
-        handed(asked.owner)
+        handed(asked.flow, asked.owner)
     return same(PAIR)(asked)
 
 

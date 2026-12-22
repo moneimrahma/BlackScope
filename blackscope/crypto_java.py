@@ -56,7 +56,7 @@ class _Flow(Flow):
         """Every argument and result comes by here."""
         super()._loose_reference(value, node)
         for generator in generators(self, value):
-            handed(generator)
+            handed(self, generator)
 
 
 def wants(path, head):

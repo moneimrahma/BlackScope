@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 
 from .crypto_analysis import BROKEN, COMPLEX, NESTED
 from .crypto_flow import (
+    ELSE,
     Adjust,
     Assign,
     Attr,
@@ -33,6 +34,7 @@ from .crypto_flow import (
     Other,
     Return,
     Table,
+    Tests,
     Try,
 )
 from .crypto_outline import children
@@ -333,6 +335,7 @@ class Reader:
         self.made = []
         self.method = None
         self.side, self.chosen = [], []
+        self.tests = Tests()
         self.enums, self.words = set(), frozenset(self.texts)
         self.declared = {
             self.texts[i + 1]
@@ -1204,17 +1207,18 @@ class Reader:
     def _if(self, end):
         self.at += 1
         branch = Branch(first=self.condition(end))
-        path = []
+        path, tested = [], branch.first
         while True:
+            branch.tests += (self.tests.of(tested[0]) if tested else None,)
             branch.paths.append(path + self.body(end))
             if not self.accept("else", end):
                 return [branch]
             if self.text() != "if" or self.at >= end:
                 branch.paths.append(self.body(end))
-                branch.complete = True
+                branch.complete, branch.tests = True, (*branch.tests, ELSE)
                 return [branch]
             self.at += 1
-            path = self.condition(end)
+            path = tested = self.condition(end)
 
     def _while(self, end):
         self.at += 1
@@ -1378,16 +1382,18 @@ class Reader:
         close = self.closing(self.at, end)
         self.at += 1
         self.chosen.append(name)
-        paths = []
+        paths, on = [], branch.first[0].items[0] if branch.first else None
         if self.enter(close):
             body = []
             while self.at < close:
                 start = self.at
                 if self.text() in ("case", "default"):
-                    branch.complete |= self.is_default(close)
-                    body = []
+                    last = self.is_default(close)
+                    branch.complete |= last
+                    body, first = [], self.at + 1
                     arrow = self.label(close, body)
-                    paths.append((body, arrow))
+                    test = ELSE if last else self.meant(on, first, self.at - 1)
+                    paths.append((body, arrow, test))
                     if arrow and self.text() not in ("{", "throw"):
                         value = self.expression(close)
                         self.semicolon(close)
@@ -1400,7 +1406,7 @@ class Reader:
                     self.at += 1
         self.depth -= 1
         self.chosen.pop()
-        branch.paths = self.fall_through(paths)
+        branch.paths, branch.tests = self.fall_through(paths)
         self.at = min(close + 1, end)
         return whole
 
@@ -1414,8 +1420,8 @@ class Reader:
     @staticmethod
     def fall_through(paths):
         """What runs in each case, with the cases below it until one ends."""
-        found, following = [], []
-        for body, arrow in reversed(paths):
+        found, following, tests = [], [], []
+        for body, arrow, test in reversed(paths):
             last = body
             while last and isinstance(last[-1], Block) and last[-1].always:
                 last = last[-1].body
@@ -1424,7 +1430,24 @@ class Reader:
             if body or not following:
                 following = [body, *following][:MAX_FALLS]
                 found.append([node for part in following for node in part])
-        return found[::-1]
+                tests.append([])
+            tests[-1].append(test)
+        known = (ELSE if ELSE in some else ("or", some) for some in reversed(tests))
+        return found[::-1], tuple(known)
+
+    def meant(self, on, start, end):
+        """What has to hold for "case A, B": plain values, or constants of an enum."""
+        found = []
+        for index in range(start, end, 2):
+            kind, after = self.kinds[index], self.text(index + 1)
+            if after not in (",", "->", ":") or not (kind in "sn" or self.word(index)):
+                return None
+            if kind in "sn":
+                value = Const(value=self.tokens.values[index])
+                found.append(self.tests.pair("==", on, value))
+            else:
+                found.append(("case", on, Name(name=self.texts[index])))
+        return "or", found
 
     def label(self, end, body):
         """Skip "case x, y ->". Return whether an arrow follows, not a colon."""
@@ -1599,7 +1622,8 @@ class Reader:
                 for part in parts
             ]
             return Call(func=Name(name=CONCAT), args=terms)
-        return Other(items=[self.quiet(item) for item in items])
+        found = Other(items=[self.quiet(item) for item in items])
+        return self.tests.add(found, self.tests.flat(signs, items))
 
     def cast(self, end):
         """The type in parentheses before a value: its first and last place."""
@@ -1626,12 +1650,13 @@ class Reader:
         return None
 
     def unary(self, end):
-        casts, signs, changes = [], False, False
+        casts, marks, changes = [], [], False
         node = None
         while self.at < end:
             text = self.text()
             if self.kinds[self.at] == "o" and text in ("+", "-", "!", "~", "++", "--"):
-                signs, changes = True, text in ("++", "--")
+                marks.append(text)
+                changes = text in ("++", "--")
                 self.at += 1
             elif text == "(" and not self.is_lambda(self.at, end):
                 cast = self.cast(end)
@@ -1647,9 +1672,11 @@ class Reader:
         if node is None:
             self.fail()
             return None
-        if signs:
+        if marks:
+            test = self.tests.of(node) if marks == ["!"] else None
             node = Adjust(target=node) if changes else node
-            return Other(items=[self.quiet(node)])
+            found = Other(items=[self.quiet(node)])
+            return self.tests.add(found, test and ("not", test))
         return self.typed(node, *casts[0]) if casts else node
 
     def primary(self, end):
