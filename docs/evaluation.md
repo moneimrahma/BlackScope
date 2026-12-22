@@ -152,8 +152,8 @@ These are new in scorer 2, on the same output. Scorer 1 did not check them:
 
 Both ran on a Linux x86-64 cloud machine with 2 CPUs and Python 3.12.3. Counts by
 class and problem are in [`evaluation/results`](../evaluation/results), one file for
-each set and scorer. The raw
-held-out output is 3.4 MB and is not in the repository. Its SHA-256 is
+each set and scorer. The raw held-out output is 3.4 MB and is not in the repository.
+Its SHA-256 is
 `d5d31297689d60405dfbe3315390bc70d049d9cd7cebe59b7ea4d77d5823210c`.
 
 There were no misses, so there are no implementation defects, label errors or
@@ -186,7 +186,7 @@ unless that version breaks something. Reasons for caution:
 **The held-out set is now public.** Later runs on it are regression checks, not
 blind evaluation. A new claim about unseen findings needs a new set.
 
-**Regression check on the 0.3 candidate**, commit `45864677ec11fbc243e7e5f030307ea5dbdfa93a`,
+**Regression check on the 0.3 candidate**, commit `67583400950523c7b28e5ccdea5928228910d61c`,
 scorer 2, adapter 2: no misses in the held-out set, and no process or connection in
 13/13 scenarios. The development set shows a loss. Useful text kept is 12/14, because
 `max_tokens: 4096` followed by more text loses the number and the rest of the line.
@@ -246,7 +246,7 @@ except in the row for permission and files, where the tests were not broken agai
 | Secrets written in other ways than in these cases, or encoded in an output | Only the forms in `test_findings_redaction.py`. The review above found more. |
 | How much ordinary text is lost next to a secret, if one word is left | `test_text_around_a_secret_survives` |
 | Severity, conflicts and history in Markdown, and item text in SARIF | `test_saved_examples_are_what_the_command_writes_now` |
-| Ruling 12: items once listed apart stay apart | `test_native_separated_items_stay_separate` |
+| Ruling 12: items once listed apart stay apart | `test_native_separated_items_stay_separate`, for shared categories and moved results. Not tested for a shared partial fingerprint. |
 | Ruling 13: one fingerprint at two places | `test_one_fingerprint_twice_in_a_run_is_suspected` |
 | Ruling 14: confirming must name evidence | `test_action_requirements_and_atomic_groups` |
 | Ruling 15: work on a duplicate counts when its target is closed | `test_work_on_a_duplicate_counts_against_closing_its_target` |
