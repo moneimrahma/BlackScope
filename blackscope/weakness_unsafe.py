@@ -116,7 +116,7 @@ DEVELOPMENT_ENV = re.compile(
 )
 DEVELOPMENT_FOLDER = re.compile(r"(?i)(?:^|/)(?:dev|development|local)/")
 TEST_FILE = re.compile(
-    r"(?i)(?:^|.*/)(?:(?:[a-z0-9]+[-_])*tests?(?:[-_][a-z0-9]+)*|__\w+__|testing|testing[-_]support|factories|[\w-]*fixtures?(?:__)?|integration|[\w-]*test[-_]?utils?|__tests__|__mocks__|spec|specs|testdata|fixtures|(?:[a-z0-9]+[-_])*e2e(?:[-_][a-z0-9]+)*|"
+    r"(?i)(?:^|.*/)(?:_*(?:[a-z0-9]+[-_])*tests?(?:[-_][a-z0-9]+)*|__\w+__|testing|testing[-_]support|factories|[\w-]*fixtures?(?:__)?|integration|[\w-]*test[-_]?utils?|__tests__|__mocks__|spec|specs|testdata|fixtures|(?:[a-z0-9]+[-_])*e2e(?:[-_][a-z0-9]+)*|"
     r"cypress|playwright)/.*|(?:.*/)?(?:test[-_][^/]*|[^/]*_test\.py|tests?\.py|(?-i:test[A-Z])\w*\.[cm]?[jt]sx?|conftest\.py|"
     r"[^/]*[.-][a-z]{0,10}(?:test|spec|stories|mock|bench)\.[cm]?[jt]sx?|mocks?\.[^/]*|[\w-]*test[-_]utils?\.[^/]*|[\w.-]*fixtures?\.[^/]*|"
     r"(?:vitest|jest|playwright|cypress)(?:[._-]?setup)?\.[^/]*)"
@@ -136,7 +136,7 @@ PEOPLE = frozenset("authentication authenticate permission middleware".split())
 TRACES = re.compile(r"(?i)stack_?trace|traceback|debug")
 LOOSENS = frozenset(
     "insecure unauthorized bypass skip ignore allow untrusted signed verify strict "
-    "validation validate loopback localhost local no".split()
+    "validation validate loopback localhost local no auto".split()
 )
 SHOWS = frozenset("sample samples example examples preview mock dummy fixture".split())
 ANSWERS = re.compile(
@@ -153,7 +153,7 @@ SESSION = frozenset(
 )
 # A cookie about signing in that opens nothing.
 NO_SESSION = frozenset(
-    "csrf xsrf theme redirect method last status state hint return visitor".split()
+    "csrf xsrf theme redirect method last status state hint return visitor public".split()
 )
 REQUESTS = frozenset(
     "get post put patch delete head options request stream client asyncclient session "
@@ -415,6 +415,8 @@ class Look:
     def fallback(self, node):
         """The second value of os.environ.get(name, value) and what works like it."""
         name = self.dotted(node.func)
+        if re.fullmatch(r"env(?:\.\w+)?", name) and "default" in node.named:
+            return node.named["default"]
         if name in (
             "os.environ.get",
             "os.getenv",
@@ -622,7 +624,9 @@ class Look:
     def live(self, nodes):
         """Whether a condition asks where the program runs."""
         for node in walk(nodes):
-            if isinstance(node, (Name, Attr)) and LIVE.fullmatch(node.name):
+            if isinstance(node, (Name, Attr)) and (
+                LIVE.fullmatch(node.name) or "debug" in secrets.words(node.name)
+            ):
                 return True
             if isinstance(node, Const) and isinstance(node.value, str):
                 if node.value in ("production", "development") or TRACES.search(
@@ -1308,6 +1312,8 @@ class Look:
     def unsafe_option(self, rows):
         for name in ("rejectUnauthorized", "strictSSL"):
             if name in rows and self.fixed(rows[name]) is False:
+                if self.fixed(rows.get("requestCert")) is False:
+                    continue  # A server that asks visitors for no certificate.
                 if self.once("strict", self.strict):
                     question = "Which servers get this choice, and is the strict one the default?"
                     self.add("certificate-check-off", rows[name], CHECK, question)
@@ -1805,7 +1811,8 @@ class Look:
                 if self.web():
                     self.add("error-details-shown", node, FOUND)
             elif (
-                isinstance(node, Attr)
+                not self.python
+                and isinstance(node, Attr)
                 and node.name == "stack"
                 and re.search(
                     r"(?i)^(?:e|err|error|ex|exception|\w*error)$",

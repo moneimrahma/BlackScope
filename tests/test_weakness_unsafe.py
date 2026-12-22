@@ -273,6 +273,7 @@ class Secrets(Case):
         for path, text in (
             ("a.ts", 'const s = process.env.JWT_SECRET || "dev";'),
             ("a.ts", 'const { JWT_SECRET = "dev" } = process.env;\nsign(JWT_SECRET);'),
+            ("a.py", 'app.secret_key = env.str("SECRET_KEY", default="abc")'),
             ("a.py", 'import os\ns = os.environ.get("SECRET_KEY", "dev")'),
         ):
             with self.subTest(text=text):
@@ -340,6 +341,7 @@ class Settings(Case):
             with self.subTest(text=text):
                 self.one(text, "tls.certificate-check", path=path)
         self.silent("https.request({ rejectUnauthorized: true });")
+        self.silent("serve({ requestCert: false, rejectUnauthorized: false });")
         self.one(
             "f(strict ? { rejectUnauthorized: true } : { rejectUnauthorized: false });",
             "tls.certificate-check",
@@ -425,6 +427,7 @@ class Settings(Case):
         self.silent('res.cookie("theme", "dark");')
         self.silent('res.cookie("token_state", "active");')
         self.silent('res.cookie("login_method", t);')
+        self.silent('res.cookie("session_public_key", t);')
         script = 'import Cookies from "js-cookie";\nCookies.set("{}", t);'
         self.one(script.format("session_id"), "cookie.httpOnly", "check")
         self.one(script.format("auth_token"), "cookie.httpOnly")
@@ -505,6 +508,8 @@ class Settings(Case):
     def test_debug(self):
         flask = "from flask import Flask\napp = Flask(__name__)\n"
         self.one(flask + "app.run(debug=True)", "debug", "check", "a.py")
+        fast = "from fastapi import FastAPI\nif in_debug_mode():\n    app = FastAPI(debug=True)"
+        self.silent(fast, "a.py")
         main = 'if __name__ == "__main__":\n    app.run({})'
         self.one(flask + main.format("debug=True"), "debug", "check", "a.py")
         host = 'debug=True, host="0.0.0.0"'
@@ -527,6 +532,7 @@ class Settings(Case):
     def test_stack_traces(self):
         self.one("res.status(500).json({ stack: err.stack });", "error.stack")
         self.silent("console.error(err.stack);")
+        self.silent("def f(error):\n    return str(error.stack)", "a.py")
         self.silent("process.send({ stack: err.stack });")
         self.silent(
             'res.json({ stack: process.env.NODE_ENV === "production" ? null : err.stack });'
@@ -535,6 +541,7 @@ class Settings(Case):
     def test_tests_and_samples(self):
         text = 'res.cookie("session", t);\nf({ rejectUnauthorized: false });'
         self.silent(text, "src/app.test.ts")
+        self.silent(text, "src/_smoke_tests/app.ts")
         self.one(
             'const password = "@PASSWORD@";', "secret.value", "check", "examples/a.ts"
         )
