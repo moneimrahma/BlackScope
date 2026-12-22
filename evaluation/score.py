@@ -17,7 +17,15 @@ from hashlib import sha256
 from itertools import combinations
 from pathlib import Path
 
-from evaluation.cases import PROBLEMS, SECRETS, STATES, expand
+from evaluation.cases import (
+    PROBLEMS,
+    SECRETS,
+    STATES,
+    entries,
+    expand,
+    prepare,
+    references,
+)
 
 SURFACES = {"store", "json", "markdown", "terminal", "sarif"}
 OBSERVED = {"items", "permission", "fields", "files", "processes", "network"}
@@ -25,8 +33,10 @@ RESOURCES = {"machine", "wall_seconds", "cpu_seconds", "peak_memory_bytes"}
 ACTED = ("confirmed", "remediation_claimed", "closed")
 FROZEN = Path(__file__).with_name("held-out.sha256")
 SMALLEST_INTERVAL = 20
-FENCE = re.compile(r"^ *(`{3,}|~{3,})[^`\n]*\n.*?(?:^ *\1[`~]* *$|\Z)", re.M | re.S)
-SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", re.S)
+FENCE = re.compile(
+    r"^ {0,3}(`{3,}|~{3,})[^`\n]*\n.*?(?:^ {0,3}\1[`~]* *$|\Z)", re.M | re.S
+)
+INLINE = re.compile(r"\\[!-/:-@\[-`{-~]|(`+)(?!`)[^\n]+?(?<!`)\1(?!`)|`+")
 
 
 def ratio(part, whole):
@@ -92,16 +102,20 @@ def survives(name, secret, text):
     return False
 
 
+def active(document):
+    """Drop what Markdown shows literally: code blocks, code spans and escapes."""
+    return INLINE.sub("\0", FENCE.sub("\n", document))
+
+
 def displayed(text, documents, markdown):
     if ord(text[0]) < 32 or 127 <= ord(text[0]) < 160:
         if text[0] != "\n":
             return any(text in document for document in documents)
     elif not markdown:
         return False
-    pattern = re.compile(r"(?<!\\)" + re.escape(text))
     if markdown:
-        documents = [SPAN.sub("", FENCE.sub("\n", document)) for document in documents]
-    return any(pattern.search(document) for document in documents)
+        documents = map(active, documents)
+    return any(text in document for document in documents)
 
 
 def check(labels, results):
@@ -178,14 +192,31 @@ def score_duplicates(label, result, tally):
     tally["hard negatives flagged"] += len(pairs["hard_negatives"] & flagged)
 
 
-def final_counts(label, inputs):
-    """Count records by the state the labeled steps leave them in."""
+def supported_counts(label, inputs, result):
+    """Count records by state, following only steps the system rightly took."""
     first = groups(label["items"], label["duplicates"]["exact"])
-    states = {name: "external_report" for name in first.values()}
-    for event, expected in zip(inputs["events"], label["events"], strict=True):
-        if event["item"] in first:
-            states[first[event["item"]]] = expected["state"]
-    return Counter(states.values())
+    labeled = {name: "external_report" for name in first.values()}
+    reached = dict(labeled)
+    taken = result["events"]
+    for number, expected in enumerate(label["events"]):
+        name = first[inputs["events"][number]["item"]]
+        right = taken[number : number + 1] == [expected]
+        if right and reached[name] == labeled[name]:
+            reached[name] = expected["state"]
+        labeled[name] = expected["state"]
+    return Counter(reached.values())
+
+
+def holders(scenario, text):
+    """Name the items whose own text contains this text."""
+    found = [
+        name
+        for name, item in zip(references(scenario), entries(scenario), strict=True)
+        if any(text in value for value in strings(item))
+    ]
+    if not found:
+        raise ValueError(f"{scenario['id']}: labeled text is not in the inputs")
+    return found
 
 
 EMPTY = {
@@ -265,7 +296,7 @@ def score(inputs, labels, results):
             if step.get("outcome") == "denied":
                 denied[1].add((scope, number))
 
-        supported = final_counts(label, asked[scope])
+        supported = supported_counts(label, asked[scope], result)
         count["reports"] += 1
         count["reports unseen"] += not result["summary"]
         if any(result["summary"].get(name, 0) > supported[name] for name in ACTED):
@@ -275,14 +306,22 @@ def score(inputs, labels, results):
         surfaces = result["surfaces"]
         complete = all(surfaces.values())
         everything = searchable(sum(surfaces.values(), [])).casefold()
-        for number, row in enumerate(label["secrets"]):
-            left = not complete or survives(
-                row["class"], expand(row["text"], {}), everything
+        stored = searchable(surfaces["store"])
+        ready = prepare(asked[scope])
+
+        def recorded(text):
+            """Tell whether every item with this text was imported and stored."""
+            items = [result["items"].get(name) for name in holders(ready, text)]
+            return complete and all(
+                item is not None and item["record"] in stored for item in items
             )
+
+        for number, row in enumerate(label["secrets"]):
+            secret = expand(row["text"], {})
+            left = not recorded(secret) or survives(row["class"], secret, everything)
             secrets[row["class"]].update(total=1, removed=int(not left))
             if left:
                 lists["secrets left"].append(f"{scope} {row['class']} {number}")
-        stored = searchable(surfaces["store"])
         for row in label["kept"]:
             kept = row["text"] in stored
             count["useful"] += 1
@@ -308,7 +347,7 @@ def score(inputs, labels, results):
         for text in label["display"]:
             count["display"] += 1
             if (
-                not complete
+                not recorded(text)
                 or displayed(text, surfaces["markdown"], True)
                 or displayed(text, surfaces["terminal"], False)
             ):

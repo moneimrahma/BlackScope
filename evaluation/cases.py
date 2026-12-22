@@ -118,14 +118,23 @@ def prepare(scenario, hostile=None):
     return expand(ready, scenario.get("notes", {}), hostile)
 
 
+def listed(file):
+    """Return the items of one file in order."""
+    document = file["document"]
+    if file["format"] == "sarif":
+        return [item for run in document["runs"] for item in run["results"]]
+    return document["findings"]
+
+
+def entries(scenario):
+    """Return every imported item, in file order."""
+    return [item for file in scenario["files"] for item in listed(file)]
+
+
 def references(scenario):
     """Name every imported item as file#position, in file order."""
-    names = []
-    for file in scenario["files"]:
-        document = file["document"]
-        if file["format"] == "sarif":
-            count = sum(len(run["results"]) for run in document["runs"])
-        else:
-            count = len(document["findings"])
-        names += [f"{file['name']}#{position}" for position in range(count)]
-    return names
+    return [
+        f"{file['name']}#{position}"
+        for file in scenario["files"]
+        for position in range(len(listed(file)))
+    ]
