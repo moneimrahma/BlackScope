@@ -11,6 +11,8 @@ NAME = "access"
 SCHEMAS = (".prisma", ".sql")
 WHAT = {
     "changes-without-sign-in": "This route changes stored records, and no sign-in check was seen on the way there.",
+    "starts-program-without-sign-in": "This route starts a program with what the visitor sent, and no sign-in check was seen on the way there.",
+    "writes-file-without-sign-in": "This route writes or deletes a file with what the visitor sent, and no sign-in check was seen on the way there.",
     "reads-without-sign-in": "This route reads private records, and no sign-in check was seen on the way there.",
     "check-without-effect": "The sign-in check stands above the route decorator, so it does not run for this route.",
     "reads-record-of-others": "An id from the request chooses the record, and the signed-in user is not compared with its owner.",
