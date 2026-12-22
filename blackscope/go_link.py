@@ -124,6 +124,10 @@ EITHER = {
     )
     for name in names.split()
 }
+BUILDERS = (
+    *("github.com/Masterminds/squirrel.", "xorm.io/", "github.com/go-xorm/xorm."),
+    "github.com/doug-martin/goqu.",
+)
 SWAPPED = {"<=": "<", ">": "<", ">=": "<"}
 
 
@@ -729,8 +733,8 @@ class Lower:
         if name in ("strings.HasPrefix", "strings.Contains", "strings.TrimLeft"):
             text = node.args[1].value if isinstance(node.args[-1], go.Text) else None
             return f"{name}>{about(text)}" if text else name
-        if name in EITHER:
-            position = EITHER[name]
+        if name in EITHER or name.startswith(BUILDERS):
+            position = EITHER.get(name, 0)
             kind = node.args[position].type if position < len(node.args) else None
             if self.world.under(kind) != go_types.STRING:
                 return f"{name}>object"

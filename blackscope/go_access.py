@@ -1,0 +1,722 @@
+"""What each route of a Go web application checks, and which records it touches.
+
+Every function that a request passes is read with a few labels on its values: "asked"
+came from the request, "user" says who is signed in, "address" is an address that a
+visitor can write into a header, "failed" is an error that the function was given. The
+result is one Facts for each route. access judges them, the same way for every language.
+"""
+
+import re
+from dataclasses import dataclass, field
+
+from . import go_routes
+from . import go_syntax as go
+from .access import Facts, Operation, Place, model, words
+from .go_rules import SOURCES
+from .go_types import Func, Global, strip
+
+ASKED, USER, ADDRESS, FAILED = "asked", "user", "address", "failed"
+NOTHING = frozenset()
+MAX_DEPTH = 9
+MAX_LOOKS = 60_000
+MAX_PLACES = 60
+WHO = (
+    r"user|users|account|member|identity|principal|claims|uid|subject|auth|username|"
+    r"userid|viewer|actor|operator|session|token|login|admin"
+)
+# A key under which a middleware leaves who is signed in.
+IDENTITY = re.compile(rf"(?i)(?:^|[^a-z])(?:{WHO})(?:$|[^a-z])|user|claims|identity")
+GETS_USER = re.compile(
+    r"(?i)^(?:must_?)?(?:get|load|read|fetch|extract|require|check|find|the|my)?_?"
+    r"(?:(?:current|auth(?:enticated|ed|orized)?|logged_?in|signed_?in|session|request|"
+    r"ctx|context|jwt|token|login|active)_?"
+    r"(?:user|account|member|identity|principal|uid|claims|subject|username|person)\w{0,20}"
+    r"|(?:user|account|member|uid|claims|identity|principal|session)(?:_?(?:id|name|info))?"
+    r"_?(?:from|by|of|for|in)?_?(?:ctx|context|request|req|session|token|jwt|cookie|header)?)$"
+)
+OWNERS = re.compile(
+    r"(?i)^(?:(?:user|owner|author|creator|created_?by|account|customer|member|tenant|org|"
+    r"organi[sz]ation|workspace|team|patient|uploaded_?by|profile)_?(?:id|uid|uuid|name)?|"
+    r"uid|belongs_?to)$"
+)
+ROLES = frozenset(
+    "admin administrator admins role roles permission permissions perm perms privilege "
+    "privileges scope scopes superuser root staff moderator policy casbin enforce "
+    "enforcer rbac acl capability grant grants".split()
+)
+CHECKS = frozenset(
+    "auth authenticate authenticated authentication authenticator authorize authorized "
+    "authorization authorizer authz authn jwt session login logged protect protected "
+    "protector guard require required requires restrict restricted permission bearer "
+    "credential credentials apikey verify verified verifier access allowed signin token "
+    "oidc oauth identity admin role".split()
+)
+REFUSES = frozenset(
+    "unauthorized forbidden unauthenticated unauthorised notauthorized accessdenied "
+    "permissiondenied notloggedin".split()
+)
+REFUSED = re.compile(
+    r"(?i)unauthori[sz]ed|forbidden|unauthenticated|not_?auth|access_?denied|"
+    r"permission_?denied|not_?logged|login_?required|auth_?required|not_?allowed_?user"
+)
+SIGN_IN_PAGE = re.compile(r"(?i)(?:^|/)(?:log-?in|sign-?in|auth|session/new)(?:$|[/?#])")
+# Library middleware that refuses a request without a sign-in.
+SIGNS = re.compile(
+    r"gin-gonic/gin\.BasicAuth|echo/middleware\.(?:JWT|BasicAuth|KeyAuth)|echo-jwt\.|"
+    r"jwtauth\.Authenticator|chi/middleware\.BasicAuth|fiber/middleware/(?:basicauth|"
+    r"keyauth)\.New|(?:contrib|fiber)/jwt\.New|gin-jwt\.\S*MiddlewareFunc|"
+    r"jwt-middleware\.\S*(?:CheckJWT|Handler)|go-http-auth\.|csrf_never"
+)
+PROVES = (
+    *("crypto/hmac.Equal", "github.com/stripe/stripe-go/webhook.ConstructEvent"),
+    *("github.com/google/go-github/github.ValidatePayload", "crypto/hmac.New"),
+    *("github.com/google/go-github/github.ValidateSignature", "crypto/ed25519.Verify"),
+    *("crypto/rsa.VerifyPKCS1v15", "crypto/ecdsa.VerifyASN1"),
+    "github.com/stripe/stripe-go/webhook.ConstructEventWithOptions",
+    "github.com/svix/svix-webhooks/go.Webhook.Verify",
+)
+PARSES = re.compile(r"/(?:jwt|jwt-go)\.(?:Parser\.)?Parse(?:WithClaims)?$")
+FORWARDED = frozenset(
+    "x-forwarded-for x-real-ip x-client-ip true-client-ip x-forwarded forwarded".split()
+)
+LIMITS = frozenset(
+    "limit limiter ratelimit throttle attempt attempts brute lockout ban banned block "
+    "blocked bucket fail2ban failed allowlist".split()
+)
+SQL = re.compile(
+    r"(?is)\s*(?:with\s.*?\)\s*)?(select|insert|update|delete)\b"
+    r"(?:.*?\b(?:from|into)\s+|\s+(?:only\s+)?)[\x60\"\[]?([\w.]{1,80})"
+)
+WHERE = re.compile(r"(?is)\bwhere\b(.*)")
+COLUMN = re.compile(r"(?i)([a-z_][\w]*)[\x60\"\]]?\s*(?:=|\bin\b|<=>)")
+VERBS = {"select": "read", "insert": "create", "update": "update", "delete": "delete"}
+TEXTS = {
+    **dict.fromkeys(("Query", "QueryRow", "Exec", "Queryx", "QueryRowx", "MustExec"), 0),
+    **dict.fromkeys(("NamedExec", "NamedQuery", "Raw", "SQL", "Prepare", "Preparex"), 0),
+    **dict.fromkeys(("QueryContext", "QueryRowContext", "ExecContext", "Get"), 1),
+    **dict.fromkeys(("Select", "QueryxContext", "QueryRowxContext", "NewRaw"), 1),
+    **dict.fromkeys(("NamedExecContext", "PrepareContext", "PreparexContext"), 1),
+    **dict.fromkeys(("GetContext", "SelectContext"), 2),
+}
+DATABASES = ("database/sql.", "github.com/jmoiron/sqlx.", "github.com/jackc/pgx")
+ORMS = re.compile(r"(?:gorm|xorm)\.(?:DB|Session|Engine|EngineGroup)\.(\w+)$")
+ENDS = {
+    **dict.fromkeys("First Last Take Find Scan Rows Row Get Iterate FindInBatches".split(), "read"),
+    **dict.fromkeys(("Create", "CreateInBatches", "Insert", "InsertOne"), "create"),
+    **dict.fromkeys(("Save", "Updates", "Update", "UpdateColumn", "UpdateColumns"), "update"),
+    **dict.fromkeys(("FirstOrCreate",), "create"),
+    "Delete": "delete",
+}
+MONGO = re.compile(r"mongo\.Collection\.(\w+)$")
+MONGOS = {
+    **dict.fromkeys(("Find", "FindOne", "Aggregate"), "read"),
+    **dict.fromkeys(("InsertOne", "InsertMany"), "create"),
+    **dict.fromkeys(("UpdateOne", "UpdateMany", "ReplaceOne", "UpdateByID"), "update"),
+    **dict.fromkeys(("FindOneAndUpdate", "FindOneAndReplace"), "update"),
+    **dict.fromkeys(("DeleteOne", "DeleteMany", "FindOneAndDelete"), "delete"),
+}
+
+
+@dataclass(slots=True)
+class Seen:
+    """What one function does, with everything it calls."""
+
+    operations: list = field(default_factory=list)
+    signed: bool = False
+    role: bool = False
+    owner: bool = False
+    unsure: bool = False
+    verified: bool = False
+    named: bool = False  # it asks who is signed in
+    tokens: list = field(default_factory=list)
+    addresses: list = field(default_factory=list)
+    guards: list = field(default_factory=list)
+    gives: frozenset = NOTHING
+
+    def join(self, other, all_of_it=True):
+        for name in ("signed", "role", "owner", "unsure", "verified", "named"):
+            setattr(self, name, getattr(self, name) or getattr(other, name))
+        self.guards += [g for g in other.guards if g not in self.guards][:MAX_PLACES]
+        if all_of_it:
+            for name in ("operations", "tokens", "addresses"):
+                known = getattr(self, name)
+                known += [o for o in getattr(other, name) if o not in known]
+                del known[MAX_PLACES:]
+
+
+def tokens(name):
+    """The words of a name, and the name without spaces between them."""
+    parts = words(name)
+    return {*parts, "".join(parts)}
+
+
+def written(node, depth=0):
+    """The fixed text of an expression, also behind a constant or a format."""
+    if isinstance(node, go.Text):
+        return node.value or ""
+    if isinstance(node, go.Binary):
+        return "".join(written(item, depth) or " ? " for item in node.items)
+    if isinstance(node, (go.Ident, go.Select)) and isinstance(node.aim, Global):
+        entry = node.aim
+        values = entry.node.values
+        if depth < 3 and entry.index < len(values):
+            return written(values[entry.index], depth + 1)
+    if isinstance(node, go.Call) and node.aim == ("fmt.Sprintf",) and node.args:
+        return written(node.args[0], depth)
+    return ""
+
+
+class Reader:
+    def __init__(self, world):
+        self.world, self.known, self.active = world, {}, set()
+        self.looks = 0
+
+    # One function
+
+    def look(self, function, given=(), depth=0):
+        """Seen for a function whose parameters have these labels."""
+        key = function, tuple(given)
+        if key in self.known:
+            return self.known[key]
+        self.looks += 1
+        if depth > MAX_DEPTH or function in self.active or self.looks > MAX_LOOKS:
+            return Seen()
+        self.active.add(function)
+        body = Body(self, function, depth)
+        body.read(given)
+        self.active.discard(function)
+        if depth == 0 or not self.active:
+            self.known[key] = body.seen
+        elif self.looks < MAX_LOOKS:
+            self.known[key] = body.seen
+        return body.seen
+
+    def layer(self, item):
+        """Seen for one thing that a request passes."""
+        if isinstance(item, str):
+            return self.outside(item)
+        if isinstance(item[0], Func):
+            found = Seen()
+            for function in item[:4]:
+                found.join(self.look(function))
+            if not (found.signed or found.role) and CHECKS & tokens(item[0].name):
+                found.unsure = True
+            return found
+        closure, function = item
+        body = Body(self, function, 0)
+        body.closure(closure)
+        return body.seen
+
+    @staticmethod
+    def outside(name):
+        found = Seen()
+        last = tokens(name.rpartition("/")[2])
+        if SIGNS.search(name):
+            found.signed = True
+        elif CHECKS & last and not last & {"csrf", "cors"}:
+            found.unsure = True
+        elif name.startswith("?") and len(name) < 2:
+            found.unsure = True
+        return found
+
+
+class Body:
+    """Read the statements of one function with labels on its values."""
+
+    def __init__(self, reader, function, depth):
+        self.reader, self.function, self.depth = reader, function, depth
+        self.world = reader.world
+        self.names, self.seen = {}, Seen()
+        self.models = {}
+        self.tests = []
+
+    def place(self, node):
+        return Place(self.function.path if self.function else "", max(1, node.line))
+
+    def read(self, given):
+        function, number = self.function, 1
+        node = function.node
+        parameters = [n for n, _ in node.shape.parameters]
+        kinds = [*function.signature[1]]
+        if node.receiver:
+            parameters.insert(0, node.receiver[0])
+            kinds.insert(0, None)
+            if not given:
+                given = ()
+        for index, name in enumerate(parameters):
+            labels = given[index] if index < len(given) else NOTHING
+            if index < len(kinds) and kinds[index] == ("basic", "error"):
+                labels |= {FAILED}
+            if name in (None, "_"):
+                continue
+            self.names[number] = labels
+            number += 1
+        self.block(node.body or ())
+
+    def closure(self, node):
+        self.block(node.body)
+
+    # Statements
+
+    def block(self, nodes):
+        for node in nodes:
+            self.statement(node)
+
+    def statement(self, node):
+        if isinstance(node, go.Assign):
+            self.assign(node)
+        elif isinstance(node, go.Declare):
+            values = [self.labels(value) for value in node.values]
+            for index, number in enumerate(node.aim or ()):
+                if values:
+                    self.put(number, values[min(index, len(values) - 1)])
+        elif isinstance(node, go.If):
+            self.condition(node)
+        elif isinstance(node, go.Range):
+            base = self.labels(node.base)
+            for target in node.targets:
+                if isinstance(target.aim, int):
+                    self.put(target.aim, base)
+            self.block(node.body)
+        elif isinstance(node, go.Return):
+            for value in node.values:
+                self.seen.gives |= self.labels(value)
+            if node.values and any(self.refusal(v) for v in node.values):
+                self.refused(node, 401)
+        elif isinstance(node, go.Switch):
+            self.block(node.first)
+            subject = self.labels(node.subject)
+            for values, body in node.cases:
+                for value in values or ():
+                    subject |= self.labels(value)
+                self.tests.append((subject, self.said([node.subject, values])))
+                self.block(body)
+                self.tests.pop()
+        elif isinstance(node, go.TypeSwitch):
+            self.block(node.first)
+            labels = self.labels(node.subject)
+            for (_, body), number in zip(node.cases, node.aim or (), strict=False):
+                if number:
+                    self.put(number, labels)
+                self.tests.append((labels, set()))
+                self.block(body)
+                self.tests.pop()
+        elif isinstance(node, (go.Body, go.For)):
+            for name in ("first", "test", "body", "last"):
+                for item in go_routes.flat(getattr(node, name, None)):
+                    self.statement(item)
+        elif isinstance(node, go.Choose):
+            for entry, body in node.cases:
+                if entry is not None:
+                    self.statement(entry)
+                self.block(body)
+        elif isinstance(node, go.Later):
+            self.labels(node.call)
+        elif isinstance(node, go.Send):
+            self.labels(node.value)
+        elif not isinstance(node, (go.Jump, go.Type)):
+            self.labels(node)
+
+    def put(self, number, labels):
+        if isinstance(number, int):
+            self.names[number] = self.names.get(number, NOTHING) | labels
+
+    def assign(self, node):
+        values = [self.labels(value) for value in node.values]
+        for index, target in enumerate(node.targets):
+            labels = values[min(index, len(values) - 1)] if values else NOTHING
+            if isinstance(target, go.Ident):
+                kind = strip(target.type)
+                if kind == ("basic", "error") and labels:
+                    labels = labels - {ASKED}
+                self.put(target.aim, labels)
+                if node.values and len(node.values) == len(node.targets):
+                    self.models[target.aim] = self.table_of(node.values[index])
+            else:
+                self.labels(target)
+                root = target
+                while isinstance(root, (go.Select, go.Index)):
+                    root = root.base
+                if isinstance(root, go.Ident) and USER in labels:
+                    self.put(root.aim, labels)
+
+    def condition(self, node):
+        self.block(node.first)
+        labels = self.labels(node.test)
+        said = self.said([*node.first, node.test])
+        self.compared(node.test, node)
+        self.tests.append((labels, said))
+        self.block(node.body)
+        self.block(node.orelse)
+        self.tests.pop()
+
+    @staticmethod
+    def said(nodes):
+        """All words of the names in a test."""
+        found = set()
+        for node in go_routes.walk(nodes):
+            name = getattr(node, "name", None)
+            if name:
+                found |= tokens(name)
+            elif isinstance(node, go.Text) and node.value and len(node.value) < 60:
+                found |= tokens(node.value)
+        return found
+
+    def compared(self, test, node):
+        """The signed-in user is compared with a record or with what was asked for."""
+        for item in go_routes.walk([test]):
+            if isinstance(item, go.Binary) and item.operator in ("==", "!="):
+                left, right = (self.labels(i) for i in item.items[:2])
+                for one, other, there in (
+                    (left, right, item.items[1]),
+                    (right, left, item.items[0]),
+                ):
+                    if USER not in one or USER in other:
+                        continue
+                    name = getattr(there, "name", "")
+                    if ASKED in other or OWNERS.match(name or ""):
+                        self.seen.owner = True
+                        self.seen.guards.append(self.place(node))
+
+    # Refusals
+
+    def refusal(self, node):
+        """Whether an expression says that somebody may not do this."""
+        for item in go_routes.walk([node]):
+            name = getattr(item, "name", None)
+            if name and REFUSED.search(name):
+                return True
+            if isinstance(item, go.Number) and item.value in (401, 403):
+                return True
+        return False
+
+    def refused(self, node, status):
+        """A refusal. The tests around it say what it depends on."""
+        tests = self.tests
+        if not tests and self.function and not self.reader.active:
+            return
+        said = {word for _, words_ in tests for word in words_}
+        labels = frozenset().union(*(some for some, _ in tests)) if tests else NOTHING
+        if FAILED in labels and USER not in labels:
+            return  # it only puts an error into words
+        if said & {"csrf", "xsrf", "origin", "captcha"} or not tests:
+            return
+        name = tokens(self.function.name if self.function else "")
+        self.seen.guards.append(self.place(node))
+        if ROLES & said or status == 403 and ROLES & name:
+            self.seen.role = True
+        self.seen.signed = True
+        if status == 403 and USER in labels and ASKED in labels:
+            self.seen.owner = True
+
+    # Expressions
+
+    def labels(self, node):
+        if node is None:
+            return NOTHING
+        if isinstance(node, go.Ident):
+            if isinstance(node.aim, int):
+                return self.names.get(node.aim, NOTHING)
+            return NOTHING
+        if isinstance(node, go.Call):
+            return self.call(node)
+        if isinstance(node, go.Select):
+            return self.select(node)
+        if isinstance(node, go.Closure):
+            self.block(node.body)
+            return NOTHING
+        if isinstance(node, go.Index):
+            found = self.labels(node.base)
+            for key in node.keys:
+                found |= self.labels(key)
+                text = written(key) or getattr(key, "name", "")
+                kind = strip(node.base.type)
+                if IDENTITY.search(text) and self.holds(node.base, kind, found):
+                    found = frozenset((USER,))
+                elif isinstance(node.keys[0], go.Text) and FORWARDED & {text.lower()}:
+                    found |= {ADDRESS}
+            return found
+        if isinstance(node, go.Composite):
+            found = NOTHING
+            for key, value in node.rows:
+                if not isinstance(key, go.Ident):
+                    found |= self.labels(key)
+                found |= self.labels(value)
+            return found
+        found = NOTHING
+        for child in go_routes.children(node):
+            found |= self.labels(child)
+        return found
+
+    @staticmethod
+    def holds(base, kind, labels):
+        """A session, or the claims of a token that was checked."""
+        name = getattr(base, "name", "")
+        if USER in labels or name == "Values" and kind and kind[0] == "map":
+            return True
+        return bool(kind) and "jwt" in str(kind[1])
+
+    def select(self, node):
+        aim = node.aim
+        base = self.labels(node.base)
+        if isinstance(aim, tuple) and isinstance(aim[0], str) and aim[0] != "field":
+            name = aim[0]
+            if name + "()" in SOURCES:
+                return base | {ASKED}
+            if name == "net/http.Request.RemoteAddr":
+                return NOTHING
+            if name in ("net/http.StatusUnauthorized", "net/http.StatusForbidden"):
+                return NOTHING
+            if name.startswith("net/http.Request."):
+                return NOTHING
+        return base
+
+    def call(self, node):
+        aim, func = node.aim, node.func
+        base = NOTHING
+        if isinstance(func, go.Select):
+            base = self.labels(func.base)
+        elif not isinstance(func, go.Ident):
+            base = self.labels(func)
+        args = [self.labels(arg) for arg in node.args]
+        given = frozenset().union(*args) if args else NOTHING
+        self.status(node, func)
+        name = getattr(func, "name", "")
+        if not isinstance(aim, tuple) or not aim:
+            if name and CHECKS & tokens(name) and aim != "convert":
+                self.seen.unsure = self.seen.unsure or bool(self.tests) or not given
+            return base | given
+        if isinstance(aim[0], Func):
+            return self.own(node, aim, base, args, given, name)
+        return self.library(node, aim[0], base, args, given, name)
+
+    def status(self, node, func):
+        """c.JSON(401, ...), http.Error(w, "...", http.StatusForbidden) and the like."""
+        for arg in node.args:
+            value = None
+            if isinstance(arg, go.Number):
+                value = arg.value
+            elif isinstance(arg, (go.Select, go.Ident)) and isinstance(arg.aim, tuple):
+                value = STATUS.get(arg.aim[0])
+            if value in (401, 403):
+                self.refused(node, value)
+                return
+        name = getattr(func, "name", "") or ""
+        if REFUSED.search(name) and not name.startswith("Is"):
+            self.refused(node, 403 if "orbidden" in name else 401)
+        elif "edirect" in name and any(SIGN_IN_PAGE.search(written(a)) for a in node.args):
+            self.refused(node, 401)
+
+    def own(self, node, aim, base, args, given, name):
+        first = aim[0]
+        method = first.owner is not None and isinstance(node.func, go.Select)
+        labels = [base, *args] if method else args
+        shape = first.node.shape
+        if shape.variadic and len(args) > len(shape.parameters):
+            fixed = len(shape.parameters) - 1 + method
+            rest = frozenset().union(*labels[fixed:])
+            labels = [*labels[:fixed], rest]
+        gives = NOTHING
+        for function in aim[:4]:
+            found = self.reader.look(function, tuple(labels), self.depth + 1)
+            self.seen.join(found)
+            gives |= found.gives
+        text = " ".join(written(arg) for arg in node.args)
+        if GETS_USER.match(name) and ASKED not in given or (
+            IDENTITY.search(text) and USER in gives
+        ):
+            self.seen.named = True
+            return frozenset((USER,))
+        if self.tests and ADDRESS in given and LIMITS & tokens(name):
+            self.seen.addresses.append((self.place(node), "forwarded"))
+        if ROLES & tokens(name) and USER in base | given:
+            self.seen.role = self.seen.role or self.seen.signed
+        may = {"can", "may", "allowed", "access", "owns", "owner", "belongs", "permission"}
+        if may & tokens(name) and given & {USER, ASKED}:
+            self.seen.owner = True
+        return gives
+
+    def library(self, node, name, base, args, given, called):
+        both = base | given
+        if name.startswith("builtin."):
+            return given
+        if name + "()" in SOURCES:
+            if called == "Get" and node.args or called in ("GetHeader", "Header"):
+                if written(node.args[0]).lower() in FORWARDED:
+                    return frozenset((ASKED, ADDRESS))
+            return both | {ASKED}
+        text = written(node.args[0]) if node.args else ""
+        key = text or (getattr(node.args[-1], "name", "") if node.args else "")
+        if name == "net/http.Header.Get" and text.lower() in FORWARDED:
+            return frozenset((ASKED, ADDRESS))
+        if called in KEEPERS and self.keeps(name) and IDENTITY.search(key or ""):
+            self.seen.named = True
+            return frozenset((USER,))
+        if name in PROVES:
+            self.seen.verified = True
+        if name.endswith(".ParseUnverified"):
+            self.seen.tokens.append((self.place(node), "not-verified"))
+            return both
+        if PARSES.search(name) or name.startswith("github.com/coreos/go-oidc"):
+            self.seen.named = True
+            return frozenset((USER,))
+        if "session" in name.rpartition("/")[2].lower() and IDENTITY.search(
+            " ".join(written(arg) for arg in node.args)
+        ):
+            self.seen.named = True
+            return frozenset((USER,))
+        if ROLES & tokens(called) and self.tests or "casbin" in name:
+            self.seen.role = True
+        operation = self.operation(node, name, base, args, both)
+        if operation:
+            self.seen.operations.append(operation)
+            return both - {ASKED}
+        return both
+
+    @staticmethod
+    def keeps(name):
+        return name.startswith(
+            ("github.com/gin-gonic/gin.", "github.com/labstack/echo.", "context.")
+        ) or name.startswith(("github.com/gofiber/fiber.", "github.com/gorilla/context."))
+
+    # Stored records
+
+    def operation(self, node, name, base, args, both):
+        called = name.rpartition(".")[2]
+        if name.startswith(DATABASES) or called in ("Raw", "SQL") and ORMS.search(name):
+            position = TEXTS.get(called)
+            if name.startswith(DATABASES[2]) and position == 0:
+                position = 1
+            if position is None or position >= len(node.args):
+                return None
+            return self.sql(node, written(node.args[position]), args[position + 1 :])
+        if (found := ORMS.search(name)) and found[1] in ENDS:
+            return self.orm(node, ENDS[found[1]], both)
+        if (found := MONGO.search(name)) and found[1] in MONGOS:
+            table = getattr(node.func.base, "name", "") if node.func else ""
+            return self.made(node, MONGOS[found[1]], table, both, NOTHING)
+        return None
+
+    def sql(self, node, text, rest):
+        found = SQL.match(text)
+        if not found:
+            return None
+        both = frozenset().union(*rest) if rest else NOTHING
+        where = WHERE.search(text)
+        columns = COLUMN.findall(where[1]) if where else []
+        if any(OWNERS.match(column) for column in columns):
+            # A record is tied to an owner, unless all of it is what was asked for.
+            both |= {USER} if not rest or any(ASKED not in r for r in rest) else NOTHING
+        kind = VERBS[found[1].lower()]
+        table = found[2].rpartition(".")[2]
+        return self.made(node, kind, table, both if where else both - {ASKED}, columns)
+
+    def orm(self, node, kind, both):
+        table = ""
+        for part in self.parts(node):
+            if isinstance(part, go.Call) and part.args:
+                last = getattr(part.func, "name", "")
+                if last == "Table":
+                    table = written(part.args[0]) or table
+                elif last == "Model" or not table and part is node:
+                    table = self.table_of(part.args[0]) or table
+                if last in ("Where", "Not", "Or"):
+                    columns = COLUMN.findall(written(part.args[0]))
+                    named = any(OWNERS.match(column) for column in columns)
+                    if named and any(ASKED not in self.labels(a) for a in part.args[1:]):
+                        both |= {USER}
+        return self.made(node, kind, table, both, NOTHING)
+
+    def parts(self, node):
+        """The calls of a chain, from the end."""
+        for _ in range(40):
+            yield node
+            func = getattr(node, "func", None)
+            node = func.base if isinstance(func, go.Select) else None
+            if node is None:
+                return
+
+    def table_of(self, node):
+        """The name of the type of records that an expression holds."""
+        kind = strip(node.type)
+        for _ in range(4):
+            if kind and kind[0] in ("list", "pointer"):
+                kind = strip(kind[1])
+            elif kind and kind[0] == "map":
+                return ""
+        if kind and kind[0] == "named" and kind[1] in self.world.types:
+            return kind[1].rpartition(".")[2]
+        return ""
+
+    def made(self, node, kind, table, labels, _):
+        return Operation(
+            kind,
+            model(table),
+            self.place(node),
+            by_request=ASKED in labels,
+            tied=USER in labels,
+        )
+
+
+KEEPERS = frozenset(
+    "Get MustGet GetString GetInt GetInt64 GetUint GetUint64 Value Locals GetOk".split()
+)
+STATUS = {
+    "net/http.StatusUnauthorized": 401,
+    "net/http.StatusForbidden": 403,
+    "github.com/gofiber/fiber.StatusUnauthorized": 401,
+    "github.com/gofiber/fiber.StatusForbidden": 403,
+}
+
+
+def owned(world):
+    """Names of records that have a field for their owner."""
+    found = set()
+    for entry in world.types.values():
+        shape = entry.node.shape
+        if isinstance(shape, go.StructOf):
+            names = [name for name, *_ in shape.fields if name]
+            if any(OWNERS.match(name) for name in names) and any(
+                name.lower() in ("id", "uid", "uuid", "slug") or name.endswith("ID")
+                for name in names
+            ):
+                found.add(model(entry.node.name))
+    found.discard("")
+    return found
+
+
+def facts(world, found=None):
+    """One Facts for each route of the project."""
+    reader, result = Reader(world), []
+    for route in found if found is not None else go_routes.routes(world):
+        before, address, known = go_routes.chain(route)
+        whole = Seen()
+        for item in before:
+            whole.join(reader.layer(item), False)
+        *front, handler = route.layers or ["?"]
+        for item in front:
+            whole.join(reader.layer(item), False)
+        whole.join(reader.layer(handler))
+        name = ""
+        if not isinstance(handler, str) and isinstance(handler[0], Func):
+            name = handler[0].name
+        result.append(
+            Facts(
+                framework=route.framework,
+                method=route.method,
+                place=Place(route.path or "?", max(1, route.line)),
+                pattern=address,
+                name=name,
+                language="go",
+                operations=whole.operations,
+                signed=whole.signed,
+                role=whole.role,
+                owner=whole.owner,
+                unsure=whole.unsure or not known,
+                verified=whole.verified,
+                tokens=whole.tokens,
+                addresses=whole.addresses,
+                guards=whole.guards,
+            )
+        )
+    return result
