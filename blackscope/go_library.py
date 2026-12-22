@@ -235,6 +235,7 @@ github.com/labstack/echo.Echo.Group = *github.com/labstack/echo.Group
 github.com/labstack/echo.Group.Group = *github.com/labstack/echo.Group
 github.com/labstack/echo.Echo.IPExtractor = github.com/labstack/echo.IPExtractor
 github.com/labstack/echo.Context.Request = *net/http.Request
+github.com/labstack/echo.Context.Echo = *github.com/labstack/echo.Echo
 github.com/labstack/echo.Context.Response = *github.com/labstack/echo.Response
 github.com/labstack/echo.Context.Param = string
 github.com/labstack/echo.Context.ParamValues = []string

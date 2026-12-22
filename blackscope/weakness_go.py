@@ -105,7 +105,7 @@ def routes(world):
 
 SECRET = frozenset(
     "token tokens secret secrets password passwords passwd pwd passcode otp totp csrf xsrf "
-    "salt nonce apikey credential credentials sessionid sessionkey resetcode invitecode "
+    "salt apikey credential credentials sessionid sessionkey resetcode invitecode "
     "authcode verifycode verificationcode activationcode recoverycode confirmcode".split()
 )
 PAIRS = frozenset(
@@ -116,6 +116,7 @@ PAIRS = frozenset(
     if not (b == "id" and a != "session")
     and not (b == "key" and a in ("email", "login"))
 )
+PLAIN = frozenset("id name type kind count ttl expiry length size".split())
 RANDOM = re.compile(
     r"math/rand(?:/v2)?\.(?:Rand\.)?(?:Int|Intn|IntN|N|Int31|Int31n|Int32|Int32N|Int63|"
     r"Int63n|Int64|Int64N|Uint32|Uint32N|Uint64|Uint64N|UintN|Float64|Float32|Read|Perm)$"
@@ -125,7 +126,7 @@ READABLE = "Scripts in the page can read the cookie of the sign-in"
 REFLECTED = "Every site may ask in the name of a visitor who is signed in"
 ANY_ORIGIN = "Pages of other sites can open this connection"
 KEPT = re.compile(r"(?i)^(?:key|value|code|hash|id|string|text|data)$")
-DUMMY = re.compile(r"(?i)insecure|invalid|dummy|fake|mock")
+DUMMY = re.compile(r"(?i)insecure|invalid|dummy|fake|mock|fortests?$|^test")
 SWITCHES = re.compile(
     r"(?i)insecure|skip.?(?:tls|ssl|cert|verif)|"
     r"verify.?mode|ignore.?(?:tls|ssl|cert)|(?:tls|ssl|cert)\w*verif|probe|scann|"
@@ -139,6 +140,7 @@ SHOWN = re.compile(
     r"(?:[/_.-]|$)"
 )
 TIMES = re.compile(r"time\.")
+LOOKS = frozenset(("VerifyConnection", "VerifyPeerCertificate"))
 MADE = "A predictable random number is made here"
 USED = "It becomes a secret value here"
 RANDOM_WHAT = "A secret value is made from math/rand, whose numbers can be worked out"
@@ -147,6 +149,8 @@ RANDOM_WHAT = "A secret value is made from math/rand, whose numbers can be worke
 def secret(name):
     """Whether a name says that a value has to stay unknown to others."""
     parts = access.words(name or "")
+    if parts and parts[-1] in PLAIN and "session" not in parts:
+        return False
     if SECRET.intersection(parts) or "".join(parts) in SECRET:
         return True
     return any(pair in PAIRS for pair in zip(parts, parts[1:], strict=False))
@@ -357,7 +361,8 @@ class Places:
                 and named(node.type) == "crypto/tls.Config"
             ):
                 rows = {getattr(key, "name", ""): value for key, value in node.rows}
-                if yes(rows.get("InsecureSkipVerify")) and not self.verifies(inside):
+                own = LOOKS & set(rows) or self.verifies(inside)
+                if yes(rows.get("InsecureSkipVerify")) and not own:
                     line = rows["InsecureSkipVerify"].line
             elif isinstance(node, go.Assign):
                 for target, value in zip(node.targets, node.values, strict=False):
@@ -396,7 +401,7 @@ class Places:
             and named(node.type) == "crypto/tls.Config"
         ]
         return len(made) < 2 and any(
-            getattr(item, "name", "") in ("VerifyConnection", "VerifyPeerCertificate")
+            getattr(item, "name", "") in LOOKS
             for node in walk([inside] if inside else [])
             for item in (
                 *getattr(node, "targets", ()),

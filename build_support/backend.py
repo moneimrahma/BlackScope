@@ -80,6 +80,7 @@ MODULES = {
         "findings_words",
         "go_access",
         "go_checks",
+        "go_doubts",
         "go_library",
         "go_link",
         "go_routes",

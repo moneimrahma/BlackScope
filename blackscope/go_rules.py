@@ -6,7 +6,7 @@ and the method. A name with > in it has more in it that go_link has seen in the 
 
 import re
 
-from . import go_patterns
+from . import go_doubts, go_patterns
 from .go_checks import excused, proves
 from .weakness_rules import (
     FOLDER,
@@ -29,7 +29,7 @@ BODY = Source("Input: body of the request", "body")
 HEADER = Source("Input: header of the request", "header")
 COOKIE = Source("Input: cookie of the request", "cookie")
 FILE = Source("Input: uploaded file", "file")
-ENTRY = Source("Input: name of an entry in an archive", "file")
+ENTRY = Source(go_doubts.ENTRY, "file")
 MESSAGE = Source("Input: message of a web socket", "body")
 
 SQL = "Input becomes part of the text of an SQL command"
@@ -463,6 +463,11 @@ CLEANERS = {
     "github.com/gorilla/feeds.Feed.ToAtom": NO_MARKUP,
     "github.com/gorilla/feeds.Feed.ToJSON": NO_MARKUP,
     "strings.TrimLeft>/": Clean(frozenset(("open-redirect",))),
+    # The address of a route of the app, whose parts are filled in.
+    f"{ECHO.rpartition('.')[0]}.Echo.Reverse": Clean(frozenset(("open-redirect",))),
+    f"{ECHO.rpartition('.')[0]}.Echo.URI": Clean(frozenset(("open-redirect",))),
+    # It comes from a table of the system.
+    "mime.ExtensionsByType": NOT_INPUT,
     "net/url.QueryEscape": ENCODED,
     "net/url.PathEscape": ENCODED,
     "net/url.Values.Encode": ENCODED,
@@ -517,6 +522,7 @@ FAR = "Does one of the functions on the way check this input?"
 CHOICE = "Is whoever sends this meant to choose any file?"
 ANYWHERE = "May everybody who can send this let the server open any address, also in its own network?"
 RUNS = "Is whoever sends this meant to choose the program?"
+TRUSTED = "Can only people whom you trust enter this markup?"
 
 
 def doubts(sink, base, whole, way):
@@ -531,8 +537,18 @@ def doubts(sink, base, whole, way):
         return RUNS
     if sink.what == PATH and whole and handed:
         return CHOICE
+    if sink.what == MARKUP:
+        return TRUSTED
+    if sink.rule in ("xss", "open-redirect") and handed + back:
+        return FAR
     most = 2 if base[2] == ENTRY.what else 1
     return FAR if handed > most or handed + back > most + 1 else None
+
+
+def weighs(linked, steps):
+    if linked.doubts is None:
+        linked.doubts = go_doubts.Doubts(linked.world)
+    return linked.doubts.question(steps, vague)
 
 
 DROPS = frozenset(
@@ -623,4 +639,5 @@ RULES = Rules(
     proves=proves,
     excused=excused,
     doubts=doubts,
+    weighs=weighs,
 )

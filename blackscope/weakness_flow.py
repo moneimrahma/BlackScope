@@ -191,6 +191,7 @@ def together(first, second):
     merged.settles = first.settles or second.settles
     merged.excused = first.excused or second.excused
     merged.doubts = first.doubts or second.doubts
+    merged.weighs = first.weighs or second.weighs
     merged.builders = first.builders + second.builders
     merged.starts = first.starts or second.starts
     merged.validators = first.validators | second.validators
@@ -359,7 +360,17 @@ class Flow:
                     self.found.setdefault(key, one)
             elif done:
                 self.ask()
-        return self.once([self.found[key] for key in sorted(self.found, key=repr)])
+        found = [self.found[key] for key in sorted(self.found, key=repr)]
+        return self.once([self.weighed(one) for one in found])
+
+    def weighed(self, one):
+        """A result that is certain so far becomes a question if the language has one."""
+        facts = self.files.get(one.path)
+        weighs = facts and self.rules[facts.language].weighs
+        if not weighs or one.question or not one.steps:
+            return one
+        question = weighs(self.project.linked(facts.language), one.steps)
+        return replace(one, certainty=CHECK, question=question) if question else one
 
     def once(self, results):
         """Ask once about an input that reaches several calls, for the shortest way."""

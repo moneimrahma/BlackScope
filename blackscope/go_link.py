@@ -218,7 +218,7 @@ class Linked:
                 go_types.resolve(self.world, function)
             except RecursionError:
                 self.world.cut.add(function.path)
-        self.names = {}
+        self.names, self.doubts = {}, None
         for package in self.world.packages.values():
             for name, entry in package.names.items():
                 path = entry.path if isinstance(entry, Func) else entry.source.path

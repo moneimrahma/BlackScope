@@ -164,6 +164,9 @@ class Rules:
     # way is long or because such a call is often meant. whole: nothing stands around the
     # input. Questions about the same input are then asked once.
     doubts: object = None
+    # weighs(linked, steps): the same for a result that is certain so far, asked at the
+    # end. linked: what weakness_code.LINK made of the files.
+    weighs: object = None
     # Decorators of a method that checks the fields of a model which they name.
     validators: frozenset = frozenset()
 

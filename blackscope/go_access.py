@@ -1206,19 +1206,22 @@ def roles(every):
                     break
             if len(asked) < 2 or len(asked) * 3 < len(near) * 2:
                 continue
+            if not SEGMENT.search(facts_.pattern) and all(
+                SEGMENT.search(other.facts.pattern) for other in asked
+            ):
+                continue  # those are asked about one record, and this one names none
             kept = [o for o in facts_.operations if not o.tied and not o.governed]
             if facts_.operations and not kept:
                 continue
             writes = [o for o in kept if o.kind != "read"]
             private_ = [o for o in kept if private(o.model) == 2]
-            sure = not facts_.role and not facts_.unsure and (writes or private_)
             if reads and not private_:
                 continue
             steps = [(facts_.place, ENTRY), (asked[0].facts.place, NEIGHBOUR)]
             steps += [(o.place, MESSAGES[o.kind]) for o in (writes or private_)[:1]]
             yield Result(
                 ROLE,
-                FOUND if sure else CHECK,
+                CHECK,
                 MEDIUM,
                 facts_.place,
                 "role-neighbours-check",
@@ -1227,8 +1230,9 @@ def roles(every):
                 "go",
                 False,
                 tuple(steps),
-                None if sure else "May everybody who is signed in use this route?",
+                "May everybody who is signed in use this route?",
             )
 
 
 NEIGHBOUR = "A route next to it asks for a role or right"
+SEGMENT = re.compile(r"[:{*]")
