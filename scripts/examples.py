@@ -2,8 +2,9 @@
 
 Runs scripts/demo.py, and then blackscope check on examples/code_check, with the
 source in this checkout and an empty temporary home.
-Only the clock, the random IDs and the test certificate's end date are fixed, so
-the same code always writes the same files. Everything else is the normal command.
+Only the clock, the random IDs, the version and the test certificate's end date are
+fixed, so the same code always writes the same files. Everything else is the normal
+command.
 """
 
 import argparse
@@ -52,7 +53,9 @@ def command(clock):
     expiry = (START + timedelta(days=1)).timestamp()
     ssl.cert_time_to_seconds = lambda _: expiry
 
-    from blackscope import cli, rehearsal
+    from blackscope import cli, crypto_scan, rehearsal
+
+    crypto_scan.version = lambda: "example"
 
     rehearsal.time = SimpleNamespace(monotonic=rehearsal.time.monotonic, sleep=advance)
     return cli.main()

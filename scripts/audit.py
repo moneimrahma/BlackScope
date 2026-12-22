@@ -27,7 +27,7 @@ DEMO_DIGEST = "8b0764a9da5fc5b3ccfd7377f7ba94d34114f0173ffec08dbf98ee10ab257a18"
 EXAMPLE_REPORTS = Path("examples/reports")
 EXAMPLE_DIGESTS = {
     "code-check-brief.txt": "8648cfd3881dda0dcdc3a1ef7aa7fac1519f676f90ed13f4b117918805bac06a",
-    "code-check.json": "650850236f3471cf86dffefbcc7dc1b4ed6d2aa5547286717ed129a058ee6d8f",
+    "code-check.json": "b706073e6e1eeb753f4f003a24c8e10dc5cef88d9fde74a2d4cc89d15f7c0608",
     "code-check.md": "e59dbbad15a9a0ce1433fc7aea138c32667ffdf885a4c4a63a4f8872611bf35e",
     "code-check.txt": "e574e0edbce50f7d9437ccacdb9ed913d22c60447532d879793c8ac7ab27787e",
     "configuration-review.json": "3ceca4b9df8653520294ad5cdbcf2e9d4e22633723c207c4160c409b539ae303",

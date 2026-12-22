@@ -11,8 +11,8 @@ Everything here is fictional. No such application, company, reviewer or finding 
 
 The files are written by the real command. `python scripts/examples.py --write` runs
 [the demonstration](../../docs/tutorial.md) and the check, and saves the reports here. Only the
-clock, the random IDs and the test certificate's end date are fixed, so that the
-result is the same every time. The tests compare these files with new output and
+clock, the random IDs, the version and the test certificate's end date are fixed, so that
+the result is the same every time. The tests compare these files with new output and
 fail if they differ.
 
 Real reports are private. Never put one in this folder or anywhere else in Git.

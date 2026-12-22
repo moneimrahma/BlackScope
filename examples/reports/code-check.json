@@ -1013,6 +1013,6 @@
   },
   "tool": {
     "name": "blackscope",
-    "version": "unknown (not installed as a package)"
+    "version": "example"
   }
 }
