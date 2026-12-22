@@ -22,6 +22,9 @@ FOLDER = "folder"  # anywhere, and two dots alone do harm as well
 TEXT = "text"  # as it is or in a longer text, not only handed to some library
 WORDED = "worded"  # in a text that begins like an SQL command
 WHOLE = "whole"  # only the value itself, such as an object used as a query
+# Steps of the way that input takes.
+PASSED = "It is handed to a function of the project"
+GIVEN = "The function hands it back"
 TAGS = "tags"  # behind text with a tag
 ALL = frozenset(("*",))  # in clean: for every rule
 
@@ -131,6 +134,15 @@ class Rules:
     # Input in a field counts for the object it was put into, not for its whole class.
     # It can also be a function of the flow and the class (path, name).
     apart: object = False
+    # Whether every call of the project is known, so that a value which no caller shows
+    # comes from the project itself. It is not asked who can set it.
+    closed: bool = False
+    # shared(name): whether a function gives an object that the whole app uses, such as
+    # its settings. What one function puts into that is not followed to its other parts.
+    shared: object = None
+    # vague(name) says that nothing is known about a library function. What comes out of
+    # it may not be input any more, so a result that depends on it is a check.
+    vague: object = None
     # Functions of the language: starts(flow) says which parameters hold input, special
     # works out calls by name, proofs says what a test by such a call shows.
     starts: object = None
@@ -163,6 +175,13 @@ class Rules:
     # weighed(sink, args): the sinks that stand for this one, where it depends on what is
     # written in the call how much input can do there.
     weighed: object = None
+    # asks(sink, base, whole, way): a question if a result is not certain, because the
+    # way is long or because such a call is often meant. whole: nothing stands around the
+    # input. Questions about the same input are then asked once.
+    asks: object = None
+    # weighs(linked, steps): the same for a result that is certain so far, asked at the
+    # end. linked: what weakness_code.LINK made of the files.
+    weighs: object = None
     # member(flow, unit, kind, path): entries for what an object of a class (path, name)
     # of the project has from the library that the class is based on. None if it is
     # not known here.

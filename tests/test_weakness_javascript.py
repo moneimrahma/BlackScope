@@ -1601,6 +1601,15 @@ app.get("/b", (req, res) => {
   if (/^\/(?!\/)/.test(next)) res.redirect(next); // problem
   if (/^\//.test(next)) res.redirect(next); // problem
   if (/^\/[a-z]*/.test(next)) res.redirect(next); // problem
+  if (/^\/[A-z]+$/.test(next)) res.redirect(next); // problem
+});
+
+app.get("/b2", (req, res) => {
+  const name = String(req.query.name);
+  const [p, q] = [name, String(req.query.other)];
+  if (["ls", "date"].includes(p)) exec(name);
+  const [s, t] = [...String(req.query.list).split(","), name];
+  if (["ls", "date"].includes(t)) exec(name); // problem
 });
 
 app.get("/c", (req, res) => {
