@@ -957,6 +957,17 @@ class HeaderTests(unittest.TestCase):
                 self.assertEqual(found, {(3, "no-frame-rule", "found")})
             self.assertEqual(results(app | {"docs/index.html": "<p>"}), set())
 
+    def test_a_header_in_a_tool_is_not_for_the_app_beside_it(self):
+        tool = self.APP.replace('"next"', '"vite"')
+        files = {
+            "a/package.json": self.APP,
+            "b/package.json": tool,
+            "b/server.ts": 'h.set("X-Frame-Options", "DENY")',
+        }
+        self.assertEqual(results(files), {(3, "no-frame-rule", "found")})
+        shared = {"package.json": tool, "server.ts": files["b/server.ts"]}
+        self.assertEqual(results({"a/package.json": self.APP} | shared), set())
+
     def test_frames_without_accounts(self):
         app = {"web/package.json": self.APP.replace(', "next-auth": "5"', "")}
         unsure = {(3, "no-frame-rule", "check")}

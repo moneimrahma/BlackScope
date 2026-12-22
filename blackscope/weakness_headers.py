@@ -306,6 +306,8 @@ def missing(files):
     # Neither an example nor a browser extension is an app that visitors open.
     files = {p: f for p, f in files.items() if f.frame or not NO_APP.search(p)}
     pages = {path for path, found in files.items() if found.page}
+    # A header in a tool's own folder says nothing about the apps beside it.
+    owners = {p.rpartition("/")[0] for p, found in files.items() if found.app} - {""}
     files = {
         path: found
         for path, found in files.items()
@@ -325,10 +327,10 @@ def missing(files):
         folders = {
             path.rpartition("/")[0]: path for path, found in files.items() if found.app
         }
-    ruled = _marked(files, folders, "frame")
+    ruled = _marked(files, owners | set(folders), "frame")
     if ruled is None:
         return  # A shared file or a server in front sets it for all.
-    accounts = _marked(files, folders, "signs_in")
+    accounts = _marked(files, owners | set(folders), "signs_in")
     for folder, path in sorted(folders.items()):
         start = f"{folder}/" if folder else ""
         if any(other != folder and other.startswith(start) for other in folders):
