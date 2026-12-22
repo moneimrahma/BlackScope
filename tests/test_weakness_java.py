@@ -35,6 +35,13 @@ class Java(unittest.TestCase):
             text, *((rule, "A.java", 1 + line, *rest) for rule, line, *rest in expected)
         )
 
+    def test_part_of_the_address(self):
+        """It has no slash in it, but it can still be SQL."""
+        body = """new FileInputStream("/data/" + id);
+java.sql.DriverManager.getConnection("x").createStatement().execute("select " + id);
+return null;"""
+        self.route(body, ("sql-injection", 2), given="@PathVariable String id")
+
     def test_through_interfaces_and_files(self):
         files = {
             "src/shop/web/NoteController.java": WEB

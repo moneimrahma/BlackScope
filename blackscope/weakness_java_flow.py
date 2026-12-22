@@ -159,7 +159,7 @@ class Flow(weakness_flow.Flow):
         if source is not None:
             step = Step(owner.id[0], owner.line, source.what)
             key = "input", source.kind, owner.id[0], owner.line
-            found[entry(key)] = (step,)
+            found[entry(key, clean=source.clean)] = (step,)
         elif base[0] == "param":
             found[entry(base)] = ()
         if owner.owner and number == 0:
@@ -420,12 +420,18 @@ class Flow(weakness_flow.Flow):
     def enter(self, unit, site, target, receiver, args, named):
         callee = self.units[target]
         bound = self.bind(callee, receiver, args, named)
+        # What can hold input. Only that counts for dangerous calls and effects.
+        moves = "input", "param", "unit"
+        moving = {
+            number: {i: t for i, t in value.items() if i[1][0] in moves}
+            for number, value in bound.items()
+        }
         step = Step(unit.id[0], site.line, PASSED)
         self.use("returns", target)
         self.use("sinks", target)
         self.use("effects", target)
         for (outer, _, _), hit in [*self.sinks.get(target, {}).items()]:
-            for item, trail in self.replaced(target, outer, bound).items():
+            for item, trail in self.replaced(target, outer, moving).items():
                 if item[1][0] in ("input", "param"):
                     self.hit(item, hit.sink, hit.place, longer(trail, step), hit.steps)
         result = {}
@@ -440,7 +446,7 @@ class Flow(weakness_flow.Flow):
                 continue
             values = {}
             for item, trail in [*some.items()]:
-                for found, before in self.replaced(target, item, bound).items():
+                for found, before in self.replaced(target, item, moving).items():
                     if found[1][0] in ("name", "new", "class", "const"):
                         continue
                     if found[1][0] != "param" or found[1][1] != target:
@@ -466,6 +472,34 @@ class Flow(weakness_flow.Flow):
         for item, trail in self.typed(callee, kind).items():
             add(result, item, trail)
         return result
+
+    @staticmethod
+    def compose(outer, inner):
+        """The same as in the engine, without sets, as this runs millions of times."""
+        at, _, path, exact, lead, clean = outer
+        at2, base, path2, exact2, lead2, clean2 = inner
+        kind = base[0]
+        for key in path:
+            if clean2 and not at2 and any(label[0] == "not" for label in clean2):
+                if ("not", key) in clean2:
+                    return ()
+                clean2 = frozenset(label for label in clean2 if label[0] != "not")
+            if at2:
+                if at2[0] != key and at2[0] != EVERY and key != EVERY:
+                    return ()
+                at2 = at2[1:]
+            elif kind == "const" or kind == "pattern" and path2:
+                return ()
+            elif exact2 and len(path2) < weakness_units.MAX_PATH:
+                path2 = *path2, key
+            else:
+                exact2 = False
+        if not exact and kind in ("unit", "class"):
+            return ()
+        place = (*at, *at2)[: weakness_units.MAX_PATH] if exact else at
+        lead = (lead + lead2)[: weakness_units.MAX_LEAD]
+        clean = clean | clean2 if clean and clean2 else clean or clean2
+        return ((place, base, path2, exact and exact2, lead, clean),)
 
     def replaced(self, target, item, bound):
         base = item[1]

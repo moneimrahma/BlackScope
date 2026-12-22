@@ -1,7 +1,7 @@
 """Which methods of a Java project a visitor can reach, and what they get from him."""
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .weakness_java_rules import (
     BODY,
@@ -14,6 +14,7 @@ from .weakness_java_rules import (
 )
 from .weakness_java_units import plain, textual
 
+SEGMENT = "segment"  # as in weakness_flow
 SPRING, JAXRS, SERVLET = "Spring MVC", "JAX-RS", "Servlet"
 MAPPINGS = {
     "RequestMapping": None,
@@ -49,6 +50,8 @@ GIVEN = {
     "MatrixParam": PATH_PART,
     "BeanParam": FIELD,
 }
+# Spring gives one part of the address, and no server lets a slash into it.
+ONE_PART = replace(PATH_PART, clean=frozenset((SEGMENT,)))
 # Annotations that say nothing about where a value comes from.
 SILENT = frozenset(
     "Valid Validated NotNull NotBlank NotEmpty Nullable NonNull Size Min Max Pattern "
@@ -179,9 +182,10 @@ def _filled(space, unit, signed, framework, method, pattern, above, marks, all_a
         if source is PATH_PART:
             wanted = values(given, "PathVariable", "value", "name")
             wanted = wanted or values(given, "PathParam", "value") or [name]
-            # Spring gives one part of the address, and no server lets a slash into it.
-            if framework == SPRING or narrow(pattern, wanted[0]):
+            if narrow(pattern, wanted[0]):
                 continue
+            if framework == SPRING and "{*" not in pattern:
+                source = ONE_PART
         if source is not None:
             one.inputs[number] = source
     if framework == SPRING:

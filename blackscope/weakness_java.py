@@ -3,7 +3,6 @@
 from bisect import bisect_right
 
 from . import weakness_code, weakness_java_code, weakness_java_units, weakness_registry
-from .weakness_java_flow import Flow
 from .weakness_java_names import Space
 from .weakness_java_routes import handlers
 from .weakness_java_rules import types
@@ -20,6 +19,8 @@ def read(file):
 
 
 def connect(project):
+    from .weakness_java_flow import Flow  # which needs the registry of detectors
+
     files = {p: f for p, f in project.facts(NAME).items() if not project.is_test(p)}
     if not files:
         return
