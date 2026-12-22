@@ -2115,6 +2115,11 @@ LIBRARIES = (
     *("ursa", "keypair", "eccrypto", "webcrypto package", "create-ecdh", "asn1.js"),
     *("diffie-hellman", "browserify-sign", "public-encrypt", "browserify-aes"),
     *("jwks-rsa", "acme-client", "openid-client", "samlify", "xml-crypto", "sjcl"),
+    # These encrypt a whole database. The code chooses the cipher, or leaves a default.
+    *("better-sqlite3-multiple-ciphers", "better-sqlite3-sqlcipher", "sqlcipher"),
+    *("@journeyapps/sqlcipher", "@signalapp/sqlcipher", "cordova-sqlcipher-adapter"),
+    *("react-native-sqlcipher", "react-native-sqlcipher-2"),
+    "react-native-sqlcipher-storage",
 )
 EXPORT = re.compile(r"\.default(?=\.|$)")
 

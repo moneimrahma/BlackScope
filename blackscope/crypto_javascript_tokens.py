@@ -36,6 +36,8 @@ ESCAPE = re.compile(
 SINGLE = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v", "0": "\0"}
 ELEMENT = re.compile(r"<\s*+(?:>|[^\W\d]|\$)")
 GENERIC = re.compile(r"<\s*+(?:const\s++)?[\w$]++\s*+(?:,|extends\s++[^=\s])")
+CALLED = re.compile(r"<\s*+([\w$]++)\s*+>\s*+\(")
+CLOSED = re.compile(r"</\s*+([\w$]++)")
 IN_TAG = re.compile(
     r"\s++|/\*(?:[^*]|\*(?!/))*+\*/|//[^\n\r]*|[\w$:.-]++|\"[^\"]*+\"|'[^']*+'"
     r"|(?P<end>/\s*+>)|(?P<mark>[{<>])|[\s\S]"
@@ -86,6 +88,7 @@ class Tokens:
         self.counts = {")": 0, "]": 0, "}": 0}
         self.kept = []
         self.retried = False
+        self.closed = None  # where elements end last, by their name
         self.lines = [0, *(m.end() for m in LINE_END.finditer(text))]
         self.scan()
         self.finish()
@@ -277,6 +280,8 @@ class Tokens:
         before = self.what[-1]
         if before in ("=>", ";", "{", "}", ")", "do", "else", "try", "finally"):
             return False
+        if before == ">" and self.typed:
+            return False  # class A extends B<C> {
         if before == ":":
             index, mark, _ = self.open[-1] if self.open else (0, "", None)
             return mark != "{" or index in self.special
@@ -331,7 +336,15 @@ class Tokens:
     def starts_element(self, start):
         if self.value or not self.elements or not ELEMENT.match(self.text, start):
             return False
-        return not (self.typed and GENERIC.match(self.text, start))
+        if not self.typed:
+            return True
+        # <T>(a: T) => b is a type if nothing closes an element of that name.
+        called = CALLED.match(self.text, start)
+        if called and self.closed is None:
+            self.closed = {m[1]: m.start() for m in CLOSED.finditer(self.text)}
+        if called and self.closed.get(called[1], -1) < start:
+            return False
+        return not GENERIC.match(self.text, start)
 
     def jsx(self, position, depth, in_tag, angles):
         """Read tags and their text. Only what stands in braces becomes tokens."""
@@ -380,20 +393,26 @@ class Tokens:
 
     def pair_angles(self):
         """The > for each < that can hold type arguments, by position."""
-        pairs, waiting, outer = {}, [], []
+        pairs, waiting, outer, half = {}, [], [], set()
         for index, what in enumerate(self.what):
             if what == "<":
                 waiting.append(index)
+            elif what == "<<" and self.typed:
+                waiting += (index, index)  # A<<T>(a: T) => b>
             elif what == ">":
-                if waiting:
-                    pairs[waiting.pop()] = index
+                start = waiting.pop() if waiting else None
+                if start is not None and self.what[start] == "<<" and start not in half:
+                    half.add(start)
+                elif start is not None:
+                    pairs[start], self.what[start] = index, "<"
             elif what in CLOSERS and self.match.get(index, -1) > index:
                 outer.append(waiting)
                 waiting = []
             elif index in self.match:
                 waiting = outer.pop() if outer else []
             elif what in NOT_IN_TYPES and waiting:
-                waiting = []
+                if what != "const" or self.what[index - 1] not in ("<", ","):
+                    waiting = []
         return pairs
 
 

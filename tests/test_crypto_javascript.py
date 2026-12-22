@@ -1504,6 +1504,10 @@ class Hints(unittest.TestCase):
             ('import * as jose from "jose";', (1, "jose", "import")),
             ('const f = require("node-forge");', (1, "node-forge", "import")),
             (
+                'import D from "@signalapp/sqlcipher";',
+                (1, "@signalapp/sqlcipher", "import"),
+            ),
+            (
                 'import tls from "tls";\ntls.connect({ minVersion: "TLSv1.2" });',
                 (2, "tls", "library-default"),
             ),
@@ -1860,6 +1864,49 @@ class Syntax(unittest.TestCase):
             """
         self.assertIsNone(self.problem(code, typed=True))
         self.assertIsNone(self.problem(code.replace("<T,>(x: T)", "(x)")))
+
+    def test_words_that_are_special_only_in_some_places(self):
+        words = "of as type get set async from satisfies using accessor static"
+        words += " declare abstract readonly namespace module is asserts infer global"
+        for word in words.split():
+            for code in (
+                "const a = 1, W = 'md5'; c.createHash(W);",
+                "const W = (k) => c.createHash(k); W('md5');",
+                "function f(W) { c.createHash(W); } f('md5');",
+                "let W; for (W of ['md5']) c.createHash(W);",
+                "const o = { W: 'md5' }; c.createHash(o.W);",
+                "class A { W = 'md5'; m() { c.createHash(this.W); } } new A().m();",
+            ):
+                code = 'import * as c from "crypto";\n' + code.replace("W", word)
+                with self.subTest(code):
+                    entries, _, problem = scan(code)
+                    self.assertIsNone(problem)
+                    self.assertEqual([e["algorithm"] for e in entries], ["MD5"])
+
+    def test_more_forms_of_types(self):
+        for code in (
+            "const f = x ? (a): T => b : c, g = x ? (a) : T => b;",
+            "const f = x ? async (a): T => { return b } : c, g = x ? y ? (a): T => b : c : d;",
+            "const f = (): (() => void) => g, h = (): (string | null) => g;",
+            "const f = (): (a: string) => void => g, h = (): (() => void)[] => g;",
+            "declare function f<T extends A<{ a: B }>, U = {}>(a: T): U; declare let {a}: { a: B };",
+            "declare abstract class A<T = {}> extends B<T, { a: C }> { static readonly [d]: E }",
+            "declare const a: <T extends B<{}>>(c: { d: T }) => T; declare module 'e';",
+            "interface A<B = { c: D }> extends E<{}> { f: B } declare global { let a: B }",
+            "function f<const T extends A>(a: T) { } type A = B<<T>(a: T) => T>;",
+            "a?.<B>(c); f(A<() => void>, b); const c = A<B>; x = a < b ? c > d : e;",
+            "class A { @b() [c](@d() e: F) { } constructor(private [f]: G, public ...h) { } }",
+            "class A extends class { b() { } } { } export = { a: 1 };",
+            "async () => { await using a = b; for (await using c of d) { } }; with (a) { b }",
+            "function f(a: any): a is string; let b = c as abstract new (d: E) => F;",
+        ):
+            with self.subTest(code):
+                self.assertIsNone(self.problem(code, typed=True, elements=False))
+        code = """
+            class A extends B<{ a: <T>(b: T) => T }, {}> { }
+            <A b={() => <c>(d)</c>} />
+            """
+        self.assertIsNone(self.problem(code, typed=True))
 
 
 class Choice(unittest.TestCase):
