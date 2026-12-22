@@ -14,7 +14,7 @@ from itertools import takewhile
 from . import stopping, weakness_registry, weakness_units
 from .weakness import CHECK, FOUND, MAX_STEPS, Step, Weakness
 from .weakness_rules import HOST, START, WHOLE, Rules, Source
-from .weakness_units import EVERY, NOTHING, UNKNOWN, cleaned, entry
+from .weakness_units import EVERY, NOTHING, SIGNED, UNKNOWN, cleaned, entry
 
 NAME = "flow"
 MAX_VALUE = 64
@@ -26,12 +26,15 @@ SECONDS = 45
 INPUT = "Input arrives here"
 PASSED = "It is handed to a function of the project"
 GIVEN = "The function hands it back"
+PARTNER = (
+    "A signature or a secret is checked first. Can its holder be trusted with this?"
+)
 LEADS = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#\\]+[/?#]")
 # Reads one entry of what it is called on.
 READS = frozenset(("get", "pop", "getlist", "get_all", "getAll"))
 WRITTEN = ("const", "unit", "class", "new", "name", "schema", "pattern", "module")
 # x.startsWith("/") && !x.startsWith("//")
-SLASHED = frozenset(("query", "body", "field", "input"))
+SLASHED = frozenset(("raw", "query", "body", "field", "input"))
 SLASHES = frozenset(("begins with /", "does not begin with //"))
 
 
@@ -77,6 +80,7 @@ def together(first, second):
     merged.plain = first.plain | second.plain
     merged.passes = first.passes | second.passes
     merged.proves = first.proves or second.proves
+    merged.settles = first.settles or second.settles
     merged.excused = first.excused or second.excused
     merged.starts = first.starts or second.starts
     return merged
@@ -132,6 +136,7 @@ class Flow:
         self.unit = None
         self.memo = {}  # values that cannot change while one unit is worked on
         self.tests = {}  # what a label means, while one unit is worked on
+        self.notes = {}  # what rules want to remember about a unit
         self.inputs = self.entries()
         for start in {r.starts for r in self.rules.values() if r.starts}:
             self.inputs |= start(self)
@@ -206,7 +211,8 @@ class Flow:
 
     def use(self, *key):
         """The unit that is worked on depends on this."""
-        self.readers[key].add(self.unit)
+        if self.unit is not None:
+            self.readers[key].add(self.unit)
 
     def grow(self, table, key, value, *name):
         """Add to a table. Units that read this entry are looked at again."""
@@ -443,7 +449,7 @@ class Flow:
         rules = self.language(unit)
         if name.startswith("library:"):
             full = self.named(rules, name[8:], path)
-            yield entry(self.source(rules, full, unit))
+            yield self.arrival(rules, full, unit)
             return
         whole = [name]
         for key in path:
@@ -464,12 +470,18 @@ class Flow:
                 yield entry(("name", "?." + path[-1]))
         elif target is None:
             full = self.named(rules, name, path)
-            yield entry(self.source(rules, full, unit))
+            yield self.arrival(rules, full, unit)
         elif target.path is None:
             full = self.named(rules, target.name + "()" * called, rest)
-            yield entry(self.source(rules, full, unit))
+            yield self.arrival(rules, full, unit)
         else:
             yield from self.own(target, rest, called, depth)
+
+    def arrival(self, rules, full, unit):
+        base, clean = self.source(rules, full, unit), NOTHING
+        if base[0] == "input" and rules.settles:
+            clean = rules.settles(self, unit).get(full, NOTHING)
+        return entry(base, clean=clean)
 
     def at_home(self, path, name):
         """Whether a name is imported from another file of the project."""
@@ -551,7 +563,7 @@ class Flow:
             if target[0] == "unit":
                 callee = self.units[target[1]]
                 if rules.proves:
-                    found |= rules.proves(callee.name, kind, holds)
+                    found |= rules.proves(self, callee, kind)
                 if isinstance(argument, tuple):
                     index = argument[0] + (receiver is not None), argument[1]
                 elif isinstance(argument, str):
@@ -638,6 +650,8 @@ class Flow:
                     found.setdefault(target, before)
                 name = "?." + path[-1] if path else "?"
                 found.setdefault(("name", name), before)
+            elif base[0] == "input" and site.kind == "set" and len(base) > 3:
+                found["name", base[3]] = None  # location.href = x
             elif base[0] == "input":
                 found["name", "?." + self.last(site)] = item
             elif base[0] == "name":
@@ -727,6 +741,9 @@ class Flow:
                 if receiver is not None:
                     before = self.solve(unit, self.object(site)) or {receiver: ()}
                 some = self.enter(unit, site, target[1], before, args, named)
+                proven = rules.proves and rules.proves(self, self.units[target[1]], "")
+                if proven:
+                    some = {(*i[:5], i[5] | proven): t for i, t in some.items()}
             elif target[0] == "class":
                 some = self.make(unit, site, target, args, named)
             else:
@@ -880,7 +897,8 @@ class Flow:
     def through(self, unit, site, name, receiver, args, named, labels, result):
         """Input that goes into an unknown call comes out of it."""
         last, passes = name.rpartition(".")[2], self.language(unit).passes
-        kept = passes and last not in passes and ("()" in name or name[:1] in "~?")
+        kept = passes and last not in passes
+        kept = kept and (site.awaited or "()" in name or name[:1] in "~?")
         before = {}
         if receiver is not None:
             before[receiver] = ()
@@ -1072,9 +1090,9 @@ class Flow:
             return  # the path of the own address, which begins with a slash
         if sink.part == HOST and lead == "/" and base[1] not in SLASHED:
             return  # a part of a path holds no slash of its own
-        self.report(base, sink, place, trail, steps)
+        self.report(base, sink, place, trail, steps, SIGNED in clean)
 
-    def report(self, base, sink, place, trail, steps):
+    def report(self, base, sink, place, trail, steps, signed=False):
         end, column = place
         first = trail[:1]
         if not first or first[0].what in (PASSED, GIVEN):
@@ -1085,21 +1103,24 @@ class Flow:
             way = (*way[: MAX_STEPS - 1], end)
         key = sink.rule, end.path, end.line, column
         known = self.found.get(key)
-        if known is not None and (len(known.steps), known.steps[0].line) <= (
-            len(way),
-            way[0].line,
+        question = PARTNER if signed and not sink.check else sink.check
+        rank = question is not None, len(way), way[0].line
+        if (
+            known is not None
+            and (known.question is not None, len(known.steps), known.steps[0].line)
+            <= rank
         ):
             return
         self.found[key] = Weakness(
             rule=sink.rule,
             path=end.path,
             line=end.line,
-            certainty=CHECK if sink.check else FOUND,
+            certainty=CHECK if question else FOUND,
             what=sink.what,
             api=sink.api,
             column=max(1, column),
             steps=way,
-            question=sink.check,
+            question=question,
             framework=sink.framework,
             cwe=sink.cwe,
             key=sink.api,

@@ -22,16 +22,28 @@ FILE = Source("Input: name of an uploaded file", "file")
 ARCHIVED = Source("Input: name of a file inside an archive", "file")
 ARGUMENT = Source("Input: argument of a server action", "body")
 MESSAGE = Source("Input: message of a visitor over a socket", "body")
+# Text of an address that is still encoded, so without <, quotes or a slash of its own.
+SEGMENT = Source("Input: part of the path of the request", "segment")
+RAW = Source("Input: part of the address of the request", "raw")
 # Input in the browser. It never reaches a dangerous call on the server by itself.
 BROWSER = "browser"
 ADDRESS = Source("Input: part of the address of the page", BROWSER)
 POSTED = Source("Input: message of another window", BROWSER)
-SERVER = tuple("body field query path place header cookie file input".split())
+SERVER = tuple(
+    "body field query path place segment raw header cookie file input".split()
+)
+# What somebody else can put into the browser of a visitor, with < and quotes in it
+MARKED = tuple("body field query path file input".split())
+LINKED = (
+    *(kind for kind in SERVER if kind not in ("header", "cookie", "file")),
+    BROWSER,
+)
 # Query texts and bodies can hold objects such as {"$ne": null}. A path part cannot.
 OBJECTS = ("body", "query", "input")
 
 SQL = "Input becomes part of the text of an SQL command"
 OPERATOR = "Input can bring its own operators into a database query"
+WHERE = "Input becomes part of code that the database runs"
 FILTER = "Input becomes part of the text of a database filter"
 SHELL = "Input becomes part of a shell command"
 PROGRAM = "Input chooses the program that is started"
@@ -48,8 +60,9 @@ LOADED = "Input is loaded with a loader that can run code"
 TEXT = "text"  # a label: this is text or a number, not an object
 
 
-def sql(api, *args, **more):
-    return (Sink("sql-injection", args or (0,), SQL, api, cwe=89, **more),)
+def sql(api, *args, what=SQL, **more):
+    cwe = 943 if what == WHERE else 89
+    return (Sink("sql-injection", args or (0,), what, api, cwe=cwe, **more),)
 
 
 def operators(api, *args):
@@ -66,8 +79,11 @@ def operators(api, *args):
     )
 
 
+NAMING = tuple(kind for kind in SERVER if kind != "segment")
+
+
 def path(api, *args, **more):
-    return (Sink("path-traversal", args or (0,), PATH, api, kinds=SERVER, **more),)
+    return (Sink("path-traversal", args or (0,), PATH, api, kinds=NAMING, **more),)
 
 
 def fetched(api, *args):
@@ -76,10 +92,11 @@ def fetched(api, *args):
 
 
 def sent(api, *args, **more):
-    return (Sink("open-redirect", args or (0,), SENT, api, HOST, **more),)
+    return (Sink("open-redirect", args or (0,), SENT, api, HOST, kinds=LINKED, **more),)
 
 
 def markup(api, *args, what=MARKUP, **more):
+    more.setdefault("kinds", (*MARKED, BROWSER))
     return (Sink("xss", args or (0,), what, api, **more),)
 
 
@@ -150,11 +167,10 @@ SOURCES = {
     "node.request.headers": HEADER,
     "node.request.header()": HEADER,
     "node.request.get()": HEADER,
-    "node.request.hostname": HEADER,
     "node.request.cookies": COOKIE,
     "node.request.signedCookies": COOKIE,
-    "node.request.url": QUERY,
-    "node.request.originalUrl": QUERY,
+    "node.request.url": RAW,
+    "node.request.originalUrl": RAW,
     "node.request.path": PLACE,
     "node.request.file.originalname": FILE,
     "node.request.files": FILE,
@@ -167,12 +183,14 @@ SOURCES = {
     "fetch.request.headers": HEADER,
     "fetch.request.cookies": COOKIE,
     "fetch.url.searchParams": QUERY,
-    "fetch.url.search": QUERY,
+    "fetch.url.search": RAW,
+    "fetch.url.href": RAW,
     "fetch.url.query": QUERY,
     "fetch.url.pathname": PLACE,
-    "fetch.url.hash": QUERY,
     "next.props.params": PATH_PART,
     "next.props.searchParams": QUERY,
+    "next.page.params": SEGMENT,
+    "next.page.searchParams": QUERY,
     "next.context.query": QUERY,
     "next.context.params": PATH_PART,
     "next/headers.headers()": HEADER,
@@ -186,7 +204,7 @@ SOURCES = {
     "hono.request.parseBody()": FIELD,
     "hono.request.formData()": FIELD,
     "hono.request.valid()": BODY,
-    "hono.request.url": QUERY,
+    "hono.request.url": RAW,
     "hono.request.path": PLACE,
     "hono/cookie.getCookie()": COOKIE,
     "koa.context.query": QUERY,
@@ -194,7 +212,7 @@ SOURCES = {
     "koa.context.params": PATH_PART,
     "koa.context.headers": HEADER,
     "koa.context.get()": HEADER,
-    "koa.context.url": QUERY,
+    "koa.context.url": RAW,
     "koa.context.path": PLACE,
     "koa.request.body": BODY,
     "koa.request.query": QUERY,
@@ -228,7 +246,6 @@ SOURCES = {
     "document.referrer": ADDRESS,
     "window.name": ADDRESS,
     "next/navigation.useSearchParams()": ADDRESS,
-    "next/navigation.useParams()": ADDRESS,
     "next/router.useRouter().query": ADDRESS,
     "react-router-dom.useSearchParams()": ADDRESS,
     "react-router-dom.useParams()": ADDRESS,
@@ -282,10 +299,22 @@ KINDS = {
     "node.request.req": "node.request",
     "node.request.res": "node.response",
     "node.response.req": "node.request",
+    **each(
+        [
+            f"node.response.{name}()"
+            for name in (
+                "status code type contentType set header cookie clearCookie attachment "
+                "vary links append setHeader location"
+            ).split()
+        ],
+        "node.response",
+    ),
     "node.response.raw": "node.response",
     "node.response.cookies": "node.response.set",
     # Parts of a request that the visitor does not choose, or that are only tested
     "node.request.headers.host": "node.host",
+    "node.request.hostname": "node.host",
+    "node.request.host": "node.host",
     "node.request.body.length": "node.length",
     # The browser
     "window.location": "location",
@@ -468,7 +497,7 @@ TYPE_KEYS = ("content-type", "Content-Type", "Content-type")
 
 def answered(api):
     return tuple(
-        Sink("xss", (0,), ANSWER, api, kinds=SERVER, when={f"1.headers.{key}": TYPES})
+        Sink("xss", (0,), ANSWER, api, kinds=MARKED, when={f"1.headers.{key}": TYPES})
         for key in TYPE_KEYS
     )
 
@@ -539,7 +568,7 @@ SINKS = {
     **{
         f"mongo.{name}": (
             *operators(f"mongodb.{name}", 0, "0.*", "0.$or.*", "0.$and.*"),
-            *code(f"mongodb.{name}", "0.$where"),
+            *sql(f"mongodb.{name}", "0.$where", what=WHERE),
         )
         for name in MONGO
     },
@@ -653,12 +682,12 @@ SINKS = {
     "*.goto": fetched("page.goto", 0),
     # Pages
     "node.response.send": markup(
-        "express.send", what=ANSWER, kinds=SERVER, framework="express"
+        "express.send", what=ANSWER, kinds=MARKED, framework="express"
     ),
-    "node.response.write": markup("http.write", what=ANSWER, kinds=SERVER),
-    "node.response.end": markup("http.end", what=ANSWER, kinds=SERVER),
+    "node.response.write": markup("http.write", what=ANSWER, kinds=MARKED),
+    "node.response.end": markup("http.end", what=ANSWER, kinds=MARKED),
     "hono.context.html": markup(
-        "hono.html", what=ANSWER, kinds=SERVER, framework="hono"
+        "hono.html", what=ANSWER, kinds=MARKED, framework="hono"
     ),
     "hono/html.raw": markup("hono.raw", framework="hono"),
     "Response": answered("Response"),
@@ -783,7 +812,19 @@ CLEANERS = {
         SAFE,
     ),
     "String": IS_TEXT,
-    "*.toString": IS_TEXT,
+    **each(
+        [
+            f"*.{name}"
+            for name in (
+                "toString toLowerCase toUpperCase toLocaleLowerCase trim trimStart "
+                "trimEnd slice substring substr split charAt normalize padStart padEnd"
+            ).split()
+        ],
+        IS_TEXT,
+    ),
+    "badge-maker.makeBadge": ESCAPED,
+    "hono/html.html": ESCAPED,
+    "handlebars.view": ESCAPED,
     "encodeURIComponent": ONE_PART,
     "encodeURI": Clean(frozenset(("xss",))),
     "querystring.escape": ONE_PART,
@@ -863,6 +904,12 @@ GUARDS = {
 # Calls whose result says something about the input, but does not hold it
 DROPS = frozenset(
     (
+        *("swr", "swr/immutable", "swr/infinite", "@tanstack/react-query.useQuery"),
+        *(
+            "react-query.useQuery",
+            "@tanstack/react-query.useMutation",
+            "ts-pattern.match",
+        ),
         *(
             "*.length",
             "*.includes",
@@ -945,7 +992,15 @@ REAL = {
     *("document", "child_process.exec", "next/router.useRouter().query", "nunjucks"),
 }
 SHORT = {kind for kind in KINDS.values() if kind not in REAL} | {
-    *("next.props", "route.args", "trpc.args", "apollo.args", "socket", "lambda.event"),
+    *(
+        "next.props",
+        "next.page",
+        "route.args",
+        "trpc.args",
+        "apollo.args",
+        "socket",
+        "lambda.event",
+    ),
     *("unzipper.entry", "yauzl.entry", "tar.header", "browser.message", "h3.event"),
 }
 
