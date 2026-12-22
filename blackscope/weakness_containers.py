@@ -1,5 +1,6 @@
 """Rules for Dockerfiles, Compose files and Kubernetes objects."""
 
+import posixpath
 import re
 from dataclasses import dataclass, field
 
@@ -27,22 +28,30 @@ SANDBOX = re.compile(r"(?<![\w-])--(?:no-sandbox|disable-setuid-sandbox)(?![\w-]
 DROPS = re.compile(
     r"(?<![\w-])(?:gosu|su-exec|setpriv|s6-setuidgid|runuser|chpst|fixuid)(?![\w])"
 )
-# Official images that start as root and hand the work to another user themselves.
-STEPS_DOWN = frozenset(
-    "nginx httpd postgres postgis mysql mariadb mongo redis valkey memcached rabbitmq "
-    "elasticsearch kibana cassandra couchdb haproxy traefik ghost wordpress php-fpm "
-    "clickhouse-server minio pgvector".split()
-)
-# Images whose default user is root, as their documentation says.
+# Images that run as root unless USER is set. Each was read in its own Dockerfile or
+# documentation. An image that is not listed is not known, and nothing is said.
 ROOT_IMAGES = frozenset(
-    "node python golang ruby php openjdk eclipse-temurin amazoncorretto rust bun deno "
-    "debian ubuntu alpine fedora centos rockylinux almalinux busybox perl elixir erlang "
-    "maven gradle dotnet aspnet runtime sdk playwright bookworm slim amazonlinux nixos "
-    "uv swift gcc buildpack-deps composer oraclelinux".split()
+    "alpine amazoncorretto amazonlinux buildpack-deps busybox debian denoland/deno "
+    "eclipse-temurin elixir erlang gcc ghcr.io/astral-sh/uv golang gradle maven node "
+    "oven/bun perl php python ruby rust scratch swift ubuntu "
+    "mcr.microsoft.com/dotnet/aspnet mcr.microsoft.com/dotnet/runtime "
+    "mcr.microsoft.com/dotnet/runtime-deps mcr.microsoft.com/dotnet/sdk "
+    "mcr.microsoft.com/playwright mcr.microsoft.com/playwright/dotnet "
+    "mcr.microsoft.com/playwright/java mcr.microsoft.com/playwright/python".split()
 )
-OFFICIAL = re.compile(
-    r"(?:(?:docker\.io/|public\.ecr\.aws/docker/)?(?:library/)?|mcr\.microsoft\.com/.+/)"
-    r"[^/]+"
+HUB = re.compile(
+    r"(?:(?:index\.)?docker\.io/|public\.ecr\.aws/docker/|mirror\.gcr\.io/)?(?:library/)?"
+)
+# Variants with a user of their own, and web servers whose workers have one.
+OTHER_USER = re.compile(
+    r"nonroot|rootless|unprivileged|distroless|chiseled|nanoserver|windowsservercore|"
+    r"apache|fpm|ubi|azurelinux|mariner|ibm|graal|oracle|sapmachine"
+)
+# Servers that hand the work to another user, and start programs that can do so.
+STEPS_DOWN = re.compile(
+    r"(?:^|[\s/])(?:nginx|httpd|apache2|apache2ctl|apachectl|apache2-foreground|"
+    r"httpd-foreground|php-fpm[\d.]*|supervisord|uwsgi|sshd|postgres|mysqld|mariadbd)(?=\s|$)|"
+    r"\s--(?:user|uid|setuid)(?=[\s=]|$)|(?:^|\s)(?:su|sudo)\s"
 )
 DATABASE_IMAGES = {
     "postgres": 5432, "postgis": 5432, "pgvector": 5432, "timescaledb": 5432,
@@ -299,38 +308,54 @@ def _arguments(final):
                     yield spot
 
 
+def full_name(image):
+    """(name with its registry unless that is Docker Hub, tag) of an image."""
+    name = HUB.sub("", image.partition("@")[0].lower(), count=1)
+    folder, slash, last = name.rpartition("/")
+    last, _, tag = last.partition(":")
+    return folder + slash + last, tag
+
+
 def _user(path, chain, final):
     """Whether the program of the image runs as root."""
     if re.search(r"(?i)(?:^|/)\.devcontainer/", path) or for_development(path):
         return
-    base, tag = base_name(chain[0].image)
-    user = next((s for s in reversed(final) if s.name == "USER"), None)
-    starts = [s for s in final if s.name in ("CMD", "ENTRYPOINT")]
-    script = starts and re.search(
-        r"\.sh\b|entrypoint|/init\b", _command(starts[-1]) + _command(starts[0])
-    )
+    starts = [_command(s) for s in final if s.name in ("CMD", "ENTRYPOINT")]
+    command = " ".join(dict.fromkeys(starts[:1] + starts[-1:]))
+    words = re.split(r"[^\w.-]+", command)
+    scripts = [
+        w for w in words if w.endswith(".sh") or "entrypoint" in w or w == "init"
+    ]
     # A script can use the tool that an earlier step installs.
-    if any(DROPS.search(s.text) for s in (final if script else starts)):
+    if any(DROPS.search(s.text) for s in final if scripts) or DROPS.search(command):
         return
-    if user:
-        who = user.text.strip().strip("\"'").partition(":")[0].lower()
-        if who in ("root", "0"):
-            yield Spot("runs-as-root", user.line, user.column, FOUND, "hardening")
+    if STEPS_DOWN.search(command):
         return
-    if base in STEPS_DOWN or "nonroot" in tag or "nonroot" in base or "rootless" in tag:
-        return
-    if "unprivileged" in base or "$" in chain[0].image:
-        return
-    if base == "scratch" and not starts:
-        return
-    place = chain[-1].step
-    known = base in ROOT_IMAGES or base == "scratch"
-    known = known and bool(OFFICIAL.fullmatch(chain[0].image))
-    sure = known and starts and not script
-    if known or starts:
-        certainty = FOUND if sure else CHECK
-        reason = "hardening" if known and starts else "base-unknown"
-        yield Spot("runs-as-root", place.line, place.column, certainty, reason)
+    place = next((s for s in reversed(final) if s.name == "USER"), None)
+    if place:
+        who = place.text.strip().strip("\"'").partition(":")[0].lower()
+        if who not in ("root", "0"):
+            return
+    else:
+        name, tag = full_name(chain[0].image)
+        if name not in ROOT_IMAGES or "$" in tag or OTHER_USER.search(tag):
+            return
+        if not starts:
+            return  # A set of tools, not a program that keeps running.
+        place = chain[-1].step
+    spot = Spot("runs-as-root", place.line, place.column, FOUND, "hardening")
+    spot.scripts = tuple(scripts)
+    yield spot
+
+
+def script(source):
+    """Whether a start script changes the user: "yes", "no" or "maybe"."""
+    source = re.sub(r"(?m)^[ \t]*#.*", "", source)
+    if DROPS.search(source) or re.search(r"(?<![\w-])(?:su|sudo)\s", source):
+        return "yes"
+    if re.search(r"\.sh\b|entrypoint", source) or STEPS_DOWN.search(source):
+        return "maybe"
+    return "no"
 
 
 # Compose
@@ -359,31 +384,45 @@ def compose_file(document):
     )
 
 
-def sets_user(document):
-    """Whether a compose or Kubernetes file starts an app as a user that is not root."""
-    if compose_file(document):
-        return any(
-            isinstance(service, Map)
-            and text(service.get("user")).partition(":")[0] not in ("", "root", "0")
-            and base_name(text(service.get("image")))[0] not in DATABASE_IMAGES
-            for _, service in document.get("services").items
-        )
-    return kubernetes_file(document) and any(
-        _not_root(security)
-        for found in _objects(document)
-        for spec in [found.get(*TEMPLATES.get(text(found.get("kind")), ()), "spec")]
-        if isinstance(spec, Map)
-        for holder in [spec, *items(spec.get("containers"))]
-        if isinstance(holder, Map)
-        for security in [holder.get("securityContext")]
-    )
+def users(path, document):
+    """The Dockerfiles whose app a compose file only starts as another user than root.
+    An empty name stands for an image that is not known to come from a Dockerfile."""
+    named, root = set(), set()
+    for _, service in pairs(document.get("services")):
+        if (
+            not isinstance(service, Map)
+            or base_name(text(service.get("image")))[0] in DATABASE_IMAGES
+        ):
+            continue
+        build = service.get("build")
+        inner = build if isinstance(build, Map) else None
+        context = text(inner.get("context") if inner else build)
+        name = text(inner.get("dockerfile")) if inner else ""
+        folder = path.rpartition("/")[0]
+        made = posixpath.normpath(f"./{folder}/{context}/{name or 'Dockerfile'}")
+        if build is None or "$" in context or ":" in context:
+            made = ""
+        user = text(service.get("user")).partition(":")[0]
+        (root if user in ("", "root", "0") else named).add(made)
+    return named - (root - {""})
 
 
-def _not_root(security):
-    return isinstance(security, Map) and (
-        text(security.get("runAsUser")) not in ("", "0")
-        or text(security.get("runAsNonRoot")).lower() == "true"
-    )
+def pod_user(documents):
+    """Whether a security context in these documents names a user that is not root."""
+    waiting, count = list(documents), 0
+    while waiting and count < 200_000:
+        node = waiting.pop()
+        count += 1
+        if isinstance(node, Map):
+            if (
+                text(node.get("runAsUser")) not in ("", "0")
+                or text(node.get("runAsNonRoot")).lower() == "true"
+            ):
+                return True
+            waiting += [value for _, value in node.items]
+        else:
+            waiting += items(node)
+    return False
 
 
 def compose(path, document):
