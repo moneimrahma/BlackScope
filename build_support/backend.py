@@ -27,6 +27,7 @@ MODULES = {
         "collection",
         "console",
         "crypto_analysis",
+        "crypto_brief",
         "crypto_catalog",
         "crypto_flow",
         "crypto_go",
