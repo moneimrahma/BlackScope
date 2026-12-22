@@ -46,6 +46,7 @@ FENCE = re.compile(
     r"^ {0,3}(`{3,}|~{3,})[^`\n]*\n.*?(?:^ {0,3}\1[`~]* *$|\Z)", re.M | re.S
 )
 LINK = re.compile(r"(?<!\\)\]\([^)\s]*")
+OPENING = re.compile(r"<|\[[^\[\]<\n]*\]\(|\]\(|\n(?= {0,3}(?:[#|>*+=~`-]|[0-9]+[.)]))")
 INLINE = re.compile(r"\\[!-/:-@\[-`{-~]|(`+)(?!`)[^\n]+?(?<!`)\1(?!`)|`+")
 
 
@@ -134,7 +135,7 @@ def literal(document):
 
 
 def displayed(text, documents, markdown):
-    """Tell whether text shows up in working form in any document."""
+    """Tell whether text, or markup inside it, works in any document."""
     control = text[0] != "\n" and (ord(text[0]) < 32 or 127 <= ord(text[0]) < 160)
     if control or (text[0] == "\n" and not markdown):
         return any(text in document for document in documents)
@@ -145,7 +146,13 @@ def displayed(text, documents, markdown):
     for document in [*documents, *quoted, *linked]:
         inert = literal(document)
         for match in re.finditer(re.escape(text), document):
-            if not any(start <= match.start() < end for start, end in inert):
+            places = [match.start()]
+            places += [
+                found.start() for found in OPENING.finditer(document, *match.span())
+            ]
+            if not all(
+                any(start <= place < end for start, end in inert) for place in places
+            ):
                 return True
     return False
 
