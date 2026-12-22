@@ -836,10 +836,24 @@ def proves(flow, unit, kind, holds=None):
         file = (found[1] or found[2]).lower() in ("path", "file")
         return frozenset(("path-traversal",)) if file else AWAY
     if ADDRESSED.match(name):
-        return AWAY
+        return NOTHING if anywhere(flow, unit) else AWAY
     if PLACED.match(name):
         return frozenset(("path-traversal",))
     return frozenset(("ssrf",)) if looks_up(flow, unit) else NOTHING
+
+
+def anywhere(flow, unit):
+    """Whether a function only asks if an address has some text anywhere in it, as in
+    url.includes("shop.example"), which https://evil.example/?shop.example has, too."""
+    known, names = False, set()
+    for site in unit.sites:
+        name = site.name or _last(site)
+        base = {(e[1][0], e[2]) for e in site.func if not e[0]}
+        if name in ("includes", "indexOf") and base == {("param", (name,))}:
+            known = True
+        else:
+            names.add(name)
+    return known and not names - {"debug", "info", "log", "warn", "error"}
 
 
 def looks_up(flow, unit, depth=0):
