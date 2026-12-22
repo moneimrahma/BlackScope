@@ -146,6 +146,43 @@ class InPlace(unittest.TestCase):
         )
         self.assertEqual(self.sizes("a.py", KEY + code), [1024])
 
+    def test_an_index_that_moves_in_a_loop_can_be_any_entry(self):
+        script = (
+            'import {createHash as h} from "node:crypto"; const a = ["sha256", "md5"];'
+        )
+        java = JAVA % ('""', 'String[] a = {"SHA-256", "MD5"}; int i = 0; %s')
+        call = "MessageDigest.getInstance(a[i++]);"
+        for path, code in (
+            ("a.mjs", script + "let i = 0; while (i < a.length) h(a[i++]);"),
+            ("a.mjs", script + "let i = 0; do { h(a[i++]); } while (i < 2);"),
+            ("A.java", java % ("while (i < 2) " + call)),
+            ("A.java", java % ("for (; i < 2; ) { " + call + " }")),
+        ):
+            with self.subTest(path=path, code=code):
+                self.assertIn("unknown", self.names(path, code))
+                self.assertNotIn("SHA-2", self.names(path, code))
+        self.assertIn("SHA-2", self.names("a.mjs", script + "let i = 0; h(a[i++]);"))
+
+    def test_a_changed_argument_belongs_to_its_own_call(self):
+        made = "class P:\n def __init__(self, k, more=%s):\n  k %s more\n  self.k = k\n"
+        for default, operator, one, two, expected in (
+            ("''", "+=", "'md5'", "'sha256'", "SHA-2"),
+            ("'5'", "+=", "'md'", "'sha', '256'", "SHA-2"),
+            ("''", "+=", "'sha256'", "'md5'", "MD5"),
+        ):
+            code = made % (default, operator)
+            code += f"a = P({one})\nb = P({two})\nhashlib.new(b.k)"
+            with self.subTest(code=code):
+                self.assertEqual(self.names("a.py", PYTHON + code), [expected])
+        code = made % ("1024", "-=") + "a = P(2048)\nb = P(4096)\n"
+        for name, size in (("a", 1024), ("b", 3072)):
+            use = f"rsa.generate_private_key(65537, {name}.k)"
+            with self.subTest(name=name):
+                self.assertEqual(self.sizes("a.py", KEY + code + use), [size])
+        calls = "".join("P('sha256', '')\n" for _ in range(40))
+        code = made % ("''", "+=") + calls + "hashlib.new(P('md5').k)"
+        self.assertEqual(self.names("a.py", PYTHON + code), ["MD5"])
+
     def test_many_counters_in_one_field_do_not_use_up_the_limit(self):
         methods = "".join(f" def m{n}(self): self.n += {n}\n" for n in range(1, 200))
         code = (

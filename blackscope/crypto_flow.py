@@ -2029,16 +2029,19 @@ class Flow:
         found = self.adjusted.setdefault(id(node), {})
         plain = [option for option in options(old) if isinstance(option, Lit)]
         if self.loops:
-            # A counter has many values. The first ones stay.
+            # A counter has many values. The first ones stay, but names[i++] can be any.
             if node.value is None or len(found) > MAX_ADJUSTED:
-                return old
+                return None if node.after and plain else old
         else:
             # Outside this function its own result can be there already.
             plain = [o for o in plain if not self._went_through(o, node)]
         if not plain:
             return old
         rest = [option for option in options(old) if not isinstance(option, Lit)]
-        value = merged(*rest, self._adjusted(node, plain, options(part), found))
+        changed = self._adjusted(node, plain, options(part), found)
+        value = merged(*rest, *changed, limit=MAX_GIVEN)
+        if isinstance(value, Many) and isinstance(old, Many):
+            value = replace(value, picked=old.picked, cut=old.cut or value.cut)
         self._store(node.target, value, node)
         return old if node.after else value
 
@@ -2051,26 +2054,60 @@ class Flow:
         return False
 
     def _adjusted(self, node, old, part, found):
-        if len(old) * len(part) > MAX_OPTIONS or len(found) > MAX_ADJUSTED:
-            return None
+        """The results that can be worked out. In a loop it is all of them or none."""
         results = []
-        for first in old:
-            grows = node.operator == "+" and isinstance(first.value, str)
-            for second in part or (None,):
-                if not isinstance(second, Lit):
-                    keeps = grows and NAMES_MORE.search(first.value)
-                    results.append(first if keeps else None)
-                    continue
-                source = self.sources.get(id(first))
-                changes = source[0] + 1 if source else 1
-                key = first.value, second.value, id(source)
-                if key not in found:
-                    result = self._combined(node.operator, key[:2])
-                    found[key] = result if changes <= MAX_CHANGES else None
-                    if found[key]:
-                        self.sources[id(found[key])] = changes, node, source
+        pairs = self._pairs(node, old, part)
+        for first, second in pairs:
+            if not isinstance(second, Lit):
+                grows = node.operator == "+" and isinstance(first.value, str)
+                if grows and NAMES_MORE.search(first.value):
+                    results.append(first)
+                continue
+            source = self.sources.get(id(first))
+            changes = source[0] + 1 if source else 1
+            origin = self._origin(first, second)
+            key = first.value, second.value, id(source), *map(id, origin.values())
+            if key not in found:
+                result = self._combined(node.operator, key[:2])
+                if result and changes <= MAX_CHANGES and len(found) < MAX_GIVEN:
+                    found[key] = result = replace(result, **origin)
+                    self.sources[id(result)] = changes, node, source
+                else:
+                    found[key] = None
+            if found[key]:
                 results.append(found[key])
-        return None if None in results else merged(*results)
+        return [] if self.loops and len(results) < len(pairs) else results
+
+    def _pairs(self, node, old, part):
+        """What can be there together. Two parameters have their values from one call."""
+        known = self.current.node.parameters if self.current else ()
+        names = [name for name, _ in known]
+        both = node.target, node.value
+        apart = all(isinstance(item, Name) and item.name in names for item in both)
+        by_call, pairs = {}, []
+        for second in part or (None,):
+            call = next(iter(origins(second)), None) if apart else None
+            by_call.setdefault(id(call), []).append(second)
+        for first in old:
+            call = next(iter(origins(first)), None) if apart else None
+            fits = part or (None,)
+            if call:
+                fits = [*by_call.get(id(call), ()), *by_call.get(id(None), ())]
+            if len(pairs) + len(fits) > MAX_GIVEN:
+                return []
+            pairs += [(first, second) for second in fits]
+        self.steps += len(pairs) - 1
+        return pairs
+
+    @staticmethod
+    def _origin(first, second):
+        """A result came with the call that passed one of its parts, or both."""
+        here, there = origins(first), origins(second)
+        if here and there and here[0] is not there[0]:
+            return {"place": None, "through": None, "default": None}
+        known = first if here or not there else second
+        default = first.default or second.default
+        return {"place": known.place, "through": known.through, "default": default}
 
     def _store(self, target, value, node):
         if isinstance(target, Name):
