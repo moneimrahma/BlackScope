@@ -505,6 +505,15 @@ def origins(option):
     return () if place is None else (place,)
 
 
+def meant(value):
+    """Without an empty text, if there is something else that is taken instead."""
+    found = options(value)
+    kept = tuple(o for o in found if not isinstance(o, Lit) or o.value != "")
+    if len(kept) in (0, len(found)):
+        return value
+    return replace(value, options=kept) if len(kept) > 1 else kept[0]
+
+
 def leaves(value):
     """The single objects behind a value, and classes for those nobody knows."""
     found = {}
@@ -713,7 +722,8 @@ class Asked:
             for option in options(value)
             if isinstance(option, Lit)
             and type(option.value) is int
-            and 0 <= option.value < MAX_NUMBER
+            # Zero stands for the usual size, which the code or the library then takes.
+            and 0 < option.value < MAX_NUMBER
         ]
         if numbers:
             self.doubt(value)
@@ -777,11 +787,15 @@ class Asked:
     def near(self, *things):
         """Whether the call that made one of these is reported in the file of this call.
 
-        If another file made it, this call counts as well. A test that passes a key must
-        not hide what the program does with keys.
+        If another file made it or brings it back, this call counts as well. A test that
+        passes a key must not hide what the program does with keys.
         """
-        here = self.flow.site // LINES
-        return any(use.line // LINES == here for each in things for use in each.uses)
+        here, brought = self.flow.site // LINES, self.flow.brought
+        return any(
+            use.line // LINES == here and (use.line, use.column) not in brought
+            for each in things
+            for use in each.uses
+        )
 
     def hint(self, name, kind, note=None, *, place=None):
         """Say something that is not a result, such as a default of the library."""
@@ -814,6 +828,8 @@ class Flow:
         self.apart = True
         self.limit = MAX_TOGETHER if linker else MAX_STEPS
         self.imported, self.offered = {}, {}
+        # The calls that made a key which comes back into their file through another one.
+        self.brought = set()
         self.reached = {}  # what each file has used of a library, by its number
         self.taken = {}
         self.kept = []
@@ -2778,12 +2794,16 @@ class Flow:
             type(v) is int and 0 <= v < MAX_NUMBER for v in literals
         ):
             return None
-        if operator not in ("+", "*", "-", "<<"):
+        if operator not in ("+", "*", "-", "<<", "/", "//"):
             return None
         total = literals[0]
         for number in literals[1:]:
             if operator == "<<":
                 total = total << number if number < 32 else MAX_NUMBER
+            elif operator in ("/", "//"):
+                if not number or total % number:
+                    return None
+                total //= number
             else:
                 total = {
                     "+": total + number,
@@ -2941,6 +2961,8 @@ class Flow:
         Each is then reported where the algorithm is written, not in the wrapper.
         """
         calls = {}
+        args = [meant(value) for value in args]
+        named = {name: meant(value) for name, value in named.items()}
         for value in (*args, *named.values()):
             origins = [
                 option.place if isinstance(option, Lit) else None
@@ -2994,6 +3016,19 @@ class Flow:
         local.calls.add(id(node))
         return passed
 
+    def _bring(self, value, depth=0):
+        for option in options(value):
+            inner = ()
+            if isinstance(option, Thing):
+                self.brought.update((use.line, use.column) for use in option.uses)
+            elif isinstance(option, Seq):
+                inner = option.values
+            elif isinstance(option, Rows):
+                inner = [row[0] for row in option.values.values()]
+            self.steps += 1 + len(inner)
+            for item in inner if depth < MAX_INNER else ():
+                self._bring(item, depth + 1)
+
     def _pass(self, local, name, value, node):
         if value is None:
             if self.linker is None:
@@ -3013,6 +3048,8 @@ class Flow:
             self.again = True
         self._hand(value, local)
         self.steps += 2 + 2 * len(options(value))
+        if self.linker and node.line // LINES != local.node.line // LINES:
+            self._bring(value)
         known = local.given.setdefault(name, {})
         for option in options(value):
             for item in leaves(option) or (option,):

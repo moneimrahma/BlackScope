@@ -192,7 +192,8 @@ file is followed into the files of the same project that import it. If `settings
   project can be used up: 20 seconds for a file and 120 seconds of processor time for a
   language, times the number of processes of `check --jobs`. The report then says at its end
   how many files that is. They were read, but an algorithm or a size from another file can be
-  missing there. Files with tests wait until the others are done.
+  missing there. Files with tests wait until the others are done. In a project with
+  thousands of files this is usual, so there the results are followed only in part.
 
 ## What is not found
 

@@ -210,6 +210,50 @@ class Project(Code):
             },
         )
 
+    def test_zero_and_empty_text_stand_for_the_usual_value(self):
+        found = self.found(
+            {
+                "go.mod": "module club.example/club\n",
+                "keys/keys.go": 'package keys\nimport ("crypto/rand"; "crypto/rsa")\n'
+                "func New(bits int) {\nif bits == 0 { bits = 3072 }\n"
+                "rsa.GenerateKey(rand.Reader, bits)\n}\n"
+                "func Bare(bits int) { rsa.GenerateKey(rand.Reader, bits) }\n",
+                "use/use.go": 'package use\nimport "club.example/club/keys"\n'
+                "func All() {\nkeys.New(0)\nkeys.Bare(0)\n}\n",
+                "name.py": "import hashlib\ndef digest(name):\n"
+                '    if not name:\n        name = "sha256"\n    hashlib.new(name)\n',
+                "call.py": 'from name import digest\ndigest("")\n',
+            }
+        )
+        self.assertEqual(
+            found,
+            {
+                ("keys/keys.go", 5): [("RSA", 3072, LONG)],
+                ("keys/keys.go", 7): [("RSA", None, LONG)],
+                ("name.py", 5): [("SHA-2", None, ())],
+            },
+        )
+
+    def test_a_key_that_comes_back_through_another_file_hides_no_use(self):
+        found = self.found(
+            {
+                "keys.ts": 'import { generateKeyPairSync, publicEncrypt } from "crypto";\n'
+                'export const pair = () => generateKeyPairSync("rsa", {\n'
+                "modulusLength: 2048 });\n"
+                "export const wrap = (text: Buffer, open: string) =>\n"
+                "publicEncrypt({ key: open }, text);\n",
+                "keys.test.ts": 'import { pair, wrap } from "./keys";\n'
+                "const { publicKey } = pair();\nwrap(text, publicKey);\n",
+            }
+        )
+        self.assertEqual(
+            found,
+            {
+                ("keys.ts", 2): [("RSA", 2048, LONG)],
+                ("keys.ts", 5): [("RSA", None, LONG)],
+            },
+        )
+
     def test_a_setting_stays_after_a_function_of_another_file_was_followed(self):
         found = self.found(
             {
