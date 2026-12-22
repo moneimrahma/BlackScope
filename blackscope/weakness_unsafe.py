@@ -55,6 +55,7 @@ SECRET_RULES = frozenset(("secret-value", "secret-fallback", "signing-key-in-cod
 MAX_FOLLOWED = 12
 MAX_DEPTH = 50
 MAX_IGNORED = 20_000
+MAX_DRAWS = 8  # A file with more of them makes samples or a game.
 MAX_RULES = 5_000  # in all .gitignore files. Without a rule a result stays certain.
 # These also make fingerprints, where the key is only a label.
 HASHERS = frozenset(("crypto.createHmac", "hmac.new", "hmac.digest"))
@@ -71,6 +72,10 @@ OPTIONAL_ORIGIN = "Who chooses this setting, and is it off by default?"
 SHOWN = "Does this code also run for real, or is it only a sample?"
 LIVE_SETTING = "Is the setting always there when the program runs for real?"
 SAMPLE = "Is this value used, or is it only a sample?"
+READ_ONLY = "Is the answer trusted, for example as code or settings?"
+NEARBY = "Is this server always on the same computer?"
+SCANNED = "Does this only look at how a server answers?"
+GUESSED = "Does anything trust that nobody can guess this value?"
 CROSS = "Does this branch also run on the live server?"
 COOKIE_API = {
     "HttpOnly": "cookie.httpOnly",
@@ -105,7 +110,9 @@ RULES = {
 ANY_ADDRESS = frozenset(
     "url uri value v s x address addr link href input parsed u protocol scheme".split()
 )
-ADDRESS_WORDS = frozenset("url uri host endpoint server address base origin".split())
+MAX_APART = 30  # lines
+# https:// is put in front of an address that has none.
+COMPLETED = re.compile(r"[\"'`]https://(?:\$?\{|[\"'`]\s*(?:\+|\.concat))")
 BOTH = re.compile(r"/?\(?\^?\(?(?:\?:)?https?(?:\?|\(s\)\?|\|https):")
 COOKIE_CWE = {"cookie.httpOnly": 1004, "cookie.secure": 614, "cookie.sameSite": 352}
 LIVE = re.compile(
@@ -126,12 +133,12 @@ DEVELOPMENT_FOLDER = re.compile(r"(?i)(?:^|/)(?:dev|development|local)/")
 TEST_FILE = re.compile(
     r"(?i)(?:^|.*/)(?:_*(?:[a-z0-9]+[-_])*tests?(?:[-_][a-z0-9]+)*|__\w+__|testing|testing[-_]support|factories|[\w-]*fixtures?(?:__)?|integration|[\w-]*test[-_]?utils?|__tests__|__mocks__|spec|specs|testdata|fixtures|(?:[a-z0-9]+[-_])*e2e(?:[-_][a-z0-9]+)*|"
     r"cypress|playwright)/.*|(?:.*/)?(?:test[-_][^/]*|[^/]*_test\.py|tests?\.py|(?-i:test[A-Z])\w*\.[cm]?[jt]sx?|conftest\.py|"
-    r"[^/]*[.-][a-z]{0,10}(?:test|spec|stories|mock|bench)\.[cm]?[jt]sx?|mocks?\.[^/]*|[\w-]*test[-_]utils?\.[^/]*|[\w.-]*fixtures?\.[^/]*|"
+    r"[^/]*[._-][a-z]{0,10}(?:test|spec|story|stories|mock|bench)\.[a-z]{1,5}|[^/]*[a-z0-9](?-i:Tests?)\.[a-z]{1,5}|mocks?\.[^/]*|testing\.[^/]*|[\w-]*test[-_]utils?\.[^/]*|[\w.-]*fixtures?\.[^/]*|"
     r"(?:vitest|jest|playwright|cypress)(?:[._-]?setup)?\.[^/]*)"
 )
 # Code that shows how something works, or fills an empty database.
 SHOWN_FILE = re.compile(
-    r"(?i)(?:^|.*/)(?:[\w-]*examples?|samples?|demos?|docs?|tutorials?|seeds?|seeders?|playgrounds?|benchmarks?|\.devcontainer)/.*"
+    r"(?i)(?:^|.*/)(?:[\w-]*examples?|samples?|demos?|docs?|tutorials?|seeds?|seeders?|playgrounds?|benchmarks?|sandbox|\.devcontainer|\.ci|\.agents)/.*"
     r"|(?:.*/)?[^/]*(?:seed|populate|example|sample|placeholders|swagger|openapi|postman)[^/]*|.*\.mdx?"
 )
 # A tool that a person starts, which has its own copy of a key for local use.
@@ -139,7 +146,30 @@ BUILD_FILE = re.compile(
     r"(?i)(?:.*/)?[^/]*(?:webpack|rollup|esbuild|codegen|gulpfile|gruntfile|vite\.config)[^/]*"
 )
 # A setting whose name says that it loosens a check.
-UNCHECKED = frozenset("insecure unverified no noverify".split())
+UNCHECKED = frozenset(
+    "insecure unverified unsafe untrusted no non noverify verifying".split()
+)
+# Such a condition is an option that says what it does. Nobody has to ask about it.
+OPTED = frozenset(
+    "insecure unauthorized bypass skip ignore untrusted unverified unsafe signed verify "
+    "strict".split()
+)
+# A function that only looks at how a server answers.
+PROBES = frozenset(
+    "test scan probe ping detect reachable alive health cipher ciphers".split()
+)
+CARRIES = frozenset("auth headers data json cookies cert files".split())
+STRONG = re.compile(
+    r"(?:.*\.)?(?:getRandomValues|randomBytes|randomInt|randomUUID|SystemRandom)|secrets\.\w+"
+)
+# What a token must be about, so that its name alone shows that it opens something.
+OPENS = frozenset(
+    "access auth session reset refresh api login bearer verification verify invite "
+    "invitation password secret".split()
+)
+PINNED = frozenset("fingerprint thumbprint pinned pinning".split())
+OBSCURES = frozenset("obscure obscured obfuscate obfuscation xor".split())
+ABOUT_LOGIN = frozenset("auth oauth oauth2 oidc login sso csp saml".split())
 PEOPLE = frozenset("authentication authenticate permission middleware".split())
 TRACES = re.compile(r"(?i)stack_?trace|traceback|debug")
 LOOSENS = frozenset(
@@ -150,7 +180,11 @@ SHOWS = frozenset("sample samples example examples preview mock dummy fixture".s
 ANSWERS = re.compile(
     r"(?i)(?:\w*(?:res|resp|response|reply)|rep|ctx|c|h|context)(?:$|[.(])"
 )
-TOOL_FILE = re.compile(r"(?i)(?:.*/)?(?:scripts?|tools?)/.*")
+TOOL_FILE = re.compile(r"(?i)(?:.*/)?(?:scripts?|tools?|install|installer)/.*")
+# Other settings files come on top of this one.
+DEFAULTS_FILE = re.compile(r"(?i)(?:.*/)?defaults?\.py")
+# The passwords of services that only this file starts.
+COMPOSE_FILE = re.compile(r"(?i)(?:.*/)?[^/]*compose[^/]*\.ya?ml")
 # Something in the pipeline is owned by the check of workflows.
 PIPELINE = re.compile(
     r"(?i)(?:.*/)?(?:\.github|\.circleci|\.gitlab)/.*|(?:.*/)?\.gitlab-ci\.yml"
@@ -256,6 +290,9 @@ class Look:
         self.lines, self.accepted, self.sent = text.split("\n"), {}, {}
         self.around, self.guarded = [], False
         self.loosened, self.optional, self.held = False, False, {}
+        self.opted = False
+        self.shown = bool(SHOWN_FILE.fullmatch(path))
+        self.apart = self.shown or bool(DEVELOPMENT_FILE.fullmatch(path))
         self.upgraded = {}  # (connection, function): the branches around starttls
         self.path_of_branches = ()
         self.collect()
@@ -435,7 +472,10 @@ class Look:
     def fallback(self, node):
         """The second value of os.environ.get(name, value) and what works like it."""
         name = self.dotted(node.func)
-        if re.fullmatch(r"env(?:\.\w+)?", name) and "default" in node.named:
+        if (
+            re.fullmatch(r"(?:env|environs?\.Env\(\))(?:\.\w+)?", name)
+            and "default" in node.named
+        ):
             return node.named["default"]
         if name in (
             "os.environ.get",
@@ -502,28 +542,45 @@ class Look:
         if rule in ("certificate-check-off", "host-key-check-off"):
             if (rule, line - 1) in self.found:
                 return  # check_hostname and verify_mode belong together.
+            if self.opted:
+                return
             named = [n for n in (getattr(self.inside, "name", ""), *self.around) if n]
             loosened = self.loosened or any(
                 UNCHECKED & set(secrets.words(n)) for n in named
             )
-            if loosened and certainty == FOUND:
-                certainty, text = CHECK, OPTIONAL
-        if rule in SECRET_RULES and (
-            SHOWN_FILE.fullmatch(self.path) or DEVELOPMENT_FILE.fullmatch(self.path)
-        ):
+            if certainty == FOUND:
+                if loosened:
+                    certainty, text = CHECK, OPTIONAL
+                elif PROBES & set(
+                    secrets.words(getattr(self.inside, "name", "") or "")
+                ):
+                    certainty, text = CHECK, SCANNED
+                elif self.once(("nearby", id(self.inside)), self.nearby):
+                    certainty, text = CHECK, NEARBY
+        # What only shows how something works is not worth a question.
+        if self.shown or rule in SECRET_RULES and self.apart:
+            return
+        if rule == "signing-key-in-code" and TOOL_FILE.fullmatch(self.path):
             certainty, text = CHECK, SAMPLE
-        elif rule == "signing-key-in-code" and TOOL_FILE.fullmatch(self.path):
-            certainty, text = CHECK, SAMPLE
-        elif certainty == FOUND and (
-            SHOWN_FILE.fullmatch(self.path)
-            or rule not in SECRET_RULES
-            and (TOOL_FILE.fullmatch(self.path) or BUILD_FILE.fullmatch(self.path))
+        elif rule not in SECRET_RULES and BUILD_FILE.fullmatch(self.path):
+            return
+        elif (
+            certainty == FOUND
+            and rule not in SECRET_RULES
+            and TOOL_FILE.fullmatch(self.path)
         ):
             certainty, text = CHECK, SHOWN
         key = rule, line
         old = self.found.get(key)
         if old is None or old.certainty == CHECK and certainty == FOUND:
             self.found[key] = Seen(rule, line, column, certainty, text, api)
+
+    def nearby(self):
+        """Whether the function names this computer as an address."""
+        return self.inside is not None and any(
+            isinstance(n, Const) and n.value in ("localhost", "127.0.0.1", "::1")
+            for n in walk(self.inside.body)
+        )
 
     def once(self, name, work):
         """What holds for the whole file is looked up one time."""
@@ -665,31 +722,58 @@ class Look:
                     return True
         return False
 
+    def choice_of_live(self, test):
+        """True if a condition holds on the live server, False if it holds elsewhere,
+        and None if it is about something else."""
+        if isinstance(test, Not):
+            inner = self.choice_of_live(test.item)
+            return None if inner is None else not inner
+        if isinstance(test, Logic) and test.operator == "and":
+            found = [self.choice_of_live(item) for item in test.items]
+            return True if True in found and False not in found else None
+        if isinstance(test, Compare) and test.operators in (["=="], ["!="]):
+            for one, other in (test.items, test.items[::-1]):
+                if isinstance(other, Const) and LIVE.fullmatch(name_of(one) or ""):
+                    if other.value in ("production", "prod"):
+                        return test.operators == ["=="]
+            return None
+        name = name_of(test) if isinstance(test, (Name, Attr, Call)) else None
+        words = secrets.words(name or "")
+        return True if words in (["is", "production"], ["is", "prod"]) else None
+
     @staticmethod
-    def loosens(nodes):
+    def loosens(nodes, among=LOOSENS):
         """Whether a condition asks for a setting that says it loosens a check."""
         for node in walk(nodes):
+            if isinstance(node, Compare) and any(
+                isinstance(i, Const) and i.value is False for i in node.items
+            ):
+                return True
             name = node.value if isinstance(node, Const) else name_of(node)
-            if isinstance(name, str) and LOOSENS & set(secrets.words(name)):
+            if isinstance(name, str) and among & set(secrets.words(name)):
                 return True
         return False
 
     def branch(self, node):
         for item in node.first:
             self.visit(item)
-        guarded, loosened = self.guarded, self.loosened
-        self.guarded = guarded or self.live(node.first)
+        guarded, loosened, opted = self.guarded, self.loosened, self.opted
+        asked = self.live(node.first)
+        live = self.choice_of_live(node.first[-1]) if node.first else None
         self.loosened = loosened or self.loosens(node.first)
+        self.opted = opted or self.loosens(node.first, OPTED)
         around = self.path_of_branches
         for number, path in enumerate(node.paths):
             self.path_of_branches = (*around[-MAX_DEPTH:], (id(node), number))
+            self.guarded = guarded or asked and live is not (number == 0)
             for item in path if isinstance(path, list) else [path]:
                 self.visit(item)
         self.path_of_branches = around
-        self.guarded, self.loosened = guarded, loosened
+        self.guarded, self.loosened, self.opted = guarded, loosened, opted
 
     def either(self, node):
         guarded, loosened, optional = self.guarded, self.loosened, self.optional
+        opted = self.opted
         choice = isinstance(node, Choice)
         *first, last = (
             [node.test, Group(items=[node.yes, node.no])] if choice else node.items
@@ -697,13 +781,21 @@ class Look:
         self.guarded = guarded or self.live(first)
         self.optional = optional or choice
         self.loosened = loosened or self.loosens(first)
+        self.opted = opted or self.loosens(first, OPTED)
         for item in first:
             self.visit(item)
         around = self.path_of_branches
         self.path_of_branches = (*around[-MAX_DEPTH:], (id(node), 0))
-        self.visit(last)
+        live = self.choice_of_live(node.test) if choice else None
+        if live is None or guarded:
+            self.visit(last)
+        else:
+            for item, holds in ((node.yes, True), (node.no, False)):
+                self.guarded = live is not holds
+                self.visit(item)
         self.path_of_branches = around
         self.guarded, self.loosened, self.optional = guarded, loosened, optional
+        self.opted = opted
 
     def decorated(self, node):
         for mark in node.decorators:
@@ -711,7 +803,13 @@ class Look:
                 break  # One question for each file is enough.
             if self.python and self.dotted(mark).endswith("csrf_exempt"):
                 name = set(secrets.words(getattr(node.item, "name", None) or ""))
-                if not name & {"webhook", "webhooks", "hook", "callback", "ipn"}:
+                if not name & {
+                    "webhook",
+                    "webhooks",
+                    "hook",
+                    "callback",
+                    "ipn",
+                } and self.about_visitor(node):
                     self.exempt = True
                     self.add(
                         "no-cross-site-protection",
@@ -720,6 +818,18 @@ class Look:
                         "Does an address in this file with csrf_exempt change something for a visitor who is signed in by a cookie?",
                     )
         self.children(node)
+
+    @staticmethod
+    def about_visitor(node):
+        """Whether a function looks at who is signed in by a cookie."""
+        for inner in walk([*node.decorators, node.item]):
+            name = name_of(inner) if isinstance(inner, (Name, Attr)) else ""
+            if name in ("login_required", "permission_required"):
+                return True
+            if name in ("user", "session") and isinstance(inner, Attr):
+                if name_of(inner.base) == "request":
+                    return True
+        return False
 
     # Secrets
 
@@ -740,12 +850,14 @@ class Look:
             return  # Nobody writes such a line. It comes out of a build.
         if stands_in and kind != "signing":
             # Without a setting it is an option that the caller leaves out.
-            kind = self.asked(value)
-        if kind is None:
+            name = self.asked(value)
+            kind = secrets.meaning(name) if name else None
+        if kind is None or secrets.echoes(name, text):
             return
         if fallback or stands_in:
             if (
-                re.search(r"\s", text)
+                not secrets.trusted(name, kind)
+                or re.search(r"\s", text)
                 or len(text) < 3
                 or secrets.NOTHING.fullmatch(text)
             ):
@@ -769,8 +881,8 @@ class Look:
                 re.search(r"[-_0-9]", text)
                 and not re.search(r"[/:]", text)
                 and not secrets.FILLED.search(text)
+                and not secrets.sample(text)
                 and not text.isupper()
-                and not set(secrets.words(name)) == set(secrets.words(text))
             ):
                 self.add(
                     "secret-value",
@@ -780,13 +892,13 @@ class Look:
                 )
 
     def asked(self, value):
-        """What kind of secret the environment is asked for."""
+        """The name of the setting that the environment is asked for."""
         for node in walk([value]):
             if isinstance(node, Attr) and self.dotted(node.base).endswith("env"):
-                return secrets.meaning(node.name)
+                return node.name
             if isinstance(node, Call) and self.fallback(node) is not None and node.args:
                 name = self.fixed(node.args[0])
-                return secrets.meaning(name) if isinstance(name, str) else None
+                return name if isinstance(name, str) else None
         return None
 
     def compared(self, left, right):
@@ -823,13 +935,17 @@ class Look:
                     LIVE_SETTING,
                 )
             elif hasher:
+                if not secrets.drawn(text):
+                    continue  # The label of a fingerprint.
                 self.add(
                     "signing-key-in-code",
                     self.source(value) or node,
                     CHECK,
                     "Does anything trust the result, or is it only a fingerprint?",
                 )
-            elif secrets.DEVELOPMENT.search(text):
+            elif secrets.DEVELOPMENT.search(text) or OBSCURES & set(
+                secrets.words(name_of(value) or "")
+            ):
                 self.add(
                     "signing-key-in-code", self.source(value) or node, CHECK, SAMPLE
                 )
@@ -864,16 +980,14 @@ class Look:
             else:
                 seen = Seen("signing-key-in-code", line, column)
             if (
-                SHOWN_FILE.fullmatch(self.path)
-                or DEVELOPMENT_FILE.fullmatch(self.path)
-                or TOOL_FILE.fullmatch(self.path)
+                TOOL_FILE.fullmatch(self.path)
                 or not stands_in
                 and secrets.DEVELOPMENT.search(text)
             ):
                 seen = Seen(seen.rule, line, column, CHECK, SAMPLE)
             found[name] = seen
 
-        if self.test:
+        if self.test or self.apart:
             return found
         for name, values in self.values.items():
             if len(values) == 1 and isinstance(
@@ -973,7 +1087,11 @@ class Look:
         token = re.search(r"(?i)\b(?:jwt|jose|jws)\b", name)
         if not token and last.lower() in REQUESTS:
             for option in ("verify", "verify_ssl", "ssl"):
-                if value.get(option) is False:
+                if value.get(option) is not False or last.lower() == "head":
+                    continue
+                if last.lower() == "get" and not CARRIES & named.keys():
+                    self.add("certificate-check-off", named[option], CHECK, READ_ONLY)
+                else:
                     self.add("certificate-check-off", named[option])
         if value.get("cert_reqs") in ("CERT_NONE", "NONE") or (
             "cert_reqs" in named
@@ -1307,12 +1425,23 @@ class Look:
             and any(self.sent_origin(o) for o in self.possible(value))
             and not self.once("checked", self.origin_checked)
         ):
-            self.add(
-                "any-origin-with-credentials",
-                value,
-                CHECK,
-                "Does this answer hold anything that not everyone may read?",
-            )
+            if self.once("visitors", self.visitors):
+                self.add("any-origin-with-credentials", value)
+            else:
+                self.add(
+                    "any-origin-with-credentials",
+                    value,
+                    CHECK,
+                    "Does this answer hold anything that not everyone may read?",
+                )
+
+    def visitors(self):
+        """Whether the file itself looks at a cookie or at who is signed in."""
+        return any(
+            isinstance(node, (Name, Attr))
+            and set(secrets.words(node.name)) & {"session", "cookie", "cookies"}
+            for node in self.all
+        )
 
     def sent_origin(self, node):
         if isinstance(node, Call):
@@ -1359,7 +1488,9 @@ class Look:
                 value = self.rows(node)[0].get("rejectUnauthorized")
                 if isinstance(value, Const) and value.value is True:
                     return True
-            elif isinstance(node, Attr) and node.name in PEER:
+            elif isinstance(node, (Attr, Name)) and (
+                node.name in PEER or PINNED & set(secrets.words(node.name))
+            ):
                 return True
         return False
 
@@ -1460,6 +1591,8 @@ class Look:
                     about = self.around[-1] if self.around else ""
         line, column = place(node)
         if about is not None and line and not self.test:
+            if any(COMPLETED.search(t[:500]) for t in self.lines[line - 1 : line + 3]):
+                return
             self.accepted[line] = about or "", line, column
 
     def pattern(self, call):
@@ -1583,7 +1716,7 @@ class Look:
                 "Does this line also run on the live server?",
             )
         elif self.python and name == "check_hostname" and fixed is False:
-            if self.once("required", self.required):
+            if self.once("required", self.required) or self.once("strict", self.strict):
                 self.add(
                     "certificate-check-off",
                     target,
@@ -1705,11 +1838,14 @@ class Look:
             }
             return
         if value.get("DEBUG") is True:
+            later = DEFAULTS_FILE.fullmatch(self.path)
             self.add(
                 "debug-on",
                 names["DEBUG"].target,
-                FOUND,
-                "Django shows settings and stack traces to visitors.",
+                CHECK if later else FOUND,
+                "Does another settings file always switch this off?"
+                if later
+                else "Django shows settings and stack traces to visitors.",
             )
         elif "DEBUG" in names and any(
             isinstance(o, Const) and str(o.value).lower() in ("true", "1")
@@ -1757,7 +1893,35 @@ class Look:
     def draw(self, node, name):
         if self.test or not WEAK_DRAW.fullmatch(name):
             return
-        self.drawn(node)
+        if not self.picks(node, name):
+            self.drawn(node)
+
+    def picks(self, node, name):
+        """random.choice(api_keys) takes one that exists already."""
+        if not name.endswith(".choice") or len(node.args) != 1:
+            return False
+        last = secrets.words(name_of(node.args[0]) or "")[-1:]
+        return last in (["keys"], ["tokens"], ["secrets"], ["passwords"], ["codes"])
+
+    def many_draws(self):
+        """Whether the file also has safe random numbers, or mostly makes samples."""
+        weak = sum(
+            isinstance(n, Call) and bool(WEAK_DRAW.fullmatch(self.dotted(n.func)))
+            for n in self.all
+        )
+        return (
+            weak > MAX_DRAWS
+            or any(STRONG.fullmatch(name) for name in self.called)
+            or any(
+                isinstance(n, Attr) and n.name == "getRandomValues" for n in self.all
+            )
+        )
+
+    def counts_time(self, node):
+        """`${Date.now()}-${Math.random()}` is the number of a request."""
+        line = node.line or 0
+        text = self.lines[line - 1] if 0 < line <= len(self.lines) else ""
+        return bool(re.search(r"Date\.now\(|time\.time\(|getTime\(", text[:2000]))
 
     def drawn_name(self, node):
         """A name that got a random number earlier and now becomes a token."""
@@ -1775,8 +1939,10 @@ class Look:
                 waiting.append(self.single(node.name))
                 waiting += self.grown.get(node.name, ())[:4]
             elif isinstance(node, Call):
-                if WEAK_DRAW.fullmatch(self.dotted(node.func)):
-                    found.append(node)
+                drawn = self.dotted(node.func)
+                if WEAK_DRAW.fullmatch(drawn):
+                    if not self.picks(node, drawn):
+                        found.append(node)
                     continue
                 waiting.append(getattr(node.func, "base", None))
                 if name_of(node.func) in CONVERTS:
@@ -1808,25 +1974,26 @@ class Look:
             if tuple(found[-1:]) in DRAWN or tuple(found[-2:]) in DRAWN:
                 if self.once(("marker", name), lambda n=name: self.marker(n)):
                     return
+                last = found[-1]
+                if last in ("salt", "nonce") and not self.once("login", self.login):
+                    return
                 if (
-                    found == ["token"]
+                    last in ("salt", "nonce", "pin")
                     or found[-2:] == ["session", "id"]
-                    or found[-1]
-                    in (
-                        "salt",
-                        "nonce",
-                        "pin",
-                    )
+                    or last == "token"
+                    and not OPENS & set(found)
                 ):
-                    self.add(
-                        "weak-random",
-                        node,
-                        CHECK,
-                        "Does anything trust that nobody can guess this value?",
-                    )
+                    if not self.counts_time(node):
+                        self.add("weak-random", node, CHECK, GUESSED)
+                elif self.once("many draws", self.many_draws):
+                    self.add("weak-random", node, CHECK, GUESSED)
                 else:
                     self.add("weak-random", node, FOUND)
                 return
+
+    def login(self):
+        """Whether the path is about signing in, where a nonce matters."""
+        return bool(ABOUT_LOGIN & set(secrets.words(self.path[-200:])))
 
     def marker(self, name):
         """Whether a name only tells the newest request of a page from older ones."""
@@ -1955,46 +2122,52 @@ def texts(text, path=""):
 
     test = TEST_FILE.fullmatch(path) or DEVELOPMENT_ENV.fullmatch(path)
     shown = SHOWN_FILE.fullmatch(path) or INTERFACE.match(text[:2000])
+    unsure = (
+        test
+        or shown
+        or DEVELOPMENT_FILE.fullmatch(path)
+        or DEVELOPMENT_FOLDER.search(path)
+    )
     firebase = "authDomain" in text or "firebaseapp.com" in text
     firebase = firebase or path.endswith(FIREBASE)
-    asked = False
+    asked, tests = set(), secrets.tests_of_rust(path, text)
     for offset, kind, sure in secrets.formats(text):
-        if kind == "private-key":
-            if asked:
-                continue  # One question for each file is enough.
-            asked = True
+        if kind in ("private-key", "json-web-token"):
+            # One question for each file is enough, and none about a sample.
+            if kind in asked or unsure or offset > tests or LOCAL_KEY.search(path):
+                continue
+            asked.add(kind)
         if kind == "google-api-key" and firebase:
             continue  # The settings of a Firebase web app are meant to be public.
-        if kind == "json-web-token" and shown:
-            continue
-        if kind == "json-web-token" and test:
-            continue
         question = "Is this token or key real, and does it still work?"
         if kind == "google-api-key":
             question = "May this key be public, as in a browser app, and is it limited?"
         sure = sure and not test and not shown
+        sure = sure and not secrets.explained(text, offset)
         yield seen(offset, sure, "" if sure else question, f"secret.{kind}")
-    if TEST_FILE.fullmatch(path) or PIPELINE.fullmatch(path):
+    if unsure or PIPELINE.fullmatch(path):
         return
-    unsure = (
-        shown
-        or DEVELOPMENT_FILE.fullmatch(path)
-        or DEVELOPMENT_ENV.fullmatch(path)
-        or DEVELOPMENT_FOLDER.search(path)
-    )
-    # A search key of Algolia is public, and its name does not say so.
-    unsure = unsure or "algolia" in text.lower()
     pairs, held = [*secrets.pairs(path, text)], {}
     for offset, _, name in pairs:
         held.setdefault(name, []).append(offset)
+    # A search key of Algolia is public, and its name does not say so.
+    unsure = "algolia" in text.lower()
+    compose = COMPOSE_FILE.fullmatch(path)
     for offset, sure, name in pairs:
         if len(held[name]) > 2 and offset != held[name][0]:
             continue  # The same field three times is a list. One question is enough.
+        if compose and secrets.meaning(name) == "login":
+            continue
         if bisect_right(starts, offset) not in known:
             sure = sure and not unsure
             yield seen(offset, sure, "" if sure else SAMPLE)
 
 
+# A key that says by its path that it is for a computer of a developer.
+LOCAL_KEY = re.compile(
+    r"(?i)(?:^|[^a-z])(?:tests?|mocks?|localhost\w*|snakeoil|unsecure|insecure|dummy|"
+    r"docker-compose|invalid|\.docker)(?:$|[^a-z])"
+)
 SETTINGS = frozenset(
     "env yaml yml json json5 toml ini cfg conf config properties tfvars plist pem key "
     "gradle xml npmrc pypirc netrc envrc".split()
@@ -2068,12 +2241,24 @@ def connect(project):
                     results[key] = seen
                 steps.setdefault(key, []).append((path, line))
     ignored, left, rules = {}, {}, 0
-    for path, found in sorted(facts.items(), key=lambda item: len(item[1].ignored)):
+    for path, found in sorted(
+        facts.items(), key=lambda item: (item[0].count("/"), len(item[1].ignored))
+    ):
         if found.ignored and rules < MAX_RULES:
             ignored[path] = found.ignored
             rules += found.ignored.count("\n") + 1
+    told = set()
     for key, seen in results.items():
         path = key[0]
+        # The same question about a whole folder or project is asked once.
+        group = {
+            "secret.private-key": posixpath.dirname(path),
+            "secret.browser-client": "",
+        }.get(seen.api or RULES[seen.rule][2])
+        if group is not None and seen.certainty == CHECK:
+            if (seen.rule, group) in told:
+                continue
+            told.add((seen.rule, group))
         if path not in left and SETTINGS_FILE.fullmatch(path) and len(left) < 500:
             left[path] = _kept_out(path, ignored)
         if left.get(path):
@@ -2094,10 +2279,10 @@ def _plain(facts):
         for name, line, column in found.accepted:
             words = tuple(secrets.words(name))
             place = here.get(words)
-            if place is None and (not words or set(words) <= ANY_ADDRESS):
-                place = next(
-                    (p for w, p in here.items() if ADDRESS_WORDS & set(w)), None
-                )
+            if not words or set(words) <= ANY_ADDRESS:
+                # url is many things in one file. Close by it is the same one.
+                if place is None or not 0 <= place[1] - line <= MAX_APART:
+                    continue
             elif place is None and len(words) > 1:
                 place = next(iter(everywhere.get(words, ())), None)
             if place is None or place in told:
