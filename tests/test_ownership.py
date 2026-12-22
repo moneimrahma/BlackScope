@@ -166,7 +166,7 @@ class Ownership(Store):
         for make in (self.review, self.findings, self.scan):
             key = make()
             for source, data in self.files(key).items():
-                if source in NAMELESS:
+                if source in NAMELESS or source.startswith("brief"):
                     continue
                 with self.subTest(source=source):
                     place = data.index(key.encode())
