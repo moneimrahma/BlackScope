@@ -1,0 +1,731 @@
+"""Containers, workflows, database rules and framework settings, all of them fictional."""
+
+import json
+import pickle
+import random
+import time
+import unittest
+from datetime import date
+from unittest import mock
+
+from blackscope import weakness_settings as settings
+from blackscope.weakness import File
+from blackscope.weakness_scan import Project
+from blackscope.weakness_settings_words import KINDS, REASONS
+from blackscope.weakness_yaml import Map, Scalar, items, pairs, read, read_json
+
+# Looks real, and is only made up for these tests.
+MADE_UP = "Zq7Lm2Xw9R" + "t4Kp8V"
+
+
+def look(files):
+    """(results, facts by path) for {path: text}."""
+    facts = {}
+    for path, content in files.items():
+        content = content.encode()
+        if settings.wants(path, content[:4096]):
+            found = settings.read(File(path, content))
+            if found is not None:
+                facts[path] = pickle.loads(pickle.dumps(found))
+    project = Project({settings.NAME: facts}, files, {})
+    return [*settings.connect(project)], facts
+
+
+def results(files):
+    return {(w.line, w.key, w.certainty, w.severity) for w in look(files)[0]}
+
+
+def kinds(path, text):
+    return {(w.line, w.key) for w in look({path: text})[0]}
+
+
+class YamlTests(unittest.TestCase):
+    def plain(self, node):
+        if isinstance(node, Scalar):
+            return node.text
+        if isinstance(node, Map):
+            return {key.text: self.plain(value) for key, value in pairs(node)}
+        return [self.plain(entry) for entry in items(node)]
+
+    def test_forms(self):
+        documents, whole = read(
+            "a: &x\n  k: 'it''s' # c\n  l:\n  - one\n  - m: v\n    n: {o: 1, p: [q, r]}\n"
+            "b:\n  <<: *x\n  k: over\nc: |\n  first\n    second\n\n  third\n"
+            "d: >-\n  x\n  y\ne: http://h.example/#a\nf: one\n  two\ng:\n- - 1\n  - 2\n---\n- z\n"
+        )
+        self.assertTrue(whole)
+        inside = ["one", {"m": "v", "n": {"o": "1", "p": ["q", "r"]}}]
+        self.assertEqual(
+            self.plain(documents[0]),
+            {
+                "a": {"k": "it's", "l": inside},
+                "b": {"k": "over", "l": inside},
+                "c": "first\n  second\n\nthird",
+                "d": "x\ny",
+                "e": "http://h.example/#a",
+                "f": "one two",
+                "g": [["1", "2"]],
+            },
+        )
+        self.assertEqual(self.plain(documents[1]), ["z"])
+        block = documents[0].get("c")
+        self.assertEqual(block.at(block.text.index("second")), (12, 5))
+
+    def test_broken_is_said_and_what_came_before_stays(self):
+        documents, whole = read("a: 1\n---\nb: [1\n")
+        self.assertFalse(whole)
+        self.assertEqual(self.plain(documents[0]), {"a": "1"})
+        for text in ("a: *b\n", "\ta: 1\n", "a: 'b\n", "a: {b\n", "? a\n: b\n"):
+            self.assertFalse(read(text)[1], text)
+
+    def test_json_with_comments(self):
+        node, whole = read_json('{"a": "//no", /* c */ "b": [true] // d\n}')
+        self.assertTrue(whole)
+        self.assertEqual(self.plain(node), {"a": "//no", "b": ["true"]})
+
+
+class DockerTests(unittest.TestCase):
+    def check(self, text, *expected, path="Dockerfile"):
+        self.assertEqual(results({path: text}), set(expected), text)
+
+    def test_root(self):
+        run = 'CMD ["node", "a.js"]\n'
+        found = "runs-as-root", "found", "low"
+        unsure = "runs-as-root", "check", "low"
+        self.check("FROM node:22\n" + run, (1, *found))
+        self.check("FROM node:22\nUSER node\n" + run)
+        self.check("FROM node:22\nUSER root\n" + run, (2, *found))
+        self.check("FROM node:22\nUSER 0:0\nRUN x\nUSER 1000\n" + run)
+        self.check("FROM gcr.io/distroless/nodejs22:nonroot\n" + run)
+        self.check("FROM nginx:1.29\n" + run)
+        self.check("FROM registry.example/base/node:1\n" + run, (1, *unsure))
+        script = 'ENTRYPOINT ["./docker-entrypoint.sh"]\n'
+        self.check("FROM node:22\n" + script, (1, *unsure))
+        self.check("FROM python:3.13\nUSER app\nCMD x\n", path="api.Dockerfile")
+        self.check("FROM node:22\n" + run, path="Dockerfile.dev")
+
+    def test_the_last_stage_counts(self):
+        self.check(
+            "FROM node:22 AS build\nARG NPM_TOKEN\nRUN echo $NPM_TOKEN\n"
+            "FROM node:22-slim\nUSER node\nCMD node a.js\n"
+        )
+        self.check(
+            "FROM node:22 AS base\nUSER node\nFROM base AS build\nUSER root\n"
+            "FROM base\nCMD node a.js\n"
+        )
+
+    def test_secrets(self):
+        end = "USER node\nCMD node a.js\n"
+        self.check(
+            f"FROM node:22\nENV A=1 \\\n  API_KEY={MADE_UP}\n" + end,
+            (3, "secret-in-image", "found", "medium"),
+        )
+        self.check(
+            "FROM node:22\nARG NPM_TOKEN\nRUN npm set //r.example/:_authToken=$NPM_TOKEN\n"
+            + end,
+            (2, "build-argument-secret", "found", "medium"),
+        )
+        for line in (
+            "ENV API_KEY=changeme-please1",
+            f"ENV NEXT_PUBLIC_API_KEY={MADE_UP}",
+            f"ENV PASSWORD_FILE={MADE_UP}",
+            "ARG NPM_TOKEN",
+            "RUN --mount=type=secret,id=npm npm ci",
+        ):
+            self.check(f"FROM node:22\n{line}\n" + end)
+
+    def test_commands(self):
+        end = "USER node\nCMD node a.js\n"
+        off = "certificate-check-off", "found", "medium"
+        self.check(
+            "FROM node:22\nRUN apt-get x && \\\n # note\n  curl -fsSLk https://a.example/x\n"
+            + end,
+            (4, *off),
+        )
+        self.check(
+            "FROM node:22\nRUN curl http://a.example/i.sh | sh\n" + end,
+            (2, "script-over-http", "found", "medium"),
+        )
+        self.check(
+            "FROM node:22\nRUN <<EOF\necho\nwget --no-check-certificate https://a.example\nEOF\n"
+            + end,
+            (4, *off),
+        )
+        self.check(
+            "FROM node:22\nENV NODE_TLS_REJECT_UNAUTHORIZED=0\n" + end, (2, *off)
+        )
+        self.check(
+            "FROM node:22\nRUN curl -sk https://localhost/x; curl https://a.example/i.sh | sh\n"
+            "RUN curl -o k https://a.example && tar -k x\n" + end
+        )
+
+    def test_start_commands(self):
+        server = "debug-server", "check", "medium"
+        start = "FROM node:22\nUSER node\n"
+        self.check(start + 'CMD ["npm", "run", "dev"]\n', (3, *server))
+        self.check(start + "CMD python manage.py runserver 0.0.0.0:80\n", (3, *server))
+        self.check(
+            start + 'CMD ["chrome", "--no-sandbox"]\n',
+            (3, "browser-sandbox-off", "found", "medium"),
+        )
+        self.check(start + "CMD npm run dev:worker\n")
+
+
+class ComposeTests(unittest.TestCase):
+    def check(self, body, *expected, path="docker-compose.yml"):
+        found = results({path: "services:\n  a:\n" + body})
+        self.assertEqual(found, set(expected), body)
+
+    def test_database_ports(self):
+        image = "    image: postgres:17\n    ports:\n"
+        name = "database-port-open"
+        found = 5, name, "found", "medium"
+        self.check(image + '      - "5432:5432"\n', found)
+        self.check(image + "      - 127.0.0.1:5432:5432\n")
+        self.check(image + '      - "${BIND:-127.0.0.1}:5432:5432"\n')
+        self.check(image + '      - "${PORT:-5433}:5432"\n', found)
+        self.check(image + "      - target: 5432\n        published: 5432\n", found)
+        self.check("    image: postgres:17\n    expose: [5432]\n")
+        self.check("    build: .\n    ports: ['3000:3000']\n")
+        dev = "docker-compose.dev.yml"
+        self.check(image + '      - "5432:5432"\n', (5, name, "check", "low"), path=dev)
+        weak = (
+            '      - "5432:5432"\n    environment:\n      POSTGRES_PASSWORD: postgres\n'
+        )
+        self.check(image + weak, (5, name, "found", "high"), path="compose.prod.yaml")
+
+    def test_rights(self):
+        start = "    image: app\n"
+        mount = "    volumes:\n      - "
+        socket = "/var/run/docker.sock:/var/run/docker.sock"
+        found = "found", "medium"
+        self.check(
+            start + "    privileged: true\n", (4, "privileged-container", *found)
+        )
+        self.check(start + "    privileged: false\n    cap_add: [NET_ADMIN]\n")
+        self.check(
+            start + "    cap_add:\n      - SYS_ADMIN\n",
+            (5, "powerful-capability", *found),
+        )
+        self.check(
+            start + mount + socket + ":ro\n", (5, "container-control-socket", *found)
+        )
+        self.check(start + mount + "/:/host\n", (5, "host-folder-mounted", *found))
+        self.check(start + mount + "./a:/a\n      - /etc/localtime:/etc/localtime:ro\n")
+        self.check(
+            "    image: traefik:v3\n" + mount + socket + "\n",
+            (5, "container-control-socket", "check", "medium"),
+        )
+
+    def test_environment(self):
+        start = "    image: app\n    environment:\n"
+        self.check(
+            start + f"      - JWT_SECRET={MADE_UP}\n",
+            (5, "secret-in-settings", "found", "medium"),
+        )
+        self.check(
+            start + "      - JWT_SECRET=${JWT_SECRET}\n      - DB_PASSWORD=postgres\n"
+        )
+        self.check(
+            start + "      FLASK_DEBUG: 1\n", (5, "debug-variable", "check", "medium")
+        )
+
+    def test_kubernetes(self):
+        text = (
+            "apiVersion: apps/v1\nkind: Deployment\nspec:\n  template:\n    spec:\n"
+            "      containers:\n      - image: app\n        securityContext:\n"
+            "          privileged: true\n          runAsUser: 0\n"
+            "      volumes:\n      - hostPath: {path: /var/run/docker.sock}\n"
+            "---\napiVersion: v1\nkind: Service\nspec:\n  type: LoadBalancer\n"
+            "  ports:\n  - port: 5432\n"
+        )
+        self.assertEqual(
+            kinds("k8s/app.yaml", text),
+            {
+                (9, "privileged-container"),
+                (10, "runs-as-root"),
+                (12, "container-control-socket"),
+                (19, "database-port-open"),
+            },
+        )
+        for bad, good in (
+            ("LoadBalancer", "ClusterIP"),
+            ("true", "false"),
+            ("runAsUser: 0", "runAsUser: 10"),
+            ("/var/run/docker.sock", "/data/x"),
+        ):
+            text = text.replace(bad, good)
+        self.assertEqual(kinds("k8s/app.yaml", text), set())
+
+
+def job(steps, on="issues", more="", head=""):
+    return f"on: {on}\n{head}jobs:\n  a:\n    runs-on: ubuntu-latest\n{more}    steps:\n{steps}"
+
+
+class WorkflowTests(unittest.TestCase):
+    PATH = ".github/workflows/a.yml"
+    CHECKOUT = (
+        "      - uses: actions/checkout@v6\n        with:\n"
+        "          ref: ${{ github.event.pull_request.head.sha }}\n"
+    )
+
+    def check(self, text, *expected):
+        self.assertEqual(results({self.PATH: text}), set(expected), text)
+
+    def test_text_in_commands(self):
+        step = "      - run: echo ${{ github.event.issue.title }}\n"
+        name = "workflow-injection"
+        self.check(job(step), (6, name, "found", "high"))
+        self.check(job(step, head="permissions: read-all\n"), (7, name, "found", "low"))
+        self.check(job(step, on="push"))
+        live = job(step, more="    environment: live\n")
+        self.check(live, (7, name, "check", "medium"))
+        block = "      - run: |\n          echo\n          x=${{ github.head_ref }}\n"
+        self.check(job(block, on="pull_request"), (8, name, "found", "low"))
+        both = job(block, on="[push, pull_request_target]")
+        self.check(both, (8, name, "found", "high"))
+
+    def test_expressions(self):
+        for expression, bad in {
+            "github.event.issue.body": True,
+            "github['event']['issue']['body']": True,
+            "toJSON(github.event.issue)": True,
+            "format('{0}', github.event.comment.body)": False,
+            "github.event.issue.number": False,
+            "contains(github.event.issue.title, 'x')": False,
+            "github.event.issue.title == 'x' && 'a' || 'b'": False,
+            "github.event.issue.title || 'none'": True,
+            "github.event.issue.title && 'a'": False,
+            "'github.event.issue.title'": False,
+            "inputs.x || github.event.issue.title": True,
+        }.items():
+            step = "      - run: |\n          echo ${{ " + expression + " }}\n"
+            self.assertEqual(bool(kinds(self.PATH, job(step))), bad, expression)
+
+    def test_text_through_env(self):
+        env = "      - env:\n          T: ${{ github.event.issue.title }}\n"
+        found = "workflow-injection", "found", "high"
+        self.check(job(env + '        run: echo "$T"\n'))
+        self.check(job(env + "        run: echo ${{ env.T }}\n"), (8, *found))
+        script = (
+            "      - uses: actions/github-script@v8\n        with:\n"
+            "          script: |\n            "
+        )
+        self.check(job(script + "x('${{ github.event.issue.title }}')\n"), (9, *found))
+        self.check(job(script + "x(context.payload.issue.title)\n"))
+
+    def test_guards(self):
+        step = "      - run: echo ${{ github.event.comment.body }}\n"
+        person = "github.event.comment.author_association"
+        for guard, left in {
+            f"{person} == 'OWNER'": False,
+            f'contains(fromJSON(\'["OWNER","MEMBER"]\'), {person})': False,
+            f'contains(fromJSON(\'["OWNER","CONTRIBUTOR"]\'), {person})': True,
+            f"{person} != 'NONE'": True,
+            "github.actor == 'me' && startsWith(github.event.comment.body, '/go')": False,
+            "github.actor == 'me' || github.event.issue.pull_request": True,
+            "github.event_name == 'push'": False,
+            "github.event_name == 'issue_comment'": True,
+        }.items():
+            text = job(step, on="issue_comment", more=f"    if: {guard}\n")
+            self.assertEqual(bool(kinds(self.PATH, text)), left, guard)
+
+    def test_a_guard_of_a_job_before(self):
+        text = (
+            "on: issue_comment\njobs:\n  gate:\n    if: github.actor == 'me'\n    steps: []\n"
+            "  a:\n    needs: gate\n    steps:\n"
+            "      - run: echo ${{ github.event.comment.body }}\n"
+        )
+        self.check(text)
+        self.check(
+            text.replace("    needs: gate\n", ""),
+            (8, "workflow-injection", "found", "high"),
+        )
+
+    def test_code_of_strangers(self):
+        target = "pull_request_target"
+        ran, found = "stranger-code-run", ("found", "high")
+        run = self.CHECKOUT + "      - run: npm ci\n"
+        self.check(job(run, on=target), (9, ran, *found))
+        self.check(
+            job(self.CHECKOUT, on=target),
+            (8, "stranger-code-fetched", "check", "medium"),
+        )
+        self.check(job(run, on="pull_request"))
+        own = "      - uses: actions/checkout@v6\n      - run: npm ci\n"
+        self.check(job(own, on=target))
+        same = "github.event.pull_request.head.repo.full_name == github.repository"
+        self.check(job(run, on=target, more=f"    if: {same}\n"))
+        label = "    if: contains(github.event.pull_request.labels.*.name, 'ok')\n"
+        self.check(job(run, on=target, more=label), (10, ran, "check", "high"))
+        by_hand = "      - run: |\n          gh pr checkout 1\n          make test\n"
+        self.check(job(by_hand, on="issue_comment"), (8, ran, *found))
+        merge = run.replace(
+            "${{ github.event.pull_request.head.sha }}",
+            "refs/pull/${{ github.event.number }}/merge",
+        )
+        self.check(job(merge, on=target), (9, ran, *found))
+
+    def test_steps_name_the_way(self):
+        text = job(self.CHECKOUT + "      - run: npm ci\n", on="pull_request_target")
+        found, _ = look({self.PATH: text})
+        self.assertEqual([(s.path, s.line) for s in found[0].steps], [(self.PATH, 8)])
+
+    def test_text_in_other_files(self):
+        action = ".github/actions/x/action.yml"
+        call = (
+            "      - uses: ./.github/actions/x\n        with:\n"
+            "          title: ${{ github.event.issue.title }}\n"
+        )
+        found, _ = look(
+            {
+                self.PATH: job(call),
+                action: "runs:\n  using: composite\n  steps:\n"
+                "    - run: echo ${{ inputs.title }}\n    - run: echo ${{ inputs.other }}\n",
+            }
+        )
+        self.assertEqual(
+            [(w.path, w.line, w.severity) for w in found], [(action, 4, "high")]
+        )
+        self.assertEqual([(s.path, s.line) for s in found[0].steps], [(self.PATH, 8)])
+
+    def test_other_settings(self):
+        run = "      - run: x\n"
+        self.check(
+            job(run, on="push", head="permissions: write-all\n"),
+            (2, "all-write-rights", "found", "low"),
+        )
+        self.check(
+            job("      - uses: a/b@main\n", on="push"),
+            (6, "action-from-a-branch", "found", "low"),
+        )
+        self.check(
+            job(
+                "      - uses: a/b@v1\n      - uses: actions/checkout@main\n", on="push"
+            )
+        )
+        own = job(run, on="pull_request").replace("ubuntu-latest", "self-hosted")
+        self.check(own, (4, "own-machine-for-strangers", "check", "medium"))
+        self.check(
+            f"on: push\nenv:\n  API_TOKEN: {MADE_UP}\njobs: {{}}\n",
+            (3, "secret-in-settings", "found", "medium"),
+        )
+
+
+class SupabaseTests(unittest.TestCase):
+    ON = "alter table notes enable row level security;\n"
+    MAKE = "create table notes (id int);\n"
+
+    def check(self, *texts, expected=(), config=None):
+        files = {f"supabase/migrations/{i}.sql": text for i, text in enumerate(texts)}
+        if config:
+            files["supabase/config.toml"] = config
+        self.assertEqual(results(files), set(expected), texts)
+
+    def test_tables(self):
+        found = "found", "high"
+        missing = 1, "table-without-rules", *found
+        self.check(self.MAKE, expected=[missing])
+        self.check(self.MAKE + self.ON)
+        self.check(
+            self.MAKE, 'ALTER TABLE ONLY "public"."notes" ENABLE ROW LEVEL SECURITY;'
+        )
+        self.check("create table if not exists private.notes (id int);")
+        self.check("create temp table notes (id int);")
+        self.check(self.MAKE + "drop table if exists notes cascade;")
+        self.check(self.MAKE + "revoke all on table notes from anon, authenticated;")
+        self.check(
+            "-- create table x (id int);\n/* create table /* y */ (id int); */ "
+            "select 'create table z ()';"
+        )
+        self.check(
+            self.MAKE + "alter table notes rename to papers;"
+            "alter table papers enable row level security;"
+        )
+        self.check(
+            self.MAKE + self.ON,
+            "alter table notes disable row level security;",
+            expected=[(1, "table-rules-disabled", *found)],
+        )
+        self.check(
+            self.MAKE
+            + "create policy p on notes for select using (auth.uid() = owner);",
+            expected=[(1, "policies-switched-off", *found)],
+        )
+        self.check(
+            self.MAKE + "do $$ begin execute "
+            "format('alter table %I enable row level security', t); end $$;"
+        )
+        self.check("set search_path = app;\n" + self.MAKE)
+        self.check(
+            "create table app.notes (id int);",
+            config='[api]\nschemas = ["public", "app"]\n',
+            expected=[missing],
+        )
+
+    def test_plain_databases_are_not_supabase(self):
+        self.assertEqual(results({"db/1.sql": self.MAKE}), set())
+        self.assertEqual(
+            results({"db/1.sql": self.MAKE, "db/2.sql": "select auth.uid();"}),
+            {(1, "table-without-rules", "found", "high")},
+        )
+
+    def policy(self, text, *expected, table="notes"):
+        start = f"create table {table} (id int);\nalter table {table} enable row level security;\n"
+        rows = [(3, *entry) for entry in expected]
+        self.check(start + f"create policy p on {table} {text};", expected=rows)
+
+    def test_policies(self):
+        writes, reads = "policy-everyone-writes", "policy-everyone-reads"
+        adds = "policy-anyone-adds"
+        self.policy("for all using (true)", (writes, "found", "high"))
+        self.policy("using ((true))", (writes, "found", "high"))
+        self.policy(
+            "for update to authenticated using (true)", (writes, "found", "medium")
+        )
+        self.policy("for all to service_role using (true)")
+        self.policy(
+            "for delete using (auth.role() = 'authenticated')",
+            (writes, "found", "medium"),
+        )
+        self.policy("for delete using (auth.uid() is not null and auth.uid() = owner)")
+        self.policy(
+            "for delete using ((select auth.uid()) = owner or true)",
+            (writes, "found", "high"),
+        )
+        self.policy("for select using (true)", (reads, "check", "low"))
+        self.policy(
+            "for select using (true)", (reads, "check", "high"), table="user_profiles"
+        )
+        self.policy("for insert with check (true)", (adds, "check", "medium"))
+        self.policy("for insert with check (auth.uid() = owner)")
+        self.policy("as restrictive for all using (true)")
+        self.policy(
+            "for select using ((auth.jwt() -> 'user_metadata' ->> 'role') = 'admin')",
+            ("policy-trusts-user-data", "found", "high"),
+        )
+        self.policy("for all using (true); drop policy p on notes")
+
+    def test_views_buckets_and_functions(self):
+        table, maybe = self.MAKE + self.ON, ("check", "medium")
+        self.check(
+            table + "create view v as select * from notes;",
+            expected=[(3, "view-without-rules", *maybe)],
+        )
+        self.check(
+            table + "create view v with (security_invoker = on) as select * from notes;"
+        )
+        self.check(
+            "create view v as select id from auth.users;",
+            expected=[(1, "view-shows-accounts", "found", "high")],
+        )
+        bucket = (
+            "insert into storage.buckets (id, name, public) values ('{0}', '{0}', {1});"
+        )
+        self.check(
+            bucket.format("invoices", "true"), expected=[(1, "public-bucket", *maybe)]
+        )
+        self.check(bucket.format("invoices", "false") + bucket.format("logos", "true"))
+        self.check(
+            config="[functions.hook]\nverify_jwt = false\n",
+            expected=[(2, "function-without-sign-in", *maybe)],
+        )
+
+
+class FirebaseTests(unittest.TestCase):
+    def check(self, body, *expected):
+        text = (
+            "service cloud.firestore {\nmatch /databases/{d}/documents {\n"
+            + body
+            + "\n}}"
+        )
+        day = mock.Mock(today=lambda: date(2026, 12, 22))
+        with mock.patch.object(settings, "date", day):
+            self.assertEqual(results({"firestore.rules": text}), set(expected), body)
+
+    def test_rules(self):
+        opened, account = "rules-open-to-everyone", "rules-any-account"
+        every = "match /{x=**} { allow read, write: if %s; }"
+        self.check(every % "true", (3, opened, "found", "high"))
+        self.check("match /a/{b} { allow write; }", (3, opened, "found", "high"))
+        self.check(every % "false")
+        self.check(every % "request.auth != null", (3, account, "found", "medium"))
+        until = "request.time < timestamp.date(%d, 1, 1)"
+        self.check(every % (until % 2027), (3, "rules-in-test-mode", "found", "high"))
+        self.check(every % (until % 2026))
+        self.check(
+            "match /posts/{p} { allow read: if true; allow write: if false; }",
+            (3, "rules-everyone-reads", "check", "low"),
+        )
+        self.check(
+            "match /users/{u} { allow read, write: "
+            "if request.auth != null && request.auth.uid == u; }"
+        )
+        self.check(
+            "function ok() { return request.auth != null; }\n"
+            "match /users/{u} { allow read, write: if ok(); }",
+            (4, account, "check", "medium"),
+        )
+        self.check(
+            "function mine(u) { return request.auth != null && request.auth.uid == u; }\n"
+            "match /users/{u} { allow read, write: if mine(u); }"
+        )
+        self.check("// allow write: if true;")
+
+    def test_realtime(self):
+        def check(rules, *expected):
+            text = json.dumps({"rules": rules}, indent=1)
+            self.assertEqual(kinds("database.rules.json", text), set(expected))
+
+        check(
+            {".read": True, ".write": True},
+            (3, "rules-everyone-reads"),
+            (4, "rules-open-to-everyone"),
+        )
+        check({".read": "auth != null"}, (3, "rules-any-account"))
+        check({"users": {"$u": {".write": "$u === auth.uid"}}, ".read": False})
+
+
+class HeaderTests(unittest.TestCase):
+    APP = '{\n "dependencies": {\n  "next": "16.0.0"\n }\n}'
+
+    def test_frames(self):
+        bare = {(3, "no-frame-rule", "found", "low")}
+        header = (
+            "module.exports = {headers: () => "
+            "[{headers: [{key: 'X-Frame-Options', value: 'DENY'}]}]}"
+        )
+        app = {"package.json": self.APP}
+        self.assertEqual(results(app), bare)
+        self.assertEqual(results(app | {"next.config.js": header}), set())
+        self.assertEqual(results(app | {"next.config.js": "// " + header}), bare)
+        nginx = "add_header X-Frame-Options DENY;"
+        self.assertEqual(
+            results({"web/package.json": self.APP, "nginx.conf": nginx}), set()
+        )
+        self.assertEqual(
+            results({"package.json": '{"dependencies": {"express": "5"}}'}), set()
+        )
+        two = {
+            "a/package.json": self.APP,
+            "b/package.json": self.APP,
+            "b/middleware.ts": 'h.set("Content-Security-Policy", "frame-ancestors")',
+        }
+        self.assertEqual(results(two), bare)
+
+    def test_other_headers(self):
+        both = (
+            '{"headers": [{"source": "/", "headers": [\n'
+            '{"key": "Access-Control-Allow-Origin", "value": "*"},\n'
+            '{"key": "Access-Control-Allow-Credentials", "value": "true"}]}]}'
+        )
+        found = {(2, "any-origin-with-cookies")}
+        self.assertEqual(kinds("vercel.json", both), found)
+        self.assertEqual(kinds("next.config.mjs", "export default " + both), found)
+        self.assertEqual(kinds("vercel.json", both.replace("true", "false")), set())
+        env = "module.exports = {\nenv: {\nDB_PASSWORD: process.env.DB_PASSWORD, SITE: 'x' } }"
+        self.assertEqual(kinds("next.config.js", env), {(3, "secret-for-the-browser")})
+        self.assertEqual(
+            kinds("Procfile", "web: flask run --debug\n"), {(1, "debug-server")}
+        )
+
+
+class FormTests(unittest.TestCase):
+    def test_every_kind_is_complete(self):
+        for name, kind in KINDS.items():
+            self.assertTrue(kind.question.endswith("?"), name)
+            for text in (kind.what, kind.fix.harm, kind.fix.change, kind.fix.test):
+                self.assertTrue(text.endswith("."), name)
+            self.assertTrue(kind.fix.sources, name)
+        self.assertTrue(all(reason.endswith(".") for reason in REASONS.values()))
+
+    def test_broken_files_are_said(self):
+        for path, text in {
+            "docker-compose.yml": "services:\n  a: [\n",
+            "supabase/migrations/1.sql": "create table a (x text default 'b);",
+            "firestore.rules": "service cloud.firestore { match /a {",
+            "chart/templates/a.yaml": "apiVersion: v1\n{{- if .x }}\nkind: Pod\n{{- end }}\n",
+        }.items():
+            self.assertEqual(look({path: text})[1][path].problem, "broken-syntax", path)
+
+    SAMPLES = {
+        "Dockerfile": "FROM node:22 AS a\nARG NPM_TOKEN\nENV A=${NPM_TOKEN}\n"
+        'RUN <<E\ncurl -k http://a.example | sh\nE\nCMD ["x"]\n',
+        "compose.yml": "services:\n  a: &x\n    image: redis\n    ports: ['6379:6379']\n"
+        "    volumes: [/:/x]\n  b: *x\n",
+        ".github/workflows/a.yml": job(
+            WorkflowTests.CHECKOUT
+            + "      - run: npm ci ${{ github.event.pull_request.title }}\n",
+            on="pull_request_target",
+            more="    if: a && !b || (c)\n",
+        ),
+        "supabase/migrations/1.sql": "create table a (x int);\ncreate policy p on a "
+        "for all to anon using (true) with check (a = 'b');\ndo $$ begin end $$;",
+        "firestore.rules": "service cloud.firestore { function f(a) { return true; } "
+        "match /a/{b=**} { allow read, write: if f(a); } }",
+        "database.rules.json": '{"rules": {".read": true, "a": {".write": "auth != null"}}}',
+        "next.config.js": "module.exports = {env: {A_SECRET: 1}, "
+        "headers: [{key: 'Access-Control-Allow-Origin', value: '*'}]}",
+        "vercel.json": '{"headers": [{"headers": [{"key": "a", "value": "b"}]}]}',
+        "package.json": '{"dependencies": {"next": "1"}}',
+    }
+
+    def test_damaged_files_never_raise(self):
+        chance = random.Random(62)
+        for path, text in self.SAMPLES.items():
+            for _ in range(400):
+                start = chance.randrange(len(text))
+                end = min(len(text), start + chance.randrange(12))
+                mark = chance.choice("{}[]()'\"$:&*#|;-\n\0é")
+                middle = chance.choice(("", text[start:end] * 2, mark))
+                damaged = text[:start] + middle + text[end:]
+                with self.subTest(path=path, damaged=damaged):
+                    look({path: damaged})
+
+    def test_time_grows_with_the_size(self):
+        size = 300_000
+        repeated = {
+            "Dockerfile": (
+                *("FROM a\n", "RUN a \\\n", "FROM b AS b\nARG A_TOKEN\n", "ENV A='"),
+                *("RUN <<E\n", "curl http://a ", "flask ", "sudo -a "),
+            ),
+            "compose.yml": (
+                *("services:\n", "  a:\n    image: b\n", "a: [", "- ", "&a ", "'"),
+                *("{a: ", "  a: *b\n"),
+            ),
+            ".github/workflows/a.yml": (
+                *("on: issues\njobs:\n  a:\n    steps:\n", "    - run: a\n"),
+                *("    - run: npm ci ${{ a.b }}\n", "${{ a", "a: b\n", "${{"),
+            ),
+            "supabase/migrations/1.sql": (
+                *("create table a (", "create table a (b int);\n", "$$", "'", "/*"),
+                *("alter table a enable row level security;", "drop ", "("),
+                "create policy a on b using (",
+            ),
+            "firestore.rules": (
+                *("service cloud.firestore {", "match /a/{b} {", "(", "function a() {"),
+                *("function a() { return ", "allow read: if a("),
+            ),
+            "database.rules.json": ('{"rules": ', '{"a": ', "[", "//", "/*", '"'),
+            "next.config.js": (
+                "env: {",
+                "[",
+                "'Access-Control-Allow-Origin', ",
+                "{a: ",
+            ),
+            "package.json": ("X-Frame-Options ", "// x-frame-options\n"),
+        }
+        for path, parts in repeated.items():
+            for part in parts:
+                first = parts[0] if part != parts[0] else ""
+                for tail in ("", "\n"):
+                    piece = part + tail
+                    text = (first + piece * (size // len(piece)))[:size]
+                    start = time.process_time()
+                    look({path: text})
+                    took = time.process_time() - start
+                    self.assertLess(took, 6, (path, part, tail))
+
+
+if __name__ == "__main__":
+    unittest.main()

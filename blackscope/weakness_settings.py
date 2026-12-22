@@ -1,0 +1,251 @@
+"""The detector for containers, workflows, database rules and framework settings.
+
+This module decides what a file is and says what each kind of result means. The rules
+stand in the modules named after what they read.
+"""
+
+import re
+from dataclasses import dataclass, field
+from datetime import date
+
+from . import weakness_containers as containers
+from . import weakness_database as database
+from . import weakness_firebase as firebase
+from . import weakness_headers as headers
+from . import weakness_workflows as workflows
+from .weakness import CHECK, MAX_STEPS, Step, Weakness
+from .weakness_settings_words import KINDS, PLACES, REASONS
+from .weakness_spots import BROKEN, COMPLEX, Spot
+from .weakness_yaml import read as read_yaml
+
+NAME = "settings"
+FIXES = {(kind.rule, name): kind.fix for name, kind in KINDS.items()}
+DOCKERFILE = re.compile(
+    r"(?i)(?:.*/)?(?:(?:docker|container)file(?:[._-][^/]*)?|[^/]*\.(?:docker|container)file)"
+)
+NOT_DOCKERFILE = re.compile(
+    r"(?i).*\.(?:md|txt|sh|py|js|ts|json|ya?ml|go|rb|html|dockerignore|tpl|j2|erb)"
+)
+YAML = (".yml", ".yaml")
+CHART = re.compile(r"(?m)^[ \t]*\{\{|:[ \t]*\{\{")
+KEYS = re.compile(rb"(?m)^[\"']?(?:services|apiVersion)[\"']?[ \t]*:")
+RULES = re.compile(r"\bservice\s+(?:cloud\.firestore|firebase\.storage)\b")
+
+
+@dataclass(slots=True)
+class Facts:
+    """What one file showed. pickle can copy it, and it holds no text of the file
+    except the statements that a database file consists of."""
+
+    spots: list = field(default_factory=list)
+    problem: str | None = None
+    workflow: object = None
+    frame: object = None
+    script: tuple | None = None  # tokens and line starts of an SQL file
+    supabase: bool = False
+    schemas: list | None = None
+
+    @property
+    def facts(self):
+        return self.workflow
+
+
+def _name(path):
+    return path.rpartition("/")[2].lower()
+
+
+def _dockerfile(path):
+    return bool(DOCKERFILE.fullmatch(path)) and not NOT_DOCKERFILE.fullmatch(
+        _name(path)
+    )
+
+
+def wants(path, head):
+    name = _name(path)
+    if _dockerfile(path) or headers.wants_sign(path) or name in headers.HOSTS:
+        return True
+    if name.endswith(YAML):
+        return True
+    return name.endswith((".rules", ".sql")) or name == "procfile"
+
+
+def read(file):
+    path, name = file.path, _name(file.path)
+    facts = Facts()
+    if headers.wants_sign(path) and name != "package.json":
+        facts.frame = headers.Headers(headers.frame_sign(file.content))
+    whole = _read(facts, file, path, name)
+    if not whole:
+        facts.problem = BROKEN
+    empty = not (facts.spots or facts.problem or facts.workflow or facts.script)
+    if (
+        empty
+        and facts.schemas is None
+        and not (facts.frame and (facts.frame.frame or facts.frame.app))
+    ):
+        return None
+    return facts
+
+
+def _text(file):
+    return file.text().replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _read(facts, file, path, name):
+    """Fill the facts. Return whether all of the file was understood."""
+    if _dockerfile(path):
+        facts.spots, whole = containers.dockerfile(path, _text(file))
+        return whole
+    if name.endswith(YAML):
+        return _yaml(facts, file, path)
+    if name.endswith(".rules"):
+        source = _text(file)
+        if RULES.search(source):
+            facts.spots, whole = firebase.rules(source, date.today())
+            return whole
+    elif name.endswith(".rules.json") or name == "bolt.json":
+        source = _text(file)
+        if '"rules"' in source:
+            facts.spots, whole = firebase.realtime(source, date.today())
+            return whole
+    elif name.endswith(".sql"):
+        return _sql(facts, file, path)
+    elif name == "config.toml" and database.group(path):
+        lines, facts.schemas = database.config(_text(file))
+        facts.spots = [
+            Spot("function-without-sign-in", line, 1, CHECK, "medium", "no-account")
+            for line in lines
+        ]
+    elif headers.NEXT.fullmatch(path):
+        facts.spots, _ = headers.next_config(_text(file), name.endswith("ts"))
+    elif name == "package.json":
+        app, top = headers.package(_text(file))
+        facts.frame = headers.Headers(headers.frame_sign(file.content), app, top)
+    elif name in headers.HOSTS:
+        reader = headers.host_json if name.endswith(".json") else headers.host_lines
+        facts.spots, whole = reader(_text(file))
+        return whole
+    elif name == "procfile":
+        facts.spots, _ = headers.procfile(_text(file))
+    return True
+
+
+def _yaml(facts, file, path):
+    flow = workflows.WORKFLOW.fullmatch(path)
+    action = not flow and workflows.ACTION.fullmatch(path)
+    if not (flow or action or KEYS.search(file.content)):
+        return True
+    source = _text(file)
+    documents, whole = read_yaml(source)
+    if not whole and CHART.search(source) and not flow:
+        return False
+    if flow or action:
+        judge = workflows.workflow if flow else workflows.action
+        if not documents or not isinstance(documents[0], workflows.Map):
+            return whole
+        facts.spots, facts.workflow, followed = judge(path, documents[0])
+        if not followed:
+            facts.problem = COMPLEX
+        return whole
+    for document in documents:
+        if containers.kubernetes_file(document):
+            facts.spots += containers.kubernetes(path, document)
+        elif containers.compose_file(document):
+            facts.spots += containers.compose(path, document)
+    return whole
+
+
+def _sql(facts, file, path):
+    if not database.wanted(path):
+        return True
+    source = _text(file)
+    facts.supabase = bool(database.group(path)) or database.signs(source)
+    if not facts.supabase and not re.search(
+        r"(?i)\bcreate\s+(?:unlogged\s+)?table\b|row\s+level\s+security", source
+    ):
+        return True
+    parts, whole = database.tokens(source)
+    starts = [0, *(m.end() for m in re.finditer("\n", source))]
+    facts.script = _useful(parts), starts
+    return whole
+
+
+FIRST = frozenset("create alter drop revoke grant set do insert".split())
+
+
+def _useful(parts):
+    """The statements that can matter, as plain tuples. Rows of data are left out."""
+    kept = []
+    for statement in database.statements(parts):
+        if statement[0] not in FIRST:
+            continue
+        if statement[0] == "insert" and "buckets" not in statement[1:6]:
+            continue
+        kept += ((str(t), t.kind, t.start, t.value) for t in statement)
+        kept.append((";", "mark", statement[-1].start, ";"))
+    return kept
+
+
+def _database(facts):
+    """Judge the SQL files of each Supabase project together."""
+    groups, schemas = {}, {}
+    for path, found in facts.items():
+        folder = database.group(path)
+        if found.schemas is not None:
+            schemas[folder] = found.schemas
+        if found.script is None:
+            continue
+        if folder is None:
+            # Files beside each other belong together if one of them knows Supabase.
+            folder = "beside " + path.rpartition("/")[0]
+        groups.setdefault(folder, {})[path] = found
+    for folder, files in groups.items():
+        if not any(found.supabase for found in files.values()):
+            continue
+        scripts = {
+            path: (
+                [database.Token(*entry) for entry in found.script[0]],
+                found.script[1],
+            )
+            for path, found in files.items()
+        }
+        yield from database.run(scripts, schemas.get(folder))
+
+
+def connect(project):
+    facts = project.facts(NAME)
+    flows = {path: found for path, found in facts.items() if found.workflow}
+    workflows.connect(flows)
+    for path, found in facts.items():
+        for spot in found.spots:
+            yield _weakness(path, spot)
+    for path, spot, subject in _database(facts):
+        yield _weakness(path, spot, subject)
+    signs = {path: found.frame for path, found in facts.items() if found.frame}
+    signs = {path: sign for path, sign in signs.items() if not project.is_test(path)}
+    for path, spot in headers.missing(signs):
+        yield _weakness(path, spot)
+
+
+def _weakness(path, spot, subject=None):
+    kind = KINDS[spot.kind]
+    steps = tuple(
+        Step(place or path, line, PLACES[what])
+        for place, line, _, what in spot.steps[:MAX_STEPS]
+    )
+    return Weakness(
+        rule=kind.rule,
+        path=path,
+        line=spot.line,
+        column=spot.column,
+        certainty=spot.certainty,
+        severity=spot.severity,
+        what=kind.what,
+        reason=REASONS[spot.reason],
+        steps=steps,
+        question=kind.question if spot.certainty == CHECK else None,
+        framework=spot.kind,
+        subject=subject[:120] if subject else None,
+        cwe=kind.cwe,
+        key=spot.kind,
+    )

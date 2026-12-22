@@ -1,0 +1,667 @@
+"""Rules for Supabase: tables, policies, views and storage in SQL files.
+
+The files of one project are read in their order, as the database would run them, and
+what counts is what is left at the end.
+"""
+
+import re
+from bisect import bisect_right
+from dataclasses import dataclass, field
+
+from .weakness_logic import Condition
+from .weakness_spots import CHECK, FOUND, HIGH, LOW, MEDIUM, Spot
+
+TOKEN = re.compile(
+    r"(?P<space>\s+|--[^\n]*)|(?P<long>/\*)|(?P<dollar>\$(?:[A-Za-z_]\w*)?\$)"
+    r"|(?P<text>[eE]'(?:[^'\\]|\\[\s\S]|'')*+'|'(?:[^']|'')*+')|(?P<name>\"(?:[^\"]|\"\")*+\")"
+    r"|(?P<word>[^\W\d][\w$]*)|(?P<number>\d[\w.]*)|(?P<mark>->>|->|::|[<>!=]=|<>|\|\||[^\w\s'\"])"
+)
+LONG = re.compile(r"/\*|\*/")
+SIGNS = re.compile(
+    r"(?i)\bauth\s*\.\s*(?:uid|jwt|role|users)\b|\bstorage\s*\.\s*(?:objects|buckets)\b|"
+    r"\b(?:to|from)\s+(?:anon|authenticated|service_role)\b|\bsupabase"
+)
+FOLDER = re.compile(r"(?:^|(?<=/))supabase/")
+LEFT_OUT = re.compile(
+    r"(?i)(?:^|/)supabase/tests?/|(?:\.|[-_/])down\.sql\Z|(?:^|/)(?:rollbacks?|down)/"
+)
+# Tables and buckets with these words are rarely meant for everyone.
+PRIVATE = re.compile(
+    r"(?i)(?:^|[_\W])(?:user|profile|account|customer|client|member|patient|employee|order|"
+    r"payment|invoice|receipt|billing|subscription|transaction|message|chat|conversation|"
+    r"email|contact|lead|address(?:e)?|token|secret|key|credential|session|password|private|"
+    r"document|contract|medical|health|salary|passport|identity|kyc|notification|audit|log)s?"
+    r"(?=[_\W]|\Z)"
+)
+CLOSED, LIMITED, SIGNED, OPEN = range(4)
+WRITES = frozenset(("insert", "update", "delete", "all"))
+
+
+class Token(str):
+    """The text of a word in small letters, with its place. kind tells names apart."""
+
+    __slots__ = ("kind", "start", "value")
+
+    def __new__(cls, text, kind, start, value=None):
+        word = super().__new__(cls, text)
+        word.kind, word.start = kind, start
+        word.value = text if value is None else value
+        return word
+
+
+def tokens(source, base=0):
+    """Return (tokens, whether all of it was read). Comments are left out."""
+    found, position, size = [], 0, len(source)
+    while position < size:
+        match = TOKEN.match(source, position)
+        if not match:
+            return found, False
+        kind, end = match.lastgroup, match.end()
+        if kind == "long":
+            depth = 1
+            for mark in LONG.finditer(source, end):
+                depth += 1 if mark[0] == "/*" else -1
+                if not depth:
+                    end = mark.end()
+                    break
+            if depth:
+                return found, False
+        elif kind == "dollar":
+            close = source.find(match[0], end)
+            if close < 0:
+                return found, False
+            found.append(Token("$body$", "body", base + end, source[end:close]))
+            end = close + len(match[0])
+        elif kind == "text":
+            found.append(
+                Token(
+                    "$text$", "text", base + position, match[0].strip("eE").strip("'")
+                )
+            )
+        elif kind == "name":
+            name = match[0][1:-1]
+            found.append(
+                Token(name.lower() if name else "$name$", "name", base + position)
+            )
+        elif kind != "space":
+            found.append(Token(match[0].lower(), kind, base + position))
+        position = end
+    return found, True
+
+
+def statements(parts):
+    start = 0
+    for index, word in enumerate(parts):
+        if word == ";":
+            if index > start:
+                yield parts[start:index]
+            start = index + 1
+    if start < len(parts):
+        yield parts[start:]
+
+
+@dataclass(slots=True)
+class Table:
+    place: tuple
+    secured: bool = False
+    revoked: bool = False
+    dropped: bool = False
+    switched_off: tuple | None = None
+    policies: dict = field(default_factory=dict)
+
+
+@dataclass(slots=True)
+class Policy:
+    place: tuple
+    command: str = "all"
+    roles: tuple = ("public",)
+    restrictive: bool = False
+    using: list | None = None
+    check: list | None = None
+
+
+@dataclass(slots=True)
+class View:
+    place: tuple
+    sources: set
+    invoker: bool
+
+
+class Database:
+    """The state after every statement so far."""
+
+    def __init__(self, exposed=("public",)):
+        self.exposed = frozenset(exposed)
+        self.tables, self.views, self.buckets = {}, {}, []
+        self.schema, self.automatic, self.loops = "public", False, False
+        self.place = None
+
+    # Reading names
+
+    def name(self, parts, index):
+        """(schema.table, next index)."""
+        if index >= len(parts):
+            return "", index
+        first = str(parts[index])
+        if index + 2 < len(parts) and parts[index + 1] == ".":
+            return f"{first}.{parts[index + 2]}", index + 3
+        return f"{self.schema}.{first}", index + 1
+
+    @staticmethod
+    def after(parts, index, *words):
+        """The index behind these words, or index if they do not stand there."""
+        end = index + len(words)
+        return end if [str(t) for t in parts[index:end]] == list(words) else index
+
+    def run(self, parts, place):
+        """One statement. place gives (path, line, column) of a word."""
+        self.at = place
+        first = str(parts[0])
+        method = getattr(self, "_" + first, None) if first.isidentifier() else None
+        if first in (
+            "create",
+            "alter",
+            "drop",
+            "revoke",
+            "grant",
+            "set",
+            "do",
+            "insert",
+        ):
+            method(parts)
+
+    # Statements
+
+    def _set(self, parts):
+        if "search_path" in parts[:3] and len(parts) > 3:
+            name = parts[3]
+            named = str(name) if name.kind != "text" else name.value.lower()
+            if named not in ("$user", ""):
+                self.schema = named
+
+    def _do(self, parts):
+        for word in parts:
+            if word.kind == "body":
+                self._inside(word)
+
+    def _inside(self, body):
+        """Code in the database. Tables it finds by itself are taken as secured."""
+        text = body.value.lower()
+        if "row level security" not in text:
+            return
+        if "execute" in text and re.search(r"format\s*\(|\|\|", text):
+            self._all(secured=True)
+            return
+        inner, _ = tokens(body.value, body.start)
+        for part in statements(inner):
+            while part and part[0] in ("begin", "then", "else", "declare", "loop"):
+                part = part[1:]
+            for index, word in enumerate(part):
+                if (
+                    word == "alter"
+                    and self.after(part, index, "alter", "table") > index
+                ):
+                    self._alter(part[index:])
+                    break
+
+    def _all(self, **changes):
+        for name, table in self.tables.items():
+            if name.startswith("public."):
+                for key, value in changes.items():
+                    setattr(table, key, value)
+
+    def _create(self, parts):
+        index = self.after(parts, 1, "or", "replace")
+        while index < len(parts) and parts[index] in (
+            *("temp", "temporary", "local", "global", "unlogged", "recursive"),
+            *("materialized", "constraint", "foreign"),
+        ):
+            if parts[index] in ("temp", "temporary"):
+                return
+            index += 1
+        kind = parts[index] if index < len(parts) else ""
+        index += 1
+        if kind == "table":
+            index = self.after(parts, index, "if", "not", "exists")
+            name, _ = self.name(parts, index)
+            table = self.tables.get(name)
+            if table is None or table.dropped:
+                if index < len(parts):
+                    self.tables[name] = Table(self.at(parts[0]), secured=self.automatic)
+        elif kind == "policy":
+            self._policy(parts, index)
+        elif kind == "view":
+            self._view(parts, self.after(parts, index, "if", "not", "exists"))
+        elif kind in ("function", "procedure"):
+            for word in parts:
+                if word.kind == "body" and "row level security" in word.value.lower():
+                    self.loops = True
+        elif kind == "event" and self.loops:
+            # A trigger that secures each new table.
+            self.automatic = True
+
+    def _policy(self, parts, index):
+        if index >= len(parts):
+            return
+        label = str(parts[index])
+        on = next((i for i in range(index, len(parts)) if parts[i] == "on"), None)
+        if on is None:
+            return
+        name, index = self.name(parts, on + 1)
+        policy = Policy(self.at(parts[0]))
+        self._terms(policy, parts, index)
+        self._table(name).policies[label] = policy
+
+    def _table(self, name):
+        if name not in self.tables:
+            # Made elsewhere, such as in the web console or by Supabase itself.
+            self.tables[name] = Table((), secured=True)
+        return self.tables[name]
+
+    def _terms(self, policy, parts, index):
+        depth, end = 0, len(parts)
+        while index < end:
+            word = parts[index]
+            if word == "as":
+                policy.restrictive = parts[index + 1 : index + 2] == ["restrictive"]
+            elif word == "for" and index + 1 < end:
+                policy.command = str(parts[index + 1])
+                index += 1
+            elif word == "to":
+                roles = []
+                index += 1
+                while index < end and parts[index] not in ("using", "with"):
+                    if parts[index] != ",":
+                        roles.append(str(parts[index]))
+                    index += 1
+                policy.roles = tuple(roles)
+                continue
+            elif word == "(":
+                start, depth = index, 1
+                while index + 1 < end and depth:
+                    index += 1
+                    depth += (parts[index] == "(") - (parts[index] == ")")
+                inside = parts[start + 1 : index]
+                if parts[start - 1] == "using":
+                    policy.using = inside
+                elif parts[start - 1] == "check":
+                    policy.check = inside
+            index += 1
+
+    def _view(self, parts, index):
+        name, index = self.name(parts, index)
+        body = next(
+            (i for i in range(index, len(parts)) if parts[i] == "as"), len(parts)
+        )
+        head = " ".join(
+            str(t) if t.kind != "text" else t.value.lower() for t in parts[index:body]
+        )
+        invoker = bool(
+            re.search(r"security_invoker(?: = (?:true|on|1|yes))?(?: [,)]|\Z)", head)
+        )
+        sources = set()
+        for i in range(body, len(parts) - 1):
+            if parts[i] in ("from", "join"):
+                sources.add(self.name(parts, i + 1)[0])
+        self.views[name] = View(self.at(parts[0]), sources, invoker)
+
+    def _alter(self, parts):
+        kind, index = parts[1] if len(parts) > 1 else "", 2
+        if kind == "policy" and len(parts) > 4:
+            label = str(parts[2])
+            name, index = self.name(parts, 4)
+            policy = self._table(name).policies.get(label)
+            if policy and "rename" not in parts:
+                self._terms(policy, parts, index)
+        elif kind == "view":
+            name, index = self.name(parts, self.after(parts, 2, "if", "exists"))
+            line = " ".join(map(str, parts[index:]))
+            if name in self.views and "security_invoker" in line:
+                self.views[name].invoker = "reset" not in line and not re.search(
+                    "= (?:false|off|0)", line
+                )
+        elif kind == "table":
+            self._alter_table(parts, index)
+
+    def _alter_table(self, parts, index):
+        index = self.after(parts, index, "if", "exists")
+        index = self.after(parts, index, "only")
+        name, index = self.name(parts, index)
+        known = name in self.tables
+        table = self._table(name)
+        line = " ".join(map(str, parts[index:]))
+        if "enable row level security" in line:
+            table.secured, table.switched_off = True, None
+        elif "disable row level security" in line:
+            table.secured, table.dropped = False, False
+            table.switched_off = table.place = self.at(parts[0])
+        elif line.startswith("rename to ") and known:
+            self.tables[name.rpartition(".")[0] + "." + str(parts[index + 2])] = (
+                self.tables.pop(name)
+            )
+        elif line.startswith("set schema ") and known:
+            self.tables[str(parts[index + 2]) + "." + name.rpartition(".")[2]] = (
+                self.tables.pop(name)
+            )
+
+    def _drop(self, parts):
+        kind = parts[1] if len(parts) > 1 else ""
+        index = self.after(parts, 2, "if", "exists")
+        if kind == "policy" and index < len(parts):
+            label = str(parts[index])
+            name, _ = self.name(parts, index + 2)
+            if name in self.tables:
+                self.tables[name].policies.pop(label, None)
+        elif kind in ("table", "view"):
+            while index < len(parts):
+                name, index = self.name(parts, index)
+                if kind == "table" and name in self.tables:
+                    self.tables[name].dropped = True
+                    self.tables[name].policies = {}
+                elif kind == "view":
+                    self.views.pop(name, None)
+                if parts[index : index + 1] != [","]:
+                    break
+                index += 1
+        elif kind == "schema" and index < len(parts):
+            for name, table in self.tables.items():
+                if name.startswith(f"{parts[index]}."):
+                    table.dropped = True
+
+    def _rights(self, parts, taken):
+        line = " ".join(map(str, parts))
+        outside = ("anon", "authenticated", "public")
+        if "on" not in parts or not any(role in parts for role in outside):
+            return
+        on = parts.index("on") + 1
+        everything = taken and ("all" in parts[:on] or "select" in parts[:on])
+        everyone = "anon" in parts and "authenticated" in parts
+        if taken and not (everything and everyone):
+            return
+        if re.search(r" on all tables in schema (?:[\w ,]*\b)?public\b", line):
+            self._all(revoked=taken)
+            return
+        if parts[on] in ("function", "schema", "sequence", "all", "routine", "type"):
+            return
+        index = self.after(parts, on, "table")
+        while index < len(parts):
+            name, index = self.name(parts, index)
+            if name in self.tables:
+                self.tables[name].revoked = taken
+            if parts[index : index + 1] != [","]:
+                break
+            index += 1
+
+    def _revoke(self, parts):
+        self._rights(parts, True)
+
+    def _grant(self, parts):
+        self._rights(parts, False)
+
+    def _insert(self, parts):
+        """insert into storage.buckets (id, name, public) values ('x', 'x', true)"""
+        if [str(t) for t in parts[1:5]] != ["into", "storage", ".", "buckets"]:
+            return
+        groups, current = [], None
+        for word in parts[5:]:
+            if word == "(" and current is None:
+                current = []
+            elif word == ")" and current is not None:
+                groups.append(current)
+                current = None
+            elif current is not None and word != ",":
+                current.append(word)
+        columns = groups[0] if groups else []
+        if "public" not in columns:
+            return
+        for values in groups[1:]:
+            if (
+                len(values) == len(columns)
+                and values[columns.index("public")] == "true"
+            ):
+                names = [t.value for t in values if t.kind == "text"]
+                self.buckets.append((self.at(values[0]), names))
+
+
+# Judging conditions
+
+ROLE_CALLS = ("auth", ".", "role", "(", ")")
+
+
+def _stripped(parts):
+    """Leave out brackets, "select" and casts around the only value of a part."""
+    parts = list(parts)
+    while "::" in parts:
+        index = parts.index("::")
+        del parts[index : index + 2]
+    while len(parts) > 2 and parts[0] == "(" and parts[-1] == ")":
+        parts = parts[1:-1]
+    if parts and parts[0] == "select":
+        parts = parts[1:]
+        if len(parts) > 2 and parts[-2] == "as":
+            parts = parts[:-2]
+    return parts
+
+
+def _openness(parts, negated):
+    parts = _stripped(parts)
+    if not parts:
+        return LIMITED
+    line = "".join(str(t) if t.kind != "text" else f"'{t.value}'" for t in parts)
+    if line in ("true", "1=1", "'t'"):
+        return CLOSED if negated else OPEN
+    if line in ("false", "1=0", "1=2"):
+        return OPEN if negated else CLOSED
+    line = line.replace("(selectauth.uid())", "auth.uid()").replace(
+        "(selectauth.role())", "auth.role()"
+    )
+    if negated:
+        return LIMITED
+    if line in (
+        "auth.uid()isnotnull",
+        "auth.role()='authenticated'",
+        "auth.role()isnotnull",
+    ):
+        return SIGNED
+    if line in ("auth.role()='anon'", "auth.role()in('anon','authenticated')"):
+        return OPEN
+    if re.fullmatch(r"\(?auth\.jwt\(\)->>'role'\)?='authenticated'", line):
+        return SIGNED
+    if re.fullmatch(
+        r"(?:(?:storage\.)?objects\.)?bucket_id=(?:any\(.*\)|'[^']*')|bucket_id(?:in|=any)\(.*\)",
+        line,
+    ):
+        return OPEN
+    return LIMITED
+
+
+def openness(parts):
+    """Whom a condition lets in: nobody, some, everyone with an account, or everyone."""
+    if not parts:
+        return OPEN
+    if "case" in parts or "between" in parts:
+        return LIMITED
+    return Condition(parts, _openness, max, min, LIMITED, ("and", "or", "not")).answer()
+
+
+def _own_data(parts):
+    """Whether a condition trusts data that users can change about themselves."""
+    return any(
+        word.kind == "text"
+        and word.value.lower() in ("user_metadata", "raw_user_meta_data")
+        or word == "raw_user_meta_data"
+        for word in parts or ()
+    )
+
+
+def judged(database):
+    """Yield (path, Spot) for the state at the end."""
+    for name, table in database.tables.items():
+        schema, _, short = name.partition(".")
+        if table.dropped:
+            continue
+        if schema in database.exposed and not table.secured and table.place:
+            path, *place = table.place
+            if not table.revoked:
+                kind = (
+                    "policies-switched-off" if table.policies else "table-without-rules"
+                )
+                if table.switched_off:
+                    kind = "table-rules-disabled"
+                yield path, Spot(kind, *place, FOUND, HIGH, "public-key"), short
+        guarded = any(p.restrictive for p in table.policies.values())
+        if schema in database.exposed or name == "storage.objects":
+            if table.secured:
+                for policy in table.policies.values():
+                    spot = _policy_spot(name, policy, guarded or table.revoked)
+                    if spot:
+                        yield policy.place[0], spot, short
+    for name, view in database.views.items():
+        schema, _, short = name.partition(".")
+        if schema not in database.exposed or view.invoker:
+            continue
+        path, *place = view.place
+        if "auth.users" in view.sources:
+            yield (
+                path,
+                Spot("view-shows-accounts", *place, FOUND, HIGH, "public-key"),
+                short,
+            )
+        elif any(
+            source in database.tables
+            and database.tables[source].secured
+            and database.tables[source].place
+            and not _readable(database.tables[source])
+            for source in view.sources
+        ):
+            yield (
+                path,
+                Spot("view-without-rules", *place, CHECK, MEDIUM, "public-key"),
+                short,
+            )
+    for place, names in database.buckets:
+        if any(PRIVATE.search(name) for name in names):
+            yield (
+                place[0],
+                Spot("public-bucket", *place[1:], CHECK, MEDIUM, "public-files"),
+                None,
+            )
+
+
+def _readable(table):
+    """Whether everyone may read all rows anyway."""
+    return any(
+        policy.command in ("select", "all")
+        and openness(policy.using) == OPEN
+        and not {"service_role"}.issuperset(policy.roles)
+        for policy in table.policies.values()
+    )
+
+
+def _policy_spot(name, policy, guarded):
+    if policy.restrictive:
+        return None
+    outside = {"public", "anon", "authenticated"} & set(policy.roles)
+    if not outside:
+        return None
+    strangers = bool(outside & {"public", "anon"})
+    if _own_data(policy.using) or _own_data(policy.check):
+        return Spot(
+            "policy-trusts-user-data",
+            *policy.place[1:],
+            FOUND,
+            HIGH,
+            "account-takeover",
+        )
+    command, storage = policy.command, name == "storage.objects"
+    if command == "insert":
+        level = openness(policy.check)
+    elif (
+        command in ("update", "all")
+        and policy.using is None
+        and policy.check is not None
+    ):
+        level = openness(policy.check)
+    else:
+        level = openness(policy.using)
+    if level == OPEN and not strangers:
+        level = SIGNED
+    place, short = policy.place[1:], name.partition(".")[2]
+    certainty = CHECK if guarded else FOUND
+    if level < SIGNED:
+        return None
+    if command == "select":
+        if storage or not PRIVATE.search(short):
+            return (
+                None
+                if storage or level == SIGNED
+                else Spot("policy-everyone-reads", *place, CHECK, LOW, "maybe-public")
+            )
+        severity = HIGH if level == OPEN else MEDIUM
+        reason = "public-key" if level == OPEN else "any-account"
+        return Spot("policy-everyone-reads", *place, CHECK, severity, reason)
+    if command == "insert":
+        if level == SIGNED:
+            return Spot("policy-anyone-adds", *place, CHECK, LOW, "any-account")
+        return Spot("policy-anyone-adds", *place, CHECK, MEDIUM, "public-key")
+    if level == OPEN:
+        return Spot("policy-everyone-writes", *place, certainty, HIGH, "public-key")
+    return Spot("policy-everyone-writes", *place, certainty, MEDIUM, "any-account")
+
+
+# Files
+
+
+def config(source):
+    """(functions without a sign-in check as (line), exposed schemas or None)."""
+    section, open_functions, schemas = "", [], None
+    for row, line in enumerate(source.split("\n"), 1):
+        line = line.partition("#")[0].strip() if '"' not in line else line.strip()
+        if match := re.fullmatch(r"\[([^\[\]]+)\]", line):
+            section = match[1].strip()
+        elif section.startswith("functions.") and re.fullmatch(
+            r"verify_jwt\s*=\s*false", line
+        ):
+            open_functions.append(row)
+        elif section == "api":
+            if match := re.match(r"schemas\s*=\s*\[(.*?)\]", line):
+                schemas = re.findall(r"[\"']([^\"']+)[\"']", match[1])
+            elif re.fullmatch(r"enabled\s*=\s*false", line):
+                schemas = []
+    return open_functions, schemas
+
+
+def group(path):
+    """The Supabase folder a file belongs to, or None."""
+    match = FOLDER.search(path)
+    return path[: match.end()] if match else None
+
+
+def wanted(path):
+    return path.lower().endswith(".sql") and not LEFT_OUT.search(path)
+
+
+def signs(source):
+    return bool(SIGNS.search(source))
+
+
+def ordered(paths):
+    """Migrations first, by their names, which begin with a date."""
+    return sorted(paths, key=lambda path: ("/migrations/" not in f"/{path}", path))
+
+
+def run(files, schemas=None):
+    """files: {path: tokens with places}. Yield (path, Spot, subject)."""
+    exposed = ("public",) if schemas is None else schemas
+    database = Database([s for s in exposed if s not in ("graphql_public", "storage")])
+    for path in ordered(files):
+        parts, starts = files[path]
+        database.schema = "public"
+
+        def place(word, path=path, starts=starts):
+            line = bisect_right(starts, word.start)
+            return path, line, word.start - starts[line - 1] + 1
+
+        for statement in statements(parts):
+            database.run(statement, place)
+    yield from judged(database)

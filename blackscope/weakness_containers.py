@@ -1,0 +1,665 @@
+"""Rules for Dockerfiles, Compose files and Kubernetes objects."""
+
+import re
+from dataclasses import dataclass, field
+
+from .weakness_spots import (
+    CHECK,
+    FOUND,
+    HIGH,
+    LIVE_PART,
+    LOW,
+    MEDIUM,
+    WEAK,
+    Spot,
+    development_server,
+    for_development,
+    real_value,
+    secret_name,
+    shell,
+    switched,
+)
+from .weakness_yaml import Map, Scalar, items, listed, pairs, text
+
+HEREDOC = re.compile(r"<<-?\s*([\"']?)([A-Za-z_][A-Za-z0-9_]*)\1")
+ESCAPE = re.compile(r"(?i)\s*#\s*escape\s*=\s*(\S)")
+WORD = re.compile(r"(?:\"(?:[^\"\\]|\\.)*+\"|'[^']*+'|\\.|[^\s\"'\\]|[\"'\\])++")
+STAGE = re.compile(r"(?i)\s*(?:--\S+\s+)*(\S+)(?:\s+as\s+(\S+))?")
+USED = re.compile(r"\\?\$\{?([A-Za-z_][A-Za-z0-9_]*)(?::?[-+]([^}]*)\})?")
+SANDBOX = re.compile(r"(?<![\w-])--(?:no-sandbox|disable-setuid-sandbox)(?![\w-])")
+DROPS = re.compile(
+    r"(?<![\w-])(?:gosu|su-exec|setpriv|s6-setuidgid|runuser|chpst|fixuid)(?![\w])"
+)
+# Official images that start as root and hand the work to another user themselves.
+STEPS_DOWN = frozenset(
+    "nginx httpd postgres postgis mysql mariadb mongo redis valkey memcached rabbitmq "
+    "elasticsearch kibana cassandra couchdb haproxy traefik ghost wordpress php-fpm "
+    "clickhouse-server minio pgvector".split()
+)
+# Images whose default user is root, as their documentation says.
+ROOT_IMAGES = frozenset(
+    "node python golang ruby php openjdk eclipse-temurin amazoncorretto rust bun deno "
+    "debian ubuntu alpine fedora centos rockylinux almalinux busybox perl elixir erlang "
+    "maven gradle dotnet aspnet runtime sdk playwright bookworm slim amazonlinux nixos "
+    "uv swift gcc buildpack-deps composer oraclelinux".split()
+)
+DATABASE_IMAGES = {
+    "postgres": 5432, "postgis": 5432, "pgvector": 5432, "timescaledb": 5432,
+    "mysql": 3306, "mariadb": 3306, "percona": 3306, "mongo": 27017, "mongodb": 27017,
+    "redis": 6379, "redis-stack": 6379, "redis-stack-server": 6379, "valkey": 6379,
+    "keydb": 6379, "memcached": 11211, "elasticsearch": 9200, "opensearch": 9200,
+    "clickhouse-server": 8123, "clickhouse": 8123, "cassandra": 9042, "couchdb": 5984,
+    "neo4j": 7687, "mssql": 1433, "server": 1433, "influxdb": 8086, "qdrant": 6333,
+    "weaviate": 8080, "cockroach": 26257, "etcd": 2379,
+}  # fmt: skip
+DATABASE_PORTS = frozenset(
+    (5432, 3306, 27017, 6379, 11211, 9200, 9300, 8123, 9000, 9042, 5984, 7687, 7474)
+    + (1433, 8086, 6333, 26257, 2379, 1521)
+)
+NO_PASSWORD = {
+    "POSTGRES_HOST_AUTH_METHOD": ("trust",),
+    "MYSQL_ALLOW_EMPTY_PASSWORD": ("1", "yes", "true"),
+    "MARIADB_ALLOW_EMPTY_ROOT_PASSWORD": ("1", "yes", "true"),
+    "ALLOW_EMPTY_PASSWORD": ("yes", "true", "1"),
+    "NEO4J_AUTH": ("none",),
+    "XPACK.SECURITY.ENABLED": ("false",),
+}
+DATABASE_PASSWORD = re.compile(
+    r"(?i)(?:postgres|mysql(?:_root)?|mariadb(?:_root)?|redis|mongo_initdb_root|"
+    r"postgresql|mongodb_root|mssql_sa|sa|clickhouse|elastic)_password"
+)
+POWERFUL = frozenset(
+    "ALL SYS_ADMIN SYS_MODULE SYS_PTRACE SYS_RAWIO DAC_READ_SEARCH BPF".split()
+)
+HOST_ALWAYS = re.compile(
+    r"(?:/run|/var/run)/(?:docker|containerd/containerd|crio/crio|podman/podman)\.sock/?"
+)
+HOST_WHOLE = re.compile(
+    r"/|/(?:etc|root|boot|dev|sys|proc|usr|bin|sbin|lib|var|var/run|run|home|var/lib|var/lib/docker|var/lib/kubelet)/?"
+)
+# Tools that watch the host on purpose. A person still has to know that they can.
+WATCHERS = frozenset(
+    "node-exporter cadvisor traefik portainer portainer-ce portainer-agent agent watchtower "
+    "promtail alloy datadog-agent dozzle autoheal nginx-proxy docker-gen vector fluent-bit "
+    "fluentd filebeat metricbeat telegraf netdata glances docker-socket-proxy".split()
+)
+
+
+@dataclass(slots=True)
+class Step:
+    """One instruction of a Dockerfile. at maps an offset of the text to its place."""
+
+    name: str
+    text: str
+    line: int
+    column: int
+    rows: list = field(default_factory=list)
+
+    def at(self, offset):
+        row = 0
+        for start, line, column in self.rows:
+            if start > offset:
+                break
+            row = line, column + offset - start
+        return row or (self.line, self.column)
+
+
+def instructions(source):
+    """Split a Dockerfile. Return (steps, whether all of it was understood)."""
+    lines, steps, clean = source.split("\n"), [], True
+    match = ESCAPE.match(lines[0]) if lines else None
+    escape, row = match[1] if match else "\\", 0
+    while row < len(lines):
+        line = lines[row]
+        if not line.strip() or line.lstrip().startswith("#"):
+            row += 1
+            continue
+        start = len(line) - len(line.lstrip())
+        name = re.match(r"[A-Za-z]+", line[start:])
+        if not name:
+            clean = False
+            row += 1
+            continue
+        first, parts, rows, size = row, [], [], 0
+        column = start + name.end()
+        while True:
+            body = line[column:].rstrip()
+            more = body.endswith(escape)
+            body = body[:-1] if more else body
+            rows.append((size, row + 1, column + 1))
+            parts.append(body)
+            size += len(body) + 1
+            row += 1
+            while more and row < len(lines):
+                if lines[row].strip() and not lines[row].lstrip().startswith("#"):
+                    break
+                row += 1
+            if not more or row >= len(lines):
+                break
+            line, column = lines[row], 0
+        ends = []
+        if name[0].upper() in ("RUN", "COPY", "ADD"):
+            ends = [found[2] for part in parts for found in HEREDOC.finditer(part)]
+        for end in ends:
+            while row < len(lines) and lines[row].strip() != end:
+                rows.append((size, row + 1, 1))
+                parts.append(lines[row])
+                size += len(lines[row]) + 1
+                row += 1
+            clean = clean and row < len(lines)
+            row += 1
+        steps.append(
+            Step(name[0].upper(), "\n".join(parts), first + 1, start + 1, rows)
+        )
+    return steps, clean
+
+
+def base_name(image):
+    """(last part of the name, tag) of an image."""
+    name = image.partition("@")[0]
+    short = name.rpartition("/")[2]
+    short, _, tag = short.partition(":")
+    return short.lower(), tag.lower()
+
+
+@dataclass(slots=True)
+class Stage:
+    image: str
+    name: str
+    step: Step
+    steps: list = field(default_factory=list)
+
+
+def _stages(steps):
+    stages, defaults = [], {}
+    for step in steps:
+        if step.name == "FROM":
+            match = STAGE.match(step.text)
+            image = match[1] if match else ""
+            image = USED.sub(lambda m: m[2] or defaults.get(m[1], m[0]), image)
+            stages.append(Stage(image, (match and match[2] or "").lower(), step))
+        elif stages:
+            stages[-1].steps.append(step)
+        elif step.name == "ARG":
+            name, _, value = step.text.strip().partition("=")
+            defaults[name] = value.strip("\"'")
+    return stages
+
+
+def _last(stages):
+    """The stages that the image is made of, the first one first."""
+    latest, before = {}, {}
+    for index, stage in enumerate(stages):
+        before[index] = latest.get(stage.image.lower())
+        if stage.name:
+            latest[stage.name] = index
+    chain, index = [], len(stages) - 1
+    while index is not None:
+        chain.append(stages[index])
+        index = before[index]
+    return chain[::-1]
+
+
+def _settings(step):
+    """Yield (name, value, offset) of ENV and ARG, in both of their forms."""
+    words = list(WORD.finditer(step.text))
+    if step.name == "ENV" and words and "=" not in words[0][0]:
+        value = step.text[words[0].end() :].strip()
+        yield words[0][0], value.strip("\"'"), words[0].start()
+        return
+    for word in words:
+        name, _, value = word[0].partition("=")
+        yield name, value.strip("\"'"), word.start()
+
+
+def _command(step):
+    """The words of CMD or ENTRYPOINT as one text, whichever form they have."""
+    body = step.text.strip()
+    if body.startswith("["):
+        return " ".join(re.findall(r"\"((?:[^\"\\]|\\.)*+)\"", body))
+    return body
+
+
+def dockerfile(path, source):
+    steps, clean = instructions(source)
+    stages = _stages(steps)
+    if not stages:
+        return [], False
+    spots, chain = [], _last(stages)
+    final = [step for stage in chain for step in stage.steps]
+    inside = {id(step) for step in final}
+    for step in steps:
+        if step.name == "RUN":
+            for offset, kind in shell(step.text):
+                spots.append(
+                    Spot(kind, *step.at(offset), FOUND, MEDIUM, "wrong-answer")
+                )
+        if id(step) in inside:
+            if step.name == "ENV":
+                spots += _variables(path, step)
+            elif step.name in ("CMD", "ENTRYPOINT"):
+                spots += _sandbox(step.text, step.at)
+    spots += _arguments(final)
+    spots += _user(path, chain, final)
+    start = next((s for s in reversed(final) if s.name in ("CMD", "ENTRYPOINT")), None)
+    if start and not for_development(path):
+        kind = development_server(_command(start))
+        if kind:
+            place = start.line, start.column
+            spots.append(Spot(kind, *place, CHECK, MEDIUM, "shows-internals"))
+    return spots, clean
+
+
+def _sandbox(source, at):
+    match = SANDBOX.search(source)
+    if match:
+        yield Spot(
+            "browser-sandbox-off", *at(match.start()), FOUND, MEDIUM, "second-mistake"
+        )
+
+
+def _variables(path, step):
+    for name, value, offset in _settings(step):
+        kind = switched(name, value)
+        if kind and not (kind == "debug-variable" and for_development(path)):
+            yield Spot(
+                kind,
+                *step.at(offset),
+                FOUND,
+                MEDIUM,
+                "shows-internals" if kind == "debug-variable" else "wrong-answer",
+            )
+        elif secret_name(name) and real_value(value):
+            yield Spot(
+                "secret-in-image", *step.at(offset), FOUND, MEDIUM, "image-readers"
+            )
+
+
+def _arguments(final):
+    """Secrets given to the build, which stay readable in the image's history."""
+    given = {}
+    for step in final:
+        if step.name == "ARG":
+            for name, value, offset in _settings(step):
+                if not secret_name(name):
+                    continue
+                if real_value(value):
+                    yield Spot(
+                        "secret-in-image",
+                        *step.at(offset),
+                        FOUND,
+                        MEDIUM,
+                        "image-readers",
+                    )
+                else:
+                    given[name] = step.at(offset)
+        elif step.name in ("RUN", "ENV") and given:
+            for match in USED.finditer(step.text):
+                if match[1] in given and match[0][0] != "\\":
+                    place = given.pop(match[1])
+                    spot = Spot(
+                        "build-argument-secret", *place, FOUND, MEDIUM, "image-readers"
+                    )
+                    spot.steps.append(("", *step.at(match.start()), "used-here"))
+                    yield spot
+
+
+def _user(path, chain, final):
+    """Whether the program of the image runs as root."""
+    if re.search(r"(?i)(?:^|/)\.devcontainer/", path) or for_development(path):
+        return
+    base, tag = base_name(chain[0].image)
+    user = next((s for s in reversed(final) if s.name == "USER"), None)
+    starts = [s for s in final if s.name in ("CMD", "ENTRYPOINT")]
+    if any(DROPS.search(s.text) for s in final):
+        return
+    if user:
+        who = user.text.strip().strip("\"'").partition(":")[0].lower()
+        if who in ("root", "0"):
+            yield Spot("runs-as-root", user.line, user.column, FOUND, LOW, "hardening")
+        return
+    if base in STEPS_DOWN or "nonroot" in tag or "nonroot" in base or "rootless" in tag:
+        return
+    if "unprivileged" in base or "$" in chain[0].image:
+        return
+    if base == "scratch" and not starts:
+        return
+    place = chain[-1].step
+    known = base in ROOT_IMAGES or base == "scratch"
+    owned = chain[0].image.count("/") > 1 or "." in chain[0].image.partition("/")[0]
+    known = known and (not owned or "mcr.microsoft.com" in chain[0].image)
+    script = starts and re.search(
+        r"\.sh\b|entrypoint", _command(starts[-1]) + _command(starts[0])
+    )
+    sure = known and starts and not script
+    if known or starts:
+        certainty = FOUND if sure else CHECK
+        yield Spot(
+            "runs-as-root", place.line, place.column, certainty, LOW, "hardening"
+        )
+
+
+# Compose
+
+
+def _filled(value):
+    """A value with the defaults of its variables. What stays unknown keeps its $."""
+    return USED.sub(lambda m: m[2] if m[2] else m[0], value)
+
+
+def _environment(node):
+    if isinstance(node, Map):
+        for key, value in node.items:
+            yield key.text, text(value), key
+    for entry in items(node):
+        name, _, value = text(entry).partition("=")
+        yield name, value, entry
+
+
+def compose_file(document):
+    services = document.get("services") if isinstance(document, Map) else None
+    return isinstance(services, Map) and any(
+        isinstance(service, Map)
+        and (service.get("image") or service.get("build") or service.get("extends"))
+        for _, service in services.items
+    )
+
+
+def compose(path, document):
+    spots = []
+    for _, service in pairs(document.get("services")):
+        if isinstance(service, Map):
+            spots += _service(path, service)
+    return spots
+
+
+def _place(node):
+    return node.line, node.column
+
+
+def _service(path, service):
+    image = base_name(_filled(text(service.get("image"))))[0]
+    dev = for_development(path)
+    variables = list(_environment(service.get("environment")))
+    if text(service.get("privileged")).lower() == "true":
+        yield _power("privileged-container", service.key("privileged"), dev)
+    for entry in listed(service.get("cap_add")):
+        if text(entry).upper().removeprefix("CAP_") in POWERFUL:
+            yield _power("powerful-capability", entry, dev)
+    for entry in listed(service.get("security_opt")):
+        if re.fullmatch(r"(?:seccomp|apparmor)[:=]\s*unconfined", text(entry)):
+            yield Spot("container-guard-off", *_place(entry), FOUND, LOW, "hardening")
+    for name in ("network_mode", "pid", "ipc"):
+        if text(service.get(name)) == "host":
+            yield Spot(
+                "host-namespace", *_place(service.key(name)), CHECK, LOW, "hardening"
+            )
+    for entry in items(service.get("volumes")):
+        if isinstance(entry, Map):
+            source, place = text(entry.get("source")), entry.get("source")
+            closed = text(entry.get("read_only")).lower() == "true"
+        else:
+            parts = _filled(text(entry)).split(":")
+            source, place = parts[0], entry
+            closed = len(parts) > 2 and "ro" in parts[2].split(",")
+        if place is not None:
+            yield from _mount(_filled(source), place, closed, image, dev)
+    yield from _ports(path, service, image, variables, dev)
+    for name, value, place in variables:
+        kind = switched(name, _filled(value))
+        if kind == "certificate-check-off":
+            yield Spot(kind, *_place(place), FOUND, MEDIUM, "wrong-answer")
+        elif kind and not dev:
+            yield Spot(kind, *_place(place), CHECK, MEDIUM, "shows-internals")
+        elif secret_name(name) and real_value(value):
+            yield Spot(
+                "secret-in-settings", *_place(place), FOUND, MEDIUM, "code-readers"
+            )
+    for name in ("command", "entrypoint"):
+        for entry in listed(service.get(name)):
+            yield from _sandbox(
+                entry.text if isinstance(entry, Scalar) else "",
+                entry.at if isinstance(entry, Scalar) else None,
+            )
+    if text(service.get("user")).partition(":")[0] in ("root", "0") and not dev:
+        yield Spot(
+            "runs-as-root", *_place(service.key("user")), FOUND, LOW, "hardening"
+        )
+
+
+def _power(kind, node, dev):
+    if dev:
+        return Spot(kind, *_place(node), CHECK, LOW, "development-file")
+    return Spot(kind, *_place(node), FOUND, MEDIUM, "second-mistake")
+
+
+def _mount(source, place, closed, image, dev):
+    if HOST_ALWAYS.fullmatch(source):
+        # Read-only does not help: the socket still takes every command.
+        kind = "container-control-socket"
+    elif HOST_WHOLE.fullmatch(source):
+        kind = "host-folder-mounted"
+        if closed and image in WATCHERS:
+            return
+    else:
+        return
+    spot = _power(kind, place, dev)
+    if image in WATCHERS or closed and kind == "host-folder-mounted":
+        spot.certainty = CHECK
+    yield spot
+
+
+LOCAL = re.compile(r"127\.\d+\.\d+\.\d+|localhost|\[?::1\]?")
+PORT = re.compile(
+    r"(?:(?P<host>\[[^\]]*\]|[^:\[\]]+):)??(?:(?P<outside>[^:]*):)?(?P<inside>\d+)"
+    r"(?:-\d+)?(?:/(?P<kind>tcp|udp))?"
+)
+
+
+def _ports(path, service, image, variables, dev):
+    for entry in items(service.get("ports")):
+        if isinstance(entry, Map):
+            host, inside = text(entry.get("host_ip")), text(entry.get("target"))
+            if not text(entry.get("published")):
+                continue
+        else:
+            match = PORT.fullmatch(_filled(text(entry)).strip())
+            if not match:
+                continue
+            host, inside = match["host"] or "", match["inside"]
+            if match["outside"] is None:
+                continue  # a random port of the host
+        port = int(inside) if inside.isdigit() and len(inside) < 6 else 0
+        known = DATABASE_IMAGES.get(image)
+        if (
+            LOCAL.fullmatch(_filled(host))
+            or not known
+            and port not in DATABASE_PORTS - {9000}
+        ):
+            continue
+        if known and port != known and port not in DATABASE_PORTS:
+            continue
+        if (
+            not known
+            and image
+            and not re.search(r"sql|db|mongo|redis|elastic|cache", image)
+        ):
+            continue
+        open_to_all = _without_password(image, service, variables)
+        if dev:
+            yield Spot(
+                "database-port-open", *_place(entry), CHECK, LOW, "development-file"
+            )
+        elif open_to_all and LIVE_PART.search(path):
+            yield Spot("database-port-open", *_place(entry), FOUND, HIGH, "no-password")
+        else:
+            reason = "no-password" if open_to_all else "one-password"
+            yield Spot("database-port-open", *_place(entry), FOUND, MEDIUM, reason)
+
+
+def _without_password(image, service, variables):
+    """Whether the database takes anyone, or a password that is tried first."""
+    for name, value, _ in variables:
+        value = _filled(value).strip("\"'").lower()
+        if value in NO_PASSWORD.get(name.upper(), ()):
+            return True
+        if DATABASE_PASSWORD.fullmatch(name) and value in WEAK:
+            return True
+    if image in ("redis", "valkey", "keydb", "redis-stack", "redis-stack-server"):
+        command = " ".join(text(entry) for entry in listed(service.get("command")))
+        return (
+            "requirepass" not in command
+            and ".conf" not in command
+            and not any(
+                "PASSWORD" in name.upper() or name.upper() == "REDIS_ARGS"
+                for name, _, _ in variables
+            )
+        )
+    if image == "mongo":
+        return not any(
+            name.startswith("MONGO_INITDB_ROOT") for name, _, _ in variables
+        ) and (
+            not service.get("env_file") and "--auth" not in text(service.get("command"))
+        )
+    return image == "memcached"
+
+
+# Kubernetes
+
+TEMPLATES = {
+    "Pod": (),
+    **dict.fromkeys(
+        ("Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job"),
+        ("spec", "template"),
+    ),
+    "CronJob": ("spec", "jobTemplate", "spec", "template"),
+}
+
+
+def kubernetes_file(document):
+    return isinstance(document, Map) and all(
+        text(document.get(name)) for name in ("apiVersion", "kind")
+    )
+
+
+def _objects(document):
+    """The object itself, or the objects of a list."""
+    if text(document.get("kind")) == "List":
+        return [
+            entry for entry in items(document.get("items")) if isinstance(entry, Map)
+        ]
+    return [document]
+
+
+def kubernetes(path, document):
+    spots, dev = [], for_development(path)
+    for found in _objects(document):
+        kind = text(found.get("kind"))
+        if kind == "Service":
+            spots += _exposed(found, dev)
+        elif kind in TEMPLATES:
+            spec = found.get(*TEMPLATES[kind], "spec")
+            if isinstance(spec, Map):
+                spots += _pod(spec, dev)
+    return spots
+
+
+def _exposed(service, dev):
+    if text(service.get("spec", "type")) not in ("LoadBalancer", "NodePort"):
+        return
+    notes = pairs(service.get("metadata", "annotations"))
+    if any(
+        "internal" in key.text.lower() or text(v).lower() == "internal"
+        for key, v in notes
+    ):
+        return
+    for entry in items(service.get("spec", "ports")):
+        if isinstance(entry, Map):
+            port = text(entry.get("targetPort")) or text(entry.get("port"))
+            port = port if port.isdigit() else text(entry.get("port"))
+            if (
+                port.isdigit()
+                and len(port) < 6
+                and int(port) in DATABASE_PORTS - {9000}
+            ):
+                yield (
+                    Spot(
+                        "database-port-open",
+                        *_place(entry),
+                        CHECK,
+                        LOW,
+                        "development-file",
+                    )
+                    if dev
+                    else Spot(
+                        "database-port-open",
+                        *_place(entry),
+                        FOUND,
+                        MEDIUM,
+                        "one-password",
+                    )
+                )
+
+
+def _pod(spec, dev):
+    for name in ("hostNetwork", "hostPID", "hostIPC"):
+        if text(spec.get(name)) == "true":
+            yield Spot(
+                "host-namespace", *_place(spec.key(name)), CHECK, LOW, "hardening"
+            )
+    outer = spec.get("securityContext")
+    images = set()
+    for group in ("initContainers", "containers"):
+        for container in items(spec.get(group)):
+            if not isinstance(container, Map):
+                continue
+            images.add(base_name(text(container.get("image")))[0])
+            context = container.get("securityContext")
+            if (
+                text(context.get("privileged") if isinstance(context, Map) else None)
+                == "true"
+            ):
+                yield _power("privileged-container", context.key("privileged"), dev)
+            if isinstance(context, Map):
+                for entry in listed(context.get("capabilities", "add")):
+                    if text(entry).upper().removeprefix("CAP_") in POWERFUL:
+                        yield _power("powerful-capability", entry, dev)
+            for holder in (context, outer):
+                if isinstance(holder, Map) and holder.get("runAsUser"):
+                    if text(holder.get("runAsUser")) == "0" and group == "containers":
+                        yield Spot(
+                            "runs-as-root",
+                            *_place(holder.key("runAsUser")),
+                            FOUND,
+                            LOW,
+                            "hardening",
+                        )
+                    break
+            for entry in items(container.get("env")):
+                if not isinstance(entry, Map) or not isinstance(
+                    entry.get("value"), Scalar
+                ):
+                    continue
+                name, value = text(entry.get("name")), text(entry.get("value"))
+                kind = switched(name, value)
+                if kind == "certificate-check-off":
+                    yield Spot(kind, *_place(entry), FOUND, MEDIUM, "wrong-answer")
+                elif kind and not dev:
+                    yield Spot(kind, *_place(entry), CHECK, MEDIUM, "shows-internals")
+                elif secret_name(name) and real_value(value):
+                    yield Spot(
+                        "secret-in-settings",
+                        *_place(entry),
+                        FOUND,
+                        MEDIUM,
+                        "code-readers",
+                    )
+            for name in ("command", "args"):
+                for entry in listed(container.get(name)):
+                    if isinstance(entry, Scalar):
+                        yield from _sandbox(entry.text, entry.at)
+    image = next(iter(images & WATCHERS), "")
+    for volume in items(spec.get("volumes")):
+        host = volume.get("hostPath", "path") if isinstance(volume, Map) else None
+        if isinstance(host, Scalar):
+            yield from _mount(host.text, host, False, image, dev)
