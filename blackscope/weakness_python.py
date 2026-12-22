@@ -127,6 +127,7 @@ def strict(text):
     return "[^" not in body and "." not in outside and not RISKY.search(body)
 
 
+FIRST_DOT = re.compile(r"(?:\^|\\A|\(|\?:|\?P<\w+>)*\[[^\]]*\.")
 PARENTHESES = re.compile(r"\([^()]*\)|\[[^\]]*\]")
 
 
@@ -147,7 +148,7 @@ def matched(number, whole, begins=True):
         if not texts or not ends or not all(map(strict, texts)):
             return NOTHING
         # ".." fits [a-z.]+, but not [a-z][a-z.]+.
-        dots = any(re.match(r"[\^\\A(]*\[[^\]]*\.", str(text)) for text in texts)
+        dots = any(map(FIRST_DOT.match, map(str, texts)))
         return PLAIN | {"code-injection"} if dots else EVERYTHING
 
     return prove

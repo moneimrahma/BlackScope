@@ -1249,15 +1249,16 @@ class Flow:
             position = 1
         for value, spread in args:
             if spread:
-                for number in range(position, len(callee.params)):
+                end = len(callee.params) if callee.rest is None else callee.rest + 1
+                for number in range(position, end):
                     if callee.params[number] in named:
                         continue
                     for item, trail in self.inside(value).items():
                         add(found[number], item, trail)
                 continue
             number = min(position, max(0, len(callee.params) - 1))
-            while number and callee.params[number] in named:
-                number -= 1  # def first(*targets, fallback) takes all in one
+            if callee.rest is not None:
+                number = min(number, callee.rest)
             for item, trail in value.items() if callee.params else ():
                 add(found[number], item, trail)
             position += 1

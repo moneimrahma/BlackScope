@@ -658,6 +658,22 @@ def said():
     os.system("ls " + name)  # problem
 
 
+def every(*commands, check=False):
+    os.system(" ".join(commands))  # problem
+
+
+def quiet(*commands, check=False):
+    os.system("ls" + str(check))  # fine
+
+
+@app.get("/v")
+def varied():
+    every("ls", request.args["d"])
+    every(*["ls", "a"], check=True)
+    quiet("ls", request.args["d"])
+    return ""
+
+
 def more(parts, value):
     parts.append(value)
 
@@ -748,6 +764,8 @@ def ends():
     if re.fullmatch(r"[a-z.]+", q):
         os.system(q)  # fine
         open("/srv/" + q + "/x")  # problem
+    if re.match(r"^(?:[a-z.]+)$", q):
+        open("/srv/" + q + "/x")  # problem
     if re.fullmatch(r"[a-z][a-z.]+", q):
         open("/srv/" + q + "/x")  # fine
 """
@@ -764,6 +782,14 @@ class Unseen(unittest.TestCase):
 
 
 class Limits(unittest.TestCase):
+    def test_a_long_chain_takes_no_longer_than_its_length(self):
+        chain = "".join(f".add({n})" for n in range(150))
+        text = "import os\nfrom flask import Flask, request\napp = Flask(__name__)\n"
+        text += "@app.get('/')\ndef a():\n    os.system(request.args['x'])\n"
+        result = scan({"app.py": f"{text}    b(){chain}\n"})
+        self.assertTrue(result["complete"])
+        self.assertEqual([e["line"] for e in result["entries"]], [6])
+
     def test_a_file_with_the_name_of_a_library_hides_nothing(self):
         app = (
             "import os\nfrom flask import Flask, request\napp = Flask(__name__)\n"

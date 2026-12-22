@@ -285,6 +285,10 @@ class Plainer(ast.NodeTransformer):
         return node
 
 
+class Rest(str):
+    """The name of a parameter that takes all further arguments."""
+
+
 class PythonReader(crypto_python.Reader):
     """marks: what stands in Annotated[...] behind the type of a parameter."""
 
@@ -304,6 +308,11 @@ class PythonReader(crypto_python.Reader):
             names = [name for name, _ in found]
             more = found.pop(names.index(args.vararg.arg))
             found.insert(names.index(args.kwonlyargs[0].arg), more)
+        if args.vararg:
+            return [
+                (Rest(name) if name == args.vararg.arg else name, default)
+                for name, default in found
+            ]
         return found
 
     def annotated(self, args):
