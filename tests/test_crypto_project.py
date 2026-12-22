@@ -254,6 +254,26 @@ class Project(Code):
             },
         )
 
+    def test_a_key_that_is_only_handed_out_is_reported_once(self):
+        found = self.found(
+            {
+                "size.mjs": "export const bits = 2048;\n",
+                "keys.mjs": 'import { generateKeyPairSync, publicEncrypt } from "crypto";\n'
+                'import { bits } from "./size.mjs";\nimport { save } from "./store.mjs";\n'
+                'const pair = generateKeyPairSync("rsa", { modulusLength: bits });\n'
+                "save(pair.publicKey);\npublicEncrypt(pair.publicKey, text);\n",
+                "store.mjs": 'import { publicEncrypt } from "crypto";\n'
+                'export function save(key) { publicEncrypt(key, "a"); }\n',
+            }
+        )
+        self.assertEqual(
+            found,
+            {
+                ("keys.mjs", 4): [("RSA", 2048, LONG)],
+                ("store.mjs", 2): [("RSA", None, LONG)],
+            },
+        )
+
     def test_a_setting_stays_after_a_function_of_another_file_was_followed(self):
         found = self.found(
             {

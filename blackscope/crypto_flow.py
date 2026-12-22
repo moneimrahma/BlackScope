@@ -3016,18 +3016,20 @@ class Flow:
         local.calls.add(id(node))
         return passed
 
-    def _bring(self, value, depth=0):
+    def _bring(self, value, number, depth=0):
+        """Remember a key that another file passes to a function of its own file."""
         for option in options(value):
             inner = ()
             if isinstance(option, Thing):
-                self.brought.update((use.line, use.column) for use in option.uses)
+                made = (use for use in option.uses if use.line // LINES == number)
+                self.brought.update((use.line, use.column) for use in made)
             elif isinstance(option, Seq):
                 inner = option.values
             elif isinstance(option, Rows):
                 inner = [row[0] for row in option.values.values()]
             self.steps += len(inner) // 4
             for item in inner if depth < 1 else ():
-                self._bring(item, depth + 1)
+                self._bring(item, number, depth + 1)
 
     def _pass(self, local, name, value, node):
         if value is None:
@@ -3049,7 +3051,7 @@ class Flow:
         self._hand(value, local)
         self.steps += 2 + 2 * len(options(value))
         if self.linker and node.line // LINES != local.node.line // LINES:
-            self._bring(value)
+            self._bring(value, local.node.line // LINES)
         known = local.given.setdefault(name, {})
         for option in options(value):
             for item in leaves(option) or (option,):
