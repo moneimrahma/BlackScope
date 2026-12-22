@@ -338,9 +338,23 @@ def location(value):
     )
 
 
+GUESSABLE = re.compile(
+    r"(?=\D*[0-9])(?![A-Z0-9]+(?:_[A-Z0-9]+)+$)(?:"
+    r"(?i:[a-z_-]*(?:passw(?:or)?d|passphrase|secret|admin|welcome))[\w!@#$%^&*.+-]*|"
+    r"(?i:[a-z_-]*(?:token|key))(?=\D*[0-9]\D*[0-9])[\w!@#$%^&*.+-]*)"
+)
+
+
+def guessable(value):
+    """A lone key word with digits, such as Password1, is what people type as a value."""
+    return bool(GUESSABLE.fullmatch(value.strip(" \"'`,;()")))
+
+
 def familiar(value):
     """Every word is explained, also when they do not form a sentence."""
-    return len(value) <= LONGEST and all(kind(word) > PLAIN for word in words(value))
+    if len(value) > LONGEST or guessable(value):
+        return False
+    return all(kind(word) > PLAIN for word in words(value))
 
 
 RUN = re.compile(r"[A-Za-z0-9]{10,}")

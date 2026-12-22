@@ -382,6 +382,29 @@ class Documentation(unittest.TestCase):
                             self.assertNotIn(value[start : start + 6], result)
                         self.assertTrue(counts)
 
+    def test_a_key_word_inside_the_value_protects_nothing(self):
+        for form in documented("Removed"):
+            for value in ("secret123", "mytoken-9Kq2x", "MyToken2024", "api_key_77x"):
+                with self.subTest(form=form, value=value):
+                    text = re.sub("VALUE(?!S)", lambda _: value, form)
+                    self.assertNotIn(value, sanitize(text, multiline=True)[0])
+
+    def test_a_brace_inside_a_quoted_value_does_not_end_it(self):
+        for text in (
+            '{"name":"DB_PASSWORD",\n"value":"a}marblefencelow"}',
+            '{"value":"a}marblefencelow",\n"name":"DB_PASSWORD"}',
+            "{'name': 'DB_PASSWORD',\n'value': 'a}marblefencelow'}",
+        ):
+            with self.subTest(text=text):
+                self.assertNotIn("marblefence", sanitize(text, multiline=True)[0])
+
+    def test_encoded_placeholders_do_not_hide_an_encoded_secret(self):
+        for count in (1, 3):
+            text = "password=&lt;value&gt;\n" * count
+            text += "{&quot;password&quot;:&quot;marblefencelow&quot;}"
+            with self.subTest(count=count):
+                self.assertNotIn("marblefence", sanitize(text, multiline=True)[0])
+
     def test_flagged_examples_stay_and_are_flagged(self):
         forms = documented("Only flagged")
         self.assertGreater(len(forms), 5)

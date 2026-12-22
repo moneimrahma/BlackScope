@@ -18,6 +18,7 @@ from .findings_words import (
     PLAIN,
     bare,
     familiar,
+    guessable,
     kind,
     location,
     prose,
@@ -555,6 +556,11 @@ def _cells(line, start, mark_):
     return spans
 
 
+BRACE = re.compile(
+    r"\"(?:[^\"\\\n]|\\.)*\"|(?<=[:,{\[=(\s])'(?:[^'\\\n]|\\.)*'(?=\s*[:,}\])])|[{}]"
+)
+
+
 class Scan:
     """Apply one pass at a time to the text and its folded copy."""
 
@@ -860,7 +866,9 @@ class Scan:
     def braces(self):
         """Return (opening, closing, index of the enclosing one) for each brace."""
         found, stack = [], []
-        for match in re.finditer(r"[{}]", self.plain):
+        for match in BRACE.finditer(self.plain):
+            if match[0] not in "{}":
+                continue
             if match[0] == "{":
                 found.append(
                     [match.start(), len(self.plain), stack[-1] if stack else -1]
@@ -927,10 +935,13 @@ class Scan:
                 if value.start() in seen or name.start() <= value.start() < name.end():
                     continue
                 seen.add(value.start())
-                spans += [
-                    (begin, min(end, max(last, begin)))
-                    for begin, end in self.value(value.end(), strength)
-                ]
+                for begin, end in self.value(value.end(), strength):
+                    if (
+                        text[begin - 1] not in "\"'`"
+                        or text[end : end + 1] != text[begin - 1]
+                    ):
+                        end = min(end, max(last, begin))
+                    spans.append((begin, end))
         for part in FORM_PART.finditer(text):
             spans.append((part.end(), _line(text, part.end())))
         for pair in SHORT_PAIR.finditer(text):
@@ -1114,6 +1125,8 @@ class Scan:
             if strength is None:
                 strength = waiting
             waiting = None
+            if strength == STRICT or strength is not None and not familiar(content):
+                named = None
             if named is not None and not random_looking(content):
                 waiting = named
             elif strength is not None and not self.element(content, strength):
@@ -1191,7 +1204,7 @@ class Scan:
             if not retained(inner, STRICT if strict else LOOSE) and (
                 strict or not familiar(inner)
             ):
-                if not LABEL.search(inner) or random_looking(inner):
+                if not LABEL.search(inner) or guessable(inner) or random_looking(inner):
                     yield quote.end(), finish, "header" if header else "assignment"
             for span in following:
                 yield *span, "assignment"
@@ -1234,7 +1247,7 @@ class Scan:
                     continue
                 if setting and re.fullmatch("[0-9]", raw):
                     continue
-                rating = kind(bare(raw))
+                rating = ODD if guessable(raw) else kind(bare(raw))
                 last = token.end() == _line(text, token.end()) or raw[-1:] in ".;"
                 if rating == ODD:
                     hit = len(word) > 3 and not re.search(
@@ -1311,7 +1324,10 @@ class Scan:
             group = match.lastindex
             value = match[group]
             if group == 1 and (
-                harmless(value) or kind(bare(value)) > PLAIN or len(value) < 5
+                harmless(value)
+                or kind(bare(value)) > PLAIN
+                and not guessable(value)
+                or len(value) < 5
             ):
                 continue
             if not harmless(value) and not self.scheme(value, True):
@@ -1336,7 +1352,7 @@ class Scan:
                 )
             elif found := re.compile(r"[^\s<>]+").match(self.plain, match.end()):
                 word = bare(found[0])
-                if kind(word) <= PLAIN and not harmless(word):
+                if (kind(word) <= PLAIN or guessable(word)) and not harmless(word):
                     yield *found.span(), "assignment"
 
     # Values that need no key
@@ -1420,13 +1436,16 @@ def _find(text, wanted, start, size):
 
 
 def redact(text):
-    result, counts = Scan(text).run()
+    """Read encoded quotes and brackets as the marks they stand for.
+
+    The encoded form is kept only when nothing was removed from the decoded one.
+    """
     if ENTITY.search(text):
         decoded = re.sub(r"(?i)\\u0022", '"', re.sub(r"(?i)\\u0027", "'", text))
-        other, found = Scan(html.unescape(decoded)).run()
-        if found.total() > counts.total():
-            return clean(other, multiline=True), found
-    return result, counts
+        result, counts = Scan(html.unescape(decoded)).run()
+        if counts:
+            return clean(result, multiline=True), counts
+    return Scan(text).run()
 
 
 def sanitize(text, *, multiline=False):
