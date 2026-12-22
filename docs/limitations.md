@@ -44,6 +44,8 @@ This page lists the important limits in one place. Each links to the detail.
 - Duplicates are suggested by fixed rules that know no synonyms.
 - One file: 5 MiB, 5,000 findings, 32 levels. One record: 64 imports, 20,000 results,
   5,000 changes, 128 MiB. At most 10,000 suspected pairs are listed.
+- Web scans without stored locations can fill that list, because each request differs:
+  300 results gave 3,600 pairs. Every new scan can add its results as new items.
 - A file near 5 MiB that is built to be slow can keep an import busy for over a minute.
   While a large import saves or a large record is exported, the record is locked for about
   3 to 4 seconds and `revoke` is refused: [repeat it](findings.md#prepare-your-own-files).

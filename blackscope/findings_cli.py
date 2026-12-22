@@ -214,14 +214,14 @@ def _gaps(checks):
     return {gaps[name]: count for name, count in checks.items() if name in gaps}
 
 
-def _attention(keys):
+def _attention(keys, record):
     """The one warning that must not be missed, in lines that fit the terminal."""
     columns = max(40, min(shutil.get_terminal_size().columns, 100)) - 1
-    return textwrap.wrap(findings_export.attention(keys), columns)
+    return textwrap.wrap(findings_export.attention(keys, record), columns)
 
 
 def _import_text(result):
-    attention = _attention(result["possible_secrets"])
+    attention = _attention(result["possible_secrets"], result["record_id"])
     if result["already_imported"]:
         return [
             "This exact file is already the latest import. Nothing was changed.",
@@ -254,7 +254,7 @@ def _status_text(result):
     more = "+" if result["suspected_truncated"] else ""
     return [
         *lines,
-        *_attention(result["possible_secrets"]),
+        *_attention(result["possible_secrets"], result["record_id"]),
         f"Missing information: {_counts(_gaps(result['checks']))}",
         f"Source claims, not verified: {_counts(result['source_claims'])}",
         f"Suspected duplicates awaiting a decision: {result['suspected_duplicates']}{more}",
@@ -325,10 +325,10 @@ def _list_text(item):
         yield "    May still contain a secret"
 
 
-def _show_text(item):
+def _show_text(item, record):
     lines = [_heading(item)]
     if "possible-secret" in item["checks"]:
-        lines += _attention([item["id"]])
+        lines += _attention([item["id"]], record)
     if item["duplicate_of"]:
         lines.append(f"Duplicate of: {item['duplicate_of']}")
     if item["duplicates"]:
@@ -431,7 +431,7 @@ def _execute(args):
                 "That item is not in this record",
             )
             result = view(record, args.item)
-            return result, _show_text(result)
+            return result, _show_text(result, args.id)
         items = [
             item
             for item in findings_export.views(record)

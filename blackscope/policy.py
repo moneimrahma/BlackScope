@@ -174,6 +174,27 @@ def permit_findings(record, at):
     )
 
 
+def permit_scan(record, at):
+    """Allow keeping a scan of code. The user stated this on the command line."""
+    exact(
+        record,
+        ("activities", "statement", "subject", "starts", "expires", "disclosure"),
+    )
+    require(
+        record["activities"]
+        in (["local-code-scan"], ["repository-copy", "local-code-scan"])
+        and record["statement"] == "own-or-may-review"
+        and record["disclosure"] == "private",
+        "This permission does not cover a code scan",
+    )
+    subject = record["subject"]
+    require(isinstance(subject, str) and subject and subject.isprintable())
+    require(
+        timestamp(record["starts"]) <= at < timestamp(record["expires"]),
+        "Authorization not currently valid",
+    )
+
+
 def scope(record, asset):
     require(
         host(asset) in record["assets"] and asset not in record["exclusions"],
