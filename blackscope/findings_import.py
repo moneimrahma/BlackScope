@@ -5,8 +5,9 @@ import re
 from collections import Counter
 from datetime import date
 from hashlib import sha256
+from urllib.parse import unquote
 
-from .findings_redact import clean, hidden, redact, sanitize
+from .findings_redact import clean, fold, hidden, redact, sanitize
 from .policy import Denied, require
 
 MAX_BYTES = 5 * 1024 * 1024
@@ -27,7 +28,9 @@ LEVELS = {
 KINDS = ("pass", "open", "informational", "notApplicable", "review", "fail")
 BASELINES = ("new", "unchanged", "updated", "absent")
 CLAIMS = ("verified", "fixed", "false_positive")
-REMOTE = re.compile(r"(?i)\s*(?:(?!file:)[a-z][a-z0-9+.-]*:)?//")
+ACTIVE = re.compile(r"(?i)[a-z][a-z0-9+.-]+:|[\\/]{2}")
+LOCAL_FILE = re.compile(r"(?i)file:(?:[\\/]|[\\/]{3})?(?![\\/])")
+FILE_LINE = re.compile(r"(?i)[a-z0-9_-]+(?:\.[a-z0-9_-]+)+:[0-9]+(?::[0-9]+)?")
 REMOTE_FIELDS = {
     "helpUri",
     "informationUri",
@@ -334,6 +337,21 @@ def _rules(driver, where, ignored):
     return rules, order
 
 
+def remote(uri):
+    """True unless this can only be a path on the machine that made the report."""
+    seen = "".join(fold(clean(uri)).split())
+    for _ in range(3):
+        if ACTIVE.match(seen) and not (
+            LOCAL_FILE.match(seen) or FILE_LINE.fullmatch(seen)
+        ):
+            return True
+        decoded = "".join(fold(clean(unquote(seen))).split())
+        if decoded == seen:
+            return False
+        seen = decoded
+    return True
+
+
 def _location(item, record, ignored):
     """Return the artifact location, its evidence and any logical component."""
     item.known(record, "location")
@@ -367,10 +385,10 @@ def _location(item, record, ignored):
         return logical, None, None, False
     uri = artifact["uri"]
     item.check(isinstance(uri, str), "artifact uri must be text")
-    if REMOTE.match(clean(uri)):
-        item.check(
-            len(uri) <= MAX_NAME, f"artifact uri is longer than {MAX_NAME} characters"
-        )
+    item.check(
+        len(uri) <= MAX_NAME, f"artifact uri is longer than {MAX_NAME} characters"
+    )
+    if remote(uri):
         ignored["remote_uris"] += 1
         proof = item.reference("", "location") | {
             "reference": "[remote-uri-omitted]",
@@ -382,6 +400,9 @@ def _location(item, record, ignored):
     base, unsure = "", False
     if "uriBaseId" in artifact:
         base, unsure = item.text(artifact["uriBaseId"], "uriBaseId", required=False)
+        if remote(base):
+            ignored["remote_uris"] += 1
+            base, unsure = "", True
     unsure = unsure or bool(redact(clean(uri))[1])
     uri = proof["reference"]
     shown = uri + "".join(f":{number}" for number in numbers if number is not None)

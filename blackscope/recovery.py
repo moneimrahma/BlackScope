@@ -18,7 +18,7 @@ from . import workflow
 from .guidance import recorded
 from .policy import Denied, digest, now, require, timestamp
 from .reporting import markdown
-from .storage import RETIRED, load, save, store, workspace
+from .storage import RETIRED, TEMPORARY, load, save, store, workspace
 
 PAIRS = (
     ("evidence.json", "receipt.json"),
@@ -31,7 +31,6 @@ FILES = {
     "revoked.json",
     *(name for pair in PAIRS for name in pair),
 }
-TEMPORARY = re.compile("tmp[a-z0-9_]{8}")
 # File names used by other command groups, as compiled patterns.
 OTHER_FILES = [re.compile(r"findings(-event-[0-9]{6}|-head)?\.(json|md|sarif|partial)")]
 BUSY = "Another BlackScope command is running"
@@ -131,31 +130,6 @@ def _survey(folder):
     return infos, strays
 
 
-def _withdrawal(folder, name, key):
-    """A complete withdrawal that was never linked into place."""
-    try:
-        record = load(folder / name)
-        return record.keys() == {"assessment_id", "revoked"} and (
-            record["assessment_id"] == key
-        )
-    except (Denied, OSError, ValueError, RecursionError, AttributeError):
-        return False
-
-
-def require_no_pending_withdrawal(key):
-    """An interrupted withdrawal still blocks use until the operator settles it."""
-    folder = workspace(key)
-    names = os.listdir(folder)
-    require(
-        "revoked.json" in names
-        or not any(
-            TEMPORARY.fullmatch(name) and _withdrawal(folder, name, key)
-            for name in names
-        ),
-        "Withdrawal was started but not finished",
-    )
-
-
 def _ended(folder, key, names):
     if "revoked.json" in names:
         return True
@@ -242,7 +216,7 @@ def plan(key):
     else:
         loose = [name for name in strays if infos[name].st_nlink == 1]
         withdraw = "revoked.json" not in names and any(
-            _withdrawal(folder, name, key) for name in loose
+            workflow.is_withdrawal(folder, name, key) for name in loose
         )
         if withdraw:
             happened.append("A withdrawal was started but not recorded.")

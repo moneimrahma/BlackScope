@@ -92,19 +92,62 @@ baseline state. Other properties are counted as ignored. Remote URIs, embedded
 file contents and external property files are never stored or opened. The rule ID
 is used as the category.
 
+## Decide what to look at next
+
+```sh
+blackscope findings suggest "$record" order
+blackscope findings suggest "$record" duplicates
+blackscope findings suggest "$record" claims
+```
+
+These use fixed rules, need no model and change nothing. Each prints the reason
+and, where there is something to do, the command to run. Names and reasons are
+left empty in it, and the command is refused until you fill them in.
+
+- `order` lists items that wait for a review decision: highest reported
+  severity first, then items reported again after closure, claimed fixes, new
+  reports and items waiting for evidence, then those with usable evidence, then
+  those with more sources. Confirmed items wait for a fix, so they are left out.
+- `duplicates` calls a suspected pair a duplicate when both cite the same
+  evidence, share a partial fingerprint, share most of the words of both texts, or one left
+  the latest file when the other appeared. Otherwise it says undecided. It never
+  says that two items are separate.
+- `claims` lists items that claim to be verified, fixed or a false positive, or
+  that report high or critical severity, and flags those without usable
+  evidence. Nothing flagged does not mean the claim is true.
+
+You can also ask a model you run yourself. Read
+[what is sent and what the answer can do](prompt-injection-defenses.md#optional-suggestions-for-imported-findings)
+first.
+
 ## What redaction covers
 
 Every string from the file, and every name, reason and reference you type, is
-cleaned of control characters and checked before it is written. Supported:
-private key blocks, common prefixed API keys, JWTs, `Authorization` and `Cookie`
-values, password, secret and token assignments, credentials in URLs, email
-addresses, phone numbers and payment card numbers.
+checked before it is written. Characters that control a terminal or draw nothing
+are removed. These are then replaced by a marker such as `[redacted:header]`:
 
-Not supported: personal names, postal addresses, confidential facts in prose,
-encoded or split secrets, unlabeled passwords and local phone numbers without a
-label. An unquoted passphrase that begins with a common English word, such as
-`password: the ...`, is read as prose. Removal of ordinary text by mistake is
-also possible. Read the result before sharing it.
+- private key blocks, common prefixed API keys and JWTs
+- the whole value of `Authorization` and `Cookie` headers, to the end of the
+  header, and `Bearer` or `Basic` values on their own
+- the value of any key whose name contains password, passphrase, secret, token,
+  credential, API key, access key or private key, in the usual spellings, in
+  text, JSON, YAML, XML, table, environment, query string and command line form
+- credentials in URLs, email addresses, phone numbers and payment card numbers
+
+When it is unclear where a value ends, the rest of the line is removed. Plain
+sentences such as "Token: the session token is not rotated after login" and
+topics such as "password policy: 12 characters" stay readable.
+
+Not covered: personal names, postal addresses, confidential facts in prose,
+encoded or split secrets, secrets under an unrelated name, passwords without a
+label, and phone numbers in local formats without a label. A passphrase of four
+or more plain words that includes common words such as "the" and "in" is read as a
+sentence. Ordinary text can also be removed by mistake. Read the result before
+sharing it.
+
+From SARIF, only file paths that stay on the reporting machine are kept. Any
+other address, such as a web, network share or `javascript:` address, is left out
+and counted. Addresses written inside a message stay there as plain text.
 
 Two values that look equal only because both were redacted are never merged.
 

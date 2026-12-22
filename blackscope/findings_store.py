@@ -302,7 +302,7 @@ def write_exports(key, render, formats):
                     "sha256": sha256(data).hexdigest(),
                 }
             )
-        return {"record_id": key, "revision": record.previous, "files": written}
+        return {"record_id": key, "revision": record.sequence, "files": written}
 
 
 def managed(folder, context, names, end):

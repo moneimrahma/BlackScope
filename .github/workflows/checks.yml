@@ -139,6 +139,11 @@ jobs:
           python3 -I scripts/guide_steps.py docs/install.md > "$RUNNER_TEMP/steps.sh"
           cd "$(mktemp -d)"
           bash -eux "$RUNNER_TEMP/steps.sh"
+      - name: Follow the README and run the demonstration
+        run: |
+          awk '/^```sh$/ {on=1; next} /^```$/ {on=0} on' README.md > "$RUNNER_TEMP/quick.sh"
+          cd "$(mktemp -d)"
+          bash -eux "$RUNNER_TEMP/quick.sh"
       - name: Exercise the installed command
         run: |
           python3 -I scripts/install.py

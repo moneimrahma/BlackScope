@@ -39,6 +39,7 @@ GAPS = {
     "severity-without-evidence": "rated high or critical without evidence",
     "contradictory-claims": "the source contradicts itself",
 }
+ADDRESS = re.compile("([A-Za-z0-9.+_-]+@[A-Za-z0-9._-]+)")
 NO_GAPS = "no gaps in the listed references (BlackScope did not open them)"
 OPEN = {
     "confirmed": "Fix",
@@ -120,18 +121,24 @@ def duplicates(record):
 
 
 def document(record, context):
+    """The private report. Hashes that depend on the original file stay out,
+    because they would confirm a guess about a redacted value."""
     items = views(record)
     pairs = suspected(record.items, record.distinct)
     return {
         "schema": "blackscope-findings-report/1",
         "record_id": record.key,
         "generated": stamp(now()),
-        "revision": record.previous,
+        "revision": record.sequence,
         "organization": context["authorization"]["organization"],
         "expires": context["authorization"]["expires"],
         "summary": summary(record, items, pairs),
         "imports": [
-            {name: value for name, value in entry.items() if name != "items"}
+            {
+                name: value
+                for name, value in entry.items()
+                if name not in ("items", "file_sha256")
+            }
             for entry in record.imports
         ],
         "items": items,
@@ -142,9 +149,18 @@ def document(record, context):
 
 def escape(text):
     """Make text inert in Markdown, embedded HTML and automatic links."""
+    parts = ADDRESS.split(text)
+    # GitHub links addresses after it resolves escapes. Only code stops that.
+    parts[1::2] = [f"`{part}`" for part in parts[1::2]]
+    parts[::2] = map(_escape, parts[::2])
+    return "".join(parts)
+
+
+def _escape(text):
     text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     text = re.sub(r"([\\`*_\[\]{}()#|~!$])", r"\\\1", text)
-    text = re.sub(r"(?i)(:)(?=//)|(?<=www)(\.)|(@)", r"\\\g<0>", text)
+    text = re.sub(r"(?i)(?<=www)\.", r"\\.", text)
+    text = re.sub(r"/(?=/)", r"/\\", text).replace("@", "&#64;")
     return re.sub(r"(?m)^(\s*)([-+=:]|[0-9]+(?=[.)]))", _line_start, text)
 
 

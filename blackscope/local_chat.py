@@ -32,27 +32,37 @@ def _endpoint():
 
 
 def _request(projection):
+    return packet(
+        "Select the most useful explanation for this unverified "
+        "hardening observation: impact (business relevance), "
+        "condition (when it matters), or limits (missing evidence). "
+        'Return only JSON {"rule":"<same rule>","choice":"<one choice>"}.',
+        encode(projection).decode(),
+        tokens=MAX_TOKENS,
+        limit=1024,
+    )
+
+
+class TooLarge(Denied):
+    """The request does not fit. It is never cut to fit."""
+
+
+def packet(instruction, data, *, tokens, limit):
+    """Return the complete request, so a caller can show it before sending."""
     body = encode(
         {
             "model": "local",
             "stream": False,
             "temperature": 0,
-            "max_tokens": MAX_TOKENS,
+            "max_tokens": tokens,
             "messages": [
-                {
-                    "role": "system",
-                    "content": (
-                        "Select the most useful explanation for this unverified "
-                        "hardening observation: impact (business relevance), "
-                        "condition (when it matters), or limits (missing evidence). "
-                        'Return only JSON {"rule":"<same rule>","choice":"<one choice>"}.'
-                    ),
-                },
-                {"role": "user", "content": encode(projection).decode()},
+                {"role": "system", "content": instruction},
+                {"role": "user", "content": data},
             ],
         }
     )
-    require(len(body) <= 1024)
+    if len(body) > limit:
+        raise TooLarge("The local request is too large")
     return (
         b"POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\n"
         b"Content-Type: application/json\r\nConnection: close\r\n"
@@ -86,15 +96,16 @@ class AuthorizationChanged(Denied):
     """Permission failure, never a provider failure."""
 
 
-def _exchange(packet, current):
+def _exchange(packet, current, seconds, sending):
     require(sys.platform == "linux" and hasattr(socket, "SO_PEERCRED"))
     endpoint = _endpoint()
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-        deadline = time.monotonic() + TIMEOUT
+        deadline = time.monotonic() + seconds
 
         def budget():
             remaining = deadline - time.monotonic()
-            require(remaining > 0)
+            if remaining <= 0:
+                raise TimeoutError
             client.settimeout(remaining)
 
         budget()
@@ -110,6 +121,7 @@ def _exchange(packet, current):
                 "Authorization unavailable before disclosure"
             ) from error
         budget()
+        sending()
         client.sendall(packet)
         response = bytearray()
         while True:
@@ -125,13 +137,39 @@ def _exchange(packet, current):
 
 
 def complete(projection, current):
+    return converse(
+        _request(projection),
+        current,
+        seconds=TIMEOUT,
+        characters=256,
+        prompt_tokens=1024,
+        tokens=MAX_TOKENS,
+    )
+
+
+def converse(
+    packet,
+    current,
+    *,
+    seconds,
+    characters,
+    prompt_tokens,
+    tokens,
+    sending=lambda: None,
+):
+    """Send one request once. Return the message text and reported tokens.
+
+    `sending` runs just before the first byte leaves, so a caller can say
+    afterwards whether anything was disclosed.
+    """
+
     def unique(pairs):
         record = dict(pairs)
         require(len(record) == len(pairs))
         return record
 
     data = json.loads(
-        _exchange(_request(projection), current).decode(), object_pairs_hook=unique
+        _exchange(packet, current, seconds, sending).decode(), object_pairs_hook=unique
     )
     exact(data, ("id", "object", "created", "model", "choices", "usage"))
     require(
@@ -156,14 +194,14 @@ def complete(projection, current):
     require(
         message["role"] == "assistant"
         and type(message["content"]) is str
-        and len(message["content"]) <= 256
+        and len(message["content"]) <= characters
     )
     usage = data["usage"]
     exact(usage, ("prompt_tokens", "completion_tokens", "total_tokens"))
     require(
         all(type(value) is int and value > 0 for value in usage.values())
-        and usage["prompt_tokens"] <= 1024
-        and usage["completion_tokens"] <= MAX_TOKENS
+        and usage["prompt_tokens"] <= prompt_tokens
+        and usage["completion_tokens"] <= tokens
         and usage["total_tokens"] == usage["prompt_tokens"] + usage["completion_tokens"]
     )
     return message["content"], usage["total_tokens"]

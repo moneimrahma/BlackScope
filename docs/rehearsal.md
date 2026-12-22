@@ -1,7 +1,7 @@
 # One-command application rehearsal
 
-Use the [installation and demo commands](../README.md#run-the-isolated-application).
-`blackscope rehearse` starts and stops both workers, prints the private
+After [installing](install.md), run `blackscope rehearse`, or the
+[tutorial](tutorial.md), which includes it. The command starts and stops both workers, prints the private
 comparison as JSON and lists report paths on stderr. Without a separate
 `--approve-synthetic-outline` there is no approval or draft. No daemon, open
 port, browser or manual cleanup of services is required.
