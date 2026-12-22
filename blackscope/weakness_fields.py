@@ -916,7 +916,7 @@ class Judge:
                 self.look(path, body, does, frame, here, depth)
             elif does.kind == "set":
                 self.set_field(path, does, frame, here)
-            elif here.handler and depth == 0:
+            elif does.kind == "return" and here.handler and depth == 0:
                 value = read(does.value, frame)
                 if not self.answers(value):
                     self.returned(value, path, does.line, here, "return")

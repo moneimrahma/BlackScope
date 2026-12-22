@@ -1978,12 +1978,27 @@ class Nest(Case):
             """
         seen = ((EXPOSED, "found", 6),)
         logs = interceptor.replace("delete body[key]", "console.log(key)")
+        helper = interceptor.replace(
+            "export class",
+            """function strip(body) {
+              for (const key of Object.keys(body)) {
+                if (hidden.has(key)) delete body[key]; else strip(body[key]);
+              }
+              return body;
+            }
+            export class""",
+        ).replace(
+            "for (const key of Object.keys(body)) if (hidden.has(key)) delete body[key];\n                  return body;",
+            "return strip(body);",
+        )
+        self.assertIn("return strip(body)", helper)
         for change, text, expected in (
             ("map", interceptor, ()),
+            ("map", helper, ()),
             ("tap", interceptor, seen),
             ("map", logs, seen),
         ):
-            with self.subTest(change, removes=text is interceptor):
+            with self.subTest(change, removes=text is not logs):
                 base = {
                     **self.BASE,
                     "src/main.ts": main,

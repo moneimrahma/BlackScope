@@ -51,7 +51,7 @@ from .crypto_flow import (
     Typed,
 )
 
-MAX_WEIGHT = 1500
+MAX_WEIGHT = 20_000
 MAX_DEPTH = 60
 MAX_ENTRIES = 300
 MAX_TEXT = 300
@@ -69,8 +69,9 @@ LEAVES = frozenset(
 class Does:
     """One thing that a function does.
 
-    kind: "call", "set" (value is the object, name the field, new what it gets) or
-    "return". guards: ((test, whether it holds), ...) at this place.
+    kind: "call", "set" (value is the object, name the field, new what it gets),
+    "take" (value is what is left after an entry was deleted) or "return".
+    guards: ((test, whether it holds), ...) at this place.
     """
 
     kind: str
@@ -432,7 +433,9 @@ class Lowering:
                 base = self.read(item.base, state, outer)
                 key = item.key if isinstance(item, Index) and name is None else None
                 name = name or self.read(key, state, outer) or "*"
-                self.put(item.base, self.without(base, (name,)), state)
+                left = self.without(base, (name,))
+                self.put(item.base, left, state)
+                self.note(outer, Does("take", left, self.line, state.guards))
             else:
                 self.statement(item, state, outer)
 
