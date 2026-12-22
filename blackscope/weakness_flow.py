@@ -669,7 +669,12 @@ class Flow:
         names = self.linked.get(self.files[unit.id[0]].language)
         if names is not None:
             return names.get(name)
-        return self.project.resolve(unit.id[0], name)
+        target = self.project.resolve(unit.id[0], name)
+        path = target and target.path
+        if path and path not in self.files and NAMED.fullmatch(path):
+            if self.project.is_test(path) and not self.project.is_test(unit.id[0]):
+                self.project.partial(path, "too-complex")  # read() left it out
+        return target
 
     # Where input arrives
 

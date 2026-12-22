@@ -907,12 +907,13 @@ def read(file):
         return more[1](file)
     typed = path.endswith((*crypto_javascript.TYPED, *weakness_components.SUFFIXES))
     elements = not typed or path.endswith(".tsx")
-    text = crypto_javascript.decode(file.content)
+    text, cut = crypto_javascript.decode(file.content), False
     if path.endswith(weakness_components.SUFFIXES):
-        text = weakness_components.script(path, text)
+        text, cut = weakness_components.script(path, text)
     reader = JavaScriptReader(Markup(text, typed=typed, elements=elements))
     body = reader.read()
-    return Code(file.language, body, reader.problem(), reader.marks)
+    problem = reader.problem() or ("too-complex" if cut else None)
+    return Code(file.language, body, problem, reader.marks)
 
 
 __all__ = [

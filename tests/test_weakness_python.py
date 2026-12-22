@@ -951,6 +951,8 @@ def shell(name):
     subprocess.run(["sh", "-c", *flags, name])  # problem
     subprocess.run(["ffmpeg", *flags, name])  # fine
     subprocess.run([*["ls", "-l"], name])  # fine
+    start = ["sh", "-x", "-c"] if len(name) > 9 else ["sh", "-c"]
+    subprocess.run([*start, name])  # problem
 
 
 @app.post("/a")

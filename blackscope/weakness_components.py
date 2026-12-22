@@ -5,79 +5,96 @@ Such a place becomes a call: v-html="x" is read as vHtml(unref(x)). Nothing else
 template is looked at.
 """
 
+import bisect
 import re
+from itertools import islice
 
 SUFFIXES = (".vue", ".svelte", ".astro")
 MAX_PLACES = 2000
 MAX_EXPRESSION = 4000
-SCRIPT = re.compile(r"(?i)<script\b((?:[^>\"']|\"[^\"]*+\"|'[^']*+')*+)>")
+# A tag is read as a whole, so that <!-- in a text of it, or in a script, is no comment.
+PART = re.compile(
+    r"<!--(?:-?>|.*?(?:-->|\Z))|<style\b.*?(?:</style\s*+>|\Z)|"
+    r"<(?P<tag>/?[a-z][^\s>/\"']*+)"
+    r"(?P<rest>(?:[^>\"']|\"[^\"]*+(?:\"|\Z)|'[^']*+(?:'|\Z))*+)>?|"
+    r"\{\{(?:[^}\"'`]|\"[^\"\n]*+\"|'[^'\n]*+'|`[^`]*+`){0,150}+\}\}",
+    re.I | re.S,
+)
 END = re.compile(r"(?i)</script\s*+>")
-OTHER = re.compile(r"(?i)\b(?:src|type)\s*+=\s*+[\"']?([^\"'\s>]*+)")
-COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
+OTHER = re.compile(r"(?i)(?<![\w-])(?:src|type)\s*+=\s*+[\"']?([^\"'\s>]*+)")
 FRONT = re.compile(r"\s*+---[ \t]*+\r?\n(.*?)^---[ \t]*+$", re.S | re.M)
 VUE = re.compile(
-    r"\s(?:v-html|(?::|v-bind:)(?:inner-?html|srcdoc)(?:\.prop)?)\s*+=\s*+"
-    r"(?:\"([^\"]*+)\"|'([^']*+)')",
+    r"[\s\"'/](?:v-html|(?::|v-bind:)(?:inner-?html|srcdoc)(?:\.prop)?)\s*+=\s*+"
+    r"(?:\"([^\"]*+)\"|'([^']*+)'|([^\s\"'>]++))",
     re.I,
 )
-SVELTE = re.compile(r"\{@html\s")
+SVELTE = re.compile(r"\{\s*+@html\s")
 STORE = re.compile(r"(?<![\w$.'\"])\$([a-z]\w*+)(?!\s*+[(:=]|\w)")
 ASTRO = re.compile(r"\sset:html\s*+=\s*+\{")
 QUOTES = {"&quot;": '"', "&#39;": "'", "&lt;": "<", "&gt;": ">", "&amp;": "&"}
 
 
 def script(path, text):
-    """The script of one component file, line by line where it was."""
+    """The script of one component file, line by line where it was, and whether it was
+    too much to read all of it."""
     low, pieces = path.lower(), []
     if low.endswith(".astro") and (front := FRONT.match(text)):
         pieces.append((front.start(1), front[1]))
         rest = front.end()
     else:
         rest = 0
-    hidden = [(m.start(), m.end()) for m in COMMENT.finditer(text, rest)]
-    position, count = rest, 0
-    while count < MAX_PLACES and (found := SCRIPT.search(text, position)):
-        count += 1
-        if inside := next((b for a, b in hidden if a <= found.start() < b), None):
-            position = inside
+    hidden, position, count, cut = [], rest, 0, False
+    while found := PART.search(text, position):
+        position = found.end()
+        if found[0][:4] == "<!--" or found[0][:6].lower() == "<style":
+            hidden.append((found.start(), position))
+        if (found["tag"] or "").lower() != "script":
             continue
-        end = END.search(text, found.end())
+        count += 1
+        if count > MAX_PLACES:
+            cut = True
+            break
+        end = END.search(text, position)
         stop = end.start() if end else len(text)
-        kind = OTHER.search(found[1])
+        kind = OTHER.search(found["rest"])
         if not kind or "script" in kind[1].lower() or kind[1].lower() == "module":
-            pieces.append((found.end(), text[found.end() : stop]))
-        hidden.append((found.start(), end.end() if end else stop))
+            pieces.append((position, text[position:stop]))
         position = end.end() if end else stop
-    for start, code in _markup(low, text, rest):
-        if not any(a <= start < b for a, b in hidden):
+        hidden.append((found.start(), position))
+    starts = [start for start, _ in hidden]
+    for number, (start, code) in enumerate(_markup(low, text, rest)):
+        if number >= MAX_PLACES or code is None:
+            cut = True
+            continue
+        before = bisect.bisect_right(starts, start) - 1
+        if before < 0 or start >= hidden[before][1]:
             pieces.append((start, code))
     if low.endswith(".svelte"):
         # $page is what the store page holds now.
         stores = dict.fromkeys(STORE.findall("".join(code for _, code in pieces)))
         lines = [f"const ${name}={name};" for name in [*stores][:20]]
         pieces.append((0, "".join(lines)))
-    return _placed(text, sorted(pieces))
+    return _placed(text, sorted(pieces)), cut
 
 
 def _markup(low, text, rest):
-    """(position, call) for each value that becomes markup in the template."""
+    """(position, call) for each value that becomes markup in the template. The call is
+    None if the value is too long."""
     if low.endswith(".vue"):
-        for number, found in enumerate(VUE.finditer(text, rest)):
-            if number >= MAX_PLACES:
-                return
-            group = 1 if found[1] is not None else 2
+        for found in islice(VUE.finditer(text, rest), MAX_PLACES + 1):
+            group = next(n for n in (1, 2, 3) if found[n] is not None)
             value = re.sub(r"&\w+;|&#39;", _plain, found[group])
             if value.strip():
                 yield found.start(group), f";(()=>{{vHtml(unref({value}))}});"
         return
     svelte = low.endswith(".svelte")
     name = "svelteHtml" if svelte else "astroHtml"
-    for number, found in enumerate((SVELTE if svelte else ASTRO).finditer(text, rest)):
-        if number >= MAX_PLACES:
-            return
+    places = (SVELTE if svelte else ASTRO).finditer(text, rest)
+    for found in islice(places, MAX_PLACES + 1):
         value = _braced(text, found.end())
-        if value:
-            yield found.end(), f";(()=>{{{name}({value})}});"
+        if value != "":
+            call = f";(()=>{{{name}({value})}});"
+            yield found.end(), None if value is None else call
 
 
 def _plain(found):
