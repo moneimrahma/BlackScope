@@ -610,7 +610,8 @@ def sized_spec(index):
 
 def _spec_size(asked):
     """KeyGenParameterSpec.Builder of Android, which names what it sets."""
-    asked.owner.data.update(spec(asked, asked.value(0)))
+    if isinstance(asked.owner, Thing):
+        asked.owner.data.update(spec(asked, asked.value(0)))
     return asked.owner
 
 
