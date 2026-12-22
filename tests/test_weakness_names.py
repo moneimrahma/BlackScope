@@ -116,6 +116,47 @@ class Reviewed(unittest.TestCase):
         self.check(files, "main.ts", "db", ("src/lib/db.ts", "db"))
 
 
+class Limits(unittest.TestCase):
+    def test_files_that_export_each_other_end(self):
+        names = [f"m{n}" for n in range(12)]
+        files = {
+            f"{name}.js": "".join(
+                f"export * from './{other}'\n" for other in names if other != name
+            )
+            for name in names
+        }
+        files["main.js"] = "import { gone } from './m0'"
+        self.assertIsNone(project(files).resolve("main.js", "gone"))
+        stars = {
+            f"{name}.py": "".join(
+                f"from {other} import *\n" for other in names if other != name
+            )
+            for name in names
+        }
+        self.assertIsNone(project(stars).resolve("m0.py", "gone"))
+
+    def test_a_long_dotted_name_is_refused(self):
+        from blackscope import weakness_registry, weakness_scan
+
+        content = b"import a" + b".a" * 300
+        detectors = weakness_registry.choose("a.py", content)
+        self.assertEqual(
+            weakness_scan.examine("a.py", detectors, content)[1], "too-complex"
+        )
+
+    def test_nested_assignments_do_not_double(self):
+        text = "x"
+        for _ in range(40):
+            text = f"x[{text} += 1]"
+        code = File("a.js", text.encode(), "javascript").code()
+        self.assertLess(len([*weakness_code.walk(code.body)]), 1000)
+
+    def test_except_without_brackets(self):
+        text = "try:\n    f()\nexcept A, b.C:\n    pass\ndef g(): pass\n"
+        code = File("a.py", text.encode(), "python").code()
+        self.assertIsNone(code.problem)
+
+
 class Scan(unittest.TestCase):
     def test_a_detector_gets_files_and_connects_them(self):
         import tempfile
@@ -191,6 +232,97 @@ class Tree(unittest.TestCase):
             ["href", "dangerouslySetInnerHTML", None],
         )
         self.assertEqual([[*m] for m in code.marks.values()], [["dto"]])
+
+
+class Settings(unittest.TestCase):
+    """How a project of several packages names its files."""
+
+    def check(self, files, source, expected):
+        found = project(
+            {"apps/web/lib/a.ts": f'import {{ x }} from "{source}"', **files}
+        )
+        place = target(found.resolve("apps/web/lib/a.ts", "x"))
+        self.assertEqual(place and place[0], expected)
+
+    def test_aliases_of_another_settings_file(self):
+        files = {
+            "tsconfig.base.json": '{"compilerOptions": {"paths": {"@lib/*": ["./libs/*/src"]}}}',
+            "apps/web/tsconfig.json": '{"extends": "../../tsconfig.base.json"}',
+            "libs/db/src/index.ts": "export const x = 1",
+        }
+        self.check(files, "@lib/db", "libs/db/src/index.ts")
+        files["apps/web/tsconfig.json"] = '{"extends": "./tsconfig.json"}'
+        self.check(files, "@lib/other", None)
+
+    def test_aliases_in_a_part_of_the_settings(self):
+        files = {
+            "apps/web/tsconfig.json": '{"references": [{"path": "./tsconfig.app.json"}]}',
+            "apps/web/tsconfig.app.json": '{"compilerOptions": {"paths": {"$/*": ["./*"]}}}',
+            "apps/web/lib/db.ts": "export const x = 1",
+        }
+        self.check(files, "$/lib/db", "apps/web/lib/db.ts")
+
+    def test_names_that_a_package_offers(self):
+        files = {
+            "packages/ui/package.json": (
+                '{"name": "@acme/ui", "exports": {"./cn": "./src/utils/cn.ts", '
+                '"./hooks/*": {"types": "./dist/x/*.d.ts", "import": "./dist/x/*.js"}}}'
+            ),
+            "packages/ui/src/utils/cn.ts": "export const x = 1",
+            "packages/ui/src/x/use.ts": "export const x = 1",
+        }
+        self.check(files, "@acme/ui/cn", "packages/ui/src/utils/cn.ts")
+        self.check(files, "@acme/ui/hooks/use", "packages/ui/src/x/use.ts")
+        files = {
+            "apps/web/package.json": '{"name": "web", "imports": {"#db/*": "./db/*"}}',
+            "apps/web/db/run.ts": "export const x = 1",
+        }
+        self.check(files, "#db/run.ts", "apps/web/db/run.ts")
+
+    def test_strange_settings_are_harmless(self):
+        for text in (
+            '{"exports": [[], 1]}',
+            '{"name": 1, "imports": 3}',
+            '{"extends": [1]}',
+        ):
+            with self.subTest(text):
+                files = {"apps/web/package.json": text, "apps/web/tsconfig.json": text}
+                self.check(files, "acme", None)
+
+
+class Markup(unittest.TestCase):
+    def one(self, text):
+        file = File("a.tsx", text.encode(), "typescript")
+        self.assertIsNone(file.code().problem)
+        kind = Element
+        return next(
+            n for n in weakness_code.walk(file.code().body) if isinstance(n, kind)
+        )
+
+    def test_tags_and_attributes(self):
+        found = self.one(
+            'const p = <Card.Body a="1" b {...c} d={e}>text {f}<a href="/x">{g}</a></Card.Body>'
+        )
+        self.assertEqual(weakness_code.dotted(found.tag), "Card.Body")
+        names = [name for name, _ in found.pairs]
+        self.assertEqual(names, ["a", "b", None, "d", None, None])
+        inner = found.pairs[-1][1]
+        self.assertEqual((inner.tag.value, inner.pairs[0][1].value), ("a", "/x"))
+
+    def test_types_in_a_tag(self):
+        found = self.one("const p = <Select<{ a: string; b: () => void }> c={d} />")
+        self.assertEqual([name for name, _ in found.pairs], ["c"])
+
+    def test_comparisons_patterns_and_marks(self):
+        text = "if (a <= 1 && b instanceof C && typeof d === 'x' && /^[a-z]+$/i.test(+e)) f()"
+        nodes = [
+            *weakness_code.walk(File("a.ts", text.encode(), "typescript").code().body)
+        ]
+        marks = [n.operators for n in nodes if isinstance(n, Compare)]
+        self.assertEqual(marks, [["<"], ["instanceof"], ["=="]])
+        self.assertIn("/^[a-z]+$/i", [getattr(n, "text", None) for n in nodes])
+        calls = [weakness_code.dotted(getattr(n, "func", None)) for n in nodes]
+        self.assertLessEqual({"typeof", "Number"}, {*calls})
 
 
 if __name__ == "__main__":
