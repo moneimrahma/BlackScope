@@ -463,6 +463,51 @@ def last():
     db.execute('SELECT * FROM t WHERE name = "' + none + '"')  # problem
     db.execute("SELECT * FROM t WHERE id = " + none)  # problem
 """
+KINDS = """from pathlib import Path
+from uuid import UUID
+
+from flask import Flask, request, send_file
+
+app = Flask(__name__)
+SHELF = Path("/srv/shelf")
+
+
+def there(path):
+    path = path if isinstance(path, Path) else Path(path)
+    return path.exists()
+
+
+@app.get("/a")
+def a():
+    path = str(SHELF / request.args["name"])
+    if not there(path):
+        return ""
+    return send_file(path)  # problem
+
+
+@app.get("/b")
+def b():
+    path = SHELF / request.args["name"]
+    if not isinstance(path, Path):
+        return ""
+    return send_file(path)  # problem
+
+
+@app.get("/c")
+def c():
+    name = request.get_json()["name"]
+    if not isinstance(name, (int, UUID)):
+        return ""
+    return send_file(SHELF / name)  # fine
+
+
+@app.get("/d")
+def d():
+    path = (SHELF / request.args["name"]).resolve()
+    if not path.is_relative_to(request.args["base"]):
+        return ""
+    return send_file(path)  # problem
+"""
 COUNTED = """import re
 
 from psycopg2 import connect
@@ -527,6 +572,7 @@ class Places(unittest.TestCase):
     def test_checks_that_prove_too_little(self):
         self.check({"app.py": LITTLE})
         self.check({"app.py": COUNTED})
+        self.check({"app.py": KINDS})
 
 
 del Base

@@ -432,8 +432,16 @@ def looked(flow, unit, site, argument, holds, depth):
     return EVERYTHING
 
 
+# Types that hold no text. A Path or an object of the project can still lead anywhere.
+COUNTS = frozenset(
+    "int float bool complex Decimal UUID date datetime time timedelta Number Integral "
+    "IPv4Address IPv6Address IPv4Network IPv6Network".split()
+)
+
+
 def of_kind(flow, unit, site, argument, holds, depth):
-    """isinstance(x, Link): what a visitor sends is only text, numbers, lists of them."""
+    """isinstance(x, int), and isinstance(x, list): what a visitor sends is text, numbers
+    and lists of them."""
     if argument != 0 or len(site.args) < 2:
         return NOTHING
     kinds = flow.solve(unit, site.args[1][0], depth + 1)
@@ -444,9 +452,7 @@ def of_kind(flow, unit, site, argument, holds, depth):
         return HOSTED | {LISTED}
     if holds and names <= BOXES:
         return PLACES | {LISTED}
-    if not holds or not names.isdisjoint(SENT):
-        return NOTHING
-    return EVERYTHING
+    return EVERYTHING if holds and names <= COUNTS else NOTHING
 
 
 def parsed(flow, unit, site, receiver, args, named):
@@ -515,6 +521,10 @@ def shared(flow, unit, site, argument, holds, depth):
     """os.path.commonpath([FOLDER, path]) == FOLDER, path.is_relative_to(FOLDER)"""
     if not holds or argument not in (0, -1):
         return NOTHING
+    if argument and site.args:
+        folder = flow.solve(unit, site.args[0][0], depth + 1)
+        if any(e[1][0] == "input" for e in folder):
+            return NOTHING  # the visitor chooses the folder as well
     value = flow.object(site) if argument else site.args[0][0]
     value = flow.solve(unit, value, depth + 1)
     return in_folder(flow, value if argument else flow.inside(value))
