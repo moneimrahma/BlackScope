@@ -89,7 +89,7 @@ class Records(Code):
             stored = (folder / crypto_store.REPORT).read_text()
             self.assertEqual(json.loads(stored), report)
             self.assertEqual(self.call("crypto", "show", key, "--json"), stored)
-            self.assertIn("app.py:2", self.call("crypto", "show", key) + "app.py:2")
+            self.assertIn("1 outdated", self.call("crypto", "show", key))
             view = json.loads(self.call("status", key, "--json"))["records"][0]
             self.assertEqual(view["condition"], "normal")
             self.assertEqual(view["scan"]["findings"], 1)
@@ -158,7 +158,7 @@ class Records(Code):
             self.assertTrue(held["identified"])
 
     def test_a_killed_scan_can_always_be_settled(self):
-        for stop in range(1, 40):
+        for stop in range(1, 80):
             for path in sorted(self.root.rglob("*"), reverse=True):
                 path.unlink() if path.is_file() else path.rmdir()
             done = subprocess.run(

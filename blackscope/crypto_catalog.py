@@ -157,7 +157,7 @@ def digest(text):
 
 
 CIPHERS = (
-    ("DES", r"des(?!ede|3|x)(?:[-_/].*)?"),
+    ("DES", r"des(?![-_]?ede|3|x)(?:[-_/].*)?"),
     (
         "3DES",
         r"(?:3des|des3|des[-_]?ede3?|tripledes|tdea|tdes|desx)(?:[-_/].*|cbc|wrap)?",
