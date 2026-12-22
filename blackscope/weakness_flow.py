@@ -207,6 +207,7 @@ def together(first, second):
     merged.member = first.member or second.member
     merged.says = first.says or second.says
     merged.doubts = first.doubts or second.doubts
+    merged.unseen = first.unseen and second.unseen
     merged.settles = first.settles or second.settles
     merged.excused = first.excused or second.excused
     merged.builders = first.builders + second.builders
@@ -490,6 +491,8 @@ class Flow:
                 self.project.partial(key[0], "too-complex")
                 continue
             if self.project.is_test(key[0]) or OWN.search(key[0]):
+                continue
+            if not self.language(unit).unseen:
                 continue
             for (item, sink, _), hit in self.sinks[key].items():
                 _, base, path, _, lead, clean = item

@@ -1044,7 +1044,7 @@ def card(request):
 
 def load_model(path):
     with open(path, "rb") as file:
-        return pickle.load(file)  # problem
+        return pickle.load(file)  # fine
 
 
 def load_if_allowed(path, settings):

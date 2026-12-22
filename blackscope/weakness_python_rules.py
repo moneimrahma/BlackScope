@@ -260,6 +260,7 @@ RULES = Rules(
     proves=proves,
     says=says,
     doubts=doubts,
+    unseen=False,  # on real projects hardly one in five of these was worth a look
     refuses=frozenset(("*.relative_to", "uuid.UUID", "int", "float")),
     carries=TEXTS,
     texts=GIVERS,

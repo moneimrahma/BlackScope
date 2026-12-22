@@ -151,6 +151,8 @@ class Rules:
     # doubts(name, holds): the labels of what a function out of sight was asked about,
     # if its result was holds.
     doubts: object = None
+    # Whether to ask who can set a value that arrives where nobody shows from where.
+    unseen: bool = True
     # settles(flow, unit): {full name of a source: rules for which it is safe there}
     settles: object = None
     # excused(flow, unit, site, sink): whether something else at this place makes the

@@ -822,13 +822,9 @@ def ends():
 
 
 class Unseen(unittest.TestCase):
-    def test_a_value_whose_origin_is_not_visible_is_a_question(self):
-        entries = scan({"app.py": UNSEEN})["entries"]
-        self.assertEqual({e["certainty"] for e in entries}, {"check"})
-        self.assertEqual(
-            sorted((e["class"], e["line"]) for e in entries),
-            [("command-injection", 9), ("sql-injection", 13), ("xss", 20)],
-        )
+    def test_a_value_whose_origin_is_not_visible_is_no_question(self):
+        """Of 53 such questions on real applications about 8 were worth a look."""
+        self.assertEqual(scan({"app.py": UNSEEN})["entries"], [])
 
 
 class Limits(unittest.TestCase):
