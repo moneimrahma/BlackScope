@@ -175,6 +175,8 @@ def run_recover(args):
             console.result("Nothing to recover. This record was not interrupted.")
             return
         text = f"Found:  {plan.happened}\nAction: {plan.effect}\n"
+        if plan.spare:
+            text += f"Removes temporary files: {', '.join(plan.spare)}\nBlackScope names its own unfinished files this way. If one is yours, move it out first.\n"
         if plan.irreversible:
             text += f"Permanently removes: {', '.join(plan.irreversible)}\n"
         console.result(
@@ -193,11 +195,26 @@ def run_revoke(args):
     console.result("Local authorization revoked.")
 
 
+def _accepted(args):
+    return "".join(
+        f" --{name}" for name in ("unverified", "unidentified") if getattr(args, name)
+    )
+
+
 def run_retention(args):
-    summary = retention.inspect(args.id, accept_unverified=args.unverified)
+    summary = retention.inspect(
+        args.id,
+        accept_unverified=args.unverified,
+        accept_unidentified=args.unidentified,
+    )
     if not summary["verified"]:
+        named = (
+            f"This record's ID is in: {', '.join(summary['named_by'])}. No other record ID was found."
+            if summary["identified"]
+            else "Nothing in the folder says which record this is, so it may be another one. Look at every listed file yourself."
+        )
         console.message(
-            "This version cannot check the content of this record. It checked the ID, the file names and that each file is private and yours. Deleting it needs --unverified again."
+            f"This version cannot check the content of this record. It checked only the file names and that each file is private and yours. {named} Deleting it needs {_accepted(args).strip()} again."
         )
     show(summary)
 
@@ -212,6 +229,7 @@ def run_delete(args):
         args.confirm_delete[0],
         args.inventory_sha256[0],
         accept_unverified=args.unverified,
+        accept_unidentified=args.unidentified,
     )
     console.result(
         "Record files deleted. The ID stays reserved. This is not secure erasure."
@@ -446,11 +464,21 @@ def arguments(name, command):
                 action="store_true",
                 help="also accept a record whose content this version cannot check",
             )
+            add(
+                "--unidentified",
+                action="store_true",
+                help="with --unverified: also accept files that do not say which record they are",
+            )
         case "delete":
             add(
                 "--unverified",
                 action="store_true",
                 help="confirm deletion although the content cannot be checked",
+            )
+            add(
+                "--unidentified",
+                action="store_true",
+                help="with --unverified: confirm deletion although no file says which record it is",
             )
             add(
                 "--confirm-delete",
@@ -545,8 +573,7 @@ def hint(args):
     if args.command == "recover" and args.confirm is None:
         return
     if args.command == "retention":
-        extra = " --unverified" if args.unverified else ""
-        text = f"blackscope delete {key} --confirm-delete ID --inventory-sha256 SHA256{extra} (only if you may discard every listed file)"
+        text = f"blackscope delete {key} --confirm-delete ID --inventory-sha256 SHA256{_accepted(args)} (only if you may discard every listed file)"
     elif key is None:
         text = "blackscope status (lists both exercise records)"
     else:
