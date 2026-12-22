@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
 
-from . import workflow
+from . import stopping, workflow
 from .findings_checks import may_hold_secret
 from .findings_dedup import Matcher
 from .findings_import import MAX_BYTES, read
@@ -210,7 +210,8 @@ def _append(folder, context, record, event):
             raise Denied(SAVED) from None
         raise
     try:
-        _head(folder, record.key, record.sequence, record.previous)
+        with stopping.held():
+            _head(folder, record.key, record.sequence, record.previous)
     except OSError:
         # The change is saved and readable. The next change brings the head up to date.
         return

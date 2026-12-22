@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 from blackscope import cli, policy, recovery, status, storage, workflow
 from scripts.audit import check_file
+from tests.test_findings import EXAMPLES
 
 CRASH = Path(__file__).with_name("crash.py")
 KILLED = -signal.SIGKILL
@@ -146,6 +147,51 @@ class Killed(Store):
                     if flags[0] != "--demo" and not self.keys():
                         self.call("init", *args)
             self.assertGreater(stop, 5)
+
+    def test_a_failed_start_keeps_a_record_that_can_be_used(self):
+        """Another command may use it as soon as its permission is in place."""
+        save, permission = workflow.save, EXAMPLES / "permission.json"
+
+        def attempt(start, use, saved, error, code):
+            self.fresh()
+            grant = self.live.with_name("findings.json")
+            storage.save(grant, json.loads(permission.read_bytes()))
+            args = [{LIVE: self.live, GRANT: grant}.get(part, part) for part in start]
+            used = {}
+
+            def stopped(path, value):
+                if saved:
+                    save(path, value)
+                    key = path.parent.name
+                    if use:
+                        self.assertFalse(self.kill(0, use[0], key, *use[1:]))
+                    used.update(self.files(key))
+                raise error
+
+            with patch.object(workflow, "save", stopped):
+                self.call(*args, code=code)
+            if not saved:
+                self.assertEqual(self.keys(), [])
+                self.call(*args)
+                return
+            (key,) = self.keys()
+            self.assertEqual(self.files(key), used)
+            self.assertEqual(self.settle(key)["condition"], "normal")
+            if LIVE in start:
+                self.assertIn("attempt.json", used)
+                self.call(*args, code=2)
+                self.call("collect", key, "--confirm-https", code=2)
+
+        for start, use in (
+            (("init", "--demo"), ("assess",)),
+            (("init", "--live-authorization", LIVE), ("collect", "--confirm-https")),
+            (("findings", "init", "--authorization", GRANT), None),
+            (("rehearse",), None),
+        ):
+            for saved in (False, True):
+                for error, code in ((KeyboardInterrupt, 130), (OSError, 2)):
+                    with self.subTest(start=start[0], saved=saved, code=code):
+                        attempt(start, use, saved, error, code)
 
     def test_assess(self):
         for key in self.each_kill(self.demo, "assess", ID):
@@ -389,7 +435,7 @@ sys.exit(cli.main(["rehearse"]))
                         self.settle(key)
 
 
-ID, LIVE = object(), object()
+ID, LIVE, GRANT = object(), object(), object()
 
 
 class Refusals(Store):

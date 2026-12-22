@@ -70,7 +70,8 @@ This page lists the important limits in one place. Each links to the detail.
 ## Interruptions
 
 - Recovery is tested with stopped processes. Power loss and failing disks are untested.
-- In rare cases a stop signal is lost, and the command then runs to its normal end.
+- A stop signal takes effect before the next request, step or save at the latest. Work
+  already under way may still finish, and the message then says so.
 - A receipt completed by recovery cannot show changes made before the recovery.
 - Files that BlackScope does not recognize block recovery and deletion.
 - `receipt.json` and `education.md` hold no record ID. If they come from another

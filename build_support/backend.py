@@ -51,6 +51,7 @@ MODULES = {
         "retention",
         "reviewer",
         "status",
+        "stopping",
         "storage",
         "workflow",
     )

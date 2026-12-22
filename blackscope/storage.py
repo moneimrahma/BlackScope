@@ -6,6 +6,7 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
+from . import stopping
 from .policy import Denied, decode, encode, require
 
 LIMIT = 65536
@@ -68,6 +69,7 @@ def workspace(key, *, create=False):
     require(re.fullmatch("[0-9a-f]{32}", key), "Invalid record ID")
     folder = store(create=create) / key
     if create:
+        stopping.check()
         folder.mkdir(mode=0o700)
     trusted(folder)
     return folder
@@ -119,6 +121,7 @@ def commit(folder, name, data, partial):
 
     The rename is the commit point. A leftover partial file is never read.
     """
+    stopping.check()
     staged = folder / partial
     staged.unlink(missing_ok=True)
     fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -126,6 +129,7 @@ def commit(folder, name, data, partial):
         stream.write(data)
         stream.flush()
         os.fsync(stream.fileno())
+    stopping.check()
     with writing(folder, name):
         os.rename(staged, folder / name)
     descriptor = os.open(folder, os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -138,6 +142,7 @@ def commit(folder, name, data, partial):
 def save(path, value):
     data = value.encode() if isinstance(value, str) else encode(value)
     require(len(data) <= LIMIT, "Output exceeds 64 KiB")
+    stopping.check()
     with (
         locked(path.parent) as fd,
         tempfile.NamedTemporaryFile(dir=path.parent) as stream,
@@ -145,6 +150,7 @@ def save(path, value):
         stream.write(data)
         stream.flush()
         os.fsync(stream.fileno())
+        stopping.check()
         with writing(path.parent, path.name):
             os.link(stream.name, path)
         os.fsync(fd)

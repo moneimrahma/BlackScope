@@ -9,6 +9,7 @@ import re
 import sys
 import textwrap
 
+from . import stopping
 from .errors import Usage
 
 EXIT_CODES = """exit codes:
@@ -47,8 +48,9 @@ def result(text):
     try:
         if stream is None:
             raise OSError("closed")
-        stream.write(text if text.endswith("\n") else text + "\n")
-        stream.flush()
+        with stopping.showing():
+            stream.write(text if text.endswith("\n") else text + "\n")
+            stream.flush()
     except (OSError, ValueError) as error:
         _silence(stream)
         raise OutputLost from error

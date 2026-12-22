@@ -11,12 +11,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from . import collection, workflow
+from . import collection, stopping, workflow
 from .policy import Denied, now, require, stamp
 
 
 @contextmanager
 def _channel(hardened, *, lifecycle=False):
+    stopping.check()
     require(type(hardened) is bool)
     require(type(lifecycle) is bool and (not lifecycle or hardened))
     profile = "hardened" if hardened else "initial"
@@ -70,6 +71,7 @@ def _channel(hardened, *, lifecycle=False):
             trust.minimum_version = ssl.TLSVersion.TLSv1_2
             trust.hostname_checks_common_name = False
             trust.load_verify_locations(cadata=certificate.read(8192).decode("ascii"))
+            stopping.check()
             client, server = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
             with (
                 client,
@@ -118,6 +120,7 @@ def observe(hardened, current):
         )
         current()
         deadline = time.monotonic() + collection.TIMEOUT
+        stopping.check()
         stream.sendall(
             b"GET / HTTP/1.1\r\nHost: demo.example\r\n"
             b"Accept-Encoding: identity\r\nConnection: close\r\n\r\n"

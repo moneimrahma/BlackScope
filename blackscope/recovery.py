@@ -15,7 +15,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-from . import workflow
+from . import stopping, workflow
 from .guidance import recorded
 from .policy import Denied, digest, encode, now, require, timestamp
 from .reporting import markdown
@@ -360,8 +360,10 @@ def recover(key, code):
         require(chosen is not None, "Nothing to recover")
         require(code == chosen.code, "Recovery code does not match this record")
         folder = workspace(key)
+        stopping.check()
         if chosen.withdraw:
             workflow.revoke(key)
+            stopping.check()
         _remove(folder, chosen)
         if chosen.drop_folder:
             folder.rmdir()

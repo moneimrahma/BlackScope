@@ -55,6 +55,10 @@ this with 0.2.0.dev0 (`5dd6e10`).
   never remove files that name another record, and a recovery that cannot finish names the
   way to delete.
 - A stop signal no longer hangs the rehearsal while it waits for its application.
+- A stop signal is remembered when Python loses its exception. The command then stops
+  before its next request, step or save, and never reports plain success.
+- `init` keeps a record once its permission is saved, even if `init` is then stopped, so a
+  used attempt is never given back.
 - Builds are identical across Python 3.12 to 3.15. The installer refuses a damaged install
   marker, the root user and a second run at the same time, and leaves files it did not
   create alone.
