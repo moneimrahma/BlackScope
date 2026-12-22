@@ -105,6 +105,35 @@ def slash():
     return redirect(target)  # problem
 
 
+def known(name):
+    if name.upper() not in names():
+        raise ValueError("No")
+
+    def ask(host):
+        return requests.get(f"https://{host}/" + name.lower())  # fine
+
+    return [ask(f"{name}.shop.example")]
+
+
+def names():
+    return [one for one in os.environ if one.startswith("SHOP")]
+
+
+@app.get("/known")
+def of_known():
+    return known(request.args["name"])
+
+
+@app.get("/pattern")
+def pattern():
+    target = request.args["next"]
+    if re.fullmatch(r"/[a-z0-9-]+", target) or re.match(r"/[^/\\]", target):
+        return redirect(target)  # fine
+    if re.match(r"/(?!/)", target):
+        return redirect(target)  # problem
+    return "no"
+
+
 @app.get("/kind")
 def kind():
     from tools import checked as _checked
@@ -227,6 +256,7 @@ def i():
 def j(page: Page):
     db.execute(f"SELECT {page.order} FROM t LIMIT {page.size}")  # fine
     db.execute("SELECT a FROM t WHERE i IN (" + ",".join(str(i) for i in page.ids) + ")")  # fine
+    page.word = page.word.strip()
     db.execute(f"SELECT a FROM t WHERE b = '{page.word}'")  # problem
     return page.word  # fine
 
@@ -365,8 +395,13 @@ def other():
 def scan(files):
     with tempfile.TemporaryDirectory() as folder:
         for name, text in files.items():
+            Path(folder, name).parent.mkdir(exist_ok=True)
             Path(folder, name).write_text(text)
-        return weakness_scan.scan(folder)
+        result = weakness_scan.scan(folder)
+    # These small apps have no sign-in, which is for the tests of access.
+    checks = "missing-sign-in-check", "missing-owner-check", "missing-role-check"
+    result["entries"] = [e for e in result["entries"] if e["class"] not in checks]
+    return result
 
 
 class Marked(unittest.TestCase):
@@ -389,11 +424,436 @@ class Marked(unittest.TestCase):
     def test_answers_and_models(self):
         self.check({"web.py": WEB})
 
+    def test_what_a_dependency_gives(self):
+        self.check({"api.py": DEPENDS, "pages.py": PAGE})
+
+    def test_static_methods_and_further_arguments(self):
+        self.check({"app.py": DISK})
+
+    def test_what_a_generator_gives(self):
+        self.check({"app.py": ROWS})
+
+    def test_a_helper_among_the_tests(self):
+        app = (
+            "from flask import Flask, request\nfrom shop.tests.run import run\n"
+            "app = Flask(__name__)\n@app.get('/')\ndef a():\n    run(request.args['x'])\n"
+        )
+        run = "import os\ndef run(x):\n    os.system(x)  # problem\n"
+        self.check({"shop/web.py": app, "shop/tests/run.py": run})
+
+    def test_helpers_that_fill_and_checks_that_prove_too_little(self):
+        self.check({"app.py": ROUND})
+
+    def test_code_that_is_safe_in_another_way(self):
+        self.check({"app.py": SAFE, "shop/addresses.py": ADDRESSES})
+
+    def test_a_method_of_the_request_is_not_what_a_field_holds(self):
+        text = """from django.shortcuts import redirect
+
+
+def again(request):
+    if "more" in request.POST:
+        return redirect(request.get_full_path())  # fine
+    return redirect(request.POST["next"])  # problem
+"""
+        self.check({"app.py": text})
+
+    def test_a_part_of_the_path_says_nothing_about_the_next_parameter(self):
+        text = """from fastapi import FastAPI
+
+app = FastAPI()
+
+
+@app.get("/{group}")
+def read(group: str, name: str):
+    open("/srv/" + group)  # fine
+    open("/srv/" + name)  # problem
+"""
+        self.check({"app.py": text})
+
     def test_django_with_checks_in_another_file(self):
         self.check({"shop.py": DJANGO, "util.py": CHECKS})
 
 
+SAFE = """import hashlib
+import subprocess
+import sys
+from collections import namedtuple
+from urllib.parse import urlparse
+
+from fastapi import FastAPI
+from flask import Flask, Response, current_app, redirect, request, url_for
+from pydantic import BaseModel, field_validator
+
+import places
+from shop import addresses
+
+app = Flask(__name__)
+api = FastAPI()
+Meta = namedtuple("Meta", "path, title")
+
+
+def known(name):
+    return name in {"en", "de"}
+
+
+class Signup(BaseModel):
+    name: str
+    language: str = "en"
+
+    @field_validator("language")
+    @classmethod
+    def valid_language(cls, value):
+        if not known(value):
+            raise ValueError("no")
+        return value
+
+
+@api.post("/signup")
+def signup(data: Signup):
+    open("/srv/shop/" + data.language)  # fine
+    open("/srv/shop/" + data.name)  # problem
+
+
+@app.post("/upload")
+def upload():
+    name = request.files["file"].filename
+    place = "/tmp/" + hashlib.md5(name.encode()).hexdigest()
+    meta = Meta(path=place, title=name)
+    meta = meta._replace(title=name.strip())
+    open(meta.path)  # fine
+    open(meta.title)  # problem
+
+
+@app.get("/run")
+def run():
+    command = [sys.executable]
+    command.extend(["-I", "shop.py"])
+    command.append(request.args["name"])
+    subprocess.run(command)  # fine
+    command = ["sh"]
+    command.append("-c")
+    command.append(request.args["name"])
+    subprocess.run(command)  # problem
+
+
+@app.get("/text")
+def text():
+    return Response(request.args["name"], content_type="text")  # fine
+
+
+@app.get("/back")
+def back():
+    targets = [request.args.get("next")]
+    targets += [request.referrer]
+    return redirect(addresses.first(*targets, fallback=url_for("text")))  # fine
+
+
+@app.get("/on")
+def on():
+    return redirect(places.safe_redirect_target(request.args.get("next")))  # fine
+
+
+@app.get("/same")
+def same():
+    target = request.args.get("next") or url_for("text")
+    adapter = current_app.url_map.bind(urlparse(request.host_url).netloc)
+    if not len(adapter.allowed_methods(target)):
+        target = url_for("text")
+    return redirect(target)  # fine
+"""
+ADDRESSES = """from urllib.parse import urlparse
+
+
+def _clean(url):
+    url = url.strip()
+    for c in ("\\t", "\\r"):
+        url = url.replace(c, "")
+    return url
+
+
+def _allowed(url, hosts):
+    url = _clean(url)
+    if not url:
+        return False
+    if url.startswith("///"):
+        return False
+    info = urlparse(url)
+    if not info.netloc and info.scheme:
+        return False
+    scheme = info.scheme
+    return (not info.netloc or info.netloc in hosts) and (
+        not scheme or scheme in ["http", "https"]
+    )
+
+
+def one(url, hosts, fallback=None):
+    if url is not None:
+        url = url.strip()
+    if not url:
+        return fallback
+    normal = _clean(url)
+    turned = _clean(url.replace("\\\\", "/"))
+    if _allowed(normal, hosts) and _allowed(turned, hosts):
+        return normal
+    return fallback
+
+
+def first(*candidates, fallback, hosts=()):
+    for candidate in candidates:
+        if not candidate:
+            continue
+        result = one(candidate, hosts)
+        if result is not None:
+            return result
+    return fallback
+"""
+
+
+UNSEEN = """import subprocess
+import sqlite3
+from markupsafe import Markup
+
+db = sqlite3.connect("x.db")
+
+
+def serve(model):
+    subprocess.run(["bash", "-c", f"serve start {model}"])
+
+
+def names(keys):
+    db.execute("SELECT a FROM t WHERE id IN ('" + "','".join(keys) + "')")
+
+
+def tree(plans):
+    text = ""
+    for plan in plans:
+        text += f"<li>{plan.name}</li>"
+    return Markup(text)
+
+
+def quiet(count: int, table):
+    db.execute(f"SELECT a FROM t LIMIT {count}")
+    subprocess.run(["serve", "start", table])
+
+
+def one(table):
+    db.execute(f"SELECT a FROM {table}")
+
+
+def both():
+    one("a")
+    one("b")
+"""
+
+
+ROUND = """import os
+import re
+from urllib.parse import urlparse, urlsplit, urlunsplit
+
+import requests
+from flask import Flask, redirect, request
+from werkzeug.utils import safe_join
+
+app = Flask(__name__)
+
+
+def fill(box, value):
+    box["cmd"] = value
+
+
+def sent(text, box):
+    if box["name"] not in ("red", "blue"):
+        return False
+    return True
+
+
+@app.get("/r")
+def referred():
+    os.system(request.referrer)  # problem
+    return redirect(request.referrer or "/")  # fine
+
+
+@app.get("/length")
+def length():
+    parts = request.args.getlist("part")
+    parts = len(parts)
+    if not parts:
+        return "none"
+    n = m = "x"
+    while n:
+        n = len(m)
+        m = len(n)
+    return str(parts)
+
+
+@app.get("/joined/<path:name>")
+def joined(name):
+    for place in (safe_join("/srv", one, name) for one in ("a", "b")):
+        if place is not None:
+            open(place)  # fine
+    open(safe_join(request.args["root"], "x"))  # problem
+
+
+@app.get("/files/<group>")
+def opened(group, name=""):
+    open("/srv/shop/" + group)  # fine
+
+
+@app.get("/s")
+def said():
+    name = request.args["name"]
+    if sent("x", box={"name": name}):
+        os.system("ls " + name)  # fine
+    os.system("ls " + name)  # problem
+
+
+def every(*commands, check=False):
+    os.system(" ".join(commands))  # problem
+
+
+def quiet(*commands, check=False):
+    os.system("ls" + str(check))  # fine
+
+
+@app.get("/v")
+def varied():
+    every("ls", request.args["d"])
+    every(*["ls", "a"], check=True)
+    quiet("ls", request.args["d"])
+    return ""
+
+
+def more(parts, value):
+    parts.append(value)
+
+
+class Job:
+    def __init__(self):
+        self.cmd = "date"
+
+
+def change(job, value):
+    job.cmd = value
+
+
+@app.get("/a")
+def filled():
+    box = {"cmd": "fixed", "dir": "/srv"}
+    fill(box, request.args["cmd"])
+    os.system(box["dir"])  # fine
+    os.system(box["cmd"])  # problem
+
+
+@app.get("/b")
+def listed():
+    parts = ["ls"]
+    more(parts, request.args["cmd"])
+    os.system(" ".join(parts))  # problem
+
+
+@app.get("/c")
+def changed():
+    job = Job()
+    change(job, request.args["cmd"])
+    os.system(job.cmd)  # problem
+
+
+@app.get("/d")
+def both():
+    url = request.args["url"]
+    if urlparse(url).netloc == request.args["host"]:
+        requests.get(url)  # problem
+    if urlparse(url).netloc == request.args.get("host"):
+        requests.get(url)  # problem
+    if urlparse(url).netloc == request.host:
+        requests.get(url)  # fine
+    if urlparse(url).netloc == "files.shop.example":
+        requests.get(url)  # fine
+
+
+@app.get("/e")
+def begins():
+    url = request.args["url"]
+    if url.startswith("https://files.shop.example"):
+        requests.get(url)  # problem
+    if url.startswith("https://files.shop.example/"):
+        requests.get(url)  # fine
+    if url.startswith("//"):
+        return redirect(url)  # problem
+    if url.startswith("//files.shop.example"):
+        return redirect(url)  # problem
+    if url.startswith("//files.shop.example/"):
+        return redirect(url)  # fine
+    parts = list(urlsplit(url))
+    parts[0] = parts[1] = ""
+    if url:
+        requests.get(urlunsplit(parts))  # fine
+    if url:
+        requests.get(urlunsplit(("https", "", request.args["p"], "", "")))  # problem
+        requests.get(urlunsplit(("https", "a.example", request.args["p"], "", "")))  # fine
+    return redirect(urlunsplit(parts))  # problem
+
+
+LAST = re.compile(r"[a-z]+$")
+
+
+@app.get("/f")
+def ends():
+    q = request.args["q"]
+    if re.search(r"[a-z]+$", q):
+        os.system(q)  # problem
+    if LAST.search(q):
+        os.system(q)  # problem
+    if re.search(r"^[a-z]+$", q):
+        os.system(q)  # fine
+    if re.match(r"[a-z]+|x$", q):
+        os.system(q)  # problem
+    if re.match(r"([a-z]+|x)$", q):
+        os.system(q)  # fine
+    if re.fullmatch(r"[a-z.]+", q):
+        os.system(q)  # fine
+        open("/srv/" + q + "/x")  # problem
+    if re.match(r"^(?:[a-z.]+)$", q):
+        open("/srv/" + q + "/x")  # problem
+    if re.fullmatch(r"[a-z][a-z.]+", q):
+        open("/srv/" + q + "/x")  # fine
+"""
+
+
+class Unseen(unittest.TestCase):
+    def test_a_value_whose_origin_is_not_visible_is_a_question(self):
+        entries = scan({"app.py": UNSEEN})["entries"]
+        self.assertEqual({e["certainty"] for e in entries}, {"check"})
+        self.assertEqual(
+            sorted((e["class"], e["line"]) for e in entries),
+            [("command-injection", 9), ("sql-injection", 13), ("xss", 20)],
+        )
+
+
 class Limits(unittest.TestCase):
+    def test_a_long_chain_takes_no_longer_than_its_length(self):
+        chain = "".join(f".add({n})" for n in range(150))
+        text = "import os\nfrom flask import Flask, request\napp = Flask(__name__)\n"
+        text += "@app.get('/')\ndef a():\n    os.system(request.args['x'])\n"
+        result = scan({"app.py": f"{text}    b(){chain}\n"})
+        self.assertTrue(result["complete"])
+        self.assertEqual([e["line"] for e in result["entries"]], [6])
+
+    def test_a_file_with_the_name_of_a_library_hides_nothing(self):
+        app = (
+            "import os\nfrom flask import Flask, request\napp = Flask(__name__)\n"
+            "@app.get('/')\ndef a():\n    os.system(request.args['x'])\n"
+        )
+        for name in ("os.py", "flask.py", "src/os.py"):
+            entries = scan({"app.py": app, name: ""})["entries"]
+            self.assertEqual([e["line"] for e in entries], [6], name)
+
+    def test_what_is_left_out_makes_the_file_partial(self):
+        calls = " or ".join(f"a{n}()" for n in range(60))
+        text = f"def a(x):\n    return {calls} or x\n"
+        self.assertFalse(scan({"app.py": text})["complete"])
+
     def test_values_settle(self):
         result = scan({"store.py": CIRCLE})
         self.assertTrue(result["complete"], result["skipped"])
@@ -457,6 +917,203 @@ class Limits(unittest.TestCase):
         self.assertIn(one, kept)
         self.assertEqual(project.parts, {"a.py": "too-complex"})
 
+
+DISK = """import os
+import re
+import subprocess
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+class Disk:
+    @staticmethod
+    def put(content, name):
+        with open("/srv/files/" + name, "w") as out:  # fine
+            out.write(content)
+
+    @staticmethod
+    def drop(folder, name):
+        os.unlink(folder + name)  # problem
+
+
+def convert(*args):
+    subprocess.run(["ffmpeg", "-nostdin", *args])  # fine
+
+
+def start(*args):
+    subprocess.run([*args])  # problem
+
+
+def shell(name):
+    flags = ["-x", "-y"]
+    subprocess.run(["sh", *flags, "-c", name])  # problem
+    subprocess.run(["sh", "-c", *flags, name])  # problem
+    subprocess.run(["ffmpeg", *flags, name])  # fine
+    subprocess.run([*["ls", "-l"], name])  # fine
+    start = ["sh", "-x", "-c"] if len(name) > 9 else ["sh", "-c"]
+    subprocess.run([*start, name])  # problem
+
+
+@app.post("/a")
+def a():
+    name = request.form["name"]
+    disk = Disk()
+    disk.put(name, "a.txt")
+    disk.drop("/srv/files/", name)
+    convert("-i", name)
+    start(name)
+    shell(name)
+    if re.fullmatch(r"[\\w.-]+\\.sql(\\.gz)?", name):
+        os.unlink("/srv/backups/" + name)  # fine
+    if re.fullmatch(r"[\\w.-]+", name):
+        os.unlink("/srv/backups/" + name)  # problem
+    return "yes"
+"""
+
+ROWS = """import os
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+def one(text):
+    yield text
+
+
+def same(text):
+    yield from one(text)
+
+
+def rows(text):
+    yield {"id": 1, "name": text}
+
+
+def pairs(text):
+    yield "ls", text
+
+
+@app.get("/a")
+def a():
+    text = request.args["text"]
+    for row in rows(text):
+        os.system("ls " + str(row["id"]))  # fine
+        os.system("ls " + row["name"])  # problem
+    for first, second in pairs(text):
+        os.system(first)  # fine
+        os.system(second)  # problem
+    os.system(next(one(text)))  # problem
+    os.system(" ".join(same(text)))  # problem
+    return "yes"
+"""
+
+PAGE = """import subprocess
+from typing import ClassVar
+
+from pydantic import BaseModel
+
+
+class Page:
+    def __init__(self, sort: str, size: int = 5):
+        self.sort = sort
+        self.size = size
+
+
+class Search(BaseModel):
+    _tool: str = "ls"
+    folder: ClassVar[str] = "/srv"
+    text: str = ""
+
+    def run(self):
+        subprocess.run(f"{self._tool} {self.folder}", shell=True)  # fine
+        subprocess.run(f"grep {self.text}", shell=True)  # problem
+
+
+class Shop:
+    def __init__(self, name):
+        self.name = name
+
+    def ping(self, host):
+        return "ping " + host
+"""
+
+DEPENDS = """import subprocess
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, Request
+
+from pages import Page, Search, Shop
+
+router = APIRouter()
+
+
+def wanted(host: str):
+    return "ping " + host
+
+
+def fixed(host: str):
+    return "ping localhost"
+
+
+def sent(request: Request):
+    return request.query_params["q"]
+
+
+def deeper(q: str = Depends(sent)):
+    return "ping " + q
+
+
+def shop():
+    return Shop("one")
+
+
+Wanted = Annotated[str, Depends(wanted)]
+
+
+@router.get("/a")
+def a(one: str = Depends(wanted), two: str = Depends(fixed)):
+    subprocess.run(one, shell=True)  # problem
+    subprocess.run(two, shell=True)  # fine
+
+
+@router.get("/b")
+def b(one: Wanted, two: Annotated[str, Depends(deeper)]):
+    subprocess.run(one, shell=True)  # problem
+    subprocess.run(two, shell=True)  # problem
+
+
+@router.get("/c")
+def c(page: Page = Depends()):
+    subprocess.run(f"ls {page.size}", shell=True)  # fine
+    subprocess.run(f"ls {page.sort}", shell=True)  # problem
+
+
+async def streamed(host: str):
+    yield host
+
+
+class Column:
+    def __call__(self, name: str, size: int = 1):
+        return {"name": name, "size": size}
+
+
+@router.get("/f")
+def f(host: str = Depends(streamed), column: dict = Depends(Column())):
+    subprocess.run("ping " + host, shell=True)  # problem
+    subprocess.run(f"ls {column['name']}", shell=True)  # problem
+    subprocess.run(f"ls {column['size']}", shell=True)  # fine
+
+
+@router.get("/e")
+def e(search: Search = Depends()):
+    search.run()
+
+
+@router.get("/d")
+def d(host: str, shop: Annotated[Shop, Depends(shop)]):
+    subprocess.run(shop.name, shell=True)  # fine
+    subprocess.run(shop.ping(host), shell=True)  # problem
+"""
 
 if __name__ == "__main__":
     unittest.main()

@@ -38,7 +38,12 @@ FACTS = (
     "changes-rights",
 )
 # Reasons for a file that was read in part, besides those of crypto_analysis.
-PROBLEMS = ("unsupported-lock-file", "no-lock-file")
+PROBLEMS = (
+    "unsupported-lock-file",
+    "no-lock-file",
+    "no-advisory-data",
+    "package-not-compared",
+)
 MAX_STEPS = 12
 MAX_SUBJECT = 120
 # rule: (title, CWE numbers)
@@ -52,7 +57,7 @@ RULES = {
     "open-redirect": ("Input chooses where a visitor is sent", (601,)),
     "unsafe-deserialization": (
         "Input is loaded with a loader that can run code",
-        (502,),
+        (502, 611),
     ),
     "missing-sign-in-check": ("No sign-in check was seen", (306, 862)),
     "missing-role-check": ("No check of the needed role was seen", (862, 863, 269)),

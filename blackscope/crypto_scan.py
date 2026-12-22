@@ -5,7 +5,7 @@ import os
 import re
 from hashlib import sha256
 
-from . import crypto_project, crypto_registry, stopping, weakness_names
+from . import crypto_project, crypto_registry, stopping
 from .crypto_analysis import BESIDE, FAILED
 from .crypto_catalog import (
     CLASSES,
@@ -19,7 +19,6 @@ from .crypto_recommend import recommend
 from .crypto_walk import MAX_PATH, Walk, shown
 from .doctor import version
 from .policy import stamp
-from .weakness import File
 
 SCHEMA = "blackscope-crypto/1"
 FOUND = "found-in-code"
@@ -35,19 +34,34 @@ TEST = re.compile(
 JAVA_TEST = re.compile(
     r"(?:.*/)?(?:Test[A-Z][^/]*|[^/]*(?:Test|Tests|TestCase|IT))\.java"
 )
+# Where Maven and Gradle keep the code of the application, whatever its names say.
+JAVA_MAIN = re.compile(r"(?:^|/)src/main/(?:java|kotlin|resources)/")
 LIMITS = (
     "This scan looks at the use of cryptography only. It is not a check for other vulnerabilities.",
     "Each result is an observation by BlackScope, not a confirmed vulnerability. A person has to decide.",
     "A post-quantum algorithm is listed when the code names it. Whether the installed library can use it was not tried.",
     "Nothing found does not mean that nothing is there. Skipped files were not looked at.",
-    "Names are followed inside one file. An algorithm chosen in another file, by a setting or at run time is not seen, or is listed as unknown.",
+    "Names are followed from file to file in Python, JavaScript, TypeScript, Go and Java, but not through everything. An algorithm chosen by a setting or at run time is not seen, or is listed as unknown.",
     "Code that calls cryptography through a library or a framework without a rule here is not seen.",
     "Hints are packages and imports without a visible use. They are not results.",
     "A result that is missing from a later scan is not present in that scan. That does not show that it was fixed.",
 )
 
 
+def limits(texts, alone):
+    """The limits, and how many files were not followed with all that belongs to them."""
+    if not alone:
+        return list(texts)
+    many = "1 file belongs" if len(alone) == 1 else f"{len(alone)} files belong"
+    return [
+        *texts,
+        f"{many} to more code than cryptography is followed through. An algorithm or a size that comes from another file can be missing there.",
+    ]
+
+
 def is_test(path):
+    if main := JAVA_MAIN.search(path):
+        return bool(TEST.fullmatch(path[: main.start() + 1]))
     return bool(TEST.fullmatch(path) or JAVA_TEST.fullmatch(path))
 
 
@@ -103,7 +117,7 @@ def _hints(path, analysis):
     ]
 
 
-def _written(path, analysis):
+def written(path, analysis):
     """Return (entries, hints, problem). What cannot be written down is a problem."""
     try:
         found = items(path, analysis), _hints(path, analysis)
@@ -117,7 +131,7 @@ def examine(path, content):
     """Return (entries, hints, problem) for one file that an analyzer wants."""
     analyzer = crypto_registry.choose(path, content[:4096])
     analysis = crypto_registry.analyze(analyzer, path, content)
-    return _written(path, analysis)
+    return written(path, analysis)
 
 
 def inventory(entries):
@@ -154,7 +168,7 @@ class _Results:
 
     def add(self, path, analysis):
         walk = self.walk
-        found, hints, problem = self._kept(*_written(path, analysis))
+        found, hints, problem = self._kept(*written(path, analysis))
         if problem and not found:
             walk.skip(path, problem)
         elif problem:
@@ -175,7 +189,7 @@ class _Results:
 
     def change(self, path, analysis):
         """Replace what a file showed alone by what it shows together with others."""
-        found, hints, problem = _written(path, analysis)
+        found, hints, problem = written(path, analysis)
         if problem == FAILED:
             return
         old = self.entries.get(path, ())
@@ -184,10 +198,28 @@ class _Results:
         self.entries[path], self.hints[path], _ = self._kept(found, hints, None)
 
 
-def _names(path, content):
-    """What package.json or tsconfig.json says about names, or None."""
-    file = File(path, content, None)
-    return crypto_registry.guarded(lambda: weakness_names.read(file))[0]
+class Links:
+    """What files say about each other, by kind, until all of them are read."""
+
+    def __init__(self):
+        self.held, self.size, self.alone = {}, 0, []
+
+    def add(self, path, shown, size):
+        """Keep what crypto_project.shows gave. Too much, and the file stays alone."""
+        self.size += size
+        if self.size < crypto_project.MAX_KEPT:
+            self.held.setdefault(shown[0], {})[path] = shown[1]
+        else:
+            self.alone.append(path)
+
+    def languages(self):
+        return [name for name in self.held if name in crypto_project.LANGUAGES]
+
+    def known(self, language):
+        """What settings say about the names in this language."""
+        kinds = crypto_project.MODULES, crypto_project.SETTINGS
+        found = self.held.get(kinds[language != "go"], {})
+        return {path: value for path, value in found.items() if value}
 
 
 def scan(directory, *, private=None, left_out=None, progress=lambda text: None):
@@ -195,8 +227,7 @@ def scan(directory, *, private=None, left_out=None, progress=lambda text: None):
     walk = Walk(directory, private)
     if left_out:
         walk.add(left_out)
-    results, together, held = _Results(walk), {}, 0
-    files, settings, modules, alone, size = [], {}, {}, [], 0
+    results, together, held, links = _Results(walk), {}, 0, Links()
     for count, (path, analyzer, content) in enumerate(walk.files(), 1):
         stopping.check()
         analysis = crypto_registry.analyze(analyzer, path, content)
@@ -208,20 +239,13 @@ def scan(directory, *, private=None, left_out=None, progress=lambda text: None):
                 walk.limit("result-limit")
         else:
             results.add(path, analysis)
-        if analysis.outline is not None:
-            file, problem = crypto_registry.guarded(
-                lambda p=path, a=analysis, c=content: crypto_project.File(p, a, c)
-            )
-            size += len(file.packed) if file else 0
-            if file and size < crypto_project.MAX_KEPT:
-                files.append(file)
-            else:
-                alone.append(path)
-        elif path.rpartition("/")[2] == "go.mod":
-            if name := crypto_project.name_of(content):
-                modules[path] = name
-        elif weakness_names.wants(path, b""):
-            settings[path] = _names(path, content)
+        shown, problem = crypto_registry.guarded(
+            lambda p=path, a=analysis, c=content: crypto_project.shows(p, a, c)
+        )
+        if shown:
+            links.add(path, shown, len(content))
+        elif problem:
+            links.alone.append(path)
         if count % 500 == 0:
             progress(f"Read {count} files of code and settings")
     for analyzer, analyses in together.items():
@@ -232,11 +256,17 @@ def scan(directory, *, private=None, left_out=None, progress=lambda text: None):
                 analysis.problem = analysis.problem or FAILED
         for path, analysis in analyses.items():
             results.add(path, analysis)
-    changed, cut = crypto_project.connect(
-        files, settings, modules, crypto_registry.guarded, stopping.check
-    )
-    for file in changed:
-        results.change(file.path, file.analysis)
+    for language in links.languages():
+        changed, cut = crypto_project.connect(
+            language,
+            [*links.held[language].values()],
+            links.known(language),
+            crypto_registry.guarded,
+            stopping.check,
+        )
+        links.alone += cut
+        for file in changed:
+            results.change(file.path, file.analysis)
     entries = [entry for found in results.entries.values() for entry in found]
     entries.sort(key=lambda e: (e["path"], e["line"], e["column"]))
     hints = [hint for found in results.hints.values() for hint in found]
@@ -245,7 +275,7 @@ def scan(directory, *, private=None, left_out=None, progress=lambda text: None):
         "entries": entries,
         "hints": hints[:MAX_HINTS],
         "hint_count": len(hints),
-        "alone": sorted({*alone, *cut}),
+        "alone": sorted(links.alone),
         "files": {
             "found": walk.found,
             "examined": walk.examined,
@@ -260,7 +290,7 @@ def scan(directory, *, private=None, left_out=None, progress=lambda text: None):
     }
 
 
-def report(at, directory, result, *, source=None, general=None):
+def report(at, directory, result, *, source=None):
     """The complete report, still without a record ID. The rest is written from it."""
     entries = result["entries"]
     found = [entry for entry in entries if entry["classes"]]
@@ -298,7 +328,7 @@ def report(at, directory, result, *, source=None, general=None):
         "inventory": inventory(entries),
         "hints": result["hints"],
         "skipped": result["skipped"],
-        "general": general,
+        "general": None,
         "sources": sources,
-        "limits": list(LIMITS),
+        "limits": limits(LIMITS, result["alone"]),
     }

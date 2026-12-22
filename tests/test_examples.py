@@ -27,7 +27,7 @@ class Examples(unittest.TestCase):
         self.assertEqual(audit.EXAMPLE_DIGESTS.keys(), self.files.keys())
         for name, data in self.files.items():
             audit.check_file(audit.EXAMPLE_REPORTS / name, data)
-            edited = data.replace(b"Example", b"Private").replace(b"5", b"6")
+            edited = data.replace(b"Example", b"Private") + b"6"
             for path, content in (
                 (Path("docs") / name, data),
                 (audit.EXAMPLE_REPORTS / f"other-{name}", data),

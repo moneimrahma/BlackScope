@@ -89,17 +89,20 @@ def examine(path, detectors, content):
     return facts, problem
 
 
-def judge(project):
+def judge(project, detectors=None):
     """Return (weaknesses, names of detectors that failed)."""
     found, failed = [], []
-    for language in weakness_code.LINK:
+    detectors = detectors or registry.DETECTORS
+    # Only the detector that follows values needs it, and gets the time for it apart.
+    linking = any(d.NAME == weakness_flow.NAME for d in detectors)
+    for language in weakness_code.LINK if linking else ():
         stopping.check()
         _, problem = crypto_registry.guarded(
             lambda name=language: project.linked(name), CONNECT_SECONDS
         )
         if problem:
             failed.append(language)
-    for detector in registry.DETECTORS:
+    for detector in detectors:
         if not hasattr(detector, "connect"):
             continue
         stopping.check()
@@ -178,23 +181,25 @@ def scan(directory, *, private=None, left_out=None, progress=lambda text: None):
     if left_out:
         walk.add(left_out)
     facts, paths, unread = {}, [], {}
-    for count, (path, detectors, content) in enumerate(walk.files(), 1):
-        stopping.check()
-        some, problem = examine(path, detectors, content)
-        for name, value in some.items():
-            facts.setdefault(name, {})[path] = value
-        if problem and not some:
-            walk.skip(path, problem)
-        elif problem:
-            walk.partial(path, problem)
-        else:
-            walk.found += 1
-            walk.examined += 1
-        if problem:
-            unread[path] = problem
-        paths.append(path)
-        if count % 500 == 0:
-            progress(f"Read {count} files to look for weaknesses")
+    with crypto_registry.keeping() as kept:
+        for count, (path, detectors, content) in enumerate(walk.files(), 1):
+            stopping.check()
+            some, problem = examine(path, detectors, content)
+            for name, value in some.items():
+                facts.setdefault(name, {})[path] = value
+            if problem and not some:
+                walk.skip(path, problem)
+            elif problem:
+                walk.partial(path, problem)
+            else:
+                walk.found += 1
+                walk.examined += 1
+            if problem:
+                unread[path] = problem
+            paths.append(path)
+            if count % 500 == 0:
+                progress(f"Read {count} files to look for weaknesses")
+            kept()
     unread.update((e["path"], e["reason"]) for e in walk.entries)
     project = Project(facts, paths, unread)
     found, failed = judge(project)

@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from blackscope import programs, recovery, status
-from tests import test_general_check, test_repository
+from tests import test_repository
 from tests.test_repository import ADDRESS, ROOT, gone
 
 CHECK = """
@@ -75,16 +75,6 @@ class Git(test_repository.Served):
         return self.base / "running"
 
 
-class Opengrep(test_general_check.Scanner):
-    @property
-    def words(self):
-        return (self.code, "--confirm-permission", "--general-rules", self.rules)
-
-    def prepare(self):
-        self.plan(hang=True)
-        return self.tools / "running"
-
-
 class Killed:
     def left(self, environment):
         with python(CHECK, "status", "--json", env=environment) as child:
@@ -94,7 +84,7 @@ class Killed:
         found = json.loads(out)["temporary_folders"]
         return [path for path in found if path.startswith(inside)]
 
-    def test_git_and_the_scanner_end_with_blackscope(self):
+    def test_git_ends_with_blackscope(self):
         running = self.prepare()
         temporary = self.base.resolve() / "temporary"
         temporary.mkdir()
@@ -121,10 +111,6 @@ class Killed:
 
 
 class KilledGit(Killed, Git):
-    pass
-
-
-class KilledScanner(Killed, Opengrep):
     pass
 
 

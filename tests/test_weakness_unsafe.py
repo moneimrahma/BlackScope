@@ -1,0 +1,685 @@
+"""Secrets and unsafe settings on fictional files.
+
+Values that look like secrets are put together here, so that no scanner takes this file
+for a leak. None of them was ever valid.
+"""
+
+import base64
+import json
+import pickle
+import tempfile
+import textwrap
+import time
+import unittest
+from pathlib import Path
+
+from blackscope import weakness_code, weakness_scan, weakness_secrets, weakness_unsafe
+from blackscope.weakness import File
+
+RANDOM = "9f8a7b6c5d4e" + "3f2a1b0c9d8e7f6a5b4c"
+PASSWORD = "Winter" + "#2024x"
+AWS = "AKIA" + "QZ7RMTPLKW3XNVB2"
+BEGIN = "-----BEGIN PRIVATE" + " KEY-----"
+BODY = "MIIEvQIBADANBgkqhkiG9w0" * 4
+VALUES = {
+    "RANDOM": RANDOM,
+    "PASSWORD": PASSWORD,
+    "AWS": AWS,
+    "SAMPLE": "your-password" + "-here",
+    "LOGIN": "amy@" + "shop.invalid",
+    "PATH": "e2e.random" + "Password",
+    "RANGE": "work:" + "^0.7.18a",
+    "SETTING": "SHOP_GRANT" + "_TOKEN_2",
+    "REFERENCE": "[%key:common::data" + "::password2%]",
+    "FIGURE": "chargedYesterday" + "1Total",
+    "FIELD": "current-" + "password",
+}
+STRIPE = "sk_" + "live_" + "4fQ9sVb2Lk8Rz1Xw7Tn3"
+
+
+def token(**claims):
+    parts = [{"alg": "HS256", "typ": "JWT"}, claims]
+    found = [
+        base64.urlsafe_b64encode(json.dumps(part).encode()).decode().rstrip("=")
+        for part in parts
+    ]
+    return ".".join([*found, "q7Zt3Lm9Xc2Vb8Nk4Rw6Py1Ds5Gh0Jf"])
+
+
+def fill(text):
+    text = textwrap.dedent(text)
+    for name, value in VALUES.items():
+        text = text.replace(f"@{name}@", value)
+    return text
+
+
+def scan(files):
+    with tempfile.TemporaryDirectory() as folder:
+        for path, text in files.items():
+            place = Path(folder, path)
+            place.parent.mkdir(parents=True, exist_ok=True)
+            place.write_text(fill(text), encoding="utf-8")
+        return weakness_scan.scan(folder)
+
+
+def found(files, path="src/app.ts"):
+    if isinstance(files, str):
+        files = {path: files}
+    return [
+        (e["path"], e["line"], e["api"], e["certainty"])
+        for e in scan(files)["entries"]
+        if e["class"] in {rule for rule, _, _, _ in weakness_unsafe.RULES.values()}
+    ]
+
+
+class Case(unittest.TestCase):
+    def one(self, text, api, certainty="found", path="src/app.ts", line=None):
+        result = found(text, path)
+        self.assertEqual([entry[2:] for entry in result], [(api, certainty)], text)
+        if line:
+            self.assertEqual(result[0][1], line)
+
+    def silent(self, text, path="src/app.ts"):
+        self.assertEqual(found(text, path), [], text)
+
+
+class Secrets(Case):
+    def test_values_with_a_credential_name(self):
+        for path, text in (
+            ("app.ts", 'const password = "@PASSWORD@";'),
+            ("app.ts", 'load({ apiKey: "@RANDOM@" });'),
+            ("app.tsx", 'export const A = () => <Map apiKey={"@RANDOM@"} />;'),
+            ("app.py", 'DB_PASSWORD = "@PASSWORD@"'),
+            ("app.go", 'const apiKey = "@RANDOM@"'),
+            ("App.java", 'String password = "@PASSWORD@";'),
+            ("app.php", "define('DB_PASSWORD', '@PASSWORD@');"),
+            ("app.rb", "password: '@PASSWORD@'"),
+            ("app.yml", "db:\n  password: @PASSWORD@"),
+            ("application.properties", "spring.datasource.password=@PASSWORD@"),
+        ):
+            with self.subTest(path=path, text=text):
+                self.one(text, "secret.value", "check", path)
+
+    def test_a_value_that_is_used_to_sign_in(self):
+        for path, text in (
+            (
+                "app.ts",
+                'mysql.createConnection({ user: "u", password: "@PASSWORD@" });',
+            ),
+            ("app.py", 'db.connect(password="@PASSWORD@")'),
+            ("app.py", 'if password == "@PASSWORD@":\n    pass'),
+            (".env.production", "JWT_SECRET=@RANDOM@"),
+            (".env", "JWT_SECRET=@RANDOM@"),
+        ):
+            with self.subTest(path=path, text=text):
+                self.one(text, "secret.value", path=path)
+
+    def test_what_only_looks_like_one(self):
+        for path, text in (
+            ("app.ts", "const password = process.env.DB_PASSWORD;"),
+            ("app.ts", 'const password = "@SAMPLE@";'),
+            ("app.ts", 'const labels = { password: "Password", token: "Token" };'),
+            ("app.ts", 'const inputType = { password: "@FIELD@" };'),
+            ("app.ts", 'const passwordField = "user_password_2";'),
+            ("app.ts", 'const TOKEN_URL = "https://auth.shop.example/token";'),
+            ("app.ts", 'const publishableKey = "@RANDOM@";'),
+            ("app.ts", 'fetch(url, { credentials: a ? "include" : "same-origin" });'),
+            ("app.py", 'token = "NUMBER_1"'),
+            ("app.py", 'password = getpass("Password: ")'),
+            ("app.yml", "password: ${DB_PASSWORD}"),
+            ("app.ts", '@Api({ example: { password: "@PASSWORD@" } })\nclass A {}'),
+            (".env.example", "JWT_SECRET=@RANDOM@"),
+            ("package-lock.json", '{"token": "@RANDOM@"}'),
+            ("tests/app.test.ts", 'const password = "@PASSWORD@";'),
+            ("e2e_tests/a.yml", "password: @PASSWORD@"),
+            ("app.ts", 'const PreviewProps = { apiKey: "@RANDOM@" };'),
+            ("app.ts", 'const REDACTED_TOKEN = "@RANDOM@";'),
+            ("app.ts", "x();" * 400 + 'const o = { token: "@RANDOM@" };'),
+            ("app.ts", 'const AUTH_PASSWORD = "@LOGIN@";'),
+            ("app.ts", 'f("git push https://bot:$KEY@203.0.113.7/x");'),
+            ("tokenFixtures.ts", 'const token = "@RANDOM@";'),
+            ("values.yaml", "rootPasswordSecretKey: store-root-password"),
+            ("a.py", 'class Q(BaseSettings):\n    include_secret: str = "false"'),
+            (
+                "package.json",
+                '{"dependencies": {"@shop/server-token": "@RANGE@"}}',
+            ),
+            ("strings.json", '{"password": "@REFERENCE@"}'),
+            ("a.json", '{"password": "@REFERENCE@"}'),
+            ("app.ts", 'const o = { apiKey: "@FIGURE@" };'),
+            ("Rule.php", "$x = ['password' => 'required|string|min:8'];"),
+            ("app.ts", 'const o = { forgotPassword: "Forgot?" };'),
+            ("app.ts", 'const o = { RANDOM_PASSWORD: "@PATH@" };'),
+            ("start.sh", 'PASSWORD="shop-$$"'),
+            ("app.ts", 'const ENV_GRANT_TOKEN = "@SETTING@";'),
+            ("app.ts", 'const PLACEHOLDER_TOKEN = "@RANDOM@";'),
+            (".env.production", 'REACT_APP_MAPS_API_KEY="@RANDOM@"'),
+            ("de.json", '{"hint": "https://name:api-token@203.0.113.7/"}'),
+            ("app.ts", "function f(token: string | symbol = 'item') {}"),
+            ("app.ts", 'const APPS_CHALLENGE_TOKEN = "@RANDOM@";'),
+            (
+                "app.ts",
+                'const o = { "move-auth-secret": "scripts/move-auth-secret.ts" };',
+            ),
+        ):
+            with self.subTest(path=path, text=text):
+                self.silent(text, path)
+
+    def test_a_common_first_password_is_a_question(self):
+        self.one('const o = { password: "Password12!" };', "secret.value", "check")
+        self.one("password: Password12!", "secret.value", "check", "a.yml")
+
+    def test_a_value_that_nobody_drew_is_a_question(self):
+        for path, text in (
+            ("app.ts", 'const apiKey = "shop-main-store-key-v2x9";'),
+            ("app.yml", "token: shop-main-store-key-v2x9"),
+            ("app.ts", 'const password = "Admin#2024";'),
+            (".env.agent", "PASSWORD=@PASSWORD@"),
+        ):
+            with self.subTest(text=text):
+                self.one(text, "secret.value", "check", path)
+
+    def test_a_list_in_a_settings_file_is_one_question(self):
+        rows = "".join(f"- token: @RANDOM@{i}\n" for i in range(4))
+        self.one(rows, "secret.value", "check", "a.yml", 1)
+
+    def test_tests_and_remarks_in_other_languages(self):
+        secret = 'x := map[string]string{"token": "@RANDOM@"}'
+        self.silent(f"/*\n{secret}\n*/", "a.go")
+        self.one(f"/*\n*/\n{secret}", "secret.value", "check", "a.go", 3)
+        secret = '    let password = "@PASSWORD@";'
+        test = "#[cfg(test)]\nmod tests {\n" + secret + "\n}\n"
+        self.silent(test, "a.rs")
+        self.one(
+            test + "fn f() {\n" + secret + "\n}", "secret.value", "check", "a.rs", 6
+        )
+
+    def test_marks_of_a_remark_in_a_text(self):
+        for path, line in (
+            ("a.go", 'var accept = "image/*"'),
+            ("a.go", "var accept = `image/*`"),
+            ("A.java", 'http.antMatchers("/api/**");'),
+            ("a.php", "$accept = 'image/*';"),
+            ("a.go", "x() // every image/*"),
+            ("a.go", "/* one */ x() /* two */"),
+        ):
+            with self.subTest(line=line):
+                text = line + '\npassword = "@PASSWORD@"'
+                self.one(text, "secret.value", "check", path, 2)
+        for line in (
+            'var accept = "' + "text/plain, " * 40 + 'image/*"',
+            "/* open\n" + "x" * 30_000 + " */",
+        ):
+            text = line + '\npassword = "@PASSWORD@"'
+            self.one(text, "secret.value", "check", "a.go")
+        text = '{"include": "src/*",\n"password": "@PASSWORD@"}'
+        self.one(text, "secret.value", "check", "a.json", 2)
+
+    def test_a_list_of_samples_is_one_question(self):
+        rows = "".join(
+            f'  {{ code: {i}, secret: "{RANDOM[i:]}" }},\n' for i in range(1, 5)
+        )
+        self.one(f"const orders = [\n{rows}];", "secret.value", "check", line=2)
+
+    def test_a_list_of_accounts_is_one_result(self):
+        rows = "".join(f'    "u{i}": {{"password": "@PASSWORD@"}},\n' for i in range(4))
+        self.one(f"USERS = {{\n{rows}}}", "secret.value", "check", "a.py", 2)
+
+    def test_formats(self):
+        for text, api in (
+            (AWS, "secret.aws-access-key"),
+            (STRIPE, "secret.stripe-live-key"),
+            (
+                token(role="service_role", iss="supabase"),
+                "secret.supabase-service-role-key",
+            ),
+        ):
+            for path in ("a.ts", "b.rb", "c.json"):
+                with self.subTest(api=api, path=path):
+                    self.one(f'x("{text}")', api, path=path)
+
+    def test_a_password_in_an_address_is_a_question(self):
+        text = "postgres://shop:" + "q8Zt3Lm9Xc@203.0.113.7/x"
+        self.one(f'x("{text}")', "secret.address-with-password", "check")
+        text = text.replace("203.0.113.7", "db.shop.internal")
+        self.one(f'x("{text}")', "secret.address-with-password", "check")
+
+    def test_formats_that_are_public_or_samples(self):
+        for text in (
+            "AKIA" + "IOSFODNN7EXAMPLE",
+            token(role="anon", iss="supabase"),
+            token(role="service_role", iss="supabase-demo"),
+            "postgres://postgres:postgres@localhost:5432/x",
+            "postgres://shop:q8Zt3Lm9Xc@db:5432/x",
+            "https://s3.example/x?X-Amz-Credential=" + AWS + "%2F2026",
+        ):
+            with self.subTest(text=text[:30]):
+                self.silent(f'x("{text}")')
+
+    def test_private_key(self):
+        self.one(f"{BEGIN}\n{BODY}\n", "secret.private-key", "check", "server.pem")
+        self.silent(f'x.startsWith("{BEGIN}")')
+        self.one(f"{BEGIN}\n{BODY}\n", "secret.private-key", "check", "deploy/id_rsa")
+
+    def test_a_private_key_that_a_form_shows_is_a_question(self):
+        text = f'const keyPlaceholder =\n  "{BEGIN}\\n{BODY}";'
+        self.one(text, "secret.private-key", "check")
+
+    def test_a_key_in_a_tool_is_a_question(self):
+        text = 'import jwt from "jsonwebtoken";\njwt.sign(x, "abc");'
+        self.one(text, "secret.signing-key", "check", "scripts/record.ts")
+
+    def test_a_key_that_says_that_it_is_for_development(self):
+        text = "from flask import Flask\napp = Flask(__name__)\napp.secret_key = {}"
+        self.one(text.format('"dev key"'), "secret.signing-key", "check", "a.py")
+
+    def test_a_label_of_a_fingerprint_is_a_question(self):
+        text = 'import { createHmac } from "node:crypto";\ncreateHmac("sha256", "abc");'
+        self.one(text, "secret.signing-key", "check")
+
+    def test_a_key_that_signs_counts_whatever_it_says(self):
+        for path, text in (
+            ("a.ts", 'import jwt from "jsonwebtoken";\njwt.sign(x, "abc");'),
+            (
+                "a.ts",
+                'const jwt = require("jsonwebtoken");\nconst c = { s: "abc" };\njwt.verify(t, c.s);',
+            ),
+            (
+                "a.py",
+                'from flask import Flask\napp = Flask(__name__)\napp.secret_key = "abc"',
+            ),
+            (
+                "a.py",
+                'import jwt\njwt.decode(t, key="secret", algorithms=["HS256"])',
+            ),
+            (
+                "a.py",
+                'import jwt\napp.config["K"] = "abc"\njwt.encode(x, app.config["K"])',
+            ),
+        ):
+            with self.subTest(text=text):
+                self.one(text, "secret.signing-key", path=path)
+
+    def test_a_text_that_stands_in_for_a_setting_is_a_question(self):
+        for path, text in (
+            ("a.ts", 'const s = process.env.JWT_SECRET || "dev";'),
+            ("a.ts", 'const { JWT_SECRET = "dev" } = process.env;\nsign(JWT_SECRET);'),
+            ("a.py", 'app.secret_key = env.str("SECRET_KEY", default="abc")'),
+            ("a.py", 'import os\ns = os.environ.get("SECRET_KEY", "dev")'),
+        ):
+            with self.subTest(text=text):
+                result = found(text, path)
+                self.assertEqual(result[0][2:], ("secret.fallback", "check"))
+
+    def test_the_key_comes_from_another_file(self):
+        use = 'import jwt from "jsonwebtoken";\nimport { KEY } from "./config";\n\njwt.sign(x, KEY);'
+        entries = scan(
+            {"src/use.ts": use, "src/config.ts": '\nexport const KEY = "abc";'}
+        )["entries"]
+        (entry,) = entries
+        self.assertEqual((entry["path"], entry["line"]), ("src/config.ts", 2))
+        places = [(s["path"], s["line"]) for s in entry["steps"]]
+        self.assertEqual(places, [("src/config.ts", 2), ("src/use.ts", 4)])
+        self.silent({"src/use.ts": use, "src/config.ts": "export const KEY = load();"})
+        for path, key in (("src/config.ts", "dev-key"), ("scripts/config.ts", "abc")):
+            with self.subTest(path=path):
+                files = {
+                    "src/use.ts": use.replace("./config", "../" + path[:-3]),
+                    path: f'export const KEY = "{key}";',
+                }
+                self.assertEqual(
+                    found(files), [(path, 1, "secret.signing-key", "check")]
+                )
+        python = {
+            "app/use.py": "import jwt\nfrom .config import KEY\njwt.encode(x, KEY)",
+            "app/config.py": 'import os\nKEY = os.getenv("K", "abc")',
+        }
+        self.assertEqual(
+            found(python), [("app/config.py", 2, "secret.fallback", "check")]
+        )
+
+    def test_variables_that_the_build_puts_into_the_browser(self):
+        self.one(
+            "createClient(u, process.env.NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY);",
+            "secret.public-variable",
+        )
+        self.one("ask(import.meta.env.VITE_OPENAI_API_KEY);", "secret.public-variable")
+        self.silent("createClient(u, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);")
+        self.silent("load(import.meta.env.VITE_GOOGLE_MAPS_API_KEY);")
+        self.silent("ask(process.env.OPENAI_API_KEY);")
+        self.silent("show(import.meta.env.VITE_DISABLE_LOGIN_WITH_PASSWORD);")
+
+    def test_a_settings_file_that_git_leaves_out(self):
+        def one(files, certainty):
+            self.assertEqual([entry[3] for entry in found(files)], [certainty], files)
+
+        files = {".env": "JWT_SECRET=@RANDOM@"}
+        one(files, "found")
+        one(files | {".gitignore": "node_modules\n.env*\n"}, "check")
+        one(files | {".gitignore": ".env*\n!.env\n"}, "found")
+        one(files | {".gitignore": "/.env\n"}, "check")
+        inner = {"shop/.env": "JWT_SECRET=@RANDOM@"}
+        one(inner | {".gitignore": "/.env\n"}, "found")
+        for rule in (
+            "**/.env",
+            "shop/.env",
+            "**/shop/.env",
+            "shop/**/.env",
+            "/**/.env",
+        ):
+            one(inner | {".gitignore": rule}, "check")
+        one(inner | {"shop/.gitignore": "/.env\n"}, "check")
+        many = {f"a{i}/.gitignore": "x\n" * 3000 for i in range(3)}
+        one(files | many | {".gitignore": ".env\n"}, "check")
+        both = {".gitignore": ".env\n", "shop/.gitignore": "!.env\n"}
+        one(inner | both, "found")
+
+    def test_nothing_of_a_secret_leaves_the_module(self):
+        files = {
+            "a.ts": 'import jwt from "jsonwebtoken";\nconst password = "@PASSWORD@";\nexport const KEY = "@RANDOM@";\njwt.sign(x, KEY);\nf("@AWS@");',
+            "b.yml": "password: @PASSWORD@",
+        }
+        shown = json.dumps(scan(files))
+        for path, text in files.items():
+            language = weakness_code.language(path)
+            facts = weakness_unsafe.read(File(path, fill(text).encode(), language))
+            shown += repr(facts) + pickle.dumps(facts).decode("latin-1")
+        for secret in (PASSWORD, RANDOM, AWS):
+            self.assertNotIn(secret, shown)
+            self.assertNotIn(secret[:8], shown)
+
+
+class Settings(Case):
+    def test_certificate_check(self):
+        for path, text in (
+            ("a.ts", "https.request({ rejectUnauthorized: false });"),
+            ("a.ts", 'process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";'),
+            ("a.py", "import requests\nrequests.get(u, verify=False)"),
+            ("a.py", "import ssl\nc.verify_mode = ssl.CERT_NONE"),
+        ):
+            with self.subTest(text=text):
+                self.one(text, "tls.certificate-check", path=path)
+        self.silent("https.request({ rejectUnauthorized: true });")
+        self.silent("serve({ requestCert: false, rejectUnauthorized: false });")
+        self.one(
+            "f(strict ? { rejectUnauthorized: true } : { rejectUnauthorized: false });",
+            "tls.certificate-check",
+            "check",
+        )
+        self.silent("import jwt\njwt.decode(t, k, verify=False)", "a.py")
+        self.one(
+            'if (process.env.NODE_ENV !== "production") f({ rejectUnauthorized: false });',
+            "tls.certificate-check",
+            "check",
+        )
+
+    def test_a_choice_that_says_that_it_loosens_the_check(self):
+        for path, text in (
+            ("a.ts", "f(o.allowSelfSigned ? { rejectUnauthorized: false } : {});"),
+            ("a.ts", "if (o.insecure) f({ rejectUnauthorized: false });"),
+            ("a.ts", "const insecureAgent = f({ rejectUnauthorized: false });"),
+            (
+                "a.py",
+                "import requests\ndef get_unverified():\n    requests.get(u, verify=False)",
+            ),
+            (
+                "a.py",
+                "import ssl\nc.check_hostname = False\nc.verify_mode = ssl.CERT_REQUIRED",
+            ),
+            ("codegen.ts", 'process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";'),
+        ):
+            with self.subTest(text=text):
+                self.one(text, "tls.certificate-check", "check", path)
+        self.one(
+            "f(o.tls ? { rejectUnauthorized: false } : {});", "tls.certificate-check"
+        )
+        both = "import ssl\nc.check_hostname = False\nc.verify_mode = ssl.CERT_NONE"
+        self.one(both, "tls.certificate-check", path="a.py", line=2)
+
+        self.silent("use(authenticationMiddleware({ rejectUnauthorized: false }));")
+
+    def test_a_password_over_plain_http(self):
+        call = 'fetch("http://{}/login", {{ headers: {{ Authorization: t }} }});'
+        self.one(call.format("203.0.113.7"), "http.credentials")
+        self.silent(call.format("localhost:3000"))
+        self.silent(call.replace("http:", "https:").format("203.0.113.7"))
+        self.silent('fetch("http://203.0.113.7/news");')
+        client = 'axios.create({ baseURL: "http://203.0.113.7", headers: { Authorization: t } });'
+        self.one(client, "http.credentials")
+        self.silent(client.replace("http:", "https:"))
+        self.silent('axios.create({ baseURL: "http://203.0.113.7" });')
+        self.silent('axios.create({ baseURL: "http://203.0.113.7/api/password" });')
+        python = 'import httpx\nc = httpx.Client(base_url="http://203.0.113.7", auth=a)'
+        self.one(python, "http.credentials", path="a.py")
+
+    def test_mail_with_a_password(self):
+        start = "import smtplib\none = smtplib.SMTP(h)\n"
+        self.one(start + "one.login(u, p)", "http.credentials", path="a.py")
+        self.silent(start + "one.starttls()\none.login(u, p)", "a.py")
+        self.silent(start + "one.starttls()\nif u:\n    one.login(u, p)", "a.py")
+        for text in (
+            start + "one.login(u, p)\none.starttls()",
+            start + "if tls:\n    one.starttls()\none.login(u, p)",
+            start + "tls and one.starttls()\none.login(u, p)",
+            start + "two = smtplib.SMTP(h)\ntwo.starttls()\none.login(u, p)",
+        ):
+            with self.subTest(text=text):
+                self.one(text, "http.credentials", "check", "a.py")
+
+    def test_an_address_with_http_for_a_system_that_gets_a_password(self):
+        send = (
+            "fetch(`${shop.baseUrl}/orders`, { headers: { Authorization: shop.t } });"
+        )
+        for check in (
+            "if (!/^https?:\\/\\//.test(baseUrl)) fail();",
+            'if (!baseUrl.startsWith("http://") && !baseUrl.startsWith("https://")) fail();',
+            'if (!["http:", "https:"].includes(new URL(baseUrl).protocol)) fail();',
+        ):
+            with self.subTest(check=check):
+                files = {"src/form.ts": check, "src/shop.ts": send}
+                self.assertEqual(
+                    found(files), [("src/form.ts", 1, "http.accepted-address", "check")]
+                )
+                self.silent({"src/form.ts": check})
+        python = (
+            "from urllib.parse import urlparse\nimport requests\n"
+            'def save(base_url):\n    if urlparse(base_url).scheme not in ("http", "https"):\n'
+            "        fail()\n    requests.get(base_url, auth=(user, password))"
+        )
+        self.one(python, "http.accepted-address", "check", "a.py", 4)
+        self.silent(python.replace('("http", "https")', '("https",)'), "a.py")
+        self.silent('if (baseUrl.startsWith("http://")) fail();\n' + send)
+        self.silent({"src/form.ts": "/^https?:/.test(link);", "src/shop.ts": send})
+
+    def test_session_cookies(self):
+        safe = "httpOnly: true, secure: true, sameSite: 'lax'"
+        self.one('res.cookie("session", t);', "cookie.httpOnly")
+        self.one('res.cookie("session", t, { httpOnly: true });', "cookie.secure")
+        self.one(
+            '(await cookies()).set({ name: "auth_token", value: t });',
+            "cookie.httpOnly",
+        )
+        self.one('document.cookie = "token=" + t;', "cookie.httpOnly")
+        self.one('r.set_cookie("session", t)', "cookie.httpOnly", path="a.py")
+        self.silent(f'res.cookie("session", t, {{ {safe} }});')
+        self.silent('res.cookie("session", t, { httpOnly: true, ...rest });')
+        self.silent('res.cookie("session", t, options);')
+        self.silent('res.cookie("theme", "dark");')
+        self.silent('res.cookie("token_state", "active");')
+        self.silent('res.cookie("login_method", t);')
+        self.silent('res.cookie("session_public_key", t);')
+        script = 'import Cookies from "js-cookie";\nCookies.set("{}", t);'
+        self.one(script.format("session_id"), "cookie.httpOnly", "check")
+        self.one(script.format("auth_token"), "cookie.httpOnly")
+        self.silent('ctx.cookies.set("session", t, { sameSite: "lax" });')
+        self.one(
+            'ctx.cookies.set("session", t, { sameSite: "lax", httpOnly: false });',
+            "cookie.httpOnly",
+        )
+        self.silent("r.set_cookie(token, value)", "a.py")
+        self.silent('res.cookie("session", "", { maxAge: 0 });')
+        self.silent('r.set_cookie("session", t, **options)', "a.py")
+        self.silent(f'setCookie("session", t, {{ {safe} }});')
+        self.silent(f'setCookie(c, "session", t, {{ {safe} }});')
+        self.one('setCookie("session", t, { secure: true });', "cookie.httpOnly")
+        self.one('setCookie(c, "session", t);', "cookie.httpOnly")
+
+    def test_a_program_that_chooses_which_requests_it_checks(self):
+        off = 'app.config["WTF_CSRF_CHECK_DEFAULT"] = False\n'
+        self.one(off, "csrf", path="a.py")
+        self.silent(off + "def check():\n    csrf.protect()", "a.py")
+
+    def test_any_origin_with_cookies(self):
+        self.one("cors({ origin: true, credentials: true });", "cors.any-origin")
+        self.one(
+            "cors({ origin: (o, done) => done(null, true), credentials: true });",
+            "cors.any-origin",
+        )
+        self.one(
+            "const c = on ? { origin: true, credentials: true } : null;",
+            "cors.any-origin",
+            "check",
+        )
+        self.one('cors({ origin: "*", credentials: true });', "cors.star", "check")
+        self.one(
+            'app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True)',
+            "cors.any-origin",
+            path="a.py",
+        )
+        echo = 'res.setHeader("Access-Control-Allow-Credentials", "true");\nres.setHeader("Access-Control-Allow-Origin", req.headers.origin);'
+        self.one(echo, "cors.any-origin", "check", line=2)
+        self.silent("if (allowed.includes(req.headers.origin)) {\n" + echo + "\n}")
+        self.silent('cors({ origin: "https://shop.example", credentials: true });')
+        self.silent('cors({ origin: "*" });')
+        self.silent(
+            "cors({ origin: (o, done) => done(null, allowed.has(o)), credentials: true });"
+        )
+
+    def test_a_random_number_that_only_marks_the_newest_request(self):
+        draw = "const loadToken = Math.random().toString(36);\n"
+        keep = "this.newest = loadToken;\n"
+        self.silent(draw + keep + "if (this.newest === loadToken) show();")
+        self.one(draw + keep + "send(loadToken);", "random")
+        self.one(draw + "user.reset = loadToken;", "random")
+
+    def test_weak_random(self):
+        for path, text in (
+            ("a.ts", "const resetToken = Math.random().toString(36);"),
+            ("a.ts", "const n = Math.random();\nconst sessionToken = n.toString(36);"),
+            ("a.ts", "function generateOtp() { return Math.random() * 1e6; }"),
+            ("a.py", "import random\npassword = ''.join(random.choices(A, k=9))"),
+            (
+                "a.py",
+                "from random import randint\ndef make_reset_code():\n    return randint(0, 9)",
+            ),
+        ):
+            with self.subTest(text=text):
+                self.one(text, "random", path=path)
+        for path, text in (
+            ("a.ts", "const sessionToken = () => Math.random().toString(36);"),
+            ("a.ts", "function resetToken() { return `${Math.random()}`; }"),
+            (
+                "a.js",
+                'function apiKey() {\n  let key = "";\n  for (;;) key += "abc"[Math.floor(Math.random() * 3)];\n  return key;\n}',
+            ),
+            (
+                "a.py",
+                "import random\ndef invite_token():\n    return str(random.random())",
+            ),
+            (
+                "a.py",
+                "import random\ndef session_token():\n    n = random.random()\n    return str(n)",
+            ),
+            (
+                "a.py",
+                "import random\ncode = str(random.randint(1, 9))\nuser.verification_code = code",
+            ),
+        ):
+            with self.subTest(text=text):
+                self.one(text, "random", path=path)
+        self.silent("function resetToken() { return wait(Math.random()); }")
+        self.silent("function resetToken() { return { delay: Math.random() }; }")
+        self.one("const token = `t-${Math.random()}`;", "random", "check")
+        self.silent("const colour = Math.random();")
+        self.silent("function makeIdForToken() { return Math.random(); }")
+        self.silent("const token = crypto.randomUUID();")
+        self.silent("const tokenCount = Math.floor(Math.random() * 9);")
+        self.silent(
+            "import random\nr = random.SystemRandom()\ntoken = r.choice(A)", "a.py"
+        )
+        self.silent("import secrets\ntoken = secrets.choice(A)", "a.py")
+
+    def test_debug(self):
+        flask = "from flask import Flask\napp = Flask(__name__)\n"
+        self.one(flask + "app.run(debug=True)", "debug", "check", "a.py")
+        fast = "from fastapi import FastAPI\nif in_debug_mode():\n    app = FastAPI(debug=True)"
+        self.silent(fast, "a.py")
+        main = 'if __name__ == "__main__":\n    app.run({})'
+        self.one(flask + main.format("debug=True"), "debug", "check", "a.py")
+        host = 'debug=True, host="0.0.0.0"'
+        self.one(flask + main.format(host), "debug", path="a.py")
+        self.silent(flask + 'app.run(debug=True, host="127.0.0.1")', "a.py")
+        self.silent(flask + 'app.run(debug=os.getenv("DEBUG") == "1")', "a.py")
+
+    def test_django(self):
+        base = "INSTALLED_APPS = []\n"
+        self.one(base + "DEBUG = True", "debug", path="shop/settings.py", line=2)
+        self.silent(base + "DEBUG = True", "shop/settings/local.py")
+        self.silent(base + "DEBUG = False", "shop/settings.py")
+        middle = (
+            'MIDDLEWARE = ["django.contrib.sessions.middleware.SessionMiddleware"{}]'
+        )
+        self.one(base + middle.format(""), "csrf", path="settings.py")
+        both = ', "django.middleware.csrf.CsrfViewMiddleware"'
+        self.silent(base + middle.format(both), "settings.py")
+
+    def test_stack_traces(self):
+        self.one("res.status(500).json({ stack: err.stack });", "error.stack")
+        self.silent("console.error(err.stack);")
+        self.silent("def f(error):\n    return str(error.stack)", "a.py")
+        self.silent("process.send({ stack: err.stack });")
+        self.silent(
+            'res.json({ stack: process.env.NODE_ENV === "production" ? null : err.stack });'
+        )
+
+    def test_tests_and_samples(self):
+        text = 'res.cookie("session", t);\nf({ rejectUnauthorized: false });'
+        self.silent(text, "src/app.test.ts")
+        self.silent(text, "src/_smoke_tests/app.ts")
+        self.one(
+            'const password = "@PASSWORD@";', "secret.value", "check", "examples/a.ts"
+        )
+
+
+class Limits(unittest.TestCase):
+    def test_repeated_text_takes_time_in_proportion(self):
+        for unit in ("a: b ", "a://b:c@", "eyJ", "password=", '"a"', "A_"):
+            for path in ("a.yml", ".env", "a.go"):
+                with self.subTest(unit=unit, path=path):
+                    content = (unit * (200_000 // len(unit))).encode()
+                    start = time.process_time()
+                    weakness_unsafe.read(File(path, content))
+                    self.assertLess(time.process_time() - start, 5)
+
+    def test_an_address_that_grows_in_a_loop_ends(self):
+        text = "let u = u + 1;\nfetch(u, { headers: { Authorization: t } });"
+        weakness_unsafe.read(File("a.ts", text.encode(), "typescript"))
+
+    def test_names_that_lead_in_circles(self):
+        text = "a = b\nb = a\nrequests.get(u, verify=a)\n" + "".join(
+            f"c{i} = c{i + 1} or c{i + 1}\n" for i in range(40)
+        )
+        file = File("a.py", (text + "secret = c0\n").encode(), "python")
+        start = time.process_time()
+        weakness_unsafe.read(file)
+        self.assertLess(time.process_time() - start, 5)
+
+    def test_rules_of_git(self):
+        kept = weakness_secrets.kept_out
+        self.assertTrue(kept("a/.env.local", "*.local"))
+        self.assertTrue(kept(".env", "# x\n/.env"))
+        self.assertFalse(kept(".env", "#.env\nnode_modules/"))
+
+
+if __name__ == "__main__":
+    unittest.main()

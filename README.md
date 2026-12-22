@@ -2,15 +2,17 @@
 
 **You build it. I test it. You fix it.**
 
-BlackScope reads your code for cryptography that needs a change, reviews security
-configuration and manages findings that others prepared. **It does not find
-vulnerabilities in general.** It does not crawl, attack or sign in anywhere.
+BlackScope reads your code for common weaknesses of web applications and for cryptography
+that needs a change, reviews security configuration and manages findings that others
+prepared. **It does not find every vulnerability.** It does not crawl, attack or sign in
+anywhere.
 
 It is a command-line tool that does three jobs, privately and offline:
 
-1. **Checks your code.** [`blackscope check`](docs/crypto-scan.md) finds cryptography
-   that a large quantum computer could break or that is weak today, says what to use
-   instead and in which order, and writes a brief for your developer or coding assistant.
+1. **Checks your code.** [`blackscope check`](docs/check.md) follows what a visitor sends
+   to the places where it can do harm, and looks at cryptography. It puts the most serious
+   problems first, says how to fix them, and writes a brief for your developer or coding
+   assistant.
 2. **Reviews a security configuration.** It takes the settings you or a permitted
    check recorded, such as HTTPS, browser headers and cookies, and writes a private
    report: what is missing, why it may matter, what to do first and what is unknown.
@@ -22,7 +24,7 @@ A missing setting in a report is a point to decide on, not a proven weakness.
 
 | It is for | It is not for |
 | --- | --- |
-| Founders and small teams who want a short, honest list of what to look at | Anyone looking for a general vulnerability scanner or a penetration test |
+| Founders and small teams who want a short, honest list of what to look at | Anyone looking for a penetration test, or for proof that nothing is wrong |
 | Reviewers who have written permission and need to keep evidence, decisions and consent in order | Reviewing a system without its owner's permission |
 | Teams with scanner output or review notes that nobody has sorted yet | Proving that a product is secure or compliant |
 
@@ -67,7 +69,7 @@ clean up. To look before you install, open the example reports:
 
 ## Check your own code
 
-This is new in version 0.4. Start with the small fictional shop that comes with BlackScope:
+Start with the small fictional shop that comes with BlackScope:
 
 ```sh
 blackscope check examples/code_check --confirm-permission
@@ -83,23 +85,27 @@ blackscope check https://github.com/OWNER/REPO --confirm-permission --confirm-do
 
 - **It reads** Python, JavaScript, TypeScript, Go and Java, settings of nginx, Apache,
   OpenSSL and OpenSSH, certificates, keys and lists of packages.
+- **It shows** the most serious problems first, each with its place, the way from the input
+  to the danger, and the fix. Points that only a person can decide stand apart, and so does
+  [everything that was not read](docs/check.md#read-the-result).
 - **It writes** a private report and fix briefs. A [fix brief](docs/crypto-scan.md#use-a-fix-brief)
   is plain text for your developer or coding assistant: which places, what to use instead,
   what else must change and how to test it.
 - **From GitHub** it downloads [one state of the files](docs/github.md) into a private
   temporary folder and removes it at the end.
-- **For other weaknesses**, such as injection, it has no rules. If you install the
-  scanner Opengrep and choose rules, `check` [runs it too](docs/general-check.md) and keeps
-  its results in one record.
+- **For CI** it prints [SARIF or JSON](docs/check.md#use-it-in-ci).
 
 **What it does not do.** It never runs or changes your code, and it does not check whether a
-fix works. It follows names inside one file only. It cannot tell you that your code is free
-of weak or quantum-vulnerable cryptography: no result means that nothing known was seen in
-the files it read.
+fix works. For cryptography it follows names inside one file only. It cannot tell you that
+your code is safe: no result means that nothing known was seen in the files it read.
 
 ### What was measured
 
-Two results, which belong together. Both are for commit `5c75277`:
+**The search for weaknesses other than cryptography is new and not measured yet.** Read each
+result at its place before you act on it.
+
+For cryptography there are two results, which belong together. Both are for commit
+`5c75277`:
 
 | Tried on | Result |
 | --- | --- |
@@ -136,7 +142,7 @@ where most uses in real projects were missed.
 | Install, upgrade, remove, or install without a network | [Install](docs/install.md) |
 | Learn the commands, exit codes and recovery | [Command line](docs/cli.md) |
 | Review your own configuration | [Assessment workflow](docs/assessment-workflow.md) |
-| Check your own code | [Code scan](docs/crypto-scan.md) |
+| Check your own code | [Check](docs/check.md), [cryptography](docs/crypto-scan.md) |
 | Import and track findings | [Findings](docs/findings.md) |
 | Know what it cannot do | [Limitations](docs/limitations.md), [threat model](docs/threat-model.md) |
 | See how it is built and tested | [Architecture](docs/architecture.md), [code scan evaluation](docs/quantum-evaluation.md), [findings evaluation](docs/evaluation.md), [benchmark](docs/benchmark.md), [audits](docs/audits.md) |

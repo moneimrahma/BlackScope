@@ -16,7 +16,7 @@ import zlib
 from collections import OrderedDict, defaultdict, deque
 from dataclasses import replace
 
-from . import crypto_go, crypto_java, crypto_javascript, crypto_python
+from . import crypto_go, crypto_java, crypto_javascript, crypto_python, weakness_names
 from .crypto_analysis import COMPLEX, UNUSED
 from .crypto_catalog import UNKNOWN
 from .crypto_flow import (
@@ -33,6 +33,7 @@ from .crypto_go_reader import Given
 from .crypto_go_reader import module as plain
 from .crypto_java_syntax import Names as Names_
 from .crypto_outline import around, holder, member, without
+from .weakness import File as Source
 from .weakness_names import Module as Listed
 from .weakness_names import Names
 
@@ -43,6 +44,7 @@ LANGUAGES = {
     "java": crypto_java,
     "go": crypto_go,
 }
+SETTINGS, MODULES = "settings", "modules"
 MODULE = re.compile(rb"^module[ \t]+[\"`]?([^\s\"`]{1,400})", re.M)
 MAX_NODES = 30_000  # of other files that are followed with one file
 MAX_FILES = 150  # that are followed with one file
@@ -57,7 +59,7 @@ MAX_HOPS = 10
 MAX_ORIGINS = 50
 ALL = "*"  # what a file gives as a whole, with module.exports
 SECONDS = 20  # for one file with what belongs to it
-MAX_SECONDS = 240  # for all of them
+MAX_SECONDS = 240  # for all of one family of languages
 
 
 class File:
@@ -1075,31 +1077,39 @@ def follow(project, file, names=frozenset()):
     return result
 
 
-def connect(files, settings, modules, guarded, check=lambda: None):
+def shows(path, analysis, content):
+    """What one file says that matters to others: (kind, value), or None.
+
+    kind is SETTINGS, MODULES or a family of languages that can import each other.
+    """
+    if analysis is not None and analysis.outline is not None:
+        name = analysis.language
+        for use in analysis.uses:
+            use.caller = None  # It would keep the whole tree of the file.
+        name = "javascript" if name == "typescript" else name
+        return name, File(path, analysis, content)
+    if path.rpartition("/")[2] == "go.mod":
+        return MODULES, name_of(content)
+    if weakness_names.wants(path, b""):
+        return SETTINGS, weakness_names.read(Source(path, content, None))
+    return None
+
+
+def connect(language, files, known, guarded, check=lambda: None):
     """Follow the files of one family of languages together.
 
-    settings: what each package.json and tsconfig.json says about names. modules: the
-    name of the module that each go.mod stands for. guarded: crypto_registry.guarded. Return the files whose analysis changed, and the
-    paths of those that belong to more than can be followed.
+    known: {path: what each package.json and tsconfig.json says about names}, or for Go
+    the name of the module in each go.mod. guarded: crypto_registry.guarded. Return the
+    files whose analysis changed, and the paths of those that belong to more than can be
+    followed.
     """
-    families = defaultdict(list)
-    for file in files:
-        name = file.analysis.language
-        name = "javascript" if name == "typescript" else name
-        families[name].append(file)
-    changed, cut, start = [], [], time.process_time()
-    for language, some in families.items():
-        for number, file in enumerate(some):
-            file.number = number
-        known = modules if language == "go" else settings
-        project, problem = guarded(lambda s=some, x=language, k=known: _project(x, s, k))
-        if problem:
-            cut += [file.path for file in some]
-            continue
-        found, left = _together(project, guarded, check, start)
-        cut += left
-        changed += _replace(project, found)
-    return changed, cut
+    for number, file in enumerate(files):
+        file.number = number
+    project, problem = guarded(lambda: _project(language, files, known))
+    if problem:
+        return [], [file.path for file in files]
+    found, cut = _together(project, guarded, check, time.process_time())
+    return _replace(project, found), sorted(cut)
 
 
 def name_of(content):

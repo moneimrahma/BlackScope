@@ -241,7 +241,9 @@ class Command(Served):
         self.assertEqual(
             report["source"], {"repository": ADDRESS, "commit": made, "branch": None}
         )
-        self.assertEqual([item["path"] for item in report["items"]], ["app.py"])
+        self.assertEqual(
+            [i["path"] for i in report["cryptography"]["items"]], ["app.py"]
+        )
         self.assertEqual(report["skipped"]["counts"], {"symbolic-link": 1})
         self.assertEqual(list(temporary.iterdir()), [])
 
@@ -368,6 +370,25 @@ class Hostile(Served):
         with patch.object(repository, "DOWNLOAD", 1 << 20):
             result = self.fetch()
         self.assertEqual(result["left_out"]["counts"], {"too-large": 1})
+
+    def test_a_large_list_of_packages_is_downloaded_by_its_hash(self):
+        lists = Namespace(LARGEST=2 << 20, wants=lambda path, head: "lock" in path)
+        text = os.urandom(3 << 19)
+        entries = [
+            ("100644", b"large", self.blob(os.urandom(3 << 19))),
+            ("100644", b"lock", self.blob(text)),
+            ("100644", b"lock.largest", self.blob(os.urandom(5 << 19))),
+        ]
+        self.commit(self.tree(*entries))
+        with patch.object(repository.weakness_registry, "DETECTORS", (lists,)):
+            result = self.fetch()
+            self.assertEqual(result["left_out"]["counts"], {"too-large": 2})
+            self.assertEqual((result["directory"] / "lock").read_bytes(), text)
+            self.assertEqual(set(self.asked()), {ADDRESS})
+            shutil.rmtree(self.workspace / "repository")
+            self.git("config", "uploadpack.allowAnySHA1InWant", "false")
+            result = self.fetch()
+            self.assertEqual(result["left_out"]["counts"], {"too-large": 3})
 
     def test_a_server_that_ignores_the_limits_is_stopped(self):
         self.git("config", "uploadpack.allowFilter", "false")

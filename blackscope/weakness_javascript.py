@@ -22,7 +22,16 @@ from .weakness_javascript_rules import (
     TEXT,
 )
 from .weakness_javascript_rules import RULES as TABLES
-from .weakness_units import EVERY, NOTHING, UNKNOWN, entry, read
+from .weakness_units import (
+    EVERY,
+    NOTHING,
+    UNKNOWN,
+    WITHIN,
+    entry,
+    more_than_dots,
+    own_path,
+    read,
+)
 
 REQUESTS = frozenset(("req", "request", "_req", "_request"))
 RESPONSES = frozenset(("res", "response", "reply", "_res", "resp"))
@@ -144,6 +153,30 @@ def _context(unit, number):
     return None
 
 
+def _converts(flow):
+    """new ValidationPipe({ transform: true }) makes numbers of what is typed so. A type
+    alone does nothing when the program runs."""
+    known = flow.notes.get("converts")
+    if known is None:
+        known = flow.notes["converts"] = any(
+            _named(site, "ValidationPipe")
+            and any(
+                item[0] == ("transform",) and item[1] == ("const", True)
+                for value, _ in site.args
+                for item in value
+            )
+            for unit in flow.units.values()
+            for site in unit.sites
+        )
+    return known
+
+
+def _named(site, name):
+    return any(
+        e[1][0] == "name" and e[1][1].rpartition(".")[2] == name for e in site.func
+    )
+
+
 def _marked(flow, unit, number, marks):
     """@Body() dto in NestJS. A pipe that makes a number of it makes it harmless."""
     module = flow.units[unit.id[0], 0]
@@ -170,7 +203,9 @@ def _marked(flow, unit, number, marks):
                 name = item[1][1] if item[1][0] == "name" else None
                 if name in NEST_KINDS:
                     yield number, NEST_KINDS[name]
-                elif name in NEST and not (kinds and NO_TEXT.issuperset(kinds)):
+                elif name in NEST and not (
+                    kinds and NO_TEXT.issuperset(kinds) and _converts(flow)
+                ):
                     yield number, NEST[name]
 
 
@@ -209,10 +244,15 @@ def together(flow, unit, site, receiver, args, named):
 
 def address(flow, unit, site, receiver, args, named):
     """new URL(address, base). The address of the request itself is no input: only its
-    query and path are, and the base does not matter once there is an address."""
+    query and path are. The base decides about the host if the first one is a path."""
     if not args:
         return {}
     found = {}
+    texts = [i[1][1] for i in args[0][0] if i[1][0] == "const"]
+    if len(args) > 1 and not any("://" in str(text) for text in texts):
+        for item, trail in args[1][0].items():
+            if item[1][0] in ("input", "param") and not item[0]:
+                found[(*item[:3], False, *item[4:])] = trail
     for item, trail in args[0][0].items():
         at, base, path, exact, lead, clean = item
         if at:
@@ -220,7 +260,8 @@ def address(flow, unit, site, receiver, args, named):
         if base == ("name", "~fetch.request.url"):
             found[entry(("name", "~fetch.url"))] = trail
         elif base[0] == "input" and base[1] in ("raw", "place", "own"):
-            found[("searchParams",), _decoded(base), path, False, lead, clean] = trail
+            inner = clean | {WITHIN}
+            found[("searchParams",), _decoded(base), path, False, lead, inner] = trail
             for part in ("href", "search", "pathname"):
                 found[(part,), base, path, False, lead, clean] = trail
         elif base[0] in ("input", "param"):
@@ -362,6 +403,24 @@ def wrapped(flow, unit, site, receiver, args, named):
     return found or None
 
 
+def listened(flow, unit, site, receiver, args, named):
+    """addEventListener("message", f): f gets what any other page sends."""
+    texts = [i[1][1] for i in args[0][0] if i[1][0] == "const"] if args else []
+    if texts != ["message"]:
+        return None
+    return flow.handed_over(unit, site, args[1:], ("~browser.message",))
+
+
+def unwrapped(flow, unit, site, receiver, args, named):
+    """unref(x) is x.value if x is a ref, as everywhere in a template of Vue."""
+    if not args:
+        return {}
+    value = args[0][0]
+    found = {i: t for i, t in value.items() if not i[0]}
+    found |= {(i[0][1:], *i[1:]): t for i, t in value.items() if i[0][:1] == ("value",)}
+    return found
+
+
 def computed(flow, unit, site, receiver, args, named):
     """useMemo(() => x) is x."""
     found = {}
@@ -449,7 +508,7 @@ def stricter(flow, unit, site, receiver, args, named):
 
 PATTERN_ENDS = re.compile(r"/\^[^|]*\$/[a-z]*|/\^\((?:[^()]|\([^()]*\))*\)\$/[a-z]*")
 # What a safe text may be made of: no slash, quote, space, angle bracket, colon or dot.
-DANGER = re.compile(r"\\[SDWs]|\.(?![\w\\]*\])|[/<>'\"\`;:@&|\s]|\[\^")
+DANGER = re.compile(r"\\[SDWs]|\.(?![\w\\-]*\])|[/<>'\"\`;:@&|\s]|\[\^")
 
 
 def strict_pattern(text):
@@ -663,6 +722,12 @@ SPECIAL = {
     "react.forwardRef": wrapped,
     "react.useCallback": wrapped,
     "react.useMemo": computed,
+    "addEventListener": listened,
+    "window.addEventListener": listened,
+    **dict.fromkeys(("vue.computed", "computed"), computed),
+    **dict.fromkeys(("vue.ref", "ref", "vue.reactive", "reactive"), same()),
+    **dict.fromkeys(("vue.shallowRef", "vue.toRef", "vue.toRefs"), same()),
+    **dict.fromkeys(("vue.unref", "unref"), unwrapped),
     "next/cache.unstable_cache": wrapped,
     "express-async-handler": wrapped,
 }
@@ -692,7 +757,13 @@ def in_list(flow, unit, site, argument, holds, depth):
     """ALLOWED.includes(x), and !x.includes("..")"""
     if argument == 0 and holds:
         list_ = _object(flow, unit, site, depth)
-        return NOTHING if _visitors(list_) else EVERYTHING
+        # A list that a caller hands over is his, unless it is what is looked for.
+        wanted = {e[1] for e in flow.solve(unit, site.args[0][0], depth + 1)}
+        if not _visitors(list_):
+            return EVERYTHING
+        bases = {e[1] for e in list_ if e[1][0] in ("input", "param")}
+        own = wanted <= bases or any(b[0] == "input" or flow.chosen(b) for b in bases)
+        return NOTHING if own else EVERYTHING
     if argument == -1 and not holds:
         texts = {i[1][1] for i in _given(flow, unit, site, depth) if i[1][0] == "const"}
         if texts & {"..", "../", "/"}:
@@ -722,10 +793,18 @@ FIRM = re.compile(r"/\^(?:https\??:|\(\?:https\??\)):?(?:\\/){2}[\w\\.-]+(?:\\/|
 SUBDOMAIN = re.compile(r"/\^[^|]*\\\.[a-z0-9-]+\\\.[a-z]+\$/[a-z]*")
 
 
+NO_PATH = frozenset(
+    "command-injection sql-injection code-injection xss ssrf open-redirect".split()
+)
+
+
 def settled(text):
     """The rules for which a text is safe if this regular expression fits it."""
     if strict_pattern(text):
-        return EVERYTHING
+        first = re.match(r"/\^\(*\[([^\]]*)\]", text)
+        inner = text[text.index("^") + 1 : text.rindex("$")]
+        dots = first and "." in first[1] and not more_than_dots(inner)
+        return NO_PATH if dots else EVERYTHING
     found = set()
     if PATTERN_ENDS.fullmatch(text):
         body = re.sub(
@@ -735,6 +814,9 @@ def settled(text):
             found.add("path-traversal")
     if FIRM.match(text) or SUBDOMAIN.fullmatch(text):
         found |= {"ssrf", "open-redirect"}
+    body, _, flags = text.rpartition("/")
+    if body.startswith("/^") and "m" not in flags:
+        found |= own_path(body[2:].replace("\\/", "/"))
     return frozenset(found)
 
 
@@ -781,10 +863,20 @@ LOOKS_UP = frozenset(
 AWAY = frozenset(("ssrf", "open-redirect"))
 
 
-def proves(flow, unit, kind):
-    """isSafeUrl(x) and assertPublicUrl(x). Whether true or false is the good answer is
-    not known, so both are taken."""
+SAYS = re.compile(r"(?:is|has|allows?|can)(?=[A-Z_])")
+REFUSED = re.compile(
+    r"(?i)private|internal|loopback|local|blocked|denied|forbidden|reserved|unsafe|"
+    r"invalid|bad|evil|ssrf|traversal|outside|external|absolute|disallowed|not_?allowed"
+)
+
+
+def proves(flow, unit, kind, holds=None):
+    """isSafeUrl(x) and assertPublicUrl(x). A name like checkUrl does not say whether
+    true or false is the good answer, so both are taken."""
     name = unit.name.rpartition(".")[2]
+    if holds is not None and SAYS.match(name):
+        if holds == bool(REFUSED.search(name)):
+            return NOTHING
     if not kind:
         found = GIVES_SAFE.match(name)
         if not found:
@@ -792,10 +884,24 @@ def proves(flow, unit, kind):
         file = (found[1] or found[2]).lower() in ("path", "file")
         return frozenset(("path-traversal",)) if file else AWAY
     if ADDRESSED.match(name):
-        return AWAY
+        return NOTHING if anywhere(flow, unit) else AWAY
     if PLACED.match(name):
         return frozenset(("path-traversal",))
     return frozenset(("ssrf",)) if looks_up(flow, unit) else NOTHING
+
+
+def anywhere(flow, unit):
+    """Whether a function only asks if an address has some text anywhere in it, as in
+    url.includes("shop.example"), which https://evil.example/?shop.example has, too."""
+    known, names = False, set()
+    for site in unit.sites:
+        name = site.name or _last(site)
+        base = {(e[1][0], e[2]) for e in site.func if not e[0]}
+        if name in ("includes", "indexOf") and base == {("param", (name,))}:
+            known = True
+        else:
+            names.add(name)
+    return known and not names - {"debug", "info", "log", "warn", "error"}
 
 
 def looks_up(flow, unit, depth=0):
@@ -927,7 +1033,7 @@ def routed(flow):
 SAYS_TYPE = frozenset(
     ("setHeader", "header", "set", "type", "contentType", "writeHead")
 )
-PAGES = re.compile(r"(?i)html|svg|xml")
+PAGES = re.compile(r"(?i)html|svg")
 
 
 def answers(flow, unit):
@@ -952,6 +1058,19 @@ def answers(flow, unit):
     return found
 
 
+def response(unit, site):
+    """The unit that got the response on which this is called. A function inside sees
+    it as a variable of that unit. None if that is not known."""
+    for _ in range(8):
+        bases = [e[1] for e in site.func if e[1][0] in ("param", "var", "call")]
+        if not bases:
+            break
+        if bases[0][0] != "call" or bases[0][1] != unit.id:
+            return bases[0][1]
+        site = unit.sites[bases[0][2]]
+    return unit.id
+
+
 def _texts(values):
     return {
         e[1][1]
@@ -965,7 +1084,10 @@ def excused(flow, unit, site, sink):
     """Whether something beside the input makes a dangerous call harmless."""
     api = sink.api
     if api in ("express.send", "http.write", "http.end"):
-        types = answers(flow, unit)
+        types, owner = answers(flow, unit), response(unit, site)
+        while not types and unit.outer and unit.id != owner:
+            unit = flow.units[unit.outer]
+            types = answers(flow, unit)
         return bool(types) and not any(map(PAGES.search, types))
     if api in ("express.sendFile", "express.sendfile") and len(site.args) > 1:
         # Fastify, and express with { root }: the folder is given apart.
@@ -973,13 +1095,85 @@ def excused(flow, unit, site, sink):
         return bool(value) and not any(i[0] or i[1][0] == "unit" for i in value)
     if sink.rule == "ssrf":
         for value, _ in site.args:
-            if any(item[0][:1] in (("lookup",), ("dispatcher",)) for item in value):
-                return True
-        return looks_up(flow, unit)
+            for item in flow.solve(unit, value):
+                if item[0][:1] == ("lookup",):
+                    return True
+            for item in value:
+                if item[0] == ("dispatcher",) and not _ordinary(flow, item[1]):
+                    return True
+        return looked_up(flow, unit, site)
     return False
 
 
+def _ordinary(flow, base):
+    """new Agent() of undici without options connects to every address."""
+    if base[0] != "call":
+        return False
+    site = flow.units[base[1]].sites[base[2]]
+    names = {e[1][1].rpartition(".")[2] for e in site.func if e[1][0] == "name"}
+    return names == {"Agent"} and not site.args
+
+
+def looked_up(flow, unit, site):
+    """Whether the address of this request, or its host, was looked up before."""
+    if not looks_up(flow, unit):
+        return False
+    wanted = _origins(flow, unit, site)
+    for other in unit.sites:
+        if other is site:
+            continue
+        name = other.name or _last(other)
+        if name not in LOOKS_UP and not any(
+            target[0] == "unit" and looks_up(flow, flow.units[target[1]], 1)
+            for target, _ in flow.targets(unit, other)
+        ):
+            continue
+        if wanted & _origins(flow, unit, other):
+            return True
+    return False
+
+
+def _last(site):
+    for _, base, path, *_ in site.func:
+        if path:
+            return path[-1]
+        if base[0] == "name":
+            return base[1].rpartition(".")[2]
+    return ""
+
+
+def _origins(flow, unit, site):
+    return {
+        item[1]
+        for value, _ in site.args
+        for item in flow.solve(unit, value)
+        if item[1][0] in ("input", "param")
+    }
+
+
+def of_all(wanted):
+    """list.every(ok), and !list.some((one) => !ok(one)), speak about each entry."""
+
+    def proof(flow, unit, site, argument, holds, depth):
+        if argument != -1 or holds != wanted:
+            return NOTHING
+        found = []
+        for item in _given(flow, unit, site, depth):
+            if item[1][0] != "unit" or item[0]:
+                return NOTHING
+            callee = flow.units[item[1][1]]
+            first = 1 if callee.owner else 0
+            labels = callee.holds.get((first, holds), NOTHING)
+            labels = flow.labels(callee, labels, depth + 1)
+            found.append(labels | proves(flow, callee, "test", holds))
+        return frozenset.intersection(*found) if found else NOTHING
+
+    return proof
+
+
 PROOFS = {
+    "*.every": of_all(True),
+    "*.some": of_all(False),
     "*.includes": in_list,
     "*.has": in_list,
     "*.hasOwnProperty": in_list,
@@ -1066,6 +1260,7 @@ HANDS = {
     "h3.defineEventHandler": ("~h3.event",),
     "defineEventHandler": ("~h3.event",),
     "eventHandler": ("~h3.event",),
+    "addEventListener": (),  # see listened
 }
 
 RULES = TABLES
