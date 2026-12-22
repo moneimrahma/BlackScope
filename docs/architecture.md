@@ -56,8 +56,10 @@ Each rule below was broken on purpose, one at a time. The named test then failed
 | Only listed assets, and exclusions win | `policy.scope` | `test_workflow`: `test_scope_exclusions_and_redirects` |
 | One kind of permission never works as another | `workflow.check_grant`, `policy.permit_findings` | `test_rehearsal`: `test_grants_are_disjoint`<br>`test_findings`: `test_other_permissions_do_not_allow_an_import` |
 | Withdrawal or expiry stops the next save and withholds output | `workflow.revalidate` | `test_workflow`: `test_withdrawal_between_report_writes_or_before_fingerprint` |
+| An unfinished withdrawal blocks use too | `workflow._require_permitted` | `test_combined`: `test_unfinished_withdrawal_blocks_every_findings_command` |
 | The HTTPS attempt is spent before the request | `workflow._capture` | `test_recovery`: `test_collect_never_repeats_the_request` |
 | Every DNS answer must be public | `collection.resolve` | `test_collection`: `test_denied_endpoints_and_mixed_answers` |
+| The connected address is the one that was checked | `collection` | `test_collection`: `test_another_connected_address_gets_no_request` |
 | No redirects | `collection.headers` | `test_collection`: `test_unsafe_redirect_no_retry` |
 | Evidence matches its receipt and permission | `workflow._checked_result` | `test_workflow`: `test_missing_changed_or_swapped_evidence` |
 | Observations come only from recorded gaps and fixed wording | `reviewer.check_findings` | `test_review`: `test_independent_proposal_checks` |
@@ -68,13 +70,14 @@ Each rule below was broken on purpose, one at a time. The named test then failed
 | Recovery does only what was shown | `recovery.recover` | `test_recovery`: `test_plan_is_bound_to_the_record_and_waits_for_other_commands` |
 | Deletion matches the inspected inventory | `retention.delete` | `test_retention`: `test_confirmation_binds_one_current_inventory` |
 | `--unverified` covers only your own recognized files | `retention.unverified` | `test_cli`: `test_unverified_never_covers_the_wrong_record_or_unsafe_files` |
-| No file that names another record is deleted | `recovery.names_record` | `test_cli`: `test_unverified_refuses_when_any_file_names_another_record`; `test_recovery`: `test_recovery_never_removes_evidence_of_another_record` |
+| No file that names another record is deleted | `recovery.names_record` | `test_cli`: `test_unverified_refuses_when_any_file_names_another_record`<br>`test_recovery`: `test_recovery_never_removes_evidence_of_another_record` |
 | Imported text is redacted before it is stored | `findings_redact` | `test_findings`: `test_no_supported_class_survives_in_any_field`<br>`test_findings_redaction`: `test_every_listed_format_is_removed` |
 | Text that may still hold a secret is pointed out and never called clean | `findings_redact.possible_secret` | `test_findings_redaction`: `test_flag_is_shown_everywhere_and_changes_no_state` |
 | Only the documented state changes are possible | `findings_state.TRANSITIONS` | `test_findings`: `test_every_transition_and_every_refusal` |
 | Closing needs another name and new evidence | `findings_state` | `test_findings`: `test_example_from_import_to_independent_closure` |
 | Values that redaction made equal are never merged | `findings_dedup` | `test_findings_matching`: `test_redacted_matches_are_at_most_suspected` |
-| An edited or missing findings event blocks use | `findings_store._events` | `test_findings`: `test_changed_removed_or_reordered_history_blocks_use` |
+| Items that one file lists apart, with nothing in it linking them, are not suspected later | `findings_dedup` | `test_findings_correctness`: `test_items_kept_apart_stay_apart_for_every_reason` |
+| An edited, missing or shortened findings history blocks use | `findings_store._events` | `test_findings`: `test_changed_removed_or_reordered_history_blocks_use`<br>`test_findings_correctness`: `test_a_shortened_history_is_refused` |
 | Imported text cannot format an export | `findings_export.escape` | `test_findings`: `test_hostile_text_is_inert` |
 | Suggestions use no model or network and change nothing | `findings_suggest` | `test_findings_suggest`: `test_works_without_a_model_and_opens_no_socket` |
 | Refusals and faults do not repeat input | `cli`, `errors` | `test_cli`: `test_bad_arguments_are_explained_without_repeating_them`<br>`test_cli`: `test_faults_hide_details_and_use_their_own_exit_code` |
