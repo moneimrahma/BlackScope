@@ -134,6 +134,27 @@ def check_system():
         stop(f"{LAUNCHER} exists and was not created by this script. Move it away.")
 
 
+def installed_commit():
+    path = CURRENT / "install.json"
+    try:
+        marker = json.loads(path.read_text())
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, RecursionError):
+        marker = None
+    if isinstance(marker, dict):
+        commit, wheel = (str(marker.get(key)) for key in ("commit", "wheel_sha256"))
+        if re.fullmatch("[0-9a-f]{40}|[0-9a-f]{64}", commit) and re.fullmatch(
+            "[0-9a-f]{64}", wheel
+        ):
+            return commit
+    stop(
+        f"{path} is damaged, so the installed version is unknown. Remove the program "
+        "with python3 scripts/install.py --uninstall, then install again. "
+        "Your private records stay."
+    )
+
+
 def reviewed_commit(allow_downgrade):
     commit = git("rev-parse", "--verify", "HEAD").stdout.strip()
     if not commit:
@@ -143,11 +164,8 @@ def reviewed_commit(allow_downgrade):
         stop("Git cannot read this checkout. Run git status to see why.")
     if status.stdout:
         stop("this checkout has local edits. Commit or undo them first.")
-    try:
-        installed = json.loads((CURRENT / "install.json").read_text())["commit"]
-    except FileNotFoundError:
-        return commit
-    if allow_downgrade:
+    installed = installed_commit()
+    if installed is None or allow_downgrade:
         return commit
     answer = git("merge-base", "--is-ancestor", installed, commit).returncode
     shallow = git("rev-parse", "--is-shallow-repository").stdout.strip() != "false"
