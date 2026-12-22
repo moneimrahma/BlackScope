@@ -55,6 +55,7 @@ class JavaScriptFlow(Flow):
         # TLS settings of all objects by their place, and those a rule has read.
         self.settings, self.settled, self.places = {}, set(), {}
         self.written = {}  # the scope in which a setting was written
+        self.others = {}  # places that write the same field of an object
 
     def run(self, body):
         """TLS settings count on any object, if no rule of a library took them."""
@@ -76,10 +77,11 @@ class JavaScriptFlow(Flow):
 
     def _known(self, node):
         for name in node.names:
-            self.scopes[-1].setdefault(name, None)
+            if name not in self.scopes[-1]:
+                self._put(self.scopes[-1], name, None)
 
     def _type_import(self, node):
-        self.scopes[-1][node.name] = Ref(self.rules.proper(node.target))
+        self._put(self.scopes[-1], node.name, Ref(self.rules.proper(node.target)))
 
     def _assign(self, node):
         value = super()._assign(node)
@@ -95,11 +97,29 @@ class JavaScriptFlow(Flow):
         elif isinstance(owner, Type):
             owner.names[target.name] = merged(value, owner.names.get(target.name))
 
-    def replaced(self, rows, name):
+    def replaced(self, rows, name, by):
         """A setting that is written again right after has no effect of its own."""
         place = rows[name][1] if name in TLS_SETTINGS and name in rows else None
-        if place is not None and self.written.get(id(place)) is self.scopes[-1]:
+        if place is None or place is by:
+            return
+        if self.written.get(id(place)) is self.scopes[-1]:
             self.settled.add(id(place))
+        group = self.others.setdefault(id(place), {id(place): place})
+        group[id(by)] = by
+        self.others[id(by)] = group
+
+    def places_of(self, value, place):
+        """What each place gives to a field that is written at several of them."""
+        group = self.others.get(id(place), {})
+        self.settled.update(group, (id(place),))
+        self.steps += len(group)
+        found = []
+        for other in group.values():
+            known = options(self.settings.get(id(other), (None,))[0])
+            now = [option for option in known if option in options(value)]
+            if now:
+                found.append((merged(*now), other))
+        return found or [(value, place)]
 
     def _store(self, target, value, node):
         if isinstance(target, Attr) and target.name in TLS_SETTINGS:
@@ -110,7 +130,7 @@ class JavaScriptFlow(Flow):
             ):
                 for option in options(self.value(base)):
                     if isinstance(option, Rows):
-                        self.replaced(option.values, target.name)
+                        self.replaced(option.values, target.name, target)
             self.written[id(target)] = self.scopes[-1]
         super()._store(target, value, node)
 
@@ -160,7 +180,7 @@ class JavaScriptFlow(Flow):
                 for option in options(value):
                     if isinstance(option, Rows):
                         for name, row in self.some(option.values.items()):
-                            self.replaced(rows, name)
+                            self.replaced(rows, name, row[1])
                             rows[name] = row
                 continue
             name = self.value(key)
@@ -171,9 +191,9 @@ class JavaScriptFlow(Flow):
                     if option.value in TLS_SETTINGS and isinstance(key, Const):
                         place = Attr(key.line, key.column, None, option.value)
                         place = self.places.setdefault(id(key), place)
-                        self.replaced(rows, option.value)
+                        self.replaced(rows, option.value, place)
                         self.written[id(place)] = self.scopes[-1]
-                        self.settings[id(key)] = value, place
+                        self.settings[id(place)] = value, place
                     rows[option.value] = value, place
         return Rows(rows)
 
@@ -183,10 +203,10 @@ class JavaScriptFlow(Flow):
         if found is None:
             found = self.types[id(node)] = Type()
         if node.name is not None:
-            self.scopes[-1][node.name] = found
-        outer, branch = self.type, self.branch
+            self._put(self.scopes[-1], node.name, found)
+        outer = self.type
         for item in node.body:
-            self.type, self.branch = found, 0
+            self.type = found
             if isinstance(item, Function) and item.name is not None:
                 found.names[item.name] = self.method(item)
             elif isinstance(item, Assign) and isinstance(item.target, Name):
@@ -204,7 +224,7 @@ class JavaScriptFlow(Flow):
                     found.names[name] = merged(value, found.names.get(name))
             else:
                 self.value(item)
-        self.type, self.branch = outer, branch
+        self.type = outer
         return found
 
     def method(self, node):

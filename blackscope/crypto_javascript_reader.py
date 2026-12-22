@@ -759,7 +759,7 @@ class Reader:
             else:
                 (groups[-1] if groups else tests).append(node)
         node = Branch(first=tests, paths=self.falling(groups), complete=complete)
-        body.body, body.loop = [node], True
+        body.body, body.leaves = [node], True
         return self.low(body, height + 2)
 
     def falling(self, groups):
@@ -806,10 +806,11 @@ class Reader:
         return self.low(Block(body=[node, Exit()], always=True), self.height + 1)
 
     def _jump(self, end):
+        again = self.what[self.i] == "continue"
         self.i += 1
         if is_name(self.what[self.i]) and not self.fresh[self.i]:
             self.i += 1
-        return Exit(loop=True)
+        return Exit(loop=True, again=again)
 
     # Types
 

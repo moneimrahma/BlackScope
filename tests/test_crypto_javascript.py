@@ -571,6 +571,43 @@ FOUND = (
         "23 RSA Q key-exchange-or-encryption",
     ),
     (
+        "a value that is set again on one of several paths",
+        """
+        import * as c from "crypto";
+        import tls from "tls";
+        let name = "sha1";
+        if (ready) { name = "sha256"; c.createHash(name); }
+        c.createHash(name);
+        let late = "sha256";
+        for (const part of parts) { c.createHash(late); late = "md5"; }
+        let tried = "sha1";
+        try { tried = "sha256"; go(); } catch { c.createHash(tried); }
+        let guarded = "md4";
+        old && (guarded = "sha256");
+        c.createHash(guarded);
+        const options = { minVersion: "TLSv1.2" };
+        if (old) {
+          options.minVersion = "TLSv1";
+        }
+        tls.connect(options);
+        const row = { hash: "md5" };
+        if (ready) row.hash = "sha256";
+        c.createHash(row.hash);
+        let kind = "sha256";
+        switch (choice) { case 1: kind = "sha1"; case 2: c.createHash(kind); break; case 3: kind = "md4"; }
+        let again = "sha256";
+        for (const part of parts) { c.createHash(again); if (part) { again = "sha1"; continue; } go(); }
+        """,
+        "5 SHA-1 O unknown",
+        "7 MD5 O unknown",
+        "9 SHA-1 O unknown",
+        "12 MD4 O unknown",
+        "15 TLS 1.0 O key-exchange-or-encryption",
+        "20 MD5 O unknown",
+        "22 SHA-1 O unknown",
+        "24 SHA-1 O unknown",
+    ),
+    (
         "code between other syntax",
         """
         import { createHash } from "crypto";
@@ -815,6 +852,33 @@ NOTHING = (
         """,
     ),
     (
+        "a value that no path can use",
+        """
+        import * as c from "crypto";
+        let name = "sha1";
+        if (ready) { name = "sha256"; } else if (old) { name = "sha384"; } else { name = "sha512"; }
+        c.createHash(name);
+        let weak = "md4";
+        while (more()) { weak = "sha256"; c.createHash(weak); break; }
+        let plain = "md5"; { plain = "sha256"; } c.createHash(plain);
+        let chosen = "md5";
+        switch (choice) { case 1: chosen = "sha256"; break; default: chosen = "sha512"; }
+        c.createHash(chosen);
+        let picked = "md4"; ready ? (picked = "sha256") : (picked = "sha512"); c.createHash(picked);
+        function strict(algorithm) {
+          let used = "sha1";
+          if (algorithm) { used = "sha256"; } else { throw new Error("none"); }
+          return c.createHash(used);
+        }
+        for (const part of parts) {
+          let turn = "md5";
+          if (part) { turn = "sha256"; } else { continue; }
+          c.createHash(turn);
+        }
+        let first = "md5"; do { first = "sha256"; } while (more()); c.createHash(first);
+        """,
+    ),
+    (
         "words that begin like a rule",
         """
         import { createHash } from "crypto";
@@ -887,7 +951,7 @@ MIGRATED = (
         "7 ML-KEM P key-exchange-or-encryption",
         "8 ML-DSA P signature",
         "9 SLH-DSA P signature",
-        "10 ML-KEM hybrid P key-exchange-or-encryption",
+        "10 X-Wing P key-exchange-or-encryption",
         "11 ML-KEM P key-exchange-or-encryption",
         "12 ML-KEM P key-exchange-or-encryption",
     ),
@@ -1067,6 +1131,23 @@ class Details(unittest.TestCase):
             try { go(); } catch (name) { createHash(name); }
             """
         self.assertEqual(self.one(code, "a.js")["algorithm"], "unknown")
+
+    def test_a_lowest_version_allows_the_newer_ones_as_well(self):
+        code = 'require("tls").connect({ %s: "%s" })'
+        for name, text, newer in (
+            ("minVersion", "TLSv1", True),
+            ("minVersion", "TLSv1.1", False),
+            ("maxVersion", "TLSv1", False),
+            ("secureProtocol", "TLSv1_method", False),
+        ):
+            with self.subTest((name, text)):
+                note = self.one(code % (name, text), "a.js")["note"]
+                self.assertEqual("Newer versions" in str(note), newer)
+
+    def test_a_suite_without_encryption_is_outdated(self):
+        code = 'require("tls").connect({ ciphers: "NULL-SHA256" })'
+        entries, _, _ = scan(code, "a.js")
+        self.assertIn("NULL cipher", [e["algorithm"] for e in entries])
 
     def test_inventory_and_notes(self):
         entries, _, _ = scan(

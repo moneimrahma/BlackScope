@@ -695,8 +695,8 @@ def tls_options(asked, value):
             if isinstance(option, Rows) and name in option.values:
                 setting, place = option.values[name]
                 asked.api, seen = f"{api}.{name}", True
-                asked.flow.settled.add(id(place))
-                read(asked, setting, place)
+                for value_, place_ in asked.flow.places_of(setting, place):
+                    read(asked, value_, place_)
     asked.api = api
     return seen
 
@@ -1233,9 +1233,9 @@ def assigned(asked):
                 values.update(flow.some(option.values.items()))
     for target in options(asked.value(0)):
         if isinstance(target, Rows):
-            for name in values:
-                flow.replaced(target.values, name)
-            target.values.update(values)
+            for name, (value, place) in values.items():
+                flow.replaced(target.values, name, place)
+                flow._store_field(target, name, value, place, asked.value(0))
         else:
             for name, (value, place) in values.items():
                 if not isinstance(place, Attr):
@@ -1419,14 +1419,19 @@ def post_quantum_calls():
         for size in (128, 192, 256)
         for speed in "fs"
     ]
-    hybrids = ("ml_kem768_x25519", "ml_kem768_p256", "ml_kem1024_p384", "XWing")
-    hybrids += ("KitchenSink_ml_kem768_x25519", "QSF_ml_kem768_p256")
-    hybrids += ("QSF_ml_kem1024_p384",)
+    hybrids = {
+        **dict.fromkeys(("ml_kem768_x25519", "XWing"), "X-Wing"),
+        "ml_kem768_p256": "MLKEM768-P256",
+        "ml_kem1024_p384": "MLKEM1024-P384",
+        "KitchenSink_ml_kem768_x25519": "mlkem hybrid",
+        "QSF_ml_kem768_p256": "mlkem hybrid",
+        "QSF_ml_kem1024_p384": "mlkem hybrid",
+    }
     known = {
         **{f"ml-kem.ml_kem{size}": f"ML-KEM-{size}" for size in (512, 768, 1024)},
         **{f"ml-dsa.ml_dsa{size}": f"ML-DSA-{size}" for size in (44, 65, 87)},
         **{f"slh-dsa.{name}": name for name in slh},
-        **{f"hybrid.{name}": "mlkem hybrid" for name in hybrids},
+        **{f"hybrid.{name}": text for name, text in hybrids.items()},
     }
     known |= {
         "webcrypto." + path.partition(".")[2]: text
@@ -1466,7 +1471,7 @@ SODIUM_FAMILIES = (
     ("scalarmult", ("X25519", EXCHANGE)),
     ("sign", ("Ed25519", SIGNATURE)),
     ("kem_mlkem768", ("ML-KEM", EXCHANGE)),
-    ("kem_xwing", ("ML-KEM hybrid", EXCHANGE)),
+    ("kem_xwing", ("X-Wing", EXCHANGE)),
     ("kem_", ("ML-KEM hybrid", EXCHANGE)),
     ("pqsign_mldsa", ("ML-DSA", SIGNATURE)),
     ("pqsign_slhdsa", ("SLH-DSA", SIGNATURE)),
