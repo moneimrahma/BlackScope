@@ -1642,8 +1642,8 @@ class Judge:
         ):
             first = self.limited(first, context.schema[first.path[-1]])
         if why == ROLE:
-            if self.asked_of_others(model, name):
-                return
+            if text in ("scope", "scopes") and not person(model):
+                return  # What a key may do is chosen by the person whose key it is.
             allowed = self.allowed(first)
             if allowed is not None and not any(
                 ADMIN_VALUE.fullmatch(v) for v in allowed
@@ -2166,9 +2166,13 @@ def somebody(test, holds, level=0):
             found = [somebody(item, holds, level + 1) for item in items]
             return any(found) if holds == (mark == "and") else all(found)
         if mark in ("==", "!=", "is", "is not"):
-            empty = any(i and i[0] == "lit" and i[1] is None for i in items)
+            fixed = [i[1] for i in items if i and i[0] == "lit"]
             holds = holds == (mark in ("==", "is"))
-            return empty and any(somebody(i, not holds, level + 1) for i in items)
+            if not fixed or fixed[0] is False:
+                return False
+            # user !== null, or user.role === "admin", which nobody else can be
+            there = holds != (fixed[0] is None)
+            return there and any(somebody(i, True, level + 1) for i in items)
         return False
     return holds and bool(strings([test]) & {"user", "session", "userId", "auth"})
 
