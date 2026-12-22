@@ -444,16 +444,16 @@ def _quoted(text, start, quote, most=None):
     A value longer than most counts as not closed.
     """
     slashes, char = quote[1], quote[2]
-    position = start
-    # A quote that spans an empty line was never closed.
-    blank = text.find("\n\n", start) if char != "`" and slashes == "" else -1
-    last = len(text) if blank < 0 else blank + 1
-    if most is not None:
-        last = min(last, start + most + len(slashes))
+    position = checked = start
+    last = len(text) if most is None else start + most + len(slashes)
     while True:
         position = text.find(char, position, last + 1)
-        if position < 0:
+        # A quote that spans an empty line was never closed. Look at each part once.
+        if position < 0 or (
+            char != "`" and slashes == "" and text.find("\n\n", checked, position) >= 0
+        ):
             return _line(text, start), False
+        checked = position
         before = position
         while before > start and text[before - 1] == "\\":
             before -= 1

@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 from blackscope.findings_import import read, remote
-from blackscope.findings_redact import possible_secret, sanitize
+from blackscope.findings_redact import QUOTE, _quoted, possible_secret, sanitize
 from tests import test_findings
 from tests.test_findings_matching import native, result, sarif
 
@@ -667,19 +667,34 @@ class Redaction(unittest.TestCase):
                 result, _ = sanitize(text, multiline=True)
                 self.assertEqual(result.replace("[redacted:assignment]", "#"), expected)
 
-    def test_hostile_text_takes_bounded_time(self):
+    def assert_grows_with_length(self, work, size):
         """Eight times the text takes about eight times as long. Quadratic takes 64.
 
         A busy computer slows both sizes, so only their ratio counts. One of them can
         still be unlucky, so a bad ratio must repeat with the best time of each size.
         """
 
-        def cost(unit, size):
-            text = (unit * size)[:size]
+        def cost(length):
             started = time.process_time()
-            possible_secret(sanitize(text, multiline=True)[0])
+            work(length)
             return time.process_time() - started
 
+        short = long = float("inf")
+        for _ in range(5):
+            short, long = min(short, cost(size)), min(long, cost(8 * size))
+            if long < 24 * short:
+                return
+        self.assertLess(long, 24 * short)
+
+    def test_a_closed_quote_is_found_without_reading_the_rest(self):
+        def work(length):
+            text = ('password="ab" ' * length)[:length]
+            for quote in QUOTE.finditer(text):
+                _quoted(text, quote.end(), quote)
+
+        self.assert_grows_with_length(work, 40000)
+
+    def test_hostile_text_takes_bounded_time(self):
         units = (
             "password: ",
             "password: the a of is ",
@@ -721,14 +736,13 @@ class Redaction(unittest.TestCase):
             "{",
         )
         for unit in units:
-            short = long = float("inf")
-            for _ in range(5):
-                short = min(short, cost(unit, 2500))
-                long = min(long, cost(unit, 20000))
-                if long < 24 * short:
-                    break
+
+            def work(length, unit=unit):
+                text = (unit * length)[:length]
+                possible_secret(sanitize(text, multiline=True)[0])
+
             with self.subTest(unit=unit):
-                self.assertLess(long, 24 * short)
+                self.assert_grows_with_length(work, 2500)
 
 
 class Addresses(unittest.TestCase):
