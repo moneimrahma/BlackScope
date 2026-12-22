@@ -548,7 +548,12 @@ def judge(routes, owned=(), has_sign_in=None, failed=None):
     if has_sign_in is None:
         has_sign_in = any(facts.signed or facts.role for facts in routes)
     found, groups = {}, {}
-    kept = {o.model for f in routes for o in f.operations if o.tied and o.by_request}
+    kept = {
+        operation.model
+        for facts in routes
+        for operation in facts.operations
+        if getattr(operation, "tied", False) and operation.by_request
+    }
     for facts in routes:
         groups.setdefault(facts.group or facts.place.path, []).append(facts)
     for facts in routes:
