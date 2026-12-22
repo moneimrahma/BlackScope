@@ -35,6 +35,7 @@ MALFORMED = (
     AttributeError,
     RecursionError,
 )
+SAVED = "The change was saved, but the disk then reported an error"
 BUSY = "Record is in use"
 
 
@@ -59,7 +60,17 @@ def initialize(path):
         grant = decode(raw)
     except (ValueError, RecursionError):
         raise Denied("The permission file is not valid JSON") from None
-    return workflow.begin(grant, "findings", now())
+    key = workflow.begin(grant, "findings", now())
+    folder, _ = _valid(key)
+    try:
+        with locked(folder, exclusive=True):
+            _head(folder, key, 0, None)
+    except BaseException:
+        for name in (PARTIAL, HEAD, "authorization.json"):
+            (folder / name).unlink(missing_ok=True)
+        folder.rmdir()
+        raise
+    return key
 
 
 def _input(path, size):
@@ -75,11 +86,13 @@ def _input(path, size):
     return raw
 
 
-def _events(folder, key, names):
+def _events(folder, key, names, *, unstarted=False):
     """Check that the history is complete and unedited, without judging content.
 
     Housekeeping relies on this alone, so later rule or wording changes cannot
-    make a record impossible to delete.
+    make a record impossible to delete. The head exists from the start, so a
+    record without one lost files, or init was killed before it finished. Only
+    housekeeping accepts the second case, and only if there is no history.
     """
     events = sorted(name for name in names if is_event(name))
     require(
@@ -102,7 +115,7 @@ def _events(folder, key, names):
             timestamp(event["at"])
             previous = sha256(raw).hexdigest()
             history.append((event, previous))
-        if HEAD in names:
+        if HEAD in names or not (unstarted and not events):
             with regular(folder / HEAD, private=True) as stream:
                 raw = stream.read()
             head = json.loads(raw)
@@ -112,14 +125,13 @@ def _events(folder, key, names):
             require(
                 type(count) is int
                 and count in (len(events), len(events) - 1)
-                and count > 0
-                and head["sha256"] == history[count - 1][1],
+                and count >= 0
+                and head["sha256"] == (history[count - 1][1] if count else None),
                 INCONSISTENT,
             )
         else:
-            require(len(events) <= 1, INCONSISTENT)
             count = 0
-    except MALFORMED:
+    except (*MALFORMED, FileNotFoundError):
         raise Denied(INCONSISTENT) from None
     return history, count
 
@@ -194,8 +206,18 @@ def _append(folder, context, record, event):
     require(_valid(record.key)[1] == context, "Authorization changed")
     if record.head != before[0]:
         _head(folder, record.key, *before)
-    commit(folder, event_name(record.sequence), data, PARTIAL)
-    _head(folder, record.key, record.sequence, record.previous)
+    name = event_name(record.sequence)
+    try:
+        commit(folder, name, data, PARTIAL)
+    except OSError:
+        if name in os.listdir(folder):
+            raise Denied(SAVED) from None
+        raise
+    try:
+        _head(folder, record.key, record.sequence, record.previous)
+    except OSError:
+        # The change is saved and readable. The next change brings the head up to date.
+        return
 
 
 def import_file(key, path, expected):
@@ -307,7 +329,7 @@ def write_exports(key, render, formats):
 
 def managed(folder, context, names, end):
     """List files housekeeping may delete. Refuse an inconsistent history."""
-    history, _ = _events(folder, context["assessment_id"], names)
+    history, _ = _events(folder, context["assessment_id"], names, unstarted=True)
     times = [timestamp(event["at"]) for event, _ in history]
     require(
         all(timestamp(context["opened"]) <= at <= end for at in times), INCONSISTENT
