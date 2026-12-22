@@ -21,7 +21,7 @@ from . import (
     weakness_uploads,
     weakness_values,
 )
-from .crypto_analysis import COMPLEX
+from .crypto_analysis import COMPLEX, FAILED
 from .weakness import CHECK, FOUND, Step, Weakness
 from .weakness_meaning import (
     REPLIES,
@@ -308,7 +308,7 @@ class Judge:
         for path, body in sorted(bodies, key=lambda found: not self.reached(*found)):
             self.begin()
             if not self.reader.cut:
-                self.start(path, body)
+                self.trying(path, self.start, path, body)
             if self.reader.cut or self.walks > MAX_WALKS:
                 self.project.partial(path, COMPLEX)
         self.end = None
@@ -319,10 +319,19 @@ class Judge:
         self.finish_shared()
         return [*self.found.values()]
 
+    def trying(self, path, work, *args):
+        """Run something for one file. What it brings up costs only that file."""
+        try:
+            work(*args)
+        except MemoryError:
+            raise
+        except Exception:
+            self.project.partial(path, FAILED)
+
     def share(self, path, work, *args):
         """Run something with steps of its own, and say so if they were not enough."""
         self.begin()
-        work(*args)
+        self.trying(path, work, *args)
         if self.reader.cut:
             self.project.partial(path, COMPLEX)
 
@@ -364,7 +373,7 @@ class Judge:
                 frame = Frame(path)
                 for does in body.does:
                     if does.kind == "call":
-                        self.registers(path, does, frame, body)
+                        self.trying(path, self.registers, path, does, frame, body)
 
     def sets_body(self, path, body):
         """The names that middleware always writes into the body before next()."""
@@ -1829,7 +1838,8 @@ class Judge:
                     if isinstance(i, FieldOf)
                     for s in self.secrets(i, 1)
                 ]
-            return [s for i in value.items for s in self.secrets(i, level + 1)]
+            found = [s for i in value.items for s in self.secrets(i, level + 1)]
+            return self.as_replaced(value, found) if value.kind == "any" else found
         if isinstance(value, Obj):
             return self.of_object(value, level)
         if isinstance(value, Rec):
@@ -1856,6 +1866,18 @@ class Judge:
             ):
                 return [(value.rec, [value.name], True)]
         return []
+
+    @staticmethod
+    def as_replaced(value, found):
+        """A name that another choice sets itself is hidden there, so it is unclear."""
+        hidden = replaced(value) if found else ()
+        some = []
+        for rec, names, single in found:
+            if there := [n for n in names if n in hidden]:
+                some.append((replace(rec, drop=rec.drop | {"*"}), there, single))
+            if left := [n for n in names if n not in hidden]:
+                some.append((rec, left, single))
+        return some
 
     def of_object(self, value, level):
         """Entries of an object. A later entry replaces one of a spread before it."""
@@ -2165,8 +2187,25 @@ def inner_of(spread, name, rec):
     """Whether rec is only in a spread record because of its entry name."""
     some = one(spread, Rec)
     return some is not None and any(
-        i is rec for i in leaves(some.joined.get(name)) if some.joined
+        isinstance(i, Rec) and i.model is rec.model and i.line == rec.line
+        for i in leaves(some.joined.get(name))
+        if some.joined
     )
+
+
+def replaced(value, level=0):
+    """The names that an object or a choice sets to something else than a record has."""
+    found = set()
+    if isinstance(value, Many) and value.kind == "any" and level < 8:
+        for item in value.items:
+            found |= replaced(item, level + 1)
+    elif isinstance(value, Obj) and level < 8:
+        for name, inner in value.pairs:
+            if name is None:
+                found |= replaced(inner, level + 1)
+            elif not any(isinstance(i, FieldOf) for i in leaves(inner)):
+                found.add(name)
+    return found
 
 
 def spelled(value, level=0):

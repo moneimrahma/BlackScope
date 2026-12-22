@@ -805,7 +805,7 @@ class Reader:
         if low in REQUESTS or REQUEST_TYPES.fullmatch(kind):
             return self.of_request(name, line, frame, base)
         if low == "event" and name == "body":
-            return In("body", frame.file, line)
+            return In("body", frame.file if frame else base.file, line)
         if low in CONTEXTS and name in ("session", "user", "auth", "currentUser"):
             self.signed.add((base.file, base.body.number))
             return Session(name)
@@ -832,9 +832,9 @@ class Reader:
         }
         if name in READS_BODY or name in ("valid", "bodyParser"):
             return Of(root, name, line)
-        script = not frame.file.endswith(".py")
-        if name in kinds and not (script and name in PYTHON_ONLY):
-            return In(kinds[name], frame.file, line)
+        file = frame.file if frame else getattr(root, "file", "")
+        if name in kinds and (file.endswith(".py") or name not in PYTHON_ONLY):
+            return In(kinds[name], file, line)
         if name in ("user", "session", "auth", "userId", "currentUser", "admin", "id"):
             if isinstance(root, Par):
                 self.signed.add((root.file, root.body.number))
@@ -845,7 +845,7 @@ class Reader:
 
     def library(self, base, name, line, frame):
         full = f"{base.name}.{name}"
-        if base.name == "flask.request":
+        if base.name == "flask.request" and frame:
             if name in ("json", "form", "values"):
                 return In("body", frame.file, line, form=name == "form")
             if name in ("args", "files", "headers", "cookies"):
