@@ -100,6 +100,14 @@ class Rules:
     kinds: dict = field(default_factory=dict)
     assigned: dict = field(default_factory=dict)
     drops: frozenset = frozenset()
+    # Decorators by full name. The arguments of the function below are input.
+    handlers: dict = field(default_factory=dict)
+    # {name of a parameter: (library that the file imports, what the parameter is)}
+    params: dict = field(default_factory=dict)
+    # Calls that call a function they get, by its position, and give back its result.
+    gives: dict = field(default_factory=dict)
+    # Types that make an argument of a handler harmless, or that are no input.
+    plain: frozenset = frozenset()
 
 
 # A detector can add to the rules of the engine without a flow of its own. It has a dict
