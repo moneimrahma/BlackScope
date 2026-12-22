@@ -832,6 +832,71 @@ class Objects(unittest.TestCase):
                 "9 MD5, 10 SHA-2, 14 SHA-1",
             ),
             (
+                "constructor ends in try",
+                "class P:\n def __init__(self,x):\n  self.k='sha256'\n  try: return\n  finally: self.k='md5'\nnew(P(1).k)",
+                "10 MD5",
+            ),
+            (
+                "constructor ends in two",
+                "class P:\n def __init__(self,x):\n  self.k='sha256'\n  try:\n   try:\n    if x: return\n    self.k='sha1'\n   finally: go()\n  finally: x=1\nnew(P(1).k)",
+                "14 SHA-1, 14 SHA-2",
+            ),
+            (
+                "factory ends in try",
+                "class P: pass\ndef make():\n p=P()\n p.k='sha1'\n try: return p\n finally: p.k='md5'\nnew(make().k)",
+                "11 MD5",
+            ),
+            (
+                "default from a call",
+                "def kind(): return 'md5'\n@dataclass\nclass P:\n k: str=kind()\nnew(P().k)",
+                "9 MD5",
+            ),
+            (
+                "options",
+                "class P:\n def __init__(self,o): self.k=o['k']\nA=P({'k':'md5'})\nB=P({'k':'sha256'})\nnew(B.k)\nnew(A.k)",
+                "9 SHA-2, 10 MD5",
+            ),
+            (
+                "options kept",
+                "class P:\n def __init__(self,o): self.o=o\nA=P({'k':'md5'})\nB=P({'k':'sha256'})\nnew(B.o['k'])",
+                "9 SHA-2",
+            ),
+            (
+                "options nested",
+                "class P:\n def __init__(self,o): self.k=o['t']['k']\nA=P({'t':{'k':'md5'}})\nB=P({'t':{'k':'sha256'}})\nnew(B.k)",
+                "9 SHA-2",
+            ),
+            (
+                "options equal",
+                "class P:\n def __init__(self,o): self.k=o['k']\nA=P({'k':'md5'})\nB=P({'k':'md5'})\nnew(B.k)",
+                "9 MD5",
+            ),
+            (
+                "options shared",
+                "class P:\n def __init__(self,o): self.k=o['k']\nO={'k':'md5'}\nA=P(O)\nB=P(O)\nC=P({'k':'sha1'})\nnew(B.k)",
+                "11 MD5",
+            ),
+            (
+                "options method",
+                "class P:\n k='sha256'\n def s(self,o):\n  go()\n  self.k=o['k']\nA=P()\nB=P()\nA.s({'k':'md5'})\nB.s({'k':'sha1'})\nnew(B.k)",
+                "14 SHA-1, 14 SHA-2",
+            ),
+            (
+                "options factory",
+                "class P: pass\ndef mk(o):\n p=P()\n p.k=o['k']\n return p\nA=mk({'k':'md5'})\nB=mk({'k':'sha256'})\nnew(B.k)",
+                "12 SHA-2",
+            ),
+            (
+                "order",
+                "class P:\n def __init__(self,k): self.k=k\ncur=P('sha256')\ndef h(): new(cur.k)\nclass Q(P):\n def weaken(self):\n  self.k='md5'\n  log(self)\ndef f(): g=Q('sha256'); g.weaken()",
+                "7 SHA-2",
+            ),
+            (
+                "order one",
+                "class P:\n def __init__(self,k): self.k=k\n def weaken(self):\n  self.k='md5'\n  log(self)\ncur=P('sha256')\ndef h(): new(cur.k)\ndef f(): g=P('sha256'); g.weaken()",
+                "10 SHA-2",
+            ),
+            (
                 "named tuple",
                 "class P(NamedTuple):\n kind: str\nA=P('md5')\nB=P('sha384')\ndef f(): new(B.kind)",
                 "8 SHA-2",
@@ -1054,6 +1119,37 @@ class Objects(unittest.TestCase):
         many = "".join(f" v{n} = v{n - 1}\n" for n in range(60, 0, -1))
         code = f"v0 = 'md5'\nwhile ask():\n{many}new(v60)"
         self.assertEqual(algorithms(code)[1], "too-complex")
+
+    def test_an_options_object_that_is_taken_apart(self):
+        name = crypto_flow.Name
+        for given, expected in (
+            (["md5", None], ["MD5", "SHA-1"]),
+            (["md5"], ["MD5"]),
+            (["md5", "sha256"], ["MD5", "SHA-2"]),
+        ):
+            default = crypto_flow.Assign(
+                target=name(name="kind"), value=crypto_flow.Const(value="sha1")
+            )
+            key = crypto_flow.Const(value="k")
+            body = [
+                crypto_flow.Assign(
+                    target=crypto_flow.Table(pairs=[(key, default)]),
+                    value=name(name="options"),
+                ),
+                crypto_flow.Call(1, 1, name(name="new"), [name(name="kind")]),
+            ]
+            nodes = [
+                crypto_flow.Import(name="new", target="hashlib.new"),
+                crypto_flow.Function(
+                    name="use", parameters=[("options", None)], body=body
+                ),
+            ]
+            for text in given:
+                value = crypto_flow.Const(value=text)
+                table = crypto_flow.Table(pairs=[(key, value)] if text else [])
+                nodes.append(crypto_flow.Call(2, 1, name(name="use"), [table]))
+            found = crypto_flow.Flow(crypto_python.RULES).run(nodes)
+            self.assertEqual(sorted(use.algorithm for use in found), expected)
 
     def test_a_label_ends_an_outer_loop(self):
         def put(text):
