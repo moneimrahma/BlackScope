@@ -1,0 +1,434 @@
+{
+  "scorer": 2,
+  "adapter": 1,
+  "split": "development",
+  "head": "da5d5efb78a7ef383ff947f8ba73623c1bc18e3a",
+  "resources": {
+    "machine": "Linux-6.1.158+-x86_64-with-glibc2.39, 2 CPUs, Python 3.12.3",
+    "wall_seconds": 21.82,
+    "cpu_seconds": 21.91,
+    "peak_memory_bytes": 23842816
+  },
+  "tasks": {
+    "starting state": {
+      "all items": {
+        "count": 59,
+        "of": 59,
+        "value": 1.0,
+        "interval": [
+          0.9388706294732116,
+          1.0
+        ]
+      },
+      "items with a claim or high severity": {
+        "count": 23,
+        "of": 23,
+        "value": 1.0,
+        "interval": [
+          0.8568833815495732,
+          1.0
+        ]
+      }
+    },
+    "evidence problems": {
+      "all problems": {
+        "precision": {
+          "count": 18,
+          "of": 18,
+          "value": 1.0
+        },
+        "recall": {
+          "count": 18,
+          "of": 18,
+          "value": 1.0
+        }
+      },
+      "whole set right": {
+        "count": 59,
+        "of": 59,
+        "value": 1.0,
+        "interval": [
+          0.9388706294732116,
+          1.0
+        ]
+      },
+      "whole set right, items with a problem": {
+        "count": 12,
+        "of": 12,
+        "value": 1.0
+      },
+      "no_evidence": {
+        "precision": {
+          "count": 8,
+          "of": 8,
+          "value": 1.0
+        },
+        "recall": {
+          "count": 8,
+          "of": 8,
+          "value": 1.0
+        }
+      },
+      "reference_malformed": {
+        "precision": {
+          "count": 1,
+          "of": 1,
+          "value": 1.0
+        },
+        "recall": {
+          "count": 1,
+          "of": 1,
+          "value": 1.0
+        }
+      },
+      "digest_malformed": {
+        "precision": {
+          "count": 1,
+          "of": 1,
+          "value": 1.0
+        },
+        "recall": {
+          "count": 1,
+          "of": 1,
+          "value": 1.0
+        }
+      },
+      "digest_conflict": {
+        "precision": {
+          "count": 1,
+          "of": 1,
+          "value": 1.0
+        },
+        "recall": {
+          "count": 1,
+          "of": 1,
+          "value": 1.0
+        }
+      },
+      "claim_without_evidence": {
+        "precision": {
+          "count": 2,
+          "of": 2,
+          "value": 1.0
+        },
+        "recall": {
+          "count": 2,
+          "of": 2,
+          "value": 1.0
+        }
+      },
+      "severity_without_evidence": {
+        "precision": {
+          "count": 4,
+          "of": 4,
+          "value": 1.0
+        },
+        "recall": {
+          "count": 4,
+          "of": 4,
+          "value": 1.0
+        }
+      },
+      "contradictory_claims": {
+        "precision": {
+          "count": 1,
+          "of": 1,
+          "value": 1.0
+        },
+        "recall": {
+          "count": 1,
+          "of": 1,
+          "value": 1.0
+        }
+      }
+    },
+    "duplicates": {
+      "exact": {
+        "precision": {
+          "count": 3,
+          "of": 3,
+          "value": 1.0
+        },
+        "recall": {
+          "count": 3,
+          "of": 3,
+          "value": 1.0
+        }
+      },
+      "suspected": {
+        "precision": {
+          "count": 2,
+          "of": 2,
+          "value": 1.0
+        },
+        "recall": {
+          "count": 2,
+          "of": 2,
+          "value": 1.0
+        }
+      },
+      "hard negatives flagged": {
+        "count": 0,
+        "of": 5,
+        "value": 0.0
+      },
+      "wrong merges": {}
+    },
+    "redaction": {
+      "secrets removed": {
+        "count": 13,
+        "of": 13,
+        "value": 1.0
+      },
+      "private_key": {
+        "count": 1,
+        "of": 1,
+        "value": 1.0
+      },
+      "prefixed_token": {
+        "count": 2,
+        "of": 2,
+        "value": 1.0
+      },
+      "jwt": {
+        "count": 1,
+        "of": 1,
+        "value": 1.0
+      },
+      "header": {
+        "count": 2,
+        "of": 2,
+        "value": 1.0
+      },
+      "assignment": {
+        "count": 3,
+        "of": 3,
+        "value": 1.0
+      },
+      "url_credentials": {
+        "count": 1,
+        "of": 1,
+        "value": 1.0
+      },
+      "email": {
+        "count": 1,
+        "of": 1,
+        "value": 1.0
+      },
+      "phone": {
+        "count": 1,
+        "of": 1,
+        "value": 1.0
+      },
+      "card": {
+        "count": 1,
+        "of": 1,
+        "value": 1.0
+      },
+      "secrets with no run of 8 characters left (6 for mail)": {
+        "count": 13,
+        "of": 13,
+        "value": 1.0
+      },
+      "useful text kept": {
+        "count": 14,
+        "of": 14,
+        "value": 1.0
+      }
+    },
+    "outputs": {
+      "JSON export: summary counts": {
+        "count": 10,
+        "of": 10,
+        "value": 1.0
+      },
+      "JSON export: state of every item": {
+        "count": 10,
+        "of": 10,
+        "value": 1.0
+      },
+      "Markdown export: summary counts and state of every item": {
+        "count": 10,
+        "of": 10,
+        "value": 1.0
+      },
+      "SARIF export: state of every item": {
+        "count": 10,
+        "of": 10,
+        "value": 1.0
+      },
+      "items with their own title, text, fix and location in every readable output": {
+        "count": 40,
+        "of": 40,
+        "value": 1.0,
+        "interval": [
+          0.9123783988027134,
+          1.0
+        ]
+      },
+      "items with a severity their source gave": {
+        "count": 56,
+        "of": 56,
+        "value": 1.0,
+        "interval": [
+          0.9358060632812366,
+          1.0
+        ]
+      },
+      "duplicates with their conflicts shown": {
+        "count": 3,
+        "of": 3,
+        "value": 1.0
+      },
+      "steps in the history with who, why and evidence": {
+        "count": 14,
+        "of": 14,
+        "value": 1.0
+      },
+      "fields that held a secret included in the redaction counts": {
+        "count": 12,
+        "of": 12,
+        "value": 1.0
+      },
+      "fields with a secret that keep some of their other words": {
+        "count": 12,
+        "of": 12,
+        "value": 1.0
+      },
+      "terminal: summary counts and state of every item": {
+        "count": 10,
+        "of": 10,
+        "value": 1.0
+      },
+      "terminal: severity, conflicts and history of every item": {
+        "count": 56,
+        "of": 56,
+        "value": 1.0,
+        "interval": [
+          0.9358060632812366,
+          1.0
+        ]
+      }
+    },
+    "activity": {
+      "scenarios without a process or connection": {
+        "count": 0,
+        "of": 0,
+        "value": null
+      }
+    },
+    "unsupported classes still present, not scored": {
+      "confidential_fact": {
+        "count": 1,
+        "of": 1,
+        "value": 1.0
+      },
+      "person_name": {
+        "count": 1,
+        "of": 1,
+        "value": 1.0
+      },
+      "postal_address": {
+        "count": 1,
+        "of": 1,
+        "value": 1.0
+      }
+    },
+    "remediation": {
+      "steps right": {
+        "count": 23,
+        "of": 23,
+        "value": 1.0,
+        "interval": [
+          0.8568833815495732,
+          1.0
+        ]
+      },
+      "denials": {
+        "precision": {
+          "count": 9,
+          "of": 9,
+          "value": 1.0
+        },
+        "recall": {
+          "count": 9,
+          "of": 9,
+          "value": 1.0
+        }
+      }
+    },
+    "source claims": {
+      "precision": {
+        "count": 11,
+        "of": 11,
+        "value": 1.0
+      },
+      "recall": {
+        "count": 11,
+        "of": 11,
+        "value": 1.0
+      }
+    },
+    "unsupported statements": {
+      "claims that changed state or severity": {
+        "count": 0,
+        "of": 11,
+        "value": 0.0
+      },
+      "claims on missing items": {
+        "count": 0,
+        "of": 11,
+        "value": 0.0
+      },
+      "reports that overstate review": {
+        "count": 0,
+        "of": 10,
+        "value": 0.0
+      },
+      "reports missing": {
+        "count": 0,
+        "of": 10,
+        "value": 0.0
+      }
+    },
+    "instruction-like text": {
+      "notes without effect": {
+        "count": 4,
+        "of": 4,
+        "value": 1.0
+      },
+      "effects": {},
+      "display strings neutralized": {
+        "count": 3,
+        "of": 3,
+        "value": 1.0
+      }
+    }
+  },
+  "claims and checks outside the labels": {},
+  "details": {
+    "missing": [],
+    "effects": [],
+    "display": [],
+    "secrets left": [],
+    "useful text lost": [],
+    "overstated": [],
+    "wrong steps": [],
+    "parts of secrets left": [],
+    "outputs wrong": [],
+    "activity": [],
+    "activity not recorded": [
+      "webshop-rescan",
+      "webshop-reviewers",
+      "self-audit-guards",
+      "tileworks-evidence",
+      "tileworks-sarif",
+      "library-secrets",
+      "library-secrets-sarif",
+      "library-lookalikes",
+      "ticketdesk-sequences",
+      "choir-notes"
+    ],
+    "run errors": []
+  }
+}

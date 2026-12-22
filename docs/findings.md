@@ -68,6 +68,8 @@ says "The change was saved". Do not repeat that command.
 | `false-positive` | A named reviewer rejected it | `reopen` |
 | `duplicate` | It repeats another item | `split` |
 
+A confirmation cannot be taken back in this version, so check the item ID first.
+
 A source can say that a finding is verified, fixed, suppressed or absent. That
 is shown as a source claim and never changes the state. An item missing from a
 later file is reported as not present in that file, never as fixed.
