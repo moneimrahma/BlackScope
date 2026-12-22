@@ -874,6 +874,36 @@ require (
         result = self.scan(files)
         self.assertEqual((result["entries"], result["complete"]), ([], True))
 
+    def test_names_in_dependency_management_are_worked_out_once(self):
+        entry = (
+            "<dependency><groupId>g</groupId><artifactId>{}</artifactId>{}</dependency>"
+        )
+        managed = "".join(
+            entry.format(f"${{a{n}}}", "<version>1</version>") for n in range(50)
+        )
+        managed = f"<dependencies>{managed}</dependencies>"
+        needed = "".join(entry.format(f"a{n}", "") for n in range(50))
+        text = (
+            f"<project><dependencyManagement>{managed}</dependencyManagement>"
+            f"<dependencies>{needed}</dependencies></project>"
+        )
+        poms = {"pom.xml": locks.pom_xml(text)}
+        with patch.object(locks, "MAX_LOOKED_UP", 60):
+            ((_, lock),) = locks.maven_project(poms)
+        self.assertEqual(lock.packages, [])
+
+    def test_the_largest_pom_files_are_left_out_at_the_limit(self):
+        many = "".join(f"<a{n}>1</a{n}>" for n in range(50))
+        files = {
+            "a/pom.xml": self.pom("2.14.1", f"<properties>{many}</properties>"),
+            "b/pom.xml": self.pom("2.14.1"),
+        }
+        with patch.object(check, "MOST_VALUES", 30):
+            result = self.scan(files)
+        self.assertEqual([e["path"] for e in result["entries"]], ["b/pom.xml"])
+        reasons = {e["path"]: e["reason"] for e in result["skipped"]["entries"]}
+        self.assertEqual(reasons["a/pom.xml"], "too-complex")
+
     def test_too_many_names_in_pom_xml_stop_only_that_file(self):
         many = "".join(f"<a{n}>${{a{n + 1}}}</a{n}>" for n in range(50))
         files = {

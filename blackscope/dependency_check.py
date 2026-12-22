@@ -36,6 +36,7 @@ NO_DATA = "no-advisory-data"
 NOT_READ = "package-not-compared"
 # For all lock files of a project. Fifty real ones together have about 34,000.
 MOST_PACKAGES = 500_000
+MOST_VALUES = 1_500_000  # in all pom.xml files
 MOST_IDS = 5
 
 # What an attacker can do, by weakness number. The first one that fits is named.
@@ -174,6 +175,32 @@ class Held:
         return pickle.loads(zlib.decompress(self.data))  # noqa: S301
 
 
+@dataclass(slots=True)
+class HeldPom:
+    """A Pom kept small, for the same reason."""
+
+    data: bytes
+    count: int
+    live: frozenset
+    development: frozenset = frozenset()
+
+    def pom(self):
+        return pickle.loads(zlib.decompress(self.data))  # noqa: S301
+
+
+def _poms(project, facts):
+    """The pom.xml files up to the limit, the small ones first."""
+    held = {path: fact for path, fact in facts.items() if isinstance(fact, HeldPom)}
+    result, count = {}, 0
+    for path, fact in sorted(held.items(), key=lambda pair: (pair[1].count, pair[0])):
+        count += fact.count
+        if count > MOST_VALUES:
+            project.partial(path, COMPLEX)
+        else:
+            result[path] = fact.pom()
+    return result
+
+
 def _held(lock):
     return Held(
         zlib.compress(pickle.dumps(lock), 1),
@@ -201,6 +228,9 @@ def read(file):
     else:
         text = content.removeprefix(b"\xef\xbb\xbf").decode("utf-8", "replace")
     found = locks.read(file.path, text.replace("\r\n", "\n"))
+    if isinstance(found, locks.Pom):
+        data = zlib.compress(pickle.dumps(found), 1)
+        return HeldPom(data, found.count, frozenset(found.live))
     return _held(found) if isinstance(found, locks.Lock) else found
 
 
@@ -391,9 +421,7 @@ def connect(project):
     files = {path: held for path, held in facts.items() if isinstance(held, Held)}
     missing = {*_without_lock(facts, files)}
     manifests = _manifests(facts, files)
-    for path, lock in locks.maven_project(
-        {path: fact for path, fact in facts.items() if isinstance(fact, locks.Pom)}
-    ).items():
+    for path, lock in locks.maven_project(_poms(project, facts)):
         if lock is None:
             project.partial(path, COMPLEX)
         elif path in missing and lock.packages:

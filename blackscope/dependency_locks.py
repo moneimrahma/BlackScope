@@ -957,6 +957,7 @@ class Pom(Asked):
     needed: list = field(default_factory=list)
     # Whether a profile is active: None without the option -P, "default" or "maybe".
     active: str | None = None
+    count: int = 0  # values in the file
 
 
 def _pom_key(entry):
@@ -1024,6 +1025,7 @@ def pom_xml(text):
     if above:
         raise Broken
     _pom_profiles(pom, profiles)
+    pom.count = count
     if pom.needed:
         pom.live.add(("", ""))
     return pom
@@ -1066,6 +1068,7 @@ class _Poms:
 
     def __init__(self, poms):
         self.poms, self.left = poms, MAX_LOOKED_UP
+        self.keys = {}  # {(file or profile, profile): entries whose key had a ${name}}
 
     def chain(self, path):
         """The file and its parents that stand in the project, the nearest first."""
@@ -1122,7 +1125,7 @@ class _Poms:
         return tuple(self.filled(part, chain) or part for part in key)
 
     def lock(self, chain, own):
-        found = _Found(MAVEN)
+        found, self.keys = _Found(MAVEN), {}
         for entry, build, profile in chain[0].needed:
             nearest = [profile, *chain] if profile else chain
             if not build:
@@ -1150,19 +1153,23 @@ class _Poms:
         for pom in chain:
             if key in pom.managed:
                 return pom.managed[key]
-            for other, managed in pom.unnamed:
-                if self.key(other, chain) == key:
-                    return managed
+            place = id(pom), id(chain[0])
+            if place not in self.keys:
+                known = self.keys[place] = {}
+                for other, managed in pom.unnamed:
+                    known.setdefault(self.key(other, chain), managed)
+            if key in self.keys[place]:
+                return self.keys[place][key]
         return {}
 
 
 def maven_project(poms):
-    """{path: Lock} with the versions that the files name for what they ask for.
+    """(path, Lock) with the versions that the files name for what they ask for.
 
     Maven takes exactly these. What those packages bring along stands in no file. The Lock
     is None if the names in a file refer to each other too often.
     """
-    project, result, own = _Poms(poms), {}, set()
+    project, own = _Poms(poms), set()
     chains = {path: project.chain(path) for path in poms}
     for path in sorted(poms, key=lambda path: (len(poms[path].needed), path)):
         try:
@@ -1173,10 +1180,9 @@ def maven_project(poms):
     project.left = MAX_LOOKED_UP
     for path in sorted(poms, key=lambda path: (len(poms[path].needed), path)):
         try:
-            result[path] = project.lock(chains[path], own)
+            yield path, project.lock(chains[path], own)
         except MemoryError:
-            result[path] = None
-    return result
+            yield path, None
 
 
 def gradle(text):
