@@ -35,6 +35,7 @@ FACTS = (
     "advisory-high",
     "advisory-moderate",
     "advisory-low",
+    "changes-rights",
 )
 # Reasons for a file that was read in part, besides those of crypto_analysis.
 PROBLEMS = ("unsupported-lock-file", "no-lock-file")
@@ -54,6 +55,7 @@ RULES = {
         (502,),
     ),
     "missing-sign-in-check": ("No sign-in check was seen", (306, 862)),
+    "missing-role-check": ("No check of the needed role was seen", (862, 863, 269)),
     "missing-owner-check": ("A record is not tied to the signed-in user", (639,)),
     "unverified-token-or-webhook": (
         "A token or webhook is accepted without checking its signature",
