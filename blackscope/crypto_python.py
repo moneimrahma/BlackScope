@@ -90,8 +90,14 @@ class Reader:
         return Other(items=self.parts(node))
 
     def _If(self, node):
-        paths = [self.many(node.body), self.many(node.orelse)]
-        return Branch(first=[self.read(node.test)], paths=paths, complete=True)
+        first, paths = [self.read(node.test)], [self.many(node.body)]
+        while len(node.orelse) == 1 and isinstance(node.orelse[0], ast.If):
+            # A long chain of elif is flat for the reader of the code, and here.
+            (node,) = node.orelse
+            first.append(self.read(node.test))
+            paths.append(self.many(node.body))
+        paths.append(self.many(node.orelse))
+        return Branch(first=first, paths=paths, complete=True)
 
     def _For(self, node):
         each = Index(base=self.read(node.iter))
