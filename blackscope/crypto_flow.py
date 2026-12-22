@@ -668,7 +668,7 @@ class Flow:
         # set are under (LOOSE, class or object). known is from the pass before.
         self.facts, self.known, self.loosened = {}, {}, set()
         self.loosenings = 0
-        self.rounds, self.mixed = {}, (set(), set())
+        self.rounds, self.mixed = {}, ({}, {})
         self.locals = {}
 
     def run(self, body):
@@ -700,7 +700,7 @@ class Flow:
             self.told, self.mentioned, self.picking = {}, Mentions(), False
             # mixed: what fields hold in some object of a class, in this pass and the one
             # before. unsure: such a value is in the call that is looked at now.
-            self.mixed, self.unsure = (set(), self.mixed[0]), False
+            self.mixed, self.unsure = ({}, self.mixed[0]), False
             self.loose, self.partials, self.made = {}, {}, {}
             self._start([self.module], None)
             self.current = None
@@ -996,6 +996,8 @@ class Flow:
                 if isinstance(value, tuple):
                     now, then = value[0], before[0] if before else None
                 more = more or len(options(now)) > len(options(then))
+            else:
+                more = True
             carried[key] = place, name, value, old
         return more
 
@@ -1317,14 +1319,16 @@ class Flow:
         """A field as this path knows it."""
         if (item, name) in self.fields:
             found = self.fields[item, name]
-            if found is not KEPT:
-                return stripped(found)
+            if KEPT not in options(found):
+                return found
+            before = [self._held(leaf, name) for leaf in item.of or (item,)]
+            return joined([stripped(found), *before])
         return joined([self._held(leaf, name) for leaf in item.of or (item,)])
 
     def _shared(self, value):
         """Remember what a field holds in an object that nobody knows."""
         if isinstance(value, Many):
-            self.mixed[0].update(value.options)
+            self.mixed[0].update((id(option), option) for option in value.options)
         return value
 
     def _held(self, item, name):
@@ -1356,17 +1360,12 @@ class Flow:
             self._learn(item, name, value)
             self._learn((LOOSE, item), name, value)
             return
-        old = self._read(item, name)
-        value = value if alone else joined([old, value])
         built = self.building and item is self.own
-        if item.of and not built:
-            old = joined([old, KEPT])
-            if not alone and KEPT in options(self.fields.get((item, name), KEPT)):
-                self._set(item, name, joined([value, KEPT]), old)
-            else:
-                self._set(item, name, value, old)
-        else:
-            self._set(item, name, value, old)
+        old = KEPT if item.of and not built else self._read(item, name)
+        if not alone:
+            value = joined([self.fields.get((item, name), old), value])
+        self._set(item, name, value, old)
+        value = stripped(value)
         single = item.of or (item,)
         self.steps += len(single)
         kinds = [leaf if isinstance(leaf, Type) else leaf.kind for leaf in single]
@@ -1601,7 +1600,7 @@ class Flow:
             if option in kept or not origins(option):
                 continue
             self.steps += 1
-            if option in self.index[id(value)][2]:
+            if option in self.index[id(value), id(local)][2]:
                 kept[option] = None
         if len(kept) == len(found):
             return value
@@ -1609,7 +1608,7 @@ class Flow:
 
     def _candidates(self, value, local, node):
         """What this call can have passed, or no call. Each value is sorted once."""
-        known = self.index.get(id(value))
+        known = self.index.get((id(value), id(local)))
         if known is None or known[0] is not value or known[1] != len(local.calls):
             found, general, by_call = options(value), [], {}
             self.steps += 2 * len(found)
@@ -1620,7 +1619,7 @@ class Flow:
                 if not calls:
                     general.append(option)
             known = value, len(local.calls), set(found), general, by_call
-            self.index[id(value)] = known
+            self.index[id(value), id(local)] = known
         return [*known[3], *known[4].get(id(node), ())]
 
     def _called(self, local, node, args, named, receiver):
@@ -1945,7 +1944,8 @@ class Flow:
         if isinstance(base, Object):
             value = self._read(base, name)
             known = len(base.of) == 1 and isinstance(base.of[0], Object)
-            if not base.of or known or (base, name) in self.fields:
+            here = KEPT not in options(self.fields.get((base, name), KEPT))
+            if not base.of or known or here:
                 return value
             return self._shared(value)
         if isinstance(base, Lit) and isinstance(base.value, str):
@@ -2138,7 +2138,12 @@ class Flow:
             return owner if fluent else None
         results, outer = [], self.unsure
         several = [v.options for v in (*args, *named.values()) if isinstance(v, Many)]
-        self.unsure = any(not m.isdisjoint(o) for o in several for m in self.mixed)
+        self.unsure = any(
+            id(option) in found
+            for found in self.mixed
+            for choices in several
+            for option in choices
+        )
         for passed, chosen, rest in self._passed(args, named):
             asked = Asked(
                 self, node, function.name, function.owner, chosen, rest, places
