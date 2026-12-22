@@ -347,6 +347,12 @@ class Secrets(Case):
         files = {"certs/a.key": key, "certs/b.key": key}
         self.assertEqual(len(found(files)), 1)
 
+    def test_folders_of_a_course(self):
+        text = "jwt.sign(user, 'secret');"
+        for folder in ("aula01", "aulas", "curso-js", "Assignment 1 Solution"):
+            self.silent(text, f"{folder}/app.js")
+        self.one(text, "secret.signing-key", path="cursor/app.js")
+
     def test_the_same_question_about_many_files(self):
         run = "if __name__ == '__main__':\n    app.run(debug=True)"
         files = {f"part{n}/app.py": run for n in range(9)}

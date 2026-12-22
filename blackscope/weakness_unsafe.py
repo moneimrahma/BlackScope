@@ -151,7 +151,7 @@ TEST_FILE = re.compile(
 )
 # Code that shows how something works, or fills an empty database.
 SHOWN_FILE = re.compile(
-    r"(?i)(?:^|.*/)(?:[\w-]*examples?(?:[-_]\w+)?|samples?|demos?|docs?|tutorials?|[^/]*(?:lecture|assignment|exercise|homework)[^/]*|(?:aula|aulas|curso|cursos|clase)(?:[-_ ]?\w+)?|courses?|lessons?|seeds?|seeders?|playgrounds?|benchmarks?|sandbox|\.devcontainer|\.ci|\.agents)/.*"
+    r"(?i)(?:^|.*/)(?:[\w-]*examples?(?:[-_]\w+)?|samples?|demos?|docs?|tutorials?|[^/]*(?:lecture|assignment|exercise|homework)[^/]*|(?:aulas?|cursos?)(?:[-_ ]?\d+|[-_ ]\w+)?|courses?|lessons?|seeds?|seeders?|playgrounds?|benchmarks?|sandbox|\.devcontainer|\.ci|\.agents)/.*"
     r"|(?:.*/)?[^/]*(?:seed|populate|example|sample|placeholders|swagger|openapi|postman)[^/]*|.*\.mdx?"
 )
 # A tool that a person starts, which has its own copy of a key for local use.
