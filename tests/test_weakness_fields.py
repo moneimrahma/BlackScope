@@ -2067,10 +2067,11 @@ class Nest(Case):
             ("map", copies, ()),
             ("map", copies.replace("!hidden.has(key)", 'key !== "passwordHash"'), ()),
             ("map", whole, seen),
+            ("map", copies.replace("!hidden.has(key)", "body[key] != null"), seen),
             ("tap", interceptor, seen),
             ("map", logs, seen),
         ):
-            with self.subTest(change, removes=text not in (logs, whole)):
+            with self.subTest(change, expected=len(expected)):
                 base = {
                     **self.BASE,
                     "src/main.ts": main,

@@ -452,7 +452,7 @@ class Judge:
         texts = fixed_texts(values) if changes else set()
         # delete body[name] and {name, ...rest}, omit(body, names), a filter of entries,
         # or left[name] = body[name] for some of the names
-        tests = {"has", "includes", "indexOf", "in", "not in", "==", "!="}
+        tests = {"has", "includes", "indexOf", "in", "not in", TESTED}
         chosen = "*" in texts and texts & tests
         if chosen or texts & {"without", "omit", "fromEntries"}:
             for text in texts:
@@ -2048,6 +2048,9 @@ def dotted_value(value):
     return value[2] if value and value[0] == "attr" else value and value[1]
 
 
+TESTED = "a private name"
+
+
 def fixed_texts(values):
     """The fixed texts and the names of entries in all functions of one file."""
     waiting = [*values.names.values()]
@@ -2063,6 +2066,11 @@ def fixed_texts(values):
             found.add(item)
         elif isinstance(item, tuple):
             waiting += item
+            if len(item) == 3 and item[0] == "test" and item[1] in ("==", "!="):
+                # key !== "password"
+                sides = [i for i in item[2] if i and i[0] == "lit"]
+                if any(protects(str(i[1])) == SECRET for i in sides):
+                    found.add(TESTED)
     return found
 
 
