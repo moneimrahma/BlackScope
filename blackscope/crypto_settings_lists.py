@@ -135,7 +135,7 @@ ALIASES = {
     "KECDHEPSK": _alias(kx=("ECDHEPSK",)),
     **dict.fromkeys(("SRP", "KSRP"), _alias(kx=("SRP",))),
     "ASRP": _alias(au=("SRP",)),
-    **dict.fromkeys(("ENULL", "NULL"), _alias(enc=("NULL",))),
+    **dict.fromkeys(("ENULL", "NULL", "COMPLEMENTOFALL"), _alias(enc=("NULL",))),
     **{
         name: _alias(enc=(name,))
         for name in ("3DES", "DES", "RC4", "RC2", "IDEA", "SEED", "CHACHA20")
@@ -254,7 +254,7 @@ def ciphers(text):
         if mark in ("+", "@") and mark:
             # Both only change the order, or the security level.
             continue
-        if name.startswith(("DEFAULT", "PROFILE=", "COMPLEMENTOF", "SUITEB")):
+        if name.startswith(("DEFAULT", "PROFILE=", "COMPLEMENTOFDEFAULT", "SUITEB")):
             default |= not mark
             continue
         facts = _facts(name)
@@ -270,10 +270,8 @@ def ciphers(text):
                 bans[frozenset(facts.items())] = facts
     if words and not known and not default:
         return unknown(EXCHANGE, UNLISTED, len(words) <= MAX_WORDS)
-    # A word that names no key exchange, such as HIGH, leaves it to the version.
-    default |= any(
-        "kx" not in facts and facts.get("enc") != {"NULL"} for facts in kept.values()
-    )
+    # A word that names no key exchange, such as HIGH or eNULL, leaves it to the version.
+    default |= any("kx" not in facts for facts in kept.values())
     return Listed(
         _allowed(kept.values(), bans.values()), default, len(words) <= MAX_WORDS
     )
@@ -287,8 +285,6 @@ def _allowed(kept, bans):
             banned[key] = banned.get(key, frozenset()) | values
     ways, signers, bulk = set(), set(), set()
     for facts in kept:
-        if facts.get("enc") == {"NULL"}:
-            continue
         ways |= facts.get("kx", NOTHING) - banned.get("kx", NOTHING)
         # DHE on its own does not say who signs. ECDHE-RSA and aRSA do.
         if len(facts.get("au", ())) == 1 and facts.get("kx") != {"RSA"}:
@@ -301,9 +297,15 @@ def _allowed(kept, bans):
             n._replace(note=catalog.BOTH) if n.algorithm == "RSA" else n for n in found
         ]
     found = catalog.distinct([*found, *signed])
-    names = {name if name in _WEAK else catalog.cipher(name) for name in bulk}
+    names = {_bulk(name) for name in bulk}
     found += [Named(name, EXCHANGE) for name in names if name]
     return sorted(found, key=lambda named: named.algorithm)
+
+
+def _bulk(name):
+    if name == "NULL":
+        return "NULL cipher"
+    return name if name in _WEAK else catalog.cipher(name)
 
 
 def modern_ciphers(text):
@@ -394,11 +396,11 @@ def ssh_exchange(text):
             return [Named({"curve25519": "X25519"}.get(base, "X448"), EXCHANGE)]
         if match := re.match(r"(?:ecdh-sha2-|gss-)(nistp[0-9]{3})", name):
             return [Named("ECDH", EXCHANGE, {"curve": catalog.curve(match[1])})]
-        if base == "sntrup761x25519":
-            return [Named(base, EXCHANGE, {}, catalog.NOT_NIST)]
         if name.startswith(("ecdh-sha2-", "ecmqv-sha2")):
             return [Named("ECDH", EXCHANGE)]
-        named = catalog.post_quantum(base)
+        named = catalog.post_quantum(name)
+        if named is None and base == "sntrup761x25519":
+            return [Named(base, EXCHANGE, {}, catalog.NOT_NIST)]
         return [named] if named and named.purpose == EXCHANGE else []
     if match[2] == "sha1":
         found.append(Named("SHA-1", EXCHANGE))

@@ -77,7 +77,7 @@ jobs:
           source .venv/bin/activate
           python -c 'import os, sys; assert "%d.%d" % sys.version_info[:2] == os.environ["PYTHON"]; print(sys.version)'
           python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.txt
-          python -m unittest discover -s tests -v
+          ls tests/test_*.py | xargs -P 2 -I {} bash -c 'out="$RUNNER_TEMP/$(basename "$1").txt"; python -m unittest -v "$1" > "$out" 2>&1; code=$?; echo "$1"; if [ "$code" = 0 ]; then tail -n 4 "$out"; else cat "$out"; fi; exit "$code"' _ {}
           python -m tests.benchmark
 
   openssl:
@@ -97,7 +97,7 @@ jobs:
           source .venv/bin/activate
           python -c 'import ssl, sys; print(sys.version, ssl.OPENSSL_VERSION); assert ssl.OPENSSL_VERSION_INFO >= (3, 5)'
           python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.txt
-          python -m unittest discover -s tests -v
+          ls tests/test_*.py | xargs -P 2 -I {} bash -c 'out="$RUNNER_TEMP/$(basename "$1").txt"; python -m unittest -v "$1" > "$out" 2>&1; code=$?; echo "$1"; if [ "$code" = 0 ]; then tail -n 4 "$out"; else cat "$out"; fi; exit "$code"' _ {}
           python -m tests.benchmark
 
   package:

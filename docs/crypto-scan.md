@@ -136,6 +136,9 @@ there are too many results for one file, `findings_left_out` says how many are m
 
 - Code in other languages than Python. This version has no rules for them yet. Such files
   are counted as `unsupported-language`, or as `not-code-or-settings`.
+- Servers other than nginx, Apache, OpenSSL and OpenSSH, and settings kept by a cloud
+  service. Files with certificates, keys and lists of packages are read as well. The
+  content of key stores such as `.p12` and `.jks` is not.
 - Folders of dependencies, generated and minified files, links, and files that are too
   large, damaged or unreadable. The report counts them under `skipped`, with the reason. A
   skipped file was **not examined**.

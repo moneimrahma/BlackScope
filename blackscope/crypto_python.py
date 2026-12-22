@@ -3,6 +3,8 @@
 import ast
 import re
 import warnings
+from bisect import bisect_left
+from dataclasses import replace
 
 from . import crypto_catalog as catalog
 from .crypto_analysis import BROKEN, DEFAULT, LOADED_KEY, PROGRAM, Analysis
@@ -11,10 +13,12 @@ from .crypto_flow import (
     Assign,
     Attr,
     Block,
+    Branch,
     Call,
     Class,
     Const,
     Either,
+    Exit,
     Flow,
     Function,
     Group,
@@ -22,33 +26,31 @@ from .crypto_flow import (
     Index,
     Join,
     Lit,
+    Many,
     Name,
     Other,
     Ref,
     Return,
+    Rows,
     Rules,
     Seq,
     Table,
     Thing,
+    Try,
+    Typed,
+    bound,
     fixed,
     key,
+    merged,
     options,
     result,
 )
 
 LANGUAGE = "python"
+MAX_TYPE = 200
 SUFFIXES = (".py", ".pyw", ".pyi")
 SHEBANG = re.compile(rb"#![^\n]{0,80}python")
 OPERATORS = {ast.Add: "+", ast.Mult: "*", ast.LShift: "<<", ast.Sub: "-"}
-BRANCHES = (
-    ast.If,
-    ast.For,
-    ast.AsyncFor,
-    ast.While,
-    ast.Try,
-    ast.TryStar,
-    ast.Match,
-)
 
 
 class Reader:
@@ -58,23 +60,22 @@ class Reader:
         # The same line ends as Python uses, so that line numbers agree.
         text = source.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
         self.lines = text.split(b"\n")
+        self.inner = {}
 
     def place(self, line, offset):
         """Count characters. The syntax tree counts bytes."""
         if not 0 < line <= len(self.lines):
             return line, offset + 1
-        return line, len(self.lines[line - 1][:offset].decode("utf-8", "replace")) + 1
+        inner = self.inner.get(line)
+        if inner is None:
+            # The bytes inside a character, found once, because a line can be very long.
+            row = self.lines[line - 1]
+            many = [] if row.isascii() else enumerate(row)
+            inner = self.inner[line] = [i for i, byte in many if byte & 0xC0 == 0x80]
+        return line, offset + 1 - bisect_left(inner, offset)
 
     def at(self, node):
         return self.place(node.lineno, node.col_offset)
-
-    def called(self, node):
-        """Where a call is written: its start, or the name if a chain spans lines."""
-        func = node.func
-        if isinstance(func, ast.Attribute) and func.end_lineno != node.lineno:
-            offset = func.end_col_offset - len(func.attr.encode())
-            return self.place(func.end_lineno, offset)
-        return self.at(node)
 
     def many(self, nodes):
         return [self.read(node) for node in nodes if node is not None]
@@ -86,17 +87,50 @@ class Reader:
         method = getattr(self, f"_{type(node).__name__}", None)
         if method:
             return method(node)
-        if isinstance(node, BRANCHES):
-            return Block(body=self._branch(node))
         return Other(items=self.parts(node))
 
-    def _branch(self, node):
-        body = []
-        if isinstance(node, (ast.For, ast.AsyncFor)):
-            each = Index(base=self.read(node.iter))
-            body.append(Assign(target=self.read(node.target), value=each))
-            return body + self.many([*node.body, *node.orelse])
-        return self.parts(node)
+    def _If(self, node):
+        paths = [self.many(node.body), self.many(node.orelse)]
+        return Branch(first=[self.read(node.test)], paths=paths, complete=True)
+
+    def _For(self, node):
+        each = Index(base=self.read(node.iter))
+        target = Assign(target=self.read(node.target), value=each)
+        loop = Block(body=[target, *self.many(node.body)], loop=True)
+        return Block(body=[loop, *self.many(node.orelse)], always=True)
+
+    _AsyncFor = _For
+
+    def _While(self, node):
+        loop = Block(body=self.many([node.test, *node.body]), loop=True)
+        return Block(body=[loop, *self.many(node.orelse)], always=True)
+
+    def _Try(self, node):
+        found = Try(
+            body=self.many(node.body),
+            handlers=[self.many([h.type, *h.body]) for h in node.handlers],
+            orelse=self.many(node.orelse),
+        )
+        return Block(body=[found, *self.many(node.finalbody)], always=True)
+
+    _TryStar = _Try
+
+    def _Match(self, node):
+        paths = [self.many([c.pattern, c.guard, *c.body]) for c in node.cases]
+        last = node.cases[-1]
+        every = isinstance(last.pattern, ast.MatchAs) and last.pattern.pattern is None
+        complete = every and last.guard is None
+        return Branch(first=[self.read(node.subject)], paths=paths, complete=complete)
+
+    def _Raise(self, node):
+        items = Other(items=self.many([node.exc, node.cause]))
+        return Block(body=[items, Exit()], always=True)
+
+    def _Break(self, node):
+        return Exit(loop=True)
+
+    def _Continue(self, node):
+        return Exit(loop=True, again=True)
 
     def _Expr(self, node):
         return self.read(node.value)
@@ -118,9 +152,7 @@ class Reader:
     def _Call(self, node):
         named = {k.arg: self.read(k.value) for k in node.keywords if k.arg}
         spread = [self.read(k.value) for k in node.keywords if not k.arg]
-        call = Call(
-            *self.called(node), self.read(node.func), self.many(node.args), named
-        )
+        call = Call(*self.at(node), self.read(node.func), self.many(node.args), named)
         return Either(items=[call, Other(items=spread)]) if spread else call
 
     def _List(self, node):
@@ -171,9 +203,59 @@ class Reader:
         return value
 
     def _AnnAssign(self, node):
-        if node.value is None:
+        value = self.read(node.value) if node.value else None
+        value, target = self.typed(node.annotation, value), self.read(node.target)
+        if value is None:
             return Other()
-        return Assign(target=self.read(node.target), value=self.read(node.value))
+        return Assign(target=target, value=value, keeps=node.value is None)
+
+    def typed(self, annotation, value=None):
+        """The value, or an object of the written type, such as X, "X" or X | None."""
+        names, waiting = [], [annotation]
+        while waiting and len(names) < 8:
+            node = waiting.pop()
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                tree, _ = parse(
+                    node.value[:MAX_TYPE].strip().encode("utf-8", "replace")
+                )
+                waiting += [s.value for s in tree.body if isinstance(s, ast.Expr)]
+            elif isinstance(node, ast.BinOp):
+                waiting += [node.right, node.left]
+            elif isinstance(node, ast.Subscript):
+                name = getattr(node.value, "attr", getattr(node.value, "id", ""))
+                if name in ("Optional", "Annotated"):
+                    inner = node.slice
+                    waiting.append(
+                        inner.elts[0]
+                        if isinstance(inner, ast.Tuple) and inner.elts
+                        else inner
+                    )
+                elif name == "Union" and isinstance(node.slice, ast.Tuple):
+                    waiting += node.slice.elts[::-1]
+            elif isinstance(node, (ast.Name, ast.Attribute)):
+                names.append(self.read(node))
+        return Typed(type=Either(items=names), value=value) if names else value
+
+    def _Compare(self, node):
+        return Other(items=self.many([node.left, *node.comparators]), quiet=True)
+
+    def _MatchValue(self, node):
+        return Other(items=[self.read(node.value)], quiet=True)
+
+    def _comprehension(self, node):
+        body = []
+        for part in node.generators:
+            each = Index(base=self.read(part.iter))
+            target = self.read(part.target)
+            body.append(Assign(target=target, value=each, declares=True))
+            body += self.many(part.ifs)
+        if isinstance(node, ast.DictComp):
+            body.append(Other(items=self.many([node.key, node.value])))
+        else:
+            body.append(Other(items=[self.read(node.elt)]))
+        return Block(body=body, scoped=True)
+
+    _ListComp = _SetComp = _DictComp = _GeneratorExp = _comprehension
 
     def _AugAssign(self, node):
         return Other(items=[self.read(node.value)])
@@ -185,7 +267,7 @@ class Reader:
             if item.optional_vars is not None:
                 value = Assign(target=self.read(item.optional_vars), value=value)
             body.append(value)
-        return Other(items=body + self.many(node.body))
+        return Block(body=body + self.many(node.body), always=True)
 
     _AsyncWith = _With
 
@@ -214,7 +296,17 @@ class Reader:
             *zip(args.kwonlyargs, args.kw_defaults, strict=True),
             *((extra, None) for extra in (args.vararg, args.kwarg) if extra),
         ]
-        return [(arg.arg, self.read(value) if value else None) for arg, value in pairs]
+        extra = {args.vararg, args.kwarg}
+        return [
+            (
+                arg.arg,
+                self.typed(
+                    arg.annotation if arg not in extra else None,
+                    self.read(value) if value else None,
+                ),
+            )
+            for arg, value in pairs
+        ]
 
     def _FunctionDef(self, node):
         static = any(
@@ -227,6 +319,7 @@ class Reader:
             self.parameters(node.args),
             self.many(node.body),
             method=not static,
+            returns=self.typed(node.returns),
         )
         return Other(items=[*self.many(node.decorator_list), function])
 
@@ -251,8 +344,8 @@ def parse(source):
         warnings.simplefilter("ignore")
         try:
             return ast.parse(source), None
-        except SyntaxError as error:
-            line = error.lineno or 1
+        except (SyntaxError, ValueError) as error:
+            line = getattr(error, "lineno", None) or 1
         lines = source.split(b"\n")
         for _ in range(3):
             line = min(line, len(lines))
@@ -262,8 +355,8 @@ def parse(source):
                 line -= 1
             try:
                 return ast.parse(b"\n".join(lines[: line - 1])), line
-            except SyntaxError as error:
-                line = min(line - 1, error.lineno or 1)
+            except (SyntaxError, ValueError) as error:
+                line = min(line - 1, getattr(error, "lineno", None) or 1)
             if line < 2:
                 break
     return ast.Module([], []), 1
@@ -316,11 +409,14 @@ def takes_hash(algorithm, *places):
     return rule
 
 
-def _tls(asked, values):
+def _tls(asked, values, lowest=False):
     """Protocol versions that a call or setting names."""
     for name in asked.names(values):
+        if not name.startswith(("TLS", "SSL")):
+            continue
         if catalog.ALGORITHMS[name][0]:
-            asked.report(name)
+            more = lowest and name != "TLS 1.1"
+            asked.report(name, note=catalog.NEWER_TOO if more else None)
         else:
             _default(asked)
 
@@ -347,18 +443,22 @@ def _wrap_socket(asked):
 
 
 def _setting(asked):
-    _tls(asked, asked.value(0))
+    asked.api = f"ssl.SSLContext.{asked.api.rpartition('.')[2]}"
+    _tls(asked, asked.value(0), asked.api.endswith(".minimum_version"))
 
 
 def _ciphers(asked):
+    asked.api = "ssl.SSLContext.set_ciphers"
     for text in asked.texts(asked.value(0)):
         for named in catalog.suites(text):
             asked.found(named)
 
 
 def _groups(asked):
+    asked.api = f"ssl.SSLContext.{asked.api.rpartition('.')[2]}"
+    unclear = [Named(UNKNOWN, EXCHANGE)] if asked.owner else []
     for text in asked.texts(asked.value(0)):
-        for named in catalog.groups(text) or [Named(UNKNOWN, EXCHANGE)]:
+        for named in catalog.groups(text) or unclear:
             asked.found(named)
 
 
@@ -371,6 +471,7 @@ CLASSES = {
     "DH": f"{ASYMMETRIC}.dh.DHPrivateKey",
     "ECDSA": f"{ASYMMETRIC}.ec.EllipticCurvePrivateKey",
     "ECDH": f"{ASYMMETRIC}.ec.EllipticCurvePrivateKey",
+    "EC": f"{ASYMMETRIC}.ec.EllipticCurvePrivateKey",
     "Ed25519": f"{ASYMMETRIC}.ed25519.Ed25519PrivateKey",
     "Ed448": f"{ASYMMETRIC}.ed448.Ed448PrivateKey",
     "X25519": f"{ASYMMETRIC}.x25519.X25519PrivateKey",
@@ -418,15 +519,21 @@ def _pyca_key(purpose, verb):
             hashed += asked.names(value)
         if purpose != SIGNATURE:
             hashed = []
-        if owner and settled(owner, purpose):
-            named = "ECDSA" if owner.algorithm == "EC" else owner.algorithm
-            asked.api = f"{CLASSES.get(named, PYCA_KEY)}.{verb}"
+        known = bool(owner) and settled(owner, purpose)
+        algorithm = algorithm or (owner.algorithm if owner else None) or UNKNOWN
+        if known and owner.algorithm == UNKNOWN != algorithm:
+            # This call shows what an earlier one with the same key left open.
+            owner.algorithm = algorithm
+            for use in owner.uses:
+                use.algorithm, use.note = algorithm, catalog.note(algorithm, purpose)
+        asked.api = f"{CLASSES.get(algorithm, PYCA_KEY)}.{verb}"
+        if known:
             _weak(asked, hashed, purpose)
             return None
-        algorithm = algorithm or owner.algorithm or UNKNOWN
-        if algorithm in CLASSES:
-            asked.api = f"{CLASSES[algorithm]}.{verb}"
-        asked.signed(algorithm, purpose, hashed)
+        use = asked.signed(algorithm, purpose, hashed)
+        if owner:
+            # Later calls on this key belong to the same result.
+            owner.algorithm, owner.uses = algorithm, (use,)
         return None
 
     return rule
@@ -641,11 +748,28 @@ def _oqs(purpose):
 
 
 def _getattr(asked):
-    found = []
+    names, found, flow = asked.value(1), [], asked.flow
     for base in options(asked.value(0)):
-        for text in asked.texts(asked.value(1)):
-            found.append(asked.flow._field(base, text, asked.node))
-    return next((value for value in found if value is not None), None)
+        if isinstance(base, Ref) and flow.rules.library(base.name):
+            flow.cut(names)
+        for name in options(names):
+            if isinstance(name, Lit) and isinstance(name.value, str):
+                flow.mentioned.pop(id(name), None)
+                found.append(flow._field(base, name.value, asked.node))
+    value = merged(*found)
+    if isinstance(value, Many) and isinstance(names, Many) and names.picked:
+        return replace(value, picked=True)
+    return value
+
+
+def _entries(asked):
+    rows = asked.owner.values.items()
+    asked.flow.steps += len(rows)
+    if asked.api == "dict.values":
+        return Seq([value for _, (value, _) in rows])
+    if asked.api == "dict.keys":
+        return Seq([Lit(name) for name, _ in rows])
+    return Seq([Seq([Lit(name), value]) for name, (value, _) in rows])
 
 
 def _module(asked):
@@ -662,7 +786,8 @@ def _program(asked):
 
 def _hybrid_key(asked):
     """A named hybrid made of two keys. A key is a result only if it is used alone too."""
-    use = asked.found(Named("ML-KEM hybrid", EXCHANGE))
+    name = re.sub("(?:Private|Public)Key$", "", asked.api.rpartition(".")[2])
+    use = asked.found(catalog.post_quantum(name))
     for part in [o for value in asked.args for o in options(value)]:
         for inner in part.uses if isinstance(part, Thing) else ():
             inner.absorbed = not inner.purposes
@@ -759,7 +884,8 @@ PYCRYPTODOME = {
     "Crypto.Protocol.KDF.bcrypt": "bcrypt",
 }
 HPKE = {
-    **dict.fromkeys(("MLKEM768_X25519", "MLKEM1024_P384"), "ML-KEM hybrid"),
+    "MLKEM768_X25519": "MLKEM768-X25519",
+    "MLKEM1024_P384": "MLKEM1024-P384",
     **dict.fromkeys(("MLKEM768", "MLKEM1024"), "ML-KEM"),
     **{f"P{n}": f"P-{n}" for n in (256, 384, 521)},
     "X25519": "X25519",
@@ -769,6 +895,8 @@ DSA_SIZES = ("44", "65", "87")
 
 CALLS = {
     "builtins.getattr": _getattr,
+    "functools.partial": bound,
+    **{f"dict.{name}": _entries for name in ("keys", "values", "items")},
     "importlib.import_module": _module,
     "builtins.__import__": _module,
     **{
@@ -1065,9 +1193,43 @@ NAMES = {
     "OpenSSL.crypto.TYPE_RSA": "RSA",
     "OpenSSL.crypto.TYPE_DSA": "DSA",
 }
+TLS_METHODS = {
+    "set_ciphers": _ciphers,
+    "set_cipher_list": _ciphers,
+    "set_groups": _groups,
+    "set_ecdh_curve": _groups,
+}
 METHODS = {
-    verb: CALLS[f"{PYCA_KEY}.{verb}"]
-    for verb in ("sign", "verify", "encrypt", "decrypt", "exchange")
+    **{
+        verb: CALLS[f"{PYCA_KEY}.{verb}"]
+        for verb in ("sign", "verify", "encrypt", "decrypt", "exchange")
+    },
+    **TLS_METHODS,
+}
+TYPES = {
+    "ssl.SSLContext": ("ssl.SSLContext", None),
+    "OpenSSL.SSL.Context": ("ssl.SSLContext", None),
+    "Crypto.PublicKey.RSA.RsaKey": ("Crypto.key", "RSA"),
+    **{
+        f"{ASYMMETRIC}.{module}.{name}{half}Key": (PYCA_KEY, algorithm)
+        for module, name, algorithm in (
+            ("rsa", "RSA", "RSA"),
+            ("dsa", "DSA", "DSA"),
+            ("dh", "DH", "DH"),
+            ("ec", "EllipticCurve", "EC"),
+            ("ed25519", "Ed25519", "Ed25519"),
+            ("ed448", "Ed448", "Ed448"),
+            ("x25519", "X25519", "X25519"),
+            ("x448", "X448", "X448"),
+            *(("mlkem", f"MLKEM{size}", "ML-KEM") for size in KEM_SIZES),
+            *(("mldsa", f"MLDSA{size}", "ML-DSA") for size in DSA_SIZES),
+        )
+        for half in ("Private", "Public")
+    },
+    **{
+        f"{ASYMMETRIC}.types.{name}Types": (PYCA_KEY, None)
+        for name in ("PrivateKey", "PublicKey")
+    },
 }
 RULES = Rules(
     calls=CALLS,
@@ -1088,6 +1250,8 @@ RULES = Rules(
         *("passlib", "gnupg", "pgpy", "tlslite"),
     ),
     methods=METHODS,
+    settings={"minimum_version": _setting, "maximum_version": _setting},
+    types=TYPES,
     fluent=("cryptography.x509.Builder",),
     builtins={"getattr": "builtins.getattr", "__import__": "builtins.__import__"},
     renamed=(
@@ -1106,9 +1270,17 @@ WORDS = re.compile(
         sorted(
             {name.partition(".")[0] for name in RULES.libraries}
             | {"Cryptodome", "import_module", "__import__", "openssl"}
+            | set(TLS_METHODS)
         )
     ).encode()
 )
+
+
+def _repaired(content):
+    """The same text without bytes that Python refuses, so that the rest is read."""
+    if any(b"coding" in line for line in content.split(b"\n", 2)[:2]):
+        return content
+    return content.decode("utf-8", "replace").encode()
 
 
 def _silent(content):
@@ -1127,11 +1299,21 @@ def wants(path, head):
     )
 
 
+class PythonFlow(Flow):
+    """What Python does differently: the entries of a dict through its methods."""
+
+    def _field(self, base, name, node):
+        if isinstance(base, Rows) and name in ("keys", "values", "items"):
+            return Ref(f"dict.{name}", base)
+        return super()._field(base, name, node)
+
+
 def analyze(path, content):
+    written, content = content, _repaired(content)
     tree, broken = parse(content)
-    problem = BROKEN if broken else None
+    problem = BROKEN if broken or written != content else None
     if _silent(content):
         return Analysis(LANGUAGE, problem=problem)
-    flow = Flow(RULES)
+    flow = PythonFlow(RULES)
     uses = flow.run(Reader(content).many(tree.body))
     return Analysis(LANGUAGE, uses, flow.hints(), problem or flow.problem)
