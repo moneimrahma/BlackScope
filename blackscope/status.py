@@ -193,6 +193,17 @@ def _verify(folder, context, record):
             )
             return result
         record["report_sha256"] = digest(document)
+        if record["draft"] == "recorded":
+            try:
+                end = now()
+                if record["permission"]["state"] == "withdrawn":
+                    end = timestamp(load(folder / "revoked.json")["revoked"])
+                retention.check_draft(folder, context, document, end)
+            except UNREADABLE:
+                record["draft"] = "cannot be checked"
+                record["detail"] = (
+                    "The approval or education.md was changed, or another version wrote it. Do not share it."
+                )
     return result
 
 
