@@ -25,8 +25,10 @@ from .weakness_javascript_rules import RULES as TABLES
 from .weakness_units import (
     EVERY,
     NOTHING,
+    OAUTH,
     UNKNOWN,
     WITHIN,
+    WORKED_OUT,
     entry,
     more_than_dots,
     own_path,
@@ -421,6 +423,24 @@ def unwrapped(flow, unit, site, receiver, args, named):
     return found
 
 
+def came(flow, unit, site, receiver, args, named):
+    """req.get("Referer") is the page a visitor comes from, to which he may go back."""
+    texts = [i[1][1] for i in args[0][0] if i[1][0] == "const"] if args else []
+    if not texts or not all(str(t).lower() in ("referer", "referrer") for t in texts):
+        return None
+    base = "input", HEADER.kind, HEADER.what, "~node.request.headers"
+    clean = frozenset(("open-redirect",))
+    return {((), base, ("referer",), True, "", clean): ()}
+
+
+def answered(flow, unit, site, receiver, args, named):
+    """client.post(url, input).json() is what the other side answers."""
+    before = flow.solve(unit, flow.object(site))
+    given = [item[5] for item in before if item[1][0] in ("input", "param")]
+    # With nothing in it, this may be the request itself.
+    return {} if given and not args and all("handled" in e for e in given) else None
+
+
 def computed(flow, unit, site, receiver, args, named):
     """useMemo(() => x) is x."""
     found = {}
@@ -672,6 +692,12 @@ SPECIAL = {
     "*.spa": parsed("data"),
     "*.attempt": parsed(),
     # The language itself
+    **{
+        f"~{start}.{name}": came
+        for start in ("node.request", "koa.context", "koa.request", "hono.request")
+        for name in ("get", "header")
+    },
+    "*.json": answered,
     "require": loaded,
     "import": loaded,
     "URL": address,
@@ -785,8 +811,17 @@ def begins(flow, unit, site, argument, holds, depth):
         return frozenset(("begins with /",))
     if texts and not _visitors(given):
         fixed = all(re.match(r"[a-z]+://[^/]+/|/[^/]", text) for text in texts)
-        return INSIDE if fixed else NOTHING
-    return NOTHING if _visitors(given) or not given and not site.args else INSIDE
+        return _inside(flow, unit, site, depth) if fixed else NOTHING
+    if _visitors(given) or not given and not site.args:
+        return NOTHING
+    return _inside(flow, unit, site, depth)
+
+
+def _inside(flow, unit, site, depth):
+    """/files/../secret begins with /files, so a path has to be worked out before."""
+    value = _object(flow, unit, site, depth)
+    raw = any(i[1][0] == "input" and WORKED_OUT not in i[5] for i in value)
+    return INSIDE - {"path-traversal"} if raw else INSIDE
 
 
 FIRM = re.compile(r"/\^(?:https\??:|\(\?:https\??\)):?(?:\\/){2}[\w\\.-]+(?:\\/|\$)")
@@ -816,12 +851,19 @@ def settled(text):
         found |= {"ssrf", "open-redirect"}
     body, _, flags = text.rpartition("/")
     if body.startswith("/^") and "m" not in flags:
-        found |= own_path(body[2:].replace("\\/", "/"))
+        plain = re.sub(r"\\(.)", lambda m: "/" if m[1] == "/" else m[0], body[2:])
+        found |= own_path(plain)
     return frozenset(found)
 
 
 def _settled(texts):
-    return frozenset.intersection(*map(settled, texts)) if texts else NOTHING
+    return frozenset.intersection(*map(_harmless, texts)) if texts else NOTHING
+
+
+def _harmless(text):
+    """A space alone starts no second command and no markup."""
+    spaced = "command-injection", "xss"
+    return settled(text).union(spaced if strict_pattern(text.replace(" ", "")) else ())
 
 
 def matched(flow, unit, site, argument, holds, depth):
@@ -870,6 +912,15 @@ REFUSED = re.compile(
 )
 
 
+def says(name):
+    """sanitizeRedirect(x) and getSafeUrl(x)"""
+    found = GIVES_SAFE.match(name)
+    if not found:
+        return NOTHING
+    file = (found[1] or found[2]).lower() in ("path", "file")
+    return frozenset(("path-traversal",)) if file else AWAY
+
+
 def proves(flow, unit, kind, holds=None):
     """isSafeUrl(x) and assertPublicUrl(x). A name like checkUrl does not say whether
     true or false is the good answer, so both are taken."""
@@ -878,11 +929,7 @@ def proves(flow, unit, kind, holds=None):
         if holds == bool(REFUSED.search(name)):
             return NOTHING
     if not kind:
-        found = GIVES_SAFE.match(name)
-        if not found:
-            return NOTHING
-        file = (found[1] or found[2]).lower() in ("path", "file")
-        return frozenset(("path-traversal",)) if file else AWAY
+        return says(name)
     if ADDRESSED.match(name):
         return NOTHING if anywhere(flow, unit) else AWAY
     if PLACED.match(name):
@@ -939,6 +986,16 @@ PLACES = {
     "param": ("params",),
     "check": ("body", "query", "params"),
 }
+# The page a visitor comes from. Nobody but that page can send him back to it.
+BACK = {
+    f"~{start}.{name}": frozenset(("open-redirect",))
+    for start in ("node.request.headers", "koa.context.headers", "koa.request.headers")
+    for name in ("referer", "referrer")
+} | {
+    f"~{start}.{name}": frozenset((OAUTH,))
+    for start in ("node.request.query", "node.request.body", "koa.context.query")
+    for name in ("redirect_uri", "redirectUri")
+}
 NARROW = frozenset(
     "isUUID isInt isNumeric isAlphanumeric isAlpha isMongoId isIn isBoolean isDecimal "
     "isFloat isHexadecimal isISO8601 isDate isEmail toInt toFloat toBoolean toDate "
@@ -951,7 +1008,7 @@ def settles(flow, unit):
     found = flow.notes.get(("settled", unit.id))
     if found is not None:
         return found
-    found = flow.notes["settled", unit.id] = {}
+    found = flow.notes["settled", unit.id] = dict(BACK)
     for site in unit.sites:
         for start, names in _chain(flow, unit, site):
             for name in names if start in CHECKED else ():
@@ -1270,6 +1327,7 @@ RULES.proofs = PROOFS
 RULES.hands = HANDS
 RULES.proves = proves
 RULES.settles = settles
+RULES.says = says
 RULES.excused = excused
 RULES.passes = frozenset(
     "replace replaceAll concat join parse stringify format trim padStart padEnd render "

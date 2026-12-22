@@ -376,8 +376,8 @@ ADVICE = {
         HIGH,
         "Everybody who knows the address can use it.",
         "Check the sign-in inside every route that needs one",
-        "This route or action reads or changes private data, and no check of who is asking was seen.",
-        "A stranger who knows or guesses the address could read or change the data without an account.",
+        "This route or action reads or changes private data, starts a program or writes a file, and no check of who is asking was seen.",
+        "A stranger who knows or guesses the address could do the same without an account.",
         "Check the session on the server at the start of the route or action, or in one place that all private routes pass. Hiding a button or redirecting in the page is no protection, because the address can be called directly.",
         "Write down for each route who may use it: everybody, every signed-in person, or admins only.",
         (
