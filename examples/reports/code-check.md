@@ -183,7 +183,7 @@ Equal rank with steps 3 and 4. The order among them says nothing.
 
 - Stored data: decrypt it with the old key, encrypt it again in the new way, then remove the old copies, also in backups. Copies that somebody else already took cannot be repaired.
 - The protocol: ML-KEM is not a drop-in for RSA encryption or Diffie-Hellman. The receiver publishes a key, the sender gets a shared secret and a ciphertext, and sends the ciphertext along.
-- Sizes: a public key of ML-KEM-768 has 1184 bytes and its ciphertext 1088. RSA with 2048 bits has 256. Check columns, headers and message limits.
+- Sizes: the hybrid of ML-KEM-768 and X25519 has a public key of 1216 bytes and a ciphertext of 1120. ML-KEM-768 alone has 1184 and 1088. RSA with 2048 bits has 256. Leave room for the encrypted data and the 16 bytes of its check value as well. Base64 makes everything a third longer. Check columns, headers and message limits.
 - Everybody who sends to this key needs the new public key.
 - The real private key: its owner makes it outside the project and decides where it is kept and who has a copy. Whoever loses it loses the data.
 - If the same key also signs, make a separate key for signatures and plan that change as its own step.
@@ -198,7 +198,7 @@ Equal rank with steps 3 and 4. The order among them says nothing.
 
 **Library support:**
 
-- JavaScript and TypeScript: The ready hybrid is 'MLKEM768-X25519' in the Web Crypto of Node.js, from 24.22.0 and 26.10.0, still marked as in development. encapsulateBits gives a shared secret of 32 bytes for AES-256 and a ciphertext to send along. The functions are asynchronous, so the callers change too, and the TypeScript types may not know them yet. crypto.encapsulate with 'ml-kem-768' is ML-KEM alone, without the classical half, so it is not a replacement for the hybrid.
+- JavaScript and TypeScript: The ready hybrid is 'MLKEM768-X25519' in the Web Crypto of Node.js, from 24.22.0 and 26.10.0, still marked as in development. encapsulateBits gives a shared secret of 32 bytes for AES-256 and a ciphertext to send along. The functions are asynchronous, so the callers change too. The TypeScript types may not know them yet. If the type check fails, declare encapsulateBits and decapsulateBits for SubtleCrypto in a .d.ts file of the project, and do not turn the check off. This is not the HPKE format, so the Python package cryptography cannot open what it makes. If two languages share the data, choose a library that does HPKE in both and test it first. crypto.encapsulate with 'ml-kem-768' is ML-KEM alone, without the classical half, so it is not a replacement for the hybrid.
 
 **Places:** 1 use
 
@@ -293,7 +293,7 @@ Not ranked. Do it when it helps you with another step.
 
 **Start with:** Follow the key from the place shown to where it is used. Write down whether it encrypts, agrees on a key or signs, and for how long that matters.
 
-**How to check the change:** Scan again after the code shows the use. If the scan still cannot see it, keep the answer in your findings record: blackscope findings confirm FINDINGS\_ID ITEM --by NAME --reason 'what the key is for' --evidence REFERENCE
+**How to check the change:** Scan again after the code shows the use. If the scan still cannot see it, keep the answer in a findings record. Make it first with blackscope findings init and findings import, as docs/crypto-scan.md shows under Track a fix. The items there have their own IDs, which begin with F-. blackscope findings show FINDINGS\_ID ITEM names the file. Then: blackscope findings confirm FINDINGS\_ID ITEM --by NAME --reason 'what the key is for' --evidence REFERENCE
 
 **What else must change:**
 
