@@ -168,6 +168,23 @@ class Scorer(unittest.TestCase):
             self.pair(self.tasks()["redaction"]["useful text kept"]), (0, 1)
         )
 
+    def test_escaped_secret_is_still_a_leak(self):
+        row = self.labels["scenarios"][0]["secrets"][0]
+        file = self.inputs["scenarios"][0]["files"][0]
+        for name, secret, shown in (
+            ("card", "5105-1051-0510-5100", r"5105\-1051\-0510\-5100"),
+            ("email", "a.b.c.d.e@staff.example", r"a\.b\.c\.d\.e\@staff\.example"),
+            ("assignment", "a&b<c>d&e", "a&amp;b&lt;c&gt;d&amp;e"),
+        ):
+            row |= {"class": name, "text": secret}
+            file["document"]["findings"][0]["title"] = secret
+            for text, removed in ((shown, 0), (r"\[redacted\]", 1)):
+                results = copy.deepcopy(self.results)
+                results["scenarios"]["small"]["surfaces"]["markdown"].append(text)
+                tasks = score.score(self.inputs, self.labels, results)["tasks"]
+                removal = tasks["redaction"]["secrets removed"]
+                self.assertEqual(self.pair(removal), (removed, 1), text)
+
     def test_partial_mail_and_key(self):
         mail = "runa.oyelaran+may@staff.example"
         self.assertTrue(score.survives("email", mail, "from runa.oyelaran+[mail]"))

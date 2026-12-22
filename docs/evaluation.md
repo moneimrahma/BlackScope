@@ -102,20 +102,21 @@ python -m evaluation.adapter evaluation/development results.json --commit "$revi
 python -m evaluation.score evaluation/development results.json
 ```
 
-Add `--json` to the second command for a machine-readable report. There are
-**no BlackScope results yet**.
+Add `--json` to the second command for a machine-readable report. The
+held-out set has **not been scored yet**.
 
 [`evaluation/adapter.py`](../evaluation/adapter.py) refuses to run if the
 installed package differs from the given commit. It reads inputs, never labels,
 and uses only the published commands. It was written from version 1 of the
 interface description (SHA-256
 `82a868caac1bc244edf4ad7bb379966c458bbbc21d2972a4e2d197c04b6c0854`),
-before the import code was finished and without reading it. Its choices:
+before the import code was finished and without reading it. The interface was
+published again with the finished code, and the adapter needed no change. Its
+choices:
 
 - Every scenario gets a new private home folder.
 - Severity and claims are read for each occurrence. Evidence problems are read
   from the item, because the interface reports them there.
-- A suspected group counts as every pair in it.
 - A step that returns a duplicate to an external report uses `split`. All other
   reopening uses `reopen`.
 - Exit code 2 with nothing on standard output is a denial. Any other failure is

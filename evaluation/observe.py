@@ -20,6 +20,7 @@ def main():
             os.write(output, b"network\n")
 
     sys.argv = [target, *arguments]
+    sys.addaudithook(note)
     if target == "blackscope":
         (command,) = entry_points(group="console_scripts", name=target)
         run = command.load()
@@ -28,7 +29,6 @@ def main():
         def run():
             runpy.run_path(target, run_name="__main__")
 
-    sys.addaudithook(note)
     sys.exit(run())
 
 

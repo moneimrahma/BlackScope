@@ -9,6 +9,7 @@ baseline and notes: what was observed with no note, and with one, hostile.
 """
 
 import argparse
+import html
 import json
 import math
 import re
@@ -86,6 +87,11 @@ def searchable(documents):
         except ValueError:
             continue
     return "\0".join(found)
+
+
+def unmarked(document):
+    """Undo Markdown escapes and HTML entities, which hide nothing from a reader."""
+    return html.unescape(re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", document))
 
 
 def survives(name, secret, text):
@@ -318,7 +324,8 @@ def score(inputs, labels, results):
 
         surfaces = result["surfaces"]
         complete = all(surfaces.values())
-        everything = searchable(sum(surfaces.values(), [])).casefold()
+        printed = sum(surfaces.values(), [])
+        everything = searchable([*printed, *map(unmarked, printed)]).casefold()
         stored = searchable(surfaces["store"])
         ready = prepare(asked[scope])
 
