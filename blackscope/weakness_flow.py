@@ -77,6 +77,7 @@ def together(first, second):
     merged.plain = first.plain | second.plain
     merged.passes = first.passes | second.passes
     merged.proves = first.proves or second.proves
+    merged.excused = first.excused or second.excused
     merged.starts = first.starts or second.starts
     return merged
 
@@ -453,7 +454,15 @@ class Flow:
         text = ".".join(whole)
         called = text.endswith("()")
         target = self.project.resolve(unit.id[0], text.removesuffix("()"))
-        if target is None:
+        if target is None and path and self.at_home(unit.id[0], name):
+            # The file it comes from does not say what this part of it is.
+            target, found = self.project.resolve(unit.id[0], name), False
+            for item in self.own(target, path, called, depth) if target else ():
+                found = True
+                yield item
+            if not found:
+                yield entry(("name", "?." + path[-1]))
+        elif target is None:
             full = self.named(rules, name, path)
             yield entry(self.source(rules, full, unit))
         elif target.path is None:
@@ -461,6 +470,13 @@ class Flow:
             yield entry(self.source(rules, full, unit))
         else:
             yield from self.own(target, rest, called, depth)
+
+    def at_home(self, path, name):
+        """Whether a name is imported from another file of the project."""
+        module = self.project.names.modules.get(path)
+        if module is None or name not in module.imported:
+            return False
+        return self.project.names.locate(path, module.imported[name][0]) is not None
 
     def own(self, target, rest, called, depth):
         """A definition of the project: a function, a class, a method or a variable."""
@@ -949,6 +965,9 @@ class Flow:
         for sink in sinks or ():
             if not self.applies(sink, args, named):
                 continue
+            excused = self.language(unit).excused
+            if excused and excused(self, unit, site, sink):
+                continue
             place = Step(unit.id[0], site.line, sink.what)
             for spec in sink.args:
                 for item, trail in self.argument(sink, spec, args, named).items():
@@ -1019,6 +1038,8 @@ class Flow:
         found = {}
         for value in values:
             for item, trail in value.items():
+                if path and path[0][:1] == "$" and item[0][:1] != (path[0],):
+                    continue  # only an operator that is written there
                 outer = (), None, tuple(path), True, "", NOTHING
                 for one in self.compose(outer, item):
                     if not one[0]:

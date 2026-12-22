@@ -75,6 +75,11 @@ WRITTEN = ("const", "unit", "class", "pattern")
 # Fields of a parsed address, and what a test of them makes safe.
 HOSTS = frozenset(("netloc", "hostname", "host", "origin"))
 HOSTED = frozenset(("ssrf", "open-redirect"))
+SAME_TEXT = frozenset(
+    "toLowerCase toUpperCase trim toString String resolve normalize join relative "
+    "decodeURIComponent decodeURI URL parse basename dirname realpath realpathSync "
+    "replace slice".split()
+)
 BEHIND_HOST = frozenset(("searchParams", "pathname", "search", "hash"))
 
 
@@ -455,7 +460,29 @@ class Body:
         found.bases = [base for base in bases if base]
         return frozenset((entry(("class", path, name)),))
 
+    def maker(self, node, name):
+        """An old class: function Store(db) { this.find = ... }, called with new."""
+        if self.builder.language == "python" or not name or not name[0].isupper():
+            return None
+        if not any(
+            isinstance(item, Assign)
+            and isinstance(item.target, Attr)
+            and isinstance(item.target.base, Name)
+            and item.target.base.name == "this"
+            for item in node.body
+        ):
+            return None
+        kind = self.builder.path, name
+        unit = self.closure(node, owner=kind)
+        found = self.builder.classes.setdefault(name, Kind(name, node.line or 1))
+        found.methods.setdefault("constructor", unit.id)
+        return frozenset((entry(("class", *kind)),))
+
     def define(self, node):
+        made = self.maker(node, node.name)
+        if made:
+            self.set_name(node.name, made)
+            return self.sites[id(node)]
         known = self.sites.get(id(node))
         if known is None:
             known = self.closure(node)
@@ -504,7 +531,26 @@ class Body:
     def _assign(self, node):
         if node.keeps:
             return
-        self.store(node.target, self.value(node.value), node.value)
+        value = None
+        if isinstance(node.value, Function):
+            value = self.maker(node.value, (dotted(node.target) or "").split(".")[-1])
+        if value is None:
+            value = self.value(node.value)
+        self.store(node.target, value, node.value)
+        self.prototype(node, value)
+
+    def prototype(self, node, value):
+        """Store.prototype.find = function () {...}"""
+        parts = (dotted(node.target) or "").split(".")
+        if len(parts) != 3 or parts[1] != "prototype":
+            return
+        kind = self.builder.classes.get(parts[0])
+        for one in value if kind else ():
+            if one[1][0] == "unit":
+                unit = self.builder.units[one[1][1][1]]
+                kind.methods.setdefault(parts[2], unit.id)
+                if unit.owner is None and "this" not in unit.params:
+                    self.shift(unit, (self.builder.path, parts[0]))
 
     def _return(self, node):
         value = self.value(node.value) if node.value is not None else NOTHING
@@ -635,7 +681,14 @@ class Body:
     def label(self, node, labels, depth=0):
         """From here on this variable, and what it was made from, has these labels."""
         found = self.key(node)
-        if found is None or self.env is None:
+        if self.env is None:
+            return
+        script = self.builder.language != "python"
+        if found is None:
+            # if (ALLOWED.includes(x.trim())) says something about x.
+            for source in self.origins(node, None) if script and depth < 3 else ():
+                if self.key(source):
+                    self.label(source, labels, depth + 1)
             return
         name, path = found
         if path and path[-1] in HOSTS:
@@ -651,6 +704,8 @@ class Body:
             self.env[name] = put_path(value, path, cleaned(inner, labels))
         else:
             self.env[name] = cleaned(value, labels)
+        if script and path and path[-1] not in HOSTS:
+            return  # a field says nothing about what the object was looked up with
         for source in self.derived.get(name, ()) if depth < 3 else ():
             self.label(source, labels, depth + 1)
 
@@ -856,12 +911,20 @@ class Body:
                 continue
             if isinstance(node, Call):
                 found.append(node)
+                if self.builder.language != "python" and not self.keeps(node):
+                    continue
                 if isinstance(node.func, Attr):
                     waiting.append(node.func.base)
                 waiting += node.args
             else:
                 waiting += children(node)
         return found
+
+    @staticmethod
+    def keeps(node):
+        """Whether the result of a call is still the same text, in another form."""
+        name = node.func.name if isinstance(node.func, (Name, Attr)) else ""
+        return name in SAME_TEXT
 
     def set_field(self, target, value):
         if isinstance(target, Index):

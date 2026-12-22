@@ -123,6 +123,9 @@ class Rules:
     # proves(name of a function of the project, "test" or "done", results): the rules
     # that a check settles by its name alone, such as isPrivateAddress.
     proves: object = None
+    # excused(flow, unit, site, sink): whether something else at this place makes the
+    # call harmless, such as a content type that is no page.
+    excused: object = None
 
 
 # A detector can add to the rules of the engine without a flow of its own. It has a dict
