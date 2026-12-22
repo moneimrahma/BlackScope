@@ -92,7 +92,8 @@ def wants(path, head):
     return False  # weakness_registry gives it every file of a known language
 
 
-# Test code has no visitors, unless it has a server of its own.
+# Tests have no visitors, unless they have a server of their own. What only lies in a
+# folder for tests can still be used by other code.
 SERVES = re.compile(
     rb"@(?!mock|pytest)[\w.]+\.(?:route|get|post|put|patch|delete|websocket|api_route)\(|"
     rb"def \w+\((?:self, )?request\b|"
@@ -102,8 +103,16 @@ SERVES = re.compile(
 )
 
 
+NAMED = re.compile(
+    r"(?:.*/)?(?:test_[^/]*|[^/]*_test\.py|tests\.py|conftest\.py|"
+    r"[^/]*\.(?:test|spec)\.[cm]?[jt]sx?|__tests__/.*)"
+)
+
+
 def read(file):
-    if file.language not in rules() or file.test and not SERVES.search(file.content):
+    if file.language not in rules():
+        return None
+    if file.test and NAMED.fullmatch(file.path) and not SERVES.search(file.content):
         return None
     if file.language in weakness_code.LINK:
         return file.code()
@@ -1150,8 +1159,9 @@ class Flow:
                     found["unit", method] = entry(base)
                 else:
                     found["name", "?." + path[-1]] = before
-            elif base[0] == "new" and path:
-                method = self.method(base[1:], path[0]) if len(path) == 1 else None
+            elif base[0] == "new":
+                name = path[0] if path else "__call__"
+                method = self.method(base[1:], name) if len(path) < 2 else None
                 if method:
                     found["unit", method] = before
                 elif len(path) == 1:
@@ -1470,7 +1480,16 @@ class Flow:
                         if source:
                             self.depended(item[1][1], source, rules)
                         some = self.enter(unit, site, item[1][1], None, [], {})
-                        result.update(some)
+                        for one, trail in some.items():
+                            at = one[0][1:] if one[0][:1] == (EVERY,) else one[0]
+                            add(result, (at, *one[1:]), trail)  # it can yield it
+                    elif item[1][0] == "new" and not item[2]:
+                        made = self.method(item[1][1:], "__call__")
+                        if source and made:
+                            self.depended(made, source, rules)
+                            own = {entry(item[1]): ()}
+                            some = self.enter(unit, site, made, own, [], {})
+                            result.update(some)
                     elif item[1][0] == "class":
                         made = self.method(item[1][1:], "__init__")
                         if source and made:

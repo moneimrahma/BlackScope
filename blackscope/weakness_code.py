@@ -300,6 +300,10 @@ class Rest(str):
     """The name of a parameter that takes all further arguments."""
 
 
+class Yield(Other):
+    """yield x, which is what a caller gets one after the other."""
+
+
 class PythonReader(crypto_python.Reader):
     """marks: what stands in Annotated[...] behind the type of a parameter."""
 
@@ -393,6 +397,11 @@ class PythonReader(crypto_python.Reader):
         if not marks:
             return found
         return Decorated(*self.at(node), marks, found)
+
+    def _Yield(self, node):
+        return Yield(*self.at(node), [self.read(node.value)] if node.value else [])
+
+    _YieldFrom = _Yield
 
     def _FunctionDef(self, node):
         found = super()._FunctionDef(node).items[-1]

@@ -59,6 +59,7 @@ from .weakness_code import (
     Results,
     Spread,
     Tagged,
+    Yield,
     children,
     dotted,
     is_exports,
@@ -183,6 +184,10 @@ def tidy(unit, same):
     for table in (unit.vars, unit.defaults):
         for name, value in table.items():
             table[name] = ordered(value)
+    unit.words = one(unit.words)
+    for table in (unit.done, unit.holds):
+        for key, labels in table.items():
+            table[key] = one(labels)
     for number, values in unit.marks.items():
         unit.marks[number] = [ordered(value) for value in values]
     for name in ("defaults", "types", "vars", "holds", "done", "lines", "marks"):
@@ -487,11 +492,11 @@ class Body:
 
     def run(self, body):
         self.hoist(body)
-        self.unit.words = frozenset(
+        self.unit.words = NOTHING | {
             node.value
             for node in body
             if isinstance(node, Const) and node.value in ("use server", "use client")
-        )
+        }
         self.statements(body)
         if self.env is not None:
             self.exits.append(self.env)
@@ -1447,6 +1452,13 @@ class Body:
     def _name(self, node):
         return self.look(node.name)
 
+    def _yield(self, node):
+        for item in node.items:
+            value = {((EVERY, *e[0])[:MAX_PATH], *e[1:]) for e in self.value(item)}
+            self.unit.returns = union(self.unit.returns, value)
+            self.unit.lines.setdefault(self.unit.id, item.line or self.unit.line)
+        return NOTHING
+
     def _attr(self, node):
         return self.part(node, self.value(node.base))
 
@@ -1841,6 +1853,7 @@ STATEMENTS = {
     Import: _nothing,
     Outward: _nothing,
     Export: _export,
+    Yield: Body._yield,
 }
 VALUES = {
     Const: Body._const,
@@ -1870,6 +1883,7 @@ VALUES = {
     Call: Body._call,
     Aimed: Body._call,
     Awaited: Body._call,
+    Yield: Body._yield,
 }
 
 
