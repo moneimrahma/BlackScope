@@ -2041,4 +2041,25 @@ def me():
 def other(id):
     db.execute("UPDATE invoices SET editor = %s WHERE id = %s", (current_user.id, id))
     return ""
+##### koa-jwt in front of a route|S
+=== app.js
+const app = require("express")();
+const koaJwt = require("koa-jwt");
+app.delete("/a/:id", koaJwt({ secret: process.env.S }), async (req, res) => {
+  await Invoice.destroy({ where: { id: req.params.id, userId: req.user.id } });
+  res.end();
+});
+app.get("/size", async (req, res) => {
+  require("child_process").exec("wc " + req.query.name);
+  res.end();
+});
+##### a page that keeps who came by|S?
+=== app.js
+const app = require("express")();
+const { requireAuth } = require("./auth");
+app.get("/mine", requireAuth, async (req, res) => res.json(await prisma.invoice.findMany({ where: { userId: req.user.id } })));
+app.get("/open/:id", async (req, res) => {
+  await prisma.invoice.create({ data: { id: req.params.id } });
+  res.end();
+});
 """

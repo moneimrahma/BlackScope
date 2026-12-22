@@ -289,7 +289,7 @@ def _sign_in(facts, owned, has_sign_in, near=()):
             sure = operation.kind != CREATE and (level or operation.by_request)
             # Reading a page may tidy up, but then nobody chooses what is changed.
             if facts.method in ("GET", "PAGE"):
-                sure = operation.by_request and (level or operation.kind == DELETE)
+                sure &= operation.by_request and (level or operation.kind != UPDATE)
         sure = bool(sure and has_sign_in)
         rank = not sure, ORDER[operation.kind]
         if best is None or rank < best[0]:

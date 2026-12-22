@@ -2288,12 +2288,15 @@ class App:
                         scoped.append(query)
         # An id that was looked up together with one that the visitor may use is his too.
         allowed = {name for query in scoped for name in query.asked}
-        links = [q.asked for q in seen.queries if q.kind == READ] + [*seen.links]
-        for _ in links:
-            more = {name for link in links if link & allowed for name in link}
-            if more <= allowed:
-                break
-            allowed |= more
+        links = {}
+        for link in (*(q.asked for q in seen.queries if q.kind == READ), *seen.links):
+            for name in link:
+                links.setdefault(name, []).append(link)
+        waiting = [*allowed]
+        while waiting:
+            for link in links.pop(waiting.pop(), ()):
+                waiting += link - allowed
+                allowed |= link
         named = all(query.asked for query in scoped)
         for query, operation in noted:
             for other in scoped:
