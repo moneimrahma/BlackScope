@@ -76,8 +76,7 @@ This page lists the important limits in one place. Each links to the detail.
 ## What the tests do not show
 
 - HTTPS collection is tested with local sockets and made-up DNS answers. Public DNS,
-  routing and real servers are not. No test covers the final check that the
-  connected address is the one that was resolved.
+  routing and real servers are not.
 - The [findings evaluation](evaluation.md#results) had no misses, but the same AI
   model wrote the cases and the code, no person labeled them, and the set is now
   public. It measures handling of imported findings, not finding them.

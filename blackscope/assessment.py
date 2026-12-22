@@ -527,15 +527,7 @@ def report_context(evidence):
 
 
 def report(evidence, *, mock=False):
-    items = sorted(
-        findings(evidence, mock=mock),
-        key=lambda item: (
-            item["severity"] != "low",
-            not item["context"],
-            item["confidence"] != "medium",
-            item["rule"],
-        ),
-    )
+    items = sorted(findings(evidence, mock=mock), key=guidance.urgency)
     count = len(evidence["controls"])
     summary = (
         f"{len(items)} marker gaps across {count} controls from one HTTPS response."

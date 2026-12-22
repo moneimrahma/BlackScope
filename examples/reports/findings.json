@@ -1,10 +1,9 @@
 {
   "expires": "2035-01-01T00:00:00Z",
-  "generated": "2026-01-05T09:15:00Z",
+  "generated": "2026-01-05T09:16:00Z",
   "imports": [
     {
       "at": "2026-01-05T09:05:00Z",
-      "file_sha256": "d6185a70bd2ba7c2de2882cadcf4b78f6f35c7e1db59631dfaf7e47c6a294610",
       "findings": 3,
       "format": "blackscope",
       "ignored": {
@@ -24,7 +23,6 @@
     },
     {
       "at": "2026-01-05T09:06:00Z",
-      "file_sha256": "73d05c42a8b328fa8edcc17929e973805dc20cde9aedee38b916536589a46770",
       "findings": 2,
       "format": "sarif",
       "ignored": {
@@ -78,7 +76,7 @@
         },
         {
           "action": "confirm",
-          "at": "2026-01-05T09:10:00Z",
+          "at": "2026-01-05T09:11:00Z",
           "by": "Ann Lee",
           "evidence": [
             "evidence/ex-1-notes.txt"
@@ -90,7 +88,7 @@
         },
         {
           "action": "claim-fixed",
-          "at": "2026-01-05T09:12:00Z",
+          "at": "2026-01-05T09:13:00Z",
           "by": "Bo Kim",
           "evidence": [],
           "from": "confirmed",
@@ -100,7 +98,7 @@
         },
         {
           "action": "close",
-          "at": "2026-01-05T09:14:00Z",
+          "at": "2026-01-05T09:15:00Z",
           "by": "Cy Fox",
           "evidence": [
             "retest/ex-1.txt"
@@ -253,7 +251,7 @@
         },
         {
           "action": "needs-evidence",
-          "at": "2026-01-05T09:11:00Z",
+          "at": "2026-01-05T09:12:00Z",
           "by": "Ann Lee",
           "evidence": [],
           "from": "external-report",
@@ -330,7 +328,7 @@
         },
         {
           "action": "duplicate",
-          "at": "2026-01-05T09:09:00Z",
+          "at": "2026-01-05T09:10:00Z",
           "by": "Ann Lee",
           "evidence": [],
           "from": "external-report",
@@ -374,15 +372,16 @@
   ],
   "limits": [
     "Imported findings are reports from their source. BlackScope did not discover, test or reproduce them.",
+    "BlackScope records evidence references as typed. It does not open them or check that they exist.",
     "Reviewer names are local attestations, not authenticated identities.",
-    "Closure records a different named reviewer's decision, not proof that a fix works.",
+    "Closure records a decision under a second name. It does not prove that a fix works or that two people were involved.",
     "An item missing from a later file is not present in that file. It is not fixed.",
     "The history detects accidental or partial changes. It is not tamper proof.",
     "Redaction does not recognize personal names, postal addresses, free-form confidential facts, encoded secrets or secrets described in prose."
   ],
   "organization": "Workshop Example",
   "record_id": "00000000000000000000000000000001",
-  "revision": "2ada45a708e2a5411cb2219c237bd32ad777d53c89f093f149c919ec1ba89b8f",
+  "revision": 7,
   "schema": "blackscope-findings-report/1",
   "summary": {
     "awaiting_independent_review": [],
