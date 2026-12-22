@@ -640,6 +640,11 @@ class SupabaseTests(unittest.TestCase):
         self.check(
             closed + default.format("grant", "to") + self.MAKE, expected=[missing]
         )
+        for start in ("in schema app", "", "for role someone in schema public"):
+            other = closed.replace("in schema public", start)
+            self.check(other + self.MAKE, expected=[missing])
+        owner = closed.replace("in schema", "for role postgres in schema")
+        self.check(owner + self.MAKE)
         both = self.MAKE + "revoke all on notes, public.other from anon, authenticated;"
         self.check(both + "grant select on public.notes to service_role;")
         self.check(both + "grant select on public.notes to anon;", expected=[missing])
@@ -760,6 +765,21 @@ class SupabaseTests(unittest.TestCase):
         away = "revoke select on people from anon, authenticated;"
         self.check(make + away)
         self.check(make + away + "grant select (id, name) on people to anon;")
+        name = "grant select (id) on people to {};"
+        self.check(
+            make
+            + away
+            + name.format("service_role")
+            + "grant select on people to anon;",
+            expected=[(1, *maybe[0][1:])],
+        )
+        self.check(
+            make
+            + away
+            + name.format("authenticated")
+            + "grant select (email) on people to anon;",
+            expected=[(1, *maybe[0][1:])],
+        )
         self.check(
             make + away + "grant select (id, email) on people to anon;",
             expected=[(1, *maybe[0][1:])],

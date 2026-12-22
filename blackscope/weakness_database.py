@@ -166,6 +166,7 @@ class Table:
     switched_off: tuple | None = None
     policies: dict = field(default_factory=dict)
     personal: bool = False  # a column such as email
+    hidden: bool = False  # visitors got rights to other columns only
 
 
 @dataclass(slots=True)
@@ -193,7 +194,7 @@ class Database:
 
     def __init__(self, exposed=("public",), budget=None):
         self.budget = budget or Budget()
-        self.closed = frozenset()  # roles that get nothing from new tables
+        self.closed = {}  # schema to the roles that get nothing from its new tables
         self.exposed = frozenset(exposed)
         self.tables, self.views, self.buckets = {}, {}, []
         self.schema, self.automatic, self.loops = "public", False, False
@@ -299,8 +300,8 @@ class Database:
                         self.at(parts[0]),
                         secured=self.automatic,
                         personal=self._personal(parts),
-                        unread=self.closed,
-                        kept_from=self.closed,
+                        unread=self.closed.get(name.partition(".")[0], frozenset()),
+                        kept_from=self.closed.get(name.partition(".")[0], frozenset()),
                     )
         elif kind == "policy":
             self._policy(parts, index)
@@ -409,12 +410,26 @@ class Database:
         elif kind == "table":
             self._alter_table(parts, index)
         elif kind == "default" and "tables" in parts and "all" in parts:
-            # What new tables grant from now on.
-            roles = VISITORS & {str(t) for t in parts}
-            if "revoke" in parts:
-                self.closed |= roles
-            elif "grant" in parts:
-                self.closed -= roles
+            self._defaults([str(t) for t in parts])
+
+    def _defaults(self, parts):
+        """What new tables grant from now on.
+
+        Supabase grants the rights in the schema and for the role postgres, so only a
+        statement for both takes them away. Migrations run as postgres.
+        """
+        word = next((w for w in parts if w in ("revoke", "grant")), None)
+        head = parts[: parts.index(word)] if word else []
+        if "schema" not in head:
+            return
+        if "for" in head and "postgres" not in head[head.index("for") :]:
+            return
+        names = head[head.index("schema") + 1 :]
+        if "for" in names:
+            names = names[: names.index("for")]
+        for name in set(names) - {","}:
+            old, roles = self.closed.get(name, frozenset()), VISITORS & set(parts)
+            self.closed[name] = old | roles if word == "revoke" else old - roles
 
     def _alter_table(self, parts, index):
         index = self.after(parts, index, "if", "exists")
@@ -494,8 +509,11 @@ class Database:
                 entry.unread |= roles if reading else set()
                 entry.kept_from |= roles if everything else set()
             else:
-                if harmless and entry.unread == VISITORS and isinstance(entry, Table):
-                    entry.personal = False
+                if roles and reading and isinstance(entry, Table):
+                    if not harmless:
+                        entry.hidden = False
+                    elif entry.unread == VISITORS:
+                        entry.hidden = True
                 entry.unread -= roles if reading else set()
                 entry.kept_from -= roles
 
@@ -643,7 +661,10 @@ def judged(database):
                     if policy.command == "select" and away == VISITORS:
                         continue
                     spot = _policy_spot(
-                        name, policy, guarded or away == VISITORS, table.personal
+                        name,
+                        policy,
+                        guarded or away == VISITORS,
+                        table.personal and not table.hidden,
                     )
                     if spot:
                         yield policy.place[0], spot, short
