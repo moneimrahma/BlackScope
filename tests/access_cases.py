@@ -1611,4 +1611,50 @@ const db = new PrismaClient();
 export class PeopleController {
   @Delete("users/:id") remove(@Param("id") id: string) { return db.invoice.delete({ where: { id } }); }
 }
+
+##### a decorator that nobody can follow to the end|S S
+=== main.py
+from functools import partial, wraps
+from flask import Flask, request, abort
+from flask_login import login_required
+app = Flask(__name__)
+class Line:
+    def guard(self, spec):
+        def decorator(view):
+            @wraps(view)
+            def inner(*args, **kwargs): return self.run(spec, partial(view, *args, **kwargs))
+            return inner
+        return decorator
+    def run(self, spec, call):
+        if not spec.fits(request.headers.get("X-Pass")): raise Refused()
+        return call()
+line = Line()
+def endpoint(*, op): return line.guard(Spec(op))
+def by_key(view): return needs_key(view)
+def needs_key(view):
+    @wraps(view)
+    def inner(*args, **kwargs):
+        if request.headers.get("X-Key") != config.SERVER_KEY: abort(401)
+        return view(*args, **kwargs)
+    return inner
+def counted(view):
+    @wraps(view)
+    def inner(*args, **kwargs):
+        numbers.append(1)
+        return view(*args, **kwargs)
+    return inner
+@app.get("/me")
+@login_required
+def me(): return "you"
+@app.delete("/a/invoices/<int:key>")
+@endpoint(op="x")
+def a(key): Invoice.query.filter_by(id=key).delete()
+@app.delete("/b/invoices/<int:key>")
+@by_key
+def b(key): Invoice.query.filter_by(id=key).delete()
+@app.delete("/c/invoices/<int:key>")
+@counted
+def c(key): Invoice.query.filter_by(id=key).delete()
+@app.delete("/d/invoices/<int:key>")
+def d(key): Invoice.query.filter_by(id=key).delete()
 """

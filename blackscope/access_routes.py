@@ -2148,7 +2148,7 @@ class App:
                 return
             value = flow.value(node, names)
         if value is not None:
-            if names_a_decorator(value):
+            if names_a_decorator(value, isinstance(guard, tuple)):
                 # A decorator gets the route and returns what runs instead of it.
                 inner = Value(
                     made=Function(1, 1, "route", []),
@@ -2159,7 +2159,8 @@ class App:
                 made = self.flow.enter(
                     value, [inner], {}, value.made, value.path[-1] if value.path else ""
                 )
-                if isinstance(made.made, Function) and made.made is not inner.made:
+                runs = isinstance(made.made, Function) and made.made is not inner.made
+                if runs:
                     given = {"kwargs": chosen("kwargs"), "request": request()}
                     flow.enter(
                         replace(made, given=given),
@@ -2168,6 +2169,15 @@ class App:
                         made.made,
                         value.path[-1] if value.path else "",
                     )
+                lost = not runs and made.made is not inner.made
+                name = value.path[-1] if value.path else ""
+                if (
+                    not any(getattr(seen, flag) for flag in FLAGS)
+                    and not HARMLESS.fullmatch(name)
+                    and (lost or seen.cut or seen.refused and seen.reads)
+                ):
+                    # It may refuse the request, and nothing shows why.
+                    seen.unsure = True
                 return
             made = value.made
             asks = value.path[-1:] == ("has_permission",)
@@ -2481,12 +2491,15 @@ def wires(node):
     return text is None or not text or text[0] in "/*:"
 
 
-def names_a_decorator(value):
-    """Whether a Python function takes a function and gives back another one."""
+def names_a_decorator(value, above):
+    """Whether a Python function takes a function and gives back another one. above: it
+    stands as a decorator, also if it only hands the function to another decorator."""
     made = value.made
     if not isinstance(made, Function) or value.unit is None or not value.unit.python:
         return False
-    return len(made.parameters) == 1 and any(isinstance(n, Function) for n in made.body)
+    return len(made.parameters) == 1 and (
+        above or any(isinstance(n, Function) for n in made.body)
+    )
 
 
 def join(prefix, pattern):

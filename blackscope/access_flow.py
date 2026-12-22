@@ -397,6 +397,7 @@ class Seen:
         self.enough = False  # around this call it is known that something may check
         self.scopes = []  # counts that look for the user and an id together
         self.handed = False  # the whole request goes to something that is not shown
+        self.reads = False  # something here looks at the request
 
     def take(self, other):
         """Add what was seen somewhere in front of this route."""
@@ -408,6 +409,7 @@ class Seen:
         self.addresses |= other.addresses
         self.scopes += other.scopes
         self.handed |= other.handed
+        self.reads |= other.reads
 
     def add(self, other, copies):
         """Add what was seen in a call. copies: None, or the queries copied so far."""
@@ -852,6 +854,7 @@ class Flow:
         path = (*base.path, name)[-MAX_PATH:]
         if name in SAME_REQUEST:
             return base
+        self.seen.reads |= name != "method"
         if name in ("session", "var", "locals", "state"):
             return Value(kind="session", path=path)
         if name in ("user", "auth", "userId", "user_id", "currentUser", "jwt", "uid"):
