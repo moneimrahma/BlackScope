@@ -59,6 +59,7 @@ JOINS = ("+", "*", "<<", "-")
 SETS = frozenset(
     "= += -= *= /= %= **= <<= >>= >>>= &= |= ^= &&= ||= ??=".split(),
 )
+CHANGES = SETS - {"=", "+=", "&&=", "||=", "??="}
 AFTER_NAME = SETS | {".", "?.", ":", ",", ")"}
 DECLARED = frozenset(
     ("function", "class", "async", "abstract", "interface", "@", "enum")
@@ -1269,12 +1270,17 @@ class Reader:
         for target, mark, old in reversed(parts):
             if mark in ("||=", "??=", "&&="):
                 node = Either(items=[old, node])
-            elif mark != "=":
-                node = Join(0, 0, "+" if mark == "+=" else "?", [old, node])
-                if mark != "+=":
-                    node = Other(items=node.items)
+            elif mark == "+=":
+                node = Join(0, 0, "+", [old, node])
+            elif mark != "=" and old is not target:
+                node = Other(items=[old, node])
             self.height += 1
-            node = self.set(target, node)
+            if mark in CHANGES and old is target:
+                place = self.where(target)
+                node = Adjust(*place, self.target(target), mark[:-1], node)
+                node = self.low(node, self.height + 1)
+            else:
+                node = self.set(target, node)
         return node
 
     def conditional(self, end):

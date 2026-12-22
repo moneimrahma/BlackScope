@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass, field
 
 from .crypto_flow import (
+    Adjust,
     Assign,
     Attr,
     Block,
@@ -842,7 +843,7 @@ class Reader:
         return func.name if known else None
 
     def simple(self):
-        items = self.expressions()
+        place, items = self.here(), self.expressions()
         kind = self.kind
         if kind in (":=", "="):
             self.i += 1
@@ -852,12 +853,11 @@ class Reader:
             return self.assigned(items, self.expressions(), kind == ":=")
         if kind in ("++", "--"):
             self.i += 1
-            return [Assign(target=bare(item), value=Other()) for item in items]
+            return [Adjust(*place, bare(item)) for item in items]
         if kind in CHANGES:
             self.i += 1
             value = self.expression()
-            changed = [Assign(target=bare(item), value=Other()) for item in items]
-            return [value, *changed]
+            return [Adjust(*place, bare(item), kind[:-1], value) for item in items]
         if kind == "<-":
             self.i += 1
             items.append(self.expression())

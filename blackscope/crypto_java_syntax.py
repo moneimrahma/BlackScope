@@ -29,11 +29,13 @@ from .crypto_flow import (
     Index,
     Join,
     Name,
+    Node,
     Other,
     Return,
     Table,
     Try,
 )
+from .crypto_outline import children
 
 MAX_DEPTH = 60
 MAX_CHAIN = 60
@@ -581,7 +583,7 @@ class Reader:
                 return self.function("<init>", start, start, start + 1, end, frame)
             if self.text(start + 1) == "{" and frame.kind == "record":
                 self.at += 2
-                return [Function(body=self.block(self.closing(start + 1, end)))]
+                return self.compact(self.block(self.closing(start + 1, end)), frame)
         after = self.type_at(start, end)
         if after is not None and self.word(after):
             if self.text(after + 1) == "(":
@@ -591,6 +593,15 @@ class Reader:
             self.at = after
             return self.declarators(start, after, end)
         return self.statement(end)
+
+    @staticmethod
+    def compact(body, frame):
+        """record P(int b) { P { b -= 1; } } changes what the fields get."""
+        for name, maker in frame.first.items():
+            if name.startswith("<init>()") and maker.body:
+                maker.body[:0] = body
+                return []
+        return [Function(body=body)]
 
     def declarators(self, start, after, end):
         """name = value, name = value;"""
@@ -952,7 +963,8 @@ class Reader:
         return None
 
     def stored(self, maker):
-        """The place of the argument that a field gets, if it is only stored."""
+        """The place of the argument that a field gets, if it is only stored. A field or
+        a parameter that is changed as well has a value that nobody knows."""
         places = {name: index for index, (name, _) in enumerate(maker.parameters)}
         found, body = {}, maker.body
         if len(body) == 1 and isinstance(body[0], Branch):
@@ -963,7 +975,19 @@ class Reader:
                 field, index = self.field(node.target), places.get(node.value.name)
                 if field and index is not None:
                     found[field] = index
-        return found
+        changed, waiting = Counter(), [*maker.body]
+        while waiting:
+            node = waiting.pop()
+            if isinstance(node, (Assign, Adjust)):
+                changed[self.field(node.target)] += 1
+            if isinstance(node, Node):
+                waiting += children(node)
+        names = [name for name, _ in maker.parameters]
+        return {
+            field: index
+            for field, index in found.items()
+            if changed[field] == 1 and (names[index] == field or not changed[names[index]])
+        }
 
     def finish(self):
         """Connect calls and classes once the whole file is known."""

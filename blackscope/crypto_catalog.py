@@ -471,17 +471,31 @@ PLAIN_SUITE = re.compile(
 )
 
 
+# What an exclusion such as !kRSA takes out of a TLS cipher list for good.
+EXCLUDED = {
+    "KRSA": [("RSA", EXCHANGE)],
+    "ARSA": [("RSA", SIGNATURE)],
+    "RSA": [("RSA", EXCHANGE), ("RSA", SIGNATURE)],
+    **dict.fromkeys(("ECDSA", "AECDSA"), [("ECDSA", SIGNATURE)]),
+    **dict.fromkeys(("DSS", "ADSS"), [("DSA", SIGNATURE)]),
+    **dict.fromkeys(("DH", "KDHE", "KEDH", "DHE", "EDH"), [("DH", EXCHANGE)]),
+    **dict.fromkeys(("ECDH", "KECDHE", "ECDHE", "EECDH"), [("ECDH", EXCHANGE)]),
+}
+
+
 def suites(text):
     """What an explicit TLS cipher list allows. Exclusions are left out.
 
     A plain word such as HIGH or DEFAULT depends on the library, so it says nothing.
     TLS 1.3 suites say nothing about the key exchange or the signature.
     """
-    found, signed, removed = [], [], set()
+    found, signed, removed, gone = [], [], set(), set()
     for part in re.split(r"[:, ;\s]+", text):
         if part[:1] in ("!", "-"):
             word = part[1:].upper()
             removed.add("NULL cipher" if word in ("NULL", "ENULL") else cipher(word))
+            if part[0] == "!":
+                gone.update(EXCLUDED.get(word, ()))
         if not part or part[0] in "!-+@":
             continue
         name = part.upper().replace("_", "-")
@@ -509,7 +523,7 @@ def suites(text):
             found.append(Named("DH", EXCHANGE))
         else:
             agreed = False
-        if "ARSA" in words or agreed and "RSA" in words:
+        if "ARSA" in words or agreed and "RSA" in words or "ECDHE-ARIA" in name:
             signed.append(Named("RSA", SIGNATURE))
         elif words & {"KRSA", "RSA"} or PLAIN_SUITE.fullmatch(name):
             found.append(Named("RSA", EXCHANGE))
@@ -517,6 +531,8 @@ def suites(text):
             signed.append(Named("ECDSA", SIGNATURE))
         if words & {"DSS", "ADSS"}:
             signed.append(Named("DSA", SIGNATURE))
+    found = [f for f in found if (f.algorithm, f.purpose) not in gone]
+    signed = [f for f in signed if (f.algorithm, f.purpose) not in gone]
     if signed and any(f.algorithm == "RSA" for f in found):
         if any(f.algorithm == "RSA" for f in signed):
             found = [
