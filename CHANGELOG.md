@@ -9,6 +9,8 @@ this with 0.2.0.dev0 (`5dd6e10`).
 
 - [Findings from elsewhere](docs/findings.md): import SARIF or JSON, redact, find
   duplicates, record decisions, fixes and closure by another reviewer, and export.
+  Findings records made by earlier development builds that hold no import are refused.
+  Delete them and start again.
 - [`status`, `recover` and `doctor`](docs/cli.md), `status` and `doctor` with `--json`.
 - `retention` and `delete`, also after permission ended. `--unverified` covers
   your own records that this version cannot check.
