@@ -39,9 +39,10 @@ GAPS = {
     "severity-without-evidence": "rated high or critical without evidence",
     "contradictory-claims": "the source contradicts itself",
 }
-CLEAN_SOURCE = (
-    "Read them. If a secret is there, clean the source file and import it into a new "
-    "record, then revoke and delete this one, because its history keeps the text."
+START_CLEAN = (
+    "If a secret is there, start a new record without it: clean the source file, or "
+    "leave it out of what you type. Then revoke and delete this one, because its "
+    "history keeps the text."
 )
 NONE_FLAGGED = "No item was flagged. That does not mean the text is free of secrets."
 ADDRESS = re.compile("([A-Za-z0-9.+_-]+@[A-Za-z0-9._-]+)")
@@ -72,14 +73,17 @@ def urgency(item):
     )
 
 
-def attention(keys):
+def attention(keys, record):
     """What to say before anything else about text that may still hold a secret."""
     if not keys:
         return NONE_FLAGGED
-    shown = ", ".join(keys[:10]) + (", ..." if len(keys) > 10 else "")
-    return (
-        f"{many(len(keys), 'item')} may still contain a secret: {shown}. {CLEAN_SOURCE}"
-    )
+    shown = ", ".join(keys[:10])
+    if len(keys) > 10:
+        listing = f"blackscope findings list {record}"
+        shown += f" and {len(keys) - 10} more, marked in {listing}"
+    read = "Read it." if len(keys) == 1 else "Read them."
+    count = many(len(keys), "item")
+    return f"{count} may still contain a secret: {shown}. {read} {START_CLEAN}"
 
 
 def views(record):
@@ -145,7 +149,7 @@ def document(record, context):
     pairs = suspected(record.items, record.distinct)
     totals = summary(record, items, pairs)
     return {
-        "attention": attention(totals["possible_secrets"]),
+        "attention": attention(totals["possible_secrets"], record.key),
         "schema": "blackscope-findings-report/1",
         "record_id": record.key,
         "generated": stamp(now()),

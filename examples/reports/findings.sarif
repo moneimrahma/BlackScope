@@ -18,6 +18,65 @@
     {
       "results": [
         {
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/bookings.py"
+                },
+                "region": {
+                  "startColumn": 5,
+                  "startLine": 42
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "Record returned without an owner check."
+          },
+          "properties": {
+            "blackscope/checks": [],
+            "blackscope/duplicateOf": "F-521565ee1114b0a3",
+            "blackscope/history": [
+              {
+                "action": "import",
+                "at": "2026-01-05T09:06:00Z",
+                "by": null,
+                "evidence": [],
+                "from": null,
+                "reason": null,
+                "sequence": 2,
+                "to": "external-report"
+              },
+              {
+                "action": "duplicate",
+                "at": "2026-01-05T09:10:00Z",
+                "by": "Ann Lee",
+                "evidence": [],
+                "from": "external-report",
+                "reason": "Same missing owner check",
+                "sequence": 3,
+                "target": "F-521565ee1114b0a3",
+                "to": "duplicate"
+              }
+            ],
+            "blackscope/id": "F-8491638d78d46a3c",
+            "blackscope/occurrences": 1,
+            "blackscope/state": "duplicate",
+            "source/claims": [],
+            "source/evidence": [
+              "src/bookings.py:42:5"
+            ],
+            "source/severities": [
+              "high"
+            ],
+            "source/title": "Missing owner check",
+            "source/version": "3.1"
+          },
+          "ruleId": "access-control"
+        },
+        {
           "level": "note",
           "locations": [
             {
@@ -49,7 +108,7 @@
                 "to": "external-report"
               }
             ],
-            "blackscope/id": "F-8f7399bbf9582ea5",
+            "blackscope/id": "F-c463e43aeb5c03be",
             "blackscope/occurrences": 1,
             "blackscope/state": "external-report",
             "source/claims": [
@@ -65,65 +124,6 @@
             "source/version": "3.1"
           },
           "ruleId": "debug-enabled"
-        },
-        {
-          "level": "error",
-          "locations": [
-            {
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "src/bookings.py"
-                },
-                "region": {
-                  "startColumn": 5,
-                  "startLine": 42
-                }
-              }
-            }
-          ],
-          "message": {
-            "text": "Record returned without an owner check."
-          },
-          "properties": {
-            "blackscope/checks": [],
-            "blackscope/duplicateOf": "F-5b9429fbe58082b7",
-            "blackscope/history": [
-              {
-                "action": "import",
-                "at": "2026-01-05T09:06:00Z",
-                "by": null,
-                "evidence": [],
-                "from": null,
-                "reason": null,
-                "sequence": 2,
-                "to": "external-report"
-              },
-              {
-                "action": "duplicate",
-                "at": "2026-01-05T09:10:00Z",
-                "by": "Ann Lee",
-                "evidence": [],
-                "from": "external-report",
-                "reason": "Same missing owner check",
-                "sequence": 3,
-                "target": "F-5b9429fbe58082b7",
-                "to": "duplicate"
-              }
-            ],
-            "blackscope/id": "F-fc180ad47659c0d2",
-            "blackscope/occurrences": 1,
-            "blackscope/state": "duplicate",
-            "source/claims": [],
-            "source/evidence": [
-              "src/bookings.py:42:5"
-            ],
-            "source/severities": [
-              "high"
-            ],
-            "source/title": "Missing owner check",
-            "source/version": "3.1"
-          },
-          "ruleId": "access-control"
         }
       ],
       "tool": {
@@ -212,7 +212,7 @@
                 "to": "closed"
               }
             ],
-            "blackscope/id": "F-5b9429fbe58082b7",
+            "blackscope/id": "F-521565ee1114b0a3",
             "blackscope/occurrences": 2,
             "blackscope/state": "closed",
             "source/claims": [
@@ -273,7 +273,7 @@
                 "to": "needs-evidence"
               }
             ],
-            "blackscope/id": "F-e159d38d2dcd4c71",
+            "blackscope/id": "F-d22e496b944badec",
             "blackscope/occurrences": 1,
             "blackscope/state": "needs-evidence",
             "source/claims": [

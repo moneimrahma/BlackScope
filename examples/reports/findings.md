@@ -6,7 +6,7 @@ Record 00000000000000000000000000000001, generated 2026-01-05T09:16:00Z. Delete 
 
 ## Start here
 
-**First action:** Get evidence for "Sign-in form accepts unlimited attempts" (F-e159d38d2dcd4c71). Its source rates it critical but supplied no usable evidence.
+**First action:** Get evidence for "Sign-in form accepts unlimited attempts" (F-d22e496b944badec). Its source rates it critical but supplied no usable evidence.
 
 **Still open:** 2 items. **Unknown:** BlackScope has not tested any of these.
 
@@ -38,7 +38,7 @@ None.
 
 ## External reports awaiting review
 
-### F-8f7399bbf9582ea5: Debug mode is on
+### F-c463e43aeb5c03be: Debug mode is on
 
 - State: external-report
 - Severity reported by source: low
@@ -64,7 +64,7 @@ History:
 
 ## Needs evidence
 
-### F-e159d38d2dcd4c71: Sign-in form accepts unlimited attempts
+### F-d22e496b944badec: Sign-in form accepts unlimited attempts
 
 - State: needs-evidence
 - Severity reported by source: critical
@@ -91,7 +91,7 @@ History:
 
 ## Closed after review under a second name
 
-### F-5b9429fbe58082b7: Members can open another member's booking
+### F-521565ee1114b0a3: Members can open another member's booking
 
 - State: closed
 - Severity reported by source: high, medium
@@ -130,9 +130,9 @@ History:
 
 ## Marked as duplicates
 
-### F-fc180ad47659c0d2: Missing owner check
+### F-8491638d78d46a3c: Missing owner check
 
-- State: duplicate of F-5b9429fbe58082b7
+- State: duplicate of F-521565ee1114b0a3
 - Severity reported by source: high
 - Category: access-control
 - Component: src/bookings.py
