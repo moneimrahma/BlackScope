@@ -25,7 +25,7 @@ VOCABULARY = frozenset(
     "attacker attempt attribute audience audit auth authenticate authorize autocomplete "
     "backend backup bad base basic bearer below bit block body boolean browser brute "
     "bucket bug build bundle bypass byte cache call certificate change character characteristic check "
-    "claim class clear client clipboard code column command commit compare compromise "
+    "claim class clear client clipboard code column command commit compare comparison compromise "
     "config configure confirm connect console container contain content context control "
     "cookie copy cost count create credential critical cross csrf current customer daily "
     "database date day debug decode decrypt default delete deny deploy derive detect "

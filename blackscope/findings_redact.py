@@ -373,6 +373,8 @@ def retained(value, strength):
         return True
     if strength == TOPIC and re.fullmatch(r"[A-Za-z_]+", value.strip()):
         return LABEL.search(value) is not None or familiar(value)
+    if strength != STRICT and re.fullmatch(r"(?:[\w.-]+/)+", value.strip()):
+        return True
     if strength == STRICT or not familiar(value):
         return False
     return strength == TOPIC or len(words(value)) > 1
@@ -1121,6 +1123,8 @@ class Scan:
 
     @staticmethod
     def element(content, strength):
+        if not re.search(r"\w", content):
+            return True
         return retained(content, strength) or strength != STRICT and familiar(content)
 
     def headings(self):
@@ -1242,7 +1246,7 @@ class Scan:
                 else:
                     pair = re.fullmatch(r"[\w.@-]{2,60}[/:][^\s/]{2,60}", bare(raw))
                     hit = last and (
-                        (led or setting)
+                        (led or setting and raw[0] != "(")
                         and (word in WEAK or re.fullmatch("[0-9]{4,5}", word))
                         or (led or not count)
                         and match["word"].lower() in ("credential", "creds", "cred")
