@@ -678,13 +678,16 @@ class Reader:
         return [node]
 
     def other_maker(self, first, other):
-        given = [Name(name=name) for name, _ in first.parameters]
-        named = [
-            Assign(target=Name(name=name), value=value, declares=True)
-            for (name, _), value in zip(other.parameters, given, strict=False)
-            if name != value.name
-        ]
-        first.body[0].paths.append([*named, *other.body])
+        # The same names can stand for other parameters, so all are read before any is set.
+        given, named = [], []
+        for (name, _), (own, _) in zip(
+            first.parameters, other.parameters, strict=False
+        ):
+            if name != own:
+                kept = Name(name=f"$.given.{name}")
+                given.append(Assign(target=kept, value=Name(name=name), declares=True))
+                named.append(Assign(target=Name(name=own), value=kept, declares=True))
+        first.body[0].paths.append([*given, *named, *other.body])
 
     def class_(self, end):
         """A class, interface, enum, record or annotation type."""

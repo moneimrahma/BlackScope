@@ -1,8 +1,8 @@
 """Read Java: crypto_java_syntax reads the code, crypto_java_rules know the libraries."""
 
 from .crypto_analysis import Analysis
-from .crypto_flow import Flow, Local, Name, Thing, options
-from .crypto_java_rules import KNOWN, PACKAGES, RULES, handed
+from .crypto_flow import Flow, Local, Name, options
+from .crypto_java_rules import KNOWN, PACKAGES, RULES, generators, handed
 from .crypto_java_syntax import Getter, read
 
 LANGUAGE = "java"
@@ -14,11 +14,6 @@ class _Flow(Flow):
         super().__init__(rules)
         self.handlers[Getter] = self._getter
 
-    def _clear(self):
-        super()._clear()
-        # Texts and numbers that a + has made, and the places that had a part in it.
-        self.made_at = {}
-
     def _getter(self, node):
         """Constants that this only passes on are reported where they are used."""
         value = self.value(node.value)
@@ -28,9 +23,8 @@ class _Flow(Flow):
     def _member(self, item, name, value, *more, **named):
         """Set a field. Its object can be used anywhere from now on."""
         super()._member(item, name, value, *more, **named)
-        for option in options(value):
-            if isinstance(option, Thing):
-                option.data["kept"] = True
+        for generator in generators(self, value):
+            generator.data["kept"] = True
 
     def _constructor(self, kind, count):
         found = super()._constructor(kind, count)
@@ -59,9 +53,8 @@ class _Flow(Flow):
     def _loose_reference(self, value, node):
         """Every argument and result comes by here."""
         super()._loose_reference(value, node)
-        for option in options(value):
-            if isinstance(option, Thing) and option.data:
-                handed(option)
+        for generator in generators(self, value):
+            handed(generator)
 
 
 def wants(path, head):

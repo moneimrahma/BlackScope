@@ -1189,6 +1189,54 @@ class Rulings(Case):
             note = "another object of the same class" in (entry["note"] or "")
             self.assertEqual(note, noted, body)
 
+    def test_generator_in_a_list_that_is_returned(self):
+        for made in ("new KeyPairGenerator[] {g}", "List.of(g)", 'Map.of("a", g)'):
+            code = (
+                "import java.security.*;\nimport java.util.*;\nclass A {\n"
+                "Object f(boolean b) throws Exception {\n"
+                'var g = KeyPairGenerator.getInstance("RSA");\n'
+                f"if (b) {{ g.initialize(1024); return {made}; }}\n"
+                "g.initialize(4096);\nreturn g.generateKeyPair();\n}\n}"
+            )
+            entries, _, problem = scan(code)
+            self.assertIsNone(problem, made)
+            self.assertEqual([e["parameters"] for e in entries], [{"key_bits": 1024}])
+
+    def test_map_with_the_names_of_settings(self):
+        code = (
+            "import java.security.*;\nimport java.util.*;\nclass A {\n"
+            'Map<String, String> m = Map.of("now", "MD5", "settings", "MD5");\n'
+            'Map<String, String> all() { return Map.of("now", "x"); }\n'
+            "void f(String k) throws Exception {\n"
+            "MessageDigest.getInstance(m.get(k));\n}\n}"
+        )
+        entries, _, problem = scan(code)
+        self.assertIsNone(problem)
+        self.assertEqual([e["algorithm"] for e in entries], ["MD5"])
+
+    def test_constructors_with_the_same_names_in_another_order(self):
+        code = (
+            "import java.security.*;\nclass A {\nclass Plan { int bits;\n"
+            "Plan(int a, String b) { bits = a; }\n"
+            "Plan(String b, int a) { bits = a; } }\n"
+            "void f() throws Exception {\n"
+            'int n = new Plan("x", 3072).bits;\n'
+            'KeyPairGenerator.getInstance("RSA").initialize(n);\n}\n}'
+        )
+        entries, _, _ = scan(code)
+        self.assertEqual([e["parameters"] for e in entries], [{"key_bits": 3072}])
+
+    def test_equal_texts_from_two_calls_are_not_a_loop(self):
+        code = (
+            "import java.security.*;\nclass A {\n"
+            "String cat(String a, String b) { return a + b; }\n"
+            'void f() throws Exception {\nlog(cat("SHA", "-"));\n'
+            'MessageDigest.getInstance(cat("SHA-", "256"));\n}\n}'
+        )
+        entries, _, _ = scan(code)
+        self.assertIn("SHA-2", [e["algorithm"] for e in entries])
+        self.assertNotIn("unknown", [e["algorithm"] for e in entries])
+
     def test_too_many_key_settings(self):
         start = 'var g = KeyPairGenerator.getInstance("RSA"); '
         for body, partial in (

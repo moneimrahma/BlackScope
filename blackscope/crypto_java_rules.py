@@ -5,7 +5,7 @@ the file are only looked up in crypto_catalog and in the tables here.
 """
 
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from . import crypto_catalog as catalog
 from .crypto_analysis import COMPLEX, DEFAULT, LOADED_KEY
@@ -551,6 +551,24 @@ def _only_here(flow, thing):
     return any(here) and not outside
 
 
+def generators(flow, value):
+    """The generators that are in a value, also in lists and maps."""
+    found, seen, waiting = [], set(), [value]
+    while waiting:
+        for option in options(waiting.pop()):
+            if id(option) in seen:
+                continue
+            seen.add(id(option))
+            if isinstance(option, Seq):
+                waiting += option.values
+            elif isinstance(option, Thing) and option.kind == GENERATOR:
+                found.append(option)
+            elif isinstance(option, Thing) and option.kind == MAP:
+                waiting += option.data.values()
+    flow.steps += len(seen)
+    return found
+
+
 def handed(owner):
     """A key is made, or something else gets the generator: its settings count now."""
     fresh = [s for s in options(owner.data.get("now")) if not s.used]
@@ -664,59 +682,71 @@ def _taken(asked):
         asked.flow.taken.update((id(o), o) for o in options(value))
 
 
+@dataclass(slots=True, frozen=True, eq=False)
+class Made(Lit):
+    """A text or number that was put together. It equals a Made with the same value.
+
+    places: how often each place in the code has had a part in it.
+    """
+
+    places: dict = field(default_factory=dict)
+
+
 def _pieces(asked, value):
     """The texts and numbers a value can be, with a gap for anything else."""
     found = [
-        option.value
+        option
         if isinstance(option, Lit) and type(option.value) in (str, int)
-        else GAP
+        else Lit(GAP)
         for option in options(value) or (None,)
     ]
-    if any(isinstance(piece, str) for piece in found):
+    if any(isinstance(piece.value, str) for piece in found):
         asked.read(value)
     return found
 
 
 def _again(asked, parts):
-    """Leave a gap for what this same place has had a part in, as in s = s + "_".
+    """Leave a gap for what this place has made longer twice, as in s = s + "_".
 
     Without this a text or number grows for as long as anyone looks.
     """
-    here, made_at = id(asked.node), asked.flow.made_at
-    adds = [any(piece not in ("", 0) for piece in part) for part in parts]
-    longer = sum(adds)
+    here = id(asked.node)
+    adds = [any(piece.value not in ("", 0) for piece in part) for part in parts]
+    longer, gap = sum(adds), Made(GAP, places={here: 2})
     return [
-        [GAP if longer > own and here in made_at.get(p, ()) else p for p in part]
+        [
+            gap
+            if longer > own and isinstance(p, Made) and p.places.get(here, 0) > 1
+            else p
+            for p in part
+        ]
         for own, part in zip(adds, parts, strict=True)
     ]
 
 
-def _made(asked, parts, found):
-    """Remember the places where a text or number was put together."""
-    made_at = asked.flow.made_at
-    places = {id(asked.node)}
+def _places(asked, parts):
+    """The places of all parts, and this one."""
+    found, here = {}, id(asked.node)
     for piece in (piece for part in parts for piece in part):
-        if len(places) < MAX_CHOICES:
-            places |= made_at.get(piece, set())
-    for item in found:
-        known = made_at.setdefault(item, set())
-        if len(known) < MAX_CHOICES:
-            known |= places
+        if isinstance(piece, Made) and len(found) < MAX_CHOICES:
+            for place, count in piece.places.items():
+                found[place] = max(count, found.get(place, 0))
+    return found | {here: found.get(here, 0) + 1}
 
 
 def _joined(asked, parts):
     """Every text that the parts can form together, in order."""
     found, parts = [""], _again(asked, parts)
     for part in parts:
-        found = [f"{old}{new}" for old in found for new in part]
+        found = [f"{old}{new.value}" for old in found for new in part]
         if len(found) > MAX_CHOICES:
             # If a rule reads this, what was left out is an unknown algorithm.
             found[MAX_CHOICES:] = [GAP]
         if max(map(len, found)) > MAX_TEXT:
             return None
-    _made(asked, parts, found)
+    places = _places(asked, parts)
     # The place that passed a part to this function stays the place to report.
-    value = merged(*[Lit(text, asked.passed) for text in found])
+    value = merged(*[Made(text, asked.passed, places=places) for text in found])
     return replace(value, picked=asked.picked) if isinstance(value, Many) else value
 
 
@@ -724,13 +754,14 @@ def _concat(asked):
     """a + b, for numbers and for texts. An unknown part leaves a gap."""
     _taken(asked)
     parts = [_pieces(asked, value) for value in asked.args]
-    if all(len(part) == 1 and type(part[0]) is int for part in parts):
-        if any(GAP in part for part in _again(asked, parts)):
+    if all(len(part) == 1 and type(part[0].value) is int for part in parts):
+        parts = _again(asked, parts)
+        if any(part[0].value == GAP for part in parts):
             return None
-        total = min(sum(part[0] for part in parts), 1 << 32)
-        _made(asked, parts, [total])
-        return Lit(total)
-    if any(isinstance(text, str) and text != GAP for part in parts for text in part):
+        total = min(sum(part[0].value for part in parts), 1 << 32)
+        return Made(total, places=_places(asked, parts))
+    pieces = [piece.value for part in parts for piece in part]
+    if any(isinstance(text, str) and text != GAP for text in pieces):
         return _joined(asked, parts)
     return None
 
@@ -752,7 +783,9 @@ def _on_text(change):
         except TypeError:
             return None
         place = owner.place or asked.passed
-        return Lit(changed, place) if len(changed) <= MAX_TEXT else None
+        places = owner.places if isinstance(owner, Made) else {}
+        made = Made(changed, place, places=places)
+        return made if len(changed) <= MAX_TEXT else None
 
     return rule
 
@@ -773,9 +806,9 @@ def _format(asked):
     pieces = re.split("%[sd]", template)
     if "%" in "".join(pieces) or len(pieces) - 1 != len(values):
         return None
-    parts = [[pieces[0]]]
+    parts = [[Lit(pieces[0])]]
     for value, piece in zip(values, pieces[1:], strict=True):
-        parts += (_pieces(asked, value), [piece])
+        parts += (_pieces(asked, value), [Lit(piece)])
     return _joined(asked, parts)
 
 
