@@ -1,5 +1,7 @@
 """Copying a GitHub repository. No network: a stand-in replaces git's network part."""
 
+import io
+import json
 import os
 import shutil
 import signal
@@ -10,11 +12,12 @@ import tempfile
 import time
 import unittest
 from argparse import Namespace
+from contextlib import redirect_stderr, redirect_stdout
 from hashlib import sha1
 from pathlib import Path
 from unittest.mock import patch
 
-from blackscope import errors, programs, repository
+from blackscope import cli, errors, programs, repository
 from blackscope.policy import Denied
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -210,6 +213,37 @@ class Copies(Served):
         ):
             (self.base / "answer").write_text(f"fatal: {text}\n")
             self.denied(reason)
+
+
+class Command(Served):
+    def check(self, *options):
+        out, err = io.StringIO(), io.StringIO()
+        words = ["check", ADDRESS, "--confirm-permission", *options]
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(words)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_check_names_the_commit_and_counts_what_was_left_out(self):
+        weak = self.blob(b"import hashlib\nhashlib.md5(b'fictional')\n")
+        link = self.blob(b"/etc")
+        entries = ("100644", b"app.py", weak), ("120000", b"link", link)
+        made = self.commit(self.tree(*entries))
+        code, _, err = self.check()
+        self.assertEqual(code, 2)
+        self.assertIn("The download needs its own confirmation", err)
+        self.assertEqual(self.asked(), [])
+        temporary = self.base / "temporary"
+        temporary.mkdir()
+        with patch.object(tempfile, "tempdir", str(temporary)):
+            code, out, err = self.check("--confirm-download", ADDRESS, "--json")
+        self.assertEqual(code, 0, err)
+        report = json.loads(out)
+        self.assertEqual(
+            report["source"], {"repository": ADDRESS, "commit": made, "branch": None}
+        )
+        self.assertEqual([item["path"] for item in report["items"]], ["app.py"])
+        self.assertEqual(report["skipped"]["counts"], {"symbolic-link": 1})
+        self.assertEqual(list(temporary.iterdir()), [])
 
 
 class Hostile(Served):
