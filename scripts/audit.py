@@ -14,6 +14,10 @@ from hashlib import sha256
 from pathlib import Path
 
 PINS = {"flit_core": "4.2.0", "ruff": "0.17.8"}
+GUIDE = (
+    "    name: Install guide on Ubuntu 26.04\n"
+    "    runs-on: ubuntu-26.04\n    timeout-minutes: "
+)
 SECRET = re.compile(
     rb"-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----|AKIA[A-Z0-9]{16}|"
     rb"gh[pousr]_[a-zA-Z0-9]{36}|github_pat_[a-zA-Z0-9_]{70,}|"
@@ -149,6 +153,8 @@ def files():
     )
     check(stat.S_ISREG(workflows[0].lstat().st_mode), "Unexpected workflow file")
     text = workflows[0].read_text().replace("${{ matrix.python }}", "")
+    # The guide runs every test one after the other, so only this job may take longer.
+    text = text.replace(GUIDE + "10\n", GUIDE + "5\n", 1)
     lines = [line.strip() for line in text.splitlines()]
     runners = [line for line in lines if line.startswith("runs-on:")]
     check(
