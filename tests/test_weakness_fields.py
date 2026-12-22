@@ -2431,6 +2431,7 @@ export async function GET(request, { params }) {
                 'if (ctx.user?.role === "guest") throw new Error();',
                 ((EXPOSED, "check", 11),),
             ),
+            ('if (ctx.mode !== "auth") throw new Error();', ((EXPOSED, "check", 11),)),
         ):
             with self.subTest(before):
                 self.found(
