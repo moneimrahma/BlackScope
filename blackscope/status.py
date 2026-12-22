@@ -176,6 +176,21 @@ def _findings(folder, record):
     return record | {"next": steps}
 
 
+def _counts(report):
+    """Places to change and places to look at, from either kind of report."""
+    summary = report["summary"]
+    if "cryptography" not in report:
+        return {
+            "findings": summary["findings"],
+            "unknown": summary["classes"]["unknown"],
+        }
+    unknown = report["cryptography"]["summary"]["classes"]["unknown"]
+    return {
+        "findings": sum(summary["found"].values()) + summary["cryptography"],
+        "unknown": sum(summary["to_check"].values()) + unknown,
+    }
+
+
 def _scan(folder, record):
     """Describe a code scan by counts only."""
     key = record["assessment_id"]
@@ -184,7 +199,7 @@ def _scan(folder, record):
     permission = _permission(context, set(os.listdir(folder)), now())
     due = permission["state"] in ("withdrawn", "ended")
     record = {
-        "source": crypto_store.SOURCE,
+        "source": context["source"],
         "opened": context["opened"],
         "permission": permission,
         **dict.fromkeys(("attempt", "evidence", "report", "draft"), "not used"),
@@ -193,27 +208,23 @@ def _scan(folder, record):
     if plan is not None:
         return record | _interrupted(key, plan)
     crypto_store.verify(folder, context)
-    report = crypto_store.report(folder)
+    report = crypto_store.report(folder, context["source"])
     if due:
         steps = [_housekeeping(key)]
     elif permission["state"] == "not started":
         steps = [CLOCK]
     else:
-        steps = [_step(f"blackscope crypto show {key}", "see what to change, in order")]
+        steps = [_step(f"blackscope show {key}", "see what to change, in order")]
     return record | {
         "condition": "normal",
-        "scan": {
-            "findings": report["summary"]["findings"],
-            "unknown": report["summary"]["classes"]["unknown"],
-            "complete": report["complete"],
-        },
+        "scan": _counts(report) | {"complete": report["complete"]},
         "next": steps,
     }
 
 
 # Records kept by other command groups, by source. Each function takes the
 # folder and a blank record, and returns the fields it knows, read-only.
-OTHER_KINDS = {"findings": _findings, crypto_store.SOURCE: _scan}
+OTHER_KINDS = {"findings": _findings, **dict.fromkeys(crypto_store.REPORTS, _scan)}
 
 
 def _pair_state(names, pair):
@@ -480,7 +491,7 @@ def headline(record):
         if held["open"]:
             return many(held["open"], "open finding"), "bold"
         return "no open findings", "green"
-    if record["source"] == crypto_store.SOURCE:
+    if record["source"] in crypto_store.REPORTS:
         held = record["scan"]
         if held["findings"]:
             return many(held["findings"], "place") + " to change", "bold"
@@ -503,9 +514,10 @@ def headline(record):
 def lines(record, at):
     """Text for one record as (text, style) pairs."""
     title, style = headline(record)
-    kind = (KINDS | {"findings": "imported findings", "scan": "code scan"}).get(
-        record["source"], "kind unknown"
-    )
+    kind = (
+        KINDS
+        | {"findings": "imported findings", "scan": "code scan", "check": "code check"}
+    ).get(record["source"], "kind unknown")
     yield f"{record['assessment_id']}  {title}", style
     if record["condition"] == "retired":
         return

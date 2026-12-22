@@ -13,7 +13,7 @@ from .recovery import names_record, recognized
 from .reporting import markdown, outline
 from .storage import LIMIT, RETIRED, WRITTEN, load, locked, regular, workspace
 
-SOURCES = ("synthetic", "lab", "operator", "https", "findings", crypto_store.SOURCE)
+SOURCES = ("synthetic", "lab", "operator", "https", "findings", *crypto_store.REPORTS)
 
 
 class Unidentified(Denied):
@@ -112,7 +112,7 @@ def _check_records(folder, key, names):
         expected.add("attempt.json")
     if source == "findings":
         expected.update(findings_store.managed(folder, context, names, end))
-    elif source == crypto_store.SOURCE:
+    elif source in crypto_store.REPORTS:
         expected.update(crypto_store.verify(folder, context))
     elif "evidence.json" in names:
         result = workflow._checked_result(folder, context)

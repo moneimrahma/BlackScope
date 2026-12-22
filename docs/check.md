@@ -1,0 +1,90 @@
+# Check your code
+
+`blackscope check` reads the code and settings of one project and answers three questions:
+what is unsafe, what to do first, and what was not read. It is offline, changes nothing and
+never runs your code.
+
+```sh
+blackscope check DIRECTORY --confirm-permission
+blackscope show ID
+```
+
+`--confirm-permission` is your statement that you own the code or may review it. A
+[GitHub address](github.md) in place of the directory works too, after its own
+confirmation. `show` prints a saved result again. Its ID is the first word of the summary.
+
+## Read the result
+
+| Part | What it is | What to do |
+| --- | --- | --- |
+| **Fix, the most serious first** | The code itself shows the problem. The report names the way from the input to the danger, file by file | Begin with number 1. Equal causes are one entry, however many places they have |
+| **Only a person can answer these** | Something that may be right on purpose, for example a page that anybody may open | Answer the question. If the answer is no, the report says what to change |
+| **Cryptography** | What is weak today or could be broken by a large quantum computer | [Its own guide](crypto-scan.md#read-a-result) |
+| **Not read, or not judged** | Files and steps that are missing from the result, with the reason | Look at them yourself. They were not found to be fine |
+
+Each result is something BlackScope saw at one place, not a confirmed vulnerability. Read the
+place before you change it.
+
+| Severity | Meaning |
+| --- | --- |
+| `high` | A stranger could read or change data of others, run code or take over an account |
+| `medium` | It needs a sign-in, a special position or a second mistake |
+| `low` | It makes other attacks harder |
+
+The report states the reason for each severity. There is no score, and no result does not
+mean that nothing is there. Results in test code are counted and listed apart.
+
+The terminal shows the first few causes and questions. Everything is in the private files in
+`~/.blackscope/ID/`:
+
+| File | Use |
+| --- | --- |
+| `check-report.md` | Read this one: every place, the fix, what else must change and how to test it |
+| `check-report.json` | The same for programs |
+| `brief.txt`, `brief-NAME.txt` | [Text for your developer or coding assistant](crypto-scan.md#use-a-fix-brief): the whole plan, or one step |
+| `check-findings.json` | For `findings import` |
+
+The files name places in your code where it may be weak. Treat them as private. They are due
+for deletion after 30 days, or at the time you give with `--delete-by TIME`.
+
+## Follow the fixes
+
+`--track new` also puts the results into a [findings record](findings.md), where people
+confirm or reject them and record fixes. Give the ID of that record the next time:
+
+```sh
+blackscope check DIRECTORY --confirm-permission --track new
+blackscope findings list FINDINGS_ID
+blackscope check DIRECTORY --confirm-permission --track FINDINGS_ID
+```
+
+A result that is gone from the newer check is shown as not present in it, never as fixed.
+
+## Use it in CI
+
+`--json` prints the whole report and `--sarif` prints the results as SARIF 2.1.0, which
+code scanning services read. Both go to stdout and nothing else does.
+
+```sh
+blackscope check . --confirm-permission --sarif > blackscope.sarif
+```
+
+The exit code is 0 for a finished check, whatever it found. In the JSON report,
+`summary.found` counts the problems by severity, `summary.to_check` the open questions, and
+`complete` says whether all code and settings were read. SARIF results that need a person
+have the level `note` and rule names that end in `/check`.
+
+## Speed and limits
+
+Files are read by several processes: as many as there are free processors, at most 8, and
+fewer if little memory is free. `--jobs NUMBER` sets it. The number changes the time, not the
+result. Ctrl-C ends all of them.
+
+| Limit | Value |
+| --- | --- |
+| Size of one file | 1 MiB for code, 32 MiB for lists of packages |
+| One file | 20 seconds of processor time and 1 GiB of memory for each part that reads it |
+| Judging all files together | 60 seconds of processor time for each part |
+| One project | 200,000 files and 15 minutes of reading |
+
+What meets a limit is listed as not read, or read only in part, and the check goes on.

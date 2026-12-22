@@ -167,10 +167,10 @@ REASONS = {
     ),
     "This command does not apply to a code scan": (
         "This record holds a scan of source code. This command works on configuration reviews.",
-        "blackscope crypto show {id}",
+        "blackscope show {id}",
     ),
     "This record is not a code scan": (
-        "crypto show reads the records that check and crypto scan make.",
+        "show reads the records that check and crypto scan make.",
         "Copy the ID of a code scan from: blackscope status",
     ),
     "This permission does not cover a code scan": (
@@ -481,25 +481,13 @@ REASONS = {
         "Another command is using this record.",
         "Wait for it to finish, then repeat this one.",
     ),
-    "The scanner is not a program": (
-        "The path after --scanner is not a file that can be run.",
-        "Give the path of the opengrep program, as printed by: command -v opengrep",
+    "This record has no SARIF form": (
+        "It was made by crypto scan, or by check before version 0.5.",
+        "Use --json, or run blackscope check again and add --sarif.",
     ),
-    "The scanner is inside the code to be checked": (
-        "A program that comes with the code would be run, and nothing from that code is ever run.",
-        "Install Opengrep elsewhere, and leave the code's own folders out of PATH.",
-    ),
-    "The rules folder is not a folder": (
-        "--general-rules takes a folder on this computer, not a name or an address.",
-        "Give the path of the folder that holds your rules.",
-    ),
-    "The rules folder holds no rules": (
-        "It has no file that ends in .yml or .yaml.",
-        "Give the path of the folder that holds your rules.",
-    ),
-    "The rules folder is too big": (
-        "The limits are 20,000 rule files and 64 MiB.",
-        "Give a folder with only the rules you need.",
+    "The number of processes is not accepted": (
+        "--jobs takes a whole number from 1 to 64.",
+        "Leave it out to use the processors that are free.",
     ),
     "That address is not accepted": (
         "Only a repository on github.com can be downloaded, without a login, branch or file in its address.",
@@ -966,7 +954,7 @@ def _record_problem(args, record):
         return None
     if record["source"] == "findings" and args.command in REVIEW_ONLY:
         return guidance("This command does not apply to imported findings")
-    if record["source"] == crypto_store.SOURCE and args.command in REVIEW_ONLY:
+    if record["source"] in crypto_store.REPORTS and args.command in REVIEW_ONLY:
         return guidance("This command does not apply to a code scan")
     if record["condition"] != "normal":
         return record["detail"], record["next"][0]["command"] if record[
