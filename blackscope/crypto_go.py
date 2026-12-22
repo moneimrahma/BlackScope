@@ -49,6 +49,7 @@ from .crypto_go_reader import (
     ZERO,
     Address,
     Followed,
+    Method,
     Reader,
 )
 
@@ -94,6 +95,7 @@ OLD_SUITES = "Go uses this list for TLS 1.2 and older only."
 
 # Whether an object is a struct at its own place, or known through pointers.
 VALUE, POINTER, OPEN = "value", "pointer", "open"
+STRUCT = "struct"  # see crypto_go_reader.Method
 
 
 class Following(Flow):
@@ -107,10 +109,13 @@ class Following(Flow):
     keep all values. escaping has the pointer parameters that a function gives on.
     """
 
-    def __init__(self, reader):
+    def __init__(self):
         super().__init__(RULES)
-        self.handlers |= {Address: self._address, Followed: self._followed}
-        self.reader = reader
+        self.handlers |= {
+            Address: self._address,
+            Followed: self._followed,
+            Method: self._function,
+        }
         self.groups = set()
         self.checking, self.inside = set(), None
         self.made_at, self.originals, self.escaping = {}, {}, set()
@@ -128,7 +133,7 @@ class Following(Flow):
         value = visible(super()._attribute(node))
         if node.name not in self.blind:
             # A call, or something like once.Do(p.setup), which can call it at any time.
-            if any(id(o.node) in self.reader.methods for o in functions(value)):
+            if any(called(o) for o in functions(value)):
                 self.blind.add(node.name)
                 self.again = True
         return value
@@ -222,11 +227,11 @@ class Following(Flow):
 
     def _affect(self, local, node, passed):
         """What a function does to a copy is not seen outside, unless it returns it."""
-        forms = self.reader.passed.get(id(local.node), {})
+        forms = getattr(local.node, "forms", {})
         effects = self.known.get((DOES, local), ()), self.facts.get((DOES, local), ())
         changed = {name for known in effects for name, _ in known}
         for name, value in list(passed.items()):
-            if forms.get(name) in self.reader.layouts:
+            if forms.get(name) == STRUCT:
                 if name in changed:
                     passed[name] = self.copied(value, node, always=True, name=name)
             elif (id(local.node), name) in self.escaping:
@@ -238,7 +243,7 @@ class Following(Flow):
     def _member(self, item, name, value, alone=True, own=True):
         alone = alone and self.shared.isdisjoint(leaves(item))
         if isinstance(item, Object) and item.of and item not in self.addressed:
-            own = own and self.form(item) not in self.reader.layouts
+            own = own and self.form(item) != STRUCT
             if item.name == item.maker.node.receiver:
                 own = own and self.is_called(item.maker)
         super()._member(item, name, value, alone, own)
@@ -248,7 +253,7 @@ class Following(Flow):
 
     def is_called(self, local):
         """Whether something in the file can call this method."""
-        return local.outside or self.reader.methods.get(id(local.node)) in self.blind
+        return local.outside or called(local) in self.blind
 
     def _publish(self, value, depth=0):
         self.steps += len(options(value)) // 8
@@ -256,7 +261,7 @@ class Following(Flow):
 
     def form(self, item):
         """How the function got this parameter."""
-        return self.reader.passed.get(id(item.maker.node), {}).get(item.name, "")
+        return getattr(item.maker.node, "forms", {}).get(item.name, "")
 
     def state(self, item):
         if item in self.addressed:
@@ -268,7 +273,7 @@ class Following(Flow):
         form = self.form(item)
         if form == "*":
             return POINTER
-        if form in self.reader.layouts:
+        if form == STRUCT:
             return VALUE
         self.steps += len(item.of)
         return POINTER if self.pointers.issuperset(item.of) else OPEN
@@ -400,7 +405,7 @@ class Following(Flow):
 def analyze(path, content):
     reader = Reader(content, PACKAGES)
     nodes = reader.file()
-    flow = Following(reader)
+    flow = Following()
     uses = flow.run(nodes)
     problem = NESTED if reader.nested else BROKEN if reader.broken else flow.problem
     return Analysis(LANGUAGE, uses + directives(reader), flow.hints(), problem)
@@ -414,6 +419,11 @@ def wants(path, head):
 
 
 FAMILIES = {"EC": "ECDSA", "X25519": "ECDH"}
+
+
+def called(local):
+    """The name of a method, or None."""
+    return getattr(local.node, "called", None)
 
 
 def functions(value):
@@ -481,7 +491,7 @@ def by_call(asked, value):
 def hashes(asked, value):
     """The hash functions a value stands for, also as a function that returns one."""
     found = [o.result if isinstance(o, Local) else o for o in options(value)]
-    asked.flow.reached.update(o.name for o in found if isinstance(o, Ref))
+    asked.flow.reach(*(o.name for o in found if isinstance(o, Ref)))
     value = merged(*found)
     return asked.hashes(value=value) if value is not None else []
 
@@ -508,7 +518,7 @@ def curve_of(asked, value):
     curves = things(value, CURVE)
     for item in curves:
         for use in item.uses:
-            use.absorbed = use.loose
+            asked.absorb(use)
     names = {item.data.get("curve") for item in curves}
     return names.pop() if len(names) == 1 else None
 
@@ -566,9 +576,9 @@ def operate(asked, keys, algorithm, purpose, hashed=()):
         if use.purpose in (None, purpose, CERTIFICATE)
         and (use.api, use.line, use.column) != (asked.api, *here)
     ]
-    if known:
-        for use in known:
-            use.purposes.add(purpose)
+    for use in known:
+        use.purposes.add(purpose)
+    if asked.near(*keys) and known:
         weak = next((name for name in hashed if name in catalog.WEAK_HASHES), None)
         if weak:
             asked.report(weak, purpose)
@@ -582,7 +592,7 @@ def operate(asked, keys, algorithm, purpose, hashed=()):
             use.parameters["curve"] = curve
     use.purposes.add(purpose)
     for key in keys:
-        key.uses = (use,)
+        key.uses = (*key.uses, use) if known else (use,)
     return [use]
 
 
@@ -901,7 +911,7 @@ def tls_default(index):
 
 def served(asked):
     """server.ListenAndServeTLS in a file without any settings for TLS."""
-    if not any(api.startswith(TLS) for api in asked.flow.reached):
+    if not any(api.startswith(TLS) for api in asked.flow.reach()):
         asked.hint("crypto/tls", DEFAULT, DEFAULT_GROUPS)
 
 
@@ -957,7 +967,7 @@ def issued(template, key):
         lasting = next(filter(None, map(long_lived, templates)), None)
         schemes = [s for t in templates for s in t.data.get(":schemes", ())]
         for named, use in schemes:
-            use.absorbed = True
+            asked.absorb(use, True)
             asked.report(
                 named.algorithm,
                 CERTIFICATE,
@@ -1026,7 +1036,7 @@ def curve_key(asked):
         # The curve is chosen at run time or out of sight, so this call is the place.
         asked.api = f"crypto/ecdh.{asked.api.rpartition('.')[2]}"
         for use in owner.uses:
-            use.absorbed = use.loose
+            asked.absorb(use)
         curve = {k: v for k, v in owner.data.items() if k == "curve"}
         named = Named(owner.algorithm, EXCHANGE, curve)
         return pair(Thing(KEY, owner.algorithm, (asked.found(named),), owner.data))

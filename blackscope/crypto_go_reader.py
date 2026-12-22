@@ -6,9 +6,11 @@ token is looked at a fixed number of times, so time grows with the size of the f
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .crypto_flow import (
+    ELSE,
+    Adjust,
     Assign,
     Attr,
     Block,
@@ -28,6 +30,7 @@ from .crypto_flow import (
     Other,
     Return,
     Table,
+    Tests,
 )
 
 MAX_DEPTH = 60
@@ -38,6 +41,7 @@ MAX_TEXT = 4096
 MAX_ELSE = 20
 MAX_FALLS = 10
 MAX_DEFERS = 5
+MAX_REPEATED = 40
 # Names that no Go program can use, for what the rules need to know about.
 TYPED = ":typed"
 ZERO = ":zero"
@@ -171,6 +175,18 @@ class Followed(Node):
     value: Node = None
 
 
+@dataclass(slots=True, eq=False)
+class Method(Function):
+    """A function or a method of a type.
+
+    forms: how it gets each parameter, "*" for a pointer, "struct" for a struct of this
+    package, or "" for anything else. called: its name, if it is a method.
+    """
+
+    forms: dict = field(default_factory=dict)
+    called: str | None = None
+
+
 def bare(node):
     return node.value if isinstance(node, (Address, Followed)) else node
 
@@ -190,13 +206,12 @@ class Reader:
         self.pending, self.results = [], [[]]
         self.imports, self.dotted, self.count = {}, False, 0
         self.declared, self.wanted = set(), {}
-        self.layouts, self.unnamed = {}, []
+        self.layouts, self.unnamed, self.functions = {}, [], []
         self.label, self.around, self.leaving = None, [], [(0, [])]
-        # How a function gets each parameter, by the id of the function: "*" for a
-        # pointer, the name of a type of this package, or "" for anything else.
-        self.pointed, self.passed = False, {}
-        # The names of methods, by the id of their function.
-        self.methods = {}
+        self.tests = Tests()
+        # In const ( ... ): the number of the line, and where the last values begin.
+        self.number, self.repeats = None, None
+        self.pointed = False  # whether the type that was just read is a pointer
 
     # Tokens
 
@@ -360,6 +375,15 @@ class Reader:
                 self.broken = True
                 nodes += self.statements(once=True)
                 self.i += self.kind in ("case", "default")
+        for function in self.functions:
+            function.forms = {
+                name: form
+                if form in ("", "*")
+                else "struct"
+                if form in self.layouts
+                else ""
+                for name, form in function.forms.items()
+            }
         for shape, place, values, node in self.unnamed:
             names = self.layouts.get(shape.name, ())
             if len(names) == len(values):
@@ -417,9 +441,21 @@ class Reader:
     # Declarations
 
     def declaration(self):
-        kind = self.kind
+        kind, outer = self.kind, (self.number, self.repeats)
         self.i += 1
-        return self.each({"type": self.type_name}.get(kind, self.variables))
+        if kind == "const":
+            self.number, self.repeats = 0, None
+        found = self.each({"type": self.type_name}.get(kind, self.constants))
+        self.number, self.repeats = outer
+        return found
+
+    def constants(self):
+        """Names of var, or of const, where a line without values repeats the last ones
+        and iota counts the lines."""
+        found = self.variables()
+        if self.number is not None:
+            self.number += 1
+        return found
 
     def variables(self):
         names = []
@@ -436,7 +472,14 @@ class Reader:
         shape = self.type() if self.kind not in ("=", ";", "") else None
         if self.kind == "=":
             self.i += 1
-            return self.assigned(names, self.expressions(), True)
+            start = self.i
+            values = self.expressions()
+            self.repeats = start if self.i - start <= MAX_REPEATED else None
+            return self.assigned(names, values, True)
+        if self.number and self.repeats is not None and shape is None:
+            end, self.i = self.i, self.repeats
+            values, self.i = self.expressions(), end
+            return self.assigned(names, values, True)
         return [
             Assign(target=name, value=zero(shape) or Other(), declares=True)
             for name in names
@@ -538,13 +581,13 @@ class Reader:
         if isinstance(shape, Name):
             self.wanted.setdefault(shape.name, place)
             method = Attr(*place, Name(*place, shape.name), name)
-            value = Function(*place, None, given, body, receiver=own)
-            self.passed[id(value)] = forms
-            self.methods[id(value)] = name
-            return Assign(target=method, value=value)
-        value = Function(*place, None if receiver else name, given, body)
-        self.passed[id(value)] = forms
-        return value
+            value = Method(*place, None, given, body, receiver=own, called=name)
+        else:
+            method = None
+            value = Method(*place, None if receiver else name, given, body)
+        value.forms = forms
+        self.functions.append(value)
+        return Assign(target=method, value=value) if method else value
 
     @staticmethod
     def last(body, leaving):
@@ -566,7 +609,7 @@ class Reader:
         return name, shape, self.form(shape)
 
     def form(self, shape):
-        """How a value of the type that was just read is passed, see passed."""
+        """How a value of the type that was just read is passed, see Method."""
         if self.pointed:
             return "*"
         return shape.name if isinstance(shape, Name) else ""
@@ -794,7 +837,7 @@ class Reader:
         return func.name if known else None
 
     def simple(self):
-        items = self.expressions()
+        place, items = self.here(), self.expressions()
         kind = self.kind
         if kind in (":=", "="):
             self.i += 1
@@ -804,12 +847,11 @@ class Reader:
             return self.assigned(items, self.expressions(), kind == ":=")
         if kind in ("++", "--"):
             self.i += 1
-            return [Assign(target=bare(item), value=Other()) for item in items]
+            return [Adjust(*place, bare(item)) for item in items]
         if kind in CHANGES:
             self.i += 1
             value = self.expression()
-            changed = [Assign(target=bare(item), value=Other()) for item in items]
-            return [value, *changed]
+            return [Adjust(*place, bare(item), kind[:-1], value) for item in items]
         if kind == "<-":
             self.i += 1
             items.append(self.expression())
@@ -904,7 +946,13 @@ class Reader:
             last = [Branch(paths=paths + ([last] if last else []), complete=complete)]
         for heading, block in reversed(arms[:MAX_ELSE]):
             paths = [[block], last] if last else [[block]]
-            branch = Branch(first=heading, paths=paths, complete=last is not None)
+            tests = self.tests.of(heading[-1]) if heading else None, ELSE
+            branch = Branch(
+                first=heading,
+                paths=paths,
+                complete=last is not None,
+                tests=tests[: len(paths)],
+            )
             last = [Block(body=[branch], scoped=True, always=True)]
         return last
 
@@ -933,21 +981,23 @@ class Reader:
         subject = body[-1] if by_type and body else None
         if self.kind == "{":
             self.around.append((label, None))
-            paths, default = self.within(self.clauses, select, subject) or ([], False)
+            on = None if by_type or select or not body else body[-1]
+            found = self.within(self.clauses, select, subject, on) or ([], False, ())
+            paths, default, tests = found
             self.around.pop()
-            body.append(Branch(paths=paths, complete=select or default))
+            body.append(Branch(paths=paths, complete=select or default, tests=tests))
         else:
             self.broken = True
         return [Block(body=body, scoped=True, always=True, leaves=True, label=label)]
 
-    def clauses(self, select, subject):
-        """What each case does, and whether there is a default."""
-        found, falling, default = [], [], False
+    def clauses(self, select, subject, on):
+        """What each case does, whether there is a default, and what holds in each."""
+        found, falling, default, tests = [], [], False, []
         while self.i < self.end:
             if self.kind == ";":
                 self.i += 1
                 continue
-            body = []
+            body, test = [], None
             if self.kind == "case":
                 self.i += 1
                 if select:
@@ -956,13 +1006,16 @@ class Reader:
                     place = self.here()
                     items = self.expressions()
                     body = [Call(*place, Name(name=COMPARED), items)]
+                    pairs = [on and self.tests.pair("==", on, item) for item in items]
+                    test = "or", pairs if on else [*map(self.tests.of, items)]
                 else:
                     body = self.by_type(self.expressions(), subject)
             elif self.take("default"):
-                default = True
+                default, test = True, ELSE
             else:
                 self.i += 1
                 continue
+            tests.append(test)
             self.take(":")
             block = Block(body=body + self.statements(), scoped=True, always=True)
             # The statements before a fallthrough go on in the next case.
@@ -972,7 +1025,7 @@ class Reader:
             last = self.i - 1 - (self.after(self.i - 1) == ";")
             falls = self.after(last) == "fallthrough"
             falling = [*falling, found[-1]][-MAX_FALLS:] if falls else []
-        return found, default
+        return found, default, tuple(tests)
 
     @staticmethod
     def by_type(shapes, subject):
@@ -1020,14 +1073,14 @@ class Reader:
             items.append(self.operand())
         return self.joined(first, operators, items)
 
-    @staticmethod
-    def joined(first, operators, items):
+    def joined(self, first, operators, items):
         place = first.line, first.column
         kinds = set(operators)
         if len(kinds) == 1 and kinds <= SUMS:
             return Join(*place, operators[0], items)
         if kinds & COMPARISONS:
-            return Call(*place, Name(name=COMPARED), items)
+            found = Call(*place, Name(name=COMPARED), items)
+            return self.tests.add(found, self.tests.flat(operators, items))
         if not kinds <= SUMS or len(items) > 12:
             return Other(items=items)
         # Products and shifts bind closer than sums, and all go from left to right.
@@ -1047,7 +1100,8 @@ class Reader:
             self.i += 1
         node = self.primary()
         if not set(signs) <= {"*", "&", "+"}:
-            return Other(items=[node])
+            test = self.tests.of(node) if signs == ["!"] else None
+            return self.tests.add(Other(items=[node]), test and ("not", test))
         last = next((sign for sign in signs if sign != "+"), None)
         if last is None or isinstance(node, (Const, Other)):
             return node
@@ -1063,6 +1117,8 @@ class Reader:
             node = Name(*place, name)
             if name in CONSTANTS:
                 node = Const(*place, CONSTANTS[name])
+            elif name == "iota" and self.number is not None:
+                node = Const(*place, self.number)
         elif kind in ("number", "text"):
             value = self.values[self.i]
             self.i += 1
@@ -1073,7 +1129,9 @@ class Reader:
         elif kind == "(":
             node = self.within(self.expression) or Other()
         elif kind == "func":
+            outer, self.number = self.number, None
             node = self.deeper(self.function) or Other()
+            self.number = outer
         elif kind in ("[", "map", "struct", "chan", "interface"):
             node = self.deeper(self.made) or Other()
         else:
