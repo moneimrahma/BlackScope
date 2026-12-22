@@ -553,6 +553,521 @@ class Express(Case):
         )
 
 
+class Middleware(Case):
+    BASE = {"models/user.js": MONGOOSE_USER}
+
+    def test_fields_that_middleware_sets(self):
+        self.found(
+            self.BASE,
+            "app.js",
+            """
+            const app = require("express")();
+            const User = require("./models/user");
+            const defaults = (req, res, next) => { req.body.isAdmin = false; next(); };
+            const maybe = (req, res, next) => {
+              if (!req.body.isAdmin) req.body.isAdmin = false;
+              next();
+            };
+            app.post("/open", async (req, res) => {
+              await User.create(req.body);
+              res.sendStatus(204);
+            });
+            app.post("/closed", defaults, async (req, res) => {
+              await User.create(req.body);
+              res.sendStatus(204);
+            });
+            app.post("/maybe", maybe, async (req, res) => {
+              await User.create(req.body);
+              res.sendStatus(204);
+            });
+            app.use("/later", defaults);
+            app.post("/later", async (req, res) => {
+              await User.create(req.body);
+              res.sendStatus(204);
+            });
+            """,
+            (DECIDES, "found", 9),
+            (DECIDES, "found", 17),
+        )
+
+    def test_order_of_use(self):
+        self.found(
+            self.BASE,
+            "app.js",
+            """
+            const router = require("express").Router();
+            const User = require("./models/user");
+            const { requireAdmin } = require("./access");
+            router.post("/first", async (req, res) => {
+              await User.create(req.body);
+              res.sendStatus(204);
+            });
+            router.use(requireAdmin);
+            router.post("/second", async (req, res) => {
+              await User.create(req.body);
+              res.sendStatus(204);
+            });
+            module.exports = router;
+            """,
+            (DECIDES, "found", 5),
+        )
+
+    def test_wrapped_handlers_of_administrators_are_silent(self):
+        base = {
+            **self.BASE,
+            "users.js": """
+            const wrap = require("express-async-handler");
+            const User = require("./models/user");
+            exports.change = wrap(async (req, res) => {
+              await User.findByIdAndUpdate(req.params.id, { isAdmin: req.body.isAdmin });
+              res.sendStatus(204);
+            });
+            """,
+        }
+        text = """
+            const router = require("express").Router();
+            const { change } = require("./users");
+            const { signIn, allowRoles } = require("./access");
+            router.route("/users/:id").delete(signIn, change).put(signIn, FRONT, change);
+            module.exports = router;
+            """
+        self.found(
+            base, "app.js", text.replace("FRONT", "signIn"), (DECIDES, "found", 4)
+        )
+        text = text.replace("delete(signIn,", "delete(signIn, allowRoles('admin'),")
+        self.found(base, "app.js", text.replace("FRONT", "allowRoles('admin')"))
+
+    def test_only_a_test_that_leaves_protects_what_follows(self):
+        text = """
+            const app = require("express")();
+            const User = require("./models/user");
+            app.patch("/users/:id", async (req, res) => {
+              TEST
+              await User.findByIdAndUpdate(req.params.id, req.body);
+              res.sendStatus(204);
+            });
+            """
+        for test in (
+            'if (req.user.isAdmin) console.log("admin");',
+            "if (req.user.isAdmin) return res.sendStatus(400);",
+            'if (req.user.role === "customer") { audit(req.user.id); }',
+            "if (req.user.isAdmin) requireAdmin(req);",
+        ):
+            with self.subTest(test):
+                self.found(
+                    self.BASE,
+                    "app.js",
+                    text.replace("TEST", test),
+                    (DECIDES, "found", 5),
+                )
+        for test in (
+            "if (!req.user.isAdmin) return res.sendStatus(403);",
+            'if (req.user.role !== "admin") return res.sendStatus(403);',
+            'if (!["admin", "owner"].includes(req.user.role)) return res.sendStatus(403);',
+            "if (!req.user || !req.user.isAdmin) return res.sendStatus(403);",
+            "requireAdmin(req);",
+        ):
+            with self.subTest(test):
+                self.found(self.BASE, "app.js", text.replace("TEST", test))
+
+
+class Shapes(Case):
+    """Forms that a scan of public projects showed to be read wrongly."""
+
+    MODEL = """
+        const { Schema, model } = require("mongoose");
+        const schema = new Schema({
+          name: String,
+          password: String,
+          resetToken: String,
+        }OPTIONS);
+        MORE
+        module.exports = model("User", schema);
+        """
+    APP = """
+        const app = require("express")();
+        const User = require("./user");
+        app.get("/users/:id", async (req, res) => {
+          const user = await User.findById(req.params.id);
+          ANSWER
+        });
+        """
+
+    def answer(self, answer, *subjects, options="", more=""):
+        model = self.MODEL.replace("OPTIONS", options).replace("MORE", more)
+        result = scan({"user.js": model, "app.js": self.APP.replace("ANSWER", answer)})
+        self.assertEqual([e["subject"] for e in result["entries"]], [*subjects], result)
+
+    def test_a_transform_hides_only_what_it_takes_out(self):
+        one = ", { toJSON: { transform(doc, ret) { delete ret.password; } } }"
+        self.answer("res.json(user);", "User: resetToken", options=one)
+        both = one.replace(
+            "delete ret.password;", "delete ret.password; delete ret.resetToken;"
+        )
+        self.answer("res.json(user);", options=both)
+        self.answer(
+            "res.json(user.toObject());", "User: password, resetToken", options=both
+        )
+        named = ", { toJSON: { transform: (doc, ret) => ({ id: ret.id, name: ret.name }) } }"
+        self.answer("res.json(user);", options=named)
+        seen = one.replace("delete ret.password;", "check(ret.password);")
+        self.answer("res.json(user);", "User: password, resetToken", options=seen)
+
+    def test_a_method_hides_only_what_it_takes_out(self):
+        more = """schema.methods.toJSON = function () {
+          const { password, ...rest } = this.toObject();
+          return rest;
+        };"""
+        self.answer("res.json(user);", "User: resetToken", more=more)
+
+    def test_what_is_made_from_a_secret_is_silent(self):
+        self.answer("res.json({ ready: !!user, locked: !!user.password });")
+        self.answer("res.json({ ...user.toObject(), password: 1, resetToken: 1 });")
+
+    def test_chosen_names_with_one_left_out(self):
+        self.found(
+            {"user.js": self.MODEL.replace("OPTIONS", "").replace("MORE", "")},
+            "app.js",
+            """
+            const app = require("express")();
+            const User = require("./user");
+            app.get("/names", async (req, res) => {
+              res.json(await User.find().select("name -_id"));
+            });
+            app.get("/most", async (req, res) => {
+              res.json(await User.find().select("-password"));
+            });
+            """,
+            (EXPOSED, "found", 7),
+        )
+
+    def test_allowed_names_through_entries(self):
+        self.found(
+            {},
+            "app.js",
+            """
+            const app = require("express")();
+            const mongoose = require("mongoose");
+            const User = mongoose.model("User", new mongoose.Schema({ name: String, role: String }));
+            const NAMES = ["name", "city"];
+            const pick = (body) =>
+              Object.fromEntries(NAMES.filter((n) => body[n] !== undefined).map((n) => [n, body[n]]));
+            app.post("/closed", async (req, res) => {
+              await User.create(pick(req.body));
+              res.sendStatus(204);
+            });
+            app.post("/open", async (req, res) => {
+              await User.create(req.body);
+              res.sendStatus(204);
+            });
+            """,
+            (DECIDES, "found", 12),
+        )
+
+    def test_replaced_relation_is_silent(self):
+        self.found(
+            NEXT,
+            "app/api/notes/route.ts",
+            """
+            import { NextResponse } from "next/server";
+            import { db } from "@/lib/db";
+            import { short } from "short-user";
+            export async function GET() {
+              const notes = await db.note.findMany({ include: { owner: true } });
+              return NextResponse.json(notes.map((n) => ({ ...n, owner: short(n.owner) })));
+            }
+            export async function POST() {
+              const notes = await db.note.findMany({ include: { owner: true } });
+              return NextResponse.json(notes.map((n) => ({ ...n, title: "" })));
+            }
+            """,
+            (EXPOSED, "found", 10),
+        )
+
+    def test_amount_compared_with_the_open_sum(self):
+        text = """
+            import Stripe from "stripe";
+            import { db } from "@/lib/db";
+            const stripe = new Stripe("");
+            export async function POST(request: Request) {
+              const { id, amount } = await request.json();
+              const bill = await db.product.findUnique({ where: { id } });
+              if (LIMIT) return new Response(null, { status: 400 });
+              await stripe.paymentIntents.create({ amount, currency: "eur" });
+              return new Response(null);
+            }
+            """
+        path = "app/api/pay/route.ts"
+        self.found(NEXT, path, text.replace("LIMIT", "amount > bill.price"))
+        self.found(
+            NEXT, path, text.replace("LIMIT", "amount > 5000"), (DECIDES, "found", 8)
+        )
+
+
+NEW = "\n"
+
+
+class Accuracy(Case):
+    """Common forms in small apps that were once missed or read wrongly."""
+
+    def test_many_server_actions_in_one_file(self):
+        actions = "".join(
+            f"""
+            export async function change{i}(form: FormData) {{
+              await db.user.update({{ where: {{ id: await me() }}, data: Object.fromEntries(form) }});
+            }}"""
+            for i in range(5)
+        )
+        text = """
+            "use server";
+            import { db } from "../lib/db";
+            import { me } from "../lib/me";
+            """
+        text = textwrap.dedent(text) + textwrap.dedent(actions)
+        lines = [
+            i for i, row in enumerate(text.strip().split("\n"), 1) if "update(" in row
+        ]
+        self.assertEqual(len(lines), 5)
+        self.found(
+            NEXT, "app/actions.ts", text, *((DECIDES, "found", n) for n in lines)
+        )
+
+    def test_sqlmodel(self):
+        self.found(
+            {},
+            "main.py",
+            """
+            from pathlib import Path
+            from fastapi import Depends, FastAPI, UploadFile
+            from fastapi.staticfiles import StaticFiles
+            from sqlmodel import Field, Session, SQLModel, create_engine, select
+
+            app = FastAPI()
+            app.mount("/media", StaticFiles(directory="media"))
+            engine = create_engine("sqlite://")
+
+            class User(SQLModel, table=True):
+                id: int | None = Field(default=None, primary_key=True)
+                name: str
+                hashed_password: str
+                is_superuser: bool = False
+
+            class Shown(SQLModel):
+                id: int
+                name: str
+
+            class Change(SQLModel):
+                name: str | None = None
+                is_superuser: bool | None = None
+
+            def session():
+                with Session(engine) as opened:
+                    yield opened
+
+            def signed_in(db: Session = Depends(session)) -> User:
+                return db.get(User, 1)
+
+            @app.get("/closed")
+            def closed(db: Session = Depends(session)) -> list[Shown]:
+                return db.exec(select(User)).all()
+
+            @app.get("/open")
+            def everything(db: Session = Depends(session)) -> list[User]:
+                return db.exec(select(User)).all()
+
+            @app.get("/me")
+            def whole(me: User = Depends(signed_in)):
+                return me
+
+            @app.patch("/me")
+            def change(body: Change, me: User = Depends(signed_in)):
+                me.sqlmodel_update(body.model_dump(exclude_unset=True))
+                return {"ok": True}
+
+            @app.post("/photo")
+            async def photo(file: UploadFile, me: User = Depends(signed_in)):
+                target = Path("media") / file.filename
+                target.write_bytes(await file.read(1_000_000))
+                return {"ok": True}
+            """,
+            (EXPOSED, "found", 37),
+            (EXPOSED, "found", 41),
+            (DECIDES, "found", 45),
+            (UPLOAD, "found", 51),
+        )
+
+    def test_signed_in_user_of_flask(self):
+        self.found(
+            {"models.py": SQLALCHEMY},
+            "app.py",
+            """
+            import logging
+            from flask import Flask, jsonify, request
+            from flask_login import current_user, login_required
+            from models import User
+
+            app = Flask(__name__)
+            log = logging.getLogger(__name__)
+
+            @app.get("/me")
+            @login_required
+            def me():
+                return jsonify(email=current_user.email, hash=current_user.hashed_password)
+
+            @app.get("/name")
+            @login_required
+            def name():
+                return jsonify(email=current_user.email, locked=bool(current_user.name))
+
+            @app.post("/login")
+            def login():
+                form = request.get_json()
+                log.info("sign-in of %s", form["email"])
+                log.info("sign-in with %s", form["password"])
+                return jsonify(ok=True)
+            """,
+            (EXPOSED, "found", 12),
+            (EXPOSED, "found", 23),
+        )
+
+    def test_body_in_the_log_of_a_sign_in(self):
+        self.found(
+            {},
+            "app.js",
+            """
+            const app = require("express")();
+            app.post("/enter", (req, res) => {
+              console.log("enter", req.body);
+              res.json({ ok: Boolean(req.body.password) });
+            });
+            app.post("/note", (req, res) => {
+              console.log("note", req.body);
+              res.json({ ok: Boolean(req.body.text) });
+            });
+            """,
+            (EXPOSED, "found", 3),
+        )
+
+    def test_names_of_settings_in_the_log_are_silent(self):
+        self.found(
+            {},
+            "check.ts",
+            """
+            const pairs = [["SESSION_SECRET", process.env.SESSION_SECRET]] as const;
+            const weak = pairs.filter(([, value]) => !value).map(([name]) => name);
+            console.warn(`Not set: ${weak.join(", ")}`);
+            """,
+        )
+
+    def test_job_of_a_queue_is_no_request(self):
+        base = {"models/user.js": MONGOOSE_USER}
+        text = """
+            const User = require("./models/user");
+            async function work(req) {
+              await User.create(req.data);
+            }
+            module.exports = { work };
+            """
+        self.found(base, "worker.js", text)
+        text = text.replace("req.data", "req.body")
+        self.found(base, "worker.js", text, (DECIDES, "found", 3))
+
+    def test_order_that_is_written_as_paid(self):
+        base = {
+            **NEXT,
+            "prisma/schema.prisma": """
+            model Order {
+              id     String @id
+              userId String
+              total  Int
+              status String
+            }
+            """,
+        }
+        text = """
+            import { db } from "@/lib/db";
+            import { currentUser } from "@/lib/auth";
+            export async function POST(request: Request) {
+              const user = await currentUser();
+              const { total } = await request.json();
+              await db.order.create({ data: { userId: user.id, total, status: "STATUS" } });
+              return Response.json({ ok: true });
+            }
+            """
+        path = "app/api/orders/route.ts"
+        self.found(base, path, text.replace("STATUS", "paid"), (DECIDES, "check", 6))
+        self.found(base, path, text.replace("STATUS", "draft"))
+
+    def test_record_whose_fields_are_changed_by_name(self):
+        text = """
+            import { NextResponse } from "next/server";
+            import { db } from "@/lib/db";
+            import { open } from "./open";
+            async function load(id: string) {
+              const user = await db.user.findUnique({ where: { id } });
+              const copy: any = { ...user };
+              for (const key of ["email", "name"]) copy[key] = open(copy[key]);
+              return copy;
+            }
+            export async function GET(request: Request) {
+              const { passwordHash, ...rest } = await load("a");
+              console.log("name", (await load("a")).name);
+              return NextResponse.json(REPLY);
+            }
+            """
+        path = "app/api/me/route.ts"
+        self.found(NEXT, path, text.replace("REPLY", "rest"))
+        self.found(
+            NEXT, path, text.replace("REPLY", "await load('a')"), (EXPOSED, "found", 13)
+        )
+
+
+class Limits(Case):
+    ROUTE = """
+        const app = require("express")();
+        const User = require("../models/user");
+        app.post("/a", async (req, res) => {
+          BEFORE
+          await User.create(req.body);
+          res.sendStatus(204);
+        });
+        """
+
+    def scanned(self, before="", **files):
+        route = self.ROUTE.replace("BEFORE", before)
+        result = scan({"models/user.js": MONGOOSE_USER, "zz/app.js": route, **files})
+        mine = [e["path"] for e in result["entries"] if e["class"] == DECIDES]
+        return mine, result["complete"], result["files"]["partly_examined"]
+
+    def test_a_costly_file_leaves_the_others_alone(self):
+        self.assertEqual(self.scanned(), (["zz/app.js"], True, 0))
+        calls = "".join(
+            f"function f{i}(x) {{ {NEW.join(f'f{i + 1}(x, {k});' for k in range(9))} }}\n"
+            for i in range(9)
+        )
+        costly = 'const app = require("express")();\n' + calls
+        costly += 'app.post("/b", (req, res) => { f0(req.body); });\n'
+        found, complete, partly = self.scanned(**{"a.js": costly})
+        self.assertEqual((found, complete, partly), (["zz/app.js"], False, 1))
+
+    def test_a_file_that_does_too_much_is_not_complete(self):
+        before = "\n".join(f"note{i}();" for i in range(4500))
+        _, complete, partly = self.scanned(before)
+        self.assertEqual((complete, partly), (False, 1))
+
+    def test_nested_assignments(self):
+        text = "x[0]"
+        for _ in range(40):
+            text = f"x[{text} += 1]"
+        self.assertEqual(self.scanned(**{"a.js": text + ";\n"})[0], ["zz/app.js"])
+
+    def test_many_tables(self):
+        tables = "create table a (" * 20_000
+        tables += ";\ncreate table people (id int, is_admin boolean);\n"
+        result = scan({"a.sql": tables})
+        self.assertEqual(result["files"]["skipped"], 0)
+
+
 class Fastify(Case):
     def test_update_and_answer(self):
         self.found(
@@ -1344,8 +1859,89 @@ class Nest(Case):
                 mine = [(e["class"], e["path"], e["line"]) for e in result["entries"]]
                 self.assertEqual(mine, [(DECIDES, "src/users.service.ts", 9)])
 
+    def test_type_without_a_role_stops_nothing_at_run_time(self):
+        for pipe in (
+            "",
+            "new ValidationPipe()",
+            "new ValidationPipe({ transform: true })",
+        ):
+            with self.subTest(pipe):
+                result = scan(
+                    {
+                        **self.BASE,
+                        "src/main.ts": self.main(pipe),
+                        "src/users.controller.ts": self.controller("Closed"),
+                    }
+                )
+                mine = [(e["class"], e["certainty"]) for e in result["entries"]]
+                self.assertEqual(mine, [(DECIDES, "check")])
+
     def test_body_without_a_role_is_silent(self):
-        self.found(self.BASE, "src/users.controller.ts", self.controller("Closed"))
+        pipe = "new ValidationPipe({ whitelist: true })"
+        base = {**self.BASE, "src/main.ts": self.main(pipe)}
+        self.found(base, "src/users.controller.ts", self.controller("Closed"))
+
+    @staticmethod
+    def main(pipe):
+        return f"""
+            import {{ ValidationPipe }} from "@nestjs/common";
+            import {{ NestFactory }} from "@nestjs/core";
+            import {{ AppModule }} from "./app.module";
+            async function start() {{
+              const app = await NestFactory.create(AppModule);
+              app.useGlobalPipes({pipe});
+              await app.listen(3000);
+            }}
+            start();
+            """
+
+    def test_controller_for_administrators_is_silent(self):
+        text = self.controller("Open").replace(
+            '@Controller("users")', '@Controller("users")\n            @AdminOnly()'
+        )
+        self.assertIn("@AdminOnly()", text)
+        self.found(self.BASE, "src/users.controller.ts", text)
+
+    def test_interceptor_for_the_whole_app(self):
+        interceptor = """
+            import { CallHandler, ExecutionContext, NestInterceptor } from "@nestjs/common";
+            import { map, tap } from "rxjs/operators";
+            const hidden = new Set(["passwordHash"]);
+            export class Clean implements NestInterceptor {
+              intercept(context: ExecutionContext, next: CallHandler) {
+                return next.handle().pipe(CHANGE((body) => {
+                  for (const key of Object.keys(body)) if (hidden.has(key)) delete body[key];
+                  return body;
+                }));
+              }
+            }
+            """
+        main = """
+            import { NestFactory } from "@nestjs/core";
+            import { Clean } from "./clean";
+            async function start() {
+              const app = await NestFactory.create({});
+              app.useGlobalInterceptors(new Clean());
+            }
+            start();
+            """
+        controller = """
+            import { Controller, Get } from "@nestjs/common";
+            import { UsersService } from "./users.service";
+            @Controller("users")
+            export class UsersController {
+              constructor(private readonly usersService: UsersService) {}
+              @Get() all() { return this.usersService.findAll(); }
+            }
+            """
+        for change, expected in (("map", ()), ("tap", ((EXPOSED, "found", 6),))):
+            with self.subTest(change):
+                base = {
+                    **self.BASE,
+                    "src/main.ts": main,
+                    "src/clean.ts": interceptor.replace("CHANGE", change),
+                }
+                self.found(base, "src/users.controller.ts", controller, *expected)
 
     def test_excluded_fields_are_silent(self):
         entity = self.BASE["src/user.entity.ts"].replace(
@@ -1370,6 +1966,14 @@ class Nest(Case):
             }
             """,
         )
+
+    def test_the_type_of_a_repository_counts_and_not_its_name(self):
+        service = self.BASE["src/users.service.ts"].replace("userRepository", "store")
+        self.assertIn("private readonly store: Repository<User>", service)
+        base = {**self.BASE, "src/users.service.ts": service}
+        result = scan({**base, "src/users.controller.ts": self.controller("Open")})
+        mine = [(e["class"], e["path"], e["line"]) for e in result["entries"]]
+        self.assertEqual(mine, [(DECIDES, "src/users.service.ts", 9)])
 
     def test_answer(self):
         self.found(

@@ -12,7 +12,8 @@ from dataclasses import dataclass, field, replace
 from . import weakness_models as models
 
 MAX_CALLS = 7  # functions of the project inside each other
-MAX_STEPS = 400_000
+MAX_STEPS = 4_000_000  # for the whole project
+MAX_EACH = 40_000  # for one function and all that it calls
 MAX_PARTS = 60
 MAX_LEVELS = 80
 UNKNOWN_SCHEMA = "?"
@@ -77,6 +78,11 @@ SAME = frozenset(
     "clone cast refresh reload fresh".split()
 )
 READS_BODY = frozenset(("json", "formData", "form", "text", "parseBody"))
+PATH_WRITES = frozenset(("write_bytes", "write_text", "open"))
+# In JavaScript, req.data is the job of a queue or the answer of another server.
+PYTHON_ONLY = frozenset(
+    "POST GET FILES data json form validated_data query_params args".split()
+)
 COPIES = frozenset("model_dump dict to_dict items entries copy get json".split())
 ONE_OF = frozenset(("find", "at", "pop", "shift", "findLast"))
 CONVERTS = frozenset(
@@ -126,6 +132,7 @@ class In(Meaning):
     label: str = ""
     form: bool = False
     base: object = None
+    loose: bool = False  # allow is only a type, which stops nothing at run time
 
     @property
     def last(self):
@@ -253,9 +260,10 @@ class Test(Meaning):
 
 @dataclass(slots=True, eq=False)
 class Session(Meaning):
-    """The signed-in user, or what belongs to it."""
+    """The signed-in user, or what belongs to it. rec: its record, if it is one."""
 
     name: str = ""
+    rec: object = None
 
 
 @dataclass(slots=True, eq=False)
@@ -354,6 +362,17 @@ def one(meaning, kind):
     return None
 
 
+def field_in(meaning, names):
+    return isinstance(meaning, FieldOf) and meaning.name in names
+
+
+def holds_record(meaning):
+    """Whether this is a stored record, or an object with all fields of one."""
+    if isinstance(meaning, Obj):
+        return any(key is None and one(v, Rec) for key, v in meaning.pairs)
+    return one(meaning, Rec) is not None
+
+
 def several(kind, items):
     items = tuple(items)[:MAX_PARTS]
     if kind == "any":
@@ -387,18 +406,25 @@ def leaves(meaning, limit=200):
 class Reader:
     """Turns expressions into meanings. One for the whole project."""
 
-    def __init__(self, project, values, known, declared=None):
+    def __init__(self, project, values, known, declared=None, held=None):
         self.project, self.values, self.models = project, values, known
         self.steps = self.depth = self.level = 0
+        self.until, self.cut = MAX_EACH, False
+        self.results, self.stopped = {}, 0  # of functions, and how many were cut off
         self.modules, self.running = {}, set()
         self.classes = {}
-        self.declared = declared or {}
+        self.declared, self.held = declared or {}, held or {}
         for path, found in values.items():
             for name, kind in found.classes.items():
                 self.classes.setdefault(name, []).append(Cls(path, kind))
         self.touched = set()  # places of a body from which a password is read
         self.signed = set()  # functions that use the signed-in user
         self.resolved = {}
+
+    def fresh(self):
+        """Begin with a new function, which gets its own share of the steps."""
+        self.cut = self.steps >= MAX_STEPS
+        self.until = min(self.steps + MAX_EACH, MAX_STEPS)
 
     # Names
 
@@ -413,6 +439,8 @@ class Reader:
             return self.resolved[key]
         self.resolved[key] = None  # A name that needs itself is not known.
         found = self.resolved[key] = self._named(path, name)
+        if self.cut:
+            del self.resolved[key]  # It may not have been read in full.
         return found
 
     def _named(self, path, name):
@@ -484,14 +512,16 @@ class Reader:
         if key in frame.cache:
             return frame.cache[key][1]
         self.steps += 1
-        if self.steps > MAX_STEPS or self.level > MAX_LEVELS:
+        if self.steps > self.until or self.level > MAX_LEVELS:
+            self.cut = True
             return None
         self.level += 1
         try:
             found = getattr(self, "_" + value[0])(value, frame)
         finally:
             self.level -= 1
-        frame.cache[key] = value, found
+        if not self.cut:
+            frame.cache[key] = value, found
         return found
 
     def _name(self, value, frame):
@@ -539,7 +569,16 @@ class Reader:
         return self.item(self.read(value[1], frame))
 
     def _obj(self, value, frame):
-        return Obj(tuple((key, self.read(v, frame)) for key, v in value[1]))
+        pairs = [(key, self.read(v, frame)) for key, v in value[1]]
+        if any(key == "*" for key, _ in pairs) and holds_record(Obj(tuple(pairs))):
+            # record[key] = change(record[key]) sets a field and no other record.
+            for i, (key, item) in enumerate(pairs):
+                if key == "*" and isinstance(item, Many):
+                    left = [part for part in item.items if not holds_record(part)]
+                    pairs[i] = key, several(item.kind, left)
+                elif key == "*" and holds_record(item):
+                    pairs[i] = key, None
+        return Obj(tuple(pairs))
 
     def _list(self, value, frame):
         return several("list", [self.read(v, frame) for v in value[1]])
@@ -596,6 +635,11 @@ class Reader:
             for key, value in meaning.pairs:
                 if key is None:
                     value = self.less(value, names)
+                elif key == "*" and isinstance(value, Many):
+                    left = [i for i in value.items if not field_in(i, names)]
+                    value = several(value.kind, left)
+                elif key == "*" and field_in(value, names):
+                    continue
                 if key not in names:
                     pairs.append((key, value))
             return Obj(tuple(pairs))
@@ -604,7 +648,9 @@ class Reader:
     def item(self, base):
         if isinstance(base, In):
             path = (*base.path, "[]")
-            return replace(base, path=path, allow=None, drop=frozenset(), base=base)
+            return replace(
+                base, path=path, allow=None, drop=frozenset(), base=base, loose=False
+            )
         if isinstance(base, Many):
             if base.kind == "list":
                 return several("any", base.items)
@@ -612,6 +658,8 @@ class Reader:
         if isinstance(base, (Rec, Session)):
             return base
         if isinstance(base, Obj):
+            if holds_record(base):
+                return base  # {...record}: a list of records looks the same.
             return several("any", [v for _, v in base.pairs])
         return Of(base, "[]") if base is not None else None
 
@@ -620,7 +668,8 @@ class Reader:
             return None
         if isinstance(base, Many):
             if base.kind == "mix":
-                return None
+                # (folder / name).write_bytes(...)
+                return Of(base, name, line) if name in PATH_WRITES else None
             if base.kind == "list":
                 if name.isdigit() and int(name) < len(base.items):
                     return base.items[int(name)]
@@ -641,7 +690,7 @@ class Reader:
                 None if name in base.names else self.attr(base.base, name, line, frame)
             )
         if isinstance(base, Session):
-            return Session(name)
+            return Session(name, base.rec)
         if isinstance(base, (Cls, Inst)):
             return self.member(base, name, line, frame)
         if isinstance(base, Kept):
@@ -677,7 +726,8 @@ class Reader:
                     if isinstance(value, (Rec, Obj)):
                         break
             elif key == "*" and value is not None:
-                found.append(value)
+                some = value.items if isinstance(value, Many) else (value,)
+                found += [i for i in some if not holds_record(i)]
         return several("any", found)
 
     def sent(self, base, name, line, frame):
@@ -690,6 +740,7 @@ class Reader:
             base=base,
             path=(*base.path, name),
             allow=None,
+            loose=False,
             drop=frozenset(),
             file=frame.file if frame and line else base.file,
             line=line or base.line,
@@ -745,7 +796,8 @@ class Reader:
         }
         if name in READS_BODY or name in ("valid", "bodyParser"):
             return Of(root, name, line)
-        if name in kinds:
+        script = not frame.file.endswith(".py")
+        if name in kinds and not (script and name in PYTHON_ONLY):
             return In(kinds[name], frame.file, line)
         if name in ("user", "session", "auth", "userId", "currentUser", "admin", "id"):
             if isinstance(root, Par):
@@ -796,6 +848,16 @@ class Reader:
         if this is not None:
             if (model := self.models.at(cls.file, cls.kind.name)) and model.find(name):
                 return FieldOf(Rec(model, cls.file, cls.kind.line), name, line)
+            stored = self.held.get(cls.file, {}).get(name)
+            if stored:
+                kept = self.class_named(stored, cls.file)
+                if kept is None:
+                    model = self.models.find(
+                        re.sub(r"(?:Document|Entity)$", "", stored)
+                    )
+                    kept = Kept(model) if model else None
+                if isinstance(kept, Kept):
+                    return kept
             kind = cls.kind.types.get(name)
             if kind:
                 found = self.class_named(kind, cls.file)
@@ -849,7 +911,7 @@ class Reader:
             shape = self.shape(cls)
             whole = one(named[None], In)
             if whole is not None and shape:
-                return replace(whole, allow=self.both(whole.allow, shape))
+                return self.narrow(whole, shape)
         pairs = [(k, v) for k, v in named.items() if k is not None]
         if None in named:
             pairs.insert(0, (None, named[None]))
@@ -858,6 +920,11 @@ class Reader:
     def record(self, model, args, named, file, line):
         """new User({...}) and User(name=...): a record that is about to be stored."""
         return Rec(model, file, line, made=True)
+
+    def narrow(self, whole, names):
+        """An input of which only these names go on: {name: allowed values or None}."""
+        allow = names if whole.loose else self.both(whole.allow, names)
+        return replace(whole, allow=allow, loose=False)
 
     @staticmethod
     def both(old, new):
@@ -870,7 +937,18 @@ class Reader:
         body = function.body
         key = function.file, body.number
         if self.depth >= MAX_CALLS or key in self.running:
+            self.stopped += 1
             return None
+        same = (
+            *key,
+            id(function.frame),
+            sign(function.this),
+            *map(sign, args),
+            *((name, sign(value)) for name, value in named.items()),
+        )
+        if same in self.results:
+            return self.results[same][0]
+        stopped = self.stopped
         frame = self.enter(function, args, named)
         self.running.add(key)
         self.depth += 1
@@ -879,7 +957,11 @@ class Reader:
         finally:
             self.running.discard(key)
             self.depth -= 1
-        return several("any", found)
+        found = several("any", found)
+        if not self.cut and stopped == self.stopped:
+            # What the key was made from is kept, so that no id is used again.
+            self.results[same] = found, function, args, named
+        return found
 
     def enter(self, function, args, named, blank=False):
         """A Frame for a call of a function."""
@@ -916,6 +998,8 @@ class Reader:
         args, named = plain.args, plain.named
         first = args[0] if args else None
         last = name.rpartition(".")[2]
+        if name == "Object.fromEntries" and (made := self.from_pairs(first)):
+            return made
         if name in CONVERTS or last in ("jsonable_encoder",):
             return first
         if name in MERGES or name == "Object.assign":
@@ -936,9 +1020,7 @@ class Reader:
                 return self.less(first, names)
             whole = one(first, In)
             if whole is not None:
-                return replace(
-                    whole, allow=self.both(whole.allow, dict.fromkeys(names))
-                )
+                return self.narrow(whole, dict.fromkeys(names))
             stored = one(first, Rec)
             if stored is not None:
                 return replace(stored, only=frozenset(names))
@@ -973,6 +1055,21 @@ class Reader:
             return Rec(kept.model, file, line)
         found = self.database(plain, file, line)
         return found if found is not None else plain
+
+    def from_pairs(self, pairs):
+        """Object.fromEntries(FIELDS.map((name) => [name, body[name]]))"""
+        if not isinstance(pairs, Many) or pairs.kind != "list" or len(pairs.items) != 1:
+            return None
+        pair = pairs.items[0]
+        if not isinstance(pair, Many) or pair.kind != "list" or len(pair.items) != 2:
+            return None
+        names = leaves(pair.items[0])
+        if not names or not all(isinstance(i, Lit) for i in names):
+            return None
+        value = one(pair.items[1], In)
+        if value is None or value.path[-1:] != ("[]",) or value.base is None:
+            return None
+        return self.narrow(value.base, dict.fromkeys(str(i.value) for i in names))
 
     def method(self, what, plain, file, line):
         """A method of a value that is known at least in part."""
@@ -1081,9 +1178,8 @@ class Reader:
                         for i in leaves(what.base.args[0])
                         if isinstance(i, Lit)
                     ]
-                return replace(
-                    base, allow=dict.fromkeys(names) if names else UNKNOWN_SCHEMA
-                )
+                allow = dict.fromkeys(names) if names else UNKNOWN_SCHEMA
+                return replace(base, allow=allow, loose=False)
         return base
 
     def dumped(self, base, plain):
@@ -1096,7 +1192,7 @@ class Reader:
         base = self.less(base, names) if names else base
         if kept:
             names = [str(i.value) for i in leaves(kept) if isinstance(i, Lit)]
-            base = replace(base, allow=self.both(base.allow, dict.fromkeys(names)))
+            base = self.narrow(base, dict.fromkeys(names))
         return base
 
     # Schemas
@@ -1108,10 +1204,11 @@ class Reader:
             return given if one(given, Rec) is None and given is not None else None
         shape = self.shape(schema)
         if shape is None:
-            allow = whole.allow if whole.allow is not None else UNKNOWN_SCHEMA
+            known = whole.allow is not None and not whole.loose
+            allow = whole.allow if known else UNKNOWN_SCHEMA
+            found = replace(whole, allow=allow, loose=False)
         else:
-            allow = self.both(whole.allow, shape)
-        found = replace(whole, allow=allow)
+            found = self.narrow(whole, shape)
         if name.startswith("safeParse"):
             return Obj((("data", found),))
         if name == "validate":
@@ -1240,10 +1337,9 @@ class Reader:
                     return replace(base, plain=True)  # Goes over all columns
             return found
         if name in ("lean", "toObject", "to_dict", "toJSON"):
-            return replace(
-                base,
-                plain=name == "lean" or name == "toObject" and not base.model.clean,
-            )
+            if name == "toObject":
+                return replace(base, plain=True, drop=base.drop | base.model.cleaned)
+            return replace(base, plain=name == "lean" or base.plain)
         if name in SAME or name in ("save", "json", "get", "update"):
             return base
         if name == "select":
@@ -1282,14 +1378,15 @@ class Reader:
         if not names:
             return base
         minus = frozenset(n[1:] for n in names if n.startswith("-"))
-        if minus:
+        chosen = frozenset(n for n in names if n[0] not in "+-")
+        if minus and not chosen:
             return replace(base, drop=base.drop | minus)
         plus = [n[1:] for n in names if n.startswith("+")]
         if plus:
             return replace(
                 base, plain=base.plain, joined=base.joined, made=True, only=None
             )
-        return replace(base, only=frozenset(names))
+        return replace(base, only=chosen)
 
     def populated(self, base, args):
         """populate("user"), populate("user", "name email") and populate({path, select})"""
@@ -1855,6 +1952,55 @@ def whole_of(sent):
     return sent
 
 
+def sign(meaning, level=0):
+    """The same for two values only if a function does the same with both."""
+    if meaning is None:
+        return None
+    if isinstance(meaning, Lit):
+        return type(meaning.value), meaning.value
+    if isinstance(meaning, Lib):
+        return Lib, meaning.name
+    if isinstance(meaning, Session):
+        return Session, meaning.name, id(meaning.rec)
+    if isinstance(meaning, Par):
+        return Par, meaning.file, meaning.body.number, meaning.name
+    if isinstance(meaning, Inst) and meaning.given is None:
+        return Inst, meaning.cls.file, meaning.cls.kind.name
+    if isinstance(meaning, In):
+        shape = id(meaning.allow) if isinstance(meaning.allow, dict) else meaning.allow
+        place = meaning.kind, meaning.file, meaning.line, meaning.path, meaning.drop
+        return In, *place, shape, meaning.loose, meaning.label, meaning.form
+    if level < 5:
+        deeper = level + 1
+        if isinstance(meaning, Of):
+            return Of, sign(meaning.base, deeper), meaning.name
+        if isinstance(meaning, FieldOf):
+            return FieldOf, sign(meaning.rec, deeper), meaning.name
+        if isinstance(meaning, Rec) and not meaning.joined:
+            place = id(meaning.model), meaning.file, meaning.line, meaning.only
+            return Rec, *place, meaning.drop, meaning.made, meaning.plain
+        if isinstance(meaning, Fun):
+            around = id(meaning.frame), sign(meaning.this, deeper)
+            return Fun, meaning.file, meaning.body.number, *around
+        if isinstance(meaning, (Many, Test)) and len(meaning.items) <= 8:
+            kind = meaning.kind if isinstance(meaning, Many) else meaning.operator
+            return type(meaning), kind, *(sign(i, deeper) for i in meaning.items)
+        if isinstance(meaning, Obj) and len(meaning.pairs) <= 16:
+            return Obj, *((k, sign(v, deeper)) for k, v in meaning.pairs)
+        if isinstance(meaning, Res) and len(meaning.args) + len(meaning.named) <= 8:
+            named = ((k, sign(v, deeper)) for k, v in meaning.named.items())
+            args = (sign(a, deeper) for a in meaning.args)
+            return (
+                Res,
+                meaning.file,
+                meaning.line,
+                sign(meaning.what, deeper),
+                *args,
+                *named,
+            )
+    return id(meaning)
+
+
 def within(meaning, limit=300):
     """Everything in a value, also what went through calls and tests."""
     waiting, found = [meaning], []
@@ -1863,15 +2009,21 @@ def within(meaning, limit=300):
         if item is None:
             continue
         found.append(item)
-        if isinstance(item, (Many, Test)):
-            waiting += item.items
-        elif isinstance(item, Obj):
-            waiting += [value for _, value in item.pairs]
-        elif isinstance(item, Res):
-            waiting += [item.what, *item.args, *item.named.values()]
-        elif isinstance(item, (Of, Without)):
-            waiting.append(item.base)
+        waiting += inside(item)
     return found
+
+
+def inside(item):
+    """The parts that a value is made of, one step deep."""
+    if isinstance(item, (Many, Test)):
+        return item.items
+    if isinstance(item, Obj):
+        return [value for _, value in item.pairs]
+    if isinstance(item, Res):
+        return [item.what, *item.args, *item.named.values()]
+    if isinstance(item, (Of, Without)):
+        return (item.base,)
+    return ()
 
 
 def is_false(meaning):

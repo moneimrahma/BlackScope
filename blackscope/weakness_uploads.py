@@ -20,6 +20,7 @@ from .weakness_meaning import (
     Res,
     Test,
     dotted,
+    inside,
     within,
 )
 
@@ -39,6 +40,8 @@ NAMES = frozenset(
 )
 TYPES = frozenset(("type", "mimetype", "content_type", "contentType", "mime_type"))
 SIZES = frozenset(("size", "file_size", "tell", "content_length"))
+LENGTHS = frozenset(("length", "byteLength", "size"))
+KINDS = (("name", NAMES), ("type", TYPES), ("size", SIZES))
 SERVED = re.compile(
     r"(?i)(?:^|[/\\ ])(?:public|static|www|wwwroot|htdocs|media)(?:$|[/\\ ])"
 )
@@ -54,7 +57,11 @@ WRITES = {
     "mv": (0, "express-fileupload.mv"),
     "save": (0, "file.save"),
     "open": (0, "open"),
-    "write_bytes": (0, "pathlib.write_bytes"),
+    "write_bytes": (
+        None,
+        "pathlib.write_bytes",
+    ),  # None: the path is what it is called on
+    "write_text": (None, "pathlib.write_text"),
 }
 
 
@@ -281,14 +288,20 @@ class Uploads:
 
     def writes(self, call, what, last, guards, context):
         position, api = WRITES[last]
-        if len(call.args) <= position:
+        opened = last == "open" and isinstance(what, Of)  # (folder / name).open("wb")
+        if position is None or opened:
+            target = what.base if isinstance(what, Of) else None
+        elif len(call.args) > position:
+            target = call.args[position]
+        else:
             return
-        target = call.args[position]
         sent = named(target)
         if sent is None:
             return
         if last == "open":
-            mode = call.args[1] if len(call.args) > 1 else call.named.get("mode")
+            place = 0 if opened else 1
+            given = call.args[place] if len(call.args) > place else None
+            mode = given or call.named.get("mode")
             if (
                 not isinstance(mode, Lit)
                 or not isinstance(mode.value, str)
@@ -299,10 +312,23 @@ class Uploads:
             return
         root = sent.path[:-1]
         checked = self.checks(guards, root)
-        if "all" in checked or "name" in checked:
+        no_limit = not self.limited and "size" not in checked
+        if "all" in checked:
+            return
+        if "name" in checked:
+            if no_limit:
+                self.add(
+                    call,
+                    CHECK,
+                    UNLIMITED,
+                    LIMIT_QUESTION,
+                    api,
+                    context,
+                    400,
+                    sent=sent,
+                )
             return
         served = self.is_served(target)
-        no_limit = not self.limited and "size" not in checked
         if "type" in checked:
             if served:
                 self.add(
@@ -367,20 +393,31 @@ class Uploads:
 
     @staticmethod
     def mentions(meaning, root):
-        found = set()
-        for item in within(meaning):
-            if (
-                isinstance(item, In)
-                and item.path[: len(root)] == root
-                and len(item.path) > len(root)
-            ):
-                name = item.path[len(root)]
-                if name in NAMES:
-                    found.add("name")
-                elif name in TYPES:
-                    found.add("type")
-                elif name in SIZES:
+        found, waiting = set(), [meaning]
+        for _ in range(300):
+            if not waiting:
+                break
+            item = waiting.pop()
+            measured = (
+                item.args
+                if isinstance(item, Res) and dotted(item.what) == "len"
+                else (item.base,)
+                if isinstance(item, Of) and item.name in LENGTHS
+                else None
+            )
+            if measured is not None:
+                # len(name) says nothing about the ending, len(content) is the size.
+                some = [i for m in measured for i in within(m) if isinstance(i, In)]
+                if any(i.path == root for i in some):
                     found.add("size")
+            elif isinstance(item, In):
+                if item.path[: len(root)] == root and len(item.path) > len(root):
+                    name = item.path[len(root)]
+                    for kind, names in KINDS:
+                        if name in names:
+                            found.add(kind)
+            elif item is not None:
+                waiting += inside(item)
         return found
 
     # Results

@@ -24,7 +24,7 @@ An expression is None (not known) or a tuple:
 
 import ast
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from . import weakness_code as code
 from .crypto_flow import (
@@ -106,10 +106,31 @@ class Body:
 
 
 def annotated(values, tree):
-    """Add what FastAPI finds in Annotated[User, Depends(current_user)].
+    """Add what FastAPI finds in Annotated[User, Depends(current_user)] and list[User].
 
-    The common tree keeps only the type User. tree is the one of Python.
+    The common tree keeps only the type User, and nothing of a list. tree is the one of
+    Python.
     """
+
+    def held(node):
+        """The name of what list[User] or Page[User] | None holds."""
+        for _ in range(6):
+            if isinstance(node, ast.Subscript):
+                if ast.unparse(node.value).rpartition(".")[2] in ("dict", "Dict"):
+                    return None
+                node = node.slice
+            elif isinstance(node, ast.Tuple) and node.elts:
+                node = node.elts[0]
+            elif isinstance(node, ast.BinOp):
+                empty = isinstance(node.left, ast.Constant) and node.left.value is None
+                node = node.right if empty else node.left
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                return node.value if re.fullmatch(r"[\w.]{1,200}", node.value) else None
+            else:
+                break
+        return (
+            ast.unparse(node) if isinstance(node, (ast.Name, ast.Attribute)) else None
+        )
 
     def inside(node):
         """(type, call) of Annotated[type, call(...)], or None."""
@@ -142,6 +163,8 @@ def annotated(values, tree):
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         body = places.get((node.name, node.lineno))
+        if body and body.returns is None and node.returns is not None:
+            body.returns = held(node.returns)
         given = [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]
         for position, item in enumerate(given if body else ()):
             found = inside(item.annotation) if item.annotation else None
@@ -178,6 +201,7 @@ class Values:
     classes: dict = field(default_factory=dict)
     directive: str | None = None
     aliases: dict = field(default_factory=dict)  # CurrentUser = Annotated[User, ...]
+    cut: bool = False  # the file does more than was kept
 
 
 NOTHING = ("lit", None)
@@ -204,6 +228,7 @@ class Lowering:
         self.weights = {}
         self.kept = []
         self.effects = 0
+        self.assigned = {}  # id of an assignment inside an expression: its value
         self.line = 1
         self.exports = {}
 
@@ -217,6 +242,7 @@ class Lowering:
                 weight += w
                 depth = max(depth, d)
         if weight > MAX_WEIGHT or depth >= MAX_DEPTH:
+            self.values.cut = True
             return None
         self.weights[id(value)] = weight, depth + 1
         self.kept.append(value)
@@ -271,7 +297,7 @@ class Lowering:
 
     def run(self):
         body = self.tree.body
-        for node in body[:3]:
+        for node in body:  # The tree has the functions first.
             if isinstance(node, Const) and node.value in ("use server", "use client"):
                 self.values.directive = node.value
         whole = Body(0, "", 1)
@@ -338,7 +364,8 @@ class Lowering:
             found = [self.type(item) for item in node.items]
             return next((f for f in found if f and f not in ("None", "null")), None)
         if isinstance(node, Index):
-            return self.type(node.base)
+            # What a list or a page holds counts, and not that there are several.
+            return self.type(node.key) or self.type(node.base)
         if isinstance(node, Typed):
             return self.type(node.type)
         return code.dotted(node) if node is not None else None
@@ -431,6 +458,13 @@ class Lowering:
         item = node.item
         if isinstance(item, code.Export):
             item = item.value
+        if isinstance(item, Block) and item.body:
+            # @Controller() export class A {}: the class and then its export
+            first, *rest = item.body
+            if isinstance(first, (Class, Function)):
+                self.decorated(replace(node, item=first), state, outer)
+                self.block(rest, state, outer)
+                return
         if isinstance(item, Function):
             value = self.function(
                 item, state, outer, None, None, node.decorators, False
@@ -585,7 +619,13 @@ class Lowering:
                 self.values.bodies[found[1]].exported = True
             self.store(node.target, found, state, outer, quiet=True)
             return
-        self.store(node.target, self.read(value, state, outer), state, outer)
+        found = self.read(value, state, outer)
+        if found and not self.python and isinstance(node.target, Attr):
+            # exports.create = asyncHandler(async (req, res) => ...)
+            if code.dotted(node.target.base) in ("exports", "module.exports"):
+                self.exports[node.target.name] = found
+                state.names.setdefault(node.target.name, found)
+        self.store(node.target, found, state, outer)
 
     def key(self, node, state, outer):
         if isinstance(node, Attr):
@@ -622,7 +662,7 @@ class Lowering:
                 part = self.item(value)
                 if value and value[0] == "list" and position < len(value[1]):
                     part = value[1][position]
-                elif value and value[0] in ("item", "call"):
+                elif value and value[0] in ("item", "call", "param"):
                     part = self.made(
                         ("attr", value, str(position), self.line), (value,)
                     )
@@ -667,6 +707,8 @@ class Lowering:
         if self.effects < MAX_EFFECTS:
             self.effects += 1
             outer.does.append(does)
+        else:
+            self.values.cut = True
 
     # Expressions
 
@@ -791,7 +833,7 @@ class Lowering:
         items = [self.read(item, state, outer) for item in node.items]
         if all(i and i[0] == "lit" and isinstance(i[1], str) for i in items):
             return ("lit", "".join(i[1] for i in items)[:MAX_TEXT])
-        return self.many("mix", items)
+        return self.many("mix", items if len(items) > 1 else [*items, ("lit", "")])
 
     def _either(self, node, state, outer):
         return self.any([self.read(item, state, outer) for item in node.items])
@@ -836,8 +878,12 @@ class Lowering:
         return self.many("mix", items) if items else None
 
     def _assigned(self, node, state, outer):
-        self.assign(node, state, outer)
-        return self.read(node.target, state, outer)
+        # x[x[0] += 1] += 1 holds the inner one twice, so each is followed only once.
+        if id(node) not in self.assigned:
+            self.assigned[id(node)] = None
+            self.assign(node, state, outer)
+            self.assigned[id(node)] = self.read(node.target, state, outer)
+        return self.assigned[id(node)]
 
     def _class(self, node, state, outer):
         self.kind(node, state, outer)

@@ -162,7 +162,7 @@ class Forms:
         if not contexts or all(c.admin for c in contexts):
             return
         around = next(c for c in contexts if not c.admin)
-        if roles and weakness_models.PEOPLE.fullmatch(words(model.name)):
+        if roles and weakness_models.person(model):
             sure = (
                 any(model.find(n).protected == ROLE for n in roles)
                 and "create" not in kind.methods

@@ -7,7 +7,9 @@ Every file is untrusted text. Nothing in it is run.
 
 import ast
 import re
+from bisect import bisect_left
 from dataclasses import dataclass, field
+from itertools import islice
 
 from . import crypto_python
 from .crypto_javascript_tokens import KINDS, TEXT, Tokens
@@ -22,7 +24,7 @@ SECRET, ROLE, PLAN, OWNER, MONEY, STATE = (
     "state",
 )
 STRING = KINDS[TEXT]
-MAX_MODELS = 5000
+MAX_MODELS = 20_000
 MAX_FIELDS = 400
 WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
 
@@ -161,8 +163,9 @@ class Model:
     line: int = 1
     names: set = field(default_factory=set)
     fields: dict = field(default_factory=dict)
-    # Fields that every record leaves out when it becomes JSON.
-    clean: bool = False
+    # Fields that every record leaves out when it becomes JSON, or in toObject().
+    clean: frozenset = frozenset()
+    cleaned: frozenset = frozenset()
     # More fields may exist that the file does not show.
     open: bool = False
     bases: list = field(default_factory=list)
@@ -212,11 +215,11 @@ PRISMA_MAP = re.compile(r'@map\(\s*(?:name:\s*)?"([^"\n]{1,200})"')
 
 
 def prisma(path, text):
-    result = []
+    result, place = [], _lines(text)
     for block in PRISMA_BLOCK.finditer(text):
         end = text.find("\n}", block.end())
         body = text[block.end() : end if end >= 0 else len(text)]
-        line = text.count("\n", 0, block.start(2)) + 1
+        line = place(block.start(2))
         name = block[2]
         model = Model(name, "prisma", path, line, {name, name[:1].lower() + name[1:]})
         for offset, row in enumerate(body.split("\n")):
@@ -272,9 +275,15 @@ def _blank(match):
     return re.sub(r"[^\n]", " ", match[0])
 
 
-def _parts(text, start):
+def _lines(text):
+    """A function that gives the line of a place. It counts the lines only once."""
+    breaks = [found.start() for found in re.finditer("\n", text)]
+    return lambda place: bisect_left(breaks, place) + 1
+
+
+def _parts(text, start, stop):
     """The parts between commas of the bracket that opens before start."""
-    depth, first, limit = 1, start, min(len(text), start + 200_000)
+    depth, first, limit = 1, start, min(stop, start + 200_000)
     for i in range(start, limit):
         char = text[i]
         if char == "(":
@@ -297,22 +306,24 @@ def sql(path, text, alone=True):
     def bare(name):
         return re.split(r"\s*\.\s*", name)[-1].strip('"\x60[]')
 
-    for found in SQL_TABLE.finditer(text):
+    place = _lines(text)
+    tables = list(islice(SQL_TABLE.finditer(text), MAX_MODELS))
+    ends = [*(found.start() for found in tables[1:]), len(text)]
+    for found, stop in zip(tables, ends, strict=False):
         name = bare(found[1])
-        line = text.count("\n", 0, found.start(1)) + 1
-        model = Model(name, "sql", path, line, {name})
-        for start, part in _parts(text, found.end()):
+        model = Model(name, "sql", path, place(found.start(1)), {name})
+        for start, part in _parts(text, found.end(), stop):
             column = SQL_COLUMN.match(part)
             if column and column[1].lower() not in SQL_WORDS:
-                at = text.count("\n", 0, start + column.start(1)) + 1
+                at = place(start + column.start(1))
                 model.add(column[1], kind=simple(column[2]), line=at)
         result.setdefault(name, model)
-    for found in SQL_ALTER.finditer(text):
+    for found in islice(SQL_ALTER.finditer(text), MAX_MODELS):
         name = bare(found[1])
         for column in SQL_ADD.finditer(found[2]):
             if column[1].lower() in SQL_WORDS:
                 continue
-            line = text.count("\n", 0, found.start(2) + column.start(1)) + 1
+            line = place(found.start(2) + column.start(1))
             if name not in result:
                 result[name] = Model(name, "sql", path, line, {name}, open=True)
             result[name].add(column[1], kind=simple(column[2]), line=line)
@@ -328,11 +339,11 @@ USED = re.compile(
 
 def used(path, text):
     """Columns that queries in code name. A table is often made somewhere else."""
-    result = {}
+    result, place = {}, _lines(text)
     for found in USED.finditer(text):
         table = found[1] or found[4] or found[5]
         columns = found[2] or found[3] or found[6]
-        line = text.count("\n", 0, found.start()) + 1
+        line = place(found.start())
         model = result.setdefault(
             table, Model(table, "sql", path, line, {table}, open=True)
         )
@@ -366,7 +377,7 @@ class _Script:
         self.what, self.values, self.match = tokens.what, tokens.values, tokens.match
         self.size = len(self.what)
         self.result = []
-        self.schemas = {}
+        self.schemas, self.places = {}, {}  # by variable, by first token
 
     def at(self, i):
         return self.what[i] if 0 <= i < self.size else ""
@@ -518,46 +529,85 @@ class _Script:
         self.fill(model, opening + 1, self.path_)
         options = self.after(opening + 1) + 1
         close = self.match.get(opening, 0)
-        if options < close:
-            model.clean = self.cleans(options, close)
-        self.schemas[variable] = model
+        if options < close and self.at(options) == "{":
+            for key, _, start, end in self.pairs(options):
+                if key == "toJSON":
+                    model.clean = self.excluded(model, start, end)
+                elif key == "toObject":
+                    model.cleaned = self.excluded(model, start, end)
+        self.schemas[variable] = self.places[start] = model
 
-    def cleans(self, start, end):
-        """Whether a toJSON transform takes secrets out: delete ret.password, or a rest."""
-        inside = self.what[start:end]
-        if "toJSON" not in inside and "toObject" not in inside:
-            return False
-        return "transform" in inside and any(
-            _name(what) and protects(what) == SECRET for what in inside
-        )
+    def excluded(self, model, start, end):
+        """The private fields of model that the code between start and end leaves out.
+
+        delete ret.password, ret.password = undefined, const {password, ...rest} = ret,
+        omit(ret, ["password"]), and a new object that names every entry it has.
+        """
+        secret = {f.name for f in model.fields.values() if f.protected == SECRET}
+        found, named, loose, built = set(), set(), False, False
+        for i in range(start, end):
+            what = self.what[i]
+            if what == "delete":
+                k = i + 1
+                while _name(self.at(k)) and self.at(k + 1) in (".", "?."):
+                    k += 2
+                if self.at(k + 1) == "[":
+                    loose = loose or self.at(k + 2) != STRING
+                    found.add(self.values[k + 2])
+                else:
+                    found.add(self.at(k))
+            elif what == "omit":
+                loose = True
+            elif what == STRING:
+                named.add(self.values[i])
+            elif _name(what) and self.at(i - 1) == "." and self.at(i + 1) == "=":
+                if self.at(i + 2) in ("undefined", "null"):
+                    found.add(what)
+            elif what == "{" and i > start:
+                keys, rest = set(), False
+                for k in range(i + 1, min(self.match.get(i, end), end)):
+                    if self.what[k] == "...":
+                        rest = True
+                        break
+                    if self.at(k - 1) in ("{", ","):
+                        keys.add(self.what[k])
+                if rest:
+                    found |= keys
+                elif self.at(i - 1) == "return" or self.at(i - 2) == "=>":
+                    built = True
+        if loose:
+            found |= named
+        if built and not found:
+            found = secret - {self.what[i] for i in range(start, end)}
+        return frozenset(found & secret)
 
     def method_cleans(self):
         """userSchema.methods.toJSON = function () { ... delete user.password ... }"""
         for i, what in enumerate(self.what):
-            if what not in ("toJSON", "toObject") or self.at(i - 1) != ".":
+            if what in ("toJSON", "toObject") and self.at(i - 1) == ".":
+                owner = self.at(i - 4) if self.at(i - 2) == "methods" else ""
+                start = next(
+                    (
+                        k
+                        for k in range(i, min(i + 12, self.size))
+                        if self.what[k] == "{"
+                    ),
+                    None,
+                )
+            elif what == "set" and self.at(i - 1) == "." and self.at(i + 1) == "(":
+                # userSchema.set("toJSON", {transform})
+                owner, start = self.at(i - 2), i + 1
+                what = self.values[i + 2] if self.at(i + 2) == STRING else ""
+            else:
                 continue
-            owner = self.at(i - 4) if self.at(i - 2) == "methods" else self.at(i - 2)
             schema = self.schemas.get(owner)
-            brace = next(
-                (k for k in range(i, min(i + 12, self.size)) if self.what[k] == "{"),
-                None,
-            )
-            if schema and brace:
-                inside = self.what[brace : self.match.get(brace, brace)]
-                if any(_name(w) and protects(w) == SECRET for w in inside):
-                    schema.clean = True
-            elif self.at(i + 1) == "," or self.at(i + 1) == ")":
-                pass
-            if self.at(i - 2) == STRING:
+            if schema is None or start is None:
                 continue
-        for i, what in enumerate(self.what):
-            # userSchema.set("toJSON", {transform})
-            if what == "set" and self.at(i - 1) == "." and self.at(i + 1) == "(":
-                schema = self.schemas.get(self.at(i - 2))
-                if schema and self.values[i + 2] in ("toJSON", "toObject"):
-                    inside = self.what[i + 1 : self.match.get(i + 1, i + 1)]
-                    if any(_name(w) and protects(w) == SECRET for w in inside):
-                        schema.clean = True
+            found = self.excluded(schema, start, self.match.get(start, start))
+            if what == "toJSON":
+                schema.clean |= found
+            elif what == "toObject":
+                schema.cleaned |= found
 
     def named(self, i):
         """mongoose.model("User", userSchema)"""
@@ -566,12 +616,12 @@ class _Script:
         if self.at(i + 1) != "(" or self.at(i + 2) != STRING or self.at(i + 3) != ",":
             return
         name = self.values[i + 2]
-        schema = self.schemas.get(self.at(i + 4))
+        # model("User", userSchema) and model("User", new Schema({...}))
+        schema = self.places.get(i + 4) or self.schemas.get(self.at(i + 4))
         if schema is None or not name:
             return
-        model = Model(
-            name, "mongoose", self.path, schema.line, {name}, clean=schema.clean
-        )
+        model = Model(name, "mongoose", self.path, schema.line, {name})
+        model.clean, model.cleaned = schema.clean, schema.cleaned
         for entry in schema.fields.values():
             model.add(
                 entry.name,
@@ -880,6 +930,16 @@ def _maybe_model(bases, node):
     return any(_call(getattr(item, "value", None)) in COLUMNS for item in node.body)
 
 
+def person(model):
+    """Whether a record stands for somebody who signs in."""
+    if PEOPLE.fullmatch(words(model.name)):
+        return True
+    names = {words(name) for name in model.fields}
+    return any(n.startswith("email") for n in names) and any(
+        "password" in n.split() for n in names
+    )
+
+
 class Models:
     """All models of a project, found by the names that code uses for them."""
 
@@ -890,6 +950,9 @@ class Models:
     def add(self, models):
         for model in models[: max(0, MAX_MODELS - len(self.all))]:
             self.all.append(model)
+            role = model.fields.get("role")
+            if role and role.protected is None and not role.relation and person(model):
+                role.protected = ROLE
             for name in model.names:
                 self._index.setdefault(name.lower(), []).append(model)
 
@@ -932,6 +995,20 @@ class Models:
             for name_, entry in model.fields.items():
                 whole.fields.setdefault(name_, entry)
         return whole
+
+
+HELD = re.compile(
+    r"\b(\w{1,80})\s*[?!]?\s*:\s*(?:\w+\.)?(?:\w{0,20}Repository|Model|ModelStatic"
+    r"|ReturnModelType|ModelCtor)\s*<\s*(?:typeof\s+)?(\w{1,80})\s*[>,]"
+)
+
+
+def held(path, content):
+    """{name: model} of what NestJS hands over: private users: Repository<User>"""
+    if not path.endswith((".ts", ".mts", ".cts")) or b"<" not in content:
+        return {}
+    found = HELD.finditer(content.decode("utf-8", "replace"))
+    return {one[1]: one[2] for one in islice(found, MAX_FIELDS)}
 
 
 def wants(path):
