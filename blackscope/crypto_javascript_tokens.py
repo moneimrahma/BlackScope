@@ -415,7 +415,7 @@ class Tokens:
             elif index in self.match:
                 waiting = outer.pop() if outer else []
             elif what in NOT_IN_TYPES and waiting:
-                if what != "const" or self.what[index - 1] not in ("<", ","):
+                if what != "const" or self.what[index - 1] not in ("<", "<<", ","):
                     waiting = []
         return pairs
 

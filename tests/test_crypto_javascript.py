@@ -1923,7 +1923,8 @@ class Syntax(unittest.TestCase):
             f"const v = a ? b ? ({{ k: {call} }}) : x => x : d;",
             f"const v = a ? (d = {call}): T => d : b;",
             f"f<{{ a(); b(c: D): E }}>({call});",
-            "c.createHash<<T>(a: T) => T, B>('md5');",
+            "c.createHash<<const T>(a: T) => T, B>('md5');",
+            f"f<{{ a: B<C>\n(d: E): F\n[g.h](): H\n<I>(j: I): I }}>({call});",
         ):
             with self.subTest(code):
                 entries, _, problem = scan(start + code, "a.ts")

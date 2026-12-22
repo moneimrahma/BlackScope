@@ -949,7 +949,7 @@ class Reader:
                     follows = what[i + 1]
                     more = is_name(follows) and follows not in ("is", "extends")
                     if is_name(word) and not (
-                        more or follows in ("(", "[", "{", "<", STRING)
+                        more or follows in ("(", "[", "{", "<", "`", STRING)
                     ):
                         wanted = False
                     i += 1
@@ -1034,11 +1034,17 @@ class Reader:
     def is_call(self, i, openers):
         """Whether the bracket at i holds arguments. { a(): B } declares a method."""
         what, after = self.what, self.what[self.skip(i)]
-        i = openers.get(i - 1, i) - 1
+        start = openers.get(i - 1, i)
+        fresh = self.fresh[i] or self.fresh[start]
+        if fresh and after == ":" and self.takes(i):
+            return False  # { a: B (c: D): E } over several lines
+        i = start - 1
         if i < 0 or after == "=>":
             return False
         if what[i] not in (")", "]") and (not is_name(what[i]) or what[i] in NO_CALL):
             return False
+        if what[i] == "]":
+            i = self.match.get(i, i)  # { [a](): B }
         before = what[i - 1] if i else ""
         member = before in ("{", ";", ",", "get", "set")
         if self.fresh[i] and (is_name(before) or before in (")", "}", "]", ">")):
