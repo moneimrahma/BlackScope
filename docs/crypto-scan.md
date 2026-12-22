@@ -7,6 +7,12 @@ recommends changes in order. It is offline, changes nothing and never runs the c
 It looks for **cryptography only**. It does not look for other weaknesses, such as
 missing access checks or injection.
 
+**It misses most uses that reach cryptography through the project's own classes, constants
+or files.** That is what happened when it was tried on real projects. It follows names
+inside one file only. If your project has, for example, its own class for encryption, look
+at that class and at the places that use it yourself. A short or empty result does not mean
+that there is little to change.
+
 It has rules for these files:
 
 | What | Files |
@@ -165,6 +171,13 @@ there are too many results for one file, `findings_left_out` says how many are m
   large, damaged or unreadable, or that [take too much to read](limitations.md#code-scan).
   The report counts them under `skipped`, with the reason. A
   skipped file was **not examined**.
+
+  The field `complete` is true only if all code and settings of the project were read to
+  their end. One file that was skipped or read only in part makes it false, for example
+  because of broken syntax, its size, an unsupported language or a limit. What is left out
+  on purpose does not count: dependencies, version control, caches, BlackScope's own
+  records, generated and minified files, binary content, links, special files, and files
+  that are neither code nor settings. True does not mean that everything was found.
 - What spans several files. Names are followed inside one file only.
 - What a library, load balancer, cloud service or device does by itself. The default of a
   library depends on the installed version, which the code does not show.
