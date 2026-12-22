@@ -7,6 +7,8 @@ from .weakness_units import (
     BEGINS,
     EVERY,
     HOSTED,
+    KEYS,
+    LATER,
     LISTED,
     NAMES,
     NO_DOTS,
@@ -352,6 +354,26 @@ def filled(flow, unit, site, receiver, args, named):
     return found
 
 
+def entries(names, values):
+    """fields.keys(), fields.values() and fields.items()"""
+
+    def give(flow, unit, site, receiver, args, named):
+        value = flow.solve(unit, flow.object(site))
+        if args or named or not value:
+            return None
+        for at, base, *_ in value:
+            if base[0] not in ("input", "param") and at[:1] in ((), (EVERY,)):
+                return None  # the rows of a library
+        found = {}
+        for key, place in ((KEYS, names), (EVERY, values)):
+            some = flow.inside(value, key) if place is not None else {}
+            for item, trail in some.items():
+                found[((EVERY, *place, *item[0])[:5], *item[1:])] = trail
+        return found
+
+    return give
+
+
 def copied(flow, unit, site, receiver, args, named):
     """x.copy()"""
     return None if args else dict(flow.solve(unit, flow.object(site)))
@@ -416,7 +438,13 @@ def chained(flow, unit, site, receiver, args, named):
     if not any(e[1][0] == "const" for e in before):
         return None
     result, text = {}, frozenset(("text",))
-    flow.through(unit, site, "?.join", receiver, args, named, text, result)
+    rows = {}
+    for item, trail in args[0][0].items() if args else ():
+        if item[0] or item[1][0] in LATER and item[3]:
+            rows |= flow.inside({item: trail}, KEYS)
+        else:
+            rows[item] = trail
+    flow.through(unit, site, "?.join", receiver, [(rows, False)], named, text, result)
     return result
 
 
@@ -515,6 +543,10 @@ def shared(flow, unit, site, argument, holds, depth):
     """os.path.commonpath([FOLDER, path]) == FOLDER, path.is_relative_to(FOLDER)"""
     if not holds or argument not in (0, -1):
         return NOTHING
+    if argument and site.args:
+        folder = flow.solve(unit, site.args[0][0], depth + 1)
+        if any(e[1][0] == "input" for e in folder):
+            return NOTHING  # the visitor chooses the folder as well
     value = flow.object(site) if argument else site.args[0][0]
     value = flow.solve(unit, value, depth + 1)
     return in_folder(flow, value if argument else flow.inside(value))
@@ -560,6 +592,9 @@ SPECIAL = {
     **{f"*.{name}": parts for name in ("split", "rsplit", "rpartition")},
     "os.path.splitext": ending,
     "*.copy": copied,
+    "*.keys": entries((), None),
+    "*.values": entries(None, ()),
+    "*.items": entries(("0",), ("1",)),
     "str": said,
     **{f"{n}.loads": parsed for n in ("json", "orjson", "simplejson", "ujson")},
     "httpx.Client": client("httpx"),
@@ -570,6 +605,7 @@ PROOFS = {
     "isinstance": of_kind,
     **dict.fromkeys(("os.path.commonpath", "posixpath.commonpath"), shared),
     "*.is_relative_to": shared,
+    "*.relative_to": shared,
     "*.allowed_methods": routed,
     "*.startswith": begins,
     "re.fullmatch": matched(1, True),

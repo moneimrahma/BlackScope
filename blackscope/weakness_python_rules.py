@@ -257,6 +257,7 @@ RULES = Rules(
     },
     validators=frozenset(("pydantic.field_validator", "pydantic.validator")),
     promises=PROMISES,
+    refuses=frozenset(("*.relative_to", "uuid.UUID", "int", "float")),
     carries=TEXTS,
     texts=GIVERS,
     keeps=frozenset(("pathlib.Path()",)),

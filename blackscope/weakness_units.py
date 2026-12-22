@@ -94,6 +94,10 @@ NAMES = "**"
 FILLS = frozenset(
     "append add push extend insert unshift update set setdefault appendleft".split()
 )
+# What a loop over an object gives in Python: the entries of a list, but the names in a
+# dictionary, and whoever wrote those chose them.
+KEYS = "*keys"
+LATER = frozenset(("param", "call", "put", "var"))
 NOTHING = frozenset()
 WRITTEN = ("const", "unit", "class", "pattern")
 # Fields of a parsed address, and what a test of them makes safe.
@@ -109,6 +113,8 @@ OAUTH = "address of a client"  # a label for redirect_uri
 HOSTED = frozenset(("ssrf", "open-redirect"))
 # Input that is safe for every rule once its origin was compared.
 POSTED = "Input: message of another window"
+THROWS = frozenset(("relative_to", "UUID", "int", "float"))
+FOLDERS = frozenset(("relative_to", "is_relative_to"))
 SAME_TEXT = frozenset(
     "toLowerCase toUpperCase trim toString String resolve normalize join relative "
     "decodeURIComponent decodeURI URL parse basename dirname realpath realpathSync "
@@ -173,6 +179,11 @@ ENDS = {
     "python": {"abort", "exit", "quit", "sys.exit", "os._exit", "flask.abort"},
     "javascript": {"process.exit", "notFound", "redirect", "permanentRedirect"},
 }
+
+
+def last_name(node):
+    """relative_to for a.b(c).relative_to(d), also where a call stands before the dot"""
+    return node.func.name if isinstance(node.func, (Name, Attr)) else ""
 
 
 def entry(base, path=(), *, at=(), exact=True, lead="", clean=NOTHING):
@@ -265,7 +276,8 @@ def later(place, key):
 def read(value, key):
     """The part of a value behind .key or [key]."""
     found, last = set(), key[:1] == "-" and key[1:].isdecimal()
-    whole, key = key, EVERY if last else key  # parts[-1]
+    keys = key == KEYS
+    whole, key = key, EVERY if last or keys else key  # parts[-1]
     for at, base, path, exact, lead, clean in value:
         if at and AHEAD in clean:
             if last:
@@ -286,7 +298,10 @@ def read(value, key):
         if not at and HANDLED in clean and key.isidentifier():
             clean |= {SUPPOSED}
         if at and at[0] == NAMES:
-            found |= read(((at[1:], base, path, exact, lead, clean),), key)
+            some = KEYS if keys else key
+            found |= read(((at[1:], base, path, exact, lead, clean),), some)
+        elif at and keys and not (at[0] == EVERY or at[0].lstrip("+").isdecimal()):
+            continue  # its name, which the program chose
         elif at:
             if EVERY in (at[0], key) or at[0] == key or later(at[0], key):
                 clean = clean - {WITHIN} if WITHIN in clean else clean
@@ -296,7 +311,8 @@ def read(value, key):
         ):
             continue
         elif exact and len(path) < MAX_PATH:
-            found.add((at, base, (*path, whole), exact, lead, clean))
+            part = whole if base[0] in LATER or not keys else EVERY
+            found.add((at, base, (*path, part), exact, lead, clean))
         else:
             clean = clean | {MADE} if key in SERVER_MADE else clean
             found.add((at, base, path, False, lead, clean))
@@ -706,11 +722,21 @@ class Body:
                 if self.key(part):
                     label = "done", self.unit.id, number, index
                     self.label(part, frozenset((label,)))
+        if self.builder.language == "python" and last_name(node) in FOLDERS:
+            self.within_folder(node, ("done", self.unit.id, number, -1))
         if VERIFIES.search((dotted(node.func) or "").rpartition(".")[2]):
             self.vouched()
         if dotted(node.func) in ENDS.get(self.builder.language, ()):
             self.thrown += 1
             self.env = None
+
+    def within_folder(self, node, label):
+        """(FOLDER / file).resolve().relative_to(FOLDER) says something about file."""
+        base = node.func.base
+        sources = [base] if self.key(base) else self.origins(base, None)
+        for source in sources:
+            if self.key(source):
+                self.label(source, frozenset((label,)))
 
     def vouched(self):
         """A signature or a secret is right. Everything that came with it is, too."""
@@ -930,9 +956,10 @@ class Body:
         self.store(node.target, value, node.value)
         self.state(node)
         self.prototype(node, value)
-        if isinstance(node.value, Call) and self.builder.language != "python":
-            name = (dotted(node.value.func) or "").rpartition(".")[2]
-            if REFUSES.search(name) and self.env is not None:
+        if isinstance(node.value, Call):
+            name = last_name(node.value)
+            sure = self.builder.language == "python" and name in THROWS
+            if (sure or REFUSES.search(name)) and self.env is not None:
                 vouched = VERIFIES.search(name) and "construct" not in name
                 if not vouched:
                     self.checked(node.value)
@@ -1300,6 +1327,9 @@ class Body:
                     self.label(inner, self.tested(number, (index, key), holds))
             if isinstance(node.func, Attr):
                 self.label(node.func.base, self.tested(number, -1, holds))
+                if self.builder.language == "python" and node.func.name in FOLDERS:
+                    if not self.key(node.func.base):
+                        self.within_folder(node, *self.tested(number, -1, holds))
         elif isinstance(node, Attr) and node.name in HOSTS:
             if not holds:
                 self.hosted(node)
@@ -1352,7 +1382,11 @@ class Body:
     def hosted(self, node):
         """The host in an address is empty, or one that is known."""
         base = node.base
-        sources = [base] if self.key(base) else self.origins(base, None)
+        if self.key(base):  # address = ip_address(entry[4][0]) stands before the test
+            known = self.derived.get(base.name, ()) if isinstance(base, Name) else ()
+            sources = [base, *known]
+        else:
+            sources = self.origins(base, None)
         for source in sources:
             # entry[4][0] was tested, and entry was made from the address.
             found = self.key(source)
@@ -1751,6 +1785,8 @@ class Body:
         if name == EVERY and 0 < len(key) <= 8 and len(constants(key)) == len(key):
             # One of a few written names: handlers[isNew ? "create" : "update"]
             return union(*(read(base, str(one)) for one in constants(key)))
+        if node.key is None and self.builder.language == "python":
+            name = KEYS
         return read(base, name)
 
     def annotated(self, node):

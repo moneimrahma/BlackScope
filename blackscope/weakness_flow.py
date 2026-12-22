@@ -42,6 +42,7 @@ from .weakness_units import (
     FIELDS,
     HANDLED,
     HOSTED,
+    KEYS,
     LISTED,
     MADE,
     NO_DOTS,
@@ -494,6 +495,8 @@ class Flow:
             for value in self.handed_by(maker, maker.sites[place], unit, number):
                 outer = (), None, path, True, "", NOTHING
                 parts = [one for item in value for one in self.compose(outer, item)]
+                if not parts and KEYS in path and (value or number == unit.more):
+                    continue  # the names of the arguments, as the program wrote them
                 if not parts or any(
                     e[1][0] == "name" and "()" in str(e[1][1]) for e in parts
                 ):
@@ -1374,8 +1377,11 @@ class Flow:
                 key = index if kind == "done" else (index, holds[0])
                 some = known.get(key, NOTHING)
                 found |= self.labels(callee, some, depth + 1)
-            elif target[0] == "name" and kind == "test":
+            elif target[0] == "name":
+                holds = holds or [True]
                 for name in (target[1], "*." + target[1].rpartition(".")[2]):
+                    if kind == "done" and name not in rules.refuses:
+                        continue
                     proof = rules.proofs.get(name)
                     if proof:
                         found |= proof(self, unit, site, argument, holds[0], depth)

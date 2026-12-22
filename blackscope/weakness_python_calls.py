@@ -530,4 +530,5 @@ GUARDS = {
         Guard(arg=-1),
     ),
     "django.utils.http.url_has_allowed_host_and_scheme": Guard(WEB, name="url"),
+    **dict.fromkeys(("uuid.UUID", "int", "float"), Guard()),
 }

@@ -134,6 +134,8 @@ class Rules:
     starts: object = None
     special: dict = field(default_factory=dict)
     proofs: dict = field(default_factory=dict)
+    # Those of them, and of the guards, that throw where the test does not hold.
+    refuses: frozenset = frozenset()
     # {name of a call: what the function gets that it is given, by position}
     hands: dict = field(default_factory=dict)
     # Methods whose result can hold their arguments. If it is empty, all can. Functions
