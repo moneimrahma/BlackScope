@@ -227,6 +227,7 @@ def i():
 def j(page: Page):
     db.execute(f"SELECT {page.order} FROM t LIMIT {page.size}")  # fine
     db.execute("SELECT a FROM t WHERE i IN (" + ",".join(str(i) for i in page.ids) + ")")  # fine
+    page.word = page.word.strip()
     db.execute(f"SELECT a FROM t WHERE b = '{page.word}'")  # problem
     return page.word  # fine
 

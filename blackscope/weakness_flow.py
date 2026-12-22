@@ -957,9 +957,10 @@ class Flow:
                     found.setdefault(target, before)
                 name = "?." + path[-1] if path else "?"
                 found.setdefault(("name", name), before)
-            elif base[0] == "input" and site.kind == "set" and len(base) > 3:
-                found["name", base[3]] = None  # location.href = x
             elif base[0] == "input":
+                if site.kind == "set" and isinstance(base[3], str):
+                    found["name", base[3]] = None  # location.href = x
+                    continue
                 found["name", "?." + self.last(site)] = item
             elif base[0] == "name":
                 found[base] = None
