@@ -91,6 +91,20 @@ SOURCES = {
     "node-cli": ("Node.js, command line and environment", NODE + "cli.html"),
     "mdn-fetch": ("MDN, options of fetch", MDN_API + "RequestInit"),
     "mdn-text-content": ("MDN, textContent", MDN_API + "Node/textContent"),
+    "axios": ("axios", "https://github.com/axios/axios"),
+    "got": (
+        "Got, options",
+        "https://github.com/sindresorhus/got/blob/main/documentation/2-options.md",
+    ),
+    "next-env-setting": (
+        "Next.js, env in next.config.js",
+        "https://nextjs.org/docs/app/api-reference/config/next-config-js/env",
+    ),
+    "next-response": (
+        "Next.js, NextResponse",
+        "https://nextjs.org/docs/app/api-reference/functions/next-response",
+    ),
+    "mdn-location": ("MDN, Location.origin", MDN_API + "Location/origin"),
     "mdn-json-parse": (
         "MDN, JSON.parse",
         "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON/parse",
@@ -323,15 +337,6 @@ const found = await notes
             "const notes = db.prepare('SELECT id, title FROM notes WHERE title = ?').all(title);",
             "better-sqlite3",
         ),
-        "supabase": fix(
-            "Functions such as eq and ilike take the value separately. The text of or() is a small language of its own, so do not put input into it. Make two queries, or a function in the database that you call with rpc.",
-            """\
-const { data, error } = await supabase
-  .from('notes')
-  .select('id, title')
-  .eq('title', title);""",
-            "supabase-or",
-        ),
         "javascript": fix(
             "Use the placeholders of your database library, mostly ? or $1, and give the values as a separate list. If the visitor chooses the order, take it from a fixed list.",
             """\
@@ -350,6 +355,15 @@ const { email } = req.body;
 if (typeof email !== 'string') return res.status(400).json({ error: 'email must be text' });
 const user = await User.findOne({ email });""",
             "mongoose",
+        ),
+        "supabase": fix(
+            "Functions such as eq and ilike take the value separately. The text of or() is a small language of its own, so do not put input into it. Make two queries, or a function in the database that you call with rpc.",
+            """\
+const { data, error } = await supabase
+  .from('notes')
+  .select('id, title')
+  .eq('title', title);""",
+            "supabase-or",
         ),
         "javascript": fix(
             "Check the type of each value and build the filter field by field.",
@@ -428,13 +442,15 @@ function inside(name) {
     },
     "limit-addresses-the-server-calls": {
         "javascript": fix(
-            "Read the address with URL, compare protocol and host with a fixed list, and tell fetch to fail on a redirect. If the visitor only chooses a part of the path, keep the rest fixed and use encodeURIComponent for that part.",
+            "Read the address with URL, compare protocol and host with a fixed list, and do not follow redirects: in fetch with redirect: 'error', in axios with maxRedirects: 0, in Got with followRedirect: false. If the visitor only chooses a part of the path, keep the rest fixed and use encodeURIComponent for that part.",
             """\
 const hosts = new Set(['api.example.com', 'images.example.com']);
 const url = new URL(input);
 if (url.protocol !== 'https:' || !hosts.has(url.host)) throw new Error('Not allowed');
 const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(5000) });""",
             "mdn-fetch",
+            "axios",
+            "got",
         ),
     },
     "show-input-as-text": {
@@ -485,9 +501,11 @@ app.get('/hello', (c) => c.html(html`<p>Hello ${c.req.query('name') ?? ''}</p>`)
     },
     "limit-redirect-targets": {
         "next": fix(
-            TARGET + " Call redirect outside of try, because it works by throwing.",
+            TARGET
+            + " Call redirect outside of try, because it works by throwing. NextResponse.redirect takes the same full address.",
             LOCAL_TARGET + "\n\nredirect(localTarget(formData.get('next')));",
             "next-redirect",
+            "next-response",
             "mdn-can-parse",
         ),
         "express": fix(
@@ -507,6 +525,19 @@ app.get('/hello', (c) => c.html(html`<p>Hello ${c.req.query('name') ?? ''}</p>`)
             TARGET,
             LOCAL_TARGET + "\n\nreturn c.redirect(localTarget(c.req.query('next')));",
             "mdn-can-parse",
+        ),
+        "browser": fix(
+            "Compare the origin of the full address with the one of the page. This also refuses addresses that begin with javascript:.",
+            """\
+function localTarget(input) {
+  const site = window.location.origin;
+  const target = URL.canParse(String(input), site) ? new URL(String(input), site) : null;
+  return target?.origin === site ? target.href : '/';
+}
+
+window.location.assign(localTarget(new URLSearchParams(window.location.search).get('next')));""",
+            "mdn-can-parse",
+            "mdn-location",
         ),
         "javascript": fix(TARGET, LOCAL_TARGET, "mdn-can-parse"),
     },
@@ -878,6 +909,11 @@ if (!key) throw new Error('MAIL_API_KEY is not set');""",
         ),
     },
     "keep-secret-on-server": {
+        "next.secret-for-the-browser": fix(
+            "Take the value out of env in next.config.js, because Next.js builds everything in there into the page. Code on the server reads process.env without it.",
+            "",
+            "next-env-setting",
+        ),
         "next": fix(
             "Take NEXT_PUBLIC_ out of the name, because Next.js builds every such value into the page. Use the value only in files that begin with import 'server-only'. Then the build fails if a page for the browser imports them.",
             """\

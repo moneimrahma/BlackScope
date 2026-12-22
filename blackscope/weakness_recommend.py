@@ -23,6 +23,12 @@ TABLES = {
 }
 EVERY = (others.FIXES, javascript.FIXES, python.FIXES)
 
+# These have the CWE number of another advice.
+BY_NAME = {
+    "github.all-write-rights": "limit-workflow-rights",
+    "github.action-from-a-branch": "pin-actions",
+    "github.action-from-a-branch-with-secrets": "pin-actions",
+}
 # Which advice belongs to a class if the result does not name one CWE number.
 BY_API = {
     "sql-injection": (
@@ -77,6 +83,12 @@ SAME = {
     "dom": "browser",
     "element": "browser",
     "window": "browser",
+    "location": "browser",
+    "innerhtml": "browser",
+    "outerhtml": "browser",
+    "insertadjacenthtml": "browser",
+    "next.router": "browser",
+    "http.end": "express",
     "res": "express",
     "@fastify/multipart": "fastify",
     "psycopg2": "psycopg",
@@ -120,6 +132,14 @@ NAMES = {
     "firebase-database": "Firebase Realtime Database",
     "firebase-storage": "Firebase Storage",
     "firestore": "Firestore",
+    "fly": "Fly.io",
+    "headers": "Headers",
+    "next.secret-for-the-browser": "Next.js",
+    "settings": "Settings files",
+    "supabase.function-without-sign-in": "Supabase functions",
+    "supabase.stored-view-open": "Supabase, materialized view",
+    "supabase.view-shows-accounts": "Supabase, view of accounts",
+    "vercel": "Vercel",
     "flask": "Flask",
     "gin": "Gin",
     "github": "GitHub Actions",
@@ -184,25 +204,47 @@ BEHIND_ROUTES = {
     "missing-sign-in-check",
     "client-decides",
     "private-data-exposed",
+    "open-database-rules",
 }
-# (advice, start of the api): (severity, reason), where one part is worse or milder.
+HARDENING = "It only matters after another mistake. This is hardening."
+ADDS = "Strangers can add entries, but not read others."
+PARTLY = "Only a part of the data is open, or somebody must know the address of a file."
+STORES = ("supabase", "firestore", "firebase-storage", "firebase-database")
+# Start of an api: (severity, reason), where it is worse or milder than its class.
 SPECIAL = {
-    ("switch-debug-off", "flask"): (
+    "docker.user": (LOW, HARDENING),
+    "docker.privileged.host-namespace": (LOW, HARDENING),
+    "docker.privileged.container-guard-off": (LOW, HARDENING),
+    "docker.port.open-database-without-password": (
         HIGH,
-        "The debug page of Flask can run code on the server.",
+        "Everybody can reach the database and needs no real password.",
     ),
-    ("switch-debug-off", "werkzeug"): (
-        HIGH,
-        "The debug page of Flask can run code on the server.",
-    ),
-    ("drop-container-rights", "docker.user"): (
-        LOW,
-        "It only matters after another mistake. This is hardening.",
-    ),
-    ("drop-container-rights", "docker.port"): (
+    "docker.port": (
         MEDIUM,
         "Everybody can reach the database, but still needs its password.",
     ),
+    "headers.any-origin-with-cookies": (
+        LOW,
+        "Browsers refuse this pair, so it opens nothing. A quick repair could.",
+    ),
+    "github.stranger-code-fetched": (
+        MEDIUM,
+        "The code of a stranger is fetched, but no step was seen that runs it.",
+    ),
+    "github.own-machine-for-strangers": (
+        MEDIUM,
+        "A stranger can run code on a machine of yours.",
+    ),
+    "github.action-from-a-branch-with-secrets": (
+        MEDIUM,
+        "The owner of the action must change it first, but then has your secrets.",
+    ),
+    **{f"{store}.policy-anyone-adds": (MEDIUM, ADDS) for store in STORES},
+    **{f"{store}.rules-anyone-adds": (MEDIUM, ADDS) for store in STORES},
+    **{f"{store}.rules-everyone-reads-files": (MEDIUM, PARTLY) for store in STORES},
+    "supabase.view-without-rules": (MEDIUM, PARTLY),
+    "supabase.stored-view-open": (MEDIUM, PARTLY),
+    "supabase.storage.public-bucket": (MEDIUM, PARTLY),
 }
 ADVISORY = {
     "advisory-critical": (HIGH, "The advisory rates it as critical."),
@@ -217,11 +259,19 @@ MALICIOUS = "malicious"
 CHANGES_RIGHTS = "changes-rights"
 
 
+def _starts(api):
+    """The api and its beginnings up to each dot, the longest first."""
+    parts = (api or "").lower().split(".")
+    return [".".join(parts[:count]) for count in range(len(parts), 0, -1)]
+
+
 def advice(entry):
     """The name in ADVICE that fits one entry."""
     rule, api = entry["class"], (entry["api"] or "").lower()
     if MALICIOUS in entry["facts"]:
         return "remove-malicious-package"
+    if api in BY_NAME:
+        return BY_NAME[api]
     named = [name for name, text in ADVICE.items() if text.rule == rule]
     if len(entry["cwe"]) == 1:
         for name in named:
@@ -235,8 +285,7 @@ def advice(entry):
 
 def _candidates(entry):
     """Names under which a fix may stand, the most exact one first."""
-    parts = (entry["api"] or "").lower().split(".")
-    names = [".".join(parts[:count]) for count in range(len(parts), 0, -1)]
+    names = _starts(entry["api"])
     names.append((entry["framework"] or "").lower())
     language = entry["language"]
     names.append("javascript" if language == "typescript" else language or "")
@@ -272,10 +321,20 @@ def severity(entry):
             return rated
     if name == "check-role" and CHANGES_RIGHTS in facts:
         return HIGH, "Anybody with an account can change accounts, rights or settings."
-    library = (entry["api"] or "").lower()
-    for (where, start), rated in SPECIAL.items():
-        if where == name and (library + ".").startswith(start + "."):
-            return rated
+    if text.rule == "unsafe-workflow":
+        if "read-only" in facts:
+            return (
+                LOW,
+                "Anyone can start it, but it has no secret and only read rights.",
+            )
+        if level == HIGH and entry["certainty"] == CHECK:
+            return MEDIUM, "A person, a label or an environment may keep strangers out."
+    starts = _starts(entry["api"])
+    for start in starts:
+        if start in SPECIAL:
+            return SPECIAL[start]
+    if name == "switch-debug-off" and starts[-1] in ("flask", "werkzeug"):
+        return HIGH, "The debug page of Flask can run code on the server."
     if name == "keep-private-data-out-of-logs" and "browser-only" in facts:
         return LOW, "Only the visitor can read this log, in the own browser."
     if level == HIGH and text.rule in BEHIND_ROUTES:

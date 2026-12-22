@@ -158,6 +158,32 @@ SOURCES = {
         "Docker Compose, services",
         DOCKER + "reference/compose-file/services/",
     ),
+    "supabase-functions": (
+        "Supabase, sign-in for functions",
+        "https://supabase.com/docs/guides/functions/auth",
+    ),
+    "supabase-advisors": (
+        "Supabase, advisors",
+        "https://supabase.com/docs/guides/observability/advisors",
+    ),
+    "fly": ("Fly.io, configuration", "https://docs.fly.io/reference/configuration"),
+    "curl": ("curl", "https://curl.se/docs/manpage.html"),
+    "nginx-map": (
+        "nginx, ngx_http_map_module",
+        "https://nginx.org/en/docs/http/ngx_http_map_module.html",
+    ),
+    "mdn-allow-origin": (
+        "MDN, Access-Control-Allow-Origin",
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Allow-Origin",
+    ),
+    "vercel-settings": (
+        "Vercel, vercel.json",
+        "https://vercel.com/docs/project-configuration/vercel-json",
+    ),
+    "github-workflow": (
+        "GitHub Actions, workflow syntax",
+        "https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax",
+    ),
     "docker-run": (
         "Docker, docker container run",
         DOCKER + "reference/cli/docker/container/run/",
@@ -458,6 +484,14 @@ try (var input = new ObjectInputStream(stream)) {
         ),
     },
     "check-sign-in": {
+        "supabase.function-without-sign-in": fix(
+            "Take out verify_jwt = false. The platform then refuses calls without a valid token. Keep it only for functions that are open on purpose or that a service calls, and check the signature of the service in the first lines there.",
+            """\
+[functions.send-report]
+verify_jwt = true
+""",
+            "supabase-functions",
+        ),
         "chi": fix(
             GO_SIGN_IN + " In chi, use Group.",
             """\
@@ -666,6 +700,16 @@ if (!MessageDigest.isEqual(own.getBytes(UTF_8), signature.getBytes(UTF_8))) {
         ),
     },
     "remove-secret-from-code": {
+        "settings": fix(
+            "Take the value out of the file. In a workflow use the secrets of GitHub, in Compose an untracked file or secrets, in Kubernetes a Secret. Give the program only the name.",
+            """\
+# In a GitHub workflow
+env:
+  MAIL_API_KEY: ${{ secrets.MAIL_API_KEY }}
+""",
+            "github-secure-use",
+            "compose-secrets",
+        ),
         "go": fix(
             "Read the value from the environment and stop at the start if it is missing.",
             """\
@@ -685,6 +729,25 @@ mail.api-key=${MAIL_API_KEY}
         ),
     },
     "close-database-rules": {
+        "supabase.stored-view-open": fix(
+            "Rules for rows never work for a materialized view. Take it away from the public roles and let the server read it, or keep it in a schema that the API does not show.",
+            """\
+revoke all on public.monthly_totals from anon, authenticated;
+""",
+            "supabase-advisors",
+        ),
+        "supabase.view-shows-accounts": fix(
+            "Remove the view of auth.users. Copy only the needed columns into a table of your own with row level security.",
+            """\
+drop view public.people;
+create table public.profiles (
+  id uuid primary key references auth.users (id) on delete cascade,
+  name text
+);
+alter table public.profiles enable row level security;
+""",
+            "supabase-advisors",
+        ),
         "supabase.storage": fix(
             "Make the bucket private if its files are not for everybody, because a public bucket gives every file to whoever has its path. Then allow each person their own folder.",
             """\
@@ -770,6 +833,12 @@ service firebase.storage {
         ),
     },
     "check-certificates": {
+        "settings": fix(
+            "Take out the option or variable that switches the check off. For an authority of your own, name its certificate: NODE_EXTRA_CA_CERTS for Node.js, --cacert for curl.",
+            "",
+            "node-cli",
+            "curl",
+        ),
         "go": fix(
             "Take out InsecureSkipVerify. For an authority of your own, add its certificate to RootCAs.",
             """\
@@ -793,6 +862,22 @@ java -Djavax.net.ssl.trustStore=/etc/app/trust.p12 -jar app.jar
         ),
     },
     "use-encrypted-connection": {
+        "settings": fix(
+            "Load the script over https, and compare its SHA-256 before it runs.",
+            """\
+curl --fail --proto '=https' -o install.sh https://www.example.com/install.sh
+echo "SHA256  install.sh" | sha256sum --check && sh install.sh
+""",
+            "curl",
+        ),
+        "fly": fix(
+            "Switch force_https on in fly.toml.",
+            """\
+[http_service]
+  force_https = true
+""",
+            "fly",
+        ),
         "go": fix(
             "Change the address to https. For PostgreSQL use sslmode=verify-full.",
             "",
@@ -835,6 +920,28 @@ cookie.setAttribute("SameSite", "Lax");
         ),
     },
     "close-cross-origin": {
+        "nginx": fix(
+            "Compare the origin with a list in a map block in the http part. An empty value sends no header.",
+            """\
+map $http_origin $allowed_origin {
+    https://app.example.com $http_origin;
+}
+
+server {
+    add_header Access-Control-Allow-Origin $allowed_origin always;
+    add_header Vary Origin always;
+}
+""",
+            "nginx-map",
+            "nginx-headers",
+        ),
+        "headers": fix(
+            "Name the one site that may call, or take both headers out. Browsers refuse a star together with cookies.",
+            """\
+Access-Control-Allow-Origin: https://app.example.com
+""",
+            "mdn-allow-origin",
+        ),
         "go": fix(
             "Send Access-Control-Allow-Origin only for addresses from a fixed list, together with Vary: Origin.",
             """\
@@ -875,6 +982,30 @@ http.csrf(csrf -> csrf.ignoringRequestMatchers("/webhooks/payments"));
         ),
     },
     "forbid-foreign-frames": {
+        "headers": fix(
+            "Send both headers with every page, in the server or in the settings of the hosting service.",
+            """\
+Content-Security-Policy: frame-ancestors 'self'
+X-Frame-Options: SAMEORIGIN
+""",
+        ),
+        "vercel": fix(
+            "Add the headers in vercel.json for all pages.",
+            """\
+{
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "Content-Security-Policy", "value": "frame-ancestors 'self'" },
+        { "key": "X-Frame-Options", "value": "SAMEORIGIN" }
+      ]
+    }
+  ]
+}
+""",
+            "vercel-settings",
+        ),
         "nginx": fix(
             "Add both headers in the server block. A location with add_header of its own does not take them over, so add them there again.",
             """\
@@ -960,6 +1091,12 @@ String link = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
         ),
     },
     "switch-debug-off": {
+        "settings": fix(
+            "Take the debug variable out of the settings of the live app, and start the server that is made for it: next build and next start for Next.js, Gunicorn for Flask and Django.",
+            "",
+            "flask-debug",
+            "django-deploy",
+        ),
         "gin": fix(
             "Start the live app with GIN_MODE=release.",
             "GIN_MODE=release ./app\n",
@@ -1353,6 +1490,30 @@ slog.Info("signed in", "user", user.ID)
             """\
 log.info("User {} signed in", user.getId());
 """,
+        ),
+    },
+    "limit-workflow-rights": {
+        "github": fix(
+            "Write permissions at the top with read rights only, and add single rights to the job that needs them.",
+            """\
+permissions:
+  contents: read
+jobs:
+  label:
+    permissions:
+      pull-requests: write
+""",
+            "github-workflow",
+            "github-secure-use",
+        ),
+    },
+    "pin-actions": {
+        "github": fix(
+            "Write the full commit behind the @, and the version as a comment. Look the commit up in the repository of the action itself, not in a copy. Dependabot can raise both.",
+            """\
+- uses: OWNER/ACTION@FULL_COMMIT # v2.3.1
+""",
+            "github-secure-use",
         ),
     },
 }

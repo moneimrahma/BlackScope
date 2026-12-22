@@ -30,6 +30,10 @@ SOURCES = {
         "Psycopg 3, parameters",
         "https://www.psycopg.org/psycopg3/docs/basic/params.html",
     ),
+    "asyncpg": (
+        "asyncpg, usage",
+        "https://magicstack.github.io/asyncpg/current/usage.html",
+    ),
     "sqlalchemy": (
         "SQLAlchemy 2.1, text and parameters",
         "https://docs.sqlalchemy.org/en/21/tutorial/dbapi_transactions.html",
@@ -136,6 +140,10 @@ SOURCES = {
         "Requests, advanced use",
         "https://requests.readthedocs.io/en/latest/user/advanced/",
     ),
+    "aiohttp": (
+        "aiohttp, client",
+        "https://docs.aiohttp.org/en/stable/client_reference.html",
+    ),
     "httpx": ("HTTPX, SSL", "https://www.python-httpx.org/advanced/ssl/"),
     "pyjwt": ("PyJWT, usage", "https://pyjwt.readthedocs.io/en/stable/usage.html"),
 }
@@ -199,13 +207,14 @@ rows = connection.execute("SELECT id, title FROM notes WHERE title = ?", (title,
             "python-sqlite3",
         ),
         "python": fix(
-            "Use the placeholders of your database library, mostly %s or ?, and give the values as the second argument. For the order, take the name from a fixed list.",
+            "Use the placeholders of your database library, mostly %s or ?, in asyncpg $1, and give the values separately. For the order, take the name from a fixed list.",
             """\
 ORDERS = {"newest": "created_at DESC", "title": "title ASC"}
 order = ORDERS.get(sort, ORDERS["newest"])
 """,
             "python-sqlite3",
             "psycopg",
+            "asyncpg",
         ),
     },
     "allow-only-plain-values-in-filters": {
@@ -318,7 +327,7 @@ def inside(name):
     },
     "limit-addresses-the-server-calls": {
         "python": fix(
-            "Compare scheme and host with a fixed list, set a time limit, and do not follow redirects. Requests follows them by default. HTTPX does not.",
+            "Compare scheme and host with a fixed list, set a time limit, and do not follow redirects. Requests and aiohttp follow them by default, so give both allow_redirects=False. HTTPX does not. urlopen always does, so replace it.",
             """\
 from urllib.parse import urlsplit
 
@@ -331,6 +340,7 @@ response = requests.get(address, timeout=5, allow_redirects=False)
 """,
             "python-urllib-parse",
             "requests",
+            "aiohttp",
         ),
     },
     "show-input-as-text": {
