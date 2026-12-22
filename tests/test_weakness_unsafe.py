@@ -347,6 +347,61 @@ class Secrets(Case):
         files = {"certs/a.key": key, "certs/b.key": key}
         self.assertEqual(len(found(files)), 1)
 
+    def test_a_password_as_the_default_of_a_parameter(self):
+        for path, text in (
+            ("a.py", 'def f(host, password="{}"):\n    pass'),
+            (
+                "a.py",
+                'class A:\n    def __init__(self, db_password="{}"):\n        pass',
+            ),
+            ("a.ts", 'export function f(host: string, password = "{}") {{}}'),
+        ):
+            self.one(text.format("@PASSWORD@"), "secret.value", "check", path)
+            for word in ("", "password", "changeme", "your-password"):
+                self.silent(text.format(word), path)
+
+    def test_which_side_of_a_choice_every_site_may_use(self):
+        read = "read(req.cookies);\nconst live = process.env.NODE_ENV;\n"
+        text = read + "cors({{ origin: {}, credentials: true }});"
+        for choice in (
+            'process.env.NODE_ENV === "production" ? true : allowed',
+            "isDev ? allowed : true",
+            "!isDev ? true : allowed",
+            "isProd ? true : true",
+        ):
+            self.one(text.format(choice), "cors.any-origin", "check")
+        for choice in (
+            'process.env.NODE_ENV === "production" ? allowed : true',
+            'process.env.NODE_ENV === "development" ? true : allowed',
+            "isDev ? true : allowed",
+        ):
+            self.silent(text.format(choice))
+        app = "app.add_middleware(C, allow_credentials=True, allow_origins={})\nread(request.cookies)"
+        self.one(
+            app.format("[a] if debug else ['*']"), "cors.any-origin", "check", "a.py"
+        )
+
+    def test_a_condition_about_something_else(self):
+        text = "import requests\nif {}:\n    requests.post(url, auth=a, verify=False)"
+        for test in (
+            "response.ok == False", "skip_empty", "verify_email", "unauthorized",
+        ):  # fmt: skip
+            self.assertEqual(len(found(text.format(test), "a.py")), 1, test)
+        for test in ("insecure", "verify_ssl == False", "skip_verify", "not verify"):
+            self.silent(text.format(test), "a.py")
+
+    def test_calls_in_remarks_of_go(self):
+        key = 'package a\n\nvar key = []byte("secret")\n'
+        for use in (
+            "// token.SignedString(key)",
+            "/* first\n token.SignedString(key)\n*/",
+            'var s = "token.SignedString(key)"',
+            "var s = `\ntoken.SignedString(key)`",
+        ):
+            self.silent(f"{key}{use}\n", "a.go")
+        use = 'x := "// no remark"; token.SignedString(key)'
+        self.one(f"{key}func f() {{ {use} }}\n", "secret.signing-key", path="a.go")
+
     def test_a_handler_for_development(self):
         text = "const {} = (err, res) => {{ res.json({{ stack: err.stack }}); }};"
         self.one(text.format("sendErrorDev"), "error.stack", "check")

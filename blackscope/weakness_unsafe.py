@@ -165,11 +165,11 @@ BUILD_FILE = re.compile(
 UNCHECKED = frozenset(
     "insecure unverified unsafe untrusted no non noverify verifying".split()
 )
-# Such a condition is an option that says what it does. Nobody has to ask about it.
+# These words next to that of a certificate name an option that says what it does.
 OPTED = frozenset(
-    "insecure unauthorized bypass skip ignore untrusted unverified unsafe signed verify "
-    "strict".split()
+    "bypass skip ignore no not non disable disabled strict unsafe check verify validate".split()
 )
+CERTIFICATES = frozenset("ssl tls cert certs certificate certificates".split())
 # A function that only looks at how a server answers.
 PROBES = frozenset(
     "test scan probe ping detect reachable alive health cipher ciphers".split()
@@ -742,6 +742,12 @@ class Look:
                 # token = "item" is about a kind of token, not about a secret one.
                 text = self.fixed(default)
                 if (
+                    isinstance(text, str)
+                    and secrets.meaning(name)
+                    and secrets.chosen(text)
+                ):
+                    self.hold(name, default)
+                elif (
                     secrets.meaning(name) != "key"
                     or isinstance(text, str)
                     and secrets.real(text, "key")
@@ -799,7 +805,27 @@ class Look:
         return True if words in (["is", "production"], ["is", "prod"]) else None
 
     @staticmethod
-    def loosens(nodes, among=LOOSENS):
+    def opts(nodes):
+        """Whether a condition names the option that switches this very check off."""
+        for node in walk(nodes):
+            name = node.value if isinstance(node, Const) else name_of(node)
+            found = set(secrets.words(name)) if isinstance(name, str) else set()
+            if (
+                found & {"insecure", "unverified", "untrusted"}
+                or found in ({"verify"}, {"strict"})
+                or {"self", "signed"} <= found
+                or "unauthorized" in found
+                and found & {"allow", "accept", "reject"}
+                or found & CERTIFICATES
+                and found & OPTED
+                or "verify" in found
+                and found & OPTED - {"verify", "validate", "check"}
+            ):
+                return True
+        return False
+
+    @staticmethod
+    def loosens(nodes):
         """Whether a condition asks for a setting that says it loosens a check."""
         for node in walk(nodes):
             if isinstance(node, Compare) and any(
@@ -807,7 +833,7 @@ class Look:
             ):
                 return True
             name = node.value if isinstance(node, Const) else name_of(node)
-            if isinstance(name, str) and among & set(secrets.words(name)):
+            if isinstance(name, str) and LOOSENS & set(secrets.words(name)):
                 return True
         return False
 
@@ -818,7 +844,7 @@ class Look:
         asked = self.live(node.first)
         live = self.choice_of_live(node.first[-1]) if node.first else None
         self.loosened = loosened or self.loosens(node.first)
-        self.opted = opted or self.loosens(node.first, OPTED)
+        self.opted = opted or self.opts(node.first)
         around = self.path_of_branches
         for number, path in enumerate(node.paths):
             self.path_of_branches = (*around[-MAX_DEPTH:], (id(node), number))
@@ -838,7 +864,7 @@ class Look:
         self.guarded = guarded or self.live(first)
         self.optional = optional or choice
         self.loosened = loosened or self.loosens(first)
-        self.opted = opted or self.loosens(first, OPTED)
+        self.opted = opted or self.opts(first)
         for item in first:
             self.visit(item)
         around = self.path_of_branches
@@ -1495,7 +1521,44 @@ class Look:
                 value = self.single(value.name)
             elif isinstance(value, Typed):
                 value = value.value
-        return isinstance(value, Choice) and self.live([value.test])
+        if not isinstance(value, Choice):
+            return False
+        live = self.side(value.test)
+        if live is None:
+            return False
+        return not self.lets_any(value.yes if live else value.no)
+
+    def side(self, test):
+        """True if a condition holds on the live server only, False if it holds elsewhere
+        only, and None if that is not clear."""
+        if isinstance(test, Other) and len(test.items) == 1:
+            test = test.items[0]
+        if isinstance(test, Not):
+            inner = self.side(test.item)
+            return None if inner is None else not inner
+        if isinstance(test, Compare) and test.operators in (["=="], ["==="]):
+            for one, other in (test.items, test.items[::-1]):
+                if (
+                    isinstance(other, Const)
+                    and other.value in ("development", "dev", "test", "local")
+                    and LIVE.fullmatch(name_of(one) or "")
+                ):
+                    return False
+        if isinstance(test, (Name, Attr, Call)):
+            found = set(secrets.words(name_of(test) or ""))
+            if found & {"debug", "dev", "development"} and not found & {"no", "not"}:
+                return False
+        return self.choice_of_live(test)
+
+    def lets_any(self, value):
+        for option in self.possible(value):
+            for item in option.items if isinstance(option, Group) else [option]:
+                if isinstance(item, Function):
+                    if self.lets_all(item):
+                        return True
+                elif item is not None and self.fixed(item) in (True, "*", ".*", "/*"):
+                    return True
+        return False
 
     @staticmethod
     def lets_all(function):

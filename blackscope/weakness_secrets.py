@@ -8,6 +8,7 @@ import json
 import math
 import re
 import time
+from bisect import bisect_left
 from collections import Counter
 from fnmatch import fnmatchcase
 
@@ -259,6 +260,14 @@ def drawn(text):
     return len(text) >= 16 and entropy(text) > 3.2 and spoken(text) < 0.34
 
 
+def chosen(text):
+    """Whether a default is the password of somebody, and not a word to be replaced."""
+    if not real(text, "login") or COMMON.fullmatch(text):
+        return False
+    kinds = sum(bool(re.search(k, text)) for k in ("[a-z]", "[A-Z]", "[0-9]", r"[^\w]"))
+    return drawn(text) or len(text) >= 10 and kinds >= 3
+
+
 def sure(text, kind):
     """Whether the value alone shows a secret in use. Otherwise a person must look."""
     return drawn(text) if kind != "login" else not COMMON.fullmatch(text)
@@ -377,10 +386,14 @@ SET_IN_GO = re.compile(
 def signed_in_go(text):
     """The offsets of fixed texts that sign tokens in a file of Go."""
     found = set()
-    used = {
-        m["a"] or m["b"]: m.start("a" if m["a"] else "b")
+    calls = [
+        (m["a"] or m["b"], m.start("a" if m["a"] else "b"))
         for m in SIGNS_IN_GO.finditer(text)
-    }
+    ]
+    if not calls:
+        return []
+    unread = unread_in_go(text)
+    used = {value: at for value, at in calls if not unread(at)}
     for value, at in used.items():
         if BYTES_IN_GO.match(value):
             found.add(at)
@@ -395,12 +408,24 @@ def signed_in_go(text):
             ):
                 if len(re.findall(rf"\b{re.escape(name)}\s{{0,9}}:?=[^=]", text)) == 1:
                     found.add(places[name][0])
-    return sorted(o for o in found if not in_remark_of_go(text, o))
+    return sorted(o for o in found if not unread(o))
 
 
-def in_remark_of_go(text, offset):
-    start = text.rfind("\n", 0, offset) + 1
-    return "//" in text[start:offset]
+UNREAD_IN_GO = re.compile(
+    r"""//[^\n]*|/\*[^*]*(?:\*(?!/)[^*]*)*(?:\*/)?|"(?:\\.|[^"\\\n])*"?|`[^`]*`?|'(?:\\.|[^'\\\n])*'?"""
+)
+
+
+def unread_in_go(text):
+    """A function that says whether an offset is inside a remark or a text of Go."""
+    spans = [match.span() for match in UNREAD_IN_GO.finditer(text)]
+    starts = [start for start, _ in spans]
+
+    def unread(offset):
+        at = bisect_left(starts, offset) - 1  # A text that starts here is a value.
+        return at >= 0 and offset < spans[at][1]
+
+    return unread
 
 
 def exposed(name):
