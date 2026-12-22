@@ -256,11 +256,6 @@ class Reader:
                 names.append(self.read(node))
         return Typed(type=Either(items=names), value=value) if names else value
 
-    def _Global(self, node):
-        return Other(outward=True)
-
-    _Nonlocal = _Global
-
     def _Compare(self, node):
         return Other(items=self.many([node.left, *node.comparators]), quiet=True)
 
