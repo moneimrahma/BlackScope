@@ -480,9 +480,9 @@ class Body:
         if node.value is not None:
             last = value
             if isinstance(node.value, Group) and node.value.items:
-                last = self.value(node.value.items[-1])
-            fixed = constants(last)
-            always = next(iter(fixed), None) if len(last) == 1 else None
+                # Of several results the last one says whether it went well.
+                last = read(value, str(len(node.value.items) - 1))
+            always = next(iter(constants(last)), None) if len(last) == 1 else None
             if isinstance(always, bool):
                 self.results[always].append(self.env)
             else:
