@@ -955,9 +955,12 @@ CIPHERS = tuple(
     for name, (classes, _) in ALGORITHMS.items()
     if classes == (OUTDATED,) and name not in (*VERSIONS, *WEAK_HASHES)
 )
-SSH = re.compile(r"(?i)ssh|paramiko|jsch|sshj")
-TOKEN = re.compile(r"(?i)jw[tsek]|jose")
-TLS = re.compile(r"(?i)(?<![a-z])(?:ssl|tls|https)")
+# How the analyzers name what they found. agessh encrypts files and is not a protocol.
+SSH = re.compile(r"(?i)(?<!age)ssh|paramiko|jsch")
+TOKEN = re.compile(r"(?i)jw[taesk]|jose|jsonwebtoken")
+TLS = re.compile(
+    r"(?i:(?<![a-z])(?:ssl|tls|https|http2|undici))|Tls\b|^Diffie-Hellman parameters$"
+)
 
 
 def _protocol(item):
@@ -988,7 +991,8 @@ def _outdated(item):
     bits = parameters.get("key_bits")
     short = bits is not None and bits < SMALLEST.get(algorithm, 0)
     if short or CURVE_BITS.get(parameters.get("curve"), 256) < 224:
-        choice = protocol and item["purpose"] == EXCHANGE
+        setting = protocol and item["language"] != "certificate"
+        choice = setting and item["purpose"] == EXCHANGE
         found.append("remove-old-protocol-algorithm" if choice else "replace-short-key")
     return found
 
