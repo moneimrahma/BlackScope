@@ -13,6 +13,21 @@ This page lists the important limits in one place. Each links to the detail.
   code scan was also tried on public projects. Use in a real organization was not measured.
 - There is no published or signed release, and no response time for support.
 
+## Go projects
+
+- **A quiet result on a large project does not mean that it was read to the end.** On one
+  public project with 3,498 code files, 921 were only read in part before the
+  [time ended](check.md#speed-and-limits). They are listed as `too-complex`.
+- Routes of huma, gRPC and Connect, modules joined by `go.work`, and page templates are not
+  read. Input that is stored first and used by a later request is not followed.
+- Whether a route lacks a sign-in, a role or an owner check is always asked and never
+  claimed, because a check can stand in a place that the scan did not understand. Of many
+  such routes, the first three stand for the rest.
+- Text written into a page, names in an archive and the path of a request as a file name
+  are asked too. On projects that were new to the scan, too many of these were harmless.
+- Files marked `//go:build ignore`, and folders named like tests that the app does not
+  import, are left out. What is found in a folder with examples is a question.
+
 ## Reviews and reports
 
 - Offline review repeats what you answered. HTTPS mode reads
