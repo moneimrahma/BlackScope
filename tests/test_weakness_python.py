@@ -603,6 +603,7 @@ from urllib.parse import urlparse
 
 import requests
 from flask import Flask, redirect, request
+from werkzeug.utils import safe_join
 
 app = Flask(__name__)
 
@@ -621,6 +622,26 @@ def sent(text, box):
 def referred():
     os.system(request.referrer)  # problem
     return redirect(request.referrer or "/")  # fine
+
+
+@app.get("/length")
+def length():
+    parts = request.args.getlist("part")
+    parts = len(parts)
+    if not parts:
+        return "none"
+    n = m = "x"
+    while n:
+        n = len(m)
+        m = len(n)
+    return str(parts)
+
+
+@app.get("/joined/<path:name>")
+def joined(name):
+    for place in (safe_join("/srv", one, name) for one in ("a", "b")):
+        if place is not None:
+            open(place)  # fine
 
 
 @app.get("/files/<group>")
