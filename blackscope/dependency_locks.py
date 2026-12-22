@@ -744,7 +744,8 @@ LOOSE = re.compile(
 
 
 ADDRESS = re.compile(
-    r"\s*+(?:(?:-e|--editable)[\s=]++)?(?:[a-z]++\+)?[a-z]++://|"
+    r"\s*+(?:(?:-e|--editable)[\s=]++|[a-z0-9][a-z0-9._-]*+\s*+(?:\[[^\]]*+\]\s*+)?@\s*+)?"
+    r"(?:[a-z]++\+)?[a-z]++://|"
     rf"\s*+[^\s#-][^\s#]*?{PACKED}",
     re.IGNORECASE,
 )
@@ -756,10 +757,10 @@ def requirements(text):
     for number, line in enumerate(text.split("\n"), 1):
         if match := PINNED.fullmatch(line.rstrip()):
             found.add(match[1], match[2], number)
-        elif LOOSE.match(line):
-            found.lock.loose += 1
         elif ADDRESS.match(line):
             found.lock.unread += 1
+        elif LOOSE.match(line):
+            found.lock.loose += 1
     return found.lock
 
 

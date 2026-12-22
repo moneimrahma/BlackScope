@@ -374,6 +374,8 @@ weak-parser@^1.0.0:
             ("Pipfile.lock", {"default": {"weak-web": {"git": "https://a.example"}}}),
             ("requirements.txt", "git+https://a.example/weak-web.git\n"),
             ("requirements.txt", "./vendor/weak_web-1.0-py3-none-any.whl\n"),
+            ("requirements.txt", "weak_web-1.0-py3-none-any.whl\n"),
+            ("requirements.txt", "weak-web[a] @ file:///srv/weak_web-1.0.whl\n"),
             ("package-lock.json", {"dependencies": {"a": {"version": "file:a.tgz"}}}),
             ("Pipfile.lock", {"default": {"weak-web": {"path": "./a.whl"}}}),
             ("bun.lock", {"packages": {"a": ["weak-parser@file:a.tgz", {}]}}),

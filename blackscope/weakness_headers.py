@@ -1,0 +1,325 @@
+"""Rules for headers and start commands in the settings of web frameworks and hosts."""
+
+import re
+from dataclasses import dataclass
+
+from .crypto_javascript_tokens import KINDS, TEXT, Tokens
+from .weakness_spots import (
+    CHECK,
+    FOUND,
+    Spot,
+    development_server,
+    secret_name,
+)
+from .weakness_yaml import Map, Scalar, items, pairs, read_json, text
+
+STRING = KINDS[TEXT]
+NEXT = re.compile(r"(?:.*/)?next\.config\.(?:[cm]?js|[cm]?ts)")
+HOSTS = (
+    "vercel.json",
+    "netlify.toml",
+    "_headers",
+    "staticwebapp.config.json",
+    "firebase.json",
+)
+# Packages that make pages for a browser, not only an API.
+PAGES = (
+    "next", "nuxt", "@remix-run/react", "@react-router/dev", "react-router-dom", "astro",
+    "@sveltejs/kit", "gatsby", "@angular/core", "vite", "react-scripts", "@tanstack/react-start",
+    "@builder.io/qwik-city", "@solidjs/start",
+)  # fmt: skip
+# A library with pages is not an app of its own.
+LIBRARY = ("peerDependencies",)
+FRAME = re.compile(
+    rb"(?i)x-frame-options|frame-ancestors|xframeoptionsmiddleware|\bframeoptions\b|\bframeguard\b|"
+    rb"[\"'](?:helmet|@fastify/helmet|koa-helmet|nuxt-security|@nosecone/[\w-]+|nosecone|next-safe|"
+    rb"next-secure-headers|@next-safe/middleware|hono/secure-headers|flask-talisman|flask-security-headers)[\"']|"
+    rb"\bflask_talisman\b|\bsecure_headers?\b|\bsecureHeaders\b"
+)
+# Without a sign-in, a click that another site steals does nothing.
+SIGN_IN = re.compile(
+    rb"\b(?:sign_?in\w*|sign_?out|log_?in|log_?out|get_?user|get_?session|getServerSession|"
+    rb"use_?session|use_?auth|use_?user|current_?user|on_?auth_?state_?changed?|"
+    rb"set_?cookie|authenticate)\s*\(|"
+    rb"[\"'](?:next-auth|better-auth|lucia|passport|iron-session|express-session|cookie-session|"
+    rb"@auth/[\w-]+|@clerk/[\w-]+|@auth0/[\w-]+|@supabase/(?:ssr|auth-[\w-]+)|"
+    rb"firebase/auth|@workos-inc/[\w-]+|@kinde-oss/[\w-]+)[\"']",
+    re.I,
+)
+COMMENTED = re.compile(rb"\s*(?://|#|\*|/\*|<!--|--)")
+REMOVED = re.compile(
+    rb"(?i)remove_?header|hide_header|hidePoweredBy|proxy_hide|unset|delete\b"
+)
+SANDBOX = re.compile(
+    rb"[\"'`](?:--no-sandbox|--disable-setuid-sandbox)[\"'`]|"
+    rb"\bchromiumSandbox[\"']?\s*:\s*false\b|\bchromium_sandbox\s*=\s*False\b"
+)
+# These start a browser for tests only.
+BROWSER_TESTS = re.compile(
+    r"(?i)(?:.*/)?(?:playwright|karma|cypress|jest|vitest|wdio|nightwatch|protractor)"
+    r"[\w.-]*\.[cm]?[jt]s"
+)
+NO_APP = re.compile(
+    r"(?i)(?:^|/)(?:examples?|samples?|demos?|templates?|fixtures?|docs?|[^/]*extension|"
+    r"[^/]*\.lock|storybook|playground)/"
+)
+SETTINGS = (
+    ".js",
+    ".mjs",
+    ".cjs",
+    ".ts",
+    ".mts",
+    ".cts",
+    ".tsx",
+    ".jsx",
+    ".py",
+    ".go",
+    ".java",
+    ".kt",
+)
+OTHERS = (
+    ".json",
+    ".toml",
+    ".yml",
+    ".yaml",
+    ".conf",
+    ".tf",
+    ".htaccess",
+    "_headers",
+    "caddyfile",
+    ".template",
+)
+ORIGIN, WITH = "access-control-allow-origin", "access-control-allow-credentials"
+
+
+@dataclass(slots=True)
+class Headers:
+    """What one file says about frames. app: the place of the framework, if it is one."""
+
+    frame: bool = False
+    app: tuple | None = None
+    top: bool = False  # the package.json of a workspace, not of an app
+    framework: str | None = None
+    signs_in: bool = False
+
+
+def wants_sign(path):
+    name = path.rpartition("/")[2].lower()
+    return name.endswith(SETTINGS + OTHERS) or name == "gemfile"
+
+
+RAILS = re.compile(rb"(?m)^[ \t]*gem[ \t(]+[\"']rails[\"']")
+
+
+def frame_sign(content):
+    """Whether a line that is no comment sets a rule for frames."""
+    if RAILS.search(content):
+        return True  # Rails sends X-Frame-Options unless it is told not to.
+    for match in FRAME.finditer(content):
+        start = content.rfind(b"\n", 0, match.start()) + 1
+        if match.start() - start > 2000:
+            return True
+        line = content[start : match.start()]
+        if not COMMENTED.match(line) and not REMOVED.search(line):
+            return True
+    return False
+
+
+def sandbox_off(path, content):
+    """Where code starts a browser without its sandbox, or None."""
+    if BROWSER_TESTS.fullmatch(path):
+        return None
+    for match in SANDBOX.finditer(content):
+        start = content.rfind(b"\n", 0, match.start()) + 1
+        if not COMMENTED.match(content[start : min(match.start(), start + 200)]):
+            place = len(content[start : match.start()].decode("utf-8", "replace"))
+            return content.count(b"\n", 0, start) + 1, place + 1
+    return None
+
+
+def package(source):
+    """(place of a package that makes pages, whether this is a workspace, its name)."""
+    node, _ = read_json(source)
+    if not isinstance(node, Map):
+        return None, False, None
+    for name in PAGES:
+        for group in ("dependencies", "devDependencies"):
+            found = node.get(group)
+            key = found.key(name) if isinstance(found, Map) else None
+            if key and (
+                group == "dependencies"
+                or name in ("vite", "astro", "@sveltejs/kit", "nuxt")
+            ):
+                if node.get(*LIBRARY) is None and node.get("exports") is None:
+                    return (
+                        (key.line, key.column),
+                        node.get("workspaces") is not None,
+                        name,
+                    )
+    return None, node.get("workspaces") is not None, None
+
+
+def _both(names):
+    """The place of an open origin, if credentials are allowed beside it."""
+    origin, given = names.get(ORIGIN), names.get(WITH)
+    if (
+        origin
+        and given
+        and origin[0].strip() == "*"
+        and given[0].strip().lower() == "true"
+    ):
+        return Spot("any-origin-with-cookies", *origin[1], FOUND, "browsers-refuse")
+    return None
+
+
+def next_config(source, typed):
+    """Headers and variables of a next.config file, wherever they stand in it."""
+    tokens = Tokens(source, typed=typed)
+    what, values, spots = tokens.what, tokens.values, []
+    groups, lists, read = {}, _lists(tokens), 0
+    for index, word in enumerate(what):
+        if word == STRING and str(values[index]).lower() in (ORIGIN, WITH):
+            for near in range(index + 1, min(index + 6, len(what))):
+                if what[near] == STRING and values[near] != "value":
+                    # The list of headers that this pair stands in.
+                    outer = lists[index]
+                    groups.setdefault(outer, {})[str(values[index]).lower()] = (
+                        str(values[near]),
+                        tokens.place(index),
+                    )
+                    break
+        elif (
+            word == "env"
+            and index >= read
+            and what[index + 1 : index + 3] == [":", "{"]
+            and what[index - 1] in ("{", ",")
+        ):
+            end = read = tokens.match.get(index + 2, index + 2)
+            for near in range(index + 3, end):
+                name = what[near] if what[near] != STRING else str(values[near])
+                if what[near + 1 : near + 2] in ([":"], [","], ["}"]) and what[
+                    near - 1
+                ] in ("{", ","):
+                    if secret_name(name):
+                        spots.append(
+                            Spot(
+                                "secret-for-the-browser",
+                                *tokens.place(near),
+                                CHECK,
+                                "page-readers",
+                            )
+                        )
+    spots += filter(None, map(_both, groups.values()))
+    return spots, not tokens.broken
+
+
+def _lists(tokens):
+    """For each token the square bracket that it stands in, or -1."""
+    found, opened = [], [(len(tokens.what), -1)]
+    for index, word in enumerate(tokens.what):
+        while len(opened) > 1 and index > opened[-1][0]:
+            opened.pop()
+        found.append(opened[-1][1])
+        if word == "[":
+            opened.append((tokens.match.get(index, index), index))
+    return found
+
+
+def host_json(source):
+    """Headers in vercel.json, firebase.json and similar files."""
+    node, whole = read_json(source)
+    spots = []
+    lists = (
+        [node.get("headers"), node.get("hosting", "headers")]
+        if isinstance(node, Map)
+        else []
+    )
+    for entry in (entry for found in lists for entry in items(found)):
+        names = {}
+        for pair in items(entry.get("headers") if isinstance(entry, Map) else None):
+            key = pair.get("key") if isinstance(pair, Map) else None
+            if isinstance(key, Scalar):
+                names[key.text.lower()] = (
+                    text(pair.get("value")),
+                    (key.line, key.column),
+                )
+        spots.append(_both(names))
+    if isinstance(node, Map):
+        names = {
+            key.text.lower(): (text(value), (key.line, key.column))
+            for key, value in pairs(node.get("globalHeaders"))
+        }
+        spots.append(_both(names))
+    return [spot for spot in spots if spot], whole
+
+
+LINE = re.compile(
+    r"\s*[\"']?(Access-Control-Allow-(?:Origin|Credentials))[\"']?\s*[:=]\s*[\"']?([^\"'#]*)",
+    re.I,
+)
+
+
+def host_lines(source):
+    """Headers in netlify.toml and _headers. A new block begins at a line without one."""
+    names, spots = {}, []
+    for row, line in enumerate([*source.split("\n"), "["], 1):
+        if match := LINE.match(line):
+            column = len(line) - len(line.lstrip()) + 1
+            names[match[1].lower()] = match[2], (row, column)
+        elif line.startswith(("[", "/")):
+            spots.append(_both(names))
+            names = {}
+    return [spot for spot in spots if spot], True
+
+
+def procfile(source):
+    spots = []
+    for row, line in enumerate(source.split("\n"), 1):
+        name, _, command = line.partition(":")
+        kind = development_server(command) if name.strip() == "web" else None
+        if kind:
+            spots.append(Spot(kind, row, 1, CHECK, "shows-internals"))
+    return spots, True
+
+
+def _marked(files, folders, name):
+    """The app folders whose files have this mark, or None if a shared file has it."""
+    marked = set()
+    for path, found in files.items():
+        if not getattr(found, name):
+            continue
+        folder = path.rpartition("/")[0]
+        while folder and folder not in folders:
+            folder = folder.rpartition("/")[0]
+        if folder not in folders:
+            return None
+        marked.add(folder)
+    return marked
+
+
+def missing(files):
+    """The place of each web app without a rule for frames: files is {path: Headers}."""
+    # Neither an example nor a browser extension is an app that visitors open.
+    files = {p: f for p, f in files.items() if f.frame or not NO_APP.search(p)}
+    folders = {
+        path.rpartition("/")[0]: path
+        for path, found in files.items()
+        if found.app and not found.top
+    }
+    if not folders:
+        folders = {
+            path.rpartition("/")[0]: path for path, found in files.items() if found.app
+        }
+    ruled = _marked(files, folders, "frame")
+    if ruled is None:
+        return  # A shared file or a server in front sets it for all.
+    accounts = _marked(files, folders, "signs_in")
+    for folder, path in sorted(folders.items()):
+        start = f"{folder}/" if folder else ""
+        if any(other != folder and other.startswith(start) for other in folders):
+            continue  # Tools of a project whose apps lie in the folders below.
+        if folder not in ruled:
+            sure = accounts is None or folder in accounts
+            reason = "hardening" if sure else "no-sign-in-seen"
+            place = files[path].app
+            yield path, Spot("no-frame-rule", *place, FOUND if sure else CHECK, reason)
