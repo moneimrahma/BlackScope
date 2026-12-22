@@ -1,5 +1,7 @@
 """The detector for Java: input that reaches dangerous calls, over all files."""
 
+import time
+
 from . import (
     weakness_code,
     weakness_java_code,
@@ -55,6 +57,7 @@ def connect(project):
     from .weakness_java_flow import Flow
     from .weakness_java_sure import settle
 
+    start = time.process_time()
     space = classes(project)
     if not space.files:
         return
@@ -62,6 +65,7 @@ def connect(project):
     for detector in weakness_registry.DETECTORS:
         extra |= getattr(detector, "EXTRA", {})
     flow = Flow(project, space, handlers(space), extra)
+    flow.start = start  # what came before the flow takes from the same time
     found = flow.run()
     for path in sorted(space.cut):
         project.partial(path, COMPLEX)
