@@ -27,7 +27,7 @@ from .crypto_flow import (
     Typed,
 )
 from .crypto_javascript_reader import TypeImport
-from .weakness_code import PYTHON, Decorated, Export, names
+from .weakness_code import LINK, PYTHON, Decorated, Export, names
 
 NAME = "names"
 SETTINGS = re.compile(r"(?:package|[jt]sconfig(?:\.[\w.-]+)?)\.json")
@@ -97,10 +97,40 @@ def wants(path, head):
 def read(file):
     if file.language is None:
         return _settings(file)
+    if file.language in LINK:
+        return None
     code = file.code()
     found = Module(file.language)
     _statements(found, code.body, "")
+    if code.language == PYTHON:
+        _inner(found, code.body)
     return found
+
+
+def _inner(found, body):
+    """Imports inside functions. They count for the whole file, after its own names."""
+    waiting = [(node, False) for node in reversed(body)]
+    while waiting:
+        node, inside = waiting.pop()
+        if isinstance(node, Import):
+            if inside and node.name not in found.defined:
+                _imported(found, node)
+            continue
+        items = []
+        if isinstance(node, Decorated):
+            items = [node.item]
+        elif isinstance(node, (Function, Class)):
+            items, inside = node.body, inside or isinstance(node, Function)
+        elif isinstance(node, Block):
+            items = node.body
+        elif isinstance(node, Other):
+            items = node.items
+        elif isinstance(node, Branch):
+            items = [item for path in node.paths for item in path]
+        elif isinstance(node, Try):
+            parts = [node.body, *node.handlers, node.orelse, node.last]
+            items = [item for part in parts for item in part]
+        waiting += [(item, inside) for item in reversed(items)]
 
 
 def _settings(file):
@@ -322,15 +352,16 @@ class Names:
                 self.packages.setdefault(found.package, folder)
             self.offers[folder], self.inner[folder] = found.offers, found.inner
         # tsconfig.json comes first, then others next to it, such as tsconfig.app.json.
-        left = MAX_TOTAL
+        left, self.left = MAX_TOTAL, []  # and settings that were not used
         for path in sorted(configs, key=lambda p: (len(p), p)):
             if configs[path].package is None:
                 known = self.settings.setdefault(posixpath.dirname(path), [])
                 more = self._extended(configs, path)
                 left -= 1 + sum(len(found.aliases) for _, found in more)
                 if left < 0:
-                    break
-                known += more
+                    self.left.append(path)
+                else:
+                    known += more
         self.found = {}
 
     def resolve(self, path, name):

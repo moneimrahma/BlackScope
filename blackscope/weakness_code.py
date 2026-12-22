@@ -24,6 +24,7 @@ from .crypto_flow import (
     Function,
     Group,
     Import,
+    Index,
     Join,
     Name,
     Node,
@@ -252,7 +253,87 @@ def dotted(node):
     return ".".join([node.name, *reversed(parts)])
 
 
+LISTS = {"list", "List", "set", "Set", "Sequence", "tuple", "Tuple", "frozenset"}
+# Calls that only run a function somewhere else: the position of that function.
+RELAYS = {
+    **dict.fromkeys(("asyncio.to_thread", "to_thread", "run_in_threadpool"), 0),
+    **dict.fromkeys(("anyio.to_thread.run_sync", "to_thread.run_sync"), 0),
+    "run_in_executor": 1,
+}
+
+
+class Plainer(ast.NodeTransformer):
+    """Literal["a", "b"] is read as Literal, and list[int] as int."""
+
+    def visit_Subscript(self, node):
+        name = getattr(node.value, "attr", getattr(node.value, "id", ""))
+        if name == "Literal":
+            return node.value
+        node = self.generic_visit(node)
+        inner = getattr(node.slice, "attr", getattr(node.slice, "id", ""))
+        if name in LISTS and inner in ("int", "float", "bool", "UUID", "Literal"):
+            return node.slice
+        return node
+
+
 class PythonReader(crypto_python.Reader):
+    """marks: what stands in Annotated[...] behind the type of a parameter."""
+
+    def __init__(self, source):
+        super().__init__(source)
+        self.marks = {}
+
+    def typed(self, annotation, value=None):
+        if isinstance(annotation, (ast.Subscript, ast.BinOp)):
+            annotation = Plainer().visit(annotation)
+        return super().typed(annotation, value)
+
+    def annotated(self, args):
+        found = {}
+        for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs):
+            kind = arg.annotation
+            if isinstance(kind, ast.Subscript) and isinstance(kind.slice, ast.Tuple):
+                name = getattr(kind.value, "attr", getattr(kind.value, "id", None))
+                if name == "Annotated":
+                    found[arg.arg] = self.many(kind.slice.elts[1:])
+        return found
+
+    def _Match(self, node):
+        found = super()._Match(node)
+        subject = self.read(node.subject)
+        for path, case in zip(found.paths, node.cases, strict=True):
+            path[:0] = self.bound(case.pattern, subject, 0)
+        return found
+
+    def bound(self, pattern, value, depth):
+        """The names that a pattern sets, as assignments."""
+        found, place = [], self.at(pattern)
+        if depth > 20:
+            return found
+        if isinstance(pattern, (ast.MatchAs, ast.MatchStar)) and pattern.name:
+            found.append(Assign(*place, Name(*place, pattern.name), value))
+        inner = []
+        if isinstance(pattern, ast.MatchAs) and pattern.pattern:
+            inner.append((pattern.pattern, value))
+        elif isinstance(pattern, ast.MatchOr):
+            inner += [(part, value) for part in pattern.patterns]
+        elif isinstance(pattern, ast.MatchMapping):
+            keys = self.many(pattern.keys)
+            pairs = zip(keys, pattern.patterns, strict=True)
+            inner += [(part, Index(*place, value, key)) for key, part in pairs]
+            if pattern.rest:
+                found.append(Assign(*place, Name(*place, pattern.rest), value))
+        elif isinstance(pattern, ast.MatchSequence):
+            for number, part in enumerate(pattern.patterns):
+                inner.append((part, Index(*place, value, Const(*place, number))))
+        elif isinstance(pattern, ast.MatchClass):
+            for name, part in zip(pattern.kwd_attrs, pattern.kwd_patterns, strict=True):
+                inner.append((part, Attr(*place, value, name)))
+            inner += [(part, value) for part in pattern.patterns]
+        for part, item in inner:
+            found += self.bound(part, item, depth + 1)
+        return found
+
     def _decorate(self, node, found):
         marks = self.many(node.decorator_list)
         if not marks:
@@ -261,6 +342,8 @@ class PythonReader(crypto_python.Reader):
 
     def _FunctionDef(self, node):
         found = super()._FunctionDef(node).items[-1]
+        if marks := self.annotated(node.args):
+            self.marks[id(found)] = marks
         return self._decorate(node, found)
 
     _AsyncFunctionDef = _FunctionDef
@@ -308,7 +391,12 @@ class PythonReader(crypto_python.Reader):
             for k in node.keywords
             if not k.arg
         ]
-        return crypto_python.Call(*self.at(node), self.read(node.func), args, named)
+        func = self.read(node.func)
+        name = dotted(func) or ""
+        first = RELAYS.get(name, RELAYS.get(name.rpartition(".")[2]))
+        if first is not None and len(args) > first:
+            func, args = args[first], args[first + 1 :]
+        return crypto_python.Call(*self.at(node), func, args, named)
 
     def _comprehension(self, node):
         block = super()._comprehension(node)
@@ -701,8 +789,9 @@ def names(target):
 
 # A language of its own thread: ending: (language, function that turns a File into Code).
 MORE = {}
-# language: function that gets ({path: Code or what MORE made}, {path: facts of others}) of
-# the whole project once, and yields (path, Code) with Aimed calls.
+# language: function that gets ({path: Code that MORE made}, the Project) once, when all
+# files are read. It returns an object with names, {full name: Target}, and with trees(),
+# which yields (path, Code) with Aimed calls. Such names need no weakness_names.
 LINK = {}
 # Endings of code that is read even if a program wrote it, because other code calls it.
 MADE = set()
@@ -726,7 +815,9 @@ def read(file):
         content = crypto_python._repaired(file.content)
         tree, broken = crypto_python.parse(content)
         problem = crypto_python.BROKEN if broken or content != file.content else None
-        return Code(PYTHON, PythonReader(content).many(tree.body), problem)
+        reader = PythonReader(content)
+        body = reader.many(tree.body)
+        return Code(PYTHON, body, problem, reader.marks)
     if file.language is None:
         raise ValueError("Not code")
     path = file.path.lower()
