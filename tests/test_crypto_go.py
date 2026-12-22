@@ -1408,6 +1408,22 @@ class Hostile(unittest.TestCase):
         self.assertEqual([e["line"] for e in entries], [3, 5])
         self.assertEqual(problem, "broken-syntax")
 
+    def test_a_case_outside_a_function(self):
+        for text in (
+            "case",
+            "default:",
+            "type a struct{}\ndefault",
+            "func g(x int) { switch x { case 1: h() } }\n}\ncase 2:\n\th()\n}",
+            "<<<<<<< HEAD\n=======\ncase 1:\n>>>>>>> other",
+        ):
+            with self.subTest(text):
+                entries, _, problem = scan(
+                    'package demo\nimport "crypto/md5"\nfunc a() { md5.New() }\n'
+                    f"{text}\nfunc b() {{ md5.New() }}\n"
+                )
+                self.assertEqual([e["algorithm"] for e in entries], ["MD5", "MD5"])
+                self.assertEqual(problem, "broken-syntax")
+
     def test_nothing_from_the_file_is_repeated(self):
         words = "only-in-this-file"
         entries, hints, _ = scan(
