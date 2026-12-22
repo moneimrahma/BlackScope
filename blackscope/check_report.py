@@ -49,6 +49,7 @@ PARTS = {
 PACKAGES = {
     "no-lock-file": "nothing says which exact versions are used",
     "unsupported-lock-file": "the exact versions are in a form that cannot be read",
+    "package-not-compared": "some have no name or version that can be compared",
     "no-advisory-data": "no advisories are kept here, see blackscope advisories",
 }
 # How much the terminal shows. The report has everything.
