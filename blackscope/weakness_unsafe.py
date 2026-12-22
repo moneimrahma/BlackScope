@@ -244,6 +244,7 @@ class Look:
         self.lines, self.accepted, self.sent = text.split("\n"), {}, {}
         self.around, self.guarded = [], False
         self.loosened, self.optional, self.held = False, False, {}
+        self.upgraded = set()  # (connection, function) after starttls
         self.collect()
 
     # Names
@@ -826,7 +827,13 @@ class Look:
                 seen = Seen("secret-fallback", line, column, CHECK, LIVE_SETTING)
             else:
                 seen = Seen("signing-key-in-code", line, column)
-            if SHOWN_FILE.fullmatch(self.path):
+            if (
+                SHOWN_FILE.fullmatch(self.path)
+                or DEVELOPMENT_FILE.fullmatch(self.path)
+                or TOOL_FILE.fullmatch(self.path)
+                or not stands_in
+                and secrets.DEVELOPMENT.search(text)
+            ):
                 seen = Seen(seen.rule, line, column, CHECK, SAMPLE)
             found[name] = seen
 
@@ -943,10 +950,19 @@ class Look:
             if re.search(r"AutoAddPolicy|WarningPolicy", self.dotted(node.args[0])):
                 self.add("host-key-check-off", node)
         if last == "login" and re.match(r"smtplib\.SMTP\(\)", name):
-            if not self.once(
+            if (dotted(node.func.base), id(self.inside)) in self.upgraded:
+                pass
+            elif self.once(
                 "starttls", lambda: any(c.endswith(".starttls") for c in self.called)
             ):
+                question = (
+                    "Does this connection switch to encryption before it signs in?"
+                )
+                self.add("password-over-plain-connection", node, CHECK, question)
+            else:
                 self.add("password-over-plain-connection", node)
+        elif last == "starttls" and isinstance(node.func, Attr):
+            self.upgraded.add((dotted(node.func.base), id(self.inside)))
         self.plain_address(node, last, named)
         if last == "set_cookie":
             self.python_cookie(node, value)
@@ -1337,18 +1353,20 @@ class Look:
             or not node.args
         ):
             return
-        address = self.start(node.args[0])
         parts = [*node.args[1:], *named.values()]
         self.sends(node.args[0], node, parts)
-        match = re.match(r"(?i)http://([^/:?#]+)", address)
-        if not match or secrets.LOCAL.fullmatch(match[1]) or "." not in match[1]:
-            return
-        if re.match(
-            r"10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.|169\.254\.", match[1]
-        ):
-            return
-        if "auth" in named or self.carries(parts):
+        if self.plain(node.args[0]) and ("auth" in named or self.carries(parts)):
             self.add("password-over-plain-connection", node)
+
+    def plain(self, address):
+        """Whether this is a fixed address with http that leads to another network."""
+        match = re.match(r"(?i)http://([^/:?#]+)", self.start(address))
+        return bool(
+            match
+            and "." in match[1]
+            and not secrets.LOCAL.fullmatch(match[1])
+            and not NEAR.match(match[1])
+        )
 
     def client(self, node, last, named):
         """axios.create({ baseURL, headers }) and httpx.Client(base_url=x, auth=y)."""
@@ -1358,7 +1376,10 @@ class Look:
         for name in ("baseURL", "base_url", "prefixUrl", "url"):
             if name in given:
                 parts = [Const(value=key) for key in given if key != name]
-                self.sends(given[name], node, [*parts, *given.values()])
+                parts += given.values()
+                self.sends(given[name], node, parts)
+                if self.plain(given[name]) and ("auth" in given or self.carries(parts)):
+                    self.add("password-over-plain-connection", node)
 
     def accepts(self, node):
         """A check lets addresses with http pass as well as those with https."""
@@ -1829,6 +1850,7 @@ class Look:
         )
 
 
+NEAR = re.compile(r"10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.|169\.254\.")
 STARTS_WITH = ("startsWith", "startswith")
 PEER = ("getPeerCertificate", "getPeerX509Certificate", "fingerprint256", "authorized")
 WEB = {"http://", "https://"}
@@ -1981,7 +2003,8 @@ def connect(project):
             key = target.path, seen.line, "secret-in-code"
             old = results.get(key)
             if old is None or old.certainty == CHECK or old.rule == seen.rule:
-                results[key] = seen
+                if old is None or seen.certainty == FOUND:
+                    results[key] = seen
                 steps.setdefault(key, []).append((path, line))
     ignored = {p: f.ignored for p, f in facts.items() if f.ignored}
     for key, seen in results.items():
@@ -2039,8 +2062,9 @@ def _kept_out(path, ignored):
     folder = posixpath.dirname(path)
     while True:
         rules = ignored.get(posixpath.join(folder, ".gitignore"))
-        if rules and secrets.kept_out(path, rules):
-            return True
+        kept = secrets.kept_out(path[len(folder) :].lstrip("/"), rules or "")
+        if kept is not None:
+            return kept
         if not folder:
             return False
         folder = posixpath.dirname(folder)

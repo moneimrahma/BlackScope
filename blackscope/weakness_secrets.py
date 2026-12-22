@@ -409,14 +409,24 @@ def _named(name, value):
 
 
 def kept_out(path, rules):
-    """Whether a .gitignore keeps this settings file out of the repository.
+    """Whether a .gitignore keeps this settings file out of the repository, or None if
+    no rule is about it. path starts at the folder of the .gitignore.
 
-    Only plain rules for a name count, such as .env, .env* or *.local.
+    A rule with a slash in it is about one place, such as /.env or app/.env.*.
     """
-    name, result = path.rpartition("/")[2], False
+    parts, result = path.split("/"), None
     for rule in rules.splitlines():
         rule = rule.strip()
-        wanted = rule.removeprefix("!").removeprefix("**/").removeprefix("/")
-        if wanted and not rule.startswith("#") and fnmatchcase(name, wanted):
+        wanted = rule.removeprefix("!")
+        if not wanted or rule.startswith("#"):
+            continue
+        if wanted.startswith("**/") and "/" not in wanted[3:]:
+            wanted = wanted[3:]
+        if "/" in wanted:
+            places = wanted.removeprefix("/").split("/")
+            hit = len(places) == len(parts) and all(map(fnmatchcase, parts, places))
+        else:
+            hit = fnmatchcase(parts[-1], wanted)
+        if hit:
             result = not rule.startswith("!")
     return result

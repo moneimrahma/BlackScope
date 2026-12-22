@@ -26,7 +26,7 @@ VALUES = {
     "PASSWORD": PASSWORD,
     "AWS": AWS,
     "SAMPLE": "your-password" + "-here",
-    "LOGIN": "amy@" + "shop-host.net",
+    "LOGIN": "amy@" + "shop.invalid",
     "PATH": "e2e.random" + "Password",
     "RANGE": "work:" + "^0.7.18a",
     "SETTING": "SHOP_GRANT" + "_TOKEN_2",
@@ -136,7 +136,7 @@ class Secrets(Case):
             ("app.ts", 'const REDACTED_TOKEN = "@RANDOM@";'),
             ("app.ts", "x();" * 400 + 'const o = { token: "@RANDOM@" };'),
             ("app.ts", 'const AUTH_PASSWORD = "@LOGIN@";'),
-            ("app.ts", 'f("git push https://bot:$KEY@code.shop-host.net/x");'),
+            ("app.ts", 'f("git push https://bot:$KEY@203.0.113.7/x");'),
             ("tokenFixtures.ts", 'const token = "@RANDOM@";'),
             ("values.yaml", "rootPasswordSecretKey: store-root-password"),
             ("a.py", 'class Q(BaseSettings):\n    include_secret: str = "false"'),
@@ -154,7 +154,7 @@ class Secrets(Case):
             ("app.ts", 'const ENV_GRANT_TOKEN = "@SETTING@";'),
             ("app.ts", 'const PLACEHOLDER_TOKEN = "@RANDOM@";'),
             (".env.production", 'REACT_APP_MAPS_API_KEY="@RANDOM@"'),
-            ("de.json", '{"hint": "https://name:api-token@tracker.shop-host.net/"}'),
+            ("de.json", '{"hint": "https://name:api-token@203.0.113.7/"}'),
             ("app.ts", 'const APPS_CHALLENGE_TOKEN = "@RANDOM@";'),
             (
                 "app.ts",
@@ -212,7 +212,7 @@ class Secrets(Case):
                     self.one(f'x("{text}")', api, path=path)
 
     def test_a_password_in_an_address_is_a_question(self):
-        text = "postgres://shop:" + "q8Zt3Lm9Xc@db.shop-host.net/x"
+        text = "postgres://shop:" + "q8Zt3Lm9Xc@203.0.113.7/x"
         self.one(f'x("{text}")', "secret.address-with-password", "check")
 
     def test_formats_that_are_public_or_samples(self):
@@ -291,6 +291,15 @@ class Secrets(Case):
         places = [(s["path"], s["line"]) for s in entry["steps"]]
         self.assertEqual(places, [("src/config.ts", 2), ("src/use.ts", 4)])
         self.silent({"src/use.ts": use, "src/config.ts": "export const KEY = load();"})
+        for path, key in (("src/config.ts", "dev-key"), ("scripts/config.ts", "abc")):
+            with self.subTest(path=path):
+                files = {
+                    "src/use.ts": use.replace("./config", "../" + path[:-3]),
+                    path: f'export const KEY = "{key}";',
+                }
+                self.assertEqual(
+                    found(files), [(path, 1, "secret.signing-key", "check")]
+                )
         python = {
             "app/use.py": "import jwt\nfrom .config import KEY\njwt.encode(x, KEY)",
             "app/config.py": 'import os\nKEY = os.getenv("K", "abc")',
@@ -315,6 +324,14 @@ class Secrets(Case):
         self.assertEqual(len(found(files)), 1)
         self.silent(files | {".gitignore": "node_modules\n.env*\n"})
         self.assertEqual(len(found(files | {".gitignore": ".env*\n!.env\n"})), 1)
+        self.silent(files | {".gitignore": "/.env\n"})
+        inner = {"shop/.env": "JWT_SECRET=@RANDOM@"}
+        self.assertEqual(len(found(inner | {".gitignore": "/.env\n"})), 1)
+        self.silent(inner | {".gitignore": "**/.env\n"})
+        self.silent(inner | {".gitignore": "shop/.env\n"})
+        self.silent(inner | {"shop/.gitignore": "/.env\n"})
+        both = {".gitignore": ".env\n", "shop/.gitignore": "!.env\n"}
+        self.assertEqual(len(found(inner | both)), 1)
 
     def test_nothing_of_a_secret_leaves_the_module(self):
         files = {
@@ -382,10 +399,27 @@ class Settings(Case):
 
     def test_a_password_over_plain_http(self):
         call = 'fetch("http://{}/login", {{ headers: {{ Authorization: t }} }});'
-        self.one(call.format("api.shop-host.net"), "http.credentials")
+        self.one(call.format("203.0.113.7"), "http.credentials")
         self.silent(call.format("localhost:3000"))
-        self.silent(call.replace("http:", "https:").format("api.shop-host.net"))
-        self.silent('fetch("http://api.shop-host.net/news");')
+        self.silent(call.replace("http:", "https:").format("203.0.113.7"))
+        self.silent('fetch("http://203.0.113.7/news");')
+        client = 'axios.create({ baseURL: "http://203.0.113.7", headers: { Authorization: t } });'
+        self.one(client, "http.credentials")
+        self.silent(client.replace("http:", "https:"))
+        self.silent('axios.create({ baseURL: "http://203.0.113.7" });')
+        python = 'import httpx\nc = httpx.Client(base_url="http://203.0.113.7", auth=a)'
+        self.one(python, "http.credentials", path="a.py")
+
+    def test_mail_with_a_password(self):
+        start = "import smtplib\none = smtplib.SMTP(h)\n"
+        self.one(start + "one.login(u, p)", "http.credentials", path="a.py")
+        self.silent(start + "one.starttls()\none.login(u, p)", "a.py")
+        for text in (
+            start + "one.login(u, p)\none.starttls()",
+            start + "two = smtplib.SMTP(h)\ntwo.starttls()\none.login(u, p)",
+        ):
+            with self.subTest(text=text):
+                self.one(text, "http.credentials", "check", "a.py")
 
     def test_an_address_with_http_for_a_system_that_gets_a_password(self):
         send = (
