@@ -284,7 +284,18 @@ MANY = 12  # routes from which on a project should show who owns what
 ORDER = {PROGRAM: 0, DELETE: 0, UPDATE: 1, FILE: 1, READ: 2, CREATE: 3, JOB: 4}
 
 
-def _sign_in(facts, owned, has_sign_in, near=()):
+def _guarded(routes):
+    """Which records only people who are known get to: {record: places of routes}."""
+    found = {}
+    for facts in routes:
+        if facts.signed or facts.role or facts.secret:
+            for operation in facts.operations:
+                name = getattr(operation, "model", "")
+                found.setdefault(name, set()).add(facts.place)
+    return found
+
+
+def _sign_in(facts, owned, has_sign_in, near=(), guarded=None):
     if facts.signed or facts.role or facts.secret or facts.unsure or facts.verified:
         return None
     if is_webhook(facts):
@@ -315,6 +326,27 @@ def _sign_in(facts, owned, has_sign_in, near=()):
             # Reading a page may tidy up, but then nobody chooses what is changed.
             if facts.method in ("GET", "PAGE"):
                 sure &= operation.by_request and (level or operation.kind != UPDATE)
+        if guarded is not None and not facts.ignored:
+            # Only another route that asks who it is before it touches the same records is
+            # proof on code that nobody has read, or one beside this one that writes.
+            # Whoever has the id of one record may be meant to see it, as with a booking,
+            # but a private record is not there for everybody to change.
+            proof = bool(guarded.get(operation.model, set()) - {facts.place})
+            if operation.kind == READ:
+                proof = proof and not operation.by_request
+            else:
+                chosen = operation.by_request and private(operation.model) == 2
+                chosen = chosen and facts.method not in ("GET", "PAGE")
+                proof = (
+                    proof
+                    or chosen
+                    or any(
+                        (f.signed or f.role or f.secret)
+                        and any(o.kind != READ for o in f.operations)
+                        for f in near
+                    )
+                )
+            sure = sure and proof
         sure = bool(sure and has_sign_in)
         rank = not sure, ORDER[operation.kind]
         if best is None or rank < best[0]:
@@ -596,10 +628,11 @@ def _kept(routes):
     return kept
 
 
-def _about(facts, others, owned, has_sign_in, many, kept, foreign):
+def _about(facts, others, owned, has_sign_in, many, kept, foreign, guarded):
     """All results for one route."""
     role = _role(facts, others, owned)
-    entrance = _sign_in(facts, owned, has_sign_in, others) or _beside(facts, others)
+    entrance = _sign_in(facts, owned, has_sign_in, others, guarded)
+    entrance = entrance or _beside(facts, others)
     records = () if role else _owner(facts, owned, many, others, kept, foreign)
     return [
         result
@@ -619,7 +652,7 @@ def judge(routes, owned=(), has_sign_in=None, failed=None, foreign=()):
     if has_sign_in is None:
         has_sign_in = any(facts.signed or facts.role for facts in routes)
     found, groups = {}, {}
-    kept = _kept(routes)
+    kept, guarded = _kept(routes), _guarded(routes)
     for facts in routes:
         groups.setdefault(facts.group or facts.place.path, []).append(facts)
     for facts in routes:
@@ -627,7 +660,14 @@ def judge(routes, owned=(), has_sign_in=None, failed=None, foreign=()):
         others = [f for f in near if f is not facts]
         try:
             results = _about(
-                facts, others, owned, has_sign_in, len(routes) > MANY, kept, foreign
+                facts,
+                others,
+                owned,
+                has_sign_in,
+                len(routes) > MANY,
+                kept,
+                foreign,
+                guarded,
             )
         except Exception:
             if failed is None:

@@ -139,7 +139,7 @@ class JavaAccess(unittest.TestCase):
 
     def test_nothing_in_front(self):
         chain = CHAIN.replace("RULE", '.requestMatchers("/account/**").authenticated()')
-        self.notes(self.DELETE, ("missing-sign-in-check", 5, "found"), chain=chain)
+        self.notes(self.DELETE, ("missing-sign-in-check", 5, "check"), chain=chain)
 
     def test_interceptors(self):
         guard = """package shop;
@@ -156,7 +156,7 @@ public class LoginInterceptor implements HandlerInterceptor {
 """
         self.notes(
             self.DELETE,
-            ("missing-sign-in-check", 5, "found"),
+            ("missing-sign-in-check", 5, "check"),
             chain=config.replace("PATH", "/orders/**"),
             more=guard,
         )

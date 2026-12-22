@@ -98,13 +98,13 @@ export async function GET() { return Response.json(await prisma.invoice.findMany
 import { withAuth } from "next-auth/middleware";
 export default withAuth({});
 export const config = { matcher: ["/api/invoices/:path*"] };
-##### middleware elsewhere|S
+##### middleware elsewhere|S?
 === app/api/invoices/route.ts
 export async function GET() { return Response.json(await prisma.invoice.findMany()); }
 === middleware.ts
 export { default } from "next-auth/middleware";
 export const config = { matcher: ["/dashboard/:path*"] };
-##### clerk matcher protects dashboard only|S
+##### clerk matcher protects dashboard only|S?
 === app/api/orders/route.ts
 export async function GET() { return Response.json(await prisma.order.findMany()); }
 === middleware.ts
@@ -119,7 +119,7 @@ export async function GET() { return Response.json(await prisma.order.findMany()
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 const isPublicRoute = createRouteMatcher(["/", "/sign-in(.*)"]);
 export default clerkMiddleware(async (auth, req) => { if (!isPublicRoute(req)) await auth.protect(); });
-##### express order of use|S
+##### express order of use|S?
 === server.js
 const express = require("express");
 const { requireAuth } = require("./auth");
@@ -162,7 +162,7 @@ app.delete("/orders/:id", requireAuth, async (req, res) => {
   res.end();
 });
 function requireAuth(req, res, next) { if (!req.session.userId) return res.sendStatus(401); next(); }
-##### express token only present|S
+##### express token only present|S?
 === server.js
 import express from "express"; import passport from "passport";
 const app = express();
@@ -361,7 +361,7 @@ db = SQLAlchemy()
 class Invoice(db.Model):
     id = db.Column(db.Integer)
     user_id = db.Column(db.Integer)
-##### flask custom decorator and before_request|R? S
+##### flask custom decorator and before_request|R? S?
 === app.py
 from flask import Flask, session, g, abort
 from functools import wraps
@@ -404,7 +404,7 @@ app = Flask(__name__)
 @app.route("/messages")
 def messages():
     return Message.query.all()
-##### fastapi|O S
+##### fastapi|O S?
 === main.py
 from fastapi import FastAPI
 from routers import notes, open_
@@ -701,7 +701,7 @@ export async function removeNote(id: string) { const supabase = await createClie
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 export async function createClient() { const store = await cookies(); return createServerClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, { cookies: { getAll() { return store.getAll(); } } }); }
-##### supabase admin helper in other file|S
+##### supabase admin helper in other file|S?
 === app/actions.ts
 "use server";
 import { supabaseAdmin } from "@/lib/admin";
@@ -817,7 +817,7 @@ const { gate } = require("@acme/web");
 app.put("/orders/:id", gate, async (req, res) => { await prisma.order.update({ where: { id: req.params.id } }); });
 app.put("/orders/:id/x", gate, async (req, res) => { await prisma.order.update({ where: { id: req.params.id } }); });
 app.delete("/orders/:id", async (req, res) => { await prisma.order.delete({ where: { id: req.params.id } }); });
-##### page that only looks whether the record is there|S
+##### page that only looks whether the record is there|S?
 === app/(main)/links/[linkId]/page.tsx
 import { prisma } from "@/lib/prisma";
 import { LinkPage } from "./LinkPage";
@@ -880,7 +880,7 @@ router.post("/groups", adminOnly, async (req, res) => res.json(await prisma.grou
 router.delete("/groups/:id", adminOnly, async (req, res) => res.json(await prisma.group.delete({ where: { id: req.params.id } })));
 router.get("/groups", async (req, res) => res.json(await prisma.group.findMany()));
 router.post("/groups/:id/apps", async (req, res) => res.json(await prisma.group.update({ where: { id: req.params.id }, data: { apps: req.body.apps } })));
-##### file written beside routes with a check|S S?
+##### file written beside routes with a check|S? S?
 === server/upload.js
 const app = require("express")();
 const fs = require("fs");
