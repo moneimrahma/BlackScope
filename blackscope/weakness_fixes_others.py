@@ -131,6 +131,14 @@ SOURCES = {
         "Firestore, conditions in rules",
         FIREBASE + "firestore/security/rules-conditions",
     ),
+    "firestore-structure": (
+        "Firestore, structure of rules",
+        FIREBASE + "firestore/security/rules-structure",
+    ),
+    "postgres-policy": (
+        "PostgreSQL, CREATE POLICY",
+        "https://www.postgresql.org/docs/current/sql-createpolicy.html",
+    ),
     "firebase-open-rules": (
         "Firestore, rules that are too open",
         FIREBASE + "firestore/security/insecure-rules",
@@ -658,12 +666,13 @@ SELECT id, title FROM notes WHERE id = ? AND owner_id = ?
     },
     "verify-token": {
         "go": fix(
-            "With golang-jwt, replace ParseUnverified with ParseWithClaims and name the algorithm.",
+            "With golang-jwt, replace ParseUnverified with ParseWithClaims and name the algorithm. Stop at the start of the program if the key is empty.",
             """\
 token, err := jwt.ParseWithClaims(text, &jwt.RegisteredClaims{},
 	func(*jwt.Token) (any, error) { return key, nil },
 	jwt.WithValidMethods([]string{"HS256"}),
 	jwt.WithIssuer("https://www.example.com"),
+	jwt.WithAudience("https://www.example.com"),
 	jwt.WithExpirationRequired())
 if err != nil {
 	return err
@@ -684,12 +693,19 @@ spring.security.oauth2.resourceserver.jwt.audiences=https://www.example.com
         "go": fix(
             "Read the raw body, calculate the signature with the shared secret and compare with hmac.Equal. This example is for GitHub. Other senders use another header and form, so read their page.",
             """\
+// At the start of the program
+secret := os.Getenv("WEBHOOK_SECRET")
+if secret == "" {
+	log.Fatal("WEBHOOK_SECRET is not set")
+}
+
+// In the handler
 body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 if err != nil {
 	http.Error(w, "too large", http.StatusRequestEntityTooLarge)
 	return
 }
-mac := hmac.New(sha256.New, []byte(os.Getenv("WEBHOOK_SECRET")))
+mac := hmac.New(sha256.New, []byte(secret))
 mac.Write(body)
 own := "sha256=" + hex.EncodeToString(mac.Sum(nil))
 if !hmac.Equal([]byte(own), []byte(r.Header.Get("X-Hub-Signature-256"))) {
@@ -698,9 +714,10 @@ if !hmac.Equal([]byte(own), []byte(r.Header.Get("X-Hub-Signature-256"))) {
 }
 """,
             "go-hmac",
+            "go-os",
         ),
         "java": fix(
-            "Take the body as byte[], calculate the signature with Mac and the shared secret, and compare with MessageDigest.isEqual.",
+            "Take the body as byte[], calculate the signature with Mac and the shared secret, which must not be empty, and compare with MessageDigest.isEqual.",
             """\
 Mac mac = Mac.getInstance("HmacSHA256");
 mac.init(new SecretKeySpec(key, "HmacSHA256"));
@@ -763,9 +780,10 @@ alter table public.profiles enable row level security;
             "supabase-advisors",
         ),
         "supabase.storage": fix(
-            "Make the bucket private if its files are not for everybody, because a public bucket gives every file to whoever has its path. Then allow each person their own folder.",
+            "Make the bucket private if its files are not for everybody, because a public bucket gives every file to whoever has its path. Rules add up, so drop old ones that let everybody in. Then allow each person their own folder.",
             """\
 update storage.buckets set public = false where id = 'documents';
+drop policy if exists "NAME OF THE OPEN RULE" on storage.objects;
 
 create policy "Own files: read" on storage.objects for select to authenticated
 using (bucket_id = 'documents' and (storage.foldername(name))[1] = (select auth.uid())::text);
@@ -774,11 +792,13 @@ create policy "Own files: add" on storage.objects for insert to authenticated
 with check (bucket_id = 'documents' and (storage.foldername(name))[1] = (select auth.uid())::text);
 """,
             "supabase-storage",
+            "postgres-policy",
         ),
         "supabase": fix(
-            "Switch row level security on for the table in a new migration and write one rule for each action. Without a rule nobody gets in with the public key. Do not write using (true) for private data. Do not build a rule on user_metadata, because people can change it themselves. A view does not follow these rules unless it has security_invoker = true.",
+            "Switch row level security on for the table in a new migration and write one rule for each action. Rules add up: one that lets everybody in still does so beside new ones, so list the rules of the table and drop each open one in the same migration. Without a rule nobody gets in with the public key. Do not write using (true) for private data. Do not build a rule on user_metadata, because people can change it themselves. A view does not follow these rules unless it has security_invoker = true.",
             """\
 alter table public.notes enable row level security;
+drop policy if exists "NAME OF THE OPEN RULE" on public.notes;
 
 create policy "Own notes: read" on public.notes for select to authenticated
 using ((select auth.uid()) = owner_id);
@@ -793,9 +813,10 @@ create policy "Own notes: delete" on public.notes for delete to authenticated
 using ((select auth.uid()) = owner_id);
 """,
             "supabase-rls",
+            "postgres-policy",
         ),
         "firestore": fix(
-            "Compare the owner in the record with the signed-in user. For a new record, check the data that comes in. Being signed in is not enough.",
+            "Compare the owner in the record with the signed-in user. For a new record, check the data that comes in. If several match blocks fit, one that allows is enough, so take the open one out. Being signed in is not enough.",
             """\
 rules_version = '2';
 service cloud.firestore {
@@ -811,6 +832,7 @@ service cloud.firestore {
 """,
             "firestore",
             "firebase-open-rules",
+            "firestore-structure",
         ),
         "firebase-database": fix(
             "Take .read and .write away from the top, because a permission above cannot be taken back below. Give each person their own branch.",

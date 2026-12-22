@@ -455,6 +455,7 @@ ADVICE = {
         "Check the signature of the sender with its own library before you use the content. The signature covers the exact bytes that were sent, so read the raw body first and parse it only after the check.",
         "Look up in the settings of the sender where the signing secret of this webhook is. Put it into the settings of the server. The user does this, not the assistant.",
         (
+            "If the secret is missing or empty, the app must not start. With an empty secret everybody can calculate the signature.",
             "The same message can arrive twice. Store the ID of each message and do nothing the second time.",
             "A webhook has no session, so it must stay open for the sender. The signature is its sign-in check.",
         ),
