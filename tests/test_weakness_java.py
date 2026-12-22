@@ -487,8 +487,9 @@ class JavaLargeProjects(unittest.TestCase):
 @RestController class A { Middle middle;
   @GetMapping("/a") void a(@RequestParam String name) throws Exception { middle.pass(name); } }
 """,
-            "Middle.java": "class Middle { Last last;\n"
-            "  void pass(String text) throws Exception { last.run(text); } }\n",
+            "Middle.java": "interface Middle { void pass(String text); }\n",
+            "Impl.java": "class Impl implements Middle { Last last;\n"
+            "  public void pass(String text) { last.run(text); } }\n",
             "Last.java": "class Last {\n"
             '  void run(String text) throws Exception { Runtime.getRuntime().exec("ls " + text); } }\n',
         }
