@@ -167,7 +167,9 @@ is at its ceiling, so it cannot show how much better or worse a later version is
 unless that version breaks something. Reasons for caution:
 
 - **45/45 does not mean that secrets are safe.** A separate review of the same commit
-  put 73 secrets in common forms through BlackScope, and 13 were still there.
+  put 73 secrets in common forms through BlackScope, and 13 were still there. After
+  redaction was rewritten, a retest at `a08f6cb` used 607 cases chosen to be difficult,
+  and 18 stayed without a flag. [Read the three results together](capabilities.md#how-far-redaction-goes).
 - Some rows rest on one scenario, so their intervals say little. All 73 held-out steps
   come from one audit history, and all 32 look-alikes from one other scenario.
 - The dataset and the import code were written by separate threads using the same
@@ -186,12 +188,12 @@ unless that version breaks something. Reasons for caution:
 **The held-out set is now public.** Later runs on it are regression checks, not
 blind evaluation. A new claim about unseen findings needs a new set.
 
-**Regression check on the 0.3 candidate**, commit `67583400950523c7b28e5ccdea5928228910d61c`,
-scorer 2, adapter 2: no misses in the held-out set, and no process or connection in
-13/13 scenarios. The development set shows a loss. Useful text kept is 12/14, because
-`max_tokens: 4096` followed by more text loses the number and the rest of the line.
-The same loss makes items with their own text 39/40. All other development
-figures are complete, with no process or connection in 10/10 scenarios.
+**Regression check on the 0.3 candidate**, commit `f23c2821ee34f3b2309d93fc35dee4d8d17f608a`,
+run on 2026-12-22 with scorer 2 and adapter 2. It is not blind. There were no misses in
+either set, and every score equals the scorer 2 result above. No process or connection
+was seen in 10/10 development and 13/13 held-out scenarios. An earlier candidate,
+`6758340`, lost ordinary text after `max_tokens: 4096` in the development set and
+scored 12/14 for useful text kept. That is fixed.
 
 ## Scoring
 
@@ -249,12 +251,13 @@ except in the row for permission and files, where the tests were not broken agai
 | Evidence references, component or limits missing from the outputs | `test_saved_examples_are_what_the_command_writes_now` |
 | Wrong evidence checks or source claim labels in Markdown | `test_saved_examples_are_what_the_command_writes_now` |
 | Suspected duplicates missing from Markdown | `test_markdown_lists_suspected_duplicates_until_decided` |
+| SARIF results without a location that differ only in other details. An earlier candidate merged some of them, and both sets still passed. | `test_results_without_a_location_need_equal_details` |
 | Ruling 12: items once listed apart stay apart | `test_native_separated_items_stay_separate`, for shared categories and moved results. `test_items_apart_stay_apart_despite_a_later_partial_fingerprint`, for a shared partial fingerprint. |
 | Ruling 13: one fingerprint at two places | `test_one_fingerprint_twice_in_a_run_is_suspected` |
 | Ruling 14: confirming must name evidence | `test_action_requirements_and_atomic_groups` |
 | Ruling 15: work on a duplicate counts when its target is closed | `test_work_on_a_duplicate_counts_against_closing_its_target` |
 | Ruling 16: wording of the reports | `test_saved_examples_are_what_the_command_writes_now` |
-| Ruling 17: text that may still hold a secret is flagged | Not in the commits measured here |
+| Ruling 17: text that may still hold a secret is flagged | `test_flag_is_shown_everywhere_and_changes_no_state`. Which text is flagged is tested in `test_findings_redaction.py`. |
 | Ruling 18: the hash of the original file is not exported | `test_hashes_of_raw_input_stay_out_of_every_export` |
 | Permission, expiry, withdrawal, file limits and tampering | `test_findings.py` |
 | A file written to a fixed path outside the private folder of the run | Nothing. The full test suite also passes with such a write added to the import. |
