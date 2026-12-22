@@ -144,6 +144,31 @@ class Filter { RULE String sort; String getSort() { return sort; } }
         self.assertEqual(self.certainty("@Valid", self.WORD, text), ["check"])
 
 
+class JavaKindOfAnswer(unittest.TestCase):
+    def test_a_visitor_chooses_the_kind(self):
+        code = """import javax.servlet.http.*; import java.util.*; class A extends HttpServlet {
+  static Map<String, String> all(HttpServletRequest r) { Map<String, String> found = new HashMap<>();
+    r.getParameterMap().forEach((k, v) -> found.put(k, v == null ? null : v[0])); return found; }
+  protected void doGet(HttpServletRequest r, HttpServletResponse s) throws Exception {
+    String kind = all(r).get("kind"); if (kind == null) { kind = "text/csv"; }
+    LINE
+    Rows.write(s.getOutputStream()); } }
+"""
+        for line, count in (
+            ("s.setContentType(kind);", 1),
+            ('s.setHeader("Content-Type", kind);', 1),
+            ('s.setHeader("Content-Type", "image/" + kind);', 0),
+            ('s.setHeader("X-Kind", kind);', 0),
+            ("if (KINDS.contains(kind)) { s.setContentType(kind); }", 0),
+        ):
+            entries = found({"A.java": code.replace("LINE", line)})
+            self.assertEqual(
+                [(e["class"], e["line"], e["certainty"]) for e in entries],
+                [("xss", 6, "check")] * count,
+                line,
+            )
+
+
 class JavaXStream(unittest.TestCase):
     def test_listed_classes(self):
         code = """import com.thoughtworks.xstream.XStream; import org.springframework.web.bind.annotation.*;

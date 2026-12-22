@@ -9,7 +9,7 @@ from . import weakness_java_patterns as patterns
 from .weakness import Step
 from .weakness_flow import HOST, PASSED, add, longer
 from .weakness_java_calls import Calls, between
-from .weakness_java_rules import KINDS, LOCATION, MARKUP, RULES, SENT, SQL
+from .weakness_java_rules import CHOSEN, KIND, KINDS, LOCATION, MARKUP, RULES, SENT, SQL
 from .weakness_java_units import EQUAL, plain, textual
 from .weakness_rules import Sink
 from .weakness_units import EVERY, NOTHING, UNKNOWN, entry
@@ -922,7 +922,10 @@ class Flow(weakness_flow.Flow):
         if sinks and sinks[0].rule == "ssrf" and self.guarded(unit, site):
             sinks = tuple(replace(sink, check=CLIENT_QUESTION) for sink in sinks)
         if sinks and sinks[0].api == LOCATION and not self.sends_on(unit, site):
-            return
+            header = self.said(unit, site.args[0][0]) if len(site.args) > 1 else ""
+            if header.lower() != "content-type":
+                return
+            sinks = (replace(CHOSEN, args=(1,)),)
         if sinks and sinks[0].rule == "command-injection":
             self.command(unit, site, sinks[0], args)
             return
@@ -1231,6 +1234,8 @@ class Flow(weakness_flow.Flow):
                 return
             if sink.rule == "xss" and base[1] in ("file", "body"):
                 return
+            if sink.api == KIND and (item[4] or base[1] == "header"):
+                return  # the kind begins with fixed text, or is what a browser asks for
             if "checked" in item[5]:
                 sink = replace(sink, check=CHECKED_QUESTION)
             elif sink.rule == "path-traversal" and "beside" in item[5]:
