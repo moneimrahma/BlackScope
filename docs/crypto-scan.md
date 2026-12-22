@@ -141,7 +141,8 @@ there are too many results for one file, `findings_left_out` says how many are m
   service. Files with certificates, keys and lists of packages are read as well. The
   content of key stores such as `.p12` and `.jks` is not.
 - Folders of dependencies, generated and minified files, links, and files that are too
-  large, damaged or unreadable. The report counts them under `skipped`, with the reason. A
+  large, damaged or unreadable, or that [take too much to read](limitations.md#code-scan).
+  The report counts them under `skipped`, with the reason. A
   skipped file was **not examined**.
 - What spans several files. Names are followed inside one file only.
 - What a library, load balancer, cloud service or device does by itself. The default of a

@@ -1149,7 +1149,7 @@ class Objects(unittest.TestCase):
             ),
             (
                 "builder with a weak default",
-                "class Q:\n def __init__(self,k): self.k=k\nclass B:\n def __init__(self): self.k='md5'\n def w(self,k):\n  self.k=k\n  return self\n def build(self): return Q(self.k)\ndef f():\n b=B().w('sha256')\n new(b.build().k)\nP().set('sha256').run()",
+                "class Q:\n def __init__(self,k): self.k=k\n def run(self): new(self.k)\nclass B:\n def __init__(self): self.k='md5'\n def w(self,k):\n  self.k=k\n  return self\n def build(self): return Q(self.k)\ndef f():\n b=B().w('sha256')\n b.build().run()\nP().set('sha256').run()",
                 "SHA-2",
             ),
             (

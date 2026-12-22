@@ -1,6 +1,10 @@
 """Which module reads which file. The first one that wants a file gets it."""
 
 import gc
+import resource
+import signal
+import threading
+import time
 
 from . import (
     crypto_go,
@@ -8,6 +12,7 @@ from . import (
     crypto_javascript,
     crypto_python,
     crypto_settings,
+    stopping,
 )
 from .crypto_analysis import COMPLEX, FAILED, NESTED, Analysis
 
@@ -18,6 +23,16 @@ ANALYZERS = (
     crypto_java,
     crypto_settings,
 )
+
+
+# What reading one file may take. Dense ordinary files of 1 MiB stay far below both.
+SECONDS = 20
+MEMORY = 1024**3
+EVERY = 0.25
+
+
+class TooMuch(BaseException):
+    """One file took too much. No reader can take this for an error of its own."""
 
 
 def choose(path, head):
@@ -31,19 +46,67 @@ def choose(path, head):
     return None
 
 
+def _memory():
+    """The private memory of this process in bytes, or 0 if it is not known."""
+    try:
+        with open("/proc/self/statm", "rb") as stream:
+            return int(stream.read().split()[5]) * resource.getpagesize()
+    except Exception:
+        return 0
+
+
+def _bounded(work, used):
+    """Do the work, but raise TooMuch in it once it took more than one file may.
+
+    The time is CPU time, so a pause of the computer does not count. The signal comes
+    again and again, because Python can lose an exception. It arrives between two steps
+    of Python, so a single long step ends first.
+    """
+    previous = signal.getsignal(signal.SIGPROF)
+    main = threading.current_thread() is threading.main_thread()
+    if not main or previous is None:
+        # Only the main thread gets signals, and None could not be put back.
+        return work()
+    running, timer, start = True, (0, 0), time.process_time()
+
+    def look(*_):
+        if running and (
+            time.process_time() - start > SECONDS or used and _memory() > used + MEMORY
+        ):
+            raise TooMuch
+
+    try:
+        try:
+            signal.signal(signal.SIGPROF, look)
+            timer = signal.setitimer(signal.ITIMER_PROF, EVERY, EVERY)
+            return work()
+        finally:
+            running = False
+    finally:
+        # Again, in case the signal came just before. The next one is far away.
+        running = False
+        with stopping.held():
+            signal.setitimer(signal.ITIMER_PROF, 0)
+            signal.signal(signal.SIGPROF, previous)
+            signal.setitimer(signal.ITIMER_PROF, *timer)
+
+
 def analyze(analyzer, path, content):
     """Run one analyzer. Whatever goes wrong in it ends here, not the scan."""
+    used = _memory()
     collecting = gc.isenabled()
     gc.disable()  # It takes half of the time, and one file makes little to collect.
     try:
-        return analyzer.analyze(path, content)
+        return _bounded(lambda: analyzer.analyze(path, content), used)
     except RecursionError:
         problem = NESTED
-    except MemoryError:
+    except (MemoryError, TooMuch):
         problem = COMPLEX
     except Exception:
         problem = FAILED
     finally:
         if collecting:
             gc.enable()
+        if used and _memory() > used + MEMORY // 4:
+            gc.collect()  # Or what such files leave behind would add up.
     return Analysis(analyzer.LANGUAGE, problem=problem)
