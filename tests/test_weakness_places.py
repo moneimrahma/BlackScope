@@ -508,6 +508,74 @@ def d():
         return ""
     return send_file(path)  # problem
 """
+HOME = """import os
+import re
+import subprocess
+
+from flask import Flask, request
+
+app = Flask(__name__)
+DEBUG = os.environ.get("DEBUG")
+LOCAL = os.environ.get("LOCAL")
+STAGE = os.environ.get("STAGE")
+
+
+@app.post("/a")
+def a():
+    name = request.form["name"]
+    if DEBUG:
+        if not re.fullmatch("[a-z]+", name):
+            return ""
+    subprocess.run("ring " + name, shell=True)  # problem
+
+
+@app.post("/b")
+def b():
+    name = request.form["name"]
+    if not LOCAL:
+        if not re.fullmatch("[a-z]+", name):
+            return ""
+    subprocess.run("ring " + name, shell=True)  # fine
+
+
+@app.post("/c")
+def c():
+    name = request.form["name"]
+    if STAGE != "production":
+        if not re.fullmatch("[a-z]+", name):
+            return ""
+    subprocess.run("ring " + name, shell=True)  # problem
+
+
+@app.post("/d")
+def d():
+    name = request.form["name"]
+    if STAGE == "production":
+        if not re.fullmatch("[a-z]+", name):
+            return ""
+    subprocess.run("ring " + name, shell=True)  # fine
+"""
+LONG = """import re
+import subprocess
+
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.post("/a")
+def a():
+    found = re.match("(LONG|.*)", request.form["name"])
+    subprocess.run("ring " + found.group(1), shell=True)  # problem
+
+
+@app.post("/b")
+def b():
+    name = request.form["name"]
+    if not re.fullmatch("(?:LONG|.*)", name):
+        return ""
+    subprocess.run("ring " + name, shell=True)  # problem
+""".replace("LONG", "a" * 210)
 COUNTED = """import re
 
 from psycopg2 import connect
@@ -573,6 +641,27 @@ class Places(unittest.TestCase):
         self.check({"app.py": LITTLE})
         self.check({"app.py": COUNTED})
         self.check({"app.py": KINDS})
+        self.check({"app.py": HOME})
+        self.check({"app.py": LONG})
+
+    def test_models_that_hold_each_other(self):
+        parts = ["from pydantic import BaseModel"]
+        for number in range(40):
+            others = "".join(f"    f{n}: 'M{n}'\n" for n in range(40))
+            parts.append(f"class M{number}(BaseModel):\n{others}")
+        app = """import subprocess
+from fastapi import FastAPI
+
+from models import M0
+
+app = FastAPI()
+
+
+@app.post("/a")
+def a(sent: M0, name: str):
+    subprocess.run("ring " + name, shell=True)  # problem
+"""
+        self.check({"models.py": "\n\n".join(parts), "app.py": app})
 
 
 del Base

@@ -8,6 +8,7 @@ from .weakness_units import (
     EVERY,
     HOSTED,
     LISTED,
+    MAX_TEXT,
     NAMES,
     NO_DOTS,
     NOTHING,
@@ -178,7 +179,6 @@ def paths(texts, begins):
 
 
 FIRST_DOT = re.compile(r"(?:\^|\\A|\(|\?:|\?P<\w+>)*\[[^\]]*\.")
-MAX_PATTERN = 2000
 WITHOUT = re.compile(r"\[\^(?:[^\]\\]|\\.)*/(?:[^\]\\]|\\.)*\][+*]?")  # [^/]+
 PARENTHESES = re.compile(r"\([^()]*\)|\[[^\]]*\]")
 
@@ -201,6 +201,8 @@ def matched(number, whole, begins=True):
 def shown(texts, whole=False, begins=False):
     """The rules for which a text is safe that fits one of these patterns."""
     texts = [t for t in texts if isinstance(t, str)]
+    if any(len(text) >= MAX_TEXT for text in texts):
+        return NOTHING  # its end is cut off
     ends = whole or all(t.endswith(("$", "\\Z", "\\z")) for t in texts)
     ends = ends and (begins or all(t.startswith(("^", "\\A")) for t in texts))
     if not whole and any("|" in PARENTHESES.sub("", t) for t in texts):
@@ -249,15 +251,18 @@ def cut(number, listed=False):
             patterns = compiled(flow, unit, site, number, 0)
         if len(patterns) != 1 or not isinstance(patterns[0], str):
             return None
-        some = groups(patterns[0][:MAX_PATTERN])
-        if len(args) <= number or listed and not some:
+        long = len(patterns[0]) >= MAX_TEXT  # its end is cut off, so nothing is known
+        some = [] if long else groups(patterns[0])
+        if len(args) <= number or listed and not some and not long:
             return None
         result = {}
         for item, trail in args[number][0].items():
             at, base, path, _, _, clean = item
             if at or base[0] not in ("input", "param"):
                 continue
-            if not listed:
+            if long:
+                result[(EVERY,), base, path, False, "", clean] = trail
+            elif not listed:
                 result[("0",), base, path, False, "", clean] = trail
             for place, (name, pattern) in enumerate(some, not listed):
                 labels = shown([pattern], True, True)
