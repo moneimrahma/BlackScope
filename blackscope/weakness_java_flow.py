@@ -23,13 +23,16 @@ CHECKED = frozenset(("checked",))
 CHECKED_QUESTION = "A helper looks at this value first. Does it stop harmful input?"
 MAX_NESTED = 8
 # Results of library calls that say something about a text and do not contain it.
-ABOUT = frozenset(
-    "length size isEmpty isBlank isNotBlank isNotEmpty hashCode indexOf lastIndexOf "
-    "compareTo matches contains containsKey containsValue startsWith endsWith getSize "
-    "intValue longValue getTime exists isFile isDirectory isPresent hasNext getStatus "
-    "getStatusCode getContentLength getPort hasText nonNull isNull available read "
-    "hasMoreElements anyMatch allMatch noneMatch count ordinal".split()
-) | EQUAL
+ABOUT = (
+    frozenset(
+        "length size isEmpty isBlank isNotBlank isNotEmpty hashCode indexOf lastIndexOf "
+        "compareTo matches contains containsKey containsValue startsWith endsWith getSize "
+        "intValue longValue getTime exists isFile isDirectory isPresent hasNext getStatus "
+        "getStatusCode getContentLength getPort hasText nonNull isNull available read "
+        "hasMoreElements anyMatch allMatch noneMatch count ordinal".split()
+    )
+    | EQUAL
+)
 # Calls that look something up. What they return is not what they were asked with.
 ASKING = (
     *("find", "select", "query", "get", "load", "list", "count", "exists", "is", "has"),
@@ -40,7 +43,12 @@ HANDS_ON = ("java.lang.", "java.util.", "java.io.", "java.net.", "java.nio.")
 HANDS_ON += ("java.text.", "file.", "org.springframework.web.util.")
 HANDS_ON += ("javax.ws.rs.core.UriBuilder", "org.json.", "com.alibaba.fastjson")
 HANDS_ON += ("com.google.gson.", "com.fasterxml.jackson.", "cn.hutool.core.")
-SILENT = ("java.util.logging", "org.slf4j", "org.apache.log4j", "org.apache.commons.logging")
+SILENT = (
+    "java.util.logging",
+    "org.slf4j",
+    "org.apache.log4j",
+    "org.apache.commons.logging",
+)
 # A path that was made plain, so that a comparison of its beginning means something.
 MADE_PLAIN = frozenset(
     "normalize getCanonicalPath getCanonicalFile toRealPath cleanPath".split()
@@ -49,7 +57,13 @@ CONTENT = (
     *("getInputStream()", "getBytes()", "openStream()", "getString()", "upload.get()"),
     *("getReader()", "getRequestBody()"),
 )
-STREAMS = ("InputStream()", "Reader()", "getInputStream()", "getBytes()", "OutputStream()")
+STREAMS = (
+    "InputStream()",
+    "Reader()",
+    "getInputStream()",
+    "getBytes()",
+    "OutputStream()",
+)
 # Browsers write these with %, so no markup arrives, and the host is the own one.
 ADDRESS = ("getRequestURL()", "getRequestURI()")
 QUIET_PAGES = ("json", "plain", "csv", "octet", "image", "pdf", "zip", "excel", "xml")
@@ -545,9 +559,13 @@ class Flow(weakness_flow.Flow):
         return front in ("file",) or "()" not in front
 
     def through(self, unit, site, last, receiver, args, named, labels, result):
-        given = args if self.passing else [
-            ({i: t for i, t in v.items() if i[1][0] == "unit"}, s) for v, s in args
-        ]
+        given = (
+            args
+            if self.passing
+            else [
+                ({i: t for i, t in v.items() if i[1][0] == "unit"}, s) for v, s in args
+            ]
+        )
         super().through(unit, site, last, receiver, given, named, labels, result)
 
     # Tests
@@ -631,7 +649,9 @@ class Flow(weakness_flow.Flow):
                 words.append((item, trail))
                 whole = whole or not item[0]
         said = {
-            str(i[1][1]).lower().rpartition("/")[2] for i, _ in words if i[1][0] == "const"
+            str(i[1][1]).lower().rpartition("/")[2]
+            for i, _ in words
+            if i[1][0] == "const"
         }
         fronts = {i[4].split(" ")[0].lower().rpartition("/")[2] for i, _ in words}
         shell = bool((said | fronts) & SHELLS)

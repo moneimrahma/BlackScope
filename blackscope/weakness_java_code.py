@@ -16,7 +16,6 @@ from .crypto_flow import (
     Branch,
     Call,
     Class,
-    Const,
     Exit,
     Function,
     Import,
@@ -506,8 +505,10 @@ class Reader(Shared):
                     made = Made(name.line, name.column, Name(name=frame.name), args)
                     made.inner = body
                     node.body.append(Assign(name.line, name.column, name, made, True))
-                    node.fields[name.name] = Type(name=frame.name), [], frozenset(
-                        ("static", "final")
+                    node.fields[name.name] = (
+                        Type(name=frame.name),
+                        [],
+                        frozenset(("static", "final")),
                     )
             while self.at < close:
                 start = self.at
@@ -780,7 +781,11 @@ class Reader(Shared):
             return Call(*self.place(index), func, self.arguments(end))
         if self.word(index) or text in PRIMITIVES:
             after = self.type_at(index, end)
-            if after is not None and after < end and self.texts[after - 1] in ("]", ">"):
+            if (
+                after is not None
+                and after < end
+                and self.texts[after - 1] in ("]", ">")
+            ):
                 if self.text(after) in ("::", "."):
                     self.at = after
                     return self.written(index, after)

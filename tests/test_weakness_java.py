@@ -1,0 +1,268 @@
+import unittest
+
+from tests.test_weakness_flow import found
+
+WEB = "package shop.web;\nimport org.springframework.web.bind.annotation.*;\n"
+
+
+class Java(unittest.TestCase):
+    def check(self, files, *expected):
+        if isinstance(files, str):
+            files = {"A.java": files}
+        entries = found(files)
+        self.assertEqual(
+            sorted((e["class"], e["path"], e["line"], e["certainty"]) for e in entries),
+            sorted((*row, "found")[:4] for row in expected),
+            [e["steps"] for e in entries],
+        )
+        return entries
+
+    def route(self, body, *expected, given="@RequestParam String q", more=""):
+        """Lines of the body are counted from 1."""
+        text = (
+            "import java.io.*; import java.net.*; import java.nio.file.*; import java.util.*;"
+            " import org.springframework.web.bind.annotation.*; import javax.servlet.http.*;"
+            " import org.springframework.web.multipart.MultipartFile;"
+            " @RestController class A { "
+            + more
+            + ' @GetMapping("/x/{id}") Object x('
+            + given
+            + ", HttpServletResponse response) throws Exception {\n"
+            + body
+            + "\n} }"
+        )
+        return self.check(
+            text, *((rule, "A.java", 1 + line, *rest) for rule, line, *rest in expected)
+        )
+
+    def test_through_interfaces_and_files(self):
+        files = {
+            "src/shop/web/NoteController.java": WEB
+            + "import shop.store.NoteStore;\n@RestController\npublic class NoteController {\n"
+            "  private final NoteStore store;\n"
+            "  public NoteController(NoteStore store) { this.store = store; }\n"
+            '  @GetMapping("/notes")\n'
+            "  public Object list(@RequestParam String order, @RequestParam int page) {\n"
+            "    return store.list(order, page);\n  }\n"
+            '  @GetMapping("/fixed")\n  public Object fixed() { return store.list("name", 1); }\n}\n',
+            "src/shop/store/NoteStore.java": "package shop.store;\npublic interface NoteStore {\n"
+            "  Object list(String order, int page);\n}\n",
+            "src/shop/store/SqlNoteStore.java": "package shop.store;\n"
+            "import org.springframework.jdbc.core.JdbcTemplate;\n"
+            "class SqlNoteStore implements NoteStore {\n  private JdbcTemplate jdbc;\n"
+            "  public Object list(String order, int page) {\n"
+            '    String sql = "select * from note limit " + page;\n    jdbc.queryForList(sql);\n'
+            '    return jdbc.queryForList("select * from note order by " + order);\n  }\n}\n',
+        }
+        (entry,) = self.check(
+            files, ("sql-injection", "src/shop/store/SqlNoteStore.java", 8)
+        )
+        steps = [(s["path"].rpartition("/")[2], s["line"]) for s in entry["steps"]]
+        self.assertEqual(
+            steps,
+            [
+                ("NoteController.java", 9),
+                ("NoteController.java", 10),
+                ("SqlNoteStore.java", 8),
+            ],
+        )
+
+    def test_values_in_objects(self):
+        files = {
+            "Order.java": "package shop;\nimport lombok.Data;\n@Data\npublic class Order {\n"
+            "  private Long id;\n  private String file;\n  private Kind kind;\n}\n",
+            "Kind.java": "package shop;\npublic enum Kind { A, B }\n",
+            "Web.java": "package shop;\nimport org.springframework.web.bind.annotation.*;\n"
+            "import java.io.FileInputStream;\n@RestController\nclass Web {\n"
+            '  @PostMapping("/a") void a(@RequestBody Order order) throws Exception {\n'
+            '    new FileInputStream("f/" + order.getId());\n'
+            '    new FileInputStream("f/" + order.getKind());\n'
+            '    new FileInputStream("f/" + order.getFile());\n  }\n'
+            '  @PostMapping("/b") void b(@RequestParam String name) throws Exception {\n'
+            "    Order order = new Order();\n    order.setFile(name);\n    open(order);\n"
+            '    Order other = new Order();\n    other.setFile("x");\n    open(other);\n  }\n'
+            "  private void open(Order order) throws Exception {\n"
+            "    new FileInputStream(order.getFile());\n  }\n}\n",
+        }
+        self.check(
+            files, ("path-traversal", "Web.java", 9), ("path-traversal", "Web.java", 20)
+        )
+
+    def test_two_callers_do_not_mix(self):
+        self.route(
+            'Runtime.getRuntime().exec(same("ls"));\nRuntime.getRuntime().exec(same(q));',
+            ("command-injection", 2),
+            more="String same(String v) { return v; }",
+        )
+
+    def test_texts_and_parameters(self):
+        self.route(
+            "java.sql.Connection c = null;\n"
+            'c.prepareStatement("select * from t where n = ?").setString(1, q);\n'
+            'StringBuilder b = new StringBuilder("select * from t where 1 = 1");\n'
+            'if (q != null) b.append(" and n = ?");\nc.prepareStatement(b.toString());\n'
+            'b.append(" and n = \'").append(q);\nc.prepareStatement(b.toString());\n'
+            'c.createStatement().executeQuery(String.format("select %s", q));',
+            ("sql-injection", 7),
+        )
+
+    def test_commands(self):
+        self.route(
+            'new ProcessBuilder("sh", "-c", "ping " + q);', ("command-injection", 1)
+        )
+        self.route('new ProcessBuilder("ping", q);')
+        self.route("new ProcessBuilder(q);", ("command-injection", 1))
+        self.route(
+            'Runtime.getRuntime().exec("ping " + q);', ("command-injection", 1, "check")
+        )
+        self.route(
+            'List<String> l = new ArrayList<>();\nl.add("ping");\nl.add(q);\nnew ProcessBuilder(l);'
+        )
+        self.route(
+            'List<String> l = new ArrayList<>();\nl.add("bash");\nl.add(q);\nnew ProcessBuilder(l);',
+            ("command-injection", 4),
+        )
+
+    def test_paths(self):
+        self.route('Files.readString(Paths.get("files", q));', ("path-traversal", 1))
+        self.route(
+            'Path root = Paths.get("files");\nPath p = root.resolve(q).normalize();\n'
+            "if (!p.startsWith(root)) throw new IOException();\nFiles.readString(p);"
+        )
+        self.route(
+            'File dir = new File("files");\nFile f = new File(dir, q);\n'
+            "if (!f.getCanonicalPath().startsWith(dir.getCanonicalPath() + File.separator)) {\n"
+            "  return null;\n}\nnew FileInputStream(f);"
+        )
+        # The beginning of a path that is not made plain says nothing.
+        self.route(
+            'String p = "/files/" + q;\nif (!p.startsWith("/files/")) return null;\n'
+            "new FileInputStream(p);",
+            ("path-traversal", 3),
+        )
+        self.route('if (q.contains("..")) return null;\nnew FileInputStream(q);')
+        self.route(
+            'for (String part : q.split("/")) {\n'
+            '  if (part.equals("..")) throw new IOException();\n}\nnew FileInputStream(q);'
+        )
+        self.route(
+            'if (!q.matches("[a-z]+")) return null;\nnew FileInputStream("f/" + q);'
+        )
+
+    def test_uploads(self):
+        given = "MultipartFile file"
+        self.route(
+            'file.transferTo(new File("up/" + file.getOriginalFilename()));',
+            ("path-traversal", 1),
+            given=given,
+        )
+        self.route(
+            "String n = file.getOriginalFilename();\n"
+            'String end = n.substring(n.lastIndexOf("."));\n'
+            'File f = new File("up/" + UUID.randomUUID() + end);\nfile.transferTo(f);\n'
+            'Files.copy(file.getInputStream(), Paths.get("up", "fixed"));',
+            given=given,
+        )
+
+    def test_archives(self):
+        text = (
+            "import java.io.*; import java.util.zip.*;\nclass A { void x(ZipInputStream in, File dir) throws Exception {\n"
+            "ZipEntry e = in.getNextEntry();\nFile f = new File(dir, e.getName());\n%s\nnew FileOutputStream(f);\n} }"
+        )
+        self.check(text % "", ("path-traversal", "A.java", 6))
+        self.check(
+            text
+            % "if (!f.toPath().normalize().startsWith(dir.toPath())) throw new IOException();"
+        )
+
+    def test_addresses(self):
+        self.route("new URL(q).openStream();", ("ssrf", 1))
+        self.route('new URL("https://api.example/" + q).openStream();')
+        self.route('new URL("https://" + q + "/a").openStream();', ("ssrf", 1))
+        self.route(
+            'URL u = new URL(q);\nif (!"api.example".equals(u.getHost())) return null;\nu.openStream();'
+        )
+        self.route("response.sendRedirect(q);", ("open-redirect", 1))
+        self.route('response.sendRedirect("/user/" + q);')
+
+    def test_answers(self):
+        head = "import org.springframework.web.bind.annotation.*;\n"
+        method = (
+            '@GetMapping("/x") String x(@RequestParam String q) {\n return %s;\n} }'
+        )
+        self.check(
+            head + "@RestController class A { " + method % '"<b>" + q',
+            ("xss", "A.java", 3),
+        )
+        self.check(
+            head
+            + "import org.springframework.web.util.HtmlUtils; @RestController class A { "
+            + method % '"<b>" + HtmlUtils.htmlEscape(q)'
+        )
+        page = head + "@org.springframework.stereotype.Controller class A { "
+        self.check(page + method % '"redirect:" + q', ("open-redirect", "A.java", 3))
+        self.check(page + method % '"redirect:/list?q=" + q')
+        self.check(page + method % '"list"')
+
+    def test_servlets_and_jaxrs(self):
+        self.check(
+            "import javax.servlet.http.*;\nclass A extends HttpServlet {\n"
+            "void doGet(HttpServletRequest r, HttpServletResponse s) throws Exception {\n"
+            's.getWriter().println("Hello " + r.getParameter("n"));\n} }\n'
+            "class B extends HttpServlet {\n"
+            "void doGet(HttpServletRequest r, HttpServletResponse s) throws Exception {\n"
+            's.setContentType("application/json");\ns.getWriter().println(r.getParameter("n"));\n} }',
+            ("xss", "A.java", 4),
+        )
+        rest = (
+            "import jakarta.ws.rs.*; import jakarta.persistence.EntityManager;\n"
+            '@Path("/n") class A {\n EntityManager em;\n@GET Object x(@QueryParam("q") %s q) {\n'
+            'return em.createQuery("from N where n = " + q);\n} }'
+        )
+        self.check(rest % "String", ("sql-injection", "A.java", 5))
+        self.check(rest % "Long")
+
+    def test_loaders(self):
+        given = "@RequestBody byte[] q"
+        self.route(
+            "new ObjectInputStream(new ByteArrayInputStream(q)).readObject();",
+            ("unsafe-deserialization", 1),
+            given=given,
+        )
+        self.route(
+            "new org.yaml.snakeyaml.Yaml(new org.yaml.snakeyaml.constructor.SafeConstructor()).load(q);"
+        )
+
+    def test_a_test_of_one_field_says_nothing_about_another(self):
+        self.route(
+            'if (q.name().equals("a")) new FileInputStream(q.file());',
+            ("path-traversal", 1),
+            given="@RequestBody P q",
+            more="record P(String name, String file) {}",
+        )
+
+    def test_overloads(self):
+        self.route(
+            'size(new File("a"));\nsize(q);',
+            more="long size(File f) throws Exception { new FileInputStream(f); return 1; }"
+            " long size(String text) { return text.length(); }",
+        )
+
+    def test_broken_and_odd_code_is_read(self):
+        for text in (
+            "class A { void x() { a.b(",
+            "@interface X { int v() default 1; }",
+            "/** x */ @A package a.b;",
+            "class A { List<@Size(max = 3) String> a; int[] b = {1, 2}, c[]; }",
+            'class A { Object x = switch (1) { case 1 -> "a"; default -> { yield 2; } }; }',
+            "class A { { b.c(d -> { return e; }); } static { f(G::new); } }",
+        ):
+            with self.subTest(text):
+                try:
+                    self.assertEqual(found({"A.java": text}), [])
+                except AssertionError as error:
+                    self.assertIn("broken-syntax", str(error))
+
+
+if __name__ == "__main__":
+    unittest.main()

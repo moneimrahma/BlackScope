@@ -198,7 +198,9 @@ def _filled(space, unit, signed, framework, method, pattern, above, marks, all_a
 
 def narrow(pattern, name):
     """Whether the address says which signs this part can have, as {id: [a-z]+}."""
-    found = re.search(r"\{" + re.escape(name) + r"\s*:((?:[^{}]|\{[^{}]*\})*)\}", pattern)
+    found = re.search(
+        r"\{" + re.escape(name) + r"\s*:((?:[^{}]|\{[^{}]*\})*)\}", pattern
+    )
     return bool(found) and not re.search(r"\.[*+]|\[\^", found[1])
 
 
@@ -209,7 +211,7 @@ def _first(marks):
 def _source(space, unit, framework, kind, marks):
     name = kind.removesuffix("[]")
     last = name.rpartition(".")[2]
-    if plain(name) or last in OWN:
+    if plain(name) and kind != "byte[]" or last in OWN:
         return None
     target = space.resolve(unit.id[0], name)
     known = target is not None and target.path is not None

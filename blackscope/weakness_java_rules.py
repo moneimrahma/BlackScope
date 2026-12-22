@@ -79,7 +79,9 @@ KINDS = {
         SPRING + "web.context.request.NativeWebRequest",
         SPRING + "web.context.request.ServletRequestAttributes().getRequest",
     ),
-    **objects("response", SERVLET + "http.HttpServletResponse", SERVLET + "ServletResponse"),
+    **objects(
+        "response", SERVLET + "http.HttpServletResponse", SERVLET + "ServletResponse"
+    ),
     "org.apache.struts2.ServletActionContext.getRequest()": "request",
     "org.apache.struts2.ServletActionContext.getResponse()": "response",
     "response.getWriter()": "page",
@@ -236,7 +238,13 @@ REQUEST = {
     **{f"request.{n}()": BODY for n in ("getInputStream", "getReader")},
     **{
         f"request.{n}()": FILE
-        for n in ("getFiles", "getFileMap", "getParts", "getFileNames", "getMultiFileMap")
+        for n in (
+            "getFiles",
+            "getFileMap",
+            "getParts",
+            "getFileNames",
+            "getMultiFileMap",
+        )
     },
     SPRING + "web.util.WebUtils.getCookie()": COOKIE,
     SPRING + "web.bind.ServletRequestUtils.getStringParameter()": QUERY,
@@ -327,7 +335,9 @@ SINKS = {
         "queryForInt queryForLong update execute batchUpdate sql",
         sql("spring.JdbcTemplate"),
     ),
-    **many("queryrunner", "query update insert execute", sql("dbutils.QueryRunner", 0, 1)),
+    **many(
+        "queryrunner", "query update insert execute", sql("dbutils.QueryRunner", 0, 1)
+    ),
     **many(
         "entities",
         "createQuery createNativeQuery createSQLQuery createMutationQuery "
@@ -335,7 +345,9 @@ SINKS = {
         sql("jpa.EntityManager"),
     ),
     "entities.find": (),
-    "org.hibernate.criterion.Restrictions.sqlRestriction": sql("hibernate.Restrictions"),
+    "org.hibernate.criterion.Restrictions.sqlRestriction": sql(
+        "hibernate.Restrictions"
+    ),
     "org.hibernate.annotations.Formula": (),
     SPRING + "data.jpa.domain.JpaSort.unsafe": sql("spring.JpaSort", "*"),
     **many("wrapper", "last apply having inSql notInSql exists notExists", ()),
@@ -383,7 +395,11 @@ SINKS = {
         Sink("command-injection", ("*",), SHELL, "hutool.RuntimeUtil"),
     ),
     # Code
-    **many("script", "eval compile parse evaluate parseClass me x", runs("java.ScriptEngine")),
+    **many(
+        "script",
+        "eval compile parse evaluate parseClass me x",
+        runs("java.ScriptEngine"),
+    ),
     "groovy.util.Eval.me": runs("groovy.Eval"),
     "groovy.util.Eval.x": runs("groovy.Eval", 1),
     **many(
@@ -413,11 +429,22 @@ SINKS = {
         "freemarker.Template", 1, what=TEMPLATE, cwe=1336
     ),
     **{
-        n: (Sink("code-injection", (0,), "Input chooses the class that is loaded", a, START),)
+        n: (
+            Sink(
+                "code-injection",
+                (0,),
+                "Input chooses the class that is loaded",
+                a,
+                START,
+            ),
+        )
         for n, a in (
             ("java.lang.Class.forName", "java.Class.forName"),
             ("java.lang.ClassLoader().loadClass", "java.ClassLoader"),
-            ("java.lang.Thread.currentThread().getContextClassLoader().loadClass", "java.ClassLoader"),
+            (
+                "java.lang.Thread.currentThread().getContextClassLoader().loadClass",
+                "java.ClassLoader",
+            ),
         )
     },
     # Files
@@ -493,7 +520,9 @@ SINKS = {
         ).split()
     },
     # Pages and redirects
-    **many("page", "write print println append printf format", shows("servlet.Writer", "*")),
+    **many(
+        "page", "write print println append printf format", shows("servlet.Writer", "*")
+    ),
     "response.sendRedirect": (
         Sink("open-redirect", (0,), SENT, "servlet.sendRedirect", HOST),
     ),
@@ -501,10 +530,14 @@ SINKS = {
         Sink("open-redirect", (0,), SENT, "spring.RedirectView", HOST),
     ),
     # Objects from text or bytes
-    **many("objects", "readObject readUnshared", loads("java.ObjectInputStream", "this")),
+    **many(
+        "objects", "readObject readUnshared", loads("java.ObjectInputStream", "this")
+    ),
     "xstream.fromXML": loads("xstream.XStream"),
     **many("yaml", "load loadAs loadAll", YAML),
-    "org.apache.commons.lang.SerializationUtils.deserialize": loads("commons-lang.SerializationUtils"),
+    "org.apache.commons.lang.SerializationUtils.deserialize": loads(
+        "commons-lang.SerializationUtils"
+    ),
     "org.apache.commons.lang3.SerializationUtils.deserialize": loads(
         "commons-lang.SerializationUtils"
     ),
@@ -602,7 +635,9 @@ CLEANERS = {
         ),
         Clean(),
     ),
-    "org.owasp.esapi.ESAPI.encoder().encodeForSQL": Clean(frozenset(("sql-injection",))),
+    "org.owasp.esapi.ESAPI.encoder().encodeForSQL": Clean(
+        frozenset(("sql-injection",))
+    ),
     "cn.hutool.db.sql.SqlUtil.removeOuterOrderBy": Clean(frozenset(())),
     "org.springframework.security.crypto.password.PasswordEncoder().encode": Clean(),
 }

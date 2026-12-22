@@ -277,10 +277,18 @@ class Body(weakness_units.Body):
                 self.kept.append(node)
             if key[0] in self.listed:
                 node = self.listed.pop(key[0])
-                self.label(node, FILES)
-                waiting.append(node)
+                parts = [node]
+                if isinstance(node, Call):
+                    parts = [*node.args[:2]]
+                    if isinstance(node.func, Attr):
+                        parts.append(node.func.base)
+                for part in parts:
+                    self.label(part, FILES)
+                waiting += parts
             else:
-                waiting += [o for o in self.derived.get(key[0], ())[:1] if o is not node]
+                waiting += [
+                    o for o in self.derived.get(key[0], ())[:1] if o is not node
+                ]
 
     # Classes and methods
 
@@ -576,8 +584,10 @@ class Body(weakness_units.Body):
                     self.label(one.func.base, FILES)
                 if name == "indexOf" and one.args and isinstance(one.args[0], Const):
                     nowhere = operator == "==" or isinstance(other, Const)
-                    if str(one.args[0].value) in DOTS and nowhere and holds == (
-                        operator == "=="
+                    if (
+                        str(one.args[0].value) in DOTS
+                        and nowhere
+                        and holds == (operator == "==")
                     ):
                         self.no_folder(one.func.base)
         super().compared(node, holds)
@@ -728,7 +738,8 @@ class Body(weakness_units.Body):
             wanted = self.quiet(node.args[0])
             marks = {str(c) for c in constants(wanted)}
             separator = any(
-                e[1] == ("name", "File") and e[2] in (("separator",), ("separatorChar",))
+                e[1] == ("name", "File")
+                and e[2] in (("separator",), ("separatorChar",))
                 for e in wanted
             )
             return node.func.name == "lastIndexOf" and (
@@ -876,6 +887,7 @@ STATEMENTS = {
     Kind: Body._class,
     Method: lambda self, node: None,
     Return: Body._return,
+    Block: Body._block,
 }
 
 
