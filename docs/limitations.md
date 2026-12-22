@@ -48,6 +48,7 @@ This page lists the important limits in one place. Each links to the detail.
 - Web scans without stored locations can fill that list, because each request differs:
   300 results gave 3,600 pairs. Every new scan can add its results as new items.
 - A file near 5 MiB that is built to be slow can keep an import busy for over a minute.
+  One example is text that repeats `token(` without spaces.
   While a large import saves or a large record is exported, the record is locked for about
   3 to 4 seconds and `revoke` is refused: [repeat it](findings.md#prepare-your-own-files).
 - A SARIF column without a line is kept in the record but left out of the SARIF export.
@@ -60,6 +61,15 @@ This page lists the important limits in one place. Each links to the detail.
 - [Suggestions for findings](findings.md#decide-what-to-look-at-next) use fixed rules
   and trust the severity a source reported. "Nothing flagged" does not make a claim true.
 - Common model servers do not work without an adapter.
+
+## Other weaknesses
+
+- BlackScope has no rules for them. [Opengrep](general-check.md) runs only if you install
+  it and name rules. What it misses, BlackScope does not know.
+- In [one small trial](general-check.md#what-one-trial-found) it reported 12 of 23 planted
+  weaknesses and no missing access check.
+- Tests use a stand-in for the program. The real one was run by hand, version 2.2.0 only.
+- It is not a sandbox: the program can read what you can read.
 
 ## GitHub repositories
 
