@@ -1249,6 +1249,31 @@ class Details(unittest.TestCase):
         use = 'c.generateKeyPairSync("rsa", { modulusLength: f() });'
         self.assertEqual(self.sizes(dead + use), [2048])
 
+    def test_a_setting_that_a_called_function_replaces_is_kept_with_its_place(self):
+        start = """
+        const https = require("https");
+        function soften(o) { o.kind = 1; }
+        function other(o) { soften(o); return o.kind; }
+        other({ kind: 2 });
+        function make(o) {
+          const server = https.createServer(o);
+          o.minVersion = "TLSv1.2";
+          return server;
+        }
+        """
+        code = textwrap.dedent(start).strip("\n") + "\n"
+        for calls, found in (
+            (["1.1"], [(10, "TLS 1.1")]),
+            (["1.1", "1"], [(10, "TLS 1.1"), (11, "TLS 1.0")]),
+            (["1.3", "1.1"], [(11, "TLS 1.1")]),
+            (["1.3"], []),
+        ):
+            lines = [f'make({{ minVersion: "TLSv{version}" }});' for version in calls]
+            with self.subTest(calls):
+                entries, _, problem = scan(code + "\n".join(lines))
+                self.assertIsNone(problem)
+                self.assertEqual([(e["line"], e["algorithm"]) for e in entries], found)
+
     def test_borrowed_functions_and_the_rest_of_a_library(self):
         for code, names in (
             ('const { a, ...rest } = c; rest.createHash("md5");', ["MD5"]),
