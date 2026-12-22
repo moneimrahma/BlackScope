@@ -31,6 +31,10 @@ from .go_rules import SOURCES
 from .go_types import Func, Global, strip
 
 ASKED, USER, ADDRESS, FAILED = "asked", "user", "address", "failed"
+# What a visitor shows to say who it is. Whatever the app knows about it is the user.
+SHOWN = "shown"
+# Part of the address that a route names, such as the id of a record.
+NAMED = "named"
 # A parameter that is always true or false in this call.
 ON, OFF = "on", "off"
 SWITCH = {"true": frozenset((ON,)), "false": frozenset((OFF,))}
@@ -97,6 +101,12 @@ PROVES = (
     "github.com/stripe/stripe-go/webhook.ConstructEventWithOptions",
     "github.com/svix/svix-webhooks/go.Webhook.Verify",
 )
+PARAMS = frozenset(
+    "Param Params PathValue Vars URLParam ByName URLParamFromCtx".split()
+)
+OWNS = frozenset("own owns owner member access permission match belongs self".split())
+SHOWS = frozenset(("authorization", "x-api-key", "x-auth-token", "x-access-token"))
+COOKIES = re.compile(r"\.Cookies?\(\)$")
 PARSES = re.compile(r"/(?:jwt|jwt-go)\.(?:Parser\.)?Parse(?:WithClaims)?$")
 FORWARDED = frozenset(
     "x-forwarded-for x-real-ip x-client-ip true-client-ip x-forwarded forwarded".split()
@@ -172,6 +182,7 @@ class Seen:
     maybe: bool = False  # as unsure, but only about the sign-in
     verified: bool = False
     named: bool = False  # it asks who is signed in
+    matched: bool = False  # as owner, for something that the address names
     tokens: list = field(default_factory=list)
     addresses: list = field(default_factory=list)
     guards: list = field(default_factory=list)
@@ -180,7 +191,7 @@ class Seen:
     through: dict = field(default_factory=dict)
 
     def join(self, other, all_of_it=True):
-        for name in ("signed", "role", "owner", "unsure", "maybe", "verified", "named"):
+        for name in FLAGS:
             setattr(self, name, getattr(self, name) or getattr(other, name))
         self.guards += [g for g in other.guards if g not in self.guards][:MAX_PLACES]
         if all_of_it:
@@ -188,6 +199,9 @@ class Seen:
                 known = getattr(self, name)
                 known += [o for o in getattr(other, name) if o not in known]
                 del known[MAX_PLACES:]
+
+
+FLAGS = "signed role owner unsure maybe verified named matched".split()
 
 
 def tokens(name):
@@ -278,6 +292,8 @@ class Reader:
             skipped(found, item)
             if not last and not self.tells(item[0]) and self.elsewhere(found, item[0]):
                 found.signed = found.role = found.owner = False
+            if not last and found.owner and not found.matched:
+                found.owner = bool(OWNS & tokens(item[0].name))
             weak = WEAK & named(item) and not STRONG & named(item)
             if found.role and weak and not last:
                 found.role = False  # "at least an ordinary user" is only a sign-in
@@ -332,6 +348,8 @@ class Body:
         self.names, self.seen = {}, Seen()
         self.models = {}
         self.tests = []
+        # The record that was asked for has been looked up as one of this user.
+        self.looked = False
 
     def place(self, node):
         return Place(self.function.path if self.function else "", max(1, node.line))
@@ -497,6 +515,7 @@ class Body:
                     asked = ASKED in other and USER not in other
                     if asked or OWNERS.match(getattr(there, "name", "") or ""):
                         self.seen.owner = True
+                        self.seen.matched |= NAMED in other
                         self.seen.guards.append(self.place(node))
 
     # Refusals
@@ -529,6 +548,7 @@ class Body:
         self.seen.signed = True
         if status == 403 and USER in labels and ASKED in labels:
             self.seen.owner = True
+            self.seen.matched |= NAMED in labels
 
     # Expressions
 
@@ -612,7 +632,8 @@ class Body:
                 "limit",
             }:
                 self.seen.signed = True
-                self.seen.role = self.seen.role or bool(ROLES & hints)
+                asked = self.tests[-1][1] if self.tests else set()
+                self.seen.role = self.seen.role or bool(ROLES & (hints | asked))
                 self.seen.guards.append(self.place(node))
         if not isinstance(aim, tuple) or not aim:
             if name and CHECKS & tokens(name) and aim != "convert":
@@ -654,7 +675,12 @@ class Body:
         gives = NOTHING
         for function in aim[:4]:
             found = self.reader.look(function, tuple(labels), self.depth + 1)
+            if self.looked and any(not o.tied for o in found.operations):
+                operations = [replace(o, tied=True) for o in found.operations]
+                found = replace(found, operations=operations)
             self.seen.join(found)
+            if any(map(self.confirms, found.operations)):
+                self.looked = True
             for operation in found.operations:
                 self.seen.through.setdefault(operation.place, self.place(node))
             gives |= found.gives
@@ -662,6 +688,8 @@ class Body:
         if (
             GETS_USER.match(name)
             and ASKED not in given
+            or SHOWN in given
+            and IDENTITY.search(name)
             or (IDENTITY.search(text) and USER in gives)
         ):
             self.seen.named = True
@@ -689,6 +717,7 @@ class Body:
         }
         if may & tokens(name) and given & {USER, ASKED}:
             self.seen.owner = True
+            self.seen.matched |= NAMED in given
         return gives
 
     def library(self, node, name, base, args, given, called):
@@ -697,8 +726,15 @@ class Body:
             return given
         if name + "()" in SOURCES:
             if called == "Get" and node.args or called in ("GetHeader", "Header"):
-                if written(node.args[0]).lower() in FORWARDED:
+                header = written(node.args[0]).lower()
+                if header in FORWARDED:
                     return frozenset((ASKED, ADDRESS))
+                if header in SHOWS:
+                    return frozenset((SHOWN,))
+            if COOKIES.search(name + "()"):
+                return frozenset((SHOWN,))
+            if called in PARAMS:
+                return both | {ASKED, NAMED}
             return both | {ASKED}
         if name in ADDRESSES and not self.reader.trusts():
             return frozenset((ASKED, ADDRESS))
@@ -706,7 +742,15 @@ class Body:
         key = text or (getattr(node.args[-1], "name", "") if node.args else "")
         if name == "net/http.Header.Get" and text.lower() in FORWARDED:
             return frozenset((ASKED, ADDRESS))
-        if called in KEEPERS and self.keeps(name) and IDENTITY.search(key or ""):
+        if name == "net/http.Header.Get" and text.lower() in SHOWS:
+            return frozenset((SHOWN,))
+        if called in ("Scan", "StructScan", "Decode", "All") and USER in base:
+            self.fill(node.args)
+        if (
+            called in KEEPERS
+            and self.keeps(name)
+            and (IDENTITY.search(key or "") or key.lower() == "id")
+        ):
             self.seen.named = True
             return frozenset((USER,))
         if name in PROVES or called.startswith("Verify"):
@@ -726,9 +770,30 @@ class Body:
             self.seen.role = True
         operation = self.operation(node, name, base, args, both)
         if operation:
+            operation.tied = operation.tied or self.looked
             self.seen.operations.append(operation)
+            if self.confirms(operation):
+                self.looked = True
+            if operation.tied or SHOWN in both:
+                self.fill(node.args)
+                return both - {ASKED} | {USER}
             return both - {ASKED}
-        return both
+        return both | {USER} if SHOWN in both and SQL.match(text) else both
+
+    @staticmethod
+    def confirms(operation):
+        """Whether it looks up what was asked for as something of the user."""
+        return operation.kind == "read" and operation.by_request and operation.tied
+
+    def fill(self, nodes):
+        """A record of the user is written into these variables."""
+        for node in nodes:
+            if isinstance(node, go.Unary) and node.operator == "&":
+                node = node.value
+                while isinstance(node, (go.Select, go.Index)):
+                    node = node.base
+                if isinstance(node, go.Ident):
+                    self.put(node.aim, frozenset((USER,)))
 
     @staticmethod
     def keeps(name):
@@ -905,9 +970,10 @@ def facts(world, found=None):
         whole.join(own)
         if route.method in ("POST", "PUT", "PATCH", "DELETE"):
             # Such a route looks a record up to change something, not to show it.
-            for operation in whole.operations:
-                if operation.kind == "read":
-                    operation.by_request = False
+            whole.operations = [
+                replace(o, by_request=False) if o.kind == "read" else o
+                for o in whole.operations
+            ]
         name, method = "", route.method
         if not isinstance(handler, str) and isinstance(handler[0], Func):
             name = handler[0].name
