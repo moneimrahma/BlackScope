@@ -6,6 +6,7 @@ PLACES = {
     "used-here": "The secret is used here while the image is built.",
     "fetched-here": "The code of a stranger is fetched here.",
     "passed-here": "The text is passed on here.",
+    "also-here": "The same is written here.",
 }
 REASONS = {
     "hardening": "This alone gives nobody access. It makes another mistake worse.",
