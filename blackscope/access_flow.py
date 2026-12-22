@@ -380,7 +380,7 @@ NULL = Value(kind="null")  # None or null, which matters only in what is looked 
 
 
 def nothing(value):
-    return value is EMPTY or value is NULL
+    return value is EMPTY or value.kind == "null"
 
 
 class Names:

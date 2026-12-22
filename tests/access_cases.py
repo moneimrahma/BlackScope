@@ -2830,12 +2830,13 @@ router = routers.DefaultRouter()
 router.register("projects", ProjectViewSet)
 router.register("notes", NoteViewSet)
 urlpatterns = router.urls
-##### py nothing in one way does not hide the record in the other|O+ O+
+##### py nothing in one way does not hide the record in the other|O+ O+ O+
 === app.py
 from flask import Flask, jsonify, request
 from flask_login import current_user, login_required
 from models import Invoice
 app = Flask(__name__)
+DRAFT = None
 @app.get("/a/<int:key>")
 @login_required
 def one(key):
@@ -2847,6 +2848,11 @@ def two(key):
     row = None
     if not request.args.get("draft"):
         row = Invoice.query.get(key)
+    return jsonify(row)
+@app.get("/d/<int:key>")
+@login_required
+def three(key):
+    row = DRAFT if request.args.get("draft") else Invoice.query.get(key)
     return jsonify(row)
 @app.get("/c")
 @login_required
