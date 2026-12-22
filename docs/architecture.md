@@ -33,6 +33,16 @@ Each command starts, reads or writes files under `~/.blackscope`, and exits.
 | Duplicates, evidence checks, states | `findings_dedup`, `findings_checks`, `findings_state` |
 | Findings history and exports | `findings_store`, `findings_export` |
 | Suggestions by fixed rules, output | `findings_triage`, `findings_suggest` |
+| `check` and the `crypto` commands | `check`, `crypto_cli` |
+| Read a directory without following links | `crypto_walk` |
+| Choose the reader for a file, build the report | `crypto_registry`, `crypto_scan`, `crypto_report` |
+| Names of algorithms and their classes | `crypto_catalog` |
+| Follow names and values through one file | `crypto_flow` |
+| Readers and rules for each language | `crypto_python`, `crypto_javascript`, `crypto_go`, `crypto_java`, `crypto_settings` |
+| What a reader takes and returns | `crypto_analysis` |
+| Recommendations and fix briefs, by fixed rules | `crypto_recommend`, `crypto_brief` |
+| The record of a code scan | `crypto_store` |
+| Optional check for other weaknesses | `general_check` |
 | `status`, `recover`, `retention` and `delete`, `doctor` | `status`, `recovery`, `retention`, `doctor` |
 | `explain`: manual exchange, local service | `advisory`; `interpretation`, `local_chat` |
 | Copy a GitHub repository for `check` | `repository` |
@@ -91,6 +101,10 @@ Each rule below was broken on purpose, one at a time. The named test then failed
 | Items that one file lists apart, with nothing in it linking them, are not suspected later | `findings_dedup` | `test_findings_correctness`: `test_items_kept_apart_stay_apart_for_every_reason` |
 | An edited, missing or shortened findings history blocks use | `findings_store._events` | `test_findings`: `test_changed_removed_or_reordered_history_blocks_use`<br>`test_findings_correctness`: `test_a_shortened_history_is_refused` |
 | Imported text cannot format an export | `findings_export.escape` | `test_findings`: `test_hostile_text_is_inert` |
+| Scanned code is read, never run, and links in it are not followed | `crypto_walk` | `test_crypto_check`: `test_links_and_special_files_are_not_opened` |
+| Every file is examined, partly examined or skipped with a reason | `crypto_walk` | `test_crypto_check`: `test_every_file_is_counted_once` |
+| File names cannot format a report or act on a terminal | `crypto_walk.shown` | `test_crypto_check`: `test_names_cannot_act_on_a_terminal_or_in_markdown` |
+| A changed code scan is not shown or deleted without notice | `crypto_store.verify` | `test_crypto_check`: `test_a_changed_file_is_noticed` |
 | Suggestions use no model or network and change nothing | `findings_suggest` | `test_findings_suggest`: `test_works_without_a_model_and_opens_no_socket` |
 | Refusals and faults do not repeat input | `cli`, `errors` | `test_cli`: `test_bad_arguments_are_explained_without_repeating_them`<br>`test_cli`: `test_faults_hide_details_and_use_their_own_exit_code` |
 
@@ -112,6 +126,8 @@ as noted.
 | `findings-event-NNNNNN.json` | One import or decision each, linked by hash |
 | `findings-head.json` | Last event, so a missing one is noticed. Replaced on each change |
 | `findings.json`, `.md`, `.sarif` | Exports. Replaced by the next export |
+| `crypto-report.json`, `.md`, `crypto-findings.json`, `brief*.txt` | A code scan, its findings file and fix briefs |
+| `scan-receipt.json` | The hashes of those files |
 | `revoked.json` | Withdrawal. Blocks everything except inspection and deletion |
 | `.retired` | Deletion began. The ID cannot be used again |
 
