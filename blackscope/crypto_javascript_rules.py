@@ -596,13 +596,14 @@ def web_unwrap(asked):
 METHOD = re.compile(r"_(?:client_|server_)?method$")
 
 
-def protocol(asked, value, place):
+def protocol(asked, value, place, highest=None):
     """An outdated version in a setting. A newer one leaves the rest to the library."""
     newer = False
     for text in asked.texts(value):
         name = catalog.version(METHOD.sub("", text))
         if name and ALGORITHMS[name][0]:
-            lowest = asked.api.endswith("minVersion") and name != "TLS 1.1"
+            newest = name in ("TLS 1.1", highest)
+            lowest = asked.api.endswith("minVersion") and not newest
             note = catalog.NEWER_TOO if lowest else None
             asked.report(name, place=place, note=note)
         else:
@@ -610,8 +611,8 @@ def protocol(asked, value, place):
     return newer
 
 
-def protocol_floor(asked, value, place):
-    if protocol(asked, value, place):
+def protocol_floor(asked, value, place, highest=None):
+    if protocol(asked, value, place, highest):
         asked.hint("tls", DEFAULT)
 
 
@@ -687,6 +688,12 @@ def loose_setting(asked, name):
         TLS_SETTINGS[name](asked, merged(*texts), place)
 
 
+def highest_version(asked, rows):
+    """The only version that maxVersion can be, if there is just one."""
+    texts = asked.texts(row(rows, "maxVersion")[0])
+    return catalog.version(texts[0]) if len(texts) == 1 else None
+
+
 def tls_options(asked, value):
     """Read the TLS settings of an options object. Say whether there were any."""
     api, seen = asked.api, False
@@ -695,8 +702,9 @@ def tls_options(asked, value):
             if isinstance(option, Rows) and name in option.values:
                 setting, place = option.values[name]
                 asked.api, seen = f"{api}.{name}", True
+                more = [highest_version(asked, option)] if name == "minVersion" else []
                 for value_, place_ in asked.flow.places_of(setting, place):
-                    read(asked, value_, place_)
+                    read(asked, value_, place_, *more)
     asked.api = api
     return seen
 

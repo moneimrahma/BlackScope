@@ -597,6 +597,9 @@ FOUND = (
         switch (choice) { case 1: kind = "sha1"; case 2: c.createHash(kind); break; case 3: kind = "md4"; }
         let again = "sha256";
         for (const part of parts) { c.createHash(again); if (part) { again = "sha1"; continue; } go(); }
+        let waited = "md5";
+        for (; more(); ) { waited = "sha256"; }
+        c.createHash(waited);
         """,
         "5 SHA-1 O unknown",
         "7 MD5 O unknown",
@@ -606,6 +609,7 @@ FOUND = (
         "20 MD5 O unknown",
         "22 SHA-1 O unknown",
         "24 SHA-1 O unknown",
+        "27 MD5 O unknown",
     ),
     (
         "code between other syntax",
@@ -1143,6 +1147,20 @@ class Details(unittest.TestCase):
             with self.subTest((name, text)):
                 note = self.one(code % (name, text), "a.js")["note"]
                 self.assertEqual("Newer versions" in str(note), newer)
+
+    def test_the_same_highest_version_allows_no_newer_one(self):
+        code = 'require("tls").connect({ minVersion: "TLSv1", maxVersion: %s })'
+        for highest, newer in (
+            ('"TLSv1"', False),
+            ('"TLSv1.1"', True),
+            ('old ? "TLSv1" : "TLSv1.2"', True),
+            ("other", True),
+        ):
+            with self.subTest(highest):
+                entries, _, _ = scan(code % highest, "a.js")
+                lowest = [e for e in entries if e["api"].endswith("minVersion")]
+                self.assertEqual(len(lowest), 1)
+                self.assertEqual("Newer versions" in str(lowest[0]["note"]), newer)
 
     def test_a_suite_without_encryption_is_outdated(self):
         code = 'require("tls").connect({ ciphers: "NULL-SHA256" })'

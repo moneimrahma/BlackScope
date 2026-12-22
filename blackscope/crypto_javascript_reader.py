@@ -674,7 +674,7 @@ class Reader:
         height = self.height
         # for (start; test; step) begins once. Otherwise each turn sets the variable.
         start = items if what[self.i] == ";" and self.i < close else []
-        items = [] if start else items
+        items = [] if start is items else items
         while what[self.i] == ";" and self.i < close:
             self.i += 1
             if self.i < close and what[self.i] != ";":
