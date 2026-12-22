@@ -10,6 +10,7 @@ import re
 import time
 from collections import defaultdict
 from dataclasses import replace
+from functools import partial
 from heapq import heappop, heappush
 from itertools import takewhile
 
@@ -62,6 +63,7 @@ from .weakness_units import (
 NAME = "flow"
 MAX_VALUE = 36
 MAX_KNOWN = 24
+MANY_CALLS = 12  # from here on only what changed is worked on again
 BUNDLED = 300  # functions in one file of JavaScript
 MAX_TURNS = 12
 MAX_TARGETS = 24
@@ -364,6 +366,11 @@ class Flow:
         self.full = {}
         self.known = {}  # names of libraries, which stay the same
         self.memo = {}  # values that cannot change while one unit is worked on
+        # What the value under work was made from and since when it holds, and the same
+        # for each kept value.
+        self.trace, self.since, self.memo_from, self.tests_from = set(), 0, {}, {}
+        # When entries of the tables changed, and {unit: {call: (when, what it read)}}.
+        self.clock, self.when, self.looked = 0, {}, {}
         self.partly = {}  # the same, while a value that needs them is worked out
         self.short = False  # whether something was left out of the last value
         self.tests = {}  # what a label means, while one unit is worked on
@@ -588,8 +595,30 @@ class Flow:
         """Whether a visitor chooses this parameter, as far as calls of it show."""
         key = "chosen", base
         if key not in self.memo:
-            self.memo[key] = self.chosen_by_calls(base)
+            self.traced(
+                self.memo_from, key, lambda: self.chosen_by_calls(base), self.memo
+            )
+        else:
+            self.again(self.memo_from[key])
         return self.memo[key]
+
+    def again(self, kept):
+        """A kept value is used, with all that it was made from."""
+        since, read = kept
+        self.trace |= read
+        if since < self.since:
+            self.since = since
+
+    def traced(self, table, key, make, values):
+        """Keep a value together with what it was made from."""
+        before = self.trace, self.since
+        self.trace, self.since = set(), self.clock
+        try:
+            values[key] = make()
+        finally:
+            table[key] = inside = self.since, self.trace
+            self.trace, self.since = before
+            self.again(inside)
 
     def chosen_by_calls(self, base):
         waiting, seen = [base], {base}
@@ -673,6 +702,7 @@ class Flow:
                 for item in [e for e in value if e[1][0] in ("input", "param")]:
                     del value[item]
         self.sinks.clear()
+        self.looked.clear()
         self.fewest.clear()
         self.variables.clear()
         self.made_of.clear()
@@ -776,6 +806,7 @@ class Flow:
 
     def use(self, *key):
         """The unit that is worked on depends on this."""
+        self.trace.add(key)
         if self.unit is not None:
             self.readers[key].add(self.unit)
         if self.aside:
@@ -793,8 +824,10 @@ class Flow:
 
     def changed(self, key):
         waiting = [key]
+        self.clock += 1
         while waiting:
             key = waiting.pop()
+            self.when[key] = self.clock
             for unit in self.readers.get(key, ()):
                 self.enqueue(unit)
             for other in self.made_of.pop(key, ()):
@@ -810,7 +843,8 @@ class Flow:
             return known
         if key in self.half:
             # Worked out within the same circle. The way into it has all of it.
-            found, cycle = self.half[key]
+            found, cycle, deps = self.half[key]
+            self.trace |= deps
             self.cycle = min(self.cycle, cycle)
             return found
         level = len(self.open)
@@ -832,7 +866,7 @@ class Flow:
                 self.made_of[one].add(key)
         else:
             self.deps |= deps
-            self.half[key] = found, cycle
+            self.half[key] = found, cycle, deps
         if not level:
             self.half = {}
             self.cycle = min(self.cycle, cycle if cycle < level else self.cycle)
@@ -937,6 +971,7 @@ class Flow:
             return
         self.dependencies.add(target)
         self.fed(unit, source, [], rules)
+        self.looked.pop(target, None)
         self.enqueue(target)
 
     def given(self, unit, number, rules):
@@ -1035,15 +1070,23 @@ class Flow:
         the value that led into the circle is complete.
         """
         if key in self.memo:
+            self.again(self.memo_from[key])
             return self.memo[key]
         if key in self.partly:
             self.short = True
             return dict(self.partly[key])
         first, before, self.short = not self.partly, self.short, False
         self.partly[key] = found = {}
-        make(found)
+        outside = self.trace, self.since
+        self.trace, self.since = set(), self.clock
+        try:
+            make(found)
+        finally:
+            inside = self.since, self.trace
+            self.trace, self.since = outside
+            self.again(inside)
         if first or not self.short:
-            self.memo[key] = found
+            self.memo[key], self.memo_from[key] = found, inside
             del self.partly[key]
         if first:
             self.partly.clear()
@@ -1098,6 +1141,8 @@ class Flow:
         if kind == "call":
             if base[1] != self.unit:
                 self.use("call", base[1], base[2])
+            else:
+                self.trace.add(base)
             return self.results.get((base[1], base[2]), {})
         if kind == "put":
             self.use("call", base[1], base[2:])
@@ -1452,10 +1497,14 @@ class Flow:
                 ways = [self.labels(unit, frozenset(way), depth) for way in label[1:]]
                 found |= frozenset.intersection(*map(frozenset, ways))
             elif label in self.tests:
+                self.again(self.tests_from[label])
                 found |= self.tests[label]
             elif depth < MAX_TESTS:
-                self.tests[label] = NOTHING  # a test that depends on itself
-                self.tests[label] = self.tested(label, depth + 1)
+                # A test that depends on itself says nothing.
+                self.tests[label] = NOTHING
+                self.tests_from[label] = self.clock, NOTHING
+                make = partial(self.tested, label, depth + 1)
+                self.traced(self.tests_from, label, make, self.tests)
                 found |= self.tests[label]
         return frozenset(found)
 
@@ -1693,13 +1742,36 @@ class Flow:
         rules = self.language(unit)
         self.tests.clear()
         self.memo.clear()
-        self.handler(unit, rules)
+        many = len(unit.sites) >= MANY_CALLS
+        looked = self.looked.setdefault(unit.id, {}) if many else {}
+        if self.stale(looked, "handler"):
+            looked.clear()  # it says which parameters are input
+            self.look(looked, "handler", partial(self.handler, unit, rules))
         for _ in range(2 if unit.again else 1):
             for number, site in enumerate(unit.sites):
-                self.call(unit, number, site, rules)
+                if self.stale(looked, number):
+                    make = partial(self.call, unit, number, site, rules)
+                    self.look(looked, number, make)
         if self.aside and unit.id[1]:
             for one in self.nested[unit.id]:
                 self.wake(one)
+        if self.stale(looked, "end"):
+            self.look(looked, "end", partial(self.end, unit))
+
+    def stale(self, looked, part):
+        """Whether something that this part of a unit read has changed since."""
+        if part not in looked:
+            return True
+        time, read = looked[part]
+        return any(self.when.get(key, 0) > time for key in read)
+
+    def look(self, looked, part, make):
+        self.trace, self.since = set(), self.clock
+        make()
+        looked[part] = self.since, self.trace
+
+    def end(self, unit):
+        """What a unit gives back, and what it puts into objects of others."""
         line = unit.lines.get(unit.id, unit.line)
         value = {
             item: longer(trail, Step(unit.id[0], line, GIVEN)) if trail else ()
@@ -2433,8 +2505,7 @@ class Flow:
                 ways.add(clean)
                 if self.aside:
                     self.callers_of(base[1])
-                for unit in self.readers.get(("sinks", base[1]), ()):
-                    self.enqueue(unit)
+                self.changed(("sinks", base[1]))
             return
         if base[0] != "input" or sink.kinds and base[1] not in sink.kinds:
             return
