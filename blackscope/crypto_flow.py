@@ -27,6 +27,7 @@ MAX_OPTIONS = 100
 MAX_GIVEN = 1000
 MAX_PASSES = 12
 MAX_ROUNDS = 3
+MAX_EARLY = 3
 MAX_SCOPES = 40
 MAX_BASES = 20
 MAX_NAME = 200
@@ -221,12 +222,14 @@ class Return(Node):
 class Lit:
     """place: the call that passed it to a function of this file, if one did.
 
-    default: the function and parameter that it is the default of.
+    through: the call that passed the options object it was read from. default: the
+    function and parameter that it is the default of.
     """
 
     value: object
     place: object = None
     default: object = None
+    through: object = None
 
 
 @dataclass(slots=True, frozen=True)
@@ -237,6 +240,7 @@ class Ref:
     owner: object = None
     place: object = None
     default: object = None
+    through: object = None
 
 
 @dataclass(slots=True, eq=False)
@@ -264,9 +268,14 @@ class Many:
 
 @dataclass(slots=True, eq=False)
 class Rows:
-    """name: (value, node of the name)."""
+    """name: (value, node of the name). places: the calls that passed it, by their id.
+
+    default: the function and parameter that it is the default of.
+    """
 
     values: dict
+    places: dict = field(default_factory=dict)
+    default: object = None
 
 
 @dataclass(slots=True, eq=False)
@@ -371,6 +380,16 @@ def certain(value):
         return value
     kept = tuple(o for o in value.options if o not in known)
     return replace(value, options=kept) if len(kept) > 1 else kept[0]
+
+
+def origins(option):
+    """The calls that an option came with."""
+    if isinstance(option, Rows):
+        return option.places.values()
+    if not isinstance(option, (Lit, Ref)):
+        return ()
+    place = option.place or option.through
+    return () if place is None else (place,)
 
 
 def leaves(value):
@@ -612,10 +631,10 @@ class Flow:
             while self.partials:
                 _, function = self.partials.popitem()
                 self._apply(function, function.node, [], {}, {})
-            for number, (option, node) in self.loose.items():
-                if number not in self.taken:
+            for key, (option, node) in self.loose.items():
+                if key not in self.taken:
                     self.report(option.name, self.rules.bare[option.name], node)
-            self._compare()
+            self._compare(number)
         if self.again:
             self.problem = COMPLEX
         return [use for use in self.uses.values() if not use.absorbed]
@@ -898,13 +917,16 @@ class Flow:
                     continue
             elif not block.loop and (node.again or not block.leaves):
                 continue
-            changes = {}
-            for inner in self.changes[level:]:
-                for key, change in inner.items():
-                    changes.setdefault(key, change)
-            state = self._state([changes])
-            (again if node.again else left).append((changes, state))
+            (again if node.again else left).append(self._capture(level))
             return
+
+    def _capture(self, level):
+        """What has changed since this level, and the state at this place."""
+        changes = {}
+        for inner in self.changes[level:]:
+            for key, change in inner.items():
+                changes.setdefault(key, change)
+        return changes, self._state([changes])
 
     def _branch(self, node):
         self.statements(node.first)
@@ -933,7 +955,9 @@ class Flow:
             self.changes.append({})
             self._merge([level for level, _ in found], [state for _, state in found])
             self.statements(node.last)
-            if not self.ended:
+            if not self.ended and isinstance(exit_, Return):
+                self._returned(exit_)
+            elif not self.ended:
                 self._exit(exit_)
             levels.append(self.changes[-1])
             self._leave()
@@ -1028,6 +1052,8 @@ class Flow:
             if plain or isinstance(option, Ref) and option.owner is None:
                 self.mentioned.pop(id(option), None)
                 option = replace(option, default=place)
+            elif isinstance(option, Rows):
+                option.default = place
             found.append(option)
         if isinstance(value, Many):
             return replace(value, options=tuple(found))
@@ -1037,10 +1063,20 @@ class Flow:
         value = self.value(node.value)
         self._loose_reference(value, node.value)
         self.returns.append(value)
-        self._publish(value)
+        self._returned(node)
+
+    def _returned(self, node):
+        """Leave the function, after the last statements of each try around it."""
+        self.ended = True
+        for level, block, exits, _ in reversed(self.loops if self.fields else ()):
+            if isinstance(block, Try):
+                found = exits.setdefault(Return, (node, []))[1]
+                found.append(self._capture(level))
+                return
+        for value in self.returns:
+            self._publish(value)
         if self.building:
             self._leaving()
-        self.ended = True
 
     def _class(self, node):
         found = self.types.get(id(node))
@@ -1077,11 +1113,13 @@ class Flow:
         self.steps += 2 + sum(len(options(value)) // 2 for value in values)
         return joined(values)
 
-    def _compare(self):
+    def _compare(self, number):
         """Another pass is needed if this one learned something.
 
-        What stays the same in every pass is kept, so that this comes to an end.
+        The first passes do not know every call yet, so what they alone saw goes. Later
+        everything is kept, so that this comes to an end.
         """
+        early = number < MAX_EARLY
         for key, before in self.known.items():
             now = self.facts.setdefault(key, {})
             for name, known in before.items():
@@ -1089,6 +1127,9 @@ class Flow:
                     continue
                 kept = [o for o in options(known) if steady(o)]
                 new = [o for o in options(now.get(name)) if steady(o)]
+                if early:
+                    self.again |= set(new) != set(kept)
+                    continue
                 self.steps += len(kept) + len(new)
                 self.again |= not set(new) <= set(kept)
                 now[name] = joined([now.get(name), *kept])
@@ -1178,9 +1219,8 @@ class Flow:
             return value
         kept, found = [], options(value)
         for option in found:
-            place = getattr(option, "place", None)
-            known = arrivals.get(id(place)) if place is not None else None
-            if not known or item in known:
+            known = [arrivals.get(id(place)) for place in origins(option)]
+            if not known or not all(known) or any(item in some for some in known):
                 kept.append(option)
         return value if len(kept) == len(found) else merged(*kept, limit=MAX_GIVEN)
 
@@ -1189,8 +1229,7 @@ class Flow:
         places = {id(node)}
         for value in passed.values():
             for option in options(value):
-                if getattr(option, "place", None) is not None:
-                    places.add(id(option.place))
+                places.update(id(place) for place in origins(option))
         anyone = any(isinstance(leaf, Type) for leaf in known)
         self.steps += len(places) * len(known)
         for place in places:
@@ -1340,10 +1379,9 @@ class Flow:
         mine = {o for v in passed.values() for o in options(v)}
         self.steps += (len(found) + len(mine)) // 2
         for option in found:
-            place = getattr(option, "place", None)
-            if place is not None and place is not node and option not in mine:
-                if id(place) in local.calls:
-                    continue
+            calls = [place for place in origins(option) if id(place) in local.calls]
+            if calls and option not in mine and all(call is not node for call in calls):
+                continue
             function, name = getattr(option, "default", None) or (None, None)
             if function is not local.node or name not in passed:
                 kept.append(option)
@@ -1501,10 +1539,50 @@ class Flow:
                 self._store(item, certain(known), node)
         elif isinstance(target, Table):
             for name, item in target.pairs:
-                known = self._field(value, name.value, name) if value else None
-                self._store(item, known, node)
+                self._unpack(value, name, item, node)
         elif target is not None:
             self.value(target)
+
+    def _unpack(self, value, name, item, node):
+        """const {name: item = default} = value. The default counts where value is an
+        object without this field."""
+        found, other = [], None
+        if isinstance(item, Assign):
+            item, other = item.target, self.value(item.value)
+        for option in options(value) or (None,):
+            if other is not None and (
+                option is None
+                or isinstance(option, Rows)
+                and name.value not in option.values
+            ):
+                found.append(self._from(option, other))
+            if option is not None:
+                found.append(self._field(option, name.value, name))
+        self._store(item, certain(merged(*found)), node)
+
+    def _from(self, row, value):
+        """What is read from an options object came with the call that passed it."""
+        if self.current is None or not isinstance(row, Rows):
+            return value
+        calls = [n for number, n in row.places.items() if number in self.current.calls]
+        own = row.default is not None and row.default[0] is self.current.node
+        through = calls[0] if len(calls) == 1 else None
+        default = row.default if own else None
+        if through is None and default is None:
+            return value
+        found = []
+        for option in options(value):
+            if isinstance(option, Rows):
+                option.places.update((id(call), call) for call in calls)
+                option.default = option.default or default
+            elif isinstance(option, (Lit, Ref)) and not origins(option):
+                self.mentioned.pop(id(option), None)
+                mark = option.default or default
+                option = replace(option, through=through, default=mark)
+            found.append(option)
+        if isinstance(value, Many):
+            return replace(value, options=tuple(dict.fromkeys(found)))
+        return next(iter(found), None)
 
     def _store_field(self, rows, name, value, node, base):
         """Replace a field, or add a value if base can be another object as well."""
@@ -1609,7 +1687,7 @@ class Flow:
                 return base.data[name]
             return Ref(f"{base.kind}.{name}", base)
         if isinstance(base, Rows):
-            return base.values.get(name, (None,))[0]
+            return self._from(base, base.values.get(name, (None,))[0])
         if isinstance(base, Type):
             return self._held(base, name)
         if isinstance(base, Object):
@@ -1632,7 +1710,7 @@ class Flow:
                     if literal is None:
                         found += [value for value, _ in option.values.values()]
                     elif isinstance(literal, str):
-                        found.append(option.values.get(literal, (None,))[0])
+                        found.append(self._field(option, literal, node))
                 elif isinstance(option, Seq):
                     if type(literal) is int and -len(option.values) <= literal < len(
                         option.values
@@ -1871,7 +1949,10 @@ class Flow:
             self.mentioned.pop(id(value), None)
             self.taken[id(value)] = value
             if isinstance(value, (Lit, Ref)) and value.place is None:
-                value = replace(value, place=node, default=None)
+                value = replace(value, place=node, default=None, through=None)
+        for option in options(value):
+            if isinstance(option, Rows):
+                option.places[id(node)] = node
         self._publish(value)
         self.steps += len(options(value)) // 2
         known = local.given.setdefault(name, {})
