@@ -316,8 +316,10 @@ class Flow:
             rest = [u for u in units if u in self.later and u in self.aside]
             self.later = None
             self.aside.difference_update(rest)
+        reached = done
         if done:
             done = self.settle(rest)
+            reached = done or len(units) > MANY
         else:
             for path in sorted({unit[0] for unit in rest}):
                 self.project.partial(path, "too-complex")
@@ -334,14 +336,20 @@ class Flow:
                 # What appears only now rests on functions that were not worked on.
                 self.found = {k: v for k, v in self.found.items() if k in before}
             if not again:
-                late = {
-                    key: replace(one, certainty=CHECK, question=one.question or LATE)
-                    for key, one in before.items()
-                }
-                self.found = {**late, **self.found}
+                self.found = {**self.unsure(before), **self.found}
             elif done:
                 self.ask()
+        if not reached:
+            self.found = self.unsure(self.found)
         return [self.found[key] for key in sorted(self.found, key=repr)]
+
+    @staticmethod
+    def unsure(found):
+        """Results for which the time ended before every check on the way was seen."""
+        return {
+            key: replace(one, certainty=CHECK, question=one.question or LATE)
+            for key, one in found.items()
+        }
 
     # Large projects
 

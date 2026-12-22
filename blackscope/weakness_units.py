@@ -303,13 +303,14 @@ def put_path(value, path, item):
 PIECE = re.compile(r"(\[(?:[^\]\\]|\\.)*\]|\\[wd]|[\w-])([*?]|\{0)?(.*)", re.DOTALL)
 
 
-AHEAD = re.compile(r"\(\?!(\[(?:[^\]\\]|\\.)*\]|/)\)")
+AHEAD = re.compile(r"\(\?!(\[(?:[^\]\\]|\\.)*\]|/(?:\|\\\\)?|\\\\\|/)\)")
 
 
 def own_path(pattern):
     """What a regular expression without its ^ says about an address: /[a-z]+ is a path
     of the same site. //host and /\\host are not, so the second character decides."""
-    if not pattern.startswith("/") or "|" in re.sub(r"\[[^\]]*\]", "", pattern):
+    whole = re.sub(r"\[[^\]]*\]|^/\(\?![^()]*\)", "", pattern)
+    if not pattern.startswith("/") or "|" in whole:
         return NOTHING
     rest, found = pattern[1:], {"begins with /"}
     if rest in ("$", "\\Z"):

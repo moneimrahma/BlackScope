@@ -783,6 +783,12 @@ def _visitors(value):
     return any(item[1][0] in ("input", "param") for item in value)
 
 
+def _chosen(flow, value):
+    """Whether a visitor has a say in it, as far as the calls of a function show."""
+    bases = {item[1] for item in value}
+    return any(b[0] == "input" or b[0] == "param" and flow.chosen(b) for b in bases)
+
+
 def in_list(flow, unit, site, argument, holds, depth):
     """ALLOWED.includes(x), and !x.includes("..")"""
     if argument == 0 and holds:
@@ -813,10 +819,10 @@ def begins(flow, unit, site, argument, holds, depth):
         return frozenset(("does not begin with //",)) if "//" in texts else NOTHING
     if texts == {"/"}:
         return frozenset(("begins with /",))
-    if texts and not _visitors(given):
+    if texts and not _chosen(flow, given):
         fixed = all(re.match(r"[a-z]+://[^/]+/|/[^/]", text) for text in texts)
         return _inside(flow, unit, site, depth) if fixed else NOTHING
-    if _visitors(given) or not given and not site.args:
+    if _chosen(flow, given) or not given and not site.args:
         return NOTHING
     return _inside(flow, unit, site, depth)
 
@@ -1259,6 +1265,7 @@ WHITELIST = re.compile(r"/\[\^([^\]]*)\]\+?/g?[a-z]*")
 
 # Two slashes at the start, which would name another host
 DOUBLE = re.compile(r"/\\/(?:(?:\\/)?\+|\{2,\})/g|/\^\\/(?:\\/)?\+/g?")
+ESCAPING = re.compile(r"/\(?\[(?=[^\]^]*<)(?=[^\]]*[\"&])[^\]^]*\]\)?/g[a-z]*")
 OPENING = re.compile(r"</?|/(?:<|\[[^\]^]*<[^\]]*\])/g[a-z]*")
 
 
@@ -1269,6 +1276,9 @@ def replaced(flow, unit, site, receiver, args, named):
     patterns = [i[1][1] for i in args[0][0] if i[1][0] in ("pattern", "const")]
     texts = [i[1][1] for i in args[1][0] if i[1][0] == "const"]
     labels = ANY_TEXT
+    if len(patterns) == 1 and ESCAPING.fullmatch(str(patterns[0])):
+        if any(i[1][0] == "unit" for i in args[1][0]):
+            labels |= {"xss"}  # replace(/[&<>"]/g, (sign) => SIGNS[sign])
     if len(patterns) == 1 and len(texts) == 1 and isinstance(texts[0], str):
         listed = WHITELIST.fullmatch(str(patterns[0]))
         if listed and "g" in patterns[0].rpartition("/")[2]:
