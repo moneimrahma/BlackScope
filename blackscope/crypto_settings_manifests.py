@@ -19,15 +19,18 @@ PYTHON = """
     signxml starkbank-ecdsa tink tlslite-ng trustme kyber-py dilithium-py slh-dsa
 """.split()
 JAVASCRIPT = """
-    @noble/ciphers @noble/curves @noble/ed25519 @noble/hashes @noble/post-quantum
-    @noble/secp256k1 @peculiar/webcrypto @peculiar/x509 @stablelib/ed25519
-    @stablelib/x25519 acme-client argon2 bcrypt bcryptjs blueimp-md5 browserify-sign
-    create-ecdh create-hash create-hmac crypto-browserify crypto-js crystals-kyber
-    curve25519-js des.js diffie-hellman eccrypto eciesjs elliptic express-jwt hash.js jose
-    js-md5 js-sha1 js-sha256 jsonwebtoken jsrsasign jwa jwk-to-pem jwks-rsa jws keypair
-    libsodium-wrappers libsodium-wrappers-sumo md5 node-forge node-jose node-rsa openpgp
-    passport-jwt pem pkijs public-encrypt scrypt-js secp256k1 selfsigned sha.js sha1
-    sodium-native ssh2 sshpk tweetnacl ursa xml-crypto xml-encryption
+    @journeyapps/sqlcipher @noble/ciphers @noble/curves @noble/ed25519 @noble/hashes
+    @noble/post-quantum @noble/secp256k1 @peculiar/webcrypto @peculiar/x509
+    @signalapp/sqlcipher @stablelib/ed25519 @stablelib/x25519 acme-client argon2 bcrypt
+    bcryptjs better-sqlite3-multiple-ciphers better-sqlite3-sqlcipher blueimp-md5
+    browserify-sign cordova-sqlcipher-adapter create-ecdh create-hash create-hmac
+    crypto-browserify crypto-js crystals-kyber curve25519-js des.js diffie-hellman
+    eccrypto eciesjs elliptic express-jwt hash.js jose js-md5 js-sha1 js-sha256
+    jsonwebtoken jsrsasign jwa jwk-to-pem jwks-rsa jws keypair libsodium-wrappers
+    libsodium-wrappers-sumo md5 node-forge node-jose node-rsa openpgp passport-jwt pem
+    pkijs public-encrypt react-native-sqlcipher react-native-sqlcipher-2
+    react-native-sqlcipher-storage scrypt-js secp256k1 selfsigned sha.js sha1
+    sodium-native sqlcipher ssh2 sshpk tweetnacl ursa xml-crypto xml-encryption
 """.split()
 GO = """
     filippo.io/age filippo.io/edwards25519 filippo.io/hpke filippo.io/mldsa
