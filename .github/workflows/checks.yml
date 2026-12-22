@@ -101,7 +101,7 @@ jobs:
           python -m tests.benchmark
 
   package:
-    name: Reproducible build and documented install
+    name: Reproducible build, README and installer
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -111,31 +111,32 @@ jobs:
           git fetch --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
           git checkout --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - name: Build twice in different places, times and settings
+      - name: Build with the oldest and newest Python in different places and settings
         run: |
+          newest="$(ls -d "$RUNNER_TOOL_CACHE"/Python/3.15.*/x64/bin/python3)"
+          "$newest" -m venv "$RUNNER_TEMP/newest"
+          newest="$RUNNER_TEMP/newest/bin/python"
+          "$newest" -m pip install --require-hashes --only-binary=:all: -r requirements-build.txt
           python3.12 -m venv .venv
           source .venv/bin/activate
           python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.txt
+          python -c 'import sys; print(sys.version); assert sys.version_info[:2] == (3, 12)'
+          "$newest" -c 'import sys; print(sys.version); assert sys.version_info[:2] == (3, 15)'
           python -I scripts/audit.py --build "$GITHUB_SHA" "$RUNNER_TEMP/first"
           sleep 3
           git clone -q . "$RUNNER_TEMP/another/much/deeper/checkout"
           cd "$RUNNER_TEMP/another/much/deeper/checkout"
-          (umask 077; TZ=Asia/Tokyo LC_ALL=C python -I scripts/audit.py --build "$GITHUB_SHA" "$RUNNER_TEMP/second")
+          (umask 077; TZ=Asia/Tokyo LC_ALL=C "$newest" -I scripts/audit.py --build "$GITHUB_SHA" "$RUNNER_TEMP/second")
           cd "$RUNNER_TEMP/second"
           sha256sum --check "$RUNNER_TEMP/first/SHA256SUMS"
           cat SHA256SUMS
           python -m pip wheel --no-index --no-deps --no-build-isolation -w "$RUNNER_TEMP/third" ./*.tar.gz
           cmp ./*.whl "$RUNNER_TEMP"/third/*.whl
-      - name: Follow docs/install.md word for word
+      - name: Follow the README and run the demonstration
         run: |
           git switch -q -C main
           git config --global "url.$PWD.insteadOf" https://github.com/moneimrahma/BlackScope.git
-          awk '/^```sh$/ {on=1; next} /^```$/ {on=0} on' docs/install.md > "$RUNNER_TEMP/steps.sh"
-          cd "$(mktemp -d)"
-          bash -eux "$RUNNER_TEMP/steps.sh"
-      - name: Follow the README and run the demonstration
-        run: |
-          awk '/^```sh$/ {on=1; next} /^```$/ {on=0} on' README.md > "$RUNNER_TEMP/quick.sh"
+          python3 -I scripts/guide_steps.py README.md > "$RUNNER_TEMP/quick.sh"
           cd "$(mktemp -d)"
           bash -eux "$RUNNER_TEMP/quick.sh"
       - name: Exercise the installed command
@@ -164,6 +165,38 @@ jobs:
           blackscope revoke "$key"
           if blackscope review "$key"; then exit 1; else test "$?" = 2; fi
           blackscope retention "$key" | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["due"] and r["revoked"]'
+      - name: Refuse a broken build that another copy could hide
+        run: |
+          cp -r blackscope "$RUNNER_TEMP/good-copy"
+          mkdir "$RUNNER_TEMP/good" "$RUNNER_TEMP/bad"
+          mv "$RUNNER_TEMP/good-copy" "$RUNNER_TEMP/good/blackscope"
+          git clone -q . "$RUNNER_TEMP/broken"
+          cd "$RUNNER_TEMP/broken"
+          echo 'raise SystemExit("broken build")' >> blackscope/policy.py
+          git -c user.name=ci -c user.email=ci@demo.example commit -qam broken
+          if PYTHONPATH="$RUNNER_TEMP/good" python3 scripts/install.py > "$RUNNER_TEMP/log" 2>&1; then exit 1; fi
+          grep 'broken build' "$RUNNER_TEMP/log"
+          cp -r blackscope "$RUNNER_TEMP/bad/blackscope"
+          PYTHONPATH="$RUNNER_TEMP/bad" "$HOME/.local/bin/blackscope" --help > /dev/null
+
+  guide:
+    name: Install guide on Ubuntu 26.04
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Fetch public commit without credentials
+        run: |
+          git init -q
+          git fetch --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Follow docs/install.md word for word
+        run: |
+          git switch -q -C main
+          git config --global "url.$PWD.insteadOf" https://github.com/moneimrahma/BlackScope.git
+          python3 -I scripts/guide_steps.py docs/install.md > "$RUNNER_TEMP/steps.sh"
+          cd "$(mktemp -d)"
+          bash -eux "$RUNNER_TEMP/steps.sh"
 
   upgrade:
     name: Upgrade and downgrade with old records
