@@ -124,6 +124,7 @@ MODULES = {
         "weakness_java_shapes",
         "weakness_java_units",
         "weakness_headers",
+        "weakness_components",
         "weakness_javascript",
         "weakness_javascript_rules",
         "weakness_logic",

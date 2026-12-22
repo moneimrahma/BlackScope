@@ -105,6 +105,35 @@ def slash():
     return redirect(target)  # problem
 
 
+def known(name):
+    if name.upper() not in names():
+        raise ValueError("No")
+
+    def ask(host):
+        return requests.get(f"https://{host}/" + name.lower())  # fine
+
+    return [ask(f"{name}.shop.example")]
+
+
+def names():
+    return [one for one in os.environ if one.startswith("SHOP")]
+
+
+@app.get("/known")
+def of_known():
+    return known(request.args["name"])
+
+
+@app.get("/pattern")
+def pattern():
+    target = request.args["next"]
+    if re.fullmatch(r"/[a-z0-9-]+", target) or re.match(r"/[^/\\]", target):
+        return redirect(target)  # fine
+    if re.match(r"/(?!/)", target):
+        return redirect(target)  # problem
+    return "no"
+
+
 @app.get("/kind")
 def kind():
     from tools import checked as _checked
@@ -394,6 +423,23 @@ class Marked(unittest.TestCase):
 
     def test_answers_and_models(self):
         self.check({"web.py": WEB})
+
+    def test_what_a_dependency_gives(self):
+        self.check({"api.py": DEPENDS, "pages.py": PAGE})
+
+    def test_static_methods_and_further_arguments(self):
+        self.check({"app.py": DISK})
+
+    def test_what_a_generator_gives(self):
+        self.check({"app.py": ROWS})
+
+    def test_a_helper_among_the_tests(self):
+        app = (
+            "from flask import Flask, request\nfrom shop.tests.run import run\n"
+            "app = Flask(__name__)\n@app.get('/')\ndef a():\n    run(request.args['x'])\n"
+        )
+        run = "import os\ndef run(x):\n    os.system(x)  # problem\n"
+        self.check({"shop/web.py": app, "shop/tests/run.py": run})
 
     def test_helpers_that_fill_and_checks_that_prove_too_little(self):
         self.check({"app.py": ROUND})
@@ -871,6 +917,203 @@ class Limits(unittest.TestCase):
         self.assertIn(one, kept)
         self.assertEqual(project.parts, {"a.py": "too-complex"})
 
+
+DISK = """import os
+import re
+import subprocess
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+class Disk:
+    @staticmethod
+    def put(content, name):
+        with open("/srv/files/" + name, "w") as out:  # fine
+            out.write(content)
+
+    @staticmethod
+    def drop(folder, name):
+        os.unlink(folder + name)  # problem
+
+
+def convert(*args):
+    subprocess.run(["ffmpeg", "-nostdin", *args])  # fine
+
+
+def start(*args):
+    subprocess.run([*args])  # problem
+
+
+def shell(name):
+    flags = ["-x", "-y"]
+    subprocess.run(["sh", *flags, "-c", name])  # problem
+    subprocess.run(["sh", "-c", *flags, name])  # problem
+    subprocess.run(["ffmpeg", *flags, name])  # fine
+    subprocess.run([*["ls", "-l"], name])  # fine
+    start = ["sh", "-x", "-c"] if len(name) > 9 else ["sh", "-c"]
+    subprocess.run([*start, name])  # problem
+
+
+@app.post("/a")
+def a():
+    name = request.form["name"]
+    disk = Disk()
+    disk.put(name, "a.txt")
+    disk.drop("/srv/files/", name)
+    convert("-i", name)
+    start(name)
+    shell(name)
+    if re.fullmatch(r"[\\w.-]+\\.sql(\\.gz)?", name):
+        os.unlink("/srv/backups/" + name)  # fine
+    if re.fullmatch(r"[\\w.-]+", name):
+        os.unlink("/srv/backups/" + name)  # problem
+    return "yes"
+"""
+
+ROWS = """import os
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+def one(text):
+    yield text
+
+
+def same(text):
+    yield from one(text)
+
+
+def rows(text):
+    yield {"id": 1, "name": text}
+
+
+def pairs(text):
+    yield "ls", text
+
+
+@app.get("/a")
+def a():
+    text = request.args["text"]
+    for row in rows(text):
+        os.system("ls " + str(row["id"]))  # fine
+        os.system("ls " + row["name"])  # problem
+    for first, second in pairs(text):
+        os.system(first)  # fine
+        os.system(second)  # problem
+    os.system(next(one(text)))  # problem
+    os.system(" ".join(same(text)))  # problem
+    return "yes"
+"""
+
+PAGE = """import subprocess
+from typing import ClassVar
+
+from pydantic import BaseModel
+
+
+class Page:
+    def __init__(self, sort: str, size: int = 5):
+        self.sort = sort
+        self.size = size
+
+
+class Search(BaseModel):
+    _tool: str = "ls"
+    folder: ClassVar[str] = "/srv"
+    text: str = ""
+
+    def run(self):
+        subprocess.run(f"{self._tool} {self.folder}", shell=True)  # fine
+        subprocess.run(f"grep {self.text}", shell=True)  # problem
+
+
+class Shop:
+    def __init__(self, name):
+        self.name = name
+
+    def ping(self, host):
+        return "ping " + host
+"""
+
+DEPENDS = """import subprocess
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, Request
+
+from pages import Page, Search, Shop
+
+router = APIRouter()
+
+
+def wanted(host: str):
+    return "ping " + host
+
+
+def fixed(host: str):
+    return "ping localhost"
+
+
+def sent(request: Request):
+    return request.query_params["q"]
+
+
+def deeper(q: str = Depends(sent)):
+    return "ping " + q
+
+
+def shop():
+    return Shop("one")
+
+
+Wanted = Annotated[str, Depends(wanted)]
+
+
+@router.get("/a")
+def a(one: str = Depends(wanted), two: str = Depends(fixed)):
+    subprocess.run(one, shell=True)  # problem
+    subprocess.run(two, shell=True)  # fine
+
+
+@router.get("/b")
+def b(one: Wanted, two: Annotated[str, Depends(deeper)]):
+    subprocess.run(one, shell=True)  # problem
+    subprocess.run(two, shell=True)  # problem
+
+
+@router.get("/c")
+def c(page: Page = Depends()):
+    subprocess.run(f"ls {page.size}", shell=True)  # fine
+    subprocess.run(f"ls {page.sort}", shell=True)  # problem
+
+
+async def streamed(host: str):
+    yield host
+
+
+class Column:
+    def __call__(self, name: str, size: int = 1):
+        return {"name": name, "size": size}
+
+
+@router.get("/f")
+def f(host: str = Depends(streamed), column: dict = Depends(Column())):
+    subprocess.run("ping " + host, shell=True)  # problem
+    subprocess.run(f"ls {column['name']}", shell=True)  # problem
+    subprocess.run(f"ls {column['size']}", shell=True)  # fine
+
+
+@router.get("/e")
+def e(search: Search = Depends()):
+    search.run()
+
+
+@router.get("/d")
+def d(host: str, shop: Annotated[Shop, Depends(shop)]):
+    subprocess.run(shop.name, shell=True)  # fine
+    subprocess.run(shop.ping(host), shell=True)  # problem
+"""
 
 if __name__ == "__main__":
     unittest.main()

@@ -35,7 +35,7 @@ ESCAPE = re.compile(
 )
 SINGLE = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v", "0": "\0"}
 ELEMENT = re.compile(r"<\s*+(?:>|[^\W\d]|\$)")
-GENERIC = re.compile(r"<\s*+(?:const\s++)?[\w$]++\s*+(?:,|extends\s++[^=\s])")
+GENERIC = re.compile(r"<\s*+(?:const\s++)?[\w$]++\s*+(?:[,=]|extends\s++[^=\s])")
 CALLED = re.compile(r"<\s*+([\w$]++)\s*+>\s*+\(")
 CLOSED = re.compile(r"</\s*+([\w$]++)")
 IN_TAG = re.compile(
@@ -263,7 +263,7 @@ class Tokens:
             return self.template(end)
         elif mark == "<" and self.starts_element(start):
             self.push("<jsx", start)
-            return self.jsx(start, 0, False, 0)
+            return self.jsx(start, 0, False, 0, ())
         elif mark in ("++", "--"):
             self.add(mark, start)
         elif mark == "!":
@@ -347,9 +347,13 @@ class Tokens:
             return False
         return not GENERIC.match(self.text, start)
 
-    def jsx(self, position, depth, in_tag, angles):
-        """Read tags and their text. Only what stands in braces becomes tokens."""
-        text, size = self.text, len(self.text)
+    def jsx(self, position, depth, in_tag, angles, outer):
+        """Read tags and their text. Only what stands in braces becomes tokens.
+
+        outer: (depth, angles) of each tag around an element that is the bare value of
+        an attribute, as in <A b=<C /> />.
+        """
+        text, size, last = self.text, len(self.text), ""
         while position < size:
             if in_tag:
                 match = IN_TAG.match(text, position)
@@ -357,9 +361,12 @@ class Tokens:
                 if match["end"]:
                     depth, in_tag = depth - 1, False
                 elif match["mark"] == "{":
-                    self.push("{", position - 1, (depth, True, angles))
+                    self.push("{", position - 1, (depth, True, angles, outer))
                     self.value = False
                     return position
+                elif match["mark"] == "<" and last == "=":
+                    outer = (*outer, (depth, angles))
+                    depth, angles = 1, 0
                 elif match["mark"] == "<":
                     angles += 1
                 elif match["mark"] == ">":
@@ -367,12 +374,13 @@ class Tokens:
                         angles -= 1
                     else:
                         in_tag = False
+                last = last if match[0].isspace() else match[0]
             else:
                 position = CHILDREN.match(text, position).end()
                 if position >= size:
                     break
                 if text[position] == "{":
-                    self.push("{", position, (depth, False, 0))
+                    self.push("{", position, (depth, False, 0, outer))
                     self.value = False
                     return position + 1
                 closing = CLOSING_TAG.match(text, position)
@@ -381,7 +389,10 @@ class Tokens:
                 else:
                     depth, in_tag, angles = depth + 1, True, 0
                     position += 1
-            if depth <= 0 and not in_tag:
+            if depth <= 0 and not in_tag and outer:
+                (*outer, (depth, angles)), in_tag, last = outer, True, ""
+                outer = tuple(outer)
+            elif depth <= 0 and not in_tag:
                 index, _, _ = self.pop()
                 self.match[index] = len(self.what)
                 self.match[len(self.what)] = index

@@ -457,6 +457,7 @@ RULES = Rules(
     handlers={
         **{f"fastapi.app.{n}": ANYTHING for n in (*HTTP, "api_route", "websocket")},
         **{f"flask.app.{n}": QUERY for n in ("route", *HTTP)},
+        **{f"fastapi.{n}": ANYTHING for n in ("Depends", "Security")},
     },
     views={
         **{f"flask.app.{n}": page("flask.view") for n in ("route", *HTTP)},
