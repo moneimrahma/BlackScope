@@ -25,12 +25,14 @@ def steps(text, required):
     """Blocks marked sh run; blocks marked console hold placeholders."""
     commands, language = [], None
     for line in text.splitlines():
-        fence = re.fullmatch(r"\s*(?:`{3,}|~{3,})(.*)", line)
+        fence = re.match(r"\s*(```|~~~)", line)
         if fence and language is None:
-            language = fence[1]
+            language = line.removeprefix("```")
             if language not in ("sh", "console"):
                 raise SystemExit(f"Mark this block sh or console: {line}")
         elif fence:
+            if line != "```":
+                raise SystemExit(f"Close the block with three backticks: {line}")
             language = None
         elif language == "sh":
             commands.append(line)

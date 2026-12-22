@@ -156,6 +156,8 @@ class GuideSteps(unittest.TestCase):
             (text.replace("```sh", "    "), "Mark this block"),
             (text.replace("py --uninstall", "py --help"), "no longer runs"),
             (text + "\n```sh\nunfinished", "not closed"),
+            (text + "\n```sh\ntrue\n~~~", "three backticks"),
+            (text + "\n```sh\ntrue\n```sh", "three backticks"),
             ("", "no longer runs"),
         ):
             with self.assertRaisesRegex(SystemExit, reason):
