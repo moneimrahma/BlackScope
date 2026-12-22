@@ -49,8 +49,10 @@ from .crypto_go_reader import (
     ZERO,
     Address,
     Followed,
+    Method,
     Reader,
 )
+from .crypto_outline import outline
 
 LANGUAGE = "go"
 SUFFIXES = (".go",)
@@ -94,6 +96,7 @@ OLD_SUITES = "Go uses this list for TLS 1.2 and older only."
 
 # Whether an object is a struct at its own place, or known through pointers.
 VALUE, POINTER, OPEN = "value", "pointer", "open"
+STRUCT = "struct"  # see crypto_go_reader.Method
 
 
 class Following(Flow):
@@ -107,10 +110,13 @@ class Following(Flow):
     keep all values. escaping has the pointer parameters that a function gives on.
     """
 
-    def __init__(self, reader):
-        super().__init__(RULES)
-        self.handlers |= {Address: self._address, Followed: self._followed}
-        self.reader = reader
+    def __init__(self, linker=None):
+        super().__init__(RULES, linker)
+        self.handlers |= {
+            Address: self._address,
+            Followed: self._followed,
+            Method: self._function,
+        }
         self.groups = set()
         self.checking, self.inside = set(), None
         self.made_at, self.originals, self.escaping = {}, {}, set()
@@ -128,7 +134,7 @@ class Following(Flow):
         value = visible(super()._attribute(node))
         if node.name not in self.blind:
             # A call, or something like once.Do(p.setup), which can call it at any time.
-            if any(id(o.node) in self.reader.methods for o in functions(value)):
+            if any(called(o) for o in functions(value)):
                 self.blind.add(node.name)
                 self.again = True
         return value
@@ -222,11 +228,11 @@ class Following(Flow):
 
     def _affect(self, local, node, passed):
         """What a function does to a copy is not seen outside, unless it returns it."""
-        forms = self.reader.passed.get(id(local.node), {})
+        forms = getattr(local.node, "forms", {})
         effects = self.known.get((DOES, local), ()), self.facts.get((DOES, local), ())
         changed = {name for known in effects for name, _ in known}
         for name, value in list(passed.items()):
-            if forms.get(name) in self.reader.layouts:
+            if forms.get(name) == STRUCT:
                 if name in changed:
                     passed[name] = self.copied(value, node, always=True, name=name)
             elif (id(local.node), name) in self.escaping:
@@ -238,7 +244,7 @@ class Following(Flow):
     def _member(self, item, name, value, alone=True, own=True):
         alone = alone and self.shared.isdisjoint(leaves(item))
         if isinstance(item, Object) and item.of and item not in self.addressed:
-            own = own and self.form(item) not in self.reader.layouts
+            own = own and self.form(item) != STRUCT
             if item.name == item.maker.node.receiver:
                 own = own and self.is_called(item.maker)
         super()._member(item, name, value, alone, own)
@@ -248,7 +254,7 @@ class Following(Flow):
 
     def is_called(self, local):
         """Whether something in the file can call this method."""
-        return local.outside or self.reader.methods.get(id(local.node)) in self.blind
+        return local.outside or called(local) in self.blind
 
     def _publish(self, value, depth=0):
         self.steps += len(options(value)) // 8
@@ -256,7 +262,7 @@ class Following(Flow):
 
     def form(self, item):
         """How the function got this parameter."""
-        return self.reader.passed.get(id(item.maker.node), {}).get(item.name, "")
+        return getattr(item.maker.node, "forms", {}).get(item.name, "")
 
     def state(self, item):
         if item in self.addressed:
@@ -268,7 +274,7 @@ class Following(Flow):
         form = self.form(item)
         if form == "*":
             return POINTER
-        if form in self.reader.layouts:
+        if form == STRUCT:
             return VALUE
         self.steps += len(item.of)
         return POINTER if self.pointers.issuperset(item.of) else OPEN
@@ -397,13 +403,39 @@ class Following(Flow):
         return found
 
 
-def analyze(path, content):
-    reader = Reader(content, PACKAGES)
+def _nodes(content, names=None, *more):
+    """The statements of a file, its Reader, and why part of it was left out."""
+    reader = Reader(content, {**(names or {}), **PACKAGES}, RULES.library, *more)
     nodes = reader.file()
-    flow = Following(reader)
-    uses = flow.run(nodes)
-    problem = NESTED if reader.nested else BROKEN if reader.broken else flow.problem
-    return Analysis(LANGUAGE, uses + directives(reader), flow.hints(), problem)
+    return nodes, reader, NESTED if reader.nested else BROKEN if reader.broken else None
+
+
+def read(path, content, start=0, outside=None, names=None):
+    """Return the statements of a file, and why part of it was left out, or None.
+
+    outside: what the other files of its package say. names: of packages, by their path.
+    """
+    nodes, _, problem = _nodes(content, names, outside, start)
+    return nodes, problem
+
+
+def follow(linker):
+    """A Flow through several files, see crypto_project."""
+    return Following(linker)
+
+
+def analyze(path, content):
+    nodes, reader, problem = _nodes(content)
+    flow = Following()
+    uses = flow.run(nodes) + directives(reader)
+    # The files of a package see each other. A test can have a package of its own.
+    found = outline(nodes, f"{path.rpartition('/')[0]} {reader.package}")
+    for index in reader.missing:
+        found.parts[index].names = ()
+    found.given = reader.given
+    problem = problem or flow.problem
+    more = found, tuple(flow.wanting), flow.carried()
+    return Analysis(LANGUAGE, uses, flow.hints(), problem, *more)
 
 
 def wants(path, head):
@@ -414,6 +446,11 @@ def wants(path, head):
 
 
 FAMILIES = {"EC": "ECDSA", "X25519": "ECDH"}
+
+
+def called(local):
+    """The name of a method, or None."""
+    return getattr(local.node, "called", None)
 
 
 def functions(value):
@@ -481,7 +518,7 @@ def by_call(asked, value):
 def hashes(asked, value):
     """The hash functions a value stands for, also as a function that returns one."""
     found = [o.result if isinstance(o, Local) else o for o in options(value)]
-    asked.flow.reached.update(o.name for o in found if isinstance(o, Ref))
+    asked.flow.reach(*(o.name for o in found if isinstance(o, Ref)))
     value = merged(*found)
     return asked.hashes(value=value) if value is not None else []
 
@@ -901,7 +938,7 @@ def tls_default(index):
 
 def served(asked):
     """server.ListenAndServeTLS in a file without any settings for TLS."""
-    if not any(api.startswith(TLS) for api in asked.flow.reached):
+    if not any(api.startswith(TLS) for api in asked.flow.reach()):
         asked.hint("crypto/tls", DEFAULT, DEFAULT_GROUPS)
 
 

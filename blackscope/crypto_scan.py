@@ -196,7 +196,7 @@ def scan(directory, *, private=None, left_out=None, progress=lambda text: None):
     if left_out:
         walk.add(left_out)
     results, together, held = _Results(walk), {}, 0
-    files, settings, alone, size = [], {}, [], 0
+    files, settings, modules, alone, size = [], {}, {}, [], 0
     for count, (path, analyzer, content) in enumerate(walk.files(), 1):
         stopping.check()
         analysis = crypto_registry.analyze(analyzer, path, content)
@@ -217,6 +217,9 @@ def scan(directory, *, private=None, left_out=None, progress=lambda text: None):
                 files.append(file)
             else:
                 alone.append(path)
+        elif path.rpartition("/")[2] == "go.mod":
+            if name := crypto_project.name_of(content):
+                modules[path] = name
         elif weakness_names.wants(path, b""):
             settings[path] = _names(path, content)
         if count % 500 == 0:
@@ -230,7 +233,7 @@ def scan(directory, *, private=None, left_out=None, progress=lambda text: None):
         for path, analysis in analyses.items():
             results.add(path, analysis)
     changed, cut = crypto_project.connect(
-        files, settings, crypto_registry.guarded, stopping.check
+        files, settings, modules, crypto_registry.guarded, stopping.check
     )
     for file in changed:
         results.change(file.path, file.analysis)

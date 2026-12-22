@@ -744,7 +744,7 @@ class Asked:
     def hint(self, name, kind, note=None, *, place=None):
         """Say something that is not a result, such as a default of the library."""
         self.flow.hint(name, kind, (place or self.node).line, note)
-        self.flow.reached.add(self.api)
+        self.flow.reach(self.api)
 
     def mac(self, algorithm, hashed):
         """HMAC and similar. A weak hash in it is no finding, but gets a note."""
@@ -772,7 +772,7 @@ class Flow:
         self.apart = True
         self.limit = MAX_TOGETHER if linker else MAX_STEPS
         self.imported, self.offered = {}, {}
-        self.reached = set()
+        self.reached = {}  # what each file has used of a library, by its number
         self.taken = {}
         self.kept = []
         self.asked = False
@@ -942,7 +942,7 @@ class Flow:
             name = self.rules.library(node.full or node.target)
             if name and not any(
                 api == name or api.startswith((name + ".", name + "/"))
-                for api in self.reached
+                for api in self.reached.get(node.line // LINES, ())
             ):
                 found.setdefault(name, Hint(name, IMPORT, node.line))
         return sorted(found.values(), key=lambda h: (h.line, h.kind, h.name))
@@ -1020,8 +1020,14 @@ class Flow:
             self._possible(use, api, named)
         use.sites.add(self.site // LINES)
         self.uses[key] = use
-        self.reached.add(api)
+        self.reach(api)
         return use
+
+    def reach(self, *apis):
+        """Remember what the file that is looked at uses. Return all of it."""
+        found = self.reached.setdefault(self.site // LINES, set())
+        found.update(apis)
+        return found
 
     @staticmethod
     def _possible(use, api, named):

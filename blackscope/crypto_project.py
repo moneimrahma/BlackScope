@@ -10,12 +10,13 @@ read, so nothing outside the directory is ever reached.
 """
 
 import heapq
+import re
 import time
 import zlib
 from collections import OrderedDict, defaultdict, deque
 from dataclasses import replace
 
-from . import crypto_java, crypto_javascript, crypto_python
+from . import crypto_go, crypto_java, crypto_javascript, crypto_python
 from .crypto_analysis import COMPLEX, UNUSED
 from .crypto_flow import (
     LINES,
@@ -27,6 +28,8 @@ from .crypto_flow import (
     options,
     steady,
 )
+from .crypto_go_reader import Given
+from .crypto_go_reader import module as plain
 from .crypto_java_syntax import Names as Names_
 from .crypto_outline import holder, without
 from .weakness_names import Module as Listed
@@ -37,7 +40,9 @@ LANGUAGES = {
     "javascript": crypto_javascript,
     "typescript": crypto_javascript,
     "java": crypto_java,
+    "go": crypto_go,
 }
+MODULE = re.compile(rb"^module[ \t]+[\"`]?([^\s\"`]{1,400})", re.M)
 MAX_NODES = 30_000  # of other files that are followed with one file
 MAX_FILES = 150  # that are followed with one file
 MAX_DEEP = 4  # how many functions lie between a call and what it uses at most
@@ -101,11 +106,12 @@ class Project:
     def __init__(self, language, files, settings):
         self.language, self.reader = language, LANGUAGES[language]
         self.files = files
-        self.python = language == "python"
+        self.python, self.go = language == "python", language == "go"
         self.by_path = {file.path: file for file in files}
         listed = {file.path: Listed(language) for file in files}
         self.names = Names({**settings, **listed})
         self.nodes, self.held = OrderedDict(), 0
+        self.around = {file.number: self._around(file) for file in files}
         self.importers = self._importers()
         self.index = self._index()
         self.takers = self._takers()
@@ -178,11 +184,19 @@ class Project:
         """(File, name) that a word stands for without an import of its own, or None."""
         return None
 
+    def all(self, file, name):
+        """The same for each file that has it."""
+        return [(file, name)]
+
+    def offered(self, file):
+        """The names that other files can get from this one."""
+        return {*file.sets, *file.exports, *file.loads}
+
     def _importers(self):
         """{number of a file: {number of a file that imports from it: None}}"""
         result = defaultdict(dict)
         for file in self.files:
-            targets = [*self._around(file)]
+            targets = [*self.around[file.number]]
             targets += [
                 self.loaded(file, module, inner)
                 for part in file.outline.parts
@@ -194,8 +208,8 @@ class Project:
                 for _, _, target in file.outline.exports
                 if target
             ]
-            for found in targets:
-                if found and found[0] is not file:
+            for found in [item for found in targets if found for item in self.all(*found)]:
+                if found[0] is not file:
                     result[found[0].number][file.number] = None
                     inner = found[1] and self.python and self.below(*found)
                     if inner:
@@ -250,16 +264,16 @@ class Project:
                 for item in (part, *part.members):
                     for own, module, inner in item.loads:
                         found = self.loaded(file, module, inner)
-                        if found:
-                            wanted[found].update((own,) if own else ())
-            for found in self._around(file):
+                        for one in self.all(*found) if found else ():
+                            wanted[one].update((own,) if own else ())
+            for found in self.around[file.number]:
                 wanted[found].add(found[1])
             for (other, name), names in wanted.items():
                 places = self.origins(other, name)
                 for one, inner in [*places]:
                     if not inner:
                         words = file.words()
-                        offered = {*one.sets, *one.exports, *one.loads}
+                        offered = self.offered(one)
                         some = words if one.passed or one.stars else words & offered
                         for word in sorted(some)[:MAX_CALLERS]:
                             places.update(self.origins(one, word))
@@ -267,7 +281,7 @@ class Project:
                     result[one.number, inner][file.number] |= names or {inner}
         return result
 
-    def users(self, file):
+    def users(self, file, name=None):
         """{number: distance} of files that import this one, also through others."""
         found, waiting = {file.number: 0}, deque([file.number])
         while waiting:
@@ -302,6 +316,7 @@ class Project:
         for file in self.files:
             for part in file.outline.parts:
                 names = {name for member in part.members for name in member.names}
+                names |= {n.partition(".")[2] for n in part.names if self.go and "." in n}
                 found |= names & seen
                 seen |= names
         return found
@@ -365,6 +380,94 @@ class Packages(Project):
             if found:
                 return found, word
         return None
+
+
+class Folders(Packages):
+    """Files of Go. A package is a folder, and what it is called stands in its files."""
+
+    def __init__(self, language, files, settings):
+        self.modules = {}  # the folder of each module, by the name that imports have
+        for path, name in sorted(settings.items()):
+            self.modules.setdefault(name, path.rpartition("/")[0])
+        self.packages, self.outside = defaultdict(dict), defaultdict(Given)
+        self.inside, self.methods = defaultdict(list), defaultdict(list)
+        self.folders = {}  # the first file of the package that an import gives
+        for file in files:
+            package = file.outline.package
+            self.inside[package].append(file)
+            self.outside[package].add(file.outline.given)
+            folder, _, name = package.rpartition(" ")
+            if not file.path.endswith("_test.go") and name != "main":
+                self.folders.setdefault(folder, file)
+            for name, places in file.sets.items():
+                self.packages[package].setdefault(name, []).append(file)
+                kind, _, method = name.partition(".")
+                if method:
+                    found = [((file.number, index, None), method) for index in places]
+                    self.methods[package, kind] += found
+        self.names_ = {}
+        for file in files:
+            for name, (target, _, index) in [*file.loads.items()]:
+                found = self.folder(target) if name else None
+                if found:
+                    called = found.outline.package.rpartition(" ")[2]
+                    self.names_[target] = called
+                    if name == plain(target).rpartition("/")[2]:
+                        file.loads.setdefault(called, (target, "", index))
+        Project.__init__(self, language, files, {})
+
+    def parse(self, file, content):
+        start, outside = file.number * LINES, self.outside[file.outline.package]
+        return self.reader.read(file.path, content, start, outside, self.names_)
+
+    def folder(self, target):
+        """The first file of the package with this import path, or None."""
+        name, rest = target, ""
+        for _ in range(MAX_ORIGINS):
+            if name in self.modules:
+                path = "/".join(part for part in (self.modules[name], rest) if part)
+                return self.folders.get(path)
+            name, _, last = name.rpartition("/")
+            if not name:
+                return None
+            rest = f"{last}/{rest}" if rest else last
+        return None
+
+    def loaded(self, file, module, inner):
+        found = None if self.known(module) else self.folder(module)
+        return (found, "") if found else None
+
+    def near(self, file, word):
+        if word in file.loads:
+            return None
+        packages = [file.outline.package]
+        packages += [f.outline.package for m in file.stars if (f := self.folder(m))]
+        for package in packages:
+            for found in self.packages[package].get(word, ()):
+                if found is not file:
+                    return found, word
+        return None
+
+    def all(self, file, name):
+        package = file.outline.package
+        found = self.packages[package].get(name, ()) if name else self.inside[package]
+        return [(one, name) for one in found]
+
+    def offered(self, file):
+        return {name for name in file.sets if name.rpartition(".")[2][:1].isupper()}
+
+    def users(self, file, name=None):
+        if name is None or name.rpartition(".")[2][:1].isupper():
+            return super().users(file)
+        return {one.number: int(one is not file) for one in self.inside[file.outline.package]}
+
+    def _importers(self):
+        """The files of a package use each other, also where only a method is used."""
+        result = super()._importers()
+        for some in self.inside.values():
+            for file in some:
+                result[file.number].update((f.number, None) for f in some if f is not file)
+        return result
 
 
 class Group:
@@ -467,6 +570,9 @@ class Group:
                         self.unused[word].append(method)
             for index in file.sets.get(word, ()):
                 self.include((file.number, index, None), depth + 1)
+            if self.project.go and word in file.sets:
+                self.want(file, word, part, depth + 1)
+                continue
             found = self.project.near(file, word)
             if found:
                 self.want(*found, part, depth + 1)
@@ -493,6 +599,9 @@ class Group:
     def want(self, file, name, part, depth, hops=0):
         """Add what a name of a file stands for. No name stands for the module."""
         if hops > MAX_HOPS:
+            return
+        if self.project.go:
+            self.packaged(file, (name,) if name else part.words, depth)
             return
         if not name:
             if file.whole:
@@ -549,6 +658,19 @@ class Group:
         if inner:
             self.want(inner, "", part, depth, hops + 1)
 
+    def packaged(self, file, names, depth):
+        """Names of a package of Go. The methods of a type count if they are named."""
+        package = file.outline.package
+        for name in names:
+            for found in self.project.packages[package].get(name, ()):
+                for index in found.sets[name]:
+                    self.include((found.number, index, None), depth)
+            for item, method in self.project.methods.get((package, name), ()):
+                if self.named(method, item[0]):
+                    self.include(item, depth + 1)
+                elif item not in self.seen:
+                    self.unused[method].append(item)
+
     def whole(self, file, depth):
         """module.exports = ... and exports.x = ..."""
         for name, places in file.sets.items():
@@ -583,10 +705,11 @@ class Group:
                 for method in part.members:
                     if method.stores:
                         names.update(dict.fromkeys(method.names))
-            near = self.project.users(file)
             for name in names:
+                near = self.project.users(file, name)
                 found = self.project.index.get(name.rpartition(".")[2], ())
-                far = 1 if name in self.project.common else MAX_FAR
+                last = name.rpartition(".")[2] if self.project.go else name
+                far = 1 if last in self.project.common else MAX_FAR
                 found = [p for p in found if near.get(p[0], far + 1) <= far and p != item]
                 if len(found) > MAX_CALLERS:
                     self.cut = True
@@ -617,6 +740,9 @@ class Group:
         if self.kept is None:
             self.kept = [(number, self.body(number)) for number in self.ordered()]
         self.asked = {}
+        if self.project.go:
+            yield from self.folders()
+            return
         for number, body in self.kept:
             file, top = self.project.files[number], self.tops[number]
             if file.outline.package is None:
@@ -625,6 +751,20 @@ class Group:
             package = self.packages[file.outline.package]
             yield Unit("", body, [package, top])
             package.update((name, top[name]) for name in file.sets if name in top)
+
+    def folders(self):
+        """The files of a package share their names, but not what they import."""
+        done = defaultdict(set)
+        for number, body in self.kept:
+            file = self.project.files[number]
+            names = self.packages[file.outline.package]
+            self.tops[number] = names
+            # Two files for two systems can set the same name.
+            before = {n: names[n] for n in file.sets if n in done[file.outline.package]}
+            yield Unit("", body, [{}, names])
+            for name, value in before.items():
+                names[name] = joined([value, names.get(name)])
+            done[file.outline.package].update(n for n in file.sets if n in names)
 
     def body(self, number):
         file, chosen = self.project.files[number], self.parts[number]
@@ -654,10 +794,11 @@ class Group:
             seen.add(number)
             stack.append((number, True))
             file = self.project.files[number]
-            for module, inner, _ in file.loads.values():
-                found = self.project.loaded(file, module, inner)
-                if found and found[0].number in self.parts:
-                    stack.append((found[0].number, False))
+            found = [self.project.loaded(file, m, i) for m, i, _ in file.loads.values()]
+            found = [one for item in found if item for one in self.project.all(*item)]
+            for other, _ in (*self.project.around[number], *found):
+                if other.number in self.parts:
+                    stack.append((other.number, False))
         return result
 
     def module(self, path, name=""):
@@ -682,6 +823,15 @@ class Group:
     def imported(self, flow, node):
         """Give the names of an import their values. Return whether that was done."""
         file, inner = self.file(node), None
+        if self.project.go:
+            found = self.project.loaded(file, node.target, None)
+            if found and node.name is None:
+                for name in self.project.packages[found[0].outline.package]:
+                    if name[:1].isupper():
+                        flow._put(flow.scopes[0], name, self.get(flow, found[0], name))
+            elif found:
+                flow._put(flow.scopes[0], node.name, self.module(found[0].path))
+            return found is not None
         if file.outline.package is not None:
             return self.packaged(flow, file, node)
         if not self.project.python:
@@ -811,7 +961,7 @@ class Group:
 
     def store(self, flow, base, name, value):
         file = self.project.by_path[base.path]
-        if self.project.python:
+        if self.project.python or self.project.go:
             top = self.tops.get(file.number)
             if top is not None:
                 flow._put(top, name, joined([top.get(name), value]))
@@ -844,10 +994,11 @@ def follow(project, file, names=frozenset()):
     return result
 
 
-def connect(files, settings, guarded, check=lambda: None):
+def connect(files, settings, modules, guarded, check=lambda: None):
     """Follow the files of one family of languages together.
 
-    guarded: crypto_registry.guarded. Return the files whose analysis changed, and the
+    settings: what each package.json and tsconfig.json says about names. modules: the
+    name of the module that each go.mod stands for. guarded: crypto_registry.guarded. Return the files whose analysis changed, and the
     paths of those that belong to more than can be followed.
     """
     families = defaultdict(list)
@@ -859,7 +1010,8 @@ def connect(files, settings, guarded, check=lambda: None):
     for language, some in families.items():
         for number, file in enumerate(some):
             file.number = number
-        project, problem = guarded(lambda s=some, x=language: _project(x, s, settings))
+        known = modules if language == "go" else settings
+        project, problem = guarded(lambda s=some, x=language, k=known: _project(x, s, k))
         if problem:
             cut += [file.path for file in some]
             continue
@@ -869,8 +1021,14 @@ def connect(files, settings, guarded, check=lambda: None):
     return changed, cut
 
 
+def name_of(content):
+    """The name of the module in go.mod, as crypto_go_reader writes import paths."""
+    found = MODULE.search(content)
+    return found and found[1].decode("utf-8", "replace")
+
+
 def _project(language, files, settings):
-    kind = Packages if language == "java" else Project
+    kind = {"java": Packages, "go": Folders}.get(language, Project)
     return kind(language, files, settings)
 
 
@@ -935,7 +1093,10 @@ def _replace(project, found):
     uses, changed = defaultdict(dict), set(found)
     for file in project.files:
         shown = found.get(file.number)
-        for use in file.analysis.uses if shown is None or shown.cut else ():
+        for use in file.analysis.uses:
+            # A comment that is a setting does not take part in this.
+            if use.sites and shown is not None and not shown.cut:
+                continue
             uses[file.number][use.line, use.column, use.api, use.algorithm] = use
     for shown in found.values():
         for use in shown.uses:

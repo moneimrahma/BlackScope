@@ -208,7 +208,7 @@ FIELDS = {
 
 def children(node):
     """The nodes right below a node."""
-    names = FIELDS.get(type(node))
+    names = FIELDS.get(Function if isinstance(node, Function) else type(node))
     if names is None:
         kinds = type(node).__mro__
         names = [name for kind in kinds for name in getattr(kind, "__slots__", ())]

@@ -474,7 +474,7 @@ def loaded(name):
 
 def nothing(asked):
     """A use of the library that says nothing about an algorithm."""
-    asked.flow.reached.add(asked.api)
+    asked.flow.reach(asked.api)
 
 
 def built_in(asked):
