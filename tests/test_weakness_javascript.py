@@ -2,7 +2,8 @@
 
 import unittest
 
-from tests.test_weakness_flow import found, scan
+from tests.test_weakness_flow import found
+from tests.test_weakness_python import scan
 
 EXPRESS = "const express = require('express')\nconst app = express()\n"
 
