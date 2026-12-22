@@ -2155,6 +2155,7 @@ class Body:
                 and {*named} == {NAMES}
             )
             and not self.hashes(node.func.base)
+            and not (python and self.stores(node, args))
         ):
             values = [v for v, _ in args] + [*named.values()]
             if node.func.name == "update" and python:
@@ -2177,6 +2178,16 @@ class Body:
                 place = self.next(node, before)
                 self.fill(node.func.base, (place,), value, before)
         return result
+
+    @staticmethod
+    def stores(node, args):
+        """await db.insert(row) and db.insert("rows", row) in Python: no list does that,
+        so the object stays as it was."""
+        name = node.func.name
+        if isinstance(node, Awaited):
+            return name not in ("set", "setdefault")
+        texts = constants(args[0][0]) if name == "insert" and len(args) > 1 else ()
+        return any(isinstance(text, str) for text in texts)
 
     def next(self, node, base):
         """The place that parts.append(x) fills, if the list was written here."""

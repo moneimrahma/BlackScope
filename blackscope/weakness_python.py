@@ -387,8 +387,10 @@ def entries(names, values):
     """fields.keys(), fields.values() and fields.items()"""
 
     def give(flow, unit, site, receiver, args, named):
+        if named and not args:
+            return {}  # plants.update().values(title=x) is no text with x in it
         value = flow.solve(unit, flow.object(site))
-        if args or named or not value:
+        if args or not value:
             return None
         for at, base, *_ in value:
             if base[0] not in ("input", "param") and at[:1] in ((), (EVERY,)):

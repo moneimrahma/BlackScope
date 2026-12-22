@@ -136,6 +136,7 @@ CLIENT = "Is this compared with the addresses that the client registered?"
 LEADS = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#\\]+[/?#]")
 # Reads one entry of what it is called on.
 READS = frozenset(("get", "pop", "getlist", "get_all", "getAll"))
+TABLE = READS | {"keys", "values", "items", "copy", "update", "setdefault"}
 LOOKUP = re.compile(
     r"_?(?:get|find|fetch|load|look|query|select|search|read|retrieve|list|count|has|is|"
     r"check|validate|save|add|delete|update|remove|create|insert|filter|open)(?:_|$)"
@@ -515,18 +516,22 @@ class Flow:
 
     @staticmethod
     def grouped(found):
-        """One question for each stored value, check or library that is not known."""
+        """One question for each stored value, check or library that is not known, and
+        one for all that only administrators reach."""
         kept, same = [], defaultdict(list)
         for one in found:
             key = one.rule, one.subject, one.question
-            (same[key] if one.subject else kept).append(one)
+            if one.question == ADMIN:
+                same[one.rule, None, ADMIN].append(one)
+            else:
+                (same[key] if one.subject else kept).append(one)
         for entries in same.values():
             first = min(entries, key=lambda e: (len(e.steps), e.path, e.line, e.column))
             more = len({(e.path, e.line) for e in entries}) - 1
             note = f"The same value gets into such a call at {more} other places."
             if more == 1:
                 note = "The same value gets into such a call at one other place."
-            if first.question in (UNPROVEN, CHANGED):
+            if first.question in (UNPROVEN, CHANGED, ADMIN):
                 note = f"The same question stands at {more} other places."
                 if more == 1:
                     note = "The same question stands at one other place."
@@ -1815,6 +1820,7 @@ class Flow:
             return [*found.items()]
         plain = tuple((*e[:5], NOTHING) for e in site.func)
         keeps = self.language(unit).keeps
+        table = self.looked_up(unit, site, depth)
         for item in [*self.solve(unit, plain, depth)]:
             at, base, path, exact, lead, clean = item
             if at or not exact:
@@ -1827,6 +1833,8 @@ class Flow:
                     found["name", f"{base[1]}.{self.last(site)}"] = None
                 continue
             before = (at, base, path[:-1], exact, lead, clean)
+            if table and not path and base[0] in ("unit", "class", "new"):
+                continue
             if base[0] == "unit" and not path:
                 found[base] = None
             elif base[0] == "class":
@@ -1866,6 +1874,13 @@ class Flow:
         if known:
             found = {t: found[t] for t in known}
         return [*found.items()][:MAX_TARGETS]
+
+    def looked_up(self, unit, site, depth):
+        """TOOLS.get(name) in Python asks the table and calls none of its entries."""
+        if not self.language(unit).serves or self.last(site) not in TABLE:
+            return False
+        before = self.solve(unit, self.object(site), depth)
+        return any(e[0][:1] == (EVERY,) for e in before)
 
     @staticmethod
     def last(site):

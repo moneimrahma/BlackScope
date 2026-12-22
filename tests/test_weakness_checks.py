@@ -8,8 +8,10 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from blackscope import weakness_scan
+from blackscope.weakness_flow import ADMIN, Flow
 
 SAID = re.compile(r"(?:#|\{#) (found|check|problem|fine)\b")
 CHECKED = r"""import ipaddress
@@ -1134,6 +1136,329 @@ def c():
     if settings.ALLOW_PICKLE or request.args:
         return pickle.loads(request.data)  # found
 """
+OLD_KEY = r"""from django import http
+from django.conf import settings
+from django.utils.http import url_has_allowed_host_and_scheme
+
+
+def leave(request):
+    if "to" in request.GET and not url_has_allowed_host_and_scheme(request.GET["to"], None):
+        gets = request.GET.copy()
+        gets["to"] = settings.HOME
+        request.GET = gets
+    following = request.GET.get("to")
+    if not following:
+        following = settings.HOME
+    return http.HttpResponseRedirect(following)  # fine
+
+
+def loose(request):
+    if "to" in request.GET and len(request.GET["to"]) > 900:
+        gets = request.GET.copy()
+        gets["to"] = settings.HOME
+        request.GET = gets
+    return http.HttpResponseRedirect(request.GET.get("to"))  # found
+"""
+OWN_ADDRESS = r"""from django import forms
+from django.shortcuts import redirect
+from django.views.generic import View
+
+
+class DropForm(forms.Form):
+    note = forms.CharField()
+
+
+class Back:
+    def back(self, request, obj=None):
+        if obj is not None and obj.pk and hasattr(obj, "get_absolute_url"):
+            return obj.get_absolute_url()
+        return "/"
+
+
+class Drop(Back, View):
+    queryset = None
+
+    def find(self, **kwargs):
+        return self.queryset.get(**kwargs)
+
+    def post(self, request, *args, **kwargs):
+        obj = self.find(**kwargs)
+        form = DropForm(request.POST, instance=obj)
+        if form.is_valid():
+            obj._note = form.cleaned_data.pop("note", "")
+            obj.delete()
+            return redirect(self.back(request, obj))  # fine
+        return redirect("/")
+"""
+NO_LIST = r"""import os
+
+from fastapi import FastAPI, UploadFile
+from sqlalchemy import text
+
+app = FastAPI()
+
+
+class Line:
+    def __init__(self, raw, schema):
+        self.raw = raw
+        self.schema = schema
+
+    async def insert(self, table, row):
+        await self.raw.execute(text(f"INSERT INTO {self.schema}.rows VALUES (:a)"), row)  # fine
+
+    async def update(self, row):
+        await self.raw.execute(text(f"UPDATE {self.schema}.rows SET a = :a"), row)  # fine
+
+
+async def keep(row, line: Line | None = None):
+    await line.insert("rows", row)
+
+
+async def change(row, line: Line | None = None):
+    await line.update(row)
+
+
+@app.post("/a")
+async def a(file: UploadFile, raw):
+    line = Line(raw, "own")
+    await keep({"name": file.filename}, line)
+    await line.insert("rows", {"name": file.filename})
+
+
+@app.post("/b")
+async def b(file: UploadFile, raw):
+    line = Line(raw, "own")
+    await change({"name": file.filename}, line)
+    await line.insert("rows", {"name": "x"})
+
+
+@app.post("/c")
+async def c(name: str):
+    names = ["ls"]
+    names.insert(0, name)
+    os.system(" ".join(names))  # found
+
+
+@app.post("/d")
+async def d(name: str):
+    names = {"a": "ls"}
+    names.update({"b": name})
+    os.system(names["b"])  # found
+"""
+MARKED = r"""from urllib.parse import urlencode
+
+import markupsafe
+from django import http
+from django.http import HttpResponse, QueryDict
+
+
+def linked(url, **query):
+    known = QueryDict(url.partition("?")[2], mutable=True)
+    for key, value in query.items():
+        known[key] = value
+    return "/list?" + known.urlencode()
+
+
+def marked(*args, **kwargs):
+    return markupsafe.Markup(linked(*args, **kwargs))  # fine
+
+
+def move(request):
+    return http.HttpResponseRedirect(marked("/list", **request.GET.dict()))  # fine
+
+
+def shown(request):
+    return HttpResponse(markupsafe.Markup("<b>" + request.GET["q"] + "</b>"))  # found
+
+
+def coded(request):
+    return HttpResponse(markupsafe.Markup("?" + urlencode({"q": request.GET["q"]})))  # fine
+"""
+COLUMNS = r"""from io import BytesIO
+
+from flask import Flask, request, send_file
+from flask_sqlalchemy import SQLAlchemy
+from sqlalchemy import text
+
+app = Flask(__name__)
+db = SQLAlchemy(app)
+
+
+class Plant(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    title = db.Column(db.Text)
+    place = db.Column(db.Text)
+
+
+PARTS = [(Plant, "plants", [("title", Plant.title), ("place", Plant.place)])]
+TABLES = {model: f"{table}_fts" for model, table, _ in PARTS}
+
+
+@app.route("/a")
+def a():
+    table = TABLES.get(Plant)
+    return str(db.session.execute(text(f"SELECT rowid FROM {table}")))  # fine
+
+
+@app.route("/b")
+def b():
+    plant = db.session.get(Plant, request.args["id"])
+    return str(db.session.execute(text(f"SELECT rowid FROM {plant.title}")))  # check
+
+
+@app.route("/c")
+def c():
+    return str(db.session.execute(text(f"SELECT {Plant.title} FROM plants")))  # fine
+
+
+@app.route("/d")
+def d():
+    return send_file(BytesIO(request.args["q"].encode()), mimetype="text/plain")  # fine
+
+
+@app.route("/e")
+def e():
+    return send_file(request.args["q"])  # found
+
+
+@app.route("/f")
+def f():
+    table = Plant.__table__
+    for plant in Plant.query.all():
+        db.session.execute(
+            table.update().where(table.c.title == f"[{plant.title}]").values(place=f"[{plant.place}]")
+        )  # fine
+    return ""
+"""
+SHOP_MODELS = r"""from flask_sqlalchemy import SQLAlchemy
+
+db = SQLAlchemy()
+
+
+class Plant(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    title = db.Column(db.Text)
+
+
+class Owner(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.Text)
+
+    def __str__(self):
+        return self.name
+"""
+SHOP_PARTS = r"""from shop.models import Owner, Plant
+
+PARTS = (
+    (Plant, "plants", ("title",)),
+    (Owner, "owners", ("name",)),
+)
+"""
+SHOP_FIND = r"""from sqlalchemy import text
+
+from shop.models import Owner, Plant, db
+from shop.spec import PARTS
+
+TABLES = {model: f"{table}_fts" for model, table, _ in PARTS}
+
+
+class Finder:
+    def ids(self, table):
+        return db.session.execute(text(f"SELECT rowid FROM {table}"))  # fine
+
+    def search(self, model, query):
+        table = TABLES.get(model)
+        if table is None:
+            raise ValueError(f"{model.__name__}")
+        ids = self.ids(table)
+        if model is Plant:
+            ids = [*ids]
+        return ids
+
+
+def every(finder):
+    return finder.search(Plant, "a"), finder.search(Owner, "a")
+"""
+SHOP_NAMES = r"""from shop.models import Owner, Plant, db
+
+
+def label(kind, name):
+    return f"[{kind}].[{name}]"
+
+
+class Names:
+    def __init__(self, session):
+        self.session = session
+
+    def moved(self, connection, target, old):
+        plants = Plant.__table__
+        for owner in self.session.query(Owner).filter(Owner.id == target.id).all():
+            before = label(old, owner.name)
+            after = label(target.name, owner.name)
+            connection.execute(
+                plants.update()  # fine
+                .where(plants.c.id == owner.id, plants.c.title == before)
+                .values(title=after)
+            )
+            connection.execute(f"UPDATE plants SET title = '{after}'")  # check
+"""
+DISPATCH = r"""import os
+
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+def run(text):
+    os.system("ls " + text)  # found
+
+
+def show(text):
+    os.system("cat " + text)  # found
+
+
+def drop(text):
+    os.system("rm " + text)  # found
+
+
+class Tool:
+    def __init__(self, text):
+        os.system("tar " + text)  # found
+
+
+class Other:
+    def __init__(self, text):
+        os.system("zip " + text)  # fine
+
+
+BY_NAME = {"run": run}
+TOOLS = {name: tool for name, tool in [("tool", Tool)]}
+OTHERS = {name: tool for name, tool in [("other", Other)]}
+
+
+@app.route("/a")
+def a():
+    BY_NAME.get(request.args["kind"])(request.args["text"])
+    return ""
+
+
+@app.route("/b")
+def b():
+    pick = {"show": show}.get(request.args["kind"], drop)
+    pick(request.args["text"])
+    return ""
+
+
+@app.route("/c")
+def c():
+    TOOLS.get(request.args["kind"])(request.args["text"])
+    return ""
+
+
+@app.route("/d")
+def d():
+    return str(OTHERS.get(request.args["kind"]))
+"""
 
 
 class Checks(unittest.TestCase):
@@ -1194,7 +1519,36 @@ class Checks(unittest.TestCase):
 
     def test_what_only_administrators_reach_is_a_question(self):
         files = {"api.py": ADMIN_API, "users.py": ADMIN_USERS, "pages.py": ADMIN_PAGES}
-        self.check(files)
+        with mock.patch.object(Flow, "grouped", staticmethod(list)):
+            self.check(files)
+
+    def test_one_question_for_all_that_administrators_reach(self):
+        files = {"api.py": ADMIN_API, "users.py": ADMIN_USERS}
+        with tempfile.TemporaryDirectory() as folder:
+            for name, text in files.items():
+                Path(folder, name).write_text(text, encoding="utf-8")
+            entries = weakness_scan.scan(folder)["entries"]
+        asked = [e for e in entries if e["question"] == ADMIN]
+        self.assertEqual(len(asked), 1)
+        self.assertEqual(
+            asked[0]["note"], "The same question stands at 2 other places."
+        )
+
+    def test_a_dictionary_that_got_something_else_at_a_key(self):
+        self.check({"app.py": OLD_KEY})
+
+    def test_objects_that_took_no_input_over(self):
+        for text in (OWN_ADDRESS, NO_LIST, MARKED):
+            self.check({"app.py": text})
+
+    def test_tables_of_functions_and_classes(self):
+        self.check({"app.py": DISPATCH})
+
+    def test_columns_are_no_values(self):
+        self.check({"app.py": COLUMNS})
+        files = {"models": SHOP_MODELS, "spec": SHOP_PARTS, "find": SHOP_FIND}
+        shop = {f"shop/{name}.py": text for name, text in files.items()}
+        self.check({"names.py": SHOP_NAMES, "shop/__init__.py": "", **shop})
 
     def test_a_search_that_found_something(self):
         self.check({"app.py": SEARCHED})

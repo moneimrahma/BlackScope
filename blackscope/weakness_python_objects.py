@@ -41,6 +41,7 @@ SHARED = "flask.views.", "flask_restful.", "flask_restx.", "tornado.", "starlett
 VIEWS = "django.views.", "rest_framework.", "django.contrib."
 MANAGERS = re.compile(r"objects$|^(?:query|_default_manager|_base_manager)$")
 # Fields of forms, serializers and models by the last part of their names.
+IN_MEMORY = ("name", "io.BytesIO()"), ("name", "io.StringIO()")
 TEXTS = frozenset(
     "CharField TextField URLField RegexField JSONField DictField ListField HStoreField "
     "StringField TextAreaField HiddenField Field String Str Url Raw Dict List "
@@ -290,7 +291,11 @@ def apart(flow, kind):
 
 
 def excused(flow, unit, site, sink):
-    """record.save() and record.save(**fields) keep no uploaded file."""
+    """send_file(BytesIO(data)) opens no file, and record.save() and
+    record.save(**fields) keep no uploaded one."""
+    if sink.api == "flask.send_file":
+        given = flow.solve(unit, site.args[0][0]) if site.args else ()
+        return any(e[1] in IN_MEMORY and not e[0] for e in given)
     if sink.api != "file.save":
         return False
     if any(spread for _, spread in site.args[:1]) or NAMES in site.named:
@@ -571,7 +576,22 @@ def fetched(flow, unit, site, receiver, args, named):
     """session.get(Page, 1), Page.objects.get(id=1) and request.args.get("a")"""
     kinds = rows(flow, unit, site, receiver)
     kinds = kinds or (models(flow, args[0][0]) if len(args) > 1 else ())
-    return one(kinds) or typed(flow, unit, site, receiver, args, named)
+    if picked := one(kinds) or chosen(flow, unit, site, args):
+        return picked
+    return typed(flow, unit, site, receiver, args, named)
+
+
+def chosen(flow, unit, site, args):
+    """TOOLS.get(name, usual) gives one of the functions or classes in a table."""
+    keys = constants(args[0][0]) if args else ()
+    key = str(next(iter(keys))) if len(keys) == 1 else EVERY
+    table = flow.solve(unit, flow.object(site))
+    found = {
+        (e[0][1:], *e[1:]): trail
+        for e, trail in table.items()
+        if e[0] and e[1][0] in ("unit", "class") and key in (EVERY, e[0][0])
+    }
+    return {**found, **args[1][0]} if found and len(args) > 1 else found
 
 
 def asked(name=None):
