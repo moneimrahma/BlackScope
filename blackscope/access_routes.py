@@ -1885,7 +1885,7 @@ class App:
                 b,
             )
         ]
-        kinds = {kind for base in bases for kind in GENERIC.get(base, ())}
+        kinds = dict.fromkeys(kind for b in bases for kind in GENERIC.get(b, ()))
         verbs = {name: CLASS_METHODS[name] for name in methods if name in CLASS_METHODS}
         named = fields.get("model") or fields.get("queryset")
         spelled = ""

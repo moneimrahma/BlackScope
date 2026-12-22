@@ -42,7 +42,7 @@ REASON_TEXT = {
     "no-lock-file": "lists of packages that do not say which exact versions are used",
     "unsupported-lock-file": "lists of packages in a form that cannot be read",
     "package-not-compared": "lists of packages of which some cannot be compared",
-    "no-advisory-data": "packages not checked for known weaknesses, see: blackscope advisories",
+    "no-advisory-data": "packages not checked for known weaknesses, see: blackscope advisories show",
 }
 HINT_TEXT = {
     "dependency": "a package that can do cryptography is listed",

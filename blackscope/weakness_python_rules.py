@@ -1,6 +1,6 @@
 """What the web frameworks and libraries of Python do with input."""
 
-from .weakness_python import PROOFS, SPECIAL
+from .weakness_python import PROMISES, PROOFS, SPECIAL
 from .weakness_rules import (
     ANY,
     FOLDER,
@@ -13,6 +13,7 @@ from .weakness_rules import (
     Sink,
     Source,
 )
+from .weakness_units import WORKED_OUT
 
 QUERY = Source("Input: part of the address of the request", "query")
 BODY = Source("Input: body of the request", "body")
@@ -417,6 +418,13 @@ CLEANERS = {
         ),
         Clean(frozenset(("xss",))),
     ),
+    **dict.fromkeys(
+        (
+            *(f"os.path.{n}" for n in ("realpath", "abspath", "normpath")),
+            *("posixpath.normpath", "posixpath.realpath", "*.resolve"),
+        ),
+        Clean(frozenset((WORKED_OUT,))),
+    ),
     "shlex.quote": Clean(frozenset(("command-injection",))),
     **dict.fromkeys(
         ("werkzeug.utils.secure_filename", "os.path.basename"), Clean(FILES)
@@ -428,7 +436,6 @@ CLEANERS = {
     ),
 }
 GUARDS = {
-    "*.is_relative_to": Guard(FILES, -1),
     **dict.fromkeys(
         ("*.isdigit", "*.isalnum", "*.isdecimal", "*.isnumeric", "*.isidentifier"),
         Guard(arg=-1),
@@ -460,10 +467,10 @@ RULES = Rules(
         **{f"fastapi.{n}": ANYTHING for n in ("Depends", "Security")},
     },
     views={
-        **{f"flask.app.{n}": page("flask.view") for n in ("route", *HTTP)},
+        **{f"flask.app.{n}": (page("flask.view"),) for n in ("route", *HTTP)},
         **{
-            f"fastapi.app.{n}": page(
-                "fastapi.HTMLResponse", when={"response_class": PAGES}
+            f"fastapi.app.{n}": (
+                page("fastapi.HTMLResponse", when={"response_class": PAGES}),
             )
             for n in (*HTTP, "api_route")
         },
@@ -509,6 +516,7 @@ RULES = Rules(
     special=SPECIAL,
     builders=BUILDERS,
     proofs=PROOFS,
+    promises=PROMISES,
     drops=frozenset(
         (
             *(

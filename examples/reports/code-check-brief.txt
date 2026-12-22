@@ -6,7 +6,7 @@ nothing and tested nothing. A place is something that was seen in the code, not 
 weakness. Files that were skipped or read only in part are named in the report. More
 places may exist.
 
-Examined 6 of 8 files, and 1 only in part.
+Examined 6 of 7 files of code and settings, and 1 only in part. 1 other file left out on purpose, such as packages and pictures.
 - Packages not checked for known weaknesses in 1 file: nothing says which exact versions are used
 
 ========================================================================
