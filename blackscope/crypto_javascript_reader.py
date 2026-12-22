@@ -5,6 +5,7 @@ follows is still read. Function bodies are read later, so that code with many ca
 does not become a deep recursion.
 """
 
+from bisect import bisect_left
 from dataclasses import dataclass, field
 
 from .crypto_analysis import BROKEN, NESTED
@@ -70,6 +71,11 @@ MODIFIERS = frozenset(
 TYPE_WORDS = frozenset(
     ("keyof", "typeof", "readonly", "unique", "infer", "asserts", "abstract", "new")
 )
+# A bracket behind these belongs to a type or a statement.
+NO_CALL = TYPE_WORDS | frozenset(
+    "import extends is as satisfies in of if for while switch catch with function "
+    "return case async await".split()
+)
 OPENERS = ("(", "[", "{", "`", "<jsx", "${")
 
 
@@ -112,6 +118,7 @@ class Reader:
         self.depth = self.height = self.level = 0
         self.chosen = False  # between ? and : of a conditional expression
         self.looks = MAX_LOOKS
+        self.calls = None  # brackets with the arguments of a call
         self.later, self.spilled, self.hoisted = [], [], []
         self.unclear = self.nested = False
         self.inside, self.wide = 0, []  # inner blocks, and the var names in them
@@ -996,6 +1003,65 @@ class Reader:
             return True
         return what[after] == ")" and what[after + 1] == "=>"
 
+    def call_in(self, start, end):
+        """The first call between two places, or None. Types and names hold none."""
+        what = self.what
+        if self.calls is None:
+            self.calls = [
+                i for i, word in enumerate(what) if word == "(" and self.is_call(i)
+            ]
+        found = bisect_left(self.calls, start)
+        if found < len(self.calls) and self.calls[found] < end:
+            return self.calls[found]
+        return None
+
+    def is_call(self, i):
+        what = self.what
+        before, after = what[i - 1] if i else "", what[self.skip(i)]
+        if before not in (")", "]") and (not is_name(before) or before in NO_CALL):
+            return False
+        if after in (":", "=>"):
+            return False  # a method or a function in a type
+        return what[i - 2] not in ("{", ";", ",") or after not in (";", ",", "}")
+
+    def holds_types(self, i):
+        """Whether only types stand between the < at i and its >."""
+        close = self.angles[i]
+        if self.call_in(i, close) is not None:
+            return False
+        while i < close:
+            start = i + 1
+            i = self.type_end(start, close)
+            if i < close and self.what[i] != "," or i == start and i < close:
+                return False
+        return True
+
+    def holds_parameters(self, i):
+        """Whether the bracket at i can hold parameters, and not a value."""
+        what, close = self.what, self.match[i]
+        i += 1
+        while i < close:
+            i += what[i] == "..."
+            if what[i] in ("{", "["):
+                start, i = i, self.skip(i)
+                call = self.call_in(start, i)
+                if call is not None and "=" not in what[max(start, call - 50) : call]:
+                    return False
+            elif is_name(what[i]):
+                i += 1
+            else:
+                return False
+            i += what[i] == "?"
+            if what[i] == ":":
+                i = self.type_end(i + 1, close)
+            if what[i] == "=":
+                while i < close and what[i] != ",":
+                    i = self.skip(i)
+            if i < close and what[i] != ",":
+                return False
+            i += 1
+        return True
+
     def divided(self, i, end):
         """Whether the : of a conditional expression comes after its first value."""
         what, inner = self.what, 0
@@ -1313,6 +1379,7 @@ class Reader:
                 word == "<"
                 and i in self.angles
                 and (not calls or self.applied(self.angle_end(i)))
+                and self.holds_types(i)
             ):
                 self.i = self.angle_end(i)
             elif word in ("++", "--") and not self.fresh[i]:
@@ -1525,7 +1592,11 @@ class Reader:
             after = self.match[i] + 1
             if what[after] == ":" and self.typed:
                 first, last = after + 1, self.type_end(after + 1, end)
-                if not self.chosen or what[last] == "=>" and self.divided(last, end):
+                if not self.chosen or (
+                    what[last] == "=>"
+                    and self.holds_parameters(i)
+                    and self.divided(last, end)
+                ):
                     returns, after = self.type_name(first, last), last
             if what[after] != "=>" or after >= end:
                 return None

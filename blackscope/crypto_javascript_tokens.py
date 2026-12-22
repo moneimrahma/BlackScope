@@ -402,7 +402,10 @@ class Tokens:
             elif what == ">":
                 start = waiting.pop() if waiting else None
                 if start is not None and self.what[start] == "<<" and start not in half:
-                    half.add(start)
+                    if self.heads_function(index + 1):
+                        half.add(start)
+                    else:
+                        waiting.pop()  # a shift
                 elif start is not None:
                     pairs[start], self.what[start] = index, "<"
             elif what in CLOSERS and self.match.get(index, -1) > index:
@@ -415,11 +418,18 @@ class Tokens:
                     waiting = []
         return pairs
 
+    def heads_function(self, index):
+        """Whether (...) => stands here."""
+        after = self.match.get(index, len(self.what)) + 1
+        return self.what[index : index + 1] == ["("] and self.what[
+            after : after + 1
+        ] == ["=>"]
+
 
 NOT_IN_TYPES = frozenset(
     (
         *("&&", "||", "??", "==", "===", "!=", "!==", "++", "--", "+", "*", "/"),
         *("%", "**", "+=", "-=", "return", "if", "const", "let", "var", "throw"),
-        *("<=", ">=", "case", "for", "while"),
+        *("<=", ">=", "case", "for", "while", ";"),
     )
 )

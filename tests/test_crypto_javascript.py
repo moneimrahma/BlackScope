@@ -1908,6 +1908,29 @@ class Syntax(unittest.TestCase):
             """
         self.assertIsNone(self.problem(code, typed=True))
 
+    def test_values_that_look_like_types(self):
+        start = 'import c from "node:crypto";\n'
+        call = 'c.createHash("md5")'
+        for code in (
+            f"a < {call}.digest().length >\nb;",
+            f"a < {call}.digest().length > (b);",
+            f"a < ({call}) >\nb;",
+            f"const v = a ? b ? ({call}) : x => x : d;",
+            f"const v = a ? b ? (d, {call}) : x => x : d;",
+            f"const v = a ? b ? ({{ k: {call} }}) : x => x : d;",
+            f"const v = a ? (d = {call}): T => d : b;",
+            f"f<{{ a(); b(c: D): E }}>({call});",
+        ):
+            with self.subTest(code):
+                entries, _, problem = scan(start + code, "a.ts")
+                self.assertEqual([e["algorithm"] for e in entries], ["MD5"])
+                self.assertIsNone(problem)
+        for between in ("; 2 > 1; 4 > 3;", ", d = 2 > 1, e = 4 > 3;"):
+            code = f"const bits = 1 << 10{between}\n"
+            code += 'c.generateKeyPairSync("rsa", { modulusLength: bits });'
+            entries, _, _ = scan(start + code, "a.ts")
+            self.assertEqual(entries[0]["parameters"], {"key_bits": 1024})
+
 
 class Choice(unittest.TestCase):
     def test_which_files_are_read(self):
