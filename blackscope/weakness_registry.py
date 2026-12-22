@@ -4,6 +4,8 @@ from . import (
     dependency_check,
     weakness_code,
     weakness_flow,
+    weakness_java,
+    weakness_java_settings,
     weakness_names,
     weakness_settings,
     weakness_unsafe,
@@ -14,6 +16,8 @@ from .crypto_analysis import MAX_SOURCE
 DETECTORS = (
     weakness_names,
     weakness_flow,
+    weakness_java,
+    weakness_java_settings,
     weakness_settings,
     dependency_check,
     weakness_unsafe,
