@@ -9,17 +9,18 @@ are paired once beforehand and nesting has a limit, so time grows with the file 
 import re
 from bisect import bisect_right
 from collections import Counter, defaultdict
-from dataclasses import dataclass
 
 from .crypto_analysis import BROKEN, COMPLEX, NESTED
 from .crypto_flow import (
     Assign,
     Attr,
     Block,
+    Branch,
     Call,
     Class,
     Const,
     Either,
+    Exit,
     Function,
     Group,
     Import,
@@ -29,6 +30,7 @@ from .crypto_flow import (
     Other,
     Return,
     Table,
+    Try,
 )
 
 MAX_DEPTH = 60
@@ -36,6 +38,7 @@ MAX_CHAIN = 60
 MAX_NAME = 4096
 MAX_INHERITED = 2000
 MAX_OVERLOADS = 300
+MAX_FALLS = 8
 # Helpers that crypto_java defines. A dollar sign and a dot cannot come from a file.
 TYPED, CONCAT, QUIET, HANDED = "$.typed", "$.concat", "$.quiet", "$.handed"
 
@@ -88,11 +91,6 @@ COMPARISONS = frozenset(
 # Tokens that can stand between the angle brackets of a type.
 IN_ANGLES = frozenset(", . ? & [ ] @".split())
 CLOSING = {")": "(", "]": "[", "}": "{"}
-
-
-@dataclass(slots=True, eq=False)
-class Braces(Block):
-    """Statements in braces that always run: only their names are their own."""
 
 
 def decode(content):
@@ -278,7 +276,7 @@ class Reader:
         self.frames, self.classes = [], defaultdict(list)
         self.qualified, self.returns, self.called = [], [], set()
         self.method = None
-        self.side, self.chosen = [], []
+        self.side, self.chosen, self.breaks = [], [], []
         self.enums, self.words = set(), frozenset(self.texts)
         self.declared = {
             self.texts[i + 1]
@@ -326,7 +324,7 @@ class Reader:
 
     def quiet(self, node):
         """Look into an expression whose value is only compared or tested."""
-        return Block(body=[node])
+        return Other(items=[node], quiet=True)
 
     # Types and names
 
@@ -1004,13 +1002,13 @@ class Reader:
         """The statement below an if or a loop, which may not run."""
         if self.at >= end:
             self.fail()
-            return Block(scoped=True)
+            return []
         found = []
         if self.enter(end):
             found = self.statement(end)
             found = [*self.aside(), *found]
         self.depth -= 1
-        return Block(body=found, scoped=True)
+        return found
 
     def condition(self, end):
         """An expression in parentheses that is only looked at."""
@@ -1026,27 +1024,40 @@ class Reader:
         return [self.quiet(node)] if node else []
 
     def _if(self, end):
-        found = []
+        self.at += 1
+        branch = Branch(first=self.condition(end))
+        path = []
         while True:
-            self.at += 1
-            found += self.condition(end)
-            found.append(self.body(end))
+            branch.paths.append(path + self.body(end))
             if not self.accept("else", end):
-                return found
+                return [branch]
             if self.text() != "if" or self.at >= end:
-                return [*found, self.body(end)]
+                branch.paths.append(self.body(end))
+                branch.complete = True
+                return [branch]
+            self.at += 1
+            path = self.condition(end)
+
+    def loop(self, read, end):
+        """Read the part of a loop that repeats. A break in it leaves only the loop."""
+        self.breaks.append([])
+        body = read(end)
+        self.breaks.pop()
+        return body
 
     def _while(self, end):
         self.at += 1
-        return [*self.condition(end), self.body(end)]
+        body = self.condition(end)
+        body += self.loop(self.body, end)
+        return [Block(body=body, scoped=True, loop=True)]
 
     def _do(self, end):
         self.at += 1
-        found = [self.body(end)]
+        body = self.loop(self.body, end)
         if self.accept("while", end):
-            found += self.condition(end)
+            body += self.condition(end)
         self.semicolon(end)
-        return found
+        return [Block(body=body, scoped=True, always=True, loop=True)]
 
     def _for(self, end):
         self.at += 1
@@ -1058,11 +1069,11 @@ class Reader:
         self.modifiers(close)
         start = self.at
         after = self.type_at(start, close)
-        found = []
+        found, repeated = [], []
         if after is not None and self.word(after) and self.text(after + 1) == ":":
             self.at = after + 2
             each = Index(base=self.expression(close))
-            found.append(
+            repeated.append(
                 Assign(
                     target=self.name(after),
                     value=self.typed(each, start, after),
@@ -1082,11 +1093,12 @@ class Reader:
                 if self.accept(";", close) or self.accept(",", close):
                     continue
                 node = self.expression(close)
-                found += [node] if node else []
+                repeated += [node] if node else []
                 self.at += self.at == start
         self.at = min(close + 1, end)
-        found.append(self.body(end))
-        return [Block(body=found, scoped=True)]
+        repeated += self.loop(self.body, end)
+        found.append(Block(body=repeated, scoped=True, loop=True))
+        return [Block(body=found, scoped=True, always=True)]
 
     def _try(self, end):
         self.at += 1
@@ -1101,14 +1113,16 @@ class Reader:
                     self.fail()
                     self.at += 1
             self.at = min(close + 1, end)
-        found = [Braces(body=[*found, *self.braces(end)])]
+        body = [*found, *self.braces(end)]
+        node = Try(body=[Block(body=body, scoped=True, always=True)])
+        found = [node]
         while self.at < end and self.text() == "catch":
             self.at += 1
             if self.text() == "(":
                 self.at = self.closing(self.at, end) + 1
             else:
                 self.fail()
-            found.append(Block(body=self.braces(end), scoped=True))
+            node.handlers.append(self.braces(end))
         if self.accept("finally", end):
             found += self.braces(end)
         return found
@@ -1117,7 +1131,7 @@ class Reader:
         if self.at < end and self.text() == "{":
             close = self.closing(self.at, end)
             self.at += 1
-            return [Braces(body=self.block(close))]
+            return [Block(body=self.block(close), scoped=True, always=True)]
         self.fail()
         return []
 
@@ -1138,13 +1152,16 @@ class Reader:
         self.at += 1
         node = self.expression(end)
         self.semicolon(end)
-        return [Other(items=[node])] if node else []
+        return [Other(items=[node] if node else []), Exit()]
 
     def _jump(self, end):
+        node = Exit(loop=True)
+        if self.text() == "break" and self.breaks:
+            self.breaks[-1].append(node)
         self.at += 1
         self.at += self.word(self.at) and self.at < end
         self.semicolon(end)
-        return []
+        return [node]
 
     def _assert(self, end):
         self.at += 1
@@ -1167,21 +1184,28 @@ class Reader:
         self.at += 1
         self.count += 1
         name = f"$.chosen{self.count}"
-        found = [Assign(target=Name(name=name), declares=True), *self.condition(end)]
+        found = [Assign(target=Name(name=name), declares=True)]
+        branch = Branch(first=self.condition(end))
+        found.append(Block(body=[branch], scoped=True, always=True))
+        whole = Either(items=[Block(body=found, always=True), Name(name=name)])
         if self.text() != "{" or self.at >= end:
             self.fail()
-            return Either(items=[Block(body=found), Name(name=name)])
+            return whole
         close = self.closing(self.at, end)
         self.at += 1
         self.chosen.append(name)
+        self.breaks.append([])
+        paths = []
         if self.enter(close):
             body = []
             while self.at < close:
                 start = self.at
                 if self.text() in ("case", "default"):
+                    branch.complete |= self.is_default(close)
                     body = []
-                    found.append(Block(body=body, scoped=True))
-                    if self.label(close, body) and self.text() not in ("{", "throw"):
+                    arrow = self.label(close, body)
+                    paths.append((body, arrow))
+                    if arrow and self.text() not in ("{", "throw"):
                         value = self.expression(close)
                         self.semicolon(close)
                         body.append(Assign(target=Name(name=name), value=value))
@@ -1193,8 +1217,38 @@ class Reader:
                     self.at += 1
         self.depth -= 1
         self.chosen.pop()
+        left = self.fall_through(paths, branch)
+        # A break further inside leaves the switch from there.
+        found[-1].loop = len(self.breaks.pop()) > left
         self.at = min(close + 1, end)
-        return Either(items=[Block(body=found), Name(name=name)])
+        return whole
+
+    def is_default(self, end):
+        """Does this label also stand for every other value?"""
+        at = self.at
+        if self.text(at) == "case" and self.text(at + 1) == "null":
+            at += 3
+        return at < end and self.text(at) == "default"
+
+    def fall_through(self, paths, branch):
+        """Give each case what runs in it. Return how many break only end a case."""
+        left, following = 0, []
+        for body, arrow in reversed(paths):
+            last = body
+            while last and isinstance(last[-1], Block) and last[-1].always:
+                last = last[-1].body
+            if last and isinstance(last[-1], Exit) and last[-1] in self.breaks[-1]:
+                last.pop()
+                left += 1
+                following = []
+            elif arrow or last and isinstance(last[-1], (Exit, Return)):
+                following = []
+            whole = [body, *following][:MAX_FALLS]
+            if body or not following:
+                branch.paths.append([node for part in whole for node in part])
+                following = whole
+        branch.paths.reverse()
+        return left
 
     def label(self, end, body):
         """Skip "case x, y ->". Return whether an arrow follows, not a colon."""
@@ -1551,7 +1605,7 @@ class Reader:
             self.class_body(inner, frame, close)
             self.classes[None].append(frame)
             self.at = min(close + 1, end)
-            return Either(items=[call, Block(body=[inner])])
+            return Either(items=[call, Block(body=[inner], always=True)])
         return call
 
     def postfix(self, end):

@@ -246,11 +246,6 @@ class Reading(Case):
             entries, _, problem = scan(code)
             self.assertIsNone(problem)
             self.assertEqual([e["algorithm"] for e in entries], ["SHA-2"], block)
-        code = inside(
-            'String name = "MD5"; if (input == null) { name = "SHA-256"; }'
-            " MessageDigest.getInstance(name);"
-        )
-        self.assertEqual(self.found(code), [(3, "MD5", "unknown")])
 
     def test_members_of_a_class_above(self):
         base = 'class Base { static final String ALG = "MD5"; }\n'
@@ -832,6 +827,104 @@ class Rulings(Case):
             code = "import java.security.*; class A {\n" + "\n".join(order)
             code += '\nvoid run() throws Exception { first("SHA-1"); } }'
             self.assertEqual(self.found(code), [(5, "SHA-1", "unknown")])
+
+    def test_19_a_hybrid_has_the_name_in_the_code(self):
+        for statement, name in (
+            ('KeyPairGenerator.getInstance("X-Wing");', "X-Wing"),
+            ('KeyPairGenerator.getInstance("MLKEM768-X25519");', "MLKEM768-X25519"),
+            (
+                'x.setNamedGroups(new String[] {"SecP256r1MLKEM768"});',
+                "SecP256r1MLKEM768",
+            ),
+        ):
+            entry = self.one(statement)
+            self.assertEqual(
+                (entry["algorithm"], entry["classes"]), (name, ["post-quantum"])
+            )
+
+    def test_20_a_value_that_is_set_again(self):
+        """Which hashes and key sizes are possible, and never one that no path uses."""
+        use = "MessageDigest.getInstance(n);"
+        for body, expected in (
+            ('if (b) { n = "SHA-256"; %s }', ["SHA-2"]),
+            ('if (b) { n = "SHA-256"; } %s', ["SHA-1", "SHA-2"]),
+            ('if (b) n = "SHA-256"; else n = "SHA3-256"; %s', ["SHA-2", "SHA-3"]),
+            ('if (b) { n = "SHA-256"; } else { %s }', ["SHA-1"]),
+            ('if (b) { n = "MD5"; return; } n = "SHA-256"; %s', ["SHA-2"]),
+            ('if (b) { n = "MD5"; throw new Error(); } %s', ["SHA-1"]),
+            ('if (b) { } else if (c) { n = "MD5"; } %s', ["MD5", "SHA-1"]),
+            (
+                'if (b) { n = "MD5"; } else if (c) { %s } else { n = "SHA-256"; }',
+                ["SHA-1"],
+            ),
+            ('for (int i = 0; i < 9; i++) { n = "SHA-256"; %s }', ["SHA-2"]),
+            ('for (var i : all) { %s n = "SHA-256"; }', ["SHA-1", "SHA-2"]),
+            ('while (b) { n = "SHA-256"; } %s', ["SHA-1", "SHA-2"]),
+            ('do { n = "SHA-256"; } while (b); %s', ["SHA-2"]),
+            ('while (b) { if (c) { n = "MD5"; break; } } %s', ["MD5", "SHA-1"]),
+            ('try { n = "SHA-256"; %s } finally { }', ["SHA-2"]),
+            (
+                'try { n = "SHA-256"; } catch (Exception e) { n = "SHA3-256"; } %s',
+                ["SHA-2", "SHA-3"],
+            ),
+            ('try { n = "SHA-256"; } catch (Exception e) { %s }', ["SHA-1", "SHA-2"]),
+            ('switch (k) { case 1: n = "SHA-256"; %s break; default: }', ["SHA-2"]),
+            ('switch (k) { case 1: n = "SHA-256"; case 2: %s }', ["SHA-1", "SHA-2"]),
+            (
+                'switch (k) { case 1: n = "MD5"; break; case 2: { %s break; } }',
+                ["SHA-1"],
+            ),
+            (
+                'switch (k) { case 1 -> n = "SHA-256"; default -> n = "SHA3-256"; } %s',
+                ["SHA-2", "SHA-3"],
+            ),
+            (
+                'switch (k) { case 1: if (b) { n = "MD5"; break; } n = "SHA-256"; '
+                'break; default: n = "SHA3-256"; } %s',
+                ["MD5", "SHA-2", "SHA-3"],
+            ),
+            ('synchronized (this) { n = "SHA-256"; } %s', ["SHA-2"]),
+        ):
+            entries, _, problem = scan(
+                inside('String n = "SHA-1"; ' + body.replace("%s", use))
+            )
+            self.assertIsNone(problem, body)
+            self.assertEqual(sorted(e["algorithm"] for e in entries), expected, body)
+
+    def test_20_key_sizes_in_branches(self):
+        for body, bits in (
+            ("int s = 1024; if (b) { s = 3072; g.initialize(s); }", 3072),
+            ("int s = 1024; if (b) s = 2048; else s = 4096; g.initialize(s);", 2048),
+            ("if (b) g.initialize(1024); else g.initialize(4096);", 1024),
+        ):
+            entry = self.one('var g = KeyPairGenerator.getInstance("RSA"); ' + body)
+            self.assertEqual(entry["parameters"], {"key_bits": bits}, body)
+
+    def test_two_key_types(self):
+        jwt = "import java.security.*; import java.security.interfaces.*; import io.jsonwebtoken.Jwts;\n"
+        code = inside(
+            "Key k = b ? (RSAPrivateKey) load() : (ECPrivateKey) load();\n"
+            "Jwts.builder().signWith(k);",
+            jwt,
+        )
+        self.assertEqual(
+            sorted(self.found(code)),
+            [(4, "ECDSA", "signature"), (4, "RSA", "signature")],
+        )
+        code = inside(
+            "Key k = load();\nif (k instanceof RSAPrivateKey r) Jwts.builder().signWith(r);\n"
+            "else if (k instanceof ECPrivateKey r) Jwts.builder().signWith(r);",
+            jwt,
+        ).replace("String input", "String input, Key k0")
+        self.assertEqual(
+            self.found(code), [(4, "RSA", "signature"), (5, "ECDSA", "signature")]
+        )
+
+    def test_21_a_suite_without_encryption(self):
+        code = inside('x.setCipherSuites(new String[] {"TLS_RSA_WITH_NULL_SHA256"});')
+        self.assertEqual(
+            sorted(entry[1] for entry in self.found(code)), ["NULL cipher", "RSA"]
+        )
 
     def test_equal_names_do_not_change_a_use(self):
         self.assertEqual(

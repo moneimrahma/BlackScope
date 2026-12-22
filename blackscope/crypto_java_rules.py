@@ -167,8 +167,6 @@ def _plain_name(text):
 def _other(text):
     if OTHER_POST_QUANTUM.fullmatch(catalog.plain(text)):
         return Named(UNKNOWN, note=OTHER_KEM)
-    if catalog.plain(text) == "xwing":
-        return Named("ML-KEM hybrid", EXCHANGE)
     return None
 
 
@@ -350,7 +348,7 @@ def read_tink(text):
         if curve[1] == "X25519":
             return Named("X25519", EXCHANGE)
         if curve[1] == "XWING":
-            return Named("ML-KEM hybrid", EXCHANGE)
+            return catalog.post_quantum("X-Wing")
         return known._replace(parameters={"curve": catalog.curve(curve[1])})
     return known
 
@@ -454,9 +452,12 @@ def settle(uses, data):
     for use in uses:
         wanted = data.get("algorithm")
         if "key_bits" in data and use.algorithm in FINITE:
-            use.parameters["key_bits"] = data["key_bits"]
+            # Set twice, in two branches: the weaker one is possible.
+            old = use.parameters.get("key_bits", data["key_bits"])
+            use.parameters["key_bits"] = min(old, data["key_bits"])
         elif "curve" in data and use.algorithm in ("EC", "ECDSA", "ECDH"):
-            use.parameters["curve"] = data["curve"]
+            known = (use.parameters.get("curve", data["curve"]), data["curve"])
+            use.parameters["curve"] = min(known, key=catalog.CURVE_BITS.get)
         elif wanted == use.algorithm and "set" in data:
             use.parameters["set"] = data["set"]
         for family in (("X25519", "X448"), ("EdDSA", "Ed25519", "Ed448")):
@@ -550,7 +551,14 @@ def _typed(asked):
     """A value, or if it is not known an object of its declared type."""
     _taken(asked)
     value = asked.args[0]
-    if any(not (isinstance(o, Lit) and o.value is None) for o in options(value)):
+    # A key of any type can get its type here, such as by a cast.
+    known = [
+        o
+        for o in options(value)
+        if not (isinstance(o, Lit) and o.value is None)
+        and not (isinstance(o, Thing) and o.kind == KEY and not (o.algorithm or o.uses))
+    ]
+    if known:
         return value
     for option in options(asked.args[1]):
         if isinstance(option, Type):
@@ -558,7 +566,7 @@ def _typed(asked):
         if isinstance(option, Ref) and option.name in OBJECTS:
             kind, algorithm = OBJECTS[option.name]
             return Thing(kind, algorithm, typed=True)
-    return None
+    return value
 
 
 def _quiet(asked):
@@ -1081,14 +1089,16 @@ def _by_key(asked, keys, purpose):
     """Without a named algorithm the key decides."""
     if any(key.uses for key in keys):
         return []
-    for key in keys:
-        if key.algorithm == SYMMETRIC:
-            return [Named("HMAC" if purpose == SIGNATURE else "AES")]
-        if key.algorithm:
-            algorithm = key.algorithm
-            if algorithm == "EC":
-                algorithm = "ECDSA" if purpose == SIGNATURE else "ECDH"
-            return [Named(algorithm, purpose)]
+    curved, symmetric = ("ECDSA", "HMAC") if purpose == SIGNATURE else ("ECDH", "AES")
+    found = [
+        Named(symmetric)
+        if key.algorithm == SYMMETRIC
+        else Named(curved if key.algorithm == "EC" else key.algorithm, purpose)
+        for key in keys
+        if key.algorithm
+    ]
+    if found:
+        return found
     if not keys and asked.texts(asked.value(0)):
         return [Named("HMAC")]
     return [Named(UNKNOWN, purpose, note=HIDDEN)]
