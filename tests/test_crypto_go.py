@@ -865,6 +865,35 @@ func f() { other := plan{bits: 1024}; keep(other) }
 func g() { rsa.GenerateKey(rand.Reader, chosen.bits) } //= RSA q ?
 """)
 
+    def test_a_written_type_stays_when_the_value_is_unknown(self):
+        self.check("""
+type server struct { key *ecdh.PrivateKey }
+var shared *ecdh.PrivateKey
+func newServer(key *ecdh.PrivateKey) *server { return &server{key: key} }
+func (s *server) renew() {
+	s.key = load()
+	s.key.ECDH(peer) //= ECDH q exchange
+}
+func f(x bool) {
+	b := newServer(load())
+	if x { b.key = load() }
+	b.key.ECDH(peer) //= ECDH q exchange
+	var c *ecdh.PrivateKey
+	c, err := load()
+	c.ECDH(peer) //= ECDH q exchange
+	if x { c, err := load(); c.ECDH(peer) }
+	var d *ecdh.PrivateKey
+	d, err = load()
+	d.ECDH(peer) //= ECDH q exchange
+	shared = load()
+	shared.ECDH(peer) //= ECDH q exchange
+}
+""")
+        self.check("""
+type server struct { key *ecdh.PrivateKey }
+func f() { a := &server{key: load()}; a.key.ECDH(peer) } //= ECDH q exchange
+""")
+
     def test_a_loop_over_a_list_uses_every_entry(self):
         self.check("""
 var sums = map[string]crypto.Hash{"a": crypto.MD5, "b": crypto.SHA256}

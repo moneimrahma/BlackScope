@@ -23,6 +23,7 @@ from .crypto_flow import (
     Local,
     Many,
     Name,
+    Object,
     Ref,
     Rows,
     Rules,
@@ -113,9 +114,23 @@ class Following(Flow):
         return visible(super()._call(node))
 
     def _field(self, base, name, node):
-        """crypto.MD5.New() uses the constant, so it is not an unused name."""
+        """crypto.MD5.New() uses the constant, so it is not an unused name.
+
+        A field keeps its written type when its value is not known.
+        """
         self.mentioned.pop(id(base), None)
-        return super()._field(base, name, node)
+        found = super()._field(base, name, node)
+        if found is not None or not isinstance(base, (Object, Type)):
+            return found
+        kinds = [o if isinstance(o, Type) else o.kind for o in leaves(base)]
+        return next((k.names[name] for k in kinds if name in k.names), None)
+
+    def _store_name(self, name, value, declares):
+        """A variable keeps its written type as well, also in a, err := load()."""
+        if value is None and (not declares or name in self.scopes[-1]):
+            old = next((s[name] for s in reversed(self.scopes) if name in s), None)
+            value = merged(*(o for o in options(old) if written(o)))
+        super()._store_name(name, value, declares)
 
     def _library(self, function, node, args, named, places):
         """web.Options{MinVersion: tls.VersionTLS10}. The name of the field is clear."""
@@ -159,16 +174,21 @@ def visible(value):
     things = [o for o in value.options if isinstance(o, Thing)]
     known = set()
     for item in things:
-        if TYPED not in item.data:
+        if not written(item):
             family = FAMILIES.get(item.algorithm, item.algorithm)
             known |= {(item.kind, None), (item.kind, family)}
-    double = [o for o in things if TYPED in o.data and (o.kind, o.algorithm) in known]
+    double = [o for o in things if written(o) and (o.kind, o.algorithm) in known]
     if not double:
         return value
     kept = tuple(o for o in value.options if o not in double)
     if len(kept) == 1 and not value.picked and not value.cut:
         return kept[0]
     return replace(value, options=kept)
+
+
+def written(value):
+    """Whether only the type of an object is written in the code."""
+    return isinstance(value, Thing) and TYPED in value.data
 
 
 def thing(value):
