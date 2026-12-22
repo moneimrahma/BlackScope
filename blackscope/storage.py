@@ -11,6 +11,8 @@ from .policy import Denied, decode, encode, require
 LIMIT = 65536
 RETIRED = ".retired"
 TEMPORARY = re.compile("tmp[a-z0-9_]{8}")
+# Files the running command itself wrote or removed, as (record ID, name).
+WRITTEN = set()
 
 
 def require_absent(path, reason, *, dir_fd=None):
@@ -72,6 +74,18 @@ def workspace(key, *, create=False):
 
 
 @contextmanager
+def writing(folder, name):
+    """Note a write before it happens, so an interruption cannot hide it."""
+    mark = folder.name, name
+    WRITTEN.add(mark)
+    try:
+        yield
+    except OSError:
+        WRITTEN.discard(mark)
+        raise
+
+
+@contextmanager
 def regular(path, *, private=False, limit=LIMIT):
     path = Path(path)
     require(path.absolute() == path.resolve(strict=True), "Indirect paths denied")
@@ -112,7 +126,8 @@ def commit(folder, name, data, partial):
         stream.write(data)
         stream.flush()
         os.fsync(stream.fileno())
-    os.rename(staged, folder / name)
+    with writing(folder, name):
+        os.rename(staged, folder / name)
     descriptor = os.open(folder, os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         os.fsync(descriptor)
@@ -130,5 +145,6 @@ def save(path, value):
         stream.write(data)
         stream.flush()
         os.fsync(stream.fileno())
-        os.link(stream.name, path)
+        with writing(path.parent, path.name):
+            os.link(stream.name, path)
         os.fsync(fd)

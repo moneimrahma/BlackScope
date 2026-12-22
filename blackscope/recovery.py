@@ -23,6 +23,7 @@ from .storage import (
     LIMIT,
     RETIRED,
     TEMPORARY,
+    WRITTEN,
     load,
     regular,
     save,
@@ -330,6 +331,7 @@ def _remove(folder, chosen):
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         require(os.path.samestat(os.fstat(fd), folder.lstat()))
+        WRITTEN.update((folder.name, name) for name in chosen.remove)
         for name in chosen.remove:
             os.unlink(name, dir_fd=fd)
         os.fsync(fd)

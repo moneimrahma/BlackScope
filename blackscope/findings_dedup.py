@@ -204,6 +204,12 @@ class Relations:
         self.across = defaultdict(lambda: defaultdict(set))
         self.links, self.origins = defaultdict(list), {}
         self.decided = defaultdict(set)
+        self.target = {key: item["duplicate_of"] or key for key, item in items.items()}
+        self.settled = {
+            key
+            for key, target in self.target.items()
+            if items[target]["state"] in ("closed", "false-positive")
+        }
         for number, group in enumerate(distinct):
             for item in group:
                 self.decided[item].add(number)
@@ -321,24 +327,30 @@ class Relations:
         for _, origins in sorted(topics, key=lambda topic: topic[0]):
             for index, (_, left) in enumerate(origins):
                 for _, right in origins[index + 1 :]:
-                    for first in sorted(left):
-                        for second in sorted(right):
+                    active = right - self.settled
+                    for first in sorted(left if active else left - self.settled):
+                        found = active if first in self.settled else right
+                        for second in sorted(found):
                             yield "same-category-and-component", first, second
 
     def _pairs(self, members, together):
-        """Skip whole groups that a person or, if asked, one run kept apart."""
-        groups = defaultdict(list)
+        """Skip whole groups that a person or, if asked, one run kept apart.
+
+        Two closed or rejected items are never paired, so they cost no work.
+        """
+        active, settled = defaultdict(list), defaultdict(list)
         for item in sorted(members):
             if self.decided.get(item):
-                groups["decided", frozenset(self.decided[item])].append(item)
+                group = "decided", frozenset(self.decided[item])
             elif together:
-                groups["run", self.runs[item]].append(item)
+                group = "run", self.runs[item]
             else:
-                groups["item", item].append(item)
-        groups = list(groups.items())
-        for index, ((kind, mask), left) in enumerate(groups):
+                group = "item", self.target[item]
+            (settled if item in self.settled else active)[group].append(item)
+        groups = [*active.items(), *settled.items()]
+        for index, ((kind, mask), left) in enumerate(groups[: len(active)]):
             for (other, second_mask), right in groups[index + 1 :]:
-                if kind == other == "run" and mask & second_mask:
+                if kind == other != "item" and mask & second_mask:
                     yield None, None
                     continue
                 for first in left:

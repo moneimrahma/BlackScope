@@ -24,6 +24,7 @@ from . import (
 )
 from .advisory import explain
 from .policy import Denied, encode, require
+from .storage import WRITTEN
 
 # Command groups from other modules, one line each: (heading, name, register).
 # register(commands) adds its parser and calls set_defaults(run=function(args)).
@@ -612,6 +613,7 @@ def execute(args):
 
 def main(argv=None):
     args, before = None, None
+    WRITTEN.clear()
     with stoppable() as received:
         try:
             args = parse(argv)

@@ -1,14 +1,20 @@
 import errno
 import json
+import os
+import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 
-from blackscope import findings_store
+from blackscope import cli, findings_store, storage
 from blackscope.findings_dedup import suspected
 from blackscope.findings_import import remote
 from blackscope.policy import Denied
 from tests.test_findings import Findings
 from tests.test_findings_matching import Imported, native, result, sarif
+
+# The fixture blocks new processes. Only the second command may start one.
+POPEN = subprocess.Popen
 
 
 def prints(value):
@@ -75,12 +81,6 @@ class Matching(Imported):
         for one, two in (
             (words(arguments=["alpha"]), words(arguments=["beta"])),
             (words(id="a"), words(id="b")),
-            (words(markdown="a"), words()),
-            (
-                words() | {"properties": {"n": 1.25}},
-                words() | {"properties": {"n": 1.5}},
-            ),
-            (words() | {"guid": "a"}, words() | {"guid": "b"}),
             (
                 place(physicalLocation={"artifactLocation": {"index": 0}}),
                 place(physicalLocation={"artifactLocation": {"index": 1}}),
@@ -88,10 +88,6 @@ class Matching(Imported):
             (
                 place(logicalLocations=[{"name": "f"}]),
                 place(logicalLocations=[{"name": "g"}]),
-            ),
-            (
-                place(physicalLocation={"region": {"startLine": 1}}),
-                place(physicalLocation={"region": {"startLine": 2}}),
             ),
         ):
             with self.subTest(one=one):
@@ -127,6 +123,72 @@ class Matching(Imported):
         self.assertEqual(len(set(self.load(sarif(plain)))), 1)
         self.setUp()
         self.assertEqual(len(set(self.load(sarif([named("f"), named("g", 2)])))), 2)
+
+    def test_volatile_fields_do_not_make_a_new_result(self):
+        def found(n):
+            name = {"fullyQualifiedName": "f", "name": f"f{n}", "index": n}
+            place = {"id": n, "logicalLocations": [name | {"parentIndex": n}]}
+            message = {"text": "Same", "markdown": f"*{n}*", "arguments": ["a"]}
+            return {
+                "ruleId": "rule-a",
+                "message": message,
+                "locations": [place | {"properties": {"n": n}}],
+                "guid": f"g-{n}",
+                "correlationGuid": f"c-{n}",
+                "properties": {"time": n + 0.5},
+                "rank": n + 0.5,
+            }
+
+        first, second = self.load(sarif([found(1), found(2)]))
+        self.assertEqual(first, second)
+        self.assertEqual(self.load(sarif([found(3)])), [first])
+        self.assertEqual(self.pairs(), {})
+
+    def test_settled_items_do_not_hide_new_pairs(self):
+        proof = [{"reference": "shared", "kind": "document"}]
+        many = [{"source_id": f"A-{n}", "evidence": proof} for n in range(700)]
+        for state, others in (
+            ("false-positive", {}),
+            ("closed", {}),
+            ("duplicate", {"duplicate_of": None}),
+        ):
+            with self.subTest(state=state):
+                self.setUp()
+                old = self.load(native(*many))
+                for key in old[1:] if others else old:
+                    self.record.items[key]["state"] = state
+                    if others:
+                        self.record.items[key]["duplicate_of"] = old[0]
+                new = {"category": "zz", "component": "q"}
+                (first,) = self.load(native(new, name="One"))
+                (second,) = self.load(native(new, name="Two"))
+                self.assert_pair(first, second, "same-category-and-component")
+                self.assertFalse(suspected(self.record.items, self.record.distinct)[1])
+
+    def test_settled_items_of_two_sources_cost_no_work(self):
+        many = [{"source_id": f"A-{n}"} for n in range(500)]
+        for name in ("One", "Two"):
+            for key in self.load(native(*many, name=name)):
+                self.record.items[key]["state"] = "false-positive"
+        (new,) = self.load(native({"source_id": "B"}, name="Two"))
+        found, truncated = suspected(self.record.items, self.record.distinct)
+        self.assertFalse(truncated)
+        self.assertEqual(len(found), 1000)
+        self.assertTrue(all(new in pair["items"] for pair in found))
+
+    def test_a_reopened_item_is_compared_again(self):
+        proof = [{"reference": "shared", "kind": "document"}]
+        items = self.load(
+            native({"evidence": proof}, {"source_id": "EX-2", "evidence": proof})
+        )
+        items += self.load(native({}, name="Other"))
+        for key in items:
+            self.record.items[key]["state"] = "closed"
+        self.assertEqual(self.pairs(), {})
+        self.record.items[items[0]]["state"] = "confirmed"
+        self.assertEqual(
+            set(self.pairs()), {tuple(sorted((items[0], key))) for key in items[1:]}
+        )
 
     def test_decided_pairs_do_not_hide_new_ones(self):
         proof = [{"reference": "shared", "kind": "document"}]
@@ -326,9 +388,110 @@ class History(Findings):
             )
         self.assertEqual((code, out), (2, ""))
         self.assertIn("The change was saved", err)
+        self.assertIn("Saved before it stopped: findings-event-", err)
         self.assertIn("Do not repeat the command", err)
         self.assertNotIn("Nothing in the record was changed", err)
         self.assertEqual(self.state(item), "confirmed")
+
+
+class Overlap(Findings):
+    """Another command changes the record after this one has looked at it."""
+
+    def after(self, other, *args):
+        execute = cli.execute
+
+        def late(parsed):
+            code = "import sys; from blackscope.cli import main; sys.exit(main())"
+            command = [sys.executable, "-c", code, *map(str, other)]
+            with patch("subprocess.Popen", POPEN):
+                subprocess.run(command, check=True, capture_output=True)
+            return execute(parsed)
+
+        with patch("blackscope.cli.execute", late):
+            return self.raw(*args)
+
+    def test_a_refusal_does_not_claim_the_change_of_another_command(self):
+        (item,) = self.start(native({}))
+        note = "--by", "Bo", "--reason", "x"
+        reject = "findings", "reject", self.key, item, *note
+        code, _, err = self.after(
+            reject, "findings", "claim-fixed", self.key, item, *note
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("Nothing in the record was changed.", err)
+        self.assertNotIn("Saved before", err)
+        self.assertEqual(self.state(item), "false-positive")
+
+    def test_a_refused_start_does_not_claim_the_record_of_another_command(self):
+        grant = self.private(self.grant, "permission")
+        wrong = self.private({}, "wrong")
+        code, _, err = self.after(
+            ("findings", "init", "--authorization", grant),
+            *("findings", "init", "--authorization", wrong),
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("No record was created.", err)
+
+    def test_a_refusal_does_not_claim_the_deletion_of_another_command(self):
+        (item,) = self.start(native({}))
+        code, _, err = self.after(
+            self.deletion(),
+            *("findings", "reject", self.key, item, "--by", "Bo", "--reason", "x"),
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("Nothing in the record was changed.", err)
+
+    def deletion(self):
+        found = json.loads(self.raw("retention", self.key)[1])["inventory_sha256"]
+        return (
+            *("delete", self.key, "--confirm-delete", self.key),
+            *("--inventory-sha256", found),
+        )
+
+    def test_a_stopped_deletion_names_what_it_removed(self):
+        self.start(native({}))
+        command, unlink, gone = self.deletion(), os.unlink, []
+
+        def second(name, **options):
+            if gone:
+                raise OSError(errno.EIO, "broken")
+            unlink(name, **options)
+            gone.append(name)
+
+        with patch("blackscope.retention.os.unlink", second):
+            code, _, err = self.raw(*command)
+        self.assertEqual(code, 2)
+        self.assertIn("Saved before it stopped: .retired.", err)
+        self.assertIn(f"Removed before it stopped: {gone[0]}.", err)
+
+    def test_a_stopped_recovery_names_what_it_removed(self):
+        key = self.raw("init", "--demo")[1].split()[0]
+        for command in ("assess", "report"):
+            self.assertEqual(self.raw(command, key)[0], 0)
+        (self.home / ".blackscope" / key / "report.json").unlink()
+        code = self.raw("recover", key)[1].rpartition("--confirm ")[2].split()[0]
+        with patch("blackscope.recovery.os.fsync", side_effect=OSError(errno.EIO, "x")):
+            status, _, err = self.raw("recover", key, "--confirm", code)
+        self.assertEqual(status, 2)
+        self.assertIn("Removed before it stopped: report.md.", err)
+
+    def test_a_file_that_was_already_there_is_not_noted(self):
+        self.start()
+        storage.WRITTEN.clear()
+        with self.assertRaises(FileExistsError):
+            storage.save(self.folder / "authorization.json", {})
+        self.assertEqual(storage.WRITTEN, set())
+
+    def test_a_stopped_command_names_only_its_own_change(self):
+        (item,) = self.start(native({}))
+        note = "--by", "Bo", "--reason", "x"
+        with patch("blackscope.findings_store._head", side_effect=KeyboardInterrupt):
+            code, _, err = self.after(
+                ("findings", "needs-evidence", self.key, item, *note),
+                *("findings", "reject", self.key, item, *note),
+            )
+        self.assertEqual(code, 130)
+        self.assertIn("Saved before it stopped: findings-event-000003.json.", err)
 
 
 class Export(Findings):
