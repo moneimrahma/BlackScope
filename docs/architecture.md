@@ -68,6 +68,7 @@ Each rule below was broken on purpose, one at a time. The named test then failed
 | Recovery does only what was shown | `recovery.recover` | `test_recovery`: `test_plan_is_bound_to_the_record_and_waits_for_other_commands` |
 | Deletion matches the inspected inventory | `retention.delete` | `test_retention`: `test_confirmation_binds_one_current_inventory` |
 | `--unverified` covers only your own recognized files | `retention.unverified` | `test_cli`: `test_unverified_never_covers_the_wrong_record_or_unsafe_files` |
+| No file that names another record is deleted | `recovery.names_record` | `test_cli`: `test_unverified_refuses_when_any_file_names_another_record`; `test_recovery`: `test_recovery_never_removes_evidence_of_another_record` |
 | Imported text is redacted before it is stored | `findings_redact` | `test_findings`: `test_no_supported_class_survives_in_any_field` |
 | Only the documented state changes are possible | `findings_state.TRANSITIONS` | `test_findings`: `test_every_transition_and_every_refusal` |
 | Closing needs another name and new evidence | `findings_state` | `test_findings`: `test_example_from_import_to_independent_closure` |
