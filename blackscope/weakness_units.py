@@ -1270,7 +1270,7 @@ class Body:
                 if isinstance(self.test(one), Call):
                     self.call_result(self.test(one), value, holds)
                     if holds:
-                        self.within(self.test(one))
+                        self.in_folder(self.test(one))
                 if holds and self.visitors(value):
                     continue  # the visitor chooses both sides
                 if holds and isinstance(one, Attr) and one.name == "parent":
@@ -1289,7 +1289,7 @@ class Body:
         if len(fixed) == 1 and (one := next(iter(fixed))) in (True, False, None):
             self.assume(node, holds == bool(one))
 
-    def within(self, node):
+    def in_folder(self, node):
         """commonpath([folder, place]) == folder: the place is in the folder."""
         if (dotted(node.func) or "").rpartition(".")[2] == "commonpath" and node.args:
             for item in getattr(node.args[0], "items", ()):

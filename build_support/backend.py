@@ -133,6 +133,7 @@ MODULES = {
         "weakness_platforms",
         "weakness_python",
         "weakness_python_calls",
+        "weakness_python_files",
         "weakness_python_objects",
         "weakness_python_rules",
         "weakness_recommend",
