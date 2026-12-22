@@ -1137,6 +1137,10 @@ class Objects(unittest.TestCase):
         uses = crypto_python.analyze("a.py", code.encode()).uses
         told = {u.algorithm: crypto_flow.ANY_OBJECT in (u.note or "") for u in uses}
         self.assertEqual(told, {"SHA-1": False, "RSA": True})
+        code = "import jwt\nclass P:\n def __init__(self,a): self.a=a\n def r(self): jwt.decode(t,k,algorithms=self.a)\nP(['HS256'])\nP(['RS256'])"
+        uses = crypto_python.analyze("a.py", code.encode()).uses
+        told = [crypto_flow.ANY_OBJECT in (u.note or "") for u in uses]
+        self.assertEqual(told, [True, True])
 
     def test_a_plain_name_gets_no_note_about_objects(self):
         code = "class P:\n def __init__(self,x): self.k='md5' if x else 'sha256'\n def run(self): new(self.k)\ndef f(x):\n k='sha256'\n if x: k='md5'\n new(k)"
@@ -1224,6 +1228,11 @@ class Objects(unittest.TestCase):
                 "last in last",
                 "k='md5'\ntry: go()\nfinally:\n try: go()\n finally:\n  try: go()\n  finally:\n   try: go()\n   finally:\n    try: k='sha1'\n    finally:\n     go()\n     k='sha384'\nnew(k)",
                 "18 SHA-2",
+            ),
+            (
+                "object changed after its return",
+                "class P:\n def __init__(self): self.k='sha256'\ndef mk(a,b):\n p=P()\n try:\n  if a: return p\n  go()\n finally:\n  if b: return None\n  p.k='md5'\n return None\nnew(mk(1,0).k)",
+                "16 MD5",
             ),
             (
                 "return in a deep last",
@@ -1410,6 +1419,13 @@ class Hostile(unittest.TestCase):
         ):
             scan("import hashlib\n" + text)
         self.assertLess(time.process_time() - start, 20)
+
+    def test_many_returns_take_bounded_time(self):
+        code = "import hashlib\ndef f(x):\n k='md5'\n" + " if x: return k\n" * 20_000
+        start = time.process_time()
+        found, _, _, problem = scan(f"{code} hashlib.new(k)\n")
+        self.assertLess(time.process_time() - start, 8)
+        self.assertEqual(([entry[1] for entry in found], problem), (["MD5"], None))
 
     def test_a_list_that_grows_in_branches_is_read_once(self):
         for step, problem in (
