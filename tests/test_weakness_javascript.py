@@ -299,6 +299,39 @@ class Inside(Flow):
             ("open-redirect", "login.tsx", 17),
         )
 
+    def test_places_of_arguments(self):
+        self.check(
+            {
+                "a.js": (
+                    f"{EXPRESS}const {{ db }} = require('./elsewhere')\n"
+                    "const find = (a, b) => db.query(`SELECT * FROM t WHERE a = '${a}'`, [b])\n"
+                    "const run = async (...args) => first({ a: () => find(...args) })\n"
+                    "const first = (ways) => ways.a()\n"
+                    "const second = (a, ...rest) => db.query('SELECT ' + rest[1])\n"
+                    "const joined = (...parts) => db.query('SELECT ' + parts.join(' '))\n"
+                    "app.get('/a', (req) => run('x', req.query.a))\n"
+                    "app.get('/b', (req) => second(req.query.a, req.query.b, 'x'))\n"
+                    "app.get('/c', () => joined('x', 'y'))\n"
+                )
+            }
+        )
+        self.check(
+            {
+                "a.js": (
+                    f"{EXPRESS}const {{ db }} = require('./elsewhere')\n"
+                    "const find = (a, b) => db.query(`SELECT * FROM t WHERE a = '${a}'`, [b])\n"
+                    "const run = async (...args) => first({ a: () => find(...args) })\n"
+                    "const first = (ways) => ways.a()\n"
+                    "const second = (a, ...rest) => db.query('SELECT ' + rest[1])\n"
+                    "const joined = (...parts) => db.query('SELECT ' + parts.join(' '))\n"
+                    "app.get('/a', (req) => run(req.query.a, 'x'))\n"
+                    "app.get('/b', (req) => second('x', 'x', req.query.b))\n"
+                    "app.get('/c', (req) => joined('x', req.query.b))\n"
+                )
+            },
+            *(("sql-injection", "a.js", line) for line in (4, 7, 8)),
+        )
+
     def test_modules_that_are_called(self):
         routes = (
             "module.exports = function (web, db) {\n"
