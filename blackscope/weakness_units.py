@@ -52,6 +52,7 @@ from .weakness_code import (
     Logic,
     Not,
     Pattern,
+    Results,
     Spread,
     Tagged,
     children,
@@ -478,10 +479,10 @@ class Body:
         if self.unit.returns and self.unit.id not in self.unit.lines:
             self.unit.lines[self.unit.id] = node.line
         if node.value is not None:
-            last = value
-            if isinstance(node.value, Group) and node.value.items:
-                # Of several results the last one says whether it went well.
-                last = read(value, str(len(node.value.items) - 1))
+            last, said = value, node.value
+            if isinstance(said, Results) and said.items:
+                last = read(value, str(len(said.items) - 1))
+                said = said.items[-1]
             always = next(iter(constants(last)), None) if len(last) == 1 else None
             if isinstance(always, bool):
                 self.results[always].append(self.env)
@@ -489,7 +490,7 @@ class Body:
                 before = self.env
                 for result in (True, False):
                     self.env = dict(before)
-                    self.assume(node.value, result)
+                    self.assume(said, result)
                     self.results[result].append(self.env)
                 self.env = before
         self.exits.append(self.env)
@@ -1148,6 +1149,7 @@ VALUES = {
     Attr: Body._attr,
     Index: Body._index,
     Group: Body._group,
+    Results: Body._group,
     Table: Body._table,
     Either: Body._either,
     Logic: Body._logic,
