@@ -133,6 +133,7 @@ WRITTEN = ("const", "unit", "class", "new", "name", "schema", "pattern", "module
 CARRIES = frozenset(("input", "param", "unit"))
 CLEAN = Clean()
 # x.startsWith("/") && !x.startsWith("//")
+OWN_SIGN = re.compile(r"\.(?:hash|search)$")
 PARTNERS = ("redirect_uri",), ("redirectUri",)  # what OAuth calls it
 SLASHED = frozenset(("raw", "query", "body", "field", "input"))
 CALLED = "()"  # in the path of a parameter: what it gives if it is called
@@ -2463,6 +2464,8 @@ class Flow:
             return
         if sink.part == HOST and base[1] in ("place", "raw", "own"):
             return  # the own address, or its path, which begins with a slash
+        if sink.part == HOST and exact and not path and OWN_SIGN.search(str(base[3])):
+            return  # it begins with # or ?
         if sink.part == HOST and lead == "/" and base[1] not in SLASHED:
             return  # a part of a path holds no slash of its own
         if sink.rule == "open-redirect" and SIGNED in clean:

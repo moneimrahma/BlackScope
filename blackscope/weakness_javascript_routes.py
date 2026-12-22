@@ -12,7 +12,7 @@ from .weakness_units import DOUBT, EVERY, NOTHING, read
 
 ALWAYS = frozenset(("*", TEXT))
 PARTS = ("body", "query", "params")
-MAX_STEPS = 8
+MAX_STEPS = 60
 MAX_BEFORE = 24
 # Names of functions that may refuse a request because of what it holds.
 CHECKING = re.compile(
@@ -35,45 +35,54 @@ class Routes:
         self.found = {}  # {unit of a handler: [what runs before it, for each route]}
         self.files = {}  # {file: what runs before all of its routes}
         self.touched = {}
+        self.known = {}
         self.collect()
 
     # Functions behind a value, as far as it is written down
 
-    def ends(self, owner, item, depth=0):
+    def ends(self, owner, item):
         """(unit, item) for each function or call that an argument stands for."""
-        at, base, path, *_ = item
-        if depth > MAX_STEPS:
+        key = owner.id, item[1], item[2]
+        if key not in self.known:
+            self.known[key] = [*self.behind(owner, item, set())]
+        return self.known[key]
+
+    def behind(self, owner, item, seen):
+        _, base, path, *_ = item
+        key = owner.id, base, path
+        if key in seen or len(seen) > MAX_STEPS:
             return
+        seen.add(key)
         flow = self.flow
         if base[0] == "unit" or base[0] in ("param", "input"):
             yield owner, item
         elif base[0] == "var":
             maker = flow.units[base[1]]
-            yield from self.parts(maker, maker.vars.get(base[2], ()), path, depth)
+            yield from self.parts(maker, maker.vars.get(base[2], ()), path, seen)
         elif base[0] == "name" and isinstance(base[1], str):
             target = flow.resolve(owner, ".".join((base[1], *path)))
             facts = target and target.path and flow.files.get(target.path)
             if not facts:
                 yield owner, item
                 return
-            yield from self.member(facts, target.name, depth)
+            yield from self.member(facts, target.name, seen)
         elif base[0] == "call" and base[1] in flow.units:
             site = flow.units[base[1]].sites[base[2]]
             path_ = self.required(owner, site)
             if path_ is not None:
-                yield from self.member(flow.files[path_], ".".join(path), depth)
+                yield from self.member(flow.files[path_], ".".join(path), seen)
             else:
                 made = self.method(owner, site, path)
                 yield owner, made or item
 
-    def parts(self, owner, values, path, depth):
+    def parts(self, owner, values, path, seen):
         for key in path:
             values = read(values, key)
         for one in sorted(values, key=repr):
             if len(one[0]) < 2:  # also the entries of a list
-                yield from self.ends(owner, one, depth + 1)
+                yield from self.behind(owner, one, seen)
 
-    def member(self, facts, name, depth):
+    def member(self, facts, name, seen):
         """What a file gives under this name."""
         first = facts.units[0]
         if name in facts.names:
@@ -81,7 +90,7 @@ class Routes:
             return
         head, *rest = name.split(".") if name else [""]
         if head and head in first.vars:
-            yield from self.parts(first, first.vars[head], rest, depth)
+            yield from self.parts(first, first.vars[head], rest, seen)
             return
         for outer, path in (("module", ("exports", head)), ("exports", (head,))):
             path = tuple(key for key in (*path, *rest) if key and key != "default")
@@ -90,7 +99,7 @@ class Routes:
                 values = read(values, key)
             values = [e for e in values if e[1] not in (("name", outer),)]
             if values:
-                yield from self.parts(first, values, (), depth)
+                yield from self.parts(first, values, (), seen)
                 return
 
     def required(self, owner, site):
@@ -116,9 +125,13 @@ class Routes:
                 return (), ("unit", (target.path, number)), ()
         return None
 
-    def functions(self, owner, item, depth=0):
+    def functions(self, owner, item, depth=0, seen=None):
         """The units that run for an argument, through wrappers around a handler."""
-        for maker, one in self.ends(owner, item, depth):
+        seen = set() if seen is None else seen
+        for maker, one in self.ends(owner, item):
+            if (maker and maker.id, one[1:3]) in seen:
+                continue
+            seen.add((maker and maker.id, one[1:3]))
             if one[1][0] == "unit" and not one[2]:
                 yield one[1][1]
             elif one[1][0] == "call" and depth < 3:
@@ -128,7 +141,7 @@ class Routes:
                     values = [self.flow.object(site)]
                 for value in values:
                     for inner in sorted(value, key=repr):
-                        yield from self.functions(maker, inner, depth + 1)
+                        yield from self.functions(maker, inner, depth + 1, seen)
                 for made in self.made(maker, site):
                     yield made
 

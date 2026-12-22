@@ -403,6 +403,19 @@ class Express(Flow):
             ("path-traversal", "a.ts", 14),
         )
 
+    def test_a_hash_stays_on_the_page(self):
+        self.check(
+            {
+                "a.ts": (
+                    "const hash = window.location.hash\n"
+                    "if (hash.startsWith('#row-')) window.location.replace(hash)\n"
+                    "window.location.replace(window.location.search)\n"
+                    "window.location.replace(window.location.hash.slice(1))\n"
+                )
+            },
+            ("open-redirect", "a.ts", 4),
+        )
+
     def test_the_key_in_a_map_is_not_its_value(self):
         self.handler(
             "const { id, name } = req.body\n"
