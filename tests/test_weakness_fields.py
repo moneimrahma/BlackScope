@@ -1,0 +1,1389 @@
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+from blackscope import weakness_scan
+
+DECIDES, EXPOSED, UPLOAD = "client-decides", "private-data-exposed", "unsafe-upload"
+
+PRISMA = """
+model User {
+  id           String  @id @default(cuid())
+  email        String  @unique
+  name         String?
+  passwordHash String
+  role         Role    @default(USER)
+  notes        Note[]
+}
+model Note {
+  id      String @id
+  title   String
+  body    String
+  ownerId String
+  owner   User   @relation(fields: [ownerId], references: [id])
+}
+model Product {
+  id    String @id
+  name  String
+  price Int
+}
+enum Role {
+  USER
+  ADMIN
+}
+"""
+PRISMA_CLIENT = """
+import { PrismaClient } from "@prisma/client";
+export const db = new PrismaClient();
+"""
+AUTH = """
+import { getServerSession } from "next-auth";
+export async function currentUser() {
+  const session = await getServerSession();
+  if (!session?.user) throw new Error("no session");
+  return session.user;
+}
+"""
+NEXT = {"prisma/schema.prisma": PRISMA, "lib/db.ts": PRISMA_CLIENT, "lib/auth.ts": AUTH}
+
+MONGOOSE_USER = """
+const mongoose = require("mongoose");
+const userSchema = new mongoose.Schema({
+  name: String,
+  email: { type: String, unique: true },
+  password: { type: String, required: true },
+  isAdmin: { type: Boolean, default: false },
+});
+module.exports = mongoose.model("User", userSchema);
+"""
+
+SQLALCHEMY = """
+from sqlalchemy import Boolean, Column, Integer, String
+from sqlalchemy.orm import declarative_base
+
+Base = declarative_base()
+
+
+class User(Base):
+    __tablename__ = "users"
+    id = Column(Integer, primary_key=True)
+    email = Column(String, unique=True)
+    name = Column(String)
+    hashed_password = Column(String)
+    is_admin = Column(Boolean, default=False)
+"""
+
+DJANGO = """
+from django.contrib.auth.models import AbstractUser
+from django.db import models
+
+
+class Member(AbstractUser):
+    nickname = models.CharField(max_length=40)
+    api_token = models.CharField(max_length=64)
+    is_editor = models.BooleanField(default=False)
+
+
+class Note(models.Model):
+    title = models.CharField(max_length=80)
+    owner = models.ForeignKey(Member, on_delete=models.CASCADE)
+"""
+
+
+def scan(files):
+    with tempfile.TemporaryDirectory() as folder:
+        for path, text in files.items():
+            target = Path(folder, path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(textwrap.dedent(text).lstrip("\n"), encoding="utf-8")
+        return weakness_scan.scan(folder)
+
+
+class Case(unittest.TestCase):
+    def found(self, base, path, text, *expected):
+        """expected: (class, certainty, line) for each result, in any order."""
+        result = scan({**base, path: text})
+        self.assertEqual(result["failed"], [])
+        mine = [
+            (entry["class"], entry["certainty"], entry["line"])
+            for entry in result["entries"]
+            if entry["class"] in (DECIDES, EXPOSED, UPLOAD)
+        ]
+        self.assertEqual(sorted(mine), sorted(expected), result["entries"])
+
+
+class Next(Case):
+    def test_whole_body_in_a_route_handler(self):
+        self.found(
+            NEXT,
+            "app/api/me/route.ts",
+            """
+            import { NextResponse } from "next/server";
+            import { db } from "@/lib/db";
+            import { currentUser } from "../../../lib/auth";
+            export async function PATCH(request: Request) {
+              const user = await currentUser();
+              const data = await request.json();
+              await db.user.update({ where: { id: user.id }, data });
+              return NextResponse.json({ ok: true });
+            }
+            """,
+            (DECIDES, "found", 7),
+        )
+
+    def test_spread_body(self):
+        self.found(
+            NEXT,
+            "app/api/notes/route.ts",
+            """
+            import { db } from "../../../lib/db";
+            import { currentUser } from "../../../lib/auth";
+            export async function POST(request: Request) {
+              const user = await currentUser();
+              const body = await request.json();
+              const note = await db.note.create({ data: { ownerId: user.id, ...body } });
+              return Response.json(note);
+            }
+            """,
+            (DECIDES, "found", 6),
+        )
+
+    def test_owner_set_after_the_spread_is_silent(self):
+        self.found(
+            NEXT,
+            "app/api/notes/route.ts",
+            """
+            import { db } from "../../../lib/db";
+            import { currentUser } from "../../../lib/auth";
+            export async function POST(request: Request) {
+              const user = await currentUser();
+              const body = await request.json();
+              const note = await db.note.create({ data: { ...body, id: undefined, ownerId: user.id } });
+              return Response.json(note);
+            }
+            """,
+        )
+
+    def test_schema_with_named_fields_is_silent(self):
+        self.found(
+            NEXT,
+            "app/api/me/route.ts",
+            """
+            import { z } from "zod";
+            import { db } from "../../../lib/db";
+            import { currentUser } from "../../../lib/auth";
+            const Profile = z.object({ name: z.string().max(80) });
+            export async function PATCH(request: Request) {
+              const user = await currentUser();
+              const data = Profile.parse(await request.json());
+              await db.user.update({ where: { id: user.id }, data });
+              return Response.json({ ok: true });
+            }
+            """,
+        )
+
+    def test_schema_with_a_role(self):
+        self.found(
+            NEXT,
+            "app/api/me/route.ts",
+            """
+            import { z } from "zod";
+            import { db } from "../../../lib/db";
+            import { currentUser } from "../../../lib/auth";
+            const Profile = z.object({ name: z.string(), role: z.enum(["USER", "ADMIN"]) });
+            export async function PATCH(request: Request) {
+              const user = await currentUser();
+              const result = Profile.safeParse(await request.json());
+              if (!result.success) return Response.json({}, { status: 400 });
+              await db.user.update({ where: { id: user.id }, data: result.data });
+              return Response.json({ ok: true });
+            }
+            """,
+            (DECIDES, "found", 9),
+        )
+
+    def test_role_from_a_server_action(self):
+        self.found(
+            NEXT,
+            "app/profile/actions.ts",
+            """
+            "use server";
+            import { db } from "../../lib/db";
+            import { currentUser } from "../../lib/auth";
+            export async function save(form: FormData) {
+              const user = await currentUser();
+              await db.user.update({
+                where: { id: user.id },
+                data: { name: String(form.get("name")), role: form.get("role") as any },
+              });
+            }
+            """,
+            (DECIDES, "found", 6),
+        )
+
+    def test_role_set_by_an_administrator_is_silent(self):
+        self.found(
+            NEXT,
+            "app/admin/actions.ts",
+            """
+            "use server";
+            import { db } from "../../lib/db";
+            import { currentUser } from "../../lib/auth";
+            export async function setRole(id: string, form: FormData) {
+              const user = await currentUser();
+              if (user.role !== "ADMIN") throw new Error("not allowed");
+              await db.user.update({ where: { id }, data: { role: form.get("role") as any } });
+            }
+            """,
+        )
+
+    def test_whole_record_in_an_answer(self):
+        self.found(
+            NEXT,
+            "app/api/users/route.ts",
+            """
+            import { db } from "../../../lib/db";
+            export async function GET() {
+              const users = await db.user.findMany();
+              return Response.json(users);
+            }
+            """,
+            (EXPOSED, "found", 4),
+        )
+
+    def test_included_record_in_an_answer(self):
+        self.found(
+            NEXT,
+            "app/api/notes/route.ts",
+            """
+            import { db } from "../../../lib/db";
+            export async function GET() {
+              const notes = await db.note.findMany({ include: { owner: true } });
+              return Response.json(notes);
+            }
+            """,
+            (EXPOSED, "found", 4),
+        )
+
+    def test_selected_columns_are_silent(self):
+        self.found(
+            NEXT,
+            "app/api/users/route.ts",
+            """
+            import { db } from "../../../lib/db";
+            export async function GET() {
+              const users = await db.user.findMany({ select: { id: true, name: true } });
+              const one = await db.user.findFirst();
+              const { passwordHash, ...rest } = one!;
+              const left = await db.user.findFirst({ omit: { passwordHash: true } });
+              return Response.json({ users, rest, left, count: users.length });
+            }
+            """,
+        )
+
+    def test_pages_api(self):
+        self.found(
+            NEXT,
+            "pages/api/user.ts",
+            """
+            import type { NextApiRequest, NextApiResponse } from "next";
+            import { db } from "../../lib/db";
+            export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+              const user = await db.user.findUnique({ where: { id: String(req.query.id) } });
+              res.status(200).json({ user });
+            }
+            """,
+            (EXPOSED, "found", 5),
+        )
+
+    def test_record_given_to_the_page(self):
+        self.found(
+            NEXT,
+            "pages/profile.tsx",
+            """
+            import { db } from "../lib/db";
+            export async function getServerSideProps({ query }) {
+              const user = await db.user.findUnique({ where: { id: query.id } });
+              return { props: { user } };
+            }
+            export default function Page({ user }) { return <p>{user.name}</p>; }
+            """,
+            (EXPOSED, "found", 4),
+        )
+
+    def test_price_from_the_visitor(self):
+        self.found(
+            NEXT,
+            "app/api/checkout/route.ts",
+            """
+            import Stripe from "stripe";
+            const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);
+            export async function POST(request: Request) {
+              const { items } = await request.json();
+              const session = await stripe.checkout.sessions.create({
+                mode: "payment",
+                line_items: items.map((item) => ({
+                  quantity: item.quantity,
+                  price_data: {
+                    currency: "eur",
+                    unit_amount: item.price * 100,
+                    product_data: { name: item.name },
+                  },
+                })),
+                success_url: "https://shop.example/thanks",
+              });
+              return Response.json({ url: session.url });
+            }
+            """,
+            (DECIDES, "found", 5),
+        )
+
+    def test_price_from_the_database_is_silent(self):
+        self.found(
+            NEXT,
+            "app/api/checkout/route.ts",
+            """
+            import Stripe from "stripe";
+            import { db } from "../../../lib/db";
+            const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);
+            export async function POST(request: Request) {
+              const { productId, quantity } = await request.json();
+              const product = await db.product.findUnique({ where: { id: productId } });
+              const intent = await stripe.paymentIntents.create({
+                amount: product!.price * Math.max(1, quantity),
+                currency: "eur",
+              });
+              return Response.json({ secret: intent.client_secret });
+            }
+            """,
+        )
+
+
+class Drizzle(Case):
+    BASE = {
+        "db/schema.ts": """
+        import { boolean, integer, pgTable, serial, text } from "drizzle-orm/pg-core";
+        export const users = pgTable("users", {
+          id: serial("id").primaryKey(),
+          email: text("email").notNull(),
+          name: text("name"),
+          passwordHash: text("password_hash").notNull(),
+          isAdmin: boolean("is_admin").default(false),
+        });
+        """,
+        "db/index.ts": """
+        import { drizzle } from "drizzle-orm/node-postgres";
+        import * as schema from "./schema";
+        export const db = drizzle(process.env.DATABASE_URL!, { schema });
+        """,
+    }
+
+    def test_write_and_read(self):
+        self.found(
+            self.BASE,
+            "src/server.ts",
+            """
+            import { Hono } from "hono";
+            import { eq } from "drizzle-orm";
+            import { db } from "../db";
+            import { users } from "../db/schema";
+            const app = new Hono();
+            app.post("/users", async (c) => {
+              const body = await c.req.json();
+              await db.insert(users).values(body);
+              return c.json({ ok: true });
+            });
+            app.get("/users", async (c) => c.json(await db.select().from(users)));
+            app.get("/users/:id", async (c) => {
+              const user = await db.query.users.findFirst({ where: eq(users.id, Number(c.req.param("id"))) });
+              return c.json(user);
+            });
+            export default app;
+            """,
+            (DECIDES, "found", 8),
+            (EXPOSED, "found", 11),
+            (EXPOSED, "found", 14),
+        )
+
+    def test_chosen_columns_are_silent(self):
+        self.found(
+            self.BASE,
+            "src/server.ts",
+            """
+            import { Hono } from "hono";
+            import { db } from "../db";
+            import { users } from "../db/schema";
+            const app = new Hono();
+            app.post("/users", async (c) => {
+              const { name, email } = await c.req.json();
+              await db.insert(users).values({ name, email, passwordHash: "x" });
+              return c.json({ ok: true });
+            });
+            app.get("/users", async (c) =>
+              c.json(await db.select({ id: users.id, name: users.name }).from(users)));
+            app.get("/first", async (c) =>
+              c.json(await db.query.users.findFirst({ columns: { id: true, name: true } })));
+            export default app;
+            """,
+        )
+
+
+class Express(Case):
+    BASE = {"models/user.js": MONGOOSE_USER}
+
+    def test_update_and_answer(self):
+        self.found(
+            self.BASE,
+            "app.js",
+            """
+            const express = require("express");
+            const User = require("./models/user");
+            const auth = require("./auth");
+            const app = express();
+            app.use(express.json());
+            app.put("/me", auth, async (req, res) => {
+              await User.findByIdAndUpdate(req.user.id, req.body);
+              res.sendStatus(204);
+            });
+            app.get("/users/:id", async (req, res) => {
+              const user = await User.findById(req.params.id);
+              res.json(user);
+            });
+            """,
+            (DECIDES, "found", 7),
+            (EXPOSED, "found", 12),
+        )
+
+    def test_picked_fields_are_silent(self):
+        self.found(
+            self.BASE,
+            "app.js",
+            """
+            const express = require("express");
+            const _ = require("lodash");
+            const User = require("./models/user");
+            const auth = require("./auth");
+            const app = express();
+            app.put("/me", auth, async (req, res) => {
+              await User.findByIdAndUpdate(req.user.id, _.pick(req.body, ["name", "email"]));
+              res.sendStatus(204);
+            });
+            app.put("/name", auth, async (req, res) => {
+              const { name } = req.body;
+              await User.updateOne({ _id: req.user.id }, { $set: { name } });
+              res.sendStatus(204);
+            });
+            app.get("/users/:id", async (req, res) => {
+              const user = await User.findById(req.params.id).select("-password");
+              res.json(user);
+            });
+            """,
+        )
+
+    def test_controller_service_and_router(self):
+        files = {
+            **self.BASE,
+            "services/users.js": """
+            const User = require("../models/user");
+            exports.register = (fields) => User.create(fields);
+            exports.byId = async (id) => User.findById(id);
+            """,
+            "controllers/users.js": """
+            const service = require("../services/users");
+            exports.register = async (req, res) => {
+              const user = await service.register(req.body);
+              res.status(201).json({ id: user.id });
+            };
+            exports.show = async (req, res, next) => {
+              try {
+                const user = await service.byId(req.params.id);
+                res.json({ user });
+              } catch (error) {
+                next(error);
+              }
+            };
+            """,
+        }
+        self.found(
+            files,
+            "routes/users.js",
+            """
+            const router = require("express").Router();
+            const users = require("../controllers/users");
+            router.post("/", users.register);
+            router.get("/:id", users.show);
+            module.exports = router;
+            """,
+            (DECIDES, "found", 2),
+            (EXPOSED, "found", 9),
+        )
+
+    def test_password_in_the_log(self):
+        self.found(
+            self.BASE,
+            "app.js",
+            """
+            const app = require("express")();
+            app.post("/login", async (req, res) => {
+              const { email, password } = req.body;
+              console.log("login", email, password);
+              res.sendStatus(204);
+            });
+            """,
+            (EXPOSED, "found", 4),
+        )
+
+    def test_upload(self):
+        self.found(
+            self.BASE,
+            "app.js",
+            """
+            const express = require("express");
+            const multer = require("multer");
+            const app = express();
+            const storage = multer.diskStorage({
+              destination: "public/uploads",
+              filename: (req, file, done) => done(null, file.originalname),
+            });
+            const upload = multer({ storage, limits: { fileSize: 1000000 } });
+            app.post("/files", upload.single("file"), (req, res) => res.sendStatus(204));
+            """,
+            (UPLOAD, "found", 6),
+        )
+
+
+class Fastify(Case):
+    def test_update_and_answer(self):
+        self.found(
+            {"models/user.js": MONGOOSE_USER},
+            "server.js",
+            """
+            const fastify = require("fastify")();
+            const User = require("./models/user");
+            fastify.patch("/users/:id", async (request, reply) => {
+              await User.updateOne({ _id: request.params.id }, request.body);
+              return { ok: true };
+            });
+            fastify.get("/users/:id", async (request, reply) => {
+              const user = await User.findById(request.params.id);
+              return user;
+            });
+            fastify.get("/people", async (request, reply) => {
+              const users = await User.find();
+              reply.send(users);
+            });
+            """,
+            (DECIDES, "found", 4),
+            (EXPOSED, "found", 9),
+            (EXPOSED, "found", 13),
+        )
+
+    def test_schema_is_silent(self):
+        self.found(
+            {"models/user.js": MONGOOSE_USER},
+            "server.js",
+            """
+            const fastify = require("fastify")();
+            const User = require("./models/user");
+            const body = {
+              type: "object",
+              additionalProperties: false,
+              properties: { name: { type: "string" } },
+            };
+            fastify.patch("/users/:id", { schema: { body } }, async (request, reply) => {
+              await User.updateOne({ _id: request.params.id }, request.body);
+              return { ok: true };
+            });
+            """,
+        )
+
+
+class Supabase(Case):
+    BASE = {
+        "supabase/migrations/1_start.sql": """
+        create table profiles (
+          id uuid primary key references auth.users,
+          full_name text,
+          role text not null default 'member',
+          api_token text
+        );
+        """,
+        "lib/supabase.ts": """
+        import { createClient } from "@supabase/supabase-js";
+        export const admin = createClient(process.env.URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
+        """,
+    }
+
+    def test_write_and_read(self):
+        self.found(
+            self.BASE,
+            "app/api/profile/route.ts",
+            """
+            import { admin } from "../../../lib/supabase";
+            export async function PUT(request: Request) {
+              const { data: { user } } = await admin.auth.getUser();
+              const body = await request.json();
+              await admin.from("profiles").update(body).eq("id", user!.id);
+              return Response.json({ ok: true });
+            }
+            export async function GET() {
+              const { data } = await admin.from("profiles").select("*");
+              return Response.json(data);
+            }
+            """,
+            (DECIDES, "found", 5),
+            (EXPOSED, "check", 10),
+        )
+
+    def test_named_columns_are_silent(self):
+        self.found(
+            self.BASE,
+            "app/api/profile/route.ts",
+            """
+            import { admin } from "../../../lib/supabase";
+            export async function PUT(request: Request) {
+              const { data: { user } } = await admin.auth.getUser();
+              const { full_name } = await request.json();
+              await admin.from("profiles").update({ full_name }).eq("id", user!.id);
+              return Response.json({ ok: true });
+            }
+            export async function GET() {
+              const { data } = await admin.from("profiles").select("id, full_name");
+              return Response.json(data);
+            }
+            """,
+        )
+
+
+class Flask(Case):
+    BASE = {"models.py": SQLALCHEMY}
+
+    def test_write_and_read(self):
+        self.found(
+            self.BASE,
+            "app.py",
+            """
+            from flask import Flask, jsonify, request
+            from flask_login import current_user, login_required
+
+            from models import User, session
+
+            app = Flask(__name__)
+
+
+            @app.post("/register")
+            def register():
+                user = User(**request.get_json())
+                session.add(user)
+                session.commit()
+                return jsonify(id=user.id)
+
+
+            @app.put("/me")
+            @login_required
+            def me():
+                for key, value in request.json.items():
+                    setattr(current_user, key, value)
+                session.commit()
+                return "", 204
+
+
+            @app.get("/users/<int:key>")
+            def show(key):
+                user = User.query.get(key)
+                return jsonify({"email": user.email, "hash": user.hashed_password})
+            """,
+            (DECIDES, "found", 11),
+            (DECIDES, "found", 21),
+            (EXPOSED, "found", 29),
+        )
+
+    def test_named_fields_are_silent(self):
+        self.found(
+            self.BASE,
+            "app.py",
+            """
+            from flask import Flask, jsonify, request
+            from flask_login import current_user, login_required
+
+            from models import User, session
+
+            app = Flask(__name__)
+            ALLOWED = {"name", "email"}
+
+
+            @app.post("/register")
+            def register():
+                data = request.get_json()
+                user = User(email=data["email"], name=data.get("name"))
+                session.add(user)
+                session.commit()
+                return jsonify(id=user.id)
+
+
+            @app.put("/me")
+            @login_required
+            def me():
+                for key, value in request.json.items():
+                    if key in ALLOWED:
+                        setattr(current_user, key, value)
+                session.commit()
+                return "", 204
+            """,
+        )
+
+    def test_upload(self):
+        self.found(
+            {},
+            "app.py",
+            """
+            import os
+            import uuid
+
+            from flask import Flask, request
+            from werkzeug.utils import secure_filename
+
+            app = Flask(__name__)
+            app.config["MAX_CONTENT_LENGTH"] = 5_000_000
+            ALLOWED = {"png", "jpg"}
+
+
+            @app.post("/bad")
+            def bad():
+                file = request.files["file"]
+                file.save(os.path.join("static/uploads", secure_filename(file.filename)))
+                return "", 204
+
+
+            @app.post("/good")
+            def good():
+                file = request.files["file"]
+                ending = file.filename.rsplit(".", 1)[-1].lower()
+                if ending not in ALLOWED:
+                    return "", 400
+                file.save(os.path.join("static/uploads", f"{uuid.uuid4()}.{ending}"))
+                return "", 204
+            """,
+            (UPLOAD, "found", 15),
+        )
+
+
+class FastApi(Case):
+    BASE = {"models.py": SQLALCHEMY}
+
+    def test_body_model_with_a_role(self):
+        self.found(
+            self.BASE,
+            "main.py",
+            """
+            from fastapi import Depends, FastAPI
+            from pydantic import BaseModel
+            from sqlalchemy.orm import Session
+
+            from models import User
+            from database import get_db
+
+            app = FastAPI()
+
+
+            class UserIn(BaseModel):
+                email: str
+                name: str
+                is_admin: bool = False
+
+
+            class UserOut(BaseModel):
+                id: int
+                email: str
+
+
+            @app.post("/users", response_model=UserOut)
+            def create(data: UserIn, db: Session = Depends(get_db)):
+                user = User(**data.model_dump())
+                db.add(user)
+                db.commit()
+                return user
+
+
+            @app.get("/users")
+            def everybody(db: Session = Depends(get_db)):
+                return db.query(User).all()
+
+
+            @app.get("/safe", response_model=list[UserOut])
+            def safe(db: Session = Depends(get_db)):
+                return db.query(User).all()
+            """,
+            (DECIDES, "found", 24),
+            (EXPOSED, "found", 32),
+        )
+
+    def test_annotated_users_and_aliases(self):
+        self.found(
+            {
+                **self.BASE,
+                "deps.py": """
+                from typing import Annotated
+                from fastapi import Depends
+                from models import User
+
+                def current_user() -> User: ...
+                def current_superuser() -> User: ...
+
+                CurrentUser = Annotated[User, Depends(current_user)]
+                Superuser = Annotated[User, Depends(current_superuser)]
+                """,
+            },
+            "main.py",
+            """
+            from typing import Annotated
+            from fastapi import Depends, FastAPI
+            from sqlalchemy import insert, update
+            from deps import CurrentUser, Superuser, current_user
+            from models import User
+
+            app = FastAPI()
+
+            @app.post("/one")
+            def one(user: Annotated[User, Depends(current_user)], db=Depends()) -> dict:
+                db.execute(insert(User).values(is_admin=user.is_admin, name=user.name))
+                return {}
+
+            @app.post("/two")
+            def two(user: CurrentUser, fields: dict, db=Depends()) -> dict:
+                db.execute(update(User).where(User.id == user.id).values(**fields))
+                return {}
+
+            @app.post("/three")
+            def three(user: Superuser, fields: dict, db=Depends()) -> dict:
+                db.execute(update(User).where(User.id == 1).values(**fields))
+                return {}
+            """,
+            (DECIDES, "found", 16),
+        )
+
+    def test_body_model_without_protected_fields_is_silent(self):
+        self.found(
+            self.BASE,
+            "main.py",
+            """
+            from fastapi import Depends, FastAPI
+            from pydantic import BaseModel
+
+            from models import User
+            from database import get_db
+
+            app = FastAPI()
+
+
+            class UserIn(BaseModel):
+                email: str
+                name: str
+
+
+            @app.post("/users")
+            def create(data: UserIn, db=Depends(get_db)) -> dict:
+                user = User(**data.dict())
+                db.add(user)
+                db.commit()
+                return {"id": user.id, "email": user.email}
+            """,
+        )
+
+
+class Django(Case):
+    BASE = {"shop/__init__.py": "", "shop/models.py": DJANGO}
+
+    def test_views(self):
+        self.found(
+            {
+                **self.BASE,
+                "shop/urls.py": """
+                from django.urls import path
+                from . import views
+                urlpatterns = [
+                    path("me", views.me),
+                    path("notes", views.add_note),
+                    path("members", views.members),
+                ]
+                """,
+            },
+            "shop/views.py",
+            """
+            import json
+
+            from django.contrib.auth.decorators import login_required
+            from django.http import JsonResponse
+
+            from .models import Member, Note
+
+
+            @login_required
+            def me(request):
+                data = json.loads(request.body)
+                Member.objects.filter(pk=request.user.pk).update(**data)
+                return JsonResponse({})
+
+
+            @login_required
+            def add_note(request):
+                Note.objects.create(title=request.POST["title"], owner_id=request.POST["owner"])
+                return JsonResponse({})
+
+
+            def members(request):
+                return JsonResponse({"all": list(Member.objects.values())})
+            """,
+            (DECIDES, "found", 12),
+            (DECIDES, "found", 18),
+            (EXPOSED, "found", 23),
+        )
+
+    def test_all_fields_of_a_serializer(self):
+        self.found(
+            self.BASE,
+            "shop/serializers.py",
+            """
+            from rest_framework import serializers
+
+            from .models import Member
+
+
+            class Open(serializers.ModelSerializer):
+                class Meta:
+                    model = Member
+                    fields = "__all__"
+
+
+            class Closed(serializers.ModelSerializer):
+                class Meta:
+                    model = Member
+                    fields = ["id", "nickname"]
+            """,
+            (EXPOSED, "check", 9),
+        )
+
+    def test_generic_views(self):
+        base = {
+            **self.BASE,
+            "shop/serializers.py": """
+            from rest_framework import serializers
+            from .models import Member, Note
+
+            class Everything(serializers.ModelSerializer):
+                class Meta:
+                    model = Member
+                    fields = "__all__"
+                    extra_kwargs = {"password": {"write_only": True}}
+
+            class Narrow(serializers.ModelSerializer):
+                password = serializers.CharField(write_only=True)
+                class Meta:
+                    model = Member
+                    fields = ("id", "nickname", "password", "is_staff")
+                    read_only_fields = ("is_staff",)
+
+            class Shown(serializers.ModelSerializer):
+                class Meta:
+                    model = Member
+                    fields = ["id", "password"]
+
+            class NoteFields(serializers.ModelSerializer):
+                class Meta:
+                    model = Note
+                    fields = ["id", "title", "owner"]
+            """,
+        }
+        self.found(
+            base,
+            "shop/views.py",
+            """
+            from rest_framework import generics, permissions, viewsets
+            from .models import Member, Note
+            from . import serializers
+            from .serializers import Everything, Narrow, NoteFields, Shown
+
+            class Me(generics.UpdateAPIView):
+                queryset = Member.objects.all()
+                serializer_class = Everything
+                permission_classes = [permissions.IsAuthenticated]
+
+            class Other(generics.RetrieveUpdateAPIView):
+                queryset = Member.objects.all()
+                serializer_class = Narrow
+
+            class List(generics.ListAPIView):
+                queryset = Member.objects.all()
+                serializer_class = Shown
+
+            class Notes(viewsets.ModelViewSet):
+                queryset = Note.objects.all()
+                serializer_class = NoteFields
+            """,
+            (DECIDES, "found", 7),
+            (EXPOSED, "found", 20),
+            (DECIDES, "check", 25),
+        )
+
+    def test_views_of_administrators_are_silent(self):
+        base = {
+            **self.BASE,
+            "shop/serializers.py": """
+            from rest_framework import serializers
+            from .models import Member
+
+            class Everything(serializers.ModelSerializer):
+                class Meta:
+                    model = Member
+                    exclude = ["password", "api_token"]
+            """,
+        }
+        self.found(
+            base,
+            "shop/views.py",
+            """
+            from rest_framework import permissions, viewsets
+            from .models import Member
+            from .serializers import Everything
+
+            class Members(viewsets.ModelViewSet):
+                queryset = Member.objects.all()
+                serializer_class = Everything
+                permission_classes = [permissions.IsAdminUser]
+            """,
+        )
+
+    def test_named_fields_are_silent(self):
+        self.found(
+            {
+                **self.BASE,
+                "shop/urls.py": """
+                from django.urls import path
+                from . import views
+                urlpatterns = [path("notes", views.add_note), path("members", views.members)]
+                """,
+            },
+            "shop/views.py",
+            """
+            from django.contrib.auth.decorators import login_required
+            from django.http import JsonResponse
+
+            from .models import Member, Note
+
+
+            @login_required
+            def add_note(request):
+                Note.objects.create(title=request.POST["title"], owner=request.user)
+                return JsonResponse({})
+
+
+            def members(request):
+                return JsonResponse({"all": list(Member.objects.values("id", "nickname"))})
+            """,
+        )
+
+
+class Keys(Case):
+    """The visitor chooses the names of the fields as well."""
+
+    BASE = {"models/user.js": MONGOOSE_USER}
+    START = """
+            const app = require("express")();
+            const User = require("./models/user");
+            const auth = require("./auth");
+            app.patch("/me", auth, async (req, res) => {
+              const user = await User.findById(req.user.id);
+"""
+    END = """
+              await user.save();
+              res.sendStatus(204);
+            });
+"""
+
+    def test_loops_over_the_body(self):
+        for loop in (
+            "Object.keys(req.body).forEach((key) => { user[key] = req.body[key]; });",
+            "for (const key in req.body) user[key] = req.body[key];",
+            "for (const [key, value] of Object.entries(req.body)) user[key] = value;",
+            "Object.assign(user, req.body);",
+            "user.set(req.body);",
+        ):
+            with self.subTest(loop):
+                text = f"{self.START}              {loop}{self.END}"
+                self.found(self.BASE, "app.js", text, (DECIDES, "found", 6))
+
+    def test_loops_over_allowed_names_are_silent(self):
+        for loop in (
+            """const allowed = ["name", "email"];
+              const names = Object.keys(req.body);
+              if (!names.every((name) => allowed.includes(name))) return res.sendStatus(400);
+              names.forEach((name) => (user[name] = req.body[name]));""",
+            """for (const name of ["name", "email"]) user[name] = req.body[name];""",
+            """const allowed = ["name", "email"];
+              for (const key of Object.keys(req.body)) {
+                if (allowed.includes(key)) user[key] = req.body[key];
+              }""",
+            """const allowed = new Set(["name", "email"]);
+              Object.keys(req.body).filter((key) => allowed.has(key))
+                .forEach((key) => { user[key] = req.body[key]; });""",
+            """delete req.body.isAdmin;
+              delete req.body.password;
+              Object.assign(user, req.body);""",
+            """const { isAdmin, password, ...rest } = req.body;
+              Object.assign(user, rest);""",
+        ):
+            with self.subTest(loop):
+                self.found(
+                    self.BASE, "app.js", f"{self.START}              {loop}{self.END}"
+                )
+
+
+class Sql(Case):
+    JS = {
+        "db.js": """
+        const { Pool } = require("pg");
+        const pool = new Pool();
+        pool.query("CREATE TABLE people (id serial, name text, password_hash text, role text)");
+        module.exports = pool;
+        """
+    }
+    PY = {
+        "store.py": """
+        import os
+        import sqlite3
+
+        def connect():
+            return sqlite3.connect(os.environ["DATABASE"])
+        """
+    }
+
+    def test_script(self):
+        self.found(
+            self.JS,
+            "app.js",
+            """
+            const app = require("express")();
+            const pool = require("./db");
+            app.patch("/people/:id", async (req, res) => {
+              for (const name of Object.keys(req.body)) {
+                await pool.query(`UPDATE people SET ${name} = $1 WHERE id = $2`, [req.body[name], req.params.id]);
+              }
+              res.sendStatus(204);
+            });
+            app.post("/people", async (req, res) => {
+              const { name, role } = req.body;
+              await pool.query("INSERT INTO people (name, role) VALUES ($1, $2)", [name, role]);
+              res.sendStatus(204);
+            });
+            app.get("/people", async (req, res) => {
+              const { rows } = await pool.query("SELECT * FROM people");
+              res.json(rows);
+            });
+            app.get("/names", async (req, res) => {
+              const { rows } = await pool.query("SELECT id, name FROM people");
+              res.json(rows);
+            });
+            app.post("/names", async (req, res) => {
+              await pool.query("INSERT INTO people (name, role) VALUES ($1, 'user')", [req.body.name]);
+              res.sendStatus(204);
+            });
+            """,
+            (DECIDES, "found", 5),
+            (DECIDES, "found", 11),
+            (EXPOSED, "found", 16),
+        )
+
+    def test_python_where_only_queries_name_the_columns(self):
+        self.found(
+            self.PY,
+            "app.py",
+            """
+            from flask import Flask, abort, request
+            from store import connect
+
+            app = Flask(__name__)
+            app.secret_key = "only for tests"
+
+            @app.post("/login")
+            def login():
+                query = "SELECT id, password_hash FROM people WHERE email = ?"
+                row = connect().execute(query, (request.form["email"],)).fetchone()
+                return {"id": row["id"]}
+
+            @app.get("/people/<int:key>")
+            def person(key):
+                row = connect().execute("SELECT * FROM people WHERE id = ?", (key,)).fetchone()
+                if row is None:
+                    abort(404)
+                return dict(row)
+            """,
+            (EXPOSED, "found", 18),
+        )
+
+
+class Nest(Case):
+    BASE = {
+        "src/user.entity.ts": """
+        import { Column, Entity, PrimaryGeneratedColumn } from "typeorm";
+        @Entity()
+        export class User {
+          @PrimaryGeneratedColumn() id: number;
+          @Column() email: string;
+          @Column() passwordHash: string;
+          @Column({ default: "user" }) role: string;
+        }
+        """,
+        "src/users.service.ts": """
+        import { Injectable } from "@nestjs/common";
+        import { InjectRepository } from "@nestjs/typeorm";
+        import { Repository } from "typeorm";
+        import { User } from "./user.entity";
+        @Injectable()
+        export class UsersService {
+          constructor(@InjectRepository(User) private readonly userRepository: Repository<User>) {}
+          findAll() { return this.userRepository.find(); }
+          change(id: number, fields: any) { return this.userRepository.update(id, fields); }
+        }
+        """,
+    }
+
+    def controller(self, kind):
+        return f"""
+            import {{ Body, Controller, Get, Param, Patch, UseGuards }} from "@nestjs/common";
+            import {{ UsersService }} from "./users.service";
+            import {{ AuthGuard }} from "./auth.guard";
+            class Open {{ email: string; role: string; }}
+            class Closed {{ email: string; }}
+            @Controller("users")
+            export class UsersController {{
+              constructor(private readonly usersService: UsersService) {{}}
+              @UseGuards(AuthGuard) @Patch(":id")
+              async change(@Param("id") id: string, @Body() body: {kind}) {{
+                await this.usersService.change(+id, body);
+              }}
+            }}
+            """
+
+    def test_body_with_a_role(self):
+        for kind in ("any", "Open"):
+            with self.subTest(kind):
+                result = scan(
+                    {**self.BASE, "src/users.controller.ts": self.controller(kind)}
+                )
+                mine = [(e["class"], e["path"], e["line"]) for e in result["entries"]]
+                self.assertEqual(mine, [(DECIDES, "src/users.service.ts", 9)])
+
+    def test_body_without_a_role_is_silent(self):
+        self.found(self.BASE, "src/users.controller.ts", self.controller("Closed"))
+
+    def test_answer(self):
+        self.found(
+            self.BASE,
+            "src/users.controller.ts",
+            """
+            import { Controller, Get } from "@nestjs/common";
+            import { UsersService } from "./users.service";
+            @Controller("users")
+            export class UsersController {
+              constructor(private readonly usersService: UsersService) {}
+              @Get()
+              async all() { return this.usersService.findAll(); }
+            }
+            """,
+            (EXPOSED, "found", 7),
+        )
+
+
+class Others(Case):
+    def test_trpc(self):
+        self.found(
+            NEXT,
+            "server/users.ts",
+            """
+            import { z } from "zod";
+            import { db } from "../lib/db";
+            import { protectedProcedure, adminProcedure, router } from "./trpc";
+            export const users = router({
+              change: protectedProcedure
+                .input(z.object({ name: z.string(), role: z.enum(["USER", "ADMIN"]) }))
+                .mutation(({ ctx, input }) =>
+                  db.user.update({ where: { id: ctx.session.user.id }, data: input })),
+              rename: protectedProcedure
+                .input(z.object({ name: z.string() }))
+                .mutation(({ ctx, input }) =>
+                  db.user.update({ where: { id: ctx.session.user.id }, data: input })),
+              setRole: adminProcedure
+                .input(z.object({ id: z.string(), role: z.enum(["USER", "ADMIN"]) }))
+                .mutation(({ input }) =>
+                  db.user.update({ where: { id: input.id }, data: { role: input.role } })),
+            });
+            """,
+            (DECIDES, "found", 8),
+            (EXPOSED, "found", 8),
+            (EXPOSED, "found", 12),
+            (EXPOSED, "found", 16),
+        )
+
+    def test_remix(self):
+        self.found(
+            NEXT,
+            "app/routes/profile.tsx",
+            """
+            import { db } from "../../lib/db";
+            import { json } from "@remix-run/node";
+            export async function action({ request }) {
+              const form = await request.formData();
+              await db.user.create({ data: Object.fromEntries(form) });
+              return json({ ok: true });
+            }
+            export async function loader({ params }) {
+              const user = await db.user.findUnique({ where: { id: params.id } });
+              return json({ user });
+            }
+            """,
+            (DECIDES, "found", 5),
+            (EXPOSED, "found", 10),
+        )
+
+    def test_sequelize(self):
+        base = {
+            "models/account.js": """
+            const { DataTypes } = require("sequelize");
+            const sequelize = require("../db");
+            const Account = sequelize.define("Account", {
+              email: DataTypes.STRING,
+              password: DataTypes.STRING,
+              isAdmin: { type: DataTypes.BOOLEAN, defaultValue: false },
+            });
+            module.exports = Account;
+            """
+        }
+        self.found(
+            base,
+            "app.js",
+            """
+            const app = require("express")();
+            const Account = require("./models/account");
+            app.post("/accounts", async (req, res) => {
+              const account = await Account.create(req.body);
+              res.json({ id: account.id });
+            });
+            app.post("/safe", async (req, res) => {
+              await Account.create(req.body, { fields: ["email", "password"] });
+              res.sendStatus(204);
+            });
+            app.get("/accounts", async (req, res) => {
+              res.json(await Account.findAll({ attributes: { exclude: ["password"] } }));
+            });
+            app.get("/all", async (req, res) => {
+              res.json(await Account.findAll());
+            });
+            """,
+            (DECIDES, "found", 4),
+            (EXPOSED, "found", 15),
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

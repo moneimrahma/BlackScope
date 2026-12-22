@@ -19,22 +19,26 @@ from .weakness_meaning import (
     Of,
     Res,
     Test,
-    Without,
     dotted,
+    within,
 )
 
 KEEPS = "An uploaded file keeps the name that the visitor gave it, in a folder that is served"
 KEEPS_CHECK = "An uploaded file keeps the name or the ending that the visitor gave it"
-TYPE_ONLY = (
-    "Only the declared type of an upload is checked, but its name decides how it is served"
-)
+TYPE_ONLY = "Only the declared type of an upload is checked, but its name decides how it is served"
 UNLIMITED = "An upload has no size limit"
-KEEPS_QUESTION = "Can a visitor open this file in a browser, and which endings are allowed?"
+KEEPS_QUESTION = (
+    "Can a visitor open this file in a browser, and which endings are allowed?"
+)
 LIMIT_QUESTION = "Does something in front of the app limit the size of this upload?"
-NAMES = frozenset(("name", "filename", "originalname", "originalFilename", "newFilename"))
+NAMES = frozenset(
+    ("name", "filename", "originalname", "originalFilename", "newFilename")
+)
 TYPES = frozenset(("type", "mimetype", "content_type", "contentType", "mime_type"))
 SIZES = frozenset(("size", "file_size", "tell", "content_length"))
-SERVED = re.compile(r"(?i)(?:^|[/\\ ])(?:public|static|www|wwwroot|htdocs|media)(?:$|[/\\ ])")
+SERVED = re.compile(
+    r"(?i)(?:^|[/\\ ])(?:public|static|www|wwwroot|htdocs|media)(?:$|[/\\ ])"
+)
 WRITES = {
     # last names of the call: (position of the path, api)
     "writeFile": (0, "fs.writeFile"),
@@ -49,26 +53,6 @@ WRITES = {
     "open": (0, "open"),
     "write_bytes": (0, "pathlib.write_bytes"),
 }
-MAX_PARTS = 300
-
-
-def inside(meaning):
-    """Everything in a value, also what went through calls and tests."""
-    waiting, found = [meaning], []
-    while waiting and len(found) < MAX_PARTS:
-        item = waiting.pop()
-        if item is None:
-            continue
-        found.append(item)
-        if isinstance(item, (Many, Test)):
-            waiting += item.items
-        elif isinstance(item, Obj):
-            waiting += [value for _, value in item.pairs]
-        elif isinstance(item, Res):
-            waiting += [item.what, *item.args, *item.named.values()]
-        elif isinstance(item, (Of, Without)):
-            waiting.append(item.base)
-    return found
 
 
 def is_file(sent):
@@ -80,7 +64,7 @@ def named(meaning):
 
     Multer calls the name that it made itself filename.
     """
-    for item in inside(meaning):
+    for item in within(meaning):
         if is_file(item) and item.path and item.path[-1] in NAMES:
             if item.path[-1] == "filename" and not item.file.endswith(".py"):
                 continue
@@ -100,11 +84,16 @@ class Uploads:
             if judge.project.is_test(path):
                 continue
             for name in ("MAX_CONTENT_LENGTH", "DATA_UPLOAD_MAX_MEMORY_SIZE"):
-                if name in values.names or any(name in c.fields for c in values.classes.values()):
+                if name in values.names or any(
+                    name in c.fields for c in values.classes.values()
+                ):
                     self.limited = True
             for body in values.bodies:
                 for does in body.does:
-                    if does.kind == "set" and does.name in ("MAX_CONTENT_LENGTH", "max_content_length"):
+                    if does.kind == "set" and does.name in (
+                        "MAX_CONTENT_LENGTH",
+                        "max_content_length",
+                    ):
                         self.limited = True
 
     # One call
@@ -113,33 +102,45 @@ class Uploads:
         last = what.name if isinstance(what, Of) else text.rpartition(".")[2]
         if isinstance(what, In) and what.path:
             last = what.path[-1]  # file.save(...) and file.mv(...)
-        if last == "static" and call.args and "express" in text or last in ("serveStatic", "StaticFiles"):
+        if (
+            last == "static"
+            and call.args
+            and "express" in text
+            or last in ("serveStatic", "StaticFiles")
+        ):
             self.serves(call)
         elif last == "none" and isinstance(what, Of) and isinstance(what.base, Res):
             self.no_files.add((what.base.file, what.base.line))
         elif text == "multer" or text.endswith("multer.default"):
             options = call.args[0] if call.args else Obj(())
             self.waiting.append((self.multer, call, options, context))
-        elif last in ("FileInterceptor", "FilesInterceptor", "FileFieldsInterceptor", "AnyFilesInterceptor"):
+        elif last in (
+            "FileInterceptor",
+            "FilesInterceptor",
+            "FileFieldsInterceptor",
+            "AnyFilesInterceptor",
+        ):
             options = next((a for a in call.args if isinstance(a, Obj)), None)
             if options is not None:
                 self.waiting.append((self.multer, call, options, context))
         elif text in ("express-fileupload", "fileUpload"):
             options = call.args[0] if call.args else Obj(())
             if isinstance(options, Obj) and not self.has_limit(options):
-                self.waiting.append((self.unlimited, call, "express-fileupload", context))
+                self.waiting.append(
+                    (self.unlimited, call, "express-fileupload", context)
+                )
         elif last in WRITES:
             self.writes(call, what, last, guards, context)
 
     def serves(self, call):
-        for item in inside(Many("list", (*call.args, *call.named.values()))):
+        for item in within(Many("list", (*call.args, *call.named.values()))):
             if isinstance(item, Lit) and isinstance(item.value, str):
                 name = item.value.rstrip("/").rpartition("/")[2]
                 if name and name not in (".", ".."):
                     self.folders.add(name.lower())
 
     def is_served(self, meaning):
-        for item in inside(meaning):
+        for item in within(meaning):
             if isinstance(item, Lit) and isinstance(item.value, str):
                 parts = {p.lower() for p in re.split(r"[/\\]", item.value) if p}
                 if parts & self.folders or SERVED.search(item.value):
@@ -155,13 +156,17 @@ class Uploads:
             if key is None or key == "*":
                 return True
             if key == "limits":
-                return not isinstance(value, Obj) or any(k in (None, "fileSize") for k, _ in value.pairs)
+                return not isinstance(value, Obj) or any(
+                    k in (None, "fileSize") for k, _ in value.pairs
+                )
         return False
 
     def multer(self, call, options, context):
         if (call.file, call.line) in self.no_files:
             return
-        entries = dict(p for p in options.pairs if p[0]) if isinstance(options, Obj) else None
+        entries = (
+            dict(p for p in options.pairs if p[0]) if isinstance(options, Obj) else None
+        )
         if entries is None:
             return
         storage = entries.get("storage")
@@ -170,9 +175,18 @@ class Uploads:
         if storage is not None and not disk and not text.endswith("memoryStorage"):
             return  # Such a storage has limits of its own.
         kept = served = False
-        if disk and isinstance(storage, Res) and storage.args and isinstance(storage.args[0], Obj):
+        place = call
+        if (
+            disk
+            and isinstance(storage, Res)
+            and storage.args
+            and isinstance(storage.args[0], Obj)
+        ):
             made = dict(p for p in storage.args[0].pairs if p[0])
             kept = self.keeps(made.get("filename"))
+            if kept and isinstance(made["filename"], Fun):
+                chooses = made["filename"]
+                place = Res(None, (), {}, chooses.file, chooses.body.line)
             served = self.is_served(self.answers(made.get("destination")))
             if "destination" not in made:
                 kept = False  # The folder for temporary files
@@ -181,9 +195,27 @@ class Uploads:
         if kept and not filtered:
             certainty = FOUND if served else CHECK
             what = KEEPS if served else KEEPS_CHECK
-            self.add(call, certainty, what, KEEPS_QUESTION, "multer", context, 434, not limited)
+            self.add(
+                place,
+                certainty,
+                what,
+                KEEPS_QUESTION,
+                "multer",
+                context,
+                434,
+                not limited,
+            )
         elif kept and served and self.type_only(entries.get("fileFilter")):
-            self.add(call, CHECK, TYPE_ONLY, KEEPS_QUESTION, "multer", context, 434, not limited)
+            self.add(
+                place,
+                CHECK,
+                TYPE_ONLY,
+                KEEPS_QUESTION,
+                "multer",
+                context,
+                434,
+                not limited,
+            )
         elif not limited:
             self.unlimited(call, "multer", context)
 
@@ -220,15 +252,27 @@ class Uploads:
         for does in function.body.does:
             values = [t for t, _ in does.guards] + [does.value]
             for value in values:
-                for item in inside(reader.read(value, frame)):
+                for item in within(reader.read(value, frame)):
                     if isinstance(item, In):
                         seen.update(item.path)
-                    elif isinstance(item, Of) and isinstance(item.base, In) and item.base.path:
+                    elif (
+                        isinstance(item, Of)
+                        and isinstance(item.base, In)
+                        and item.base.path
+                    ):
                         seen.add(item.base.path[-1])
         return bool(seen & TYPES) and not seen & NAMES
 
     def unlimited(self, call, api, context):
-        self.add(call, FOUND, UNLIMITED, None, f"{api}.limits" if "." not in api else api, context, 400)
+        self.add(
+            call,
+            FOUND,
+            UNLIMITED,
+            None,
+            f"{api}.limits" if "." not in api else api,
+            context,
+            400,
+        )
 
     # Files that the code writes itself
 
@@ -242,7 +286,11 @@ class Uploads:
             return
         if last == "open":
             mode = call.args[1] if len(call.args) > 1 else call.named.get("mode")
-            if not isinstance(mode, Lit) or not isinstance(mode.value, str) or "r" in mode.value:
+            if (
+                not isinstance(mode, Lit)
+                or not isinstance(mode.value, str)
+                or "r" in mode.value
+            ):
                 return
         if last == "save" and isinstance(what, Of) and isinstance(what.base, Kept):
             return
@@ -254,11 +302,31 @@ class Uploads:
         no_limit = not self.limited and "size" not in checked
         if "type" in checked:
             if served:
-                self.add(call, CHECK, TYPE_ONLY, KEEPS_QUESTION, api, context, 434, no_limit, sent)
+                self.add(
+                    call,
+                    CHECK,
+                    TYPE_ONLY,
+                    KEEPS_QUESTION,
+                    api,
+                    context,
+                    434,
+                    no_limit,
+                    sent,
+                )
         elif served:
             self.add(call, FOUND, KEEPS, None, api, context, 434, no_limit, sent)
         else:
-            self.add(call, CHECK, KEEPS_CHECK, KEEPS_QUESTION, api, context, 434, no_limit, sent)
+            self.add(
+                call,
+                CHECK,
+                KEEPS_CHECK,
+                KEEPS_QUESTION,
+                api,
+                context,
+                434,
+                no_limit,
+                sent,
+            )
 
     def checks(self, guards, root):
         """Which properties of the file were tested before: name, type, size or all."""
@@ -276,14 +344,20 @@ class Uploads:
                     left, right = (*item.items, None)[:2]
                     if isinstance(right, Lit) and right.value in ("", None):
                         continue
-                    if isinstance(left, Lit) and (left.value == "." or isinstance(right, In)):
+                    if isinstance(left, Lit) and (
+                        left.value == "." or isinstance(right, In)
+                    ):
                         continue
                     found |= self.mentions(item, root)
                 elif isinstance(item, Res):
                     some = self.mentions(item, root)
                     whole = any(isinstance(a, In) and a.path == root for a in item.args)
                     found |= {"all"} if whole else some
-                elif isinstance(item, In) and item.path[: len(root)] == root and item.path[-1:]:
+                elif (
+                    isinstance(item, In)
+                    and item.path[: len(root)] == root
+                    and item.path[-1:]
+                ):
                     if item.path[-1] in SIZES:
                         found.add("size")
         return found
@@ -291,8 +365,12 @@ class Uploads:
     @staticmethod
     def mentions(meaning, root):
         found = set()
-        for item in inside(meaning):
-            if isinstance(item, In) and item.path[: len(root)] == root and len(item.path) > len(root):
+        for item in within(meaning):
+            if (
+                isinstance(item, In)
+                and item.path[: len(root)] == root
+                and len(item.path) > len(root)
+            ):
                 name = item.path[len(root)]
                 if name in NAMES:
                     found.add("name")
@@ -304,7 +382,18 @@ class Uploads:
 
     # Results
 
-    def add(self, call, certainty, what, question, api, context, cwe, no_limit=False, sent=None):
+    def add(
+        self,
+        call,
+        certainty,
+        what,
+        question,
+        api,
+        context,
+        cwe,
+        no_limit=False,
+        sent=None,
+    ):
         key = call.file, call.line
         if key in self.seen:
             return
@@ -327,5 +416,3 @@ class Uploads:
     def finish(self):
         for job, call, given, context in self.waiting:
             job(call, given, context)
-
-

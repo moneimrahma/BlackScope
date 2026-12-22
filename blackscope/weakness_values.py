@@ -22,6 +22,8 @@ An expression is None (not known) or a tuple:
     ("test", operator, values)          ==, !=, in, not in, not, and, or, <
 """
 
+import ast
+import re
 from dataclasses import dataclass, field
 
 from . import weakness_code as code
@@ -57,6 +59,12 @@ MAX_GUARDS = 24
 MAX_EFFECTS = 4000
 
 
+# Calls that never come back
+LEAVES = frozenset(
+    "abort flask.abort sys.exit exit quit process.exit notFound forbidden unauthorized".split()
+)
+
+
 @dataclass(slots=True)
 class Does:
     """One thing that a function does.
@@ -71,6 +79,7 @@ class Does:
     guards: tuple = ()
     name: str | None = None
     new: object = None
+    key: object = None  # what stands for the name, if the name is "*"
 
 
 @dataclass(slots=True)
@@ -96,6 +105,55 @@ class Body:
     defaults: dict = field(default_factory=dict)
 
 
+def annotated(values, tree):
+    """Add what FastAPI finds in Annotated[User, Depends(current_user)].
+
+    The common tree keeps only the type User. tree is the one of Python.
+    """
+
+    def inside(node):
+        """(type, call) of Annotated[type, call(...)], or None."""
+        if not isinstance(node, ast.Subscript) or not isinstance(node.slice, ast.Tuple):
+            return None
+        if ast.unparse(node.value).rpartition(".")[2] != "Annotated":
+            return None
+        call = next((n for n in node.slice.elts[1:] if isinstance(n, ast.Call)), None)
+        if call is None:
+            return None
+        names = [ast.unparse(n)[:200] for n in (call.func, *call.args[:1])]
+        if not all(re.fullmatch(r"[\w.]+(?:\(.*\))?", name) for name in names):
+            return None
+        names = [name.partition("(")[0] for name in names]
+        first, *args = [("name", name, node.lineno) for name in names]
+        return ast.unparse(node.slice.elts[0]), (
+            "call",
+            first,
+            tuple(args),
+            (),
+            node.lineno,
+        )
+
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            if isinstance(node.targets[0], ast.Name) and (found := inside(node.value)):
+                values.aliases[node.targets[0].id] = found
+    places = {(b.name, b.line): b for b in values.bodies}
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        body = places.get((node.name, node.lineno))
+        given = [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]
+        for position, item in enumerate(given if body else ()):
+            found = inside(item.annotation) if item.annotation else None
+            if (
+                found
+                and position < len(body.parameters)
+                and position not in body.defaults
+            ):
+                if body.parameters[position][0] == item.arg:
+                    body.defaults[position] = found[1]
+
+
 @dataclass(slots=True)
 class Kind:
     """A class: its bases, the values and the types that its fields get."""
@@ -119,6 +177,7 @@ class Values:
     names: dict = field(default_factory=dict)
     classes: dict = field(default_factory=dict)
     directive: str | None = None
+    aliases: dict = field(default_factory=dict)  # CurrentUser = Annotated[User, ...]
 
 
 NOTHING = ("lit", None)
@@ -228,7 +287,9 @@ class Lowering:
                 found.name = found.name or name
         return self.values
 
-    def function(self, node, state, outer, owner=None, name=None, decorators=(), inner=True):
+    def function(
+        self, node, state, outer, owner=None, name=None, decorators=(), inner=True
+    ):
         bodies = self.values.bodies
         body = Body(len(bodies), node.name or name or "", node.line, owner=owner)
         body.inner = inner and outer.number != 0 or inner and not (node.name or name)
@@ -261,10 +322,14 @@ class Lowering:
         """Annotated[User, Depends(current_user)] says what a default says elsewhere."""
         while isinstance(node, Either) and len(node.items) == 1:
             node = node.items[0]
-        if isinstance(node, Index) and (code.dotted(node.base) or "").endswith("Annotated"):
+        if isinstance(node, Index) and (code.dotted(node.base) or "").endswith(
+            "Annotated"
+        ):
             parts = node.key.items if isinstance(node.key, Group) else [node.key]
             calls = [p for p in parts[1:] if isinstance(p, Call)]
-            return self.type(parts[0]), default if default is not None or not calls else calls[0]
+            return self.type(
+                parts[0]
+            ), default if default is not None or not calls else calls[0]
         return self.type(node), default
 
     def type(self, node):
@@ -328,6 +393,8 @@ class Lowering:
             self.other(node, state, outer)
         else:
             self.read(node, state, outer)
+            if isinstance(node, Call) and code.dotted(node.func) in LEAVES:
+                state.gone = True
 
     def other(self, node, state, outer):
         """delete user.password, del data["role"], or several statements in one."""
@@ -365,7 +432,9 @@ class Lowering:
         if isinstance(item, code.Export):
             item = item.value
         if isinstance(item, Function):
-            value = self.function(item, state, outer, None, None, node.decorators, False)
+            value = self.function(
+                item, state, outer, None, None, node.decorators, False
+            )
             if item.name:
                 state.names[item.name] = value
         elif isinstance(item, Class):
@@ -386,7 +455,9 @@ class Lowering:
             )
             if isinstance(part, Function):
                 name = part.name or ""
-                value = self.function(part, state, outer, found.name, None, marks, False)
+                value = self.function(
+                    part, state, outer, found.name, None, marks, False
+                )
                 found.methods[name] = value[1]
                 body = self.values.bodies[value[1]]
                 if name in ("constructor", "__init__"):
@@ -399,7 +470,9 @@ class Lowering:
                     found.types[name] = self.type(value.type)
                     value = value.value
                 if isinstance(value, Function):
-                    number = self.function(value, state, outer, found.name, name, marks, False)
+                    number = self.function(
+                        value, state, outer, found.name, name, marks, False
+                    )
                     found.methods[name] = number[1]
                     continue
                 found.fields[name] = self.read(value, state, outer)
@@ -408,7 +481,9 @@ class Lowering:
                 inner = Kind(part.name or "", part.line)
                 for item in part.body:
                     if isinstance(item, Assign) and isinstance(item.target, Name):
-                        inner.fields[item.target.name] = self.read(item.value, state, outer)
+                        inner.fields[item.target.name] = self.read(
+                            item.value, state, outer
+                        )
                         inner.lines[item.target.name] = item.target.line
                 found.fields[inner.name] = inner
             elif isinstance(part, Name) and self.python:
@@ -451,7 +526,9 @@ class Lowering:
         state.names = names
         shared = ends[0].guards
         for end in ends[1:]:
-            shared = tuple(g for g in shared if any(g is o or g == o for o in end.guards))
+            shared = tuple(
+                g for g in shared if any(g is o or g == o for o in end.guards)
+            )
         state.guards = shared
 
     def inner_block(self, node, state, outer):
@@ -499,7 +576,9 @@ class Lowering:
             function = value if isinstance(value, Function) else value.value
             name = code.dotted(node.target)
             last = name.rpartition(".")[2] if name else None
-            found = self.function(function, state, outer, None, last, (), bool(outer.number))
+            found = self.function(
+                function, state, outer, None, last, (), bool(outer.number)
+            )
             if name and name.startswith(("exports.", "module.exports")):
                 self.exports[last] = found
                 state.names.setdefault(last, found)
@@ -544,14 +623,25 @@ class Lowering:
                 if value and value[0] == "list" and position < len(value[1]):
                     part = value[1][position]
                 elif value and value[0] == "item":
-                    part = self.made(("attr", value, str(position), self.line), (value,))
+                    part = self.made(
+                        ("attr", value, str(position), self.line), (value,)
+                    )
                 self.store(item, part, state, outer)
         elif isinstance(target, (Attr, Index)):
             name = self.key(target, state, outer) or "*"
+            key = (
+                self.read(target.key, state, outer)
+                if name == "*" and target.key
+                else None
+            )
             base = self.read(target.base, state, outer)
             if not quiet:
                 line = target.line or self.line
-                self.note(outer, Does("set", base, line, state.guards, name, value))
+                self.note(
+                    outer, Does("set", base, line, state.guards, name, value, key)
+                )
+            if base and base[0] == "name":
+                base = state.names.get(base[1], base)  # It must not contain itself.
             self.put(target.base, self.changed(base, name, value), state)
         elif isinstance(target, Typed):
             self.store(target.value, value, state, outer)
@@ -605,7 +695,9 @@ class Lowering:
         return ("name", node.name, node.line)
 
     def _attr(self, node, state, outer):
-        return self.attr(self.read(node.base, state, outer), node.name, node.line or self.line)
+        return self.attr(
+            self.read(node.base, state, outer), node.name, node.line or self.line
+        )
 
     def _index(self, node, state, outer):
         base = self.read(node.base, state, outer)

@@ -10,13 +10,21 @@ nothing. What this cannot see is not reported.
 """
 
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
-from . import weakness_code, weakness_models, weakness_uploads, weakness_values
+from . import (
+    crypto_python,
+    weakness_code,
+    weakness_forms,
+    weakness_models,
+    weakness_uploads,
+    weakness_values,
+)
 from .weakness import CHECK, FOUND, Step, Weakness
 from .weakness_meaning import (
     REPLIES,
     UNKNOWN_SCHEMA,
+    Cls,
     FieldOf,
     Frame,
     Fun,
@@ -39,6 +47,7 @@ from .weakness_meaning import (
     leaves,
     one,
     several,
+    whole_of,
 )
 from .weakness_models import MONEY, OWNER, PLAN, ROLE, SECRET, STATE, protects, words
 
@@ -57,7 +66,11 @@ ADMIN = re.compile(
     r"|permitted|permit|authori[sz]e|restrict(?: to)?|allowed to|can|ability|abilities"
     r"|privileges?|owner|seller|vendor|instructor|teacher|internal|cron)\b"
 )
-ADMIN_VALUE = re.compile(r"(?i).*(?:admin|owner|staff|moderator|superuser|root|manager).*")
+# Names of a library, where they say nothing about who may come in
+RIGHTS_WORDS = re.compile(r"permission classes|rest framework permissions")
+ADMIN_VALUE = re.compile(
+    r"(?i).*(?:admin|owner|staff|moderator|superuser|root|manager).*"
+)
 SIGNED = re.compile(
     r"\b(?:auth|authenticated?|authentication|login|logged|signed|jwt|token|session|protect"
     r"|protected|verify user|current user|guard|require user|passport|clerk|bearer)\b"
@@ -68,7 +81,9 @@ NO_CHECK = re.compile(
     r"|boolean|isinstance|isemail|parsefloat|parseint|number|string|trim|json|log|error"
     r"|startswith|endswith|test|match)"
 )
-FREE = re.compile(r"(?i)donat|\btips?\b|tipping|contribut|pledge|top.?up|deposit|fund|sponsor|gift")
+FREE = re.compile(
+    r"(?i)donat|\btips?\b|tipping|contribut|pledge|top.?up|deposit|fund|sponsor|gift"
+)
 COUNT = re.compile(
     r"(?:.* )?(?:quantity|qty|count|number|seats?|nights?|days|hours|months|units?|pieces"
     r"|stock|size|weight|index|id|currency|code|percent|percentage|rate)"
@@ -100,9 +115,13 @@ LOGS = re.compile(
     r"|(?:.*\.)?(?:_?logger|logging|log|logs|winston|pino)\.(?:log|info|warn|warning|error"
     r"|debug|exception|critical|trace|verbose))"
 )
-SIGNS = re.compile(r"(?:.*\.)?(?:jwt\.sign|jsonwebtoken\.sign|jwt\.encode|signToken|jose\.jwt\.encode)")
+SIGNS = re.compile(
+    r"(?:.*\.)?(?:jwt\.sign|jsonwebtoken\.sign|jwt\.encode|signToken|jose\.jwt\.encode)"
+)
 ENV = re.compile(r"(?:process\.env|import\.meta\.env)\.([A-Z][A-Z0-9_]{2,80})")
-ENV_SECRET = re.compile(r".*(?:SECRET|PASSWORD|PRIVATE_KEY|API_KEY|_TOKEN|DATABASE_URL|SERVICE_ROLE_KEY)")
+ENV_SECRET = re.compile(
+    r".*(?:SECRET|PASSWORD|PRIVATE_KEY|API_KEY|_TOKEN|DATABASE_URL|SERVICE_ROLE_KEY)"
+)
 ENV_OPEN = re.compile(r"(?:NEXT_PUBLIC|VITE|REACT_APP|PUBLIC|EXPO_PUBLIC)_.*")
 # Fields whose place in an answer is a mistake in any case.
 NEVER_SHOWN = re.compile(
@@ -127,15 +146,22 @@ QUESTIONS = {
 }
 WHOLE = "The whole request is written to a record, with fields that only the server should set"
 WHOLE_OPEN = "The whole request is written to a record without a list of allowed fields"
-WHOLE_QUESTION = "Which fields does this record have, and may a visitor set every one of them?"
+WHOLE_QUESTION = (
+    "Which fields does this record have, and may a visitor set every one of them?"
+)
+OPEN_QUESTION = "Does the schema remove or refuse fields that it does not name?"
 PAYS = "The amount of a payment comes from the visitor"
-PAYS_QUESTION = "Is this amount compared with a price that the server knows before the payment?"
+PAYS_QUESTION = (
+    "Is this amount compared with a price that the server knows before the payment?"
+)
 RETURNS = "A stored record is returned with private fields in it"
 RETURNS_ONE = "A private field of a stored record is returned"
-RETURNS_QUESTION = "Does the person who gets this answer need this secret, or should it be left out?"
+RETURNS_QUESTION = (
+    "Does the person who gets this answer need this secret, or should it be left out?"
+)
 LOGGED = "A stored record is written to the log with private fields in it"
 LOGGED_SENT = "A password or token that a visitor sent is written to the log"
-LOGGED_TOKEN = "A new sign-in token is written to the log"
+LOGGED_TOKEN = "A new sign-in token is written to the log"  # noqa: S105
 LOGGED_KEY = "A secret from the settings of the server is written to the log"
 
 
@@ -143,6 +169,7 @@ LOGGED_KEY = "A secret from the settings of the server is written to the log"
 class Facts:
     models: list
     values: object = None
+    declared: dict = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -160,6 +187,8 @@ class Context:
     shown: object = None  # names that a response model lets out, or UNKNOWN_SCHEMA
     label: str = ""
     entry: object = None  # the function that this walk began with
+    guards: tuple = ()  # what was tested before this function was called
+    open: bool = False  # a schema was seen that lets other fields through as well
 
     def but(self, **changes):
         values = {name: getattr(self, name) for name in self.__slots__}
@@ -167,7 +196,9 @@ class Context:
 
 
 def wants(path, head):
-    return bool(weakness_code.language(path, head) in LANGUAGES) or weakness_models.wants(path)
+    return bool(
+        weakness_code.language(path, head) in LANGUAGES
+    ) or weakness_models.wants(path)
 
 
 LANGUAGES = (weakness_code.PYTHON, weakness_code.JAVASCRIPT, weakness_code.TYPESCRIPT)
@@ -176,7 +207,12 @@ LANGUAGES = (weakness_code.PYTHON, weakness_code.JAVASCRIPT, weakness_code.TYPES
 def read(file):
     found = weakness_models.read(file.path, file.content)
     values = weakness_values.lower(file.code()) if file.language in LANGUAGES else None
-    return Facts(found, values) if found or values else None
+    if values is not None and b"Annotated[" in file.content:
+        tree, _ = crypto_python.parse(file.content)
+        if tree is not None and file.language == weakness_code.PYTHON:
+            weakness_values.annotated(values, tree)
+    declared = weakness_models.declared(file.path, file.content)
+    return Facts(found, values, declared) if found or values else None
 
 
 def connect(project):
@@ -197,14 +233,17 @@ class Judge:
                 self.models.add(found.models)
         self.models.add(tests)
         self.values = {p: f.values for p, f in facts.items() if f.values is not None}
-        self.reader = Reader(project, self.values, self.models)
+        declared = {p: f.declared for p, f in facts.items() if f.declared}
+        self.reader = Reader(project, self.values, self.models, declared)
         self.found, self.seen, self.walks = {}, set(), 0
         self.handlers, self.files = {}, {}
         self.set_before = set()
         self.logged = []
         self.uploads = weakness_uploads.Uploads(self)
+        self.forms = weakness_forms.Forms(self)
         self.priced = any(
-            protects("price", "order") and any(PRICE.fullmatch(words(n)) for n in m.fields)
+            protects("price", "order")
+            and any(PRICE.fullmatch(words(n)) for n in m.fields)
             and not SHOPS.fullmatch(words(m.name))
             for m in self.models.all
         )
@@ -217,6 +256,7 @@ class Judge:
                     self.start(path, body)
         self.finish_logs()
         self.uploads.finish()
+        self.forms.finish(Context)
         return [*self.found.values()]
 
     # What stands in front of a handler
@@ -227,7 +267,10 @@ class Judge:
             for body in values.bodies:
                 frame = Frame(path)
                 passes = any(
-                    d.kind == "call" and d.value[1] and d.value[1][0] == "param" and not d.value[2]
+                    d.kind == "call"
+                    and d.value[1]
+                    and d.value[1][0] == "param"
+                    and not d.value[2]
                     for d in body.does
                 )
                 for does in body.does:
@@ -243,7 +286,11 @@ class Judge:
             # formData.set("userId", session.user.id)
             what, args = does.value[1], does.value[2]
             if what and what[0] == "attr" and what[2] == "set" and len(args) == 2:
-                if args[0] and args[0][0] == "lit" and one(self.reader.read(what[1], frame), In):
+                if (
+                    args[0]
+                    and args[0][0] == "lit"
+                    and one(self.reader.read(what[1], frame), In)
+                ):
                     self.set_before.add(str(args[0][1]))
             return
         if not passes:
@@ -254,7 +301,10 @@ class Judge:
         if value and value[0] == "attr" and value[2] in ("body", "query") and value[1]:
             if value[1][0] == "param" and does.name:
                 new = leaves(self.reader.read(does.new, frame))
-                if not any(isinstance(item, In) and item.kind in ("body", "query") for item in new):
+                if not any(
+                    isinstance(item, In) and item.kind in ("body", "query")
+                    for item in new
+                ):
                     self.set_before.add(does.name)
 
     def registers(self, path, does, frame, body):
@@ -273,7 +323,9 @@ class Judge:
             pattern = first.value if isinstance(first, Lit) else pattern
         flat = []
         for item in rest:
-            flat += item.items if isinstance(item, Many) and item.kind == "list" else [item]
+            flat += (
+                item.items if isinstance(item, Many) and item.kind == "list" else [item]
+            )
         front = args if what[2] == "use" else args[:-1]
         names = " ".join(spelled(a) for a in front if not a or a[0] != "lit")
         context = Context(
@@ -287,20 +339,55 @@ class Judge:
         )
         if what[2] == "use":
             for item in flat:
-                if isinstance(item, Of) and isinstance(item.base, Lib) and item.base.name == "module":
+                if (
+                    isinstance(item, Of)
+                    and isinstance(item.base, Lib)
+                    and item.base.name == "module"
+                ):
                     self.merge(self.files, item.name, context)
                 elif isinstance(item, Res) and item.file != path:
                     self.merge(self.files, item.file, context)
             if not pattern:
-                self.merge(self.files, path, Context(admin=context.admin, signed=context.signed))
+                self.merge(
+                    self.files,
+                    path,
+                    Context(admin=context.admin, signed=context.signed),
+                )
             return
         if not isinstance(pattern, str):
             return
         context.schema = self.schema_of(args, frame)
-        for item in args[-1:]:
+        options = next((g for g in reversed(given) if isinstance(g, Obj)), None)
+        if options is not None:
+            self.options(options, context)
+        handlers = args[-1:]
+        if args[-1] and args[-1][0] == "obj":
+            handlers = [v for k, v in args[-1][1] if k == "handler"]
+        for item in handlers:
             function = self.handler(item, path, frame)
             if function is not None:
-                self.merge(self.handlers, (function.file, function.body.number), context, path)
+                self.merge(
+                    self.handlers, (function.file, function.body.number), context, path
+                )
+
+    def options(self, options, context):
+        """{schema: {body: ...}, preHandler: [auth]} of a Fastify route."""
+        entry = lambda base, name: self.reader.entry(base, name, 0, None)  # noqa: E731
+        for name in ("preHandler", "onRequest", "preValidation", "beforeHandler"):
+            text = self.called(entry(options, name))
+            context.admin = context.admin or bool(ADMIN.search(text))
+            context.signed = context.signed or bool(SIGNED.search(text))
+        schema = entry(options, "schema")
+        body = entry(schema, "body") if isinstance(schema, Obj) else schema
+        if body is None:
+            return
+        shape = self.reader.shape(body)
+        if shape:
+            context.schema = shape
+        elif isinstance(body, Obj) and entry(body, "properties") is not None:
+            context.open = True
+        else:
+            context.checked = True
 
     def schema_of(self, args, frame):
         """The names that validate(schema) in front of a handler lets through."""
@@ -310,7 +397,11 @@ class Judge:
                 continue
             for inner in arg[2]:
                 schema = self.reader.read(inner, frame)
-                if isinstance(schema, Res) and schema.args and isinstance(schema.args[0], Obj):
+                if (
+                    isinstance(schema, Res)
+                    and schema.args
+                    and isinstance(schema.args[0], Obj)
+                ):
                     schema = self.part(schema.args[0], "body") or schema
                 elif isinstance(schema, Obj):
                     schema = self.part(schema, "body")
@@ -344,11 +435,23 @@ class Judge:
                 names.append(value[2])
                 value = value[1]
             if value and value[0] == "name":
-                target = self.project.resolve(path, ".".join([value[1], *reversed(names)]))
+                target = self.project.resolve(
+                    path, ".".join([value[1], *reversed(names)])
+                )
                 here = target and target.path and self.values.get(target.path)
-                if here and (raw := here.names.get(target.name)) and raw[0] in ("func", "call"):
-                    return self.handler(raw, target.path, self.reader.module(target.path), level + 1)
-        return self.function(self.reader.read(value, frame)) if not value or value[0] != "attr" else None
+                if (
+                    here
+                    and (raw := here.names.get(target.name))
+                    and raw[0] in ("func", "call")
+                ):
+                    return self.handler(
+                        raw, target.path, self.reader.module(target.path), level + 1
+                    )
+        return (
+            self.function(self.reader.read(value, frame))
+            if not value or value[0] != "attr"
+            else None
+        )
 
     def function(self, meaning):
         """The function behind a handler, also when a wrapper such as asyncHandler holds it."""
@@ -370,6 +473,7 @@ class Judge:
             context.signed = context.signed and old.signed
             context.checked = context.checked and old.checked
             context.schema = context.schema or old.schema
+            context.open = context.open or old.open
         if path is not None:
             context.steps = (path,)
         where[key] = context
@@ -405,7 +509,9 @@ class Judge:
                 context.admin = context.admin or more.admin
                 context.signed = context.signed or more.signed
         parts = words(path.replace("/", " ")).split()
-        context.admin = context.admin or "admin" in parts or "seed" in parts or "scripts" in parts
+        context.admin = (
+            context.admin or "admin" in parts or "seed" in parts or "scripts" in parts
+        )
         context.label = f"{path} {body.name} {context.label}"
         context.entry = path, body.number
         frame = Frame(path)
@@ -416,17 +522,12 @@ class Judge:
         """What decorators, types and "use server" say about the parameters."""
         values, reader = self.values[path], self.reader
         marks = [reader.read(d, Frame(path)) for d in body.decorators]
-        names = " ".join(self.called(m) for m in marks)
+        names = RIGHTS_WORDS.sub(" ", " ".join(self.called(m) for m in marks))
         plain = [dotted(m) for m in marks]
         python = values.language == weakness_code.PYTHON
         owner = values.classes.get(body.owner) if body.owner else None
         if owner:
-            outer = [reader.read(d, Frame(path)) for d in owner.decorators]
-            names += " " + " ".join(self.called(m) for m in outer)
-            permissions = owner.fields.get("permission_classes")
-            if isinstance(permissions, tuple):
-                names += " " + self.called(reader.read(permissions, Frame(path)))
-            names += " " + words(" ".join(b for b in owner.bases if "Mixin" in b or "Admin" in b))
+            names += " " + self.around(owner, path)
         context.admin = context.admin or bool(ADMIN.search(names))
         context.signed = context.signed or bool(SIGNED.search(names))
         routed = any(ROUTE_DECORATORS.fullmatch(p) for p in plain if p)
@@ -455,21 +556,59 @@ class Judge:
             for default in body.defaults.values():
                 text = self.called(reader.read(default, Frame(path)))
                 context.admin = context.admin or bool(ADMIN.search(text))
-                context.signed = context.signed or "current user" in text or "auth" in text
+                context.signed = (
+                    context.signed or "current user" in text or "auth" in text
+                )
+            for key, given in frame.given.items():
+                if key[:2] == (path, body.number) and isinstance(given, Session):
+                    context.signed = True
+                    context.admin = context.admin or given.name == "admin"
+
+    def around(self, owner, path):
+        """The words in the decorators, permissions and mixins of a class."""
+        reader = self.reader
+        found = [self.called(reader.read(d, Frame(path))) for d in owner.decorators]
+        permissions = owner.fields.get("permission_classes")
+        if isinstance(permissions, tuple):
+            found.append(self.called(reader.read(permissions, Frame(path))))
+        found.append(
+            words(" ".join(b for b in owner.bases if "Mixin" in b or "Admin" in b))
+        )
+        return RIGHTS_WORDS.sub(" ", " ".join(found))
+
+    def permitted(self, owner, path):
+        """(only for administrators, only after a sign-in)"""
+        names = self.around(owner, path)
+        return bool(ADMIN.search(names)), bool(SIGNED.search(names))
+
+    @staticmethod
+    def never_shown(name):
+        return bool(NEVER_SHOWN.fullmatch(words(name)))
 
     def python_framework(self, path):
         for name in ("fastapi", "flask", "django", "rest_framework"):
             module = self.project.names.modules.get(path)
-            if module is not None and name in repr(getattr(module, "imported", ""))[:20000]:
+            if (
+                module is not None
+                and name in repr(getattr(module, "imported", ""))[:20000]
+            ):
                 return "django" if name == "rest_framework" else name
         return None
 
     def response_model(self, path, body, marks):
         """The names that response_model=... or the return type lets out in FastAPI."""
-        given = [m.named["response_model"] for m in marks if isinstance(m, Res) and "response_model" in m.named]
+        given = [
+            m.named["response_model"]
+            for m in marks
+            if isinstance(m, Res) and "response_model" in m.named
+        ]
         if given:
             if given[0] is None or not isinstance(given[0], Lit):
-                found = [i for i in leaves(given[0]) if hasattr(i, "kind") or isinstance(i, Kept)]
+                found = [
+                    i
+                    for i in leaves(given[0])
+                    if hasattr(i, "kind") or isinstance(i, Kept)
+                ]
                 found = found or [None]
             else:
                 return None
@@ -483,12 +622,24 @@ class Judge:
         for item in found:
             if item is None:
                 return UNKNOWN_SCHEMA
-            shape = item.model.fields if isinstance(item, Kept) else self.reader.class_shape(item)
+            shape = (
+                item.model.fields
+                if isinstance(item, Kept)
+                else self.reader.class_shape(item)
+            )
             shown.update(dict.fromkeys(shape))
         return shown
 
     def typed(self, path, frame, key, name, kind, body, line):
         """A FastAPI parameter. A class with fields is a schema for the body."""
+        target = self.project.resolve(path, kind)
+        where = self.values.get(target.path) if target and target.path else None
+        if where is not None and target.name in where.aliases:
+            text = self.called(
+                self.reader.read(where.aliases[target.name][1], Frame(target.path))
+            )
+            self.depends(text, frame, key)
+            return
         last = kind.rpartition(".")[2]
         if last == "UploadFile":
             frame.given[key] = In("file", path, line, label=name)
@@ -504,7 +655,9 @@ class Judge:
             default = body.defaults.get(position)
             text = dotted(self.reader.read(default, Frame(path))) if default else ""
             if text.endswith(("Depends", "Security")):
-                if SIGNED.search(words(self.called(self.reader.read(default, Frame(path))))):
+                if SIGNED.search(
+                    words(self.called(self.reader.read(default, Frame(path))))
+                ):
                     frame.given[key] = Session()
                 return
             shape = self.reader.class_shape(found)
@@ -515,27 +668,39 @@ class Judge:
             return
         default = body.defaults.get(key[2])
         if default and default[0] == "call" and "Depends" in str(default[1])[:200]:
-            text = self.called(self.reader.read(default, Frame(path)))
-            if SIGNED.search(text) or "current" in text:
-                frame.given[key] = Session()
+            self.depends(
+                self.called(self.reader.read(default, Frame(path))), frame, key
+            )
             return
         frame.given[key] = In("body", path, line, label=name, allow=shape)
+
+    def depends(self, text, frame, key):
+        """user: User = Depends(current_user)"""
+        if SIGNED.search(text) or "current" in text:
+            frame.given[key] = Session("admin" if ADMIN.search(text) else "")
 
     def marked(self, path, frame, key, name, kind, body, line, owner):
         """@Body() dto: CreateUserDto in NestJS"""
         for mark in body.marks[name]:
             mark = self.reader.read(mark, Frame(path))
-            label = dotted(mark)
+            label = (dotted(mark) or "").rpartition(".")[2]
             args = mark.args if isinstance(mark, Res) else ()
             inner = args[0].value if args and isinstance(args[0], Lit) else None
-            kinds = {"Body": "body", "Query": "query", "Param": "path", "UploadedFile": "file"}
+            kinds = {
+                "Body": "body",
+                "Query": "query",
+                "Param": "path",
+                "UploadedFile": "file",
+            }
             if label in kinds:
                 allow = None
                 found = self.reader.class_named(kind, path) if kind else None
                 if found is not None and hasattr(found, "kind"):
                     allow = self.reader.class_shape(found)
                 steps = (inner,) if isinstance(inner, str) else ()
-                frame.given[key] = In(kinds[label], path, line, steps, allow, label=name)
+                frame.given[key] = In(
+                    kinds[label], path, line, steps, allow, label=name
+                )
 
     def walk(self, path, body, frame, context, depth):
         """Look at everything a function does, and go into the functions it calls."""
@@ -573,11 +738,17 @@ class Judge:
                 return True
         if does.kind == "call":
             value = self.reader.read(does.value[1], frame)
-            text = words(dotted(value) or "") if not isinstance(value, Fun) else words(value.body.name)
+            text = (
+                words(dotted(value) or "")
+                if not isinstance(value, Fun)
+                else words(value.body.name)
+            )
             first = text.split()[:1]
             if first and first[0] in GATES and ADMIN.search(text):
                 return True
-            if text.endswith(("has permission", "check permission", "check permissions", "authorize")):
+            if text.endswith(
+                ("has permission", "check permission", "check permissions", "authorize")
+            ):
                 return True
         return False
 
@@ -616,12 +787,15 @@ class Judge:
         call = Res(what, tuple(args), named, path, does.line)
         text = dotted(what) or ""
         guards = [(reader.read(t, frame), holds) for t, holds in does.guards]
+        guards += context.guards
         self.payment(call, text, guards, context)
         self.stores(call, what, guards, context)
         self.log(call, text, path, body, does.line, context)
         self.answer(call, what, text, path, does.line, context)
         self.uploads.look(call, what, text, guards, context)
-        self.into(call, what, text, context, depth)
+        if isinstance(what, Cls) and "Meta" in what.kind.fields:
+            self.forms.used(call, what, context)
+        self.into(call, what, text, context.but(guards=tuple(guards[:40])), depth)
 
     def into(self, call, what, text, context, depth):
         if depth >= MAX_DEPTH:
@@ -629,16 +803,25 @@ class Judge:
         for function in what.items if isinstance(what, Many) else (what,):
             if isinstance(function, Fun) and self.matters(call):
                 self.enter(function, call.args, call.named, call, context, depth)
+        if isinstance(what, In) and what.base is not None and what.path:
+            what = Of(what.base, what.path[-1])  # Object.keys(body).forEach
         base = what.base if isinstance(what, Of) else None
         name = what.name if isinstance(what, Of) else ""
         inside = [a for a in call.args if isinstance(a, Fun)]
+        for arg in call.args:
+            if isinstance(arg, Obj):
+                inside += [
+                    v for k, v in arg.pairs if k == "handler" and isinstance(v, Fun)
+                ]
         wrapped = self.values[call.file].language != weakness_code.PYTHON
         for function in inside if wrapped else ():
             given, around = (), context
             if name in ("map", "forEach", "filter", "some", "every", "find", "flatMap"):
                 given = (self.reader.item(base),)
+                around = context.but(handler=False)
             elif name == "then":
                 given = (base,)
+                around = context.but(handler=False)
             elif name in ("mutation", "query", "action", "handler", "subscription"):
                 given, around = self.procedure(base, name, call, context)
             else:
@@ -662,6 +845,8 @@ class Judge:
         label = words(dotted(base) or "")
         shape = None
         for step, args, _ in parts:
+            if not step and isinstance(root, Lib):
+                step = root.name.rpartition(".")[2]
             if step in ("input", "schema", "inputSchema", "validator") and args:
                 shape = self.reader.shape(args[0]) or UNKNOWN_SCHEMA
         around = context.but(
@@ -681,13 +866,24 @@ class Judge:
         for value in leaves(several("list", given), 60):
             if isinstance(value, (In, Rec, FieldOf, Fun)):
                 return True
-            if isinstance(value, Par) and value.name.lower() in ("req", "request", "c", "ctx"):
+            if isinstance(value, Par) and value.name.lower() in (
+                "req",
+                "request",
+                "c",
+                "ctx",
+            ):
                 return True
         return False
 
     def enter(self, function, args, named, call, context, depth):
         body = function.body
-        key = function.file, body.number, tuple(map(self.sign, args)), context.admin, context.handler
+        key = (
+            function.file,
+            body.number,
+            tuple(map(self.sign, args)),
+            context.admin,
+            context.handler,
+        )
         mark = (*key, call.file, call.line)
         if mark in self.seen:
             return
@@ -698,7 +894,13 @@ class Judge:
             steps = (*steps, Step(call.file, call.line, "Passed to another function"))
         callback = not body.name
         inner = context.but(steps=steps, handler=context.handler and callback)
-        self.walk(function.file, body, frame, inner, 0 if callback and inner.handler and depth == 0 else depth + 1)
+        self.walk(
+            function.file,
+            body,
+            frame,
+            inner,
+            0 if callback and inner.handler and depth == 0 else depth + 1,
+        )
 
     def sign(self, meaning):
         """A short form that is equal for equal values."""
@@ -717,12 +919,25 @@ class Judge:
         origin = more.pop("origin", None)
         steps = []
         if origin is not None:
-            steps.append(Step(origin.file, max(1, origin.line), INPUTS.get(origin.kind, INPUTS["body"])))
+            steps.append(
+                Step(
+                    origin.file,
+                    max(1, origin.line),
+                    INPUTS.get(origin.kind, INPUTS["body"]),
+                )
+            )
         steps += context.steps
         end = more.pop("end", None)
         if end:
             steps.append(Step(path, max(1, line), end))
-        facts = [f for f, on in (("needs-admin", context.admin), ("needs-sign-in", self.signed(context))) if on]
+        facts = [
+            f
+            for f, on in (
+                ("needs-admin", context.admin),
+                ("needs-sign-in", self.signed(context)),
+            )
+            if on
+        ]
         subject = more.pop("subject", None)
         found = Weakness(
             rule,
@@ -781,7 +996,9 @@ class Judge:
             return
         known = [p for p in parts if isinstance(p, (Rec, FieldOf))]
         prices = [p for p in sent if PRICE.fullmatch(words(p.last))]
-        prices = prices or [p for p in sent if not COUNT.fullmatch(words(p.last)) and not known]
+        prices = prices or [
+            p for p in sent if not COUNT.fullmatch(words(p.last)) and not known
+        ]
         if not prices or FREE.search(context.label) or FREE.search(prices[0].last):
             return
         first = prices[0]
@@ -810,17 +1027,36 @@ class Judge:
             data = Obj(tuple(pairs)) if pairs else call.args[0] if call.args else None
             source = what.model.source
             if data is not None:
-                self.written(what.model, (data,), "create", f"{source}.create", call, guards, context)
+                self.written(
+                    what.model,
+                    (data,),
+                    "create",
+                    f"{source}.create",
+                    call,
+                    guards,
+                    context,
+                )
             return
         text = dotted(what) if not isinstance(what, Fun) else ""
         last = text.rpartition(".")[2]
-        if last == "setattr" or text in ("Object.assign", "_.extend", "_.merge", "_.assign"):
+        if last == "setattr" or text in (
+            "Object.assign",
+            "_.extend",
+            "_.merge",
+            "_.assign",
+        ):
             self.merged(call, guards, context)
             return
         write = self.reader.written(call, call.file, call.line)
         if write is not None and write.model is not None:
-            self.written(write.model, write.data, write.op, write.api, call, guards, context)
-        elif isinstance(what, Of) and isinstance(what.base, Rec) and last in ("update", "set"):
+            self.written(
+                write.model, write.data, write.op, write.api, call, guards, context
+            )
+        elif (
+            isinstance(what, Of)
+            and isinstance(what.base, Rec)
+            and last in ("update", "set")
+        ):
             data = call.args[0] if call.args else Obj(tuple(call.named.items()))
             api = f"{what.base.model.source}.{last}"
             self.written(what.base.model, (data,), "update", api, call, guards, context)
@@ -830,34 +1066,59 @@ class Judge:
         if not call.args:
             return
         record = one(call.args[0], Rec)
+        if record is None and len(call.args) == 3 and one(call.args[0], Session):
+            record = self.person(call)
         if record is None:
             return
         if len(call.args) == 3 and not isinstance(call.args[1], Lit):
-            whole = [i for i in leaves(call.args[1]) if isinstance(i, In)]
-            if whole:
-                base = whole[0]
-                whole = In(base.kind, base.file, base.line, (), base.allow, base.drop, base.label)
-                origin = self.origin_of(call.args[1])
-                if origin is not None:
-                    whole.allow = origin
-                if self.held(base, guards):
-                    return
-                data = Obj(((None, whole),))
-                self.written(record.model, (data,), "update", "setattr", call, guards, context)
+            _, name, value = call.args
+            self.by_name(record.model, name, value, "setattr", call, guards, context)
         elif len(call.args) == 3:
             data = Obj(((str(call.args[1].value), call.args[2]),))
-            self.written(record.model, (data,), "update", "setattr", call, guards, context)
+            self.written(
+                record.model, (data,), "update", "setattr", call, guards, context
+            )
         else:
             data = Obj(tuple((None, a) for a in call.args[1:]))
-            self.written(record.model, (data,), "update", "Object.assign", call, guards, context)
+            self.written(
+                record.model, (data,), "update", "Object.assign", call, guards, context
+            )
 
-    @staticmethod
-    def origin_of(meaning):
-        """The names that a schema let through for the whole that an entry belongs to."""
-        for item in leaves(meaning):
-            if isinstance(item, In) and isinstance(item.allow, dict):
-                return item.allow
-        return None
+    def person(self, call):
+        """The stored record of the signed-in user, if only one model can be meant."""
+        if self.values[call.file].language != weakness_code.PYTHON:
+            return None
+        some = [m for m in self.models.all if m.source in ("sqlalchemy", "django")]
+        some = [m for m in some if PEOPLE_MODELS.fullmatch(words(m.name))]
+        return Rec(some[0], call.file, call.line) if len(some) == 1 else None
+
+    def by_name(self, model, name, value, api, call, guards, context):
+        """user[name] = body[name]: the visitor names the field that is changed."""
+        for item in leaves(name):
+            if isinstance(item, Lit) and isinstance(item.value, str):
+                data = Obj(((item.value, value),))
+                self.written(model, (data,), "update", api, call, guards, context)
+        sent = next(
+            (i for i in leaves(name) if isinstance(i, In) and "[]" in i.path[-2:]), None
+        )
+        if sent is None:
+            return
+        allowed, denied = set(), set()
+        pair = (
+            replace(sent, path=(*sent.path[:-1], "0")) if sent.path[-1] == "1" else sent
+        )
+        for test, holds in guards:
+            if self.compared(test, holds, pair, allowed, denied):
+                return
+        whole = whole_of(sent)
+        if allowed:
+            whole = replace(
+                whole, allow=self.reader.both(whole.allow, dict.fromkeys(allowed))
+            )
+        whole = replace(whole, drop=whole.drop | denied)
+        self.written(
+            model, (Obj(((None, whole),)),), "update", api, call, guards, context
+        )
 
     def set_field(self, path, does, frame, context):
         """user.role = req.body.role"""
@@ -869,7 +1130,13 @@ class Judge:
             return
         value = self.reader.read(does.new, frame)
         guards = [(self.reader.read(t, frame), holds) for t, holds in does.guards]
+        guards += context.guards
         call = Res(None, (), {}, path, does.line)
+        if does.name == "*":
+            api = f"{record.model.source}.save"
+            key = self.reader.read(does.key, frame)
+            self.by_name(record.model, key, value, api, call, guards, context)
+            return
         data = Obj(((does.name, value),))
         api = f"{record.model.source}.save"
         self.written(record.model, (data,), "update", api, call, guards, context)
@@ -904,14 +1171,24 @@ class Judge:
             for whole, taken in wholes:
                 self.whole(model, whole, taken, op, api, call, guards, context, fields)
             for name, value in fields.items():
-                self.one_field(model, name, value, op, api, call, guards, context, fields)
+                self.one_field(
+                    model, name, value, op, api, call, guards, context, fields
+                )
 
     def whole(self, model, whole, taken, op, api, call, guards, context, fields):
         """{...req.body}: every protected field that the visitor could add."""
         if whole.kind not in ("body", "query"):
             return
         last = whole.path[-1] if whole.path else ""
-        if last and last not in ("[]", "data", "body", "formData", "values", "payload", "input"):
+        if last and last not in (
+            "[]",
+            "data",
+            "body",
+            "formData",
+            "values",
+            "payload",
+            "input",
+        ):
             if weakness_models.simple(last) or protects(last) not in (None, OWNER):
                 return
         reasons = {}
@@ -922,9 +1199,13 @@ class Judge:
             if context.schema is not None and name not in context.schema:
                 continue
             why = entry.protected
-            if why in (ROLE, PLAN, STATE, MONEY, OWNER) and not self.kept_out(whole, name, guards):
+            if why in (ROLE, PLAN, STATE, MONEY, OWNER) and not self.kept_out(
+                whole, name, guards
+            ):
                 reasons.setdefault(why, []).append(name)
-            elif why == SECRET and op == "update" and NEVER_SHOWN.fullmatch(words(name)):
+            elif (
+                why == SECRET and op == "update" and NEVER_SHOWN.fullmatch(words(name))
+            ):
                 reasons.setdefault(why, []).append(name)
         if not self.shop(model):
             reasons.pop(MONEY, None)
@@ -936,13 +1217,20 @@ class Judge:
         loose = context.checked and context.schema is None
         if strong and whole.allow != UNKNOWN_SCHEMA and not loose:
             certainty, what, question = FOUND, WHOLE, None
+            if context.open:
+                certainty, question = CHECK, OPEN_QUESTION
         elif strong or reasons.get(OWNER) and not named:
             if whole.allow == UNKNOWN_SCHEMA or loose:
                 return
             strong = strong or reasons[OWNER]
             certainty = FOUND if self.signed(context) else CHECK
             what, question = WHOLE, WHOLE_QUESTION if certainty == CHECK else None
-        elif not model.fields and not named and whole.allow is None and not context.checked:
+        elif (
+            not model.fields
+            and not named
+            and whole.allow is None
+            and not context.checked
+        ):
             certainty, what, question, strong = CHECK, WHOLE_OPEN, WHOLE_QUESTION, []
         else:
             return
@@ -983,10 +1271,14 @@ class Judge:
         if not sent or any(isinstance(p, (Session, FieldOf, Rec)) for p in parts):
             return
         if why == MONEY:
-            sent = [p for p in sent if PRICE.fullmatch(words(p.last)) or len(parts) == 1]
+            sent = [
+                p for p in sent if PRICE.fullmatch(words(p.last)) or len(parts) == 1
+            ]
             if FREE.search(context.label):
                 return
-        if why in (ROLE, STATE, PLAN, OWNER) and any(isinstance(p, Many) for p in parts):
+        if why in (ROLE, STATE, PLAN, OWNER) and any(
+            isinstance(p, Many) for p in parts
+        ):
             return
         sent = [p for p in sent if not self.held(p, guards) and not self.server_set(p)]
         if not sent:
@@ -994,26 +1286,45 @@ class Judge:
         first = sent[0]
         text = words(name)
         certainty = FOUND
-        if context.schema is not None and first.path[-1:] and first.path[-1] in context.schema:
+        if (
+            context.schema is not None
+            and first.path[-1:]
+            and first.path[-1] in context.schema
+        ):
             first = self.limited(first, context.schema[first.path[-1]])
         if why == ROLE:
-            if re.fullmatch(r"(?:scope|permission|group)s?", text) and not PEOPLE_MODELS.fullmatch(words(model.name)):
+            if re.fullmatch(
+                r"(?:scope|permission|group)s?", text
+            ) and not PEOPLE_MODELS.fullmatch(words(model.name)):
                 return
             allowed = self.allowed(first)
-            if allowed is not None and not any(ADMIN_VALUE.fullmatch(v) for v in allowed):
+            if allowed is not None and not any(
+                ADMIN_VALUE.fullmatch(v) for v in allowed
+            ):
                 return
-            if text not in STRONG_ROLES and not text.startswith(("is ", "role", "user role", "permission")):
+            if text not in STRONG_ROLES and not text.startswith(
+                ("is ", "role", "user role", "permission")
+            ):
                 certainty = CHECK
             if op != "create" and not PEOPLE_MODELS.fullmatch(words(model.name)):
                 certainty = CHECK
         elif why == PLAN:
-            if self.allowed(first) is not None or op == "create" and not PEOPLE_MODELS.fullmatch(words(model.name)):
+            if (
+                self.allowed(first) is not None
+                or op == "create"
+                and not PEOPLE_MODELS.fullmatch(words(model.name))
+            ):
                 return
             if text.startswith("stripe") and self.from_payment(fields):
                 return
-            certainty = FOUND if re.search(r"credit|balance|is |has |quota", text) else CHECK
+            certainty = (
+                FOUND if re.search(r"credit|balance|is |has |quota", text) else CHECK
+            )
         elif why == OWNER:
-            if op != "create" or not re.fullmatch(r"(?:user|owner|author|creator|customer|buyer|created by)(?: (?:id|uid))?", text):
+            if op != "create" or not re.fullmatch(
+                r"(?:user|owner|author|creator|customer|buyer|created by)(?: (?:id|uid))?",
+                text,
+            ):
                 return
             if words(first.last) in ("email", "name"):
                 return
@@ -1071,7 +1382,11 @@ class Judge:
 
     def same(self, meaning, sent):
         for item in leaves(meaning, 20):
-            if isinstance(item, In) and item.kind == sent.kind and item.path == sent.path:
+            if (
+                isinstance(item, In)
+                and item.kind == sent.kind
+                and item.path == sent.path
+            ):
                 return True
         return False
 
@@ -1080,13 +1395,21 @@ class Judge:
         if test is None or level > 10:
             return False
         if isinstance(test, Many):
-            return any(self.compared(i, holds, sent, allowed, denied, level + 1) for i in test.items)
+            return any(
+                self.compared(i, holds, sent, allowed, denied, level + 1)
+                for i in test.items
+            )
         if isinstance(test, Test):
             mark, items = test.operator, test.items
             if mark == "not":
-                return self.compared(items[0], not holds, sent, allowed, denied, level + 1)
+                return self.compared(
+                    items[0], not holds, sent, allowed, denied, level + 1
+                )
             if mark in ("and", "or", "??"):
-                return any(self.compared(i, holds, sent, allowed, denied, level + 1) for i in items)
+                return any(
+                    self.compared(i, holds, sent, allowed, denied, level + 1)
+                    for i in items
+                )
             if len(items) != 2:
                 return False
             left, right = items
@@ -1107,14 +1430,25 @@ class Judge:
                         (allowed if equal else denied).add(str(right.value))
                     return False
                 name = dotted(right) or ""
-                return right is not None and name not in ("undefined", "NaN") and not isinstance(right, In)
+                return (
+                    right is not None
+                    and name not in ("undefined", "NaN")
+                    and not isinstance(right, In)
+                )
             return False
         if isinstance(test, Res):
             given = [*test.args, *test.named.values()]
-            if not any(self.same(a, sent) for a in given):
-                return False
             what = test.what
+            if not any(self.same(a, sent) or isinstance(a, Fun) for a in given):
+                return False
             name = what.name if isinstance(what, (Of, Lib)) else ""
+            if (
+                name in ("every", "some")
+                and isinstance(what, Of)
+                and isinstance(given[0], Fun)
+            ):
+                inner = self.reader.apply(given[0], self.reader.item(what.base))
+                return self.compared(inner, holds, sent, allowed, denied, level + 1)
             if name.rpartition(".")[2] in ("includes", "has", "contains", "indexOf"):
                 values = self.literals(what.base) if isinstance(what, Of) else None
                 if values is None:
@@ -1144,7 +1478,12 @@ class Judge:
             return []
         if isinstance(value, Many):
             if value.kind == "mix" and level == 0:
-                return [s for i in value.items if isinstance(i, FieldOf) for s in self.secrets(i, 1)]
+                return [
+                    s
+                    for i in value.items
+                    if isinstance(i, FieldOf)
+                    for s in self.secrets(i, 1)
+                ]
             return [s for i in value.items for s in self.secrets(i, level + 1)]
         if isinstance(value, Obj):
             return self.of_object(value, level)
@@ -1152,7 +1491,11 @@ class Judge:
             return self.of_record(value, level)
         if isinstance(value, FieldOf):
             entry = value.rec.model.find(value.name)
-            if entry and entry.protected == SECRET and NEVER_SHOWN.fullmatch(words(value.name)):
+            if (
+                entry
+                and entry.protected == SECRET
+                and NEVER_SHOWN.fullmatch(words(value.name))
+            ):
                 return [(value.rec, [value.name], True)]
         return []
 
@@ -1199,11 +1542,22 @@ class Judge:
                 if not names:
                     continue
             strong = [n for n in names if NEVER_SHOWN.fullmatch(words(n))]
-            certainty = FOUND if strong and not (rec.made and rec.model.source == "django") else CHECK
-            if not strong and (single or not PEOPLE_MODELS.fullmatch(words(rec.model.name))):
+            certainty = (
+                FOUND
+                if strong and not (rec.made and rec.model.source == "django")
+                else CHECK
+            )
+            if not strong and (
+                single or not PEOPLE_MODELS.fullmatch(words(rec.model.name))
+            ):
                 continue
             shown = ", ".join(sorted(strong or names)[:4])
-            here = context.but(steps=(Step(rec.file, max(1, rec.line), "Record read or made"), *context.steps))
+            here = context.but(
+                steps=(
+                    Step(rec.file, max(1, rec.line), "Record read or made"),
+                    *context.steps,
+                )
+            )
             self.add(
                 "private-data-exposed",
                 path,
@@ -1227,11 +1581,20 @@ class Judge:
             label = root.name.lower() if isinstance(root, (Par, Lib)) else ""
             if label in REPLIES or label in ("c", "ctx"):
                 api = {"c": "hono.json", "ctx": "hono.json", "reply": "fastify.send"}
-                self.returned(call.args[0], path, line, context, api.get(label, f"express.{name}"))
-            elif label.rpartition(".")[2] in ("NextResponse", "Response", "nextresponse", "response"):
+                self.returned(
+                    call.args[0], path, line, context, api.get(label, f"express.{name}")
+                )
+            elif label.rpartition(".")[2] in (
+                "NextResponse",
+                "Response",
+                "nextresponse",
+                "response",
+            ):
                 self.returned(call.args[0], path, line, context, "next.Response.json")
         elif text.endswith(("NextResponse.json", "Response.json")) and call.args:
             self.returned(call.args[0], path, line, context, "next.Response.json")
+        elif text in PAGE_ANSWERS and call.args:
+            self.returned(call.args[0], path, line, context, "json")
         elif last in ("jsonify", "JsonResponse", "JSONResponse", "ORJSONResponse"):
             value = call.args[0] if call.args else Obj(tuple(call.named.items()))
             self.returned(value, path, line, context, f"python.{last}")
@@ -1239,6 +1602,13 @@ class Judge:
     def log(self, call, text, path, body, line, context):
         if not text or not LOGS.fullmatch(text):
             return
+        if set(words(path.replace("/", " ")).split()) & {
+            "seed",
+            "seeds",
+            "scripts",
+            "seeder",
+        }:
+            return  # Run by hand, by those who know the data
         api = "console.log" if text.startswith("console") else "log"
         for value in (*call.args, *(v for k, v in call.named.items() if k)):
             plain = []
@@ -1247,8 +1617,16 @@ class Judge:
                 if strong or single:
                     shown = ", ".join(sorted(strong or names)[:4])
                     self.add(
-                        "private-data-exposed", path, line, FOUND, LOGGED, api, context,
-                        end="Written to the log", subject=f"{rec.model.name}: {shown}", cwe=532,
+                        "private-data-exposed",
+                        path,
+                        line,
+                        FOUND,
+                        LOGGED,
+                        api,
+                        context,
+                        end="Written to the log",
+                        subject=f"{rec.model.name}: {shown}",
+                        cwe=532,
                     )
             items = leaves(value) if not isinstance(value, Lit) else plain
             for item in items:
@@ -1256,14 +1634,31 @@ class Judge:
                     self.logged.append((item, path, line, api, context))
                 elif isinstance(item, Res) and SIGNS.fullmatch(dotted(item) or ""):
                     self.add(
-                        "private-data-exposed", path, line, FOUND, LOGGED_TOKEN, api, context,
-                        end="Written to the log", cwe=532,
+                        "private-data-exposed",
+                        path,
+                        line,
+                        FOUND,
+                        LOGGED_TOKEN,
+                        api,
+                        context,
+                        end="Written to the log",
+                        cwe=532,
                     )
                 elif isinstance(item, Lib) and (match := ENV.fullmatch(item.name)):
-                    if ENV_SECRET.fullmatch(match[1]) and not ENV_OPEN.fullmatch(match[1]):
+                    if ENV_SECRET.fullmatch(match[1]) and not ENV_OPEN.fullmatch(
+                        match[1]
+                    ):
                         self.add(
-                            "private-data-exposed", path, line, FOUND, LOGGED_KEY, api, context,
-                            end="Written to the log", subject=match[1], cwe=532,
+                            "private-data-exposed",
+                            path,
+                            line,
+                            FOUND,
+                            LOGGED_KEY,
+                            api,
+                            context,
+                            end="Written to the log",
+                            subject=match[1],
+                            cwe=532,
                         )
 
     def finish_logs(self):
@@ -1272,13 +1667,25 @@ class Judge:
             last = sent.last if sent.path else ""
             secret = protects(last) == SECRET if last else False
             if not secret and not sent.path:
-                secret = (sent.file, sent.line) in self.reader.touched or isinstance(sent.allow, dict) and any(
-                    protects(n) == SECRET and sent.allows(n) for n in sent.allow
+                secret = (
+                    (sent.file, sent.line) in self.reader.touched
+                    or isinstance(sent.allow, dict)
+                    and any(
+                        protects(n) == SECRET and sent.allows(n) for n in sent.allow
+                    )
                 )
             if secret:
                 self.add(
-                    "private-data-exposed", path, line, FOUND, LOGGED_SENT, api, context,
-                    origin=sent, end="Written to the log", cwe=532,
+                    "private-data-exposed",
+                    path,
+                    line,
+                    FOUND,
+                    LOGGED_SENT,
+                    api,
+                    context,
+                    origin=sent,
+                    end="Written to the log",
+                    cwe=532,
                 )
 
 
@@ -1305,7 +1712,17 @@ def whole_schema(sent):
     return sent.allow == UNKNOWN_SCHEMA
 
 
-PLAIN_RETURNS = frozenset(("dict", "Any", "Response", "None", "list", "str", "Dict", "JSONResponse"))
+PLAIN_RETURNS = frozenset(
+    ("dict", "Any", "Response", "None", "list", "str", "Dict", "JSONResponse")
+)
+PAGE_ANSWERS = frozenset(
+    (
+        "@remix-run/node.json",
+        "@remix-run/node.defer",
+        "@remix-run/cloudflare.json",
+        "@sveltejs/kit.json",
+    )
+)
 GATES = frozenset(
     "require requires ensure assert check verify must only is has can authorize restrict "
     "protect enforce validate guard permission permissions".split()

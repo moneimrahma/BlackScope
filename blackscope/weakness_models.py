@@ -176,17 +176,24 @@ class Model:
 
     def shown(self, reason):
         """The fields with this reason that a reader of the record gets."""
-        return [f for f in self.fields.values() if f.protected == reason and not f.hidden]
+        return [
+            f for f in self.fields.values() if f.protected == reason and not f.hidden
+        ]
 
     def find(self, name):
         found = self.fields.get(name)
-        return found or next((f for f in self.fields.values() if f.column == name), None)
+        return found or next(
+            (f for f in self.fields.values() if f.column == name), None
+        )
 
 
 def simple(kind):
     """The simple type behind a type name of a schema language."""
     kind = kind.lower()
-    if re.match(r"(?:big|small|tiny|medium)?int|serial|float|double|decimal|numeric|real|num|money", kind):
+    if re.match(
+        r"(?:big|small|tiny|medium)?int|serial|float|double|decimal|numeric|real|num|money",
+        kind,
+    ):
         return "number"
     if kind.startswith("bool"):
         return "bool"
@@ -282,8 +289,9 @@ def _parts(text, start):
             first = i + 1
 
 
-def sql(path, text):
-    text = SQL_NOISE.sub(_blank, text)
+def sql(path, text, alone=True):
+    """alone: the whole text is SQL, and not code with SQL in it."""
+    text = SQL_NOISE.sub(_blank, text) if alone else text
     result = {}
 
     def bare(name):
@@ -308,6 +316,30 @@ def sql(path, text):
             if name not in result:
                 result[name] = Model(name, "sql", path, line, {name}, open=True)
             result[name].add(column[1], kind=simple(column[2]), line=line)
+    return list(result.values())
+
+
+USED = re.compile(
+    r"(?i)\binsert\s+(?:or\s+\w+\s+)?into\s+[\"\x60]?(\w+)[\"\x60]?\s*\(([\w\s,\"\x60]{1,2000})\)\s*values"
+    r"|\bselect\s+([\w\s,.\"\x60]{1,1000}?)\s+from\s+[\"\x60]?(\w+)"
+    r"|\bupdate\s+[\"\x60]?(\w+)[\"\x60]?\s+set\s+[\"\x60]?(\w+)[\"\x60]?\s*="
+)
+
+
+def used(path, text):
+    """Columns that queries in code name. A table is often made somewhere else."""
+    result = {}
+    for found in USED.finditer(text):
+        table = found[1] or found[4] or found[5]
+        columns = found[2] or found[3] or found[6]
+        line = text.count("\n", 0, found.start()) + 1
+        model = result.setdefault(
+            table, Model(table, "sql", path, line, {table}, open=True)
+        )
+        for column in columns.split(","):
+            column = column.strip().strip('"\x60').rpartition(".")[2].split()
+            if len(column) == 1 and column[0].lower() not in SQL_WORDS:
+                model.add(column[0], line=line)
     return list(result.values())
 
 
@@ -343,7 +375,11 @@ class _Script:
         return self.tokens.place(i)[0]
 
     def after(self, i):
-        return self.match.get(i, i) + 1 if self.at(i) in ("(", "[", "{", "\x60", "<jsx", "\x24{") else i + 1
+        return (
+            self.match.get(i, i) + 1
+            if self.at(i) in ("(", "[", "{", "\x60", "<jsx", "\x24{")
+            else i + 1
+        )
 
     def pairs(self, opening):
         """(name, first token of the value, end of the value) of an object or class body."""
@@ -367,7 +403,11 @@ class _Script:
             i -= 2
             # const users: Type = ...
             back = i
-            while back > 0 and back > i - 12 and self.at(back) not in ("const", "let", "var", ";"):
+            while (
+                back > 0
+                and back > i - 12
+                and self.at(back) not in ("const", "let", "var", ";")
+            ):
                 back -= 1
             if self.at(back) in ("const", "let", "var"):
                 return self.what[back + 1]
@@ -379,7 +419,11 @@ class _Script:
         i = start
         while i < end and (_name(self.what[i]) or self.what[i] == "."):
             i += 1
-        return (self.what[i - 1], i) if i < end and self.what[i] == "(" else (self.at(start), None)
+        return (
+            (self.what[i - 1], i)
+            if i < end and self.what[i] == "("
+            else (self.at(start), None)
+        )
 
     def fill(self, model, opening, read):
         for key, at, start, end in self.pairs(opening):
@@ -414,6 +458,8 @@ class _Script:
                 return
         else:
             kind = self.kind(start)
+        if kind == "VIRTUAL":
+            return  # Sequelize works it out and stores nothing.
         model.add(
             key,
             kind=simple(kind),
@@ -439,7 +485,9 @@ class _Script:
             return
         if self.at(opening) == "(":  # (t) => ({...})
             opening = self.after(opening)
-            opening += 2 if self.at(opening) == "=>" and self.at(opening + 1) == "(" else 0
+            opening += (
+                2 if self.at(opening) == "=>" and self.at(opening + 1) == "(" else 0
+            )
         if self.at(opening) != "{":
             return
         start = i
@@ -490,7 +538,10 @@ class _Script:
                 continue
             owner = self.at(i - 4) if self.at(i - 2) == "methods" else self.at(i - 2)
             schema = self.schemas.get(owner)
-            brace = next((k for k in range(i, min(i + 12, self.size)) if self.what[k] == "{"), None)
+            brace = next(
+                (k for k in range(i, min(i + 12, self.size)) if self.what[k] == "{"),
+                None,
+            )
             if schema and brace:
                 inside = self.what[brace : self.match.get(brace, brace)]
                 if any(_name(w) and protects(w) == SECRET for w in inside):
@@ -531,7 +582,10 @@ class _Script:
                 sealed=entry.sealed,
             )
         start = i
-        while self.at(start - 1) not in ("=", ";", "", "(", "{", "}", ",") and start > i - 14:
+        while (
+            self.at(start - 1) not in ("=", ";", "", "(", "{", "}", ",")
+            and start > i - 14
+        ):
             start -= 1
         variable = self.variable(start)
         if variable and variable not in ("exports", "model"):
@@ -550,7 +604,11 @@ class _Script:
         opening = i + 2
         name = None
         if self.what[i] == "define":
-            if self.at(i + 1) != "(" or self.at(i + 2) != STRING or self.at(i + 4) != "{":
+            if (
+                self.at(i + 1) != "("
+                or self.at(i + 2) != STRING
+                or self.at(i + 4) != "{"
+            ):
                 return
             name, opening = self.values[i + 2], i + 4
         elif self.at(i + 1) == "(" and self.at(i + 2) == "{" and self.at(i - 1) == ".":
@@ -558,7 +616,10 @@ class _Script:
             if name in ("super", "this"):
                 name = self.around(i)
             close = self.match.get(i + 1, i)
-            if not any(w in ("sequelize", "modelName", "tableName") for w in self.what[self.after(opening) : close]):
+            if not any(
+                w in ("sequelize", "modelName", "tableName")
+                for w in self.what[self.after(opening) : close]
+            ):
                 return
         if not name or not _name(name):
             return
@@ -599,7 +660,11 @@ class _Script:
                 column = column or label.endswith(("Column", "ToOne", "ToMany"))
                 hidden = hidden or label in ("Exclude", "HideField")
                 for n, w in enumerate(inner[:-2]):
-                    hidden = hidden or w == "select" and inner[n + 1 : n + 3] == [":", "false"]
+                    hidden = (
+                        hidden
+                        or w == "select"
+                        and inner[n + 1 : n + 3] == [":", "false"]
+                    )
                 continue
             if _name(what) and self.at(j + 1) in (":", "?", "!") and column:
                 k = j + 1 + (self.at(j + 1) in ("?", "!"))
@@ -611,6 +676,32 @@ class _Script:
             j = max(self.after(j), j + 1)
         if model.fields:
             self.result.append(model)
+
+    def members(self):
+        """{class: {name: type}} of the fields that classes only declare."""
+        found = {}
+        for i, what in enumerate(self.what):
+            if what != "class" or not _name(self.at(i + 1)):
+                continue
+            k = i + 2
+            while k < self.size and self.what[k] != "{" and k < i + 60:
+                k += 1
+            if self.at(k) != "{":
+                continue
+            fields = found.setdefault(self.what[i + 1], {})
+            j, end = k + 1, min(self.match.get(k, self.size), self.size)
+            while j < end:
+                if _name(self.what[j]) and self.at(j + 1) in (":", "?", "!"):
+                    k = j + 1 + (self.at(j + 1) in ("?", "!"))
+                    if self.at(k) == ":" and _name(self.at(k + 1)):
+                        fields[self.what[j]] = self.at(k + 1)
+                    while (
+                        j < end and self.what[j] != ";" and self.line(j) == self.line(k)
+                    ):
+                        j = max(self.after(j), j + 1)
+                    continue
+                j = max(self.after(j), j + 1)
+        return found
 
     def generated_rows(self, i):
         """Types that Supabase writes: profiles: { Row: { role: string } }"""
@@ -661,6 +752,13 @@ def script(path, content):
         return []
     typed = path.endswith((".ts", ".mts", ".cts", ".tsx"))
     return _Script(path, content.decode("utf-8", "replace"), typed).read()
+
+
+def declared(path, content):
+    """Fields of the classes of a TypeScript file, such as the DTOs of NestJS."""
+    if not path.endswith((".ts", ".mts", ".cts")) or b"class " not in content:
+        return {}
+    return _Script(path, content.decode("utf-8", "replace"), True).members()
 
 
 # Python
@@ -735,7 +833,9 @@ def python(path, tree):
             if note:
                 mapped = re.fullmatch(r"(?:\w+\.)?Mapped\[(.*)\]", note)
                 real = real or bool(mapped)
-                inner = re.sub(r"Optional\[|\| None|\]", "", mapped[1] if mapped else note)
+                inner = re.sub(
+                    r"Optional\[|\| None|\]", "", mapped[1] if mapped else note
+                )
                 kind = kind or simple(inner.strip().rpartition(".")[2])
             if made in ("Column", "mapped_column"):
                 real = True
@@ -839,8 +939,12 @@ def read(path, content, tree=None):
     if path.endswith(".py"):
         if tree is None:
             tree, _ = crypto_python.parse(content)
-        return python(path, tree)
+        text = content.decode("utf-8", "replace")
+        found = sql(path, text, False) if SQL_TABLE.search(text) else []
+        return python(path, tree) + found + used(path, text)
     if path.endswith((".prisma", ".sql")):
         text = content.decode("utf-8", "replace")
         return prisma(path, text) if path.endswith(".prisma") else sql(path, text)
-    return script(path, content)
+    text = content.decode("utf-8", "replace")
+    found = sql(path, text, False) if SQL_TABLE.search(text) else []
+    return script(path, content) + found + used(path, text)

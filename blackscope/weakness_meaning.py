@@ -76,6 +76,8 @@ SAME = frozenset(
     "flat to_list read valueOf normalize mappings fetchall fetchone populate_existing "
     "clone cast refresh reload fresh".split()
 )
+READS_BODY = frozenset(("json", "formData", "form", "text", "parseBody"))
+COPIES = frozenset("model_dump dict to_dict items entries copy get json".split())
 ONE_OF = frozenset(("find", "at", "pop", "shift", "findLast"))
 CONVERTS = frozenset(
     "Number parseInt parseFloat String Decimal int float str round abs BigInt "
@@ -356,7 +358,9 @@ def several(kind, items):
     if kind == "any":
         flat = []
         for item in items:
-            flat += item.items if isinstance(item, Many) and item.kind == "any" else [item]
+            flat += (
+                item.items if isinstance(item, Many) and item.kind == "any" else [item]
+            )
         items = tuple(i for i in flat if i is not None)[:MAX_PARTS]
         if len(items) < 2:
             return items[0] if items else None
@@ -382,11 +386,12 @@ def leaves(meaning, limit=200):
 class Reader:
     """Turns expressions into meanings. One for the whole project."""
 
-    def __init__(self, project, values, known):
+    def __init__(self, project, values, known, declared=None):
         self.project, self.values, self.models = project, values, known
         self.steps = self.depth = self.level = 0
         self.modules, self.running = {}, set()
         self.classes = {}
+        self.declared = declared or {}
         for path, found in values.items():
             for name, kind in found.classes.items():
                 self.classes.setdefault(name, []).append(Cls(path, kind))
@@ -417,9 +422,18 @@ class Reader:
                 return self.defined(path, name)
             return Lib(name)
         if target.path is None:
+            if target.name in (
+                "flask_login.current_user",
+                "flask_login.utils.current_user",
+            ):
+                return Session()
             return Lib(target.name)
         if not target.name:
-            only = [m for m in self.models.all if m.path == target.path]
+            only = [
+                m
+                for m in self.models.all
+                if m.path == target.path and m.source != "sql"
+            ]
             if len(only) == 1:
                 return Kept(only[0])
             return Of(Lib("module"), target.path)
@@ -429,8 +443,11 @@ class Reader:
         first, _, rest = name.partition(".")
         here = self.values.get(path)
         found = None
-        if model := self.models.at(path, first):
+        model = self.models.at(path, first)
+        if model is not None and model.source != "sql":
             found = Kept(model)
+        else:
+            model = None
         if here is None:
             return found
         if first in here.classes:
@@ -439,7 +456,7 @@ class Reader:
         elif found is None and first in here.names:
             found = self.read(here.names[first], self.module(path))
         elif found is None and first == "default":
-            only = [m for m in self.models.all if m.path == path]
+            only = [m for m in self.models.all if m.path == path and m.source != "sql"]
             found = Kept(only[0]) if len(only) == 1 else None
         for part in rest.split(".") if rest else ():
             found = self.attr(found, part, 0, self.module(path))
@@ -495,12 +512,20 @@ class Reader:
             here = self.values[frame.file].classes.get(body.owner)
             if here:
                 cls = Cls(frame.file, here)
-                return Inst(cls) if name == "self" else self.defined(frame.file, body.owner)
+                return (
+                    Inst(cls)
+                    if name == "self"
+                    else self.defined(frame.file, body.owner)
+                )
         return Par(name, kind, frame.file, body)
 
     def _attr(self, value, frame):
         base = self.read(value[1], frame)
-        if isinstance(base, Of) and isinstance(base.base, Lib) and base.base.name == "module":
+        if (
+            isinstance(base, Of)
+            and isinstance(base.base, Lib)
+            and base.base.name == "module"
+        ):
             names, first = [value[2]], value[1]
             while first and first[0] == "attr":
                 names.append(first[2])
@@ -577,7 +602,8 @@ class Reader:
 
     def item(self, base):
         if isinstance(base, In):
-            return replace(base, path=(*base.path, "[]"), allow=None, drop=frozenset())
+            path = (*base.path, "[]")
+            return replace(base, path=path, allow=None, drop=frozenset(), base=base)
         if isinstance(base, Many):
             if base.kind == "list":
                 return several("any", base.items)
@@ -610,7 +636,9 @@ class Reader:
         if isinstance(base, Obj):
             return self.entry(base, name, line, frame)
         if isinstance(base, Without):
-            return None if name in base.names else self.attr(base.base, name, line, frame)
+            return (
+                None if name in base.names else self.attr(base.base, name, line, frame)
+            )
         if isinstance(base, Session):
             return Session(name)
         if isinstance(base, (Cls, Inst)):
@@ -627,7 +655,11 @@ class Reader:
             return Of(base, name, line)
         if isinstance(base, Of) and base.name in ("request", "req"):
             root = base.base
-            if isinstance(root, Par) and root.name in CONTEXTS:
+            if (
+                isinstance(root, Par)
+                and root.name in CONTEXTS
+                and name not in READS_BODY
+            ):
                 return self.of_request(name, line, frame, root)
         return Of(base, name, line)
 
@@ -648,7 +680,7 @@ class Reader:
         return several("any", found)
 
     def sent(self, base, name, line, frame):
-        if name == "length" or not base.allows(name):
+        if name == "length" or not base.allows(name) and name not in COPIES:
             return None
         if models.protects(name) == models.SECRET:
             self.touched.add((base.file, base.line))
@@ -710,7 +742,7 @@ class Reader:
             "cookies": "cookie",
             "headers": "header",
         }
-        if name in ("json", "formData", "form", "text", "valid", "parseBody", "bodyParser"):
+        if name in READS_BODY or name in ("valid", "bodyParser"):
             return Of(root, name, line)
         if name in kinds:
             return In(kinds[name], frame.file, line)
@@ -730,6 +762,8 @@ class Reader:
             if name in ("args", "files", "headers", "cookies"):
                 kind = {"args": "query", "files": "file", "headers": "header"}
                 return In(kind.get(name, "cookie"), frame.file, line)
+        if base.name == "trpc.ctx" and name in ("session", "user", "auth", "userId"):
+            return Session(name)
         if base.name in ("flask_login.current_user", "flask.session", "flask.g"):
             return Session(name)
         if base.name == "flask_login.current_user" or base.name == "flask.current_user":
@@ -745,12 +779,16 @@ class Reader:
             if name in here.kind.methods:
                 body = self.values[here.file].bodies[here.kind.methods[name]]
                 return Fun(here.file, body, self.module(here.file), this)
-            if name in here.kind.fields and not isinstance(here.kind.fields[name], type(None)):
+            if name in here.kind.fields and not isinstance(
+                here.kind.fields[name], type(None)
+            ):
                 value = here.kind.fields[name]
                 if isinstance(value, tuple) and this is None:
                     return self.read(value, self.module(here.file))
             following = [self.class_named(b, here.file) for b in here.kind.bases]
-            following = [f for f in following if isinstance(f, Cls) and f.kind is not here.kind]
+            following = [
+                f for f in following if isinstance(f, Cls) and f.kind is not here.kind
+            ]
             if not following:
                 break
             here = following[0]
@@ -767,7 +805,9 @@ class Reader:
             if len(some) == 1 and some[0].kind.methods:
                 return Inst(some[0])
             inside = this.given
-            if isinstance(inside, Obj) and (value := self.entry(inside, name, line, frame)):
+            if isinstance(inside, Obj) and (
+                value := self.entry(inside, name, line, frame)
+            ):
                 return value
         return Of(base, name, line)
 
@@ -879,26 +919,43 @@ class Reader:
             return first
         if name in MERGES or name == "Object.assign":
             return Obj(tuple((None, a) for a in args))
-        if name in ("Object.entries",):
-            return several("list", [several("list", [None, self.item(first)])]) if not isinstance(first, In) else Of(first, "entries")
+        if name in ("Object.entries", "Object.keys") and first is not None:
+            if isinstance(first, In):
+                return (
+                    first  # Its entries stand for the names as well as for the values.
+                )
+            if name == "Object.entries":
+                return several("list", [several("list", [None, self.item(first)])])
         if last in ("pick", "omit") and len(args) > 1:
-            names = [i.value for i in leaves(several("list", args[1:])) if isinstance(i, Lit)]
+            names = [
+                i.value for i in leaves(several("list", args[1:])) if isinstance(i, Lit)
+            ]
             names = [str(n) for n in names]
             if last == "omit":
                 return self.less(first, names)
             whole = one(first, In)
             if whole is not None:
-                return replace(whole, allow=self.both(whole.allow, dict.fromkeys(names)))
+                return replace(
+                    whole, allow=self.both(whole.allow, dict.fromkeys(names))
+                )
             stored = one(first, Rec)
             if stored is not None:
                 return replace(stored, only=frozenset(names))
             return None
+        if name in ("flask.request.get_json", "flask.request.form.to_dict"):
+            return In("body", file, line, form="form" in name)
         if last == "matchedData":
             return In("body", file, line, allow=UNKNOWN_SCHEMA)
         if last in ("readBody", "readValidatedBody"):
             allow = UNKNOWN_SCHEMA if "Valid" in last else None
             return In("body", file, line, allow=allow)
-        if name in ("flask.jsonify", "Promise.all", "vars", "dataclasses.asdict", "asdict"):
+        if name in (
+            "flask.jsonify",
+            "Promise.all",
+            "vars",
+            "dataclasses.asdict",
+            "asdict",
+        ):
             if name == "Promise.all" or len(args) == 1:
                 return first
             return Obj(tuple(named.items()))
@@ -909,7 +966,9 @@ class Reader:
             return self.attr(first, str(args[1].value), line, self.module(file))
         if SESSION.fullmatch(name):
             return Session()
-        if last in ("get_object_or_404", "get_list_or_404") and (kept := one(first, Kept)):
+        if last in ("get_object_or_404", "get_list_or_404") and (
+            kept := one(first, Kept)
+        ):
             return Rec(kept.model, file, line)
         found = self.database(plain, file, line)
         return found if found is not None else plain
@@ -918,7 +977,6 @@ class Reader:
         """A method of a value that is known at least in part."""
         base, name, args = what.base, what.name, plain.args
         first = args[0] if args else None
-        frame = self.module(file)
         if isinstance(base, Many) and base.kind == "any":
             found = [
                 self.call(Of(i, name, what.line), args, plain.named, file, line)
@@ -930,25 +988,40 @@ class Reader:
             low = base.name.lower()
             kind = base.type if isinstance(base.type, str) else ""
             if low in REQUESTS or REQUEST_TYPES.fullmatch(kind) or low in CONTEXTS:
-                if name in ("json", "formData", "form", "text", "parseBody"):
+                if name in READS_BODY:
                     if low not in CONTEXTS:
                         return In("body", file, line, form="orm" in name)
                 if name == "valid":
                     return In("body", file, line, allow=UNKNOWN_SCHEMA)
-        if isinstance(base, Of) and isinstance(base.base, Par) and base.name in ("req", "request"):
-            if name in ("json", "formData", "form", "text", "parseBody"):
+        if (
+            isinstance(base, Of)
+            and isinstance(base.base, Par)
+            and base.name in ("req", "request")
+        ):
+            if name in READS_BODY:
                 return In("body", file, line, form="orm" in name)
             if name == "valid":
                 return In("body", file, line, allow=UNKNOWN_SCHEMA)
-        if isinstance(base, Lib) and base.name == "flask.request":
-            pass
-        if name in ("parse", "parseAsync", "safeParse", "safeParseAsync", "validate",
-                    "validateAsync", "validateSync", "cast", "model_validate", "parse_obj",
-                    "load", "validated"):
+        if name in (
+            "parse",
+            "parseAsync",
+            "safeParse",
+            "safeParseAsync",
+            "validate",
+            "validateAsync",
+            "validateSync",
+            "cast",
+            "model_validate",
+            "parse_obj",
+            "load",
+            "validated",
+        ):
             found = self.checked(base, name, first)
             if found is not None:
                 return found
-        if name in ("get", "pop", "getAll", "getlist", "getOne") and isinstance(first, Lit):
+        if name in ("get", "pop", "getAll", "getlist", "getOne") and isinstance(
+            first, Lit
+        ):
             if isinstance(base, (In, Obj)) and isinstance(first.value, str):
                 return self.attr(base, first.value, line, Frame(file))
         if name in ("map", "flatMap") and isinstance(first, Fun):
@@ -960,10 +1033,24 @@ class Reader:
             return self.apply(first, base)
         if isinstance(base, Rec):
             return self.on_record(base, name, plain)
+        if isinstance(base, In) and name == "filter" and isinstance(first, Fun):
+            return self.filtered(base, first)
         if isinstance(base, In):
-            if name in SAME or name in ("dict", "model_dump", "to_dict", "items", "entries",
-                                        "values", "replace", "split", "concat", "format"):
-                return self.dumped(base, plain) if "du" in name or name == "dict" else base
+            if name in SAME or name in (
+                "dict",
+                "model_dump",
+                "to_dict",
+                "items",
+                "entries",
+                "values",
+                "replace",
+                "split",
+                "concat",
+                "format",
+            ):
+                return (
+                    self.dumped(base, plain) if "du" in name or name == "dict" else base
+                )
             return self.item(base) if name in ONE_OF else None
         if isinstance(base, Inst) and name in ("dict", "model_dump", "to_dict"):
             return base.given
@@ -974,8 +1061,6 @@ class Reader:
                 return base
         if isinstance(base, Obj) and name in SAME:
             return base
-        if isinstance(base, Lib) and base.name == "flask.request" and name == "get_json":
-            return In("body", file, line)
         found = self.database(plain, file, line)
         if found is not None:
             return found
@@ -983,11 +1068,30 @@ class Reader:
             return self.known(f"_.{name}", plain, file, line)
         return None
 
+    def filtered(self, base, function):
+        """Object.keys(body).filter((name) => allowed.includes(name))"""
+        for test in leaves(self.apply(function, self.item(base))):
+            what = test.what if isinstance(test, Res) else None
+            if isinstance(what, Of) and what.name in ("includes", "has"):
+                names = [str(i.value) for i in leaves(what.base) if isinstance(i, Lit)]
+                if isinstance(what.base, Res) and what.base.args:  # new Set([...])
+                    names = [
+                        str(i.value)
+                        for i in leaves(what.base.args[0])
+                        if isinstance(i, Lit)
+                    ]
+                return replace(
+                    base, allow=dict.fromkeys(names) if names else UNKNOWN_SCHEMA
+                )
+        return base
+
     def dumped(self, base, plain):
         """model_dump(include={...}, exclude={...})"""
         taken = plain.named.get("exclude")
         kept = plain.named.get("include")
-        names = [str(i.value) for i in leaves(taken) if isinstance(i, Lit)] if taken else ()
+        names = (
+            [str(i.value) for i in leaves(taken) if isinstance(i, Lit)] if taken else ()
+        )
         base = self.less(base, names) if names else base
         if kept:
             names = [str(i.value) for i in leaves(kept) if isinstance(i, Lit)]
@@ -1025,6 +1129,8 @@ class Reader:
             return {k: v for f in found for k, v in f.items()} if found else None
         if isinstance(schema, (Cls, Inst)):
             return self.class_shape(schema if isinstance(schema, Cls) else schema.cls)
+        if isinstance(schema, Obj):
+            return self.json_shape(schema)
         if not isinstance(schema, Res):
             return None
         what = schema.what
@@ -1032,8 +1138,18 @@ class Reader:
         last = name.rpartition(".")[2]
         base = what.base if isinstance(what, Of) else None
         first = schema.args[0] if schema.args else None
-        if last in ("object", "strictObject", "interface", "shape", "keys") and isinstance(first, Obj):
-            found = dict(self.shape(base, level + 1) or {}) if last in ("shape", "keys") else {}
+        if last in (
+            "object",
+            "strictObject",
+            "interface",
+            "shape",
+            "keys",
+        ) and isinstance(first, Obj):
+            found = (
+                dict(self.shape(base, level + 1) or {})
+                if last in ("shape", "keys")
+                else {}
+            )
             for key, value in first.pairs:
                 if key is None:
                     found.update(self.shape(value, level + 1) or {})
@@ -1053,12 +1169,31 @@ class Reader:
         if last in ("pick", "omit") and isinstance(first, Obj):
             names = {key for key, _ in first.pairs}
             return {k: v for k, v in inner.items() if (k in names) == (last == "pick")}
-        if last in ("extend", "merge", "augment", "safeExtend", "and") and first is not None:
+        if (
+            last in ("extend", "merge", "augment", "safeExtend", "and")
+            and first is not None
+        ):
             more = self.shape(first, level + 1)
             if more is None and isinstance(first, Obj):
                 more = {k: self.choices(v) for k, v in first.pairs if k}
             return {**inner, **(more or {})}
         return inner
+
+    def json_shape(self, schema):
+        """A JSON schema that lets only its own properties through, or None."""
+        properties = self.entry(schema, "properties", 0, None)
+        if not isinstance(properties, Obj):
+            return None
+        if not is_false(self.entry(schema, "additionalProperties", 0, None)):
+            return None
+        found = {}
+        for key, value in properties.pairs:
+            allowed = (
+                self.entry(value, "enum", 0, None) if isinstance(value, Obj) else None
+            )
+            texts = [str(i.value) for i in leaves(allowed) if isinstance(i, Lit)]
+            found[key] = tuple(texts) or None
+        return found
 
     def choices(self, schema, level=0):
         """The values that z.enum([...]) and z.literal(...) allow, or None for any."""
@@ -1067,7 +1202,11 @@ class Reader:
         what = schema.what
         last = (what.name if isinstance(what, (Of, Lib)) else "").rpartition(".")[2]
         if last in ("enum", "literal", "oneOf", "valid", "nativeEnum"):
-            found = [i.value for i in leaves(several("list", schema.args)) if isinstance(i, Lit)]
+            found = [
+                i.value
+                for i in leaves(several("list", schema.args))
+                if isinstance(i, Lit)
+            ]
             return tuple(str(v) for v in found) or ("?",)
         if isinstance(what, Of):
             return self.choices(what.base, level + 1)
@@ -1077,6 +1216,8 @@ class Reader:
         """Fields of a pydantic model, with those of its bases."""
         found, here = {}, cls
         for _ in range(6):
+            for name in self.declared.get(here.file, {}).get(here.kind.name, ()):
+                found.setdefault(name, None)
             for name in (*here.kind.types, *here.kind.fields):
                 if name not in ("Config", "Meta", "model_config"):
                     found.setdefault(name, None)
@@ -1091,9 +1232,11 @@ class Reader:
 
     def on_record(self, base, name, plain):
         args = plain.args
-        first = args[0] if args else None
         if name in ("lean", "toObject", "to_dict", "toJSON"):
-            return replace(base, plain=name == "lean" or name == "toObject" and not base.model.clean)
+            return replace(
+                base,
+                plain=name == "lean" or name == "toObject" and not base.model.clean,
+            )
         if name in SAME or name in ("save", "json", "get", "update"):
             return base
         if name == "select":
@@ -1108,7 +1251,9 @@ class Reader:
 
     def mongoose_select(self, base, args):
         text = " ".join(
-            i.value for i in leaves(several("list", args)) if isinstance(i, Lit) and isinstance(i.value, str)
+            i.value
+            for i in leaves(several("list", args))
+            if isinstance(i, Lit) and isinstance(i.value, str)
         )
         if isinstance(args[0] if args else None, Obj):
             pairs = [(k, v.value) for k, v in args[0].pairs if k and isinstance(v, Lit)]
@@ -1121,7 +1266,9 @@ class Reader:
             return replace(base, drop=base.drop | minus)
         plus = [n[1:] for n in names if n.startswith("+")]
         if plus:
-            return replace(base, plain=base.plain, joined=base.joined, made=True, only=None)
+            return replace(
+                base, plain=base.plain, joined=base.joined, made=True, only=None
+            )
         return replace(base, only=frozenset(names))
 
     def populated(self, base, args):
@@ -1139,7 +1286,11 @@ class Reader:
                 continue
             for name in entry.value.split():
                 found = base.model.find(name)
-                other = found and found.relation and self.models.find(found.relation, base.model.path)
+                other = (
+                    found
+                    and found.relation
+                    and self.models.find(found.relation, base.model.path)
+                )
                 if other:
                     record = Rec(other, base.file, base.line)
                     if select is not None:
@@ -1161,9 +1312,16 @@ class Reader:
         root, parts = chain(plain)
         if not parts or parts[-1][1] is None:
             return None
-        for look in (self.prisma, self.drizzle, self.kept, self.table, self.repository, self.raw):
+        for look in (
+            self.prisma,
+            self.drizzle,
+            self.kept,
+            self.table,
+            self.repository,
+            self.raw,
+        ):
             found = look(root, parts, file, line)
-            if found:
+            if found and (found[0] is not None or found[1] is not None):
                 return found
         return None
 
@@ -1212,9 +1370,17 @@ class Reader:
                 record.only = frozenset(names)
             for key, value in asked.pairs:
                 entry = key and model.find(key)
-                other = entry and entry.relation and self.models.find(entry.relation, model.path, ("prisma",))
+                other = (
+                    entry
+                    and entry.relation
+                    and self.models.find(entry.relation, model.path, ("prisma",))
+                )
                 if other and not is_false(value):
-                    inner = dict(p for p in value.pairs if p[0]) if isinstance(value, Obj) else {}
+                    inner = (
+                        dict(p for p in value.pairs if p[0])
+                        if isinstance(value, Obj)
+                        else {}
+                    )
                     record.joined[key] = self.chosen(other, inner, file, line)
         return record
 
@@ -1238,7 +1404,9 @@ class Reader:
                     if last == "onConflictDoUpdate" and isinstance(data, Obj):
                         data = self.entry(data, "set", line, None)
                     op = "create" if name == "insert" else "update"
-                    write = Write(kept.model, (data,), op, f"drizzle.{name}", line, file)
+                    write = Write(
+                        kept.model, (data,), op, f"drizzle.{name}", line, file
+                    )
                 if "returning" in names:
                     given = parts[names.index("returning")][1]
                     if given:
@@ -1266,11 +1434,15 @@ class Reader:
                     )
                     if other and not is_false(value):
                         inner = Rec(other, file, line)
-                        if isinstance(value, Obj) and isinstance(self.entry(value, "columns", line, None), Obj):
+                        if isinstance(value, Obj) and isinstance(
+                            self.entry(value, "columns", line, None), Obj
+                        ):
                             asked = self.entry(value, "columns", line, None)
                             yes = [k for k, v in asked.pairs if k and not is_false(v)]
                             inner.only = frozenset(yes) if yes else None
-                            inner.drop = frozenset(k for k, v in asked.pairs if k and is_false(v))
+                            inner.drop = frozenset(
+                                k for k, v in asked.pairs if k and is_false(v)
+                            )
                         record.joined[key] = inner
             return record, None
         return None
@@ -1283,7 +1455,11 @@ class Reader:
         for _, value in asked.pairs:
             if isinstance(value, Kept):
                 return None
-            if isinstance(value, Of) and isinstance(value.base, Kept) and value.base.model is model:
+            if (
+                isinstance(value, Of)
+                and isinstance(value.base, Kept)
+                and value.base.model is model
+            ):
                 found.add(value.name)
         return frozenset(found)
 
@@ -1294,7 +1470,13 @@ class Reader:
         model = root.model
         name, args, named = parts[-1]
         if parts[0][0] in ("objects", "query", "_default_manager") and len(parts) > 1:
-            if name in ("create", "get_or_create", "update_or_create", "update", "insert"):
+            if name in (
+                "create",
+                "get_or_create",
+                "update_or_create",
+                "update",
+                "insert",
+            ):
                 pairs = [(k, v) for k, v in named.items()]
                 op = "update" if name == "update" else "create"
                 api = "django." if model.source == "django" else "sqlalchemy."
@@ -1315,7 +1497,11 @@ class Reader:
             if args and isinstance(args[-1], Obj):
                 record = self.attributes(record, args[-1])
             if name in ("find", "findOne", "findById") and len(args) > 1:
-                record = self.mongoose_select(record, (args[1],)) if model.source == "mongoose" else record
+                record = (
+                    self.mongoose_select(record, (args[1],))
+                    if model.source == "mongoose"
+                    else record
+                )
             return record, None
         if name in MONGO_WRITES:
             return self.changed(model, model.source, name, args, file, line)
@@ -1323,13 +1509,18 @@ class Reader:
 
     def attributes(self, record, options):
         """attributes: [...] and {exclude: [...]} of Sequelize, select of TypeORM."""
-        asked = self.entry(options, "attributes", 0, None) or self.entry(options, "select", 0, None)
+        asked = self.entry(options, "attributes", 0, None) or self.entry(
+            options, "select", 0, None
+        )
         if isinstance(asked, Obj):
             taken = self.entry(asked, "exclude", 0, None)
             if taken is not None:
                 names = [i.value for i in leaves(taken) if isinstance(i, Lit)]
                 return replace(record, drop=frozenset(names))
-            return replace(record, only=frozenset(k for k, v in asked.pairs if k and not is_false(v)))
+            return replace(
+                record,
+                only=frozenset(k for k, v in asked.pairs if k and not is_false(v)),
+            )
         if isinstance(asked, Many):
             names = [i.value for i in asked.items if isinstance(i, Lit)]
             return replace(record, only=frozenset(names)) if names else record
@@ -1338,7 +1529,9 @@ class Reader:
     def changed(self, model, source, name, args, file, line):
         position = MONGO_WRITES[name]
         if position is None:
-            position = 0 if source in ("sequelize",) else len(args) - 1 if len(args) < 3 else 1
+            position = (
+                0 if source in ("sequelize",) else len(args) - 1 if len(args) < 3 else 1
+            )
         data = args[position] if 0 <= position < len(args) else None
         if data is None:
             return None
@@ -1350,9 +1543,23 @@ class Reader:
                 elif not (key or "").startswith("$"):
                     pairs.append((key, value))
             data = Obj(tuple(pairs))
-        op = "update" if "pdate" in name or name in ("replaceOne", "merge", "preload") else "create"
+        options = args[position + 1] if len(args) > position + 1 else None
+        if source == "sequelize" and isinstance(options, Obj):
+            chosen = self.entry(options, "fields", line, None)
+            names = [str(i.value) for i in leaves(chosen) if isinstance(i, Lit)]
+            if names and isinstance(data, In):
+                data = replace(data, allow=self.both(data.allow, dict.fromkeys(names)))
+        op = (
+            "update"
+            if "pdate" in name or name in ("replaceOne", "merge", "preload")
+            else "create"
+        )
         write = Write(model, (data,), op, f"{source}.{name}", line, file)
-        record = Rec(model, file, line, made=op == "create") if name in GIVES_RECORD else None
+        record = (
+            Rec(model, file, line, made=op == "create")
+            if name in GIVES_RECORD
+            else None
+        )
         return record, write
 
     def queried(self, root, parts, file, line):
@@ -1361,12 +1568,23 @@ class Reader:
         for index, (step, given, _) in enumerate(parts):
             if step == "query" and given and (kept := one(given[0], Kept)):
                 if name == "update" and args and index < len(parts) - 1:
-                    write = Write(kept.model, (args[0],), "update", "sqlalchemy.update", line, file)
+                    write = Write(
+                        kept.model,
+                        (args[0],),
+                        "update",
+                        "sqlalchemy.update",
+                        line,
+                        file,
+                    )
                     return None, write
                 if name in ("count", "delete", "exists"):
                     return None
                 return Rec(kept.model, file, line), None
-            if step == "get" and len(given or ()) == 2 and (kept := one(given[0], Kept)):
+            if (
+                step == "get"
+                and len(given or ()) == 2
+                and (kept := one(given[0], Kept))
+            ):
                 return Rec(kept.model, file, line), None
         if isinstance(root, Lib) and len(parts) == 1 and not parts[0][0]:
             last = root.name.rpartition(".")[2]
@@ -1375,14 +1593,23 @@ class Reader:
         first = parts[0]
         if isinstance(root, Lib) and first[1] and not first[0]:
             last = root.name.rpartition(".")[2]
-            if last in ("select", "insert", "update") and (kept := one(first[1][0], Kept)):
+            if last in ("select", "insert", "update") and (
+                kept := one(first[1][0], Kept)
+            ):
                 if name == "values" and last != "select":
-                    pairs = [(k, v) for k, v in named.items()] or [(None, args[0] if args else None)]
+                    pairs = [(k, v) for k, v in named.items()] or [
+                        (None, args[0] if args else None)
+                    ]
                     op = "create" if last == "insert" else "update"
                     api = f"sqlalchemy.{last}"
-                    return None, Write(kept.model, (Obj(tuple(pairs)),), op, api, line, file)
+                    return None, Write(
+                        kept.model, (Obj(tuple(pairs)),), op, api, line, file
+                    )
                 return (Rec(kept.model, file, line), None) if last == "select" else None
-        if name in ("execute", "scalar", "scalars", "exec", "fetch_one", "fetch_all") and args:
+        if (
+            name in ("execute", "scalar", "scalars", "exec", "fetch_one", "fetch_all")
+            and args
+        ):
             stored = one(args[0], Rec)
             if stored is not None:
                 return stored, None
@@ -1392,14 +1619,21 @@ class Reader:
         """supabase.from("users") and knex("users")"""
         for index, (step, given, _) in enumerate(parts):
             named = given and len(given) == 1 and isinstance(given[0], Lit)
-            if step not in ("from", "table", "into", "", "from_", "collection") or not named:
+            if (
+                step not in ("from", "table", "into", "", "from_", "collection")
+                or not named
+            ):
                 continue
             table = given[0].value
-            if not isinstance(table, str):
+            if not isinstance(table, str) or not re.fullmatch(r"[\w.-]{1,100}", table):
                 continue
-            if step == "" and not re.search(r"(?i)knex|db|database|trx", dotted(root) or ""):
+            if step == "" and not re.search(
+                r"(?i)knex|db|database|trx", dotted(root) or ""
+            ):
                 continue
-            if "storage" in dotted(root) or any(p[0] == "storage" for p in parts[:index]):
+            if "storage" in dotted(root) or any(
+                p[0] == "storage" for p in parts[:index]
+            ):
                 return None
             model = self.models.find(table, file, ("sql", "supabase", "mongoose"))
             if model is None:
@@ -1414,7 +1648,10 @@ class Reader:
                     asked = True
                     if args:
                         record = self.selected(record, args, file)
-                elif name in ("insert", "upsert", "update", "insertOne", "updateOne") and args:
+                elif (
+                    name in ("insert", "upsert", "update", "insertOne", "updateOne")
+                    and args
+                ):
                     data = args[1] if name == "updateOne" and len(args) > 1 else args[0]
                     op = "update" if name.startswith("update") else "create"
                     api = ("supabase." if supabase else "database.") + name
@@ -1448,12 +1685,16 @@ class Reader:
                 other = self.models.find(table, file, ("sql", "supabase"))
                 if other:
                     inner = Rec(other, record.file, record.line)
-                    joined[alias or table] = self.selected(inner, (Lit(inside.rstrip(") ")),), file)
+                    joined[alias or table] = self.selected(
+                        inner, (Lit(inside.rstrip(") ")),), file
+                    )
             elif name == "*":
                 everything = True
             else:
                 only.add(table.strip())
-        return replace(record, only=None if everything else frozenset(only), joined=joined)
+        return replace(
+            record, only=None if everything else frozenset(only), joined=joined
+        )
 
     def repository(self, root, parts, file, line):
         """userRepository.save(dto), userModel.create(dto), getRepository(User).find()"""
@@ -1468,10 +1709,16 @@ class Reader:
         else:
             label = before[0] if before and before[1] is None else ""
             if not before:
-                label = root.name.rpartition(".")[2] if isinstance(root, (Lib, Par)) else ""
-            found = re.fullmatch(r"_?(\w+?)_?(?:Repository|Repo|Model|repository|repo|model)", label)
+                label = (
+                    root.name.rpartition(".")[2] if isinstance(root, (Lib, Par)) else ""
+                )
+            found = re.fullmatch(
+                r"_?(\w+?)_?(?:Repository|Repo|Model|repository|repo|model)", label
+            )
             if found:
-                model = self.models.find(found[1], file, ("typeorm", "mongoose", "sequelize"))
+                model = self.models.find(
+                    found[1], file, ("typeorm", "mongoose", "sequelize")
+                )
         if model is None:
             return None
         if name in MONGO_READS:
@@ -1484,23 +1731,57 @@ class Reader:
     def raw(self, root, parts, file, line):
         """pool.query("INSERT INTO users (role) VALUES ($1)", [role])"""
         name, args, _ = parts[-1]
-        if name not in ("query", "execute", "run", "get", "all", "one", "oneOrNone", "any",
-                        "none", "prepare", "fetchrow", "fetch") or not args:
+        if len(parts) > 1 and parts[-2][0] == "prepare" and parts[-2][1]:
+            args = (parts[-2][1][0], *args)
+        if (
+            name
+            not in (
+                "query",
+                "execute",
+                "run",
+                "get",
+                "all",
+                "one",
+                "oneOrNone",
+                "any",
+                "none",
+                "prepare",
+                "fetchrow",
+                "fetch",
+            )
+            or not args
+        ):
             return None
         text = args[0]
-        if isinstance(text, Many) and text.kind == "mix":
-            text = Lit("".join(str(i.value) if isinstance(i, Lit) else "?" for i in text.items))
+        inner = text.items if isinstance(text, Many) and text.kind == "mix" else ()
+        if inner:
+            # What was put into the text itself keeps its number.
+            parts_ = enumerate(inner)
+            text = Lit(
+                "".join(
+                    str(v.value) if isinstance(v, Lit) else f"\x01{i}\x01"
+                    for i, v in parts_
+                )
+            )
         if not isinstance(text, Lit) or not isinstance(text.value, str):
             return None
         text = text.value
         given = args[1] if len(args) > 1 else None
-        values = given.items if isinstance(given, Many) and given.kind == "list" else args[1:]
-        find = lambda table: self.models.find(table, file, ("sql", "sqlalchemy")) or models.Model(  # noqa: E731
-            table, "unknown", file, line, open=True
+        values = (
+            given.items
+            if isinstance(given, Many) and given.kind == "list"
+            else args[1:]
         )
+
+        def find(table):
+            found = self.models.find(table, file, ("sql", "sqlalchemy"))
+            return found or models.Model(table, "unknown", file, line, open=True)
+
         if found := SQL_READ.match(text):
             record = Rec(find(found["table"]), file, line, plain=True)
-            columns = [c.strip().rpartition(".")[2] for c in found["columns"].split(",")]
+            columns = [
+                c.strip().rpartition(".")[2] for c in found["columns"].split(",")
+            ]
             if "*" not in columns:
                 record.only = frozenset(columns)
             return record, None
@@ -1512,6 +1793,14 @@ class Reader:
         elif found := SQL_UPDATE.match(text):
             sets = [part.partition("=") for part in found["sets"].split(",")]
             names = [s[0].strip(' "\x60\n\t') for s in sets]
+            for name in names:
+                if made := INSERTED.fullmatch(name):
+                    # SET ${name} = ?: the visitor names the column.
+                    pairs += [
+                        (None, whole_of(i))
+                        for i in within(inner[int(made[1])])
+                        if isinstance(i, In)
+                    ][:1]
             marks = [s[2].strip() for s in sets]
             op = "update"
         else:
@@ -1522,12 +1811,47 @@ class Reader:
             if number := re.fullmatch(r"\$(\d{1,3})(?:::\w+)?", mark):
                 index = int(number[1]) - 1
                 value = values[index] if 0 <= index < len(values) else None
+            elif made := INSERTED.fullmatch(mark.strip("'")):
+                value = inner[int(made[1])]
             elif mark in ("?", "%s"):
                 value = values[position] if position < len(values) else None
                 position += 1
             pairs.append((column, value))
-        write = Write(find(found["table"]), (Obj(tuple(pairs)),), op, "sql." + op, line, file)
+        write = Write(
+            find(found["table"]), (Obj(tuple(pairs)),), op, "sql." + op, line, file
+        )
         return None, write
+
+
+INSERTED = re.compile("\x01([0-9]+)\x01")
+
+
+def whole_of(sent):
+    """The object that an entry with a name unknown to us, such as body[name], is from."""
+    while (
+        sent.path and (sent.path[-1] == "[]" or sent.path[-1].isdigit()) and sent.base
+    ):
+        sent = sent.base
+    return sent
+
+
+def within(meaning, limit=300):
+    """Everything in a value, also what went through calls and tests."""
+    waiting, found = [meaning], []
+    while waiting and len(found) < limit:
+        item = waiting.pop()
+        if item is None:
+            continue
+        found.append(item)
+        if isinstance(item, (Many, Test)):
+            waiting += item.items
+        elif isinstance(item, Obj):
+            waiting += [value for _, value in item.pairs]
+        elif isinstance(item, Res):
+            waiting += [item.what, *item.args, *item.named.values()]
+        elif isinstance(item, (Of, Without)):
+            waiting.append(item.base)
+    return found
 
 
 def is_false(meaning):

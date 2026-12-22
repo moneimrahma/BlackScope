@@ -85,10 +85,16 @@ MODULES = {
         "storage",
         "weakness",
         "weakness_code",
+        "weakness_fields",
+        "weakness_forms",
+        "weakness_meaning",
+        "weakness_models",
         "weakness_names",
         "weakness_registry",
         "weakness_rules",
         "weakness_scan",
+        "weakness_uploads",
+        "weakness_values",
         "workflow",
     )
 }
