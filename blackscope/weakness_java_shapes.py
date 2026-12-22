@@ -306,6 +306,7 @@ def connect(project):
             yield Weakness(
                 *(rule, path, line, certainty, what, api, column),
                 question=question,
+                cwe=502 if rule == "unsafe-deserialization" else None,
                 key=f"{api} {what}",
             )
 
