@@ -427,24 +427,28 @@ class Flow:
                     return True
         return False
 
-    def chosen(self, base, depth=0):
+    def chosen(self, base):
         """Whether a visitor chooses this parameter, as far as calls of it show."""
-        _, target, number = base
-        self.use("callers", target)
-        for caller, place in sorted(self.callers.get(target, ()), key=repr):
-            maker = self.units[caller]
-            values = self.handed_by(
-                maker, maker.sites[place], self.units[target], number
-            )
-            bases = {item[1] for value in values for item in value}
-            if any(
-                b[0] == "input"
-                or b[0] == "param"
-                and depth < 4
-                and self.chosen(b, depth + 1)
-                for b in sorted(bases, key=repr)
-            ):
-                return True
+        key = "chosen", base
+        if key not in self.memo:
+            self.memo[key] = self.chosen_by_calls(base)
+        return self.memo[key]
+
+    def chosen_by_calls(self, base):
+        waiting, seen = [base], {base}
+        while waiting and len(seen) < MAX_KNOWN:
+            _, target, number = waiting.pop()
+            self.use("callers", target)
+            for caller, place in sorted(self.callers.get(target, ()), key=repr):
+                maker = self.units[caller]
+                site = maker.sites[place]
+                for value in self.handed_by(maker, site, self.units[target], number):
+                    bases = {item[1] for item in value}
+                    if any(one[0] == "input" for one in bases):
+                        return True
+                    more = {one for one in bases if one[0] == "param"} - seen
+                    seen |= more
+                    waiting += sorted(more, key=repr)
         return False
 
     def handed_by(self, maker, site, unit, number):
