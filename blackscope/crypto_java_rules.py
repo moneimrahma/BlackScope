@@ -468,7 +468,9 @@ def _fitting(data, use):
     others = data["siblings"](use.caller) - {id(use.caller)}
     if not others:
         return data
-    kept = [o for o in options(data["sizes"]) if id(getattr(o, "place", 0)) not in others]
+    kept = [
+        o for o in options(data["sizes"]) if id(getattr(o, "place", 0)) not in others
+    ]
     data = {k: v for k, v in data.items() if k not in ("key_bits", "curve")}
     sizes = [o.value for o in kept if isinstance(o, Lit) and type(o.value) is int]
     if sizes and (min(sizes) < ENOUGH or not unseen(merged(*kept))):
@@ -1281,6 +1283,7 @@ def _token_names(asked):
 def _by_key(asked, keys, purpose):
     """Without a named algorithm the key decides."""
     if any(key.uses for key in keys):
+        asked.flow.reach(asked.api)
         return []
     curved, symmetric = ("ECDSA", "HMAC") if purpose == SIGNATURE else ("ECDH", "AES")
     found = [

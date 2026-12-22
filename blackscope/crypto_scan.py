@@ -262,7 +262,8 @@ def scan(directory, *, private=None, left_out=None, progress=lambda text: None):
             [*links.held[language].values()],
             links.known(language),
             crypto_registry.guarded,
-            stopping.check,
+            crypto_project.one_by_one(crypto_registry.guarded, stopping.check),
+            is_test,
         )
         links.alone += cut
         for file in changed:

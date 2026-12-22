@@ -384,7 +384,9 @@ def without(node, left_out):
             body.append(item)
         return replace(node, body=body)
     if isinstance(node, Other):
-        return replace(node, items=[*node.items[:-1], without(node.items[-1], left_out)])
+        return replace(
+            node, items=[*node.items[:-1], without(node.items[-1], left_out)]
+        )
     if isinstance(node, Block):
         return replace(node, body=[without(node.body[0], left_out), *node.body[1:]])
     return replace(node, value=without(node.value, left_out))

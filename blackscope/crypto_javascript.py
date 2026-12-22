@@ -32,7 +32,6 @@ from .crypto_flow import (
     merged,
     options,
 )
-from .crypto_outline import outline
 from .crypto_javascript_reader import Known, Reader, TypeImport
 from .crypto_javascript_rules import (
     LOOPS,
@@ -42,6 +41,7 @@ from .crypto_javascript_rules import (
     loose_setting,
 )
 from .crypto_javascript_tokens import Tokens
+from .crypto_outline import outline
 
 LANGUAGE = "javascript"
 TYPED = (".ts", ".mts", ".cts", ".tsx")

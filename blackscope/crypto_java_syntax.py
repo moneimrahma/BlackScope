@@ -797,11 +797,11 @@ class Reader:
                 name=known, parameters=parameters, body=body, method=True
             )
             node.body.append(frame.first[known])
-        for field, _ in parameters:
-            frame.fields.append(field)
-            known = f"{field}()0"
-            frame.methods[field, 0] = known
-            own = Attr(base=Name(name="this"), name=field)
+        for name, _ in parameters:
+            frame.fields.append(name)
+            known = f"{name}()0"
+            frame.methods[name, 0] = known
+            own = Attr(base=Name(name="this"), name=name)
             frame.first[known] = Function(
                 name=known, body=[Return(value=own)], method=True
             )
@@ -986,7 +986,8 @@ class Reader:
         return {
             field: index
             for field, index in found.items()
-            if changed[field] == 1 and (names[index] == field or not changed[names[index]])
+            if changed[field] == 1
+            and (names[index] == field or not changed[names[index]])
         }
 
     def finish(self):

@@ -6,6 +6,7 @@ from all files is judged together.
 """
 
 import pickle
+import time
 from collections import Counter
 
 from . import (
@@ -21,7 +22,7 @@ from . import (
     workers,
 )
 from .crypto_analysis import FAILED, MAX_SOURCE, UNSUPPORTED
-from .crypto_scan import MAX_HINTS, MAX_USES, Links, written
+from .crypto_scan import MAX_HINTS, MAX_USES, Links, is_test, written
 from .crypto_walk import LANGUAGES, OTHER, Walk
 
 LIMIT = "result-limit"
@@ -204,30 +205,58 @@ def _read(walk, jobs, progress):
     return outcome, facts, paths, languages, links.alone
 
 
+def _spread(jobs):
+    """For crypto_project.connect: follow the files in several processes."""
+
+    def begin(project):
+        spent = [0]
+
+        def work(number, names):
+            start = time.process_time()
+            found = crypto_project.examine(
+                project, crypto_registry.guarded, number, names
+            )
+            return found, time.process_time() - start
+
+        def run(todo):
+            late = []
+
+            def batches():
+                for number, names in todo:
+                    if spent[0] < crypto_project.MAX_SECONDS * jobs:
+                        yield [(number, names)]
+                    else:
+                        late.append(number)
+
+            with workers.Crew(work, jobs) as crew:
+                for (number, _), result in crew.results(batches()):
+                    found, seconds = result or (None, 0)
+                    spent[0] += seconds
+                    yield number, found
+            yield from ((number, None) for number in late)
+
+        return run
+
+    return begin
+
+
 def _connect(links, jobs):
     """Follow cryptography from file to file. Return what that changed, by path. Files
-    that were not followed with all that belongs to them are added to links.alone.
-
-    Each family of languages gets a process of its own.
-    """
-
-    def work(language):
-        files = [workers.plain(data) for data in links.held[language].values()]
+    that were not followed with all that belongs to them are added to links.alone."""
+    changed = {}
+    for language in links.languages():
+        packed = links.held.pop(language)
+        files = [workers.plain(data) for data in packed.values()]
         known = {p: workers.plain(d) for p, d in links.known(language).items()}
         known = {path: value for path, value in known.items() if value}
-        changed, cut = crypto_project.connect(
-            language, files, known, crypto_registry.guarded
+        some, cut = crypto_project.connect(
+            language, files, known, crypto_registry.guarded, _spread(jobs), is_test
         )
-        return [(f.path, written(f.path, f.analysis)) for f in changed], cut
-
-    changed = {}
-    with workers.Crew(work, jobs) as crew:
-        for (name,), result in crew.results([(n,)] for n in links.languages()):
-            some, cut = result or ((), links.held[name])
-            links.alone += cut
-            for path, found in some:
-                if found[2] != FAILED:
-                    changed[path] = found
+        links.alone += cut
+        for file in some:
+            found = written(file.path, file.analysis)
+            if found[2] != FAILED:
+                changed[file.path] = found
     return changed
 
 

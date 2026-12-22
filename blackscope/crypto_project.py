@@ -59,7 +59,7 @@ MAX_HOPS = 10
 MAX_ORIGINS = 50
 ALL = "*"  # what a file gives as a whole, with module.exports
 SECONDS = 20  # for one file with what belongs to it
-MAX_SECONDS = 240  # for all of one family of languages
+MAX_SECONDS = 120  # for one family of languages, in each process
 
 
 class File:
@@ -213,7 +213,9 @@ class Project:
                 for _, _, target in file.outline.exports
                 if target
             ]
-            for found in [item for found in targets if found for item in self.all(*found)]:
+            for found in [
+                item for found in targets if found for item in self.all(*found)
+            ]:
                 if found[0] is not file:
                     result[found[0].number][file.number] = None
                     inner = found[1] and self.python and self.below(*found)
@@ -223,7 +225,9 @@ class Project:
 
     def _around(self, file):
         """What the words of a file stand for without an import of their own."""
-        return {found: None for w in sorted(file.words()) if (found := self.near(file, w))}
+        return {
+            found: None for w in sorted(file.words()) if (found := self.near(file, w))
+        }
 
     def origins(self, file, name):
         """Every (File, name) that a name of a file can stand for, through others."""
@@ -321,7 +325,9 @@ class Project:
         for file in self.files:
             for part in file.outline.parts:
                 names = {name for member in part.members for name in member.names}
-                names |= {n.partition(".")[2] for n in part.names if self.go and "." in n}
+                names |= {
+                    n.partition(".")[2] for n in part.names if self.go and "." in n
+                }
                 found |= names & seen
                 seen |= names
         return found
@@ -337,9 +343,7 @@ class Project:
 
     def _index(self):
         """Where each name is used that some file of the project sets."""
-        wanted = {
-            name.rpartition(".")[2] for file in self.files for name in file.sets
-        }
+        wanted = {name.rpartition(".")[2] for file in self.files for name in file.sets}
         for file in self.files:
             for part in file.outline.parts:
                 wanted.update(part.offers)
@@ -354,7 +358,6 @@ class Project:
                     for word in wanted.intersection(inner.words):
                         found[word].append((file.number, index, number))
         return found
-
 
     def around(self, item, names):
         """The words of a part that decide what these names get, see crypto_outline."""
@@ -496,14 +499,19 @@ class Folders(Packages):
     def users(self, file, name=None):
         if name is None or name.rpartition(".")[2][:1].isupper():
             return super().users(file)
-        return {one.number: int(one is not file) for one in self.inside[file.outline.package]}
+        return {
+            one.number: int(one is not file)
+            for one in self.inside[file.outline.package]
+        }
 
     def _importers(self):
         """The files of a package use each other, also where only a method is used."""
         result = super()._importers()
         for some in self.inside.values():
             for file in some:
-                result[file.number].update((f.number, None) for f in some if f is not file)
+                result[file.number].update(
+                    (f.number, None) for f in some if f is not file
+                )
         return result
 
 
@@ -603,7 +611,9 @@ class Group:
                 if name in other.outward and name in part.names:
                     near = self.project.together(place[0], file)
                 elif name in other.writes and self.project.knows(place[0], file):
-                    near = name in part.names or any(n in other.words for n in part.names)
+                    near = name in part.names or any(
+                        n in other.words for n in part.names
+                    )
                 else:
                     near = False
                 if near:
@@ -783,16 +793,22 @@ class Group:
                 found = self.project.index.get(name.rpartition(".")[2], ())
                 last = name.rpartition(".")[2]
                 far = 1 if last in self.project.common else MAX_FAR
-                found = [p for p in found if near.get(p[0], far + 1) <= far and p != item]
+                found = [
+                    p for p in found if near.get(p[0], far + 1) <= far and p != item
+                ]
                 if len(found) > MAX_CALLERS:
                     self.cut = True
-                found.sort(key=lambda p: (near[p[0]], *p[:2], -1 if p[2] is None else p[2]))
+                found.sort(
+                    key=lambda p: (near[p[0]], *p[:2], -1 if p[2] is None else p[2])
+                )
                 for place in found[:MAX_CALLERS]:
                     if place[0] == number:
                         waiting.append((place, last))
                     if place not in self.seen or place in self.partly:
                         self.include(place, 2, last)
-                        more = more or place in self.seen and place[0] != self.core.number
+                        more = (
+                            more or place in self.seen and place[0] != self.core.number
+                        )
         self.grow()
         return more
 
@@ -1095,21 +1111,54 @@ def shows(path, analysis, content):
     return None
 
 
-def connect(language, files, known, guarded, check=lambda: None):
+def connect(language, files, known, guarded, run, last=lambda path: False):
     """Follow the files of one family of languages together.
 
     known: {path: what each package.json and tsconfig.json says about names}, or for Go
-    the name of the module in each go.mod. guarded: crypto_registry.guarded. Return the
-    files whose analysis changed, and the paths of those that belong to more than can be
-    followed.
+    the name of the module in each go.mod. guarded: crypto_registry.guarded. run: what
+    follows some files of the project, see one_by_one. last: whether a file can wait, if
+    there is not enough time for all.
+    Return the files whose analysis changed, and the paths of those that belong to more
+    than can be followed.
     """
     for number, file in enumerate(files):
         file.number = number
     project, problem = guarded(lambda: _project(language, files, known))
     if problem:
         return [], [file.path for file in files]
-    found, cut = _together(project, guarded, check, time.process_time())
+    found, cut = _together(project, run(project), last)
     return _replace(project, found), sorted(cut)
+
+
+def one_by_one(guarded, check):
+    """For connect: follow the files in this process. Each one is asked for again if it
+    gets more names from others. The answer is what examine gives, or None."""
+
+    def begin(project):
+        start = time.process_time()
+
+        def run(todo):
+            for number, names in todo:
+                check()
+                late = time.process_time() - start > MAX_SECONDS
+                yield number, None if late else examine(project, guarded, number, names)
+
+        return run
+
+    return begin
+
+
+def examine(project, guarded, number, names):
+    """(Shown or None, what the file carries), or None if it takes too much."""
+    file = project.files[number]
+    result, problem = guarded(lambda: follow(project, file, names), SECONDS)
+    project.forget()
+    if problem or result and result[0].broken:
+        return None
+    shown, carried = result or (None, {})
+    for use in (*shown.uses, *shown.others) if shown else ():
+        use.caller = None
+    return shown, carried
 
 
 def name_of(content):
@@ -1123,32 +1172,31 @@ def _project(language, files, settings):
     return kind(language, files, settings)
 
 
-def _together(project, guarded, check, start):
+def _together(project, run, last):
     """Follow each file that needs others. What they carry can matter to more files."""
     files, found, cut, seen = project.files, {}, set(), {}
-    waiting = deque(file for file in files if file.analysis.wanting)
+    waiting = [file for file in files if file.analysis.wanting]
     names = defaultdict(set)  # what each file gets of a library through others
     for file in files:
         waiting += project.taking(file, file.analysis.carried, names)
     while waiting:
-        file = waiting.popleft()
-        if seen.get(file.number, -1) >= len(names[file.number]):
-            continue
-        seen[file.number] = len(names[file.number])
-        check()
-        if time.process_time() - start > MAX_SECONDS:
-            cut.add(file.path)
-            continue
-        some = frozenset(names[file.number])
-        result, problem = guarded(lambda f=file: follow(project, f, some), SECONDS)
-        project.forget()
-        if problem or result and result[0].broken:
-            cut.add(file.path)
-        elif result:
-            found[file.number], carried = result
-            if result[0].cut:
+        todo = {
+            f.number for f in waiting if seen.get(f.number, -1) < len(names[f.number])
+        }
+        order = sorted(todo, key=lambda n: (last(files[n].path), n))
+        seen.update((number, len(names[number])) for number in order)
+        waiting = []
+        for number, result in run([(n, frozenset(names[n])) for n in order]):
+            file = files[number]
+            if result is None:
                 cut.add(file.path)
-            waiting += project.taking(file, carried, names)
+                continue
+            shown, carried = result
+            if shown is not None:
+                found[number] = shown
+                if shown.cut:
+                    cut.add(file.path)
+                waiting += project.taking(file, carried, names)
     return found, cut
 
 
@@ -1177,7 +1225,11 @@ class Shown:
                 line = other * LINES + hint.line
                 if hint.kind == UNUSED and (line, hint.name) not in left:
                     places = files[other].at(hint.line)
-                    if any(n in (None, *chosen.get(i, ())) for i, n in places if i in chosen):
+                    if any(
+                        n in (None, *chosen.get(i, ()))
+                        for i, n in places
+                        if i in chosen
+                    ):
                         self.used.add((other, hint))
 
 

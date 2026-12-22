@@ -1024,7 +1024,10 @@ class Flow:
 
         Between files that takes a text which names an algorithm, and not a password.
         """
-        if not isinstance(option, Lit) or option.place.line // LINES == node.line // LINES:
+        if (
+            not isinstance(option, Lit)
+            or option.place.line // LINES == node.line // LINES
+        ):
             return getattr(option, "value", None) is not UNSEEN
         return isinstance(option.value, str) and names_one(option.value)
 
