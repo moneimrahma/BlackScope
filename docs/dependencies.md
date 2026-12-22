@@ -54,7 +54,8 @@ development needs the package, and whether the project asks for it itself.
   version, if only `go.sum` names it, or if the advisory gives versions that Go cannot
   compare.
 - If a package has no name or version that can be compared, the lock file is listed as read
-  in part. Packages in folders of your own project are left out, because no index has them.
+  in part. Packages in local folders are left out, because they are your own code. A packed
+  file such as `vendor/name-1.0.tgz` is not.
 - The version of Go itself is not compared: `go.mod` names the oldest one allowed, not the
   one in use.
 - Requirements files and `pylock.toml` do not say who asks for a package.

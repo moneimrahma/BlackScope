@@ -219,8 +219,13 @@ ELSEWHERE = re.compile(
     r"git@|https?://(?:[^/]*@)?(?:codeload\.)?(?:github|gitlab)\.com/",
     re.IGNORECASE,
 )
+# A packed file is a release that somebody made, also if it lies in the project.
+PACKED = r"\.(?:tgz|whl|zip|tar(?:\.[a-z0-9]{1,4})?)(?![^#:?&(;\s])"
+IS_PACKED = re.compile(PACKED, re.IGNORECASE)
 # Folders of the project. Their packages are its own, whatever they are called.
-OWN = re.compile(r"(?:file|link|portal|workspace):", re.IGNORECASE)
+OWN = re.compile(
+    rf"(?:file|link|portal|workspace):(?!.*{PACKED})", re.IGNORECASE | re.DOTALL
+)
 MODULES = "node_modules/"
 
 
@@ -640,14 +645,15 @@ def poetry_lock(text):
 def pdm_lock(text):
     entries, found = _list(_toml(text).get("package")), _Found(PYPI)
     for line, entry in _tables(text, entries):
-        if "path" in entry:
+        packed = IS_PACKED.search(_text(entry.get("path")))
+        if "path" in entry and not packed:
             continue
         found.add(
             entry.get("name"),
             entry.get("version"),
             line,
             development=_by_group(entry.get("groups"), "default"),
-            foreign=bool(entry.keys() & {"git", "url", "hg", "svn", "bzr"}),
+            foreign=bool(packed or entry.keys() & {"git", "url", "hg", "svn", "bzr"}),
         )
     return found.lock
 
@@ -721,7 +727,8 @@ def pipfile_lock(text):
             if version.startswith("=="):
                 found.add(name, version.lstrip("= "), line, development=only)
             else:
-                found.lock.unread += "path" not in _object(entry)
+                path = _object(entry).get("path")
+                found.lock.unread += path is None or bool(IS_PACKED.search(_text(path)))
     return found.lock
 
 
@@ -736,7 +743,11 @@ LOOSE = re.compile(
 )
 
 
-ADDRESS = re.compile(r"\s*+(?:(?:-e|--editable)[\s=]++)?(?:[a-z]++\+)?[a-z]++://")
+ADDRESS = re.compile(
+    r"\s*+(?:(?:-e|--editable)[\s=]++)?(?:[a-z]++\+)?[a-z]++://|"
+    rf"\s*+[^\s#-][^\s#]*?{PACKED}",
+    re.IGNORECASE,
+)
 
 
 def requirements(text):

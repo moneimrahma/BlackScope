@@ -322,6 +322,31 @@ weak-parser@^1.0.0:
             self.assertIn("came from another address", entry["question"])
             self.assertTrue(result["complete"])
 
+    def test_a_packed_file_in_the_project_is_no_own_package(self):
+        packed = "weak-parser@file:./vendor/weak-parser-1.1.0.tgz"
+        yarn = f'"{packed}":\n  version "1.1.0"\n  resolved "file:./x.tgz#1"\n'
+        berry = (
+            "__metadata:\n  version: 8\n\n"
+            f'"{packed}::locator=a":\n  version: 1.1.0\n'
+            f'  resolution: "{packed}#./x.tgz::hash=1&locator=a"\n'
+        )
+        pnpm = (
+            f"lockfileVersion: '9.0'\npackages:\n  {packed}:\n"
+            "    resolution: {tarball: x}\n    version: 1.1.0\n"
+        )
+        for name, text in (
+            ("yarn.lock", yarn),
+            ("yarn.lock", berry),
+            ("pnpm-lock.yaml", pnpm),
+        ):
+            for end, count in ((".tgz", 1), ("", 0)):
+                with self.subTest(name, text=text, end=end):
+                    result = self.scan({name: text.replace(".tgz", end)})
+                    questions = [entry["question"] for entry in result["entries"]]
+                    self.assertEqual(len(questions), count)
+                    self.assertTrue(all("another address" in q for q in questions))
+                    (self.root / name).unlink()
+
     def test_own_packages_are_left_alone(self):
         packages = {
             "packages/weak-parser": {"version": "1.1.0"},
@@ -348,6 +373,10 @@ weak-parser@^1.0.0:
             ("bun.lock", {"packages": {"a": ["weak-parser@github:a/b#1", {}]}}),
             ("Pipfile.lock", {"default": {"weak-web": {"git": "https://a.example"}}}),
             ("requirements.txt", "git+https://a.example/weak-web.git\n"),
+            ("requirements.txt", "./vendor/weak_web-1.0-py3-none-any.whl\n"),
+            ("package-lock.json", {"dependencies": {"a": {"version": "file:a.tgz"}}}),
+            ("Pipfile.lock", {"default": {"weak-web": {"path": "./a.whl"}}}),
+            ("bun.lock", {"packages": {"a": ["weak-parser@file:a.tgz", {}]}}),
         ):
             with self.subTest(name, text=text):
                 result = self.scan({name: text})
