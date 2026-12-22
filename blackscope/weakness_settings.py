@@ -29,6 +29,12 @@ NOT_DOCKERFILE = re.compile(
 YAML = (".yml", ".yaml")
 CHART = re.compile(r"(?m)^[ \t]*\{\{|:[ \t]*\{\{")
 KEYS = re.compile(rb"(?m)^[\"']?(?:services|apiVersion)[\"']?[ \t]*:")
+# A user that Kubernetes, Helm or Amazon ECS gives to a container.
+POD_USER = re.compile(
+    rb"(?m)^[ \t]*(?:-[ \t]+)?(?:runAsUser:[ \t]*[\"']?[1-9]|runAsNonRoot:[ \t]*[\"']?true)"
+)
+TASK = re.compile(r".*task[-_.]?def.*\.json")
+TASK_USER = re.compile(rb"\"user\"\s*:\s*\"(?!(?:root|0)[\":])[^\"]")
 RULES = re.compile(r"\bservice\s+(?:cloud\.firestore|firebase\.storage)\b")
 
 
@@ -47,6 +53,7 @@ class Facts:
     sandbox: tuple | None = None  # where code starts a browser without it
     image: bool = False  # a Dockerfile
     user: bool = False  # starts a container as a user that is not root
+    drops: str | None = None  # whether a start script changes the user
     library: str | None = None  # if the file decides it and not the kind
 
     @property
@@ -64,11 +71,15 @@ def _dockerfile(path):
     )
 
 
+def _script(name):
+    return name.endswith(".sh") or "entrypoint" in name and "." not in name
+
+
 def wants(path, head):
     name = _name(path)
     if _dockerfile(path) or headers.wants_sign(path) or name in headers.HOSTS:
         return True
-    if name.endswith(YAML):
+    if name.endswith(YAML) or _script(name) or TASK.fullmatch(name):
         return True
     return name.endswith((".rules", ".sql")) or name == "procfile"
 
@@ -95,6 +106,7 @@ def read(file):
         facts.sandbox
         or facts.image
         or facts.user
+        or facts.drops
         or facts.spots
         or facts.problem
         or facts.workflow
@@ -131,6 +143,12 @@ def _read(facts, file, path, name):
         facts.image = True
         facts.spots, whole = containers.dockerfile(path, _text(file))
         return whole
+    if _script(name):
+        facts.drops = containers.script(_text(file))
+        return True
+    if TASK.fullmatch(name):
+        facts.user = bool(TASK_USER.search(file.content))
+        return True
     if name.endswith(YAML):
         return _yaml(facts, file, path)
     if name.endswith(".rules"):
@@ -183,6 +201,9 @@ def _read(facts, file, path, name):
 
 
 def _yaml(facts, file, path):
+    # Heroku never runs a container as root.
+    named = _name(path) in ("heroku.yml", "heroku.yaml")
+    facts.user = named or bool(POD_USER.search(file.content))
     flow = workflows.WORKFLOW.fullmatch(path)
     action = not flow and workflows.ACTION.fullmatch(path)
     host = _name(path) in platforms.HOSTED
@@ -200,7 +221,7 @@ def _yaml(facts, file, path):
         if not followed:
             facts.problem = COMPLEX
         return whole
-    facts.user = any(map(containers.sets_user, documents))
+    facts.user = facts.user or any(map(containers.sets_user, documents))
     for document in documents:
         if containers.kubernetes_file(document):
             facts.spots += containers.kubernetes(path, document)
@@ -294,9 +315,9 @@ def _database(facts, project):
 
 
 # Weak results that projects often repeat in many files. They are told once.
-ONCE = ("container-guard-off",)
+ROOT = "runs-as-root"
+ONCE = ("container-guard-off", ROOT)
 ASKED_ONCE = (
-    "runs-as-root",
     "container-control-socket",
     "host-folder-mounted",
     "host-namespace",
@@ -304,20 +325,41 @@ ASKED_ONCE = (
     "action-from-a-branch",
     "action-from-a-branch-with-secrets",
 )
-ROOT = "runs-as-root"
-# Questions with these reasons are rarely worth asking.
-QUIET = ("development-file", "base-unknown")
+# Questions with this reason are rarely worth asking.
+QUIET = ("development-file",)
+
+
+def _root(facts):
+    """Compare images that run as root with what other files say about the user."""
+    images = [found for found in facts.values() if found.image]
+    if any(found.user for found in facts.values()):
+        for found in images:
+            found.spots = [spot for spot in found.spots if spot.kind != ROOT]
+        return
+    said = {}
+    for path, found in facts.items():
+        if found.drops:
+            said.setdefault(_name(path), set()).add(found.drops)
+    for found in images:
+        for spot in [spot for spot in found.spots if spot.scripts]:
+            answers = set()
+            for name in spot.scripts:
+                answers |= said.get(name.lower(), {"maybe"})
+            if "yes" in answers:
+                found.spots.remove(spot)
+            elif "maybe" in answers:
+                spot.certainty = CHECK
 
 
 def connect(project):
     facts = project.facts(NAME)
     flows = {path: found for path, found in facts.items() if found.workflow}
     workflows.connect(flows)
+    _root(facts)
     first = {}
-    other_user = any(found.user for found in facts.values())
     for path, found in facts.items():
         for spot in found.spots:
-            if found.problem or found.image and other_user and spot.kind == ROOT:
+            if found.problem:
                 spot.certainty = CHECK
             if spot.reason in QUIET:
                 continue
@@ -325,6 +367,8 @@ def connect(project):
                 first.setdefault((spot.kind, spot.certainty), []).append((path, spot))
             else:
                 yield _weakness(path, spot, library=found.library)
+    if (ROOT, FOUND) in first:
+        first.pop((ROOT, CHECK), None)
     for (path, spot), *others in first.values():
         spot.steps = [(p, s.line, s.column, "also-here") for p, s in others]
         yield _weakness(path, spot)
