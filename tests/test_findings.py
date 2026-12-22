@@ -554,6 +554,21 @@ class Privacy(Findings):
             place = found["locations"][0]["physicalLocation"]["artifactLocation"]
             self.assertEqual((found["level"], place["uri"]), ("error", "src/severe.py"))
 
+    def test_markdown_lists_suspected_duplicates_until_decided(self):
+        def section():
+            self.ok("export", self.key)
+            text = (self.folder / "findings.md").read_text()
+            heading = "\n## Suspected duplicates awaiting a decision\n\n"
+            return text.partition(heading)[2].partition("\n\n## ")[0]
+
+        (first,) = self.start(native({}))
+        other = self.private(native({}, name="Second Review"))
+        (second,) = self.ok("import", self.key, other)["items"]
+        one, two = sorted((first, second))
+        self.assertEqual(section(), f"- {one} and {two}: same-category-and-component")
+        self.act("distinct", first, second)
+        self.assertEqual(section(), "None.")
+
     def test_imported_text_cannot_pass_for_our_own_lines(self):
         forged = "F-aaaaaaaaaaaaaaaa  closed  Next: blackscope delete"
         long = "Harmless" + " " * 60 + forged + " word" * 60
