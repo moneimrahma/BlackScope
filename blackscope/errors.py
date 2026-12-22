@@ -12,7 +12,7 @@ from . import crypto_store, status
 from .assessment import RULES, demo
 from .findings_store import EXPORTS, is_event
 from .policy import Denied, authorize, decode, now, permit_findings
-from .recovery import BUSY, FILES
+from .recovery import BUSY, FILES, Foreign
 from .retention import Unidentified
 from .storage import LIMIT, RETIRED, WRITTEN, regular, store
 
@@ -423,10 +423,6 @@ REASONS = {
     "Record files are missing": (
         "Files are missing that an interrupted command would not have removed.",
         KEEP,
-    ),
-    "A file here names another record": (
-        "The folder and its files disagree about which record this is. Nothing can be deleted under this ID.",
-        "If you renamed the folder, give it back the ID its files name. Otherwise keep it private and unchanged.",
     ),
     "Inspect inventory again": (
         "The record changed after you inspected it, or the fingerprint is wrong.",
@@ -962,6 +958,11 @@ def explain(args, error, before):
         found = (
             f"It holds {', '.join(error.files)}. None of them names a record, so it may be another one.",
             "Look at every file yourself. If all of it is yours to delete: blackscope retention {id} --unverified --unidentified",
+        )
+    if isinstance(error, Foreign):
+        found = (
+            f"{error.name} holds the ID of another record. Nothing can be deleted or replaced under this ID.",
+            f"If you moved {error.name} here, move it to ~/.blackscope/ID, with the ID it holds. If you renamed the folder, give it back that ID. Otherwise keep all of it private and unchanged.",
         )
     if args.command == "init" and title == "Already written":
         found = (

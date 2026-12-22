@@ -8,8 +8,9 @@ arithmetic is on small whole numbers and short strings that are written in the f
 
 from collections import deque
 from dataclasses import dataclass, field, replace
+from itertools import islice
 
-from .crypto_analysis import IMPORT, UNUSED, Hint, Use
+from .crypto_analysis import COMPLEX, IMPORT, UNUSED, Hint, Use
 from .crypto_catalog import (
     UNKNOWN,
     WEAK_HASHES,
@@ -22,6 +23,7 @@ from .crypto_catalog import (
 
 MAX_TEXT = 4096
 MAX_OPTIONS = 100
+MAX_GIVEN = 1000
 MAX_SCOPES = 40
 MAX_NAME = 200
 MAX_NUMBER = 1 << 32
@@ -157,7 +159,7 @@ class Ref:
     """Something from a library, by its full name."""
 
     name: str
-    owner: object = field(default=None, compare=False)
+    owner: object = None
     place: object = None
 
 
@@ -215,16 +217,16 @@ def options(value):
     return () if value is None else (value,)
 
 
-def merged(*values):
+def merged(*values, limit=MAX_OPTIONS):
     found = {}
     for value in values:
         found.update(dict.fromkeys(options(value)))
-        if len(found) >= MAX_OPTIONS:
+        if len(found) >= limit:
             break
     if len(found) <= 1:
         return next(iter(found), None)
     picked = any(isinstance(value, Many) and value.picked for value in values)
-    return Many(tuple(found)[:MAX_OPTIONS], picked)
+    return Many(tuple(found)[:limit], picked)
 
 
 class Asked:
@@ -359,6 +361,8 @@ class Flow:
         self.reached = set()
         self.taken = {}
         self.kept = []
+        # Set if part of the file was left out. Give it on as Analysis.problem.
+        self.problem = None
         self.types = {}
         self.locals = {}
         self.handlers = {
@@ -384,11 +388,15 @@ class Flow:
         for _ in range(2):
             self.earlier, self.uses, self.later = self.uses, {}, deque()
             self.told, self.mentioned, self.picking = {}, {}, False
+            self.loose = {}
             self.scopes, self.type = [self.module], None
             self.branch, self.returns = 0, []
             self.statements(body)
             while self.later:
                 self._body(*self.later.popleft())
+            for number, (option, node) in self.loose.items():
+                if number not in self.taken:
+                    self.report(option.name, self.rules.bare[option.name], node)
         return [use for use in self.uses.values() if not use.absorbed]
 
     def hints(self):
@@ -493,7 +501,7 @@ class Flow:
     def _body(self, local, defaults):
         scopes, self.type = local.scope
         names = {
-            name: merged(value, local.given.get(name))
+            name: merged(value, *local.given.get(name, ()), limit=MAX_GIVEN)
             for name, value in defaults.items()
         }
         self.scopes = [*scopes, names]
@@ -534,7 +542,8 @@ class Flow:
                 scope = next(
                     (s for s in reversed(self.scopes) if target.name in s), scope
                 )
-            old = scope.get(target.name) if self._may_keep(scope) else None
+            keep = not node.declares and self._may_keep(scope)
+            old = scope.get(target.name) if keep else None
             scope[target.name] = merged(old, value) if old is not None else value
         elif isinstance(target, Attr):
             if self._own(target.base):
@@ -624,12 +633,13 @@ class Flow:
             for wanted in options(key) or (None,):
                 literal = wanted.value if isinstance(wanted, Lit) else None
                 if node.key is None and isinstance(option, Rows):
-                    found += [Lit(name) for name in option.values]
+                    found += [Lit(name) for name in islice(option.values, MAX_GIVEN)]
                 elif isinstance(option, Seq) and literal is None:
-                    found += option.values
+                    found += option.values[:MAX_GIVEN]
                 elif isinstance(option, Rows):
                     if literal is None:
-                        found += [value for value, _ in option.values.values()]
+                        rows = islice(option.values.values(), MAX_GIVEN)
+                        found += [value for value, _ in rows]
                     elif isinstance(literal, str):
                         found.append(option.values.get(literal, (None,))[0])
                 elif isinstance(option, Seq):
@@ -712,8 +722,7 @@ class Flow:
         """A function handed over by name is used as well, if nothing took it."""
         for option in options(value):
             if isinstance(option, Ref) and option.name in self.rules.bare:
-                if id(option) not in self.taken:
-                    self.report(option.name, self.rules.bare[option.name], node)
+                self.loose[id(option)] = option, node
 
     def _call(self, node):
         func = self.value(node.func)
@@ -756,6 +765,7 @@ class Flow:
 
     def _library(self, function, node, args, named, places):
         self.mentioned.pop(id(function), None)
+        self.taken[id(function)] = function
         node = function.place or node
         handler = self.rules.calls.get(function.name)
         if handler is None:
@@ -772,8 +782,7 @@ class Flow:
             results.append(handler(asked))
         return merged(*results)
 
-    @staticmethod
-    def _passed(args, named):
+    def _passed(self, args, named):
         """Split texts that came through a function of this file by their call.
 
         Each is then reported where the algorithm is written, not in the wrapper.
@@ -790,20 +799,27 @@ class Flow:
         if not calls:
             return [(None, args, named)]
 
-        def only(value, call):
-            found = options(value)
-            mine = tuple(
-                o for o in found if isinstance(o, Lit) and o.place is call
-            ) or tuple(o for o in found if getattr(o, "place", None) is None)
-            if len(mine) == len(found):
+        def split(value):
+            """The options of each call, and those that came through none."""
+            found = {}
+            for option in options(value):
+                found.setdefault(getattr(option, "place", None), []).append(option)
+            return found
+
+        def only(value, parts, call):
+            if not any(parts):
                 return value
+            mine = tuple(parts.get(call) or parts.get(None, ()))
             return Many(mine, value.picked) if len(mine) > 1 else merged(*mine)
 
+        parts = [split(value) for value in args]
+        rest = {name: split(value) for name, value in named.items()}
+        self.steps += len(calls)
         return [
             (
                 call,
-                [only(value, call) for value in args],
-                {name: only(value, call) for name, value in named.items()},
+                [only(v, p, call) for v, p in zip(args, parts, strict=True)],
+                {name: only(v, rest[name], call) for name, v in named.items()},
             )
             for call in calls
         ]
@@ -817,9 +833,15 @@ class Flow:
             if name in names and value is not None:
                 if not isinstance(value, Many):
                     self.mentioned.pop(id(value), None)
+                    self.taken[id(value)] = value
                     if isinstance(value, (Lit, Ref)) and value.place is None:
                         value = replace(value, place=node)
-                local.given[name] = merged(local.given.get(name), value)
+                known = local.given.setdefault(name, {})
+                for option in options(value):
+                    if len(known) < MAX_GIVEN:
+                        known[option] = None
+                    elif option not in known:
+                        self.problem = COMPLEX
 
 
 @dataclass(frozen=True)

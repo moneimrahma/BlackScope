@@ -1082,4 +1082,4 @@ def analyze(path, content):
     tree, broken = parse(content)
     flow = Flow(RULES)
     uses = flow.run(Reader(content).many(tree.body))
-    return Analysis(LANGUAGE, uses, flow.hints(), BROKEN if broken else None)
+    return Analysis(LANGUAGE, uses, flow.hints(), BROKEN if broken else flow.problem)

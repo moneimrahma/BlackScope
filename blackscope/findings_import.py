@@ -54,6 +54,7 @@ IGNORED = {
 }
 # Free names, so "properties" is an ordinary name in these.
 MAPS = {
+    "partialFingerprints",
     "headers",
     "parameters",
     "initialState",
@@ -61,6 +62,18 @@ MAPS = {
     "state",
     "finalState",
 }
+# The list of its run in which "index" and "parentIndex" of such an object count.
+LISTS = {
+    "artifactLocation": "artifacts",
+    "analysisTarget": "artifacts",
+    "logicalLocations": "logicalLocations",
+    "address": "addresses",
+    "webRequest": "webRequests",
+    "webResponse": "webResponses",
+    ("result", "message"): "result message",
+    ("threadFlows", "locations"): "threadFlowLocations",
+}
+MESSAGES = {"result message", "message", "description", "label"}
 CLAIMS = ("verified", "fixed", "false_positive")
 ACTIVE = re.compile(
     r"(?i)[a-z][a-z0-9+.-]+:|[\\/]{2}|[\\/](?:global)?\?\?[\\/]|"
@@ -388,6 +401,7 @@ def _rules(component, where, ignored):
                 or entry.text(name, "rule name", required=False)[0],
                 "help": _message(entry, rule.get("help"), "rule help"),
                 "counts": entry.counts,
+                "texts": rule.get("messageStrings"),
             }
         )
     return order
@@ -411,9 +425,9 @@ class Rules:
             self.parts.append((extension, _rules(extension, place, ignored)))
 
     def _part(self, reference):
-        """Return the rules of the referenced component, or None if it is not listed."""
+        """Return the referenced component and its rules, or None if it is not listed."""
         if reference is None:
-            return self.parts[0][1]
+            return self.parts[0]
         if not isinstance(reference, dict):
             return None
         index = reference.get("index", -1)
@@ -427,15 +441,26 @@ class Rules:
             if name in reference:
                 found = [part for part in found if part[0].get(name) == reference[name]]
         named = index != -1 or "guid" in reference or "name" in reference
-        return found[0][1] if named and len(found) == 1 else None
+        return found[0] if named and len(found) == 1 else None
+
+    def texts(self, pointer):
+        """Return the tables for message IDs of a result: its component's, the tool's."""
+        parts = [self._part(pointer.get("toolComponent")), self.parts[0]]
+        tables = [part[0].get("globalMessageStrings") for part in parts if part]
+        return [table for table in tables if isinstance(table, dict)]
 
     def find(self, result, pointer):
-        """Return the rule ID and its metadata. Never borrow another rule's."""
+        """Return the rule ID, its metadata, the rules to compare and if one is missing.
+
+        Never borrow another rule's metadata. Rules are compared if different ones
+        share the ID: the one the result points to, or all if it points to none.
+        """
         rule_id = result.get("ruleId")
         if rule_id is None:
             rule_id = pointer.get("id")
         reference = pointer.get("toolComponent")
-        rules = self._part(reference)
+        part = self._part(reference)
+        rules = part and part[1]
         index = pointer.get("index", -1)
         if index == -1 and reference is None:
             index = result.get("ruleIndex", -1)
@@ -449,7 +474,11 @@ class Rules:
                 found = self._by_id(rules, rule_id)
         if found is None and (rules is None or rules or index != -1):
             self.ignored["unresolved_rules"] += 1
-        return rule_id, found
+        if found is None:
+            shared = self._same(rules, rule_id)
+        else:
+            shared = [] if self._by_id(rules, found["id"]) else [found]
+        return rule_id, found, shared, bool(shared) and not found and index != -1
 
     @staticmethod
     def _names(rule, rule_id):
@@ -458,16 +487,19 @@ class Rules:
         )
 
     @staticmethod
-    def _by_id(rules, rule_id):
+    def _same(rules, rule_id):
+        """Return all rules with this ID or, if there are none, with its parent's."""
+        if not rules or not isinstance(rule_id, str):
+            return []
+        same = [rule for rule in rules if rule["id"] == rule_id]
+        parent = rule_id.rpartition("/")[0]
+        return same or [rule for rule in rules if rule["id"] == parent]
+
+    def _by_id(self, rules, rule_id):
         """Several rules may share an ID. Use them only if they agree."""
-        if not isinstance(rule_id, str):
-            return None
-        for name in (rule_id, rule_id.rpartition("/")[0]):
-            same = [rule for rule in rules if rule["id"] == name]
-            if same:
-                kinds = {(rule["level"], rule["title"], rule["help"]) for rule in same}
-                return same[0] if len(kinds) == 1 else None
-        return None
+        same = self._same(rules, rule_id)
+        kinds = {(rule["level"], rule["title"], rule["help"]) for rule in same}
+        return same[0] if len(kinds) == 1 else None
 
 
 def remote(uri):
@@ -563,7 +595,7 @@ def _fingerprints(item, result, field):
     return values
 
 
-def _sarif(document, ignored):
+def _sarif(document, ignored, file):
     top = Item("file")
     top.check(
         document.get("version") == "2.1.0", "only SARIF version 2.1.0 is supported"
@@ -586,7 +618,7 @@ def _sarif(document, ignored):
             "tool version",
             required=False,
         )
-        rules = Rules(tool, where, ignored)
+        rules, listed = Rules(tool, where, ignored), Listed(run, where, file)
         results = run.get("results")
         results = header.sequence(
             [] if results is None else results, "results", MAX_FINDINGS
@@ -597,13 +629,13 @@ def _sarif(document, ignored):
         )
         shared.update(header.counts)
         sources.add(name)
-        for _, listed in rules.parts:
-            for rule in listed:
+        for _, part in rules.parts:
+            for rule in part:
                 shared.update(rule["counts"])
         for index, result in enumerate(results):
             item = Item(f"{where}.results[{index}]")
             findings.append(
-                _result(item, result, rules, ignored)
+                _result(item, result, rules, listed, ignored)
                 | {
                     "position": item.where,
                     "run": number,
@@ -631,67 +663,287 @@ def _kept(value, free=False):
     return value
 
 
-def _unnumbered(reference, names):
-    """Drop positions in a list of this run if the entry is also named."""
-    if not isinstance(reference, dict) or not reference.keys() & names:
-        return reference
-    return {k: v for k, v in reference.items() if k not in ("index", "parentIndex")}
+class Seen:
+    """What was met while one value was read: entries used instead of positions,
+    whether a remote address was left out, and whether something was not found."""
+
+    def __init__(self, where=None, texts=(), rule=None):
+        self.where, self.texts = where, texts
+        self.rule = [rule] if isinstance(rule, dict) else []
+        self.entries, self.unsure, self.lost = [], False, False
+
+    def use(self, entry):
+        """Return what to compare in place of a position."""
+        found, unsure = entry
+        self.unsure = self.unsure or unsure
+        self.entries.append(found)
+        return len(self.entries) - 1
 
 
-def _detail(result, rule_id):
+class Listed:
+    """Look up what a position in a list of one run stands for.
+
+    The same position can be another file in the next scan or run, so what is
+    listed there is compared. Each entry is summed up once.
+    """
+
+    def __init__(self, run, where, file):
+        self.run, self.file, self.known, self.depth = run, file, {}, 0
+        tool, taxonomies = run["tool"], run.get("taxonomies")
+        self.driver, self.extensions = tool["driver"], tool.get("extensions") or []
+        header = Item(where)
+        self.taxonomies = header.sequence(
+            [] if taxonomies is None else taxonomies, "taxonomies", MAX_FINDINGS
+        )
+        for taxonomy in self.taxonomies:
+            header.known(taxonomy, "taxonomy")
+
+    def once(self, key, read, kind=None, texts=()):
+        """Sum up what read returns. None if there is nothing or it loops."""
+        if key not in self.known:
+            self.known[key] = None
+            value = read() if self.depth < MAX_DEPTH else None
+            if value:
+                self.depth += 1
+                seen = Seen(texts=texts)
+                value = _kept(self.walk(_kept(value), kind, seen))
+                if (value or seen.entries) and not seen.lost:
+                    self.known[key] = self.digest(value, seen)
+                self.depth -= 1
+        return self.known[key]
+
+    def digest(self, value, seen):
+        """Sum up sanitized text only. Also say whether redaction changed it."""
+        text = json.dumps(value, sort_keys=True, default=lambda number: number.text)
+        parts = re.findall(r'"(?:[^"\\]|\\.)*+"|[^"]+', text)
+        known = {}
+        for part in set(parts):
+            if part[0] == '"':
+                known[part] = sanitize(json.loads(part), multiline=True)
+        shown = [known[part][0] if part in known else part for part in parts]
+        changed = any(counts for _, counts in known.values()) or redact(text)[1]
+        # What was not found may be anything, so it equals only this very result.
+        if seen.lost:
+            shown = [shown, seen.entries, self.file, seen.where]
+        elif seen.entries:
+            shown = [shown, seen.entries]
+        return digest(shown), bool(changed) or seen.unsure
+
+    def entry(self, name, index, texts):
+        def read():
+            found = _at(self.run.get(name), index)
+            if name == "artifacts" and found:
+                place = found.get("location")
+                if not isinstance(place, dict) or not place.get("uri"):
+                    return None
+                place = {k: v for k, v in place.items() if k != "index"}
+                found = {
+                    k: v for k, v in found.items() if k in ("parentIndex", "offset")
+                }
+                found["location"] = place
+            return {k: v for k, v in found.items() if k != "index"}
+
+        if type(index) is not int:
+            return None
+        return self.once((name, index, *map(id, texts)), read, name, texts)
+
+    def walk(self, value, kind, seen):
+        """Copy a value with each position replaced by what is listed there."""
+        if isinstance(value, list):
+            return [self.walk(part, kind, seen) for part in value]
+        if not isinstance(value, dict):
+            return value
+        if kind == "taxa":
+            value = self.taxon(value, seen)
+        copy = {}
+        for name, part in sorted(value.items()):
+            target = kind if name in ("index", "parentIndex") else None
+            if (kind, name) == ("graphTraversals", "runGraphIndex"):
+                target = "graphs"
+            if target == "graphs" or target in LISTS.values():
+                if part == -1:
+                    continue
+                if entry := self.entry(target, part, seen.texts):
+                    copy[name] = seen.use(entry)
+                elif not (value.get("uri") or value.get("fullyQualifiedName")):
+                    seen.lost = True
+            elif (kind, name) == ("artifacts", "location") and _remote_file(part):
+                copy[name] = {k: v for k, v in part.items() if k != "uri"}
+                seen.unsure = True
+            else:
+                inner = LISTS.get((kind, name), LISTS.get(name, name))
+                if kind in MAPS:
+                    inner = None
+                copy[name] = self.walk(part, inner, seen)
+        if kind in MESSAGES and "text" not in value:
+            found = self.text(value.get("id"), kind, seen)
+            if found:
+                copy["id"] = [copy["id"], *map(seen.use, found)]
+        return copy
+
+    def text(self, name, kind, seen):
+        """Find the text a message names in the first table that has it.
+
+        An entry in a list of the run does not say whose text it means, so there
+        every table counts.
+        """
+        tables = [*(seen.rule if kind == "result message" else ()), *seen.texts]
+        found = [t for t in tables if type(name) is str and name in t]
+        found = found if seen.where is None else found[:1]
+        every = [
+            self.once(("text", id(table), name), lambda table=table: [table[name]])
+            for table in found
+        ]
+        return [entry for entry in every if entry]
+
+    def rules(self, shared, message):
+        """Compare rules that share an ID by content, in any order."""
+        name = None if "text" in message else message.get("id")
+        name = name if isinstance(name, str) else None
+
+        def read():
+            texts = [_only(rule, "level", "title", "help") for rule in shared]
+            if len(texts) == 1:
+                return texts[0]
+            for text, rule in zip(texts, shared):
+                strings = rule["texts"]
+                if isinstance(strings, dict) and name in strings:
+                    text["message"] = strings[name]
+            return sorted(
+                texts,
+                key=lambda text: json.dumps(
+                    text, sort_keys=True, default=lambda number: number.text
+                ),
+            )
+
+        key = "rules", *map(id, shared[:1]), len(shared) > 1, name
+        return self.once(key, read) if shared else None
+
+    def component(self, reference, seen, *lists):
+        """Compare a tool component by name. Its position moves between scans."""
+        if not isinstance(reference, dict):
+            return reference
+        index = reference.get("index", -1)
+        copy = {k: v for k, v in reference.items() if k != "index"}
+        if index == -1 or copy.keys() & {"name", "guid"}:
+            return copy
+
+        def read():
+            found = [_at(listed, index) for listed in lists]
+            return [_only(part, "name", "guid") for part in found if part]
+
+        if type(index) is int and (
+            entry := self.once(("component", len(lists), index), read)
+        ):
+            copy["index"] = seen.use(entry)
+        else:
+            seen.lost = True
+        return copy
+
+    def taxon(self, value, seen):
+        """A taxon is listed in the component it names, as a taxon or a rule."""
+        reference, index = value.get("toolComponent"), value.get("index", -1)
+        copy = {k: v for k, v in value.items() if k != "index"}
+        lists = self.extensions, self.taxonomies
+        if reference is not None:
+            copy["toolComponent"] = self.component(reference, seen, *lists)
+        if index == -1 or copy.keys() & {"id", "guid"}:
+            return copy
+
+        def read():
+            parts = [self.driver]
+            if isinstance(reference, dict):
+                names = _only(reference, "name", "guid")
+                parts = [_at(listed, reference.get("index")) for listed in lists]
+                if names:
+                    every = (self.driver, *self.extensions, *self.taxonomies)
+                    parts = [p for p in every if _only(p, *names) == names]
+            found = [
+                _at(p.get(k), index) for p in parts if p for k in ("taxa", "rules")
+            ]
+            return [_only(part, "id", "guid", "name") for part in found if part]
+
+        place = "taxon", json.dumps(reference, sort_keys=True, default=str), index
+        if type(index) is int and (entry := self.once(place, read)):
+            copy["entry"] = seen.use(entry)
+        else:
+            seen.lost = True
+        return copy
+
+
+def _at(listed, index):
+    """Return the object at this position, or an empty one."""
+    found = None
+    if isinstance(listed, list) and type(index) is int and 0 <= index < len(listed):
+        found = listed[index]
+    return found if isinstance(found, dict) else {}
+
+
+def _remote_file(place):
+    uri = place.get("uri") if isinstance(place, dict) else None
+    return isinstance(uri, str) and remote(uri)
+
+
+def _only(value, *names):
+    return {name: value[name] for name in names if name in value}
+
+
+def _linked(result):
+    """True if something in the result refers to a location by its ID."""
+    places, related = result.get("locations", []), result.get("relatedLocations")
+    places = places + related if isinstance(related, list) else places
+    return "](" in result.get("message", {}).get("text", "") or any(
+        isinstance(place, dict) and place.get("relationships") for place in places
+    )
+
+
+def _detail(result, rule_id, shared, listed, seen):
     """Sum up everything that may tell results without a location apart.
 
     Whatever is not known to be bookkeeping of one run counts, so an unexpected
     field makes two results suspected and never merges them. Fields that are
-    stored, such as the level, follow their own rules. Only sanitized text is
-    summed up. Returns None, or a digest and whether redaction changed anything.
+    stored, such as the level, follow their own rules. Returns None, or a digest
+    and whether redaction changed anything.
     """
     left = {k: v for k, v in result.items() if k not in RESULT | IGNORED}
-    message = result.get("message", {})
-    left["message"] = {k: v for k, v in message.items() if k != "text"}
+    for name in ("message", "partialFingerprints"):
+        left[name] = result.get(name, {})
+    left["fingerprints"] = sorted(result.get("fingerprints", {}))
+    skip = set() if _linked(result) else {"id"}
+    left["locations"] = [
+        {k: v for k, v in entry.items() if k not in skip}
+        for entry in result.get("locations", [])
+    ]
+    left = listed.walk(_kept(left), "result", seen)
+    left.get("message", {}).pop("text", None)
     rule = result.get("rule", {})
     rule = {k: v for k, v in rule.items() if k != "index" and (k, v) != ("id", rule_id)}
     if "toolComponent" in rule:
-        rule["toolComponent"] = _unnumbered(rule["toolComponent"], {"name", "guid"})
+        reference = rule["toolComponent"]
+        rule["toolComponent"] = listed.component(reference, seen, listed.extensions)
     left["rule"] = rule
-    left["locations"], component = [], None
-    for entry in result.get("locations", []):
-        entry = {k: v for k, v in entry.items() if k != "id"}
-        physical = dict(entry.get("physicalLocation") or {})
-        artifact = physical.get("artifactLocation", {})
+    if entry := listed.rules(shared, result.get("message", {})):
+        left["rule text"] = seen.use(entry)
+    component = None
+    for entry in left.get("locations", []):
+        artifact = (entry.get("physicalLocation") or {}).get("artifactLocation", {})
         if "uri" in artifact and remote(artifact["uri"]):
-            artifact = {k: v for k, v in artifact.items() if k != "uri"}
-            entry["physicalLocation"] = physical | {"artifactLocation": artifact}
-        names = []
+            del artifact["uri"]
         for name in entry.get("logicalLocations", []):
-            full = name.get("fullyQualifiedName")
-            if full is not None:
-                name = _unnumbered(name, {"fullyQualifiedName"})
-            if component is None and full is not None:
-                component = full
-                name = {k: v for k, v in name.items() if k != "fullyQualifiedName"}
-            names.append(name)
-        left["locations"].append(entry | {"logicalLocations": names})
+            if component is None and name.get("fullyQualifiedName") is not None:
+                component = name.pop("fullyQualifiedName")
     left = _kept(left)
-    if not left:
-        return None, False
-    text = json.dumps(left, sort_keys=True, default=lambda value: value.text)
-    parts = re.findall(r'"(?:[^"\\]|\\.)*+"|[^"]+', text)
-    known = {}
-    for part in set(parts):
-        if part[0] == '"':
-            known[part] = sanitize(json.loads(part), multiline=True)
-    seen = [known[part][0] if part in known else part for part in parts]
-    changed = any(counts for _, counts in known.values()) or bool(redact(text)[1])
-    return digest(seen), changed
+    if not left and not seen.lost:
+        return None, seen.unsure
+    return listed.digest(left, seen)
 
 
-def _result(item, result, rules, ignored):
+def _result(item, result, rules, listed, ignored):
     item.known(result, "result")
     _extra(result, RESULT, ignored)
     pointer = item.known(result.get("rule", {}), "rule reference")
     _extra(pointer, {"id", "index", "toolComponent"}, ignored)
-    rule_id, metadata = rules.find(result, pointer)
+    rule_id, metadata, shared, missing = rules.find(result, pointer)
     unnamed = rule_id is None
     rule, unsure_rule = item.text(NO_RULE if unnamed else rule_id, "rule id")
     kind = result.get("kind")
@@ -746,9 +998,13 @@ def _result(item, result, rules, ignored):
     component = logical[0] if logical else place["uri"] if place else None
     if place:
         unsure = unsure or place.pop("uncertain")
+    fingerprints = _fingerprints(item, result, "fingerprints")
+    partial = _fingerprints(item, result, "partialFingerprints")
     detail, unsure_detail = None, False
     if place is None:
-        detail, unsure_detail = _detail(result, rule_id)
+        seen = Seen(item.where, rules.texts(pointer), (metadata or {}).get("texts"))
+        seen.lost = missing
+        detail, unsure_detail = _detail(result, rule_id, shared, listed, seen)
     return {
         "source_id": None,
         "rule": rule,
@@ -761,8 +1017,8 @@ def _result(item, result, rules, ignored):
         "remediation": metadata["help"] if metadata else "",
         "evidence": evidence,
         "claims": claims,
-        "fingerprints": _fingerprints(item, result, "fingerprints"),
-        "partial_fingerprints": _fingerprints(item, result, "partialFingerprints"),
+        "fingerprints": fingerprints,
+        "partial_fingerprints": partial,
         "rule_uncertain": unsure_rule or unnamed,
         "place_uncertain": bool(
             unsure
@@ -791,7 +1047,8 @@ def read(raw, expected="auto"):
         "Nothing imported. The file is not in the requested format",
     )
     if form == "sarif":
-        findings, prepared, shared, sources = _sarif(document, ignored)
+        file = sha256(raw).hexdigest()
+        findings, prepared, shared, sources = _sarif(document, ignored, file)
     else:
         for name in ignored:
             ignored[name] = 0

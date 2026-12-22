@@ -129,6 +129,7 @@ def _check_records(folder, key, names):
                 check_draft(folder, context, result, end)
                 expected.update(("approval.json", "education.md"))
     require(names == expected, "Unexpected or incomplete inventory")
+    _named_by(folder, key, names)
     return {
         "assessment_id": key,
         "source": source,
@@ -139,6 +140,16 @@ def _check_records(folder, key, names):
     }
 
 
+def _named_by(folder, key, names):
+    """List the files that name this record. Refuse if any names another one."""
+    found = []
+    for name in sorted(names):
+        with regular(folder / name, private=True, limit=sys.maxsize) as stream:
+            if names_record(stream, name, key):
+                found.append(name)
+    return found
+
+
 def unverified(folder, key, names):
     """Allow removal of a record whose content this version cannot check.
 
@@ -146,11 +157,7 @@ def unverified(folder, key, names):
     record. The result says which files, if any, name this one.
     """
     require(names and all(map(recognized, names)), "Unrecognized file in record")
-    named_by = []
-    for name in sorted(names):
-        with regular(folder / name, private=True, limit=sys.maxsize) as stream:
-            if names_record(stream, name, key):
-                named_by.append(name)
+    named_by = _named_by(folder, key, names)
     context, source, expires = {}, None, None
     try:
         context = load(folder / "authorization.json", canonical=False)

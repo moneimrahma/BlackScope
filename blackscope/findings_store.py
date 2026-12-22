@@ -13,6 +13,7 @@ from .findings_dedup import Matcher
 from .findings_import import MAX_BYTES, read
 from .findings_state import INCONSISTENT, Record, attest
 from .policy import Denied, decode, encode, exact, now, require, timestamp
+from .recovery import names_record
 from .storage import LIMIT, commit, locked, regular
 
 HEAD = "findings-head.json"
@@ -185,9 +186,18 @@ def opened(key):
         require(_valid(key)[1] == context, "Authorization changed")
 
 
+def _commit(folder, key, name, data):
+    """Replace a file, but never one that names another record."""
+    for old in (PARTIAL, name):
+        if os.path.lexists(folder / old):
+            with regular(folder / old, private=True, limit=MAX_EXPORT) as stream:
+                names_record(stream, old, key)
+    commit(folder, name, data, PARTIAL)
+
+
 def _head(folder, key, sequence, fingerprint):
     value = {"record_id": key, "events": sequence, "sha256": fingerprint}
-    commit(folder, HEAD, encode(value), PARTIAL)
+    _commit(folder, key, HEAD, encode(value))
 
 
 def _append(folder, context, record, event):
@@ -208,7 +218,7 @@ def _append(folder, context, record, event):
         _head(folder, record.key, *before)
     name = event_name(record.sequence)
     try:
-        commit(folder, name, data, PARTIAL)
+        _commit(folder, record.key, name, data)
     except OSError:
         if name in os.listdir(folder):
             raise Denied(SAVED) from None
@@ -320,7 +330,7 @@ def write_exports(key, render, formats):
             data = render(record, context, form).encode()
             require(len(data) <= MAX_EXPORT, "The export is too large")
             require(_valid(key)[1] == context, "Authorization changed")
-            commit(folder, EXPORTS[form], data, PARTIAL)
+            _commit(folder, key, EXPORTS[form], data)
             written.append(
                 {
                     "format": form,

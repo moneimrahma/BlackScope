@@ -124,16 +124,29 @@ all is titled "(no rule given)" and is never merged with another.
 
 Two results without a stored file location are the same only if everything else
 in them is equal, including fields BlackScope does not store, such as a line in
-a file named only by its index. A field BlackScope does not know counts too. Not compared, because they may change
-with every scan:
+a file named only by its position. A field BlackScope does not know counts too.
+
+If a result names a file, a request or something else by its position in a list,
+what the list holds there is compared, because the next scan can list something
+else there. A position that leads to nothing equals no other, so such a result is
+a new suspected item in every new file, unless it also gives the name.
+
+If different rules share the rule ID and the result does not say which one it
+means, all of them are compared, in any order.
+
+Not compared, because they may change with every scan:
 
 - `guid`, `correlationGuid`, `occurrenceCount`, `provenance`, `hostedViewerUri`,
   `workItemUris` and `rank` of a result, and every `properties` bag
-- the `id` of a location, and the position of a rule, tool component or logical
-  location in a list if it is also named
+- the `id` of a location, unless the message or another location refers to it
+- the position of a rule, tool component or taxon in a list if it is also named
 
-Level, kind, baseline state, suppressions and partial fingerprints are stored
-and shown, and a difference in them does not make a second item.
+Level, kind, baseline state and suppressions are stored, and a difference in them
+does not make a second item. Partial fingerprints are compared here, but no
+command or export shows them.
+
+An item ID is made from text that is shown, never from these other fields, so an
+export cannot confirm a guess about them.
 
 If anything else differs, the results stay two items. With the same rule,
 component and message they are listed as suspected duplicates, with the reason
@@ -449,9 +462,9 @@ The flag misses values too. With no key word beside them, 38% of random values o
 letters and digits were not flagged, 17% of 20 and 3% of 32. With signs such as `!` or
 `#` among 16 characters it was 72%.
 
-Read such an item. If it does hold a secret, clean the source file and import it into
-a new record, then `revoke` and `delete` the old one. The history of the old record
-keeps its text, so importing again into it is not enough.
+Read such an item. If it does hold a secret, start a new record without it: clean the
+source file, or leave it out of what you type. Then `revoke` and `delete` the old one.
+Its history keeps the text, so importing again into it is not enough.
 
 ### Neither removed nor flagged
 

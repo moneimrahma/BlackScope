@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from blackscope import cli, findings_store, storage
 from blackscope.findings_dedup import suspected
-from blackscope.findings_import import IGNORED, remote
+from blackscope.findings_import import IGNORED, read, remote
 from blackscope.policy import Denied
 from tests.test_findings import Findings
 from tests.test_findings_matching import Imported, native, result, sarif
@@ -124,6 +124,29 @@ def rescanned(n):
     }
 
 
+def lists(names):
+    """Lists of one run in which position n stands for the n-th name."""
+    return {
+        "artifacts": [{"location": {"uri": f"src/{n}.c"}} for n in names],
+        "logicalLocations": [{"fullyQualifiedName": n} for n in names],
+        "addresses": [{"name": n} for n in names],
+        "webRequests": [{"target": f"/{n}"} for n in names],
+        "webResponses": [{"reasonPhrase": n} for n in names],
+        "threadFlowLocations": [{"module": n} for n in names],
+        "graphs": [{"description": {"text": n}} for n in names],
+    }
+
+
+def scan(*parts):
+    """One run for each pair of a result and the names in the lists of its run."""
+    document = sarif(*([entry] for entry, _ in parts))
+    for run, (_, names) in zip(document["runs"], parts):
+        run |= lists(names)
+        run["tool"]["driver"]["taxa"] = [{"id": n} for n in names]
+        run["tool"]["extensions"] = [{"name": f"pack-{n}"} for n in names]
+    return document
+
+
 class Matching(Imported):
     def test_items_kept_apart_stay_apart_for_every_reason(self):
         proof = [{"reference": name, "kind": "document"} for name in ("x", "y")]
@@ -182,6 +205,11 @@ class Matching(Imported):
 
         def line(number, **fields):
             return {"region": {"startLine": number}} | fields
+
+        def both(*results):
+            document = sarif(list(results))
+            document["runs"][0] |= lists("ab")
+            return document
 
         file, other = ({"artifactLocation": {"index": n}} for n in (0, 1))
         for name, one, two in (
@@ -244,11 +272,9 @@ class Matching(Imported):
             with self.subTest(name):
                 self.setUp()
                 one, two = words() | one, words() | two
-                first, second = self.load(sarif([one, two]))
+                first, second = self.load(both(one, two))
                 self.assert_pair(first, second, "same-message-without-location")
-                self.assertEqual(
-                    self.load(sarif([one, two, one])), [first, second, first]
-                )
+                self.assertEqual(self.load(both(one, two, one)), [first, second, first])
         self.setUp()
         one, two = (words(arguments=[f"{n}@mail.example"]) for n in ("a", "b"))
         first, second = self.load(sarif([one, two]))
@@ -264,7 +290,7 @@ class Matching(Imported):
             ("baselineState",),
             ("rule", "index"),
         }
-        starts = {"suppressions", "partialFingerprints"} | IGNORED
+        starts = {"suppressions"} | IGNORED
         apart = {("ruleId",), ("message", "text"), FULL_NAME}
         base = {"ruleId": "rule-a", "message": {"text": "Same"}}
         walked, objects = 0, set()
@@ -297,6 +323,320 @@ class Matching(Imported):
         every = {name for kind in SARIF.values() for name in kind}
         self.assertEqual(objects, every - {"children"})
         self.assertGreater(walked, 1000)
+
+    def test_a_position_counts_as_what_its_run_lists_there(self):
+        """Try every position a result can hold, across scans and across runs."""
+        positions = {"index", "parentIndex", "runGraphIndex"}
+        apart = {"suppressions", "provenance"}
+        tried, base = 0, words("Same")
+        for path, one, two in sarif_values("result"):
+            if (
+                path[-1] not in positions
+                or path[0] in apart
+                or path == ("rule", "index")
+            ):
+                continue
+            tried += 1
+            one, two = base | one, base | two
+            with self.subTest(".".join(path)):
+                self.setUp()
+                (first,) = self.load(scan((one, "xab")))
+                self.assertEqual(self.load(scan((two, "xba"))), [first])
+                (other,) = self.load(scan((one, "xba")))
+                self.assert_pair(first, other, "same-message-without-location")
+                self.setUp()
+                first, same, other = self.load(
+                    scan((one, "xab"), (two, "xba"), (one, "xba"))
+                )
+                self.assertEqual(first, same)
+                self.assert_pair(first, other, "same-message-without-location")
+            with self.subTest(".".join(path), listed=False):
+                self.setUp()
+                (first,) = self.load(scan((one, "x")))
+                (second,) = self.load(scan((one, "x"), (one, "xab")))[:1]
+                self.assert_pair(first, second, "same-message-without-location")
+        self.assertGreater(tried, 40)
+
+    def test_a_listed_entry_is_compared_with_the_entry_above_it(self):
+        def load(above):
+            document = scan((found, "ab"))
+            document["runs"][0]["logicalLocations"] = [
+                {"name": "run", "parentIndex": 1},
+                {"name": above, "parentIndex": 0} if loop else {"name": above},
+            ]
+            return self.load(document)[0]
+
+        found = words() | {"locations": [{"logicalLocations": [{"index": 0}]}]}
+        for loop in (False, True):
+            with self.subTest(loop=loop):
+                self.setUp()
+                first, second = load("One"), load("Two")
+                self.assert_pair(first, second, "same-message-without-location")
+
+    def test_a_message_named_by_id_counts_as_its_text(self):
+        def load(text, place):
+            document = sarif([found])
+            driver = document["runs"][0]["tool"]["driver"]
+            strings = {"m": {"text": text}}
+            if place == "rule":
+                driver["rules"] = [{"id": "rule-a", "messageStrings": strings}]
+            else:
+                driver["globalMessageStrings"] = strings
+            return self.load(document)[0]
+
+        found = {"ruleId": "rule-a", "message": {"id": "m"}}
+        for place in ("rule", "tool"):
+            with self.subTest(place):
+                self.setUp()
+                first = load("Weak key", place)
+                self.assertEqual(load("Weak key", place), first)
+                self.assertNotEqual(load("Open port", place), first)
+
+    def test_a_message_id_is_looked_up_where_sarif_says(self):
+        def load(rule=None, tool=None, packs=(), at=None):
+            """Give the text of m in the rule, the tool and each extension."""
+
+            def strings(text):
+                return {"m": {"text": text}} if text else {}
+
+            entry = {"ruleId": "rule-a", "message": {"id": "m"}}
+            if at:
+                entry["rule"] = {"toolComponent": {"name": at}}
+            document = sarif([entry])
+            part = document["runs"][0]["tool"]
+            part["driver"]["globalMessageStrings"] = strings(tool)
+            home = {"id": "rule-a", "messageStrings": strings(rule)}
+            part["driver"]["rules"] = [] if at else [home]
+            part["extensions"] = [
+                {"name": name, "globalMessageStrings": strings(text)}
+                | ({"rules": [home]} if name == at else {})
+                for name, text in packs
+            ]
+            return self.load(document)[0]
+
+        a, b, other = ("a", "In a"), ("b", "In b"), ("b", "Changed")
+        for name, one, same, changed in (
+            (
+                "rule first",
+                {"rule": "One", "tool": "Two", "packs": (a, b)},
+                {"rule": "One", "tool": "Three", "packs": (other, a)},
+                {"rule": "Four", "tool": "Two", "packs": (a, b)},
+            ),
+            (
+                "then the tool",
+                {"tool": "Two", "packs": (a, b)},
+                {"tool": "Two", "packs": (other, a)},
+                {"tool": "Three", "packs": (a, b)},
+            ),
+            (
+                "or the extension it names",
+                {"tool": "Two", "packs": (a, b), "at": "a"},
+                {"tool": "Three", "packs": (other, a), "at": "a"},
+                {"tool": "Two", "packs": (("a", "New"), b), "at": "a"},
+            ),
+        ):
+            with self.subTest(name):
+                self.setUp()
+                first = load(**one)
+                self.assertEqual(load(**same), first)
+                second = load(**changed)
+                self.assert_pair(first, second, "same-message-without-location")
+
+    def test_a_message_below_a_result_counts_as_its_text(self):
+        """Its text is in the extension or the tool, never in the rule."""
+
+        def load(listed, **texts):
+            step = {"location": {"message": {"id": "m"}}}
+            flow = {"threadFlows": [{"locations": [{"index": 0} if listed else step]}]}
+            entry = words() | {"codeFlows": [flow]}
+            entry["rule"] = {"toolComponent": {"name": "pack"}}
+            document = sarif([entry])
+            document["runs"][0]["threadFlowLocations"] = [step]
+            strings = {name: {"m": {"text": text}} for name, text in texts.items()}
+            rule = {"id": "rule-a", "messageStrings": strings.get("rule", {})}
+            pack = {"name": "pack", "rules": [rule]}
+            pack["globalMessageStrings"] = strings.get("pack", {})
+            tool = document["runs"][0]["tool"]
+            tool["driver"]["globalMessageStrings"] = strings.get("tool", {})
+            tool["extensions"] = [pack]
+            return self.load(document)[0]
+
+        for listed in (False, True):
+            for place in ("pack", "tool"):
+                with self.subTest(place, listed=listed):
+                    self.setUp()
+                    first = load(listed, **{place: "One"})
+                    self.assertEqual(load(listed, rule="x", **{place: "One"}), first)
+                    second = load(listed, **{place: "Two"})
+                    self.assert_pair(first, second, "same-message-without-location")
+
+    def test_a_malformed_value_is_refused_or_read(self):
+        """Put a wrong value everywhere a result, its rule or a list can hold one."""
+        wrong = (None, 7, "x", [None], {"x": None})
+
+        def attempt(document):
+            try:
+                read(json.dumps(document).encode())
+            except Denied as error:
+                self.assertIn("Nothing imported", str(error))
+
+        def replaced(value, wanted):
+            """Yield copies of one nested value with each part replaced."""
+            yield wanted
+            if isinstance(value, dict):
+                for name, part in value.items():
+                    for copy in replaced(part, wanted):
+                        yield value | {name: copy}
+            elif isinstance(value, list) and value:
+                for copy in replaced(value[0], wanted):
+                    yield [copy, *value[1:]]
+
+        tried = 0
+        for path, one, _ in sarif_values("result"):
+            if path[-1] in ("properties", "text", "markdown"):
+                continue
+            for value in wrong:
+                for part in replaced(one, value):
+                    if isinstance(part, dict):
+                        tried += 1
+                        with self.subTest(".".join(path), value=value):
+                            attempt(scan((words() | part, "xab")))
+        found = {"message": {"id": "m"}, "ruleIndex": 0, "taxa": [{"index": 0}]}
+        found |= {"webRequest": {"index": 0}, "graphTraversals": [{"runGraphIndex": 0}]}
+        found["locations"] = [
+            {
+                "physicalLocation": {
+                    "artifactLocation": {"index": 0},
+                    "address": {"index": 0},
+                },
+                "logicalLocations": [{"index": 0, "parentIndex": 0}],
+            }
+        ]
+        document = scan((found, "ab"))
+        driver = document["runs"][0]["tool"]["driver"]
+        driver["globalMessageStrings"] = {"m": {"text": "x"}}
+        driver["rules"] = [{"id": "r", "messageStrings": {"m": {"text": "x"}}}]
+        found["taxa"].append({"index": 0, "toolComponent": {"name": "t"}})
+        document["runs"][0]["taxonomies"] = [{"name": "t", "taxa": [{"id": "x"}]}]
+        for value in wrong:
+            for run in replaced(document["runs"][0], value):
+                tried += 1
+                with self.subTest(run=run):
+                    attempt(document | {"runs": [run]})
+        self.assertGreater(tried, 5000)
+
+    def test_malformed_lists_and_unknown_places_are_no_fault(self):
+        for value in ([None], [5], ["x"], [[]], [{"name": "t"}, None], 5, "x", {}):
+            for change in (
+                {},
+                {"taxa": [{"index": 0, "toolComponent": {"name": "t"}}]},
+            ):
+                with self.subTest(taxonomies=value, taxa=bool(change)):
+                    document = sarif([words() | change])
+                    document["runs"][0]["taxonomies"] = value
+                    with self.assertRaisesRegex(Denied, "Run 1: taxonom"):
+                        self.load(document)
+        for value in (
+            None,
+            5,
+            "x",
+            [],
+            [5],
+            {},
+            {"uri": None},
+            {"uri": 5},
+            {"uri": "a"},
+        ):
+            with self.subTest(location=value):
+                self.setUp()
+                file = {"artifactLocation": {"location": value}}
+                entry = words() | {"locations": [{"physicalLocation": file}]}
+                (first,) = self.load(sarif([entry]))
+                self.assertEqual(self.load(sarif([entry, entry])), [first, first])
+
+    def test_a_result_that_does_not_say_which_rule_still_matches(self):
+        def load(*rules, **change):
+            document = sarif([words() | change])
+            document["runs"][0]["tool"]["driver"]["rules"] = [
+                {
+                    "id": "rule-a",
+                    "shortDescription": {"text": title},
+                    "messageStrings": {"m": {"text": text}},
+                }
+                for title, text in rules
+            ]
+            return self.load(document)[0]
+
+        one, two = ("One", "x"), ("Two", "y")
+        named = {"message": {"id": "m"}}
+        for name, change, other in (
+            ("text", {}, ("Three", "y")),
+            ("message id", named, ("Two", "z")),
+            ("sub-rule", {"ruleId": "rule-a/b"}, ("Three", "y")),
+        ):
+            with self.subTest(name):
+                self.setUp()
+                first = load(one, two, **change)
+                self.assertEqual(load(one, two, **change), first)
+                self.assertEqual(load(two, one, **change), first)
+                self.record.items[first]["state"] = "false-positive"
+                second = load(one, other, **change)
+                self.assert_pair(first, second, "same-message-without-location")
+        self.setUp()
+        first = load(one, two)
+        self.assertEqual(load(one, ("Two", "z")), first)
+        third = load(one, two, ruleIndex=7)
+        self.assert_pair(first, third, "same-message-without-location")
+        self.assertNotEqual(load(two, one, ruleIndex=7), third)
+
+    def test_rules_that_share_an_id_are_told_apart(self):
+        def load(index, *titles):
+            document = sarif([words() | {"ruleIndex": index}])
+            document["runs"][0]["tool"]["driver"]["rules"] = [
+                {"id": "rule-a", "shortDescription": {"text": title}}
+                if title
+                else {"id": "rule-a"}
+                for title in titles
+            ]
+            return self.load(document)[0]
+
+        first = load(0, "One", "Two", "")
+        self.assertEqual(load(1, "Two", "One", ""), first)
+        second, third = load(1, "One", "Two", ""), load(2, "One", "Two", "")
+        for one, two in ((first, second), (first, third), (second, third)):
+            self.assert_pair(one, two, "same-message-without-location")
+
+    def test_an_item_id_does_not_confirm_a_guess(self):
+        def request(**fields):
+            return words() | {"webRequest": fields}
+
+        for name, change in (
+            ("parameter", lambda s: request(parameters={"password": s})),
+            ("header", lambda s: request(headers={"X-Api-Key": s})),
+            ("body", lambda s: request(body={"text": f"user=bob&password={s}"})),
+            ("argument", lambda s: words(arguments=["password", s])),
+            ("partial", lambda s: words() | {"partialFingerprints": {"h": s}}),
+            ("fingerprint", lambda s: words() | prints(s)),
+            ("listed", lambda s: s),
+        ):
+            with self.subTest(name):
+                seen = []
+                for guess in ("tugboat0001", "tugboat0002"):
+                    self.setUp()
+                    if name == "listed":
+                        document = scan((request(index=0), [guess]))
+                    else:
+                        document = sarif([change(guess)])
+                    seen.append(self.load(document))
+                self.assertEqual(*seen)
+
+    def test_items_that_differ_only_in_compared_data_keep_their_ids(self):
+        many = [words(arguments=[f"a{n}"]) for n in range(20)]
+        items = self.load(sarif(many))
+        self.assertEqual(len(set(items)), 20)
+        self.assertEqual(self.load(sarif(many[::-1])), items[::-1])
+        self.setUp()
+        self.assertEqual(self.load(sarif(many)), items)
 
     def test_the_ignored_fields_are_documented(self):
         text = (Path(__file__).parent.parent / "docs/findings.md").read_text()
@@ -776,3 +1116,19 @@ class Export(Findings):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Rejected(Findings):
+    def test_a_rejected_item_does_not_hide_a_finding_in_another_file(self):
+        place = {"physicalLocation": {"artifactLocation": {"index": 0}}}
+        found = words("Missing license header") | {"locations": [place]}
+        self.start(scan((found, "a")))
+        (first,) = [item["id"] for item in self.ok("list", self.key)["items"]]
+        self.ok("reject", self.key, first, "--by", "Ann", "--reason", "a.c is made")
+        after = self.ok("import", self.key, self.private(scan((found, "b"))))
+        self.assertEqual((after["new_items"], after["existing_items"]), (1, 0))
+        (second,) = after["items"]
+        states = {i["id"]: i["state"] for i in self.ok("list", self.key)["items"]}
+        self.assertEqual(states, {first: "false-positive", second: "external-report"})
+        (pair,) = self.ok("duplicates", self.key)["suspected"]
+        self.assertEqual(set(pair["items"]), {first, second})
