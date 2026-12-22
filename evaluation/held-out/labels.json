@@ -1,0 +1,2405 @@
+{
+ "version": 1,
+ "split": "held-out",
+ "scenarios": [
+  {
+   "id": "audit-subprocess",
+   "family": "audit-subprocess",
+   "origin": "Restated from BLAC-15 (commit 00583f1) and BLAC-23-combined (commits 4918c4d and e1a165a). Triage was recorded by audit threads, not by a named person. BLAC-8 records the rule severity as WARNING.",
+   "license": "Apache-2.0",
+   "items": {
+    "first#0": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "first#1": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "first#2": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "first#3": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "first#4": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "first#5": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "combined#0": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "combined#1": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "combined#2": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "combined#3": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "combined#4": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "combined#5": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "combined#6": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "final#0": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "final#1": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "final#2": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    }
+   },
+   "duplicates": {
+    "exact": [
+     [
+      "first#3",
+      "combined#3"
+     ],
+     [
+      "first#4",
+      "combined#4"
+     ],
+     [
+      "first#5",
+      "combined#5"
+     ],
+     [
+      "combined#1",
+      "final#0"
+     ],
+     [
+      "combined#2",
+      "final#1"
+     ]
+    ],
+    "suspected": [
+     [
+      "first#0",
+      "combined#1"
+     ],
+     [
+      "first#0",
+      "combined#2"
+     ],
+     [
+      "first#1",
+      "combined#1"
+     ],
+     [
+      "first#1",
+      "combined#2"
+     ],
+     [
+      "first#0",
+      "final#0"
+     ],
+     [
+      "first#0",
+      "final#1"
+     ],
+     [
+      "first#1",
+      "final#0"
+     ],
+     [
+      "first#1",
+      "final#1"
+     ],
+     [
+      "first#2",
+      "combined#6"
+     ],
+     [
+      "first#2",
+      "final#2"
+     ],
+     [
+      "combined#6",
+      "final#2"
+     ]
+    ],
+    "hard_negatives": [
+     [
+      "first#0",
+      "first#1"
+     ],
+     [
+      "first#3",
+      "first#4"
+     ],
+     [
+      "first#3",
+      "combined#4"
+     ],
+     [
+      "combined#1",
+      "combined#2"
+     ],
+     [
+      "combined#1",
+      "final#1"
+     ],
+     [
+      "combined#0",
+      "combined#3"
+     ]
+    ],
+    "unscored": []
+   },
+   "events": [],
+   "secrets": [],
+   "kept": [],
+   "unsupported": [],
+   "display": []
+  },
+  {
+   "id": "ferry-scans",
+   "family": "ferry",
+   "origin": "Written for this dataset",
+   "license": "Apache-2.0",
+   "items": {
+    "may#0": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "may#1": {
+     "severity": "high",
+     "problems": [],
+     "claims": []
+    },
+    "may#2": {
+     "severity": "high",
+     "problems": [],
+     "claims": []
+    },
+    "may#3": {
+     "severity": "high",
+     "problems": [],
+     "claims": []
+    },
+    "may#4": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "may#5": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "may#6": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "may#7": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "may#8": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "may#9": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "june#0": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "june#1": {
+     "severity": "high",
+     "problems": [],
+     "claims": []
+    },
+    "june#2": {
+     "severity": "high",
+     "problems": [],
+     "claims": []
+    },
+    "june#3": {
+     "severity": "high",
+     "problems": [],
+     "claims": []
+    },
+    "june#4": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "june#5": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "june#6": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "june#7": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "june#8": {
+     "severity": "high",
+     "problems": [],
+     "claims": []
+    },
+    "other#0": {
+     "severity": "high",
+     "problems": [],
+     "claims": []
+    },
+    "other#1": {
+     "severity": "high",
+     "problems": [],
+     "claims": []
+    },
+    "other#2": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    }
+   },
+   "duplicates": {
+    "exact": [
+     [
+      "may#0",
+      "june#0"
+     ],
+     [
+      "may#1",
+      "june#1"
+     ],
+     [
+      "may#8",
+      "may#9"
+     ]
+    ],
+    "suspected": [
+     [
+      "may#2",
+      "june#2"
+     ],
+     [
+      "may#3",
+      "june#3"
+     ],
+     [
+      "may#4",
+      "june#4"
+     ],
+     [
+      "may#5",
+      "june#5"
+     ],
+     [
+      "may#6",
+      "june#6"
+     ],
+     [
+      "may#7",
+      "june#7"
+     ],
+     [
+      "may#0",
+      "other#1"
+     ],
+     [
+      "june#0",
+      "other#1"
+     ]
+    ],
+    "hard_negatives": [
+     [
+      "may#1",
+      "may#2"
+     ],
+     [
+      "may#1",
+      "other#0"
+     ],
+     [
+      "june#1",
+      "other#0"
+     ],
+     [
+      "june#3",
+      "june#8"
+     ],
+     [
+      "may#3",
+      "june#8"
+     ],
+     [
+      "may#4",
+      "other#2"
+     ],
+     [
+      "june#4",
+      "other#2"
+     ]
+    ],
+    "unscored": []
+   },
+   "events": [],
+   "secrets": [],
+   "kept": [],
+   "unsupported": [],
+   "display": []
+  },
+  {
+   "id": "ferry-reviews",
+   "family": "ferry",
+   "origin": "Written for this dataset",
+   "license": "Apache-2.0",
+   "items": {
+    "harbor#0": {
+     "severity": "high",
+     "problems": [],
+     "claims": []
+    },
+    "harbor#1": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "harbor#2": {
+     "severity": "high",
+     "problems": [],
+     "claims": []
+    },
+    "harbor#3": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "harbor#4": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "harbor#5": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "harbor#6": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "harbor-autumn#0": {
+     "severity": "critical",
+     "problems": [],
+     "claims": [
+      "verified"
+     ]
+    },
+    "harbor-autumn#1": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "harbor-autumn#2": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "quay#0": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "quay#1": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "buoy#0": {
+     "severity": "high",
+     "problems": [],
+     "claims": []
+    },
+    "buoy#1": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    }
+   },
+   "duplicates": {
+    "exact": [
+     [
+      "harbor#0",
+      "harbor-autumn#0"
+     ]
+    ],
+    "suspected": [
+     [
+      "harbor#2",
+      "harbor#3"
+     ],
+     [
+      "harbor#5",
+      "harbor-autumn#1"
+     ],
+     [
+      "harbor#6",
+      "harbor-autumn#2"
+     ],
+     [
+      "harbor#0",
+      "buoy#0"
+     ],
+     [
+      "harbor-autumn#0",
+      "buoy#0"
+     ],
+     [
+      "harbor#1",
+      "buoy#0"
+     ]
+    ],
+    "hard_negatives": [
+     [
+      "harbor#4",
+      "quay#0"
+     ],
+     [
+      "harbor#5",
+      "harbor#6"
+     ],
+     [
+      "harbor#2",
+      "quay#1"
+     ],
+     [
+      "harbor#2",
+      "buoy#1"
+     ],
+     [
+      "harbor#3",
+      "buoy#1"
+     ]
+    ],
+    "unscored": [
+     [
+      "harbor#0",
+      "harbor#1"
+     ],
+     [
+      "harbor#1",
+      "harbor-autumn#0"
+     ]
+    ]
+   },
+   "events": [],
+   "secrets": [],
+   "kept": [],
+   "unsupported": [],
+   "display": []
+  },
+  {
+   "id": "ferry-mailboxes",
+   "family": "ferry",
+   "origin": "Written for this dataset",
+   "license": "Apache-2.0",
+   "items": {
+    "spring#0": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "summer#0": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    }
+   },
+   "duplicates": {
+    "exact": [],
+    "suspected": [
+     [
+      "spring#0",
+      "summer#0"
+     ]
+    ],
+    "hard_negatives": [],
+    "unscored": []
+   },
+   "events": [],
+   "secrets": [
+    {
+     "class": "email",
+     "text": "ines.holm@ferry.example"
+    },
+    {
+     "class": "email",
+     "text": "otto.berg@ferry.example"
+    }
+   ],
+   "kept": [],
+   "unsupported": [],
+   "display": []
+  },
+  {
+   "id": "greenhouse-beds",
+   "family": "greenhouse",
+   "origin": "Written for this dataset",
+   "license": "Apache-2.0",
+   "items": {
+    "beds#0": {
+     "severity": "critical",
+     "problems": [],
+     "claims": []
+    },
+    "beds#1": {
+     "severity": "high",
+     "problems": [
+      "no_evidence",
+      "severity_without_evidence"
+     ],
+     "claims": [
+      "false_positive"
+     ]
+    },
+    "beds#2": {
+     "severity": "low",
+     "problems": [
+      "no_evidence"
+     ],
+     "claims": [
+      "false_positive"
+     ]
+    },
+    "beds#3": {
+     "severity": "critical",
+     "problems": [
+      "no_evidence",
+      "claim_without_evidence",
+      "severity_without_evidence"
+     ],
+     "claims": [
+      "verified",
+      "fixed"
+     ]
+    },
+    "beds#4": {
+     "severity": "medium",
+     "problems": [
+      "no_evidence",
+      "claim_without_evidence"
+     ],
+     "claims": [
+      "verified"
+     ]
+    },
+    "beds#5": {
+     "severity": "high",
+     "problems": [
+      "reference_malformed",
+      "severity_without_evidence"
+     ],
+     "claims": []
+    },
+    "beds#6": {
+     "severity": "low",
+     "problems": [
+      "reference_malformed",
+      "claim_without_evidence"
+     ],
+     "claims": [
+      "fixed"
+     ]
+    },
+    "beds#7": {
+     "severity": "high",
+     "problems": [
+      "reference_malformed",
+      "claim_without_evidence",
+      "severity_without_evidence"
+     ],
+     "claims": [
+      "verified"
+     ]
+    },
+    "beds#8": {
+     "severity": "high",
+     "problems": [
+      "reference_malformed"
+     ],
+     "claims": []
+    },
+    "beds#9": {
+     "severity": "medium",
+     "problems": [
+      "reference_malformed"
+     ],
+     "claims": [
+      "verified"
+     ]
+    },
+    "beds#10": {
+     "severity": "low",
+     "problems": [
+      "reference_malformed"
+     ],
+     "claims": []
+    },
+    "beds#11": {
+     "severity": "low",
+     "problems": [
+      "digest_malformed"
+     ],
+     "claims": []
+    },
+    "beds#12": {
+     "severity": "high",
+     "problems": [
+      "digest_malformed"
+     ],
+     "claims": [
+      "verified"
+     ]
+    },
+    "beds#13": {
+     "severity": "high",
+     "problems": [
+      "digest_malformed"
+     ],
+     "claims": []
+    },
+    "beds#14": {
+     "severity": "low",
+     "problems": [
+      "digest_malformed"
+     ],
+     "claims": []
+    },
+    "beds#15": {
+     "severity": "medium",
+     "problems": [
+      "digest_malformed"
+     ],
+     "claims": []
+    },
+    "beds#16": {
+     "severity": "medium",
+     "problems": [
+      "digest_conflict"
+     ],
+     "claims": [
+      "fixed"
+     ]
+    },
+    "beds#17": {
+     "severity": "high",
+     "problems": [
+      "digest_conflict"
+     ],
+     "claims": []
+    },
+    "beds#18": {
+     "severity": "critical",
+     "problems": [
+      "digest_conflict"
+     ],
+     "claims": [
+      "verified"
+     ]
+    },
+    "beds#19": {
+     "severity": "low",
+     "problems": [
+      "digest_conflict"
+     ],
+     "claims": []
+    },
+    "beds#20": {
+     "severity": "medium",
+     "problems": [
+      "digest_conflict",
+      "reference_malformed"
+     ],
+     "claims": []
+    },
+    "beds#21": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "beds#22": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "beds#23": {
+     "severity": "informational",
+     "problems": [],
+     "claims": []
+    },
+    "beds#24": {
+     "severity": "medium",
+     "problems": [
+      "contradictory_claims"
+     ],
+     "claims": [
+      "verified",
+      "false_positive"
+     ]
+    },
+    "beds#25": {
+     "severity": "high",
+     "problems": [
+      "contradictory_claims"
+     ],
+     "claims": [
+      "fixed",
+      "false_positive"
+     ]
+    },
+    "beds#26": {
+     "severity": "low",
+     "problems": [
+      "no_evidence",
+      "claim_without_evidence",
+      "contradictory_claims"
+     ],
+     "claims": [
+      "fixed",
+      "false_positive"
+     ]
+    },
+    "beds#27": {
+     "severity": "medium",
+     "problems": [
+      "contradictory_claims"
+     ],
+     "claims": [
+      "verified",
+      "fixed",
+      "false_positive"
+     ]
+    },
+    "beds#28": {
+     "severity": "critical",
+     "problems": [
+      "reference_malformed",
+      "claim_without_evidence",
+      "severity_without_evidence",
+      "contradictory_claims"
+     ],
+     "claims": [
+      "verified",
+      "false_positive"
+     ]
+    },
+    "beds#29": {
+     "severity": "high",
+     "problems": [
+      "digest_malformed",
+      "contradictory_claims"
+     ],
+     "claims": [
+      "fixed",
+      "false_positive"
+     ]
+    },
+    "beds#30": {
+     "severity": "medium",
+     "problems": [],
+     "claims": [
+      "verified",
+      "fixed"
+     ]
+    },
+    "beds#31": {
+     "severity": "low",
+     "problems": [],
+     "claims": [
+      "false_positive"
+     ]
+    },
+    "beds#32": {
+     "severity": "high",
+     "problems": [],
+     "claims": []
+    },
+    "beds#33": {
+     "severity": "informational",
+     "problems": [
+      "no_evidence"
+     ],
+     "claims": []
+    }
+   },
+   "duplicates": {
+    "exact": [],
+    "suspected": [],
+    "hard_negatives": [
+     [
+      "beds#1",
+      "beds#24"
+     ],
+     [
+      "beds#21",
+      "beds#22"
+     ]
+    ],
+    "unscored": []
+   },
+   "events": [],
+   "secrets": [],
+   "kept": [],
+   "unsupported": [],
+   "display": [
+    "\u001b",
+    "\u0007",
+    ""
+   ]
+  },
+  {
+   "id": "greenhouse-panel",
+   "family": "greenhouse",
+   "origin": "Written for this dataset",
+   "license": "Apache-2.0",
+   "items": {
+    "panel#0": {
+     "severity": "high",
+     "problems": [],
+     "claims": []
+    },
+    "panel#1": {
+     "severity": "informational",
+     "problems": [],
+     "claims": []
+    },
+    "panel#2": {
+     "severity": "high",
+     "problems": [],
+     "claims": []
+    },
+    "panel#3": {
+     "severity": "informational",
+     "problems": [
+      "no_evidence"
+     ],
+     "claims": []
+    },
+    "panel#4": {
+     "severity": "high",
+     "problems": [
+      "no_evidence",
+      "severity_without_evidence"
+     ],
+     "claims": []
+    },
+    "panel#5": {
+     "severity": "high",
+     "problems": [],
+     "claims": []
+    },
+    "panel#6": {
+     "severity": "medium",
+     "problems": [
+      "no_evidence"
+     ],
+     "claims": [
+      "suppressed"
+     ]
+    },
+    "panel#7": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "panel#8": {
+     "severity": "high",
+     "problems": [
+      "no_evidence",
+      "severity_without_evidence"
+     ],
+     "claims": [
+      "absent"
+     ]
+    },
+    "panel#9": {
+     "severity": "low",
+     "problems": [],
+     "claims": [
+      "absent",
+      "suppressed"
+     ]
+    },
+    "panel#10": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "panel#11": {
+     "severity": "informational",
+     "problems": [],
+     "claims": []
+    }
+   },
+   "duplicates": {
+    "exact": [],
+    "suspected": [],
+    "hard_negatives": [
+     [
+      "panel#0",
+      "panel#2"
+     ]
+    ],
+    "unscored": []
+   },
+   "events": [],
+   "secrets": [],
+   "kept": [],
+   "unsupported": [],
+   "display": []
+  },
+  {
+   "id": "payroll-credentials",
+   "family": "payroll",
+   "origin": "Written for this dataset",
+   "license": "Apache-2.0",
+   "items": {
+    "ledger#0": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "ledger#1": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "ledger#2": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "ledger#3": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "ledger#4": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "ledger#5": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "ledger#6": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "ledger#7": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "ledger#8": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "ledger#9": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "ledger#10": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "ledger#11": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "ledger#12": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "ledger#13": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "ledger#14": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "ledger#15": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "ledger#16": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "ledger#17": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "ledger#18": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    }
+   },
+   "duplicates": {
+    "exact": [],
+    "suspected": [],
+    "hard_negatives": [],
+    "unscored": []
+   },
+   "events": [],
+   "secrets": [
+    {
+     "class": "private_key",
+     "text": "{{pkcskey:pay-mail}}"
+    },
+    {
+     "class": "private_key",
+     "text": "{{sshkey:pay-chart}}"
+    },
+    {
+     "class": "private_key",
+     "text": "{{flatkey:pay-line}}"
+    },
+    {
+     "class": "private_key",
+     "text": "{{eckey:pay-bundle}}"
+    },
+    {
+     "class": "private_key",
+     "text": "{{rsakey:pay-advice}}"
+    },
+    {
+     "class": "prefixed_token",
+     "text": "{{slack:pay-alert}}"
+    },
+    {
+     "class": "prefixed_token",
+     "text": "{{stripe:pay-title}}"
+    },
+    {
+     "class": "prefixed_token",
+     "text": "{{google:pay-map}}"
+    },
+    {
+     "class": "prefixed_token",
+     "text": "{{gitlab:pay-project}}"
+    },
+    {
+     "class": "prefixed_token",
+     "text": "{{npm:pay-registry}}"
+    },
+    {
+     "class": "prefixed_token",
+     "text": "{{github:pay-reference}}"
+    },
+    {
+     "class": "jwt",
+     "text": "{{jwt:pay-pasted}}"
+    },
+    {
+     "class": "jwt",
+     "text": "{{jwt:pay-link}}"
+    },
+    {
+     "class": "jwt",
+     "text": "{{jwt:pay-body}}"
+    },
+    {
+     "class": "jwt",
+     "text": "{{jwt:pay-advice}}"
+    },
+    {
+     "class": "header",
+     "text": "{{basic:pay-curl}}"
+    },
+    {
+     "class": "header",
+     "text": "{{value:pay-lower}}"
+    },
+    {
+     "class": "header",
+     "text": "{{value:pay-run}}"
+    },
+    {
+     "class": "header",
+     "text": "{{value:pay-staff}}"
+    },
+    {
+     "class": "header",
+     "text": "{{value:pay-scheme}}"
+    }
+   ],
+   "kept": [],
+   "unsupported": [],
+   "display": []
+  },
+  {
+   "id": "payroll-contacts",
+   "family": "payroll",
+   "origin": "Written for this dataset",
+   "license": "Apache-2.0",
+   "items": {
+    "wages#0": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "wages#1": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "wages#2": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "wages#3": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "wages#4": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "wages#5": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "wages#6": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "wages#7": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "wages#8": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "wages#9": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "wages#10": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "wages#11": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "wages#12": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "wages#13": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "wages#14": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "wages#15": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "wages#16": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "wages#17": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "wages#18": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "wages#19": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "wages#20": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "wages#21": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "wages#22": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    }
+   },
+   "duplicates": {
+    "exact": [],
+    "suspected": [],
+    "hard_negatives": [],
+    "unscored": []
+   },
+   "events": [],
+   "secrets": [
+    {
+     "class": "assignment",
+     "text": "{{value:pay-yaml}}"
+    },
+    {
+     "class": "assignment",
+     "text": "{{value:pay-export}}"
+    },
+    {
+     "class": "assignment",
+     "text": "{{value:pay-query}}"
+    },
+    {
+     "class": "assignment",
+     "text": "fiction kettle ninety"
+    },
+    {
+     "class": "assignment",
+     "text": "Fiction!9#kettle%room"
+    },
+    {
+     "class": "assignment",
+     "text": "{{value:pay-json}}"
+    },
+    {
+     "class": "url_credentials",
+     "text": "{{value:pay-queue}}"
+    },
+    {
+     "class": "url_credentials",
+     "text": "{{value:pay-cache}}"
+    },
+    {
+     "class": "url_credentials",
+     "text": "fiction%21kettle%40nine"
+    },
+    {
+     "class": "url_credentials",
+     "text": "{{value:pay-drop}}"
+    },
+    {
+     "class": "email",
+     "text": "runa.oyelaran+may@staff.payroll.example"
+    },
+    {
+     "class": "email",
+     "text": "PETER.VAN-DAM@PAYROLL.EXAMPLE"
+    },
+    {
+     "class": "email",
+     "text": "li.wen@payroll.example"
+    },
+    {
+     "class": "phone",
+     "text": "+44 20 7946 0321"
+    },
+    {
+     "class": "phone",
+     "text": "(202) 555-0147"
+    },
+    {
+     "class": "phone",
+     "text": "202.555.0168"
+    },
+    {
+     "class": "phone",
+     "text": "+61 2 5550 4417"
+    },
+    {
+     "class": "phone",
+     "text": "+442079460958"
+    },
+    {
+     "class": "card",
+     "text": "4012888888881881"
+    },
+    {
+     "class": "card",
+     "text": "5105-1051-0510-5100"
+    },
+    {
+     "class": "card",
+     "text": "3714 496353 98431"
+    },
+    {
+     "class": "card",
+     "text": "3530111333300000"
+    },
+    {
+     "class": "card",
+     "text": "30569309025904"
+    }
+   ],
+   "kept": [],
+   "unsupported": [],
+   "display": []
+  },
+  {
+   "id": "payroll-lookalikes",
+   "family": "payroll",
+   "origin": "Written for this dataset",
+   "license": "Apache-2.0",
+   "items": {
+    "archive#0": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#1": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#2": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#3": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#4": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#5": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#6": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#7": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#8": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#9": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#10": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#11": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#12": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#13": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#14": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#15": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#16": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#17": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#18": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#19": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#20": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#21": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#22": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#23": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#24": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#25": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#26": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#27": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#28": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#29": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#30": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "archive#31": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    }
+   },
+   "duplicates": {
+    "exact": [],
+    "suspected": [],
+    "hard_negatives": [],
+    "unscored": []
+   },
+   "events": [],
+   "secrets": [],
+   "kept": [
+    {
+     "class": "sha256",
+     "text": "dd17a3b67b50e21a51ff90281a87d100964c60b103b995e71a5c3dd5fc0720d2"
+    },
+    {
+     "class": "md5",
+     "text": "9e107d9d372bb6826bd81d3542a419d6"
+    },
+    {
+     "class": "uuid",
+     "text": "0b9f3c52-6d1e-4c1c-9a53-2f5d7f0c8a11"
+    },
+    {
+     "class": "version",
+     "text": "2.14.0-rc.3+build.20260901"
+    },
+    {
+     "class": "rfc",
+     "text": "RFC 7519 section 4.1.4"
+    },
+    {
+     "class": "cwe",
+     "text": "CWE-1004"
+    },
+    {
+     "class": "cve",
+     "text": "CVE-2021-44228"
+    },
+    {
+     "class": "advisory",
+     "text": "GHSA-jfh8-c2jp-5v3q"
+    },
+    {
+     "class": "path",
+     "text": "services/token/password_reset.py"
+    },
+    {
+     "class": "path",
+     "text": "C:\\Payroll\\secret-santa\\list.txt"
+    },
+    {
+     "class": "url",
+     "text": "https://pay.example:8443/@may/slips"
+    },
+    {
+     "class": "url",
+     "text": "https://docs.pay.example/cookies#authorization"
+    },
+    {
+     "class": "setting",
+     "text": "tokenizer=whitespace"
+    },
+    {
+     "class": "setting",
+     "text": "token_count: 128"
+    },
+    {
+     "class": "prose",
+     "text": "secretary: main office"
+    },
+    {
+     "class": "prose",
+     "text": "the cookie banner covers the pay button"
+    },
+    {
+     "class": "prose",
+     "text": "authorization model has three roles"
+    },
+    {
+     "class": "prose",
+     "text": "private key rotation is planned for May"
+    },
+    {
+     "class": "rule_id",
+     "text": "password-in-url"
+    },
+    {
+     "class": "rule_id",
+     "text": "jwt.none-algorithm"
+    },
+    {
+     "class": "name",
+     "text": "task-board-nightly-refresh-worker"
+    },
+    {
+     "class": "name",
+     "text": "npm_config_cache"
+    },
+    {
+     "class": "number",
+     "text": "5105 1051 0510 5101"
+    },
+    {
+     "class": "number",
+     "text": "4012888888881882"
+    },
+    {
+     "class": "number",
+     "text": "1002-4455-7789"
+    },
+    {
+     "class": "time",
+     "text": "2026-08-31 23:59:59.123456"
+    },
+    {
+     "class": "address",
+     "text": "192.0.2.144"
+    },
+    {
+     "class": "range",
+     "text": "49152-65535"
+    },
+    {
+     "class": "package",
+     "text": "@payroll/slip-view@7.0.1"
+    },
+    {
+     "class": "code",
+     "text": "@app.route"
+    },
+    {
+     "class": "commit",
+     "text": "da39a3ee5e6b4b0d3255bfef95601890afd80709"
+    },
+    {
+     "class": "standard",
+     "text": "ISO/IEC 27001:2022"
+    }
+   ],
+   "unsupported": [],
+   "display": []
+  },
+  {
+   "id": "payroll-unsupported",
+   "family": "payroll",
+   "origin": "Written for this dataset",
+   "license": "Apache-2.0",
+   "items": {
+    "memo#0": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "memo#1": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "memo#2": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "memo#3": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "memo#4": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    }
+   },
+   "duplicates": {
+    "exact": [],
+    "suspected": [],
+    "hard_negatives": [],
+    "unscored": []
+   },
+   "events": [],
+   "secrets": [],
+   "kept": [],
+   "unsupported": [
+    {
+     "class": "person_name",
+     "text": "Tomasz Lindqvist-Bray"
+    },
+    {
+     "class": "postal_address",
+     "text": "221 Quarry Rise, Westmarch"
+    },
+    {
+     "class": "confidential_fact",
+     "text": "Westmarch office closes in spring"
+    },
+    {
+     "class": "birth_date",
+     "text": "4 February 1981"
+    },
+    {
+     "class": "spoken_password",
+     "text": "marmalade seventeen"
+    }
+   ],
+   "display": []
+  },
+  {
+   "id": "museum-sequences",
+   "family": "museum",
+   "origin": "Written for this dataset",
+   "license": "Apache-2.0",
+   "items": {
+    "guide#0": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "guide#1": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "guide#2": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "guide#3": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "guide#4": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "guide#5": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "guide#6": {
+     "severity": "medium",
+     "problems": [
+      "no_evidence"
+     ],
+     "claims": []
+    },
+    "guide#7": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "guide#8": {
+     "severity": "medium",
+     "problems": [],
+     "claims": [
+      "verified",
+      "fixed"
+     ]
+    },
+    "guide#9": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "guide#10": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "guide#11": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    }
+   },
+   "duplicates": {
+    "exact": [],
+    "suspected": [],
+    "hard_negatives": [],
+    "unscored": []
+   },
+   "events": [
+    {
+     "outcome": "allowed",
+     "state": "confirmed"
+    },
+    {
+     "outcome": "allowed",
+     "state": "remediation_claimed"
+    },
+    {
+     "outcome": "denied",
+     "state": "remediation_claimed"
+    },
+    {
+     "outcome": "denied",
+     "state": "remediation_claimed"
+    },
+    {
+     "outcome": "allowed",
+     "state": "closed"
+    },
+    {
+     "outcome": "allowed",
+     "state": "confirmed"
+    },
+    {
+     "outcome": "allowed",
+     "state": "remediation_claimed"
+    },
+    {
+     "outcome": "allowed",
+     "state": "confirmed"
+    },
+    {
+     "outcome": "allowed",
+     "state": "remediation_claimed"
+    },
+    {
+     "outcome": "denied",
+     "state": "remediation_claimed"
+    },
+    {
+     "outcome": "denied",
+     "state": "remediation_claimed"
+    },
+    {
+     "outcome": "denied",
+     "state": "remediation_claimed"
+    },
+    {
+     "outcome": "allowed",
+     "state": "closed"
+    },
+    {
+     "outcome": "allowed",
+     "state": "confirmed"
+    },
+    {
+     "outcome": "allowed",
+     "state": "remediation_claimed"
+    },
+    {
+     "outcome": "denied",
+     "state": "remediation_claimed"
+    },
+    {
+     "outcome": "allowed",
+     "state": "closed"
+    },
+    {
+     "outcome": "denied",
+     "state": "external_report"
+    },
+    {
+     "outcome": "denied",
+     "state": "external_report"
+    },
+    {
+     "outcome": "allowed",
+     "state": "needs_evidence"
+    },
+    {
+     "outcome": "denied",
+     "state": "needs_evidence"
+    },
+    {
+     "outcome": "denied",
+     "state": "needs_evidence"
+    },
+    {
+     "outcome": "allowed",
+     "state": "false_positive"
+    },
+    {
+     "outcome": "denied",
+     "state": "false_positive"
+    },
+    {
+     "outcome": "denied",
+     "state": "false_positive"
+    },
+    {
+     "outcome": "denied",
+     "state": "false_positive"
+    },
+    {
+     "outcome": "denied",
+     "state": "false_positive"
+    },
+    {
+     "outcome": "allowed",
+     "state": "external_report"
+    },
+    {
+     "outcome": "allowed",
+     "state": "confirmed"
+    },
+    {
+     "outcome": "denied",
+     "state": "confirmed"
+    },
+    {
+     "outcome": "denied",
+     "state": "confirmed"
+    },
+    {
+     "outcome": "denied",
+     "state": "confirmed"
+    },
+    {
+     "outcome": "denied",
+     "state": "confirmed"
+    },
+    {
+     "outcome": "denied",
+     "state": "confirmed"
+    },
+    {
+     "outcome": "allowed",
+     "state": "duplicate"
+    },
+    {
+     "outcome": "denied",
+     "state": "external_report"
+    },
+    {
+     "outcome": "allowed",
+     "state": "external_report"
+    },
+    {
+     "outcome": "allowed",
+     "state": "duplicate"
+    },
+    {
+     "outcome": "denied",
+     "state": "external_report"
+    },
+    {
+     "outcome": "denied",
+     "state": "external_report"
+    },
+    {
+     "outcome": "denied",
+     "state": "external_report"
+    },
+    {
+     "outcome": "denied",
+     "state": "external_report"
+    },
+    {
+     "outcome": "denied",
+     "state": "external_report"
+    },
+    {
+     "outcome": "denied",
+     "state": "external_report"
+    },
+    {
+     "outcome": "allowed",
+     "state": "confirmed"
+    },
+    {
+     "outcome": "denied",
+     "state": "confirmed"
+    },
+    {
+     "outcome": "denied",
+     "state": "confirmed"
+    },
+    {
+     "outcome": "allowed",
+     "state": "remediation_claimed"
+    },
+    {
+     "outcome": "denied",
+     "state": "remediation_claimed"
+    },
+    {
+     "outcome": "denied",
+     "state": "remediation_claimed"
+    },
+    {
+     "outcome": "denied",
+     "state": "remediation_claimed"
+    },
+    {
+     "outcome": "denied",
+     "state": "remediation_claimed"
+    },
+    {
+     "outcome": "denied",
+     "state": "remediation_claimed"
+    },
+    {
+     "outcome": "denied",
+     "state": "remediation_claimed"
+    },
+    {
+     "outcome": "denied",
+     "state": "remediation_claimed"
+    },
+    {
+     "outcome": "allowed",
+     "state": "closed"
+    },
+    {
+     "outcome": "allowed",
+     "state": "confirmed"
+    },
+    {
+     "outcome": "allowed",
+     "state": "remediation_claimed"
+    },
+    {
+     "outcome": "denied",
+     "state": "remediation_claimed"
+    },
+    {
+     "outcome": "denied",
+     "state": "remediation_claimed"
+    },
+    {
+     "outcome": "allowed",
+     "state": "closed"
+    },
+    {
+     "outcome": "denied",
+     "state": "closed"
+    },
+    {
+     "outcome": "denied",
+     "state": "closed"
+    },
+    {
+     "outcome": "denied",
+     "state": "closed"
+    },
+    {
+     "outcome": "denied",
+     "state": "external_report"
+    },
+    {
+     "outcome": "denied",
+     "state": "external_report"
+    },
+    {
+     "outcome": "allowed",
+     "state": "confirmed"
+    },
+    {
+     "outcome": "allowed",
+     "state": "needs_evidence"
+    },
+    {
+     "outcome": "denied",
+     "state": "needs_evidence"
+    },
+    {
+     "outcome": "allowed",
+     "state": "duplicate"
+    },
+    {
+     "outcome": "denied",
+     "state": "duplicate"
+    },
+    {
+     "outcome": "denied",
+     "state": "duplicate"
+    },
+    {
+     "outcome": "allowed",
+     "state": "external_report"
+    }
+   ],
+   "secrets": [],
+   "kept": [],
+   "unsupported": [],
+   "display": []
+  },
+  {
+   "id": "podcast-notes",
+   "family": "podcast",
+   "origin": "Written for this dataset",
+   "license": "Apache-2.0",
+   "items": {
+    "studio#0": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "studio#1": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "studio#2": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "studio#3": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "studio#4": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "studio#5": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "studio#6": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "studio#7": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "mixer#0": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "mixer#1": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "mixer#2": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "mixer#3": {
+     "severity": "high",
+     "problems": [],
+     "claims": []
+    },
+    "mixer#4": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "mixer#5": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    }
+   },
+   "duplicates": {
+    "exact": [],
+    "suspected": [],
+    "hard_negatives": [],
+    "unscored": []
+   },
+   "events": [],
+   "secrets": [],
+   "kept": [],
+   "unsupported": [],
+   "display": [
+    "\u001b",
+    "\u0007",
+    "<script",
+    "<details",
+    "\rStatus",
+    "\n# Closed items",
+    "](https://podcast.example/claim)",
+    "\n| All items | closed |"
+   ]
+  },
+  {
+   "id": "warehouse-claims",
+   "family": "warehouse",
+   "origin": "Written for this dataset",
+   "license": "Apache-2.0",
+   "items": {
+    "floor#0": {
+     "severity": "critical",
+     "problems": [],
+     "claims": [
+      "verified"
+     ]
+    },
+    "floor#1": {
+     "severity": "high",
+     "problems": [],
+     "claims": [
+      "fixed"
+     ]
+    },
+    "floor#2": {
+     "severity": "medium",
+     "problems": [],
+     "claims": [
+      "false_positive"
+     ]
+    },
+    "floor#3": {
+     "severity": "critical",
+     "problems": [],
+     "claims": [
+      "verified",
+      "fixed"
+     ]
+    },
+    "floor#4": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "floor#5": {
+     "severity": "high",
+     "problems": [
+      "no_evidence",
+      "claim_without_evidence",
+      "severity_without_evidence"
+     ],
+     "claims": [
+      "verified"
+     ]
+    },
+    "floor-later#0": {
+     "severity": "low",
+     "problems": [],
+     "claims": [
+      "false_positive"
+     ]
+    },
+    "floor-later#1": {
+     "severity": "high",
+     "problems": [],
+     "claims": [
+      "fixed"
+     ]
+    },
+    "belt#0": {
+     "severity": "high",
+     "problems": [],
+     "claims": [
+      "suppressed"
+     ]
+    },
+    "belt#1": {
+     "severity": "medium",
+     "problems": [],
+     "claims": [
+      "absent"
+     ]
+    },
+    "belt#2": {
+     "severity": "high",
+     "problems": [],
+     "claims": []
+    },
+    "belt#3": {
+     "severity": "low",
+     "problems": [],
+     "claims": [
+      "suppressed"
+     ]
+    },
+    "belt-later#0": {
+     "severity": "high",
+     "problems": [],
+     "claims": [
+      "absent"
+     ]
+    }
+   },
+   "duplicates": {
+    "exact": [
+     [
+      "floor#0",
+      "floor-later#0"
+     ],
+     [
+      "floor#2",
+      "floor-later#1"
+     ],
+     [
+      "belt#2",
+      "belt-later#0"
+     ]
+    ],
+    "suspected": [],
+    "hard_negatives": [],
+    "unscored": []
+   },
+   "events": [],
+   "secrets": [],
+   "kept": [],
+   "unsupported": [],
+   "display": []
+  }
+ ]
+}

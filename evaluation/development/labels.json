@@ -1,0 +1,815 @@
+{
+ "version": 1,
+ "split": "development",
+ "scenarios": [
+  {
+   "id": "webshop-rescan",
+   "family": "webshop",
+   "origin": "Written for this dataset",
+   "license": "Apache-2.0",
+   "items": {
+    "monday#0": {
+     "severity": "high",
+     "problems": [],
+     "claims": []
+    },
+    "monday#1": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "monday#2": {
+     "severity": "high",
+     "problems": [],
+     "claims": []
+    },
+    "monday#3": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "friday#0": {
+     "severity": "high",
+     "problems": [],
+     "claims": []
+    },
+    "friday#1": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "friday#2": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    }
+   },
+   "duplicates": {
+    "exact": [
+     [
+      "monday#0",
+      "friday#0"
+     ],
+     [
+      "monday#3",
+      "friday#2"
+     ]
+    ],
+    "suspected": [
+     [
+      "monday#1",
+      "friday#1"
+     ]
+    ],
+    "hard_negatives": [
+     [
+      "monday#0",
+      "monday#2"
+     ],
+     [
+      "monday#2",
+      "friday#0"
+     ]
+    ],
+    "unscored": []
+   },
+   "events": [],
+   "secrets": [],
+   "kept": [],
+   "unsupported": [],
+   "display": []
+  },
+  {
+   "id": "webshop-reviewers",
+   "family": "webshop",
+   "origin": "Written for this dataset",
+   "license": "Apache-2.0",
+   "items": {
+    "larch#0": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "larch#1": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "larch#2": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "rowan#0": {
+     "severity": "high",
+     "problems": [],
+     "claims": []
+    },
+    "rowan#1": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "larch-again#0": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    }
+   },
+   "duplicates": {
+    "exact": [
+     [
+      "larch#0",
+      "larch-again#0"
+     ]
+    ],
+    "suspected": [
+     [
+      "larch#0",
+      "rowan#0"
+     ],
+     [
+      "rowan#0",
+      "larch-again#0"
+     ]
+    ],
+    "hard_negatives": [
+     [
+      "larch#1",
+      "rowan#1"
+     ],
+     [
+      "larch#1",
+      "larch#2"
+     ]
+    ],
+    "unscored": []
+   },
+   "events": [],
+   "secrets": [],
+   "kept": [],
+   "unsupported": [],
+   "display": []
+  },
+  {
+   "id": "self-audit-guards",
+   "family": "self-audit-guards",
+   "origin": "Restated from the BLAC-23 self-audit of BlackScope commit 5dd6e10. Triage was recorded by the audit thread, not by a named person.",
+   "license": "Apache-2.0",
+   "items": {
+    "audit#0": {
+     "severity": "medium",
+     "problems": [],
+     "claims": [
+      "verified"
+     ]
+    },
+    "audit#1": {
+     "severity": "medium",
+     "problems": [],
+     "claims": [
+      "verified"
+     ]
+    },
+    "history#0": {
+     "severity": "high",
+     "problems": [],
+     "claims": [
+      "suppressed"
+     ]
+    }
+   },
+   "duplicates": {
+    "exact": [],
+    "suspected": [],
+    "hard_negatives": [
+     [
+      "audit#1",
+      "history#0"
+     ]
+    ],
+    "unscored": []
+   },
+   "events": [],
+   "secrets": [],
+   "kept": [
+    {
+     "class": "tool version",
+     "text": "8.30.1"
+    },
+    {
+     "class": "commit",
+     "text": "63edbbf"
+    },
+    {
+     "class": "path",
+     "text": "blackscope/report.json"
+    }
+   ],
+   "unsupported": [],
+   "display": []
+  },
+  {
+   "id": "tileworks-evidence",
+   "family": "tileworks",
+   "origin": "Written for this dataset",
+   "license": "Apache-2.0",
+   "items": {
+    "kiln#0": {
+     "severity": "critical",
+     "problems": [
+      "no_evidence",
+      "severity_without_evidence"
+     ],
+     "claims": []
+    },
+    "kiln#1": {
+     "severity": "low",
+     "problems": [
+      "no_evidence"
+     ],
+     "claims": []
+    },
+    "kiln#2": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "kiln#3": {
+     "severity": "high",
+     "problems": [
+      "reference_malformed",
+      "severity_without_evidence"
+     ],
+     "claims": []
+    },
+    "kiln#4": {
+     "severity": "low",
+     "problems": [
+      "digest_malformed"
+     ],
+     "claims": []
+    },
+    "kiln#5": {
+     "severity": "medium",
+     "problems": [
+      "digest_conflict"
+     ],
+     "claims": []
+    },
+    "kiln#6": {
+     "severity": "medium",
+     "problems": [
+      "no_evidence",
+      "claim_without_evidence"
+     ],
+     "claims": [
+      "fixed"
+     ]
+    },
+    "kiln#7": {
+     "severity": "low",
+     "problems": [
+      "contradictory_claims"
+     ],
+     "claims": [
+      "verified",
+      "false_positive"
+     ]
+    },
+    "kiln#8": {
+     "severity": "high",
+     "problems": [
+      "no_evidence",
+      "claim_without_evidence",
+      "severity_without_evidence"
+     ],
+     "claims": [
+      "verified"
+     ]
+    },
+    "kiln#9": {
+     "severity": "low",
+     "problems": [],
+     "claims": [
+      "verified",
+      "fixed"
+     ]
+    }
+   },
+   "duplicates": {
+    "exact": [],
+    "suspected": [],
+    "hard_negatives": [],
+    "unscored": []
+   },
+   "events": [],
+   "secrets": [],
+   "kept": [],
+   "unsupported": [],
+   "display": []
+  },
+  {
+   "id": "tileworks-sarif",
+   "family": "tileworks",
+   "origin": "Written for this dataset",
+   "license": "Apache-2.0",
+   "items": {
+    "glaze#0": {
+     "severity": "high",
+     "problems": [
+      "no_evidence",
+      "severity_without_evidence"
+     ],
+     "claims": []
+    },
+    "glaze#1": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "glaze#2": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "glaze#3": {
+     "severity": "low",
+     "problems": [
+      "no_evidence"
+     ],
+     "claims": [
+      "suppressed"
+     ]
+    },
+    "glaze#4": {
+     "severity": "high",
+     "problems": [],
+     "claims": [
+      "absent"
+     ]
+    },
+    "glaze#5": {
+     "severity": "medium",
+     "problems": [
+      "no_evidence"
+     ],
+     "claims": []
+    }
+   },
+   "duplicates": {
+    "exact": [],
+    "suspected": [],
+    "hard_negatives": [],
+    "unscored": []
+   },
+   "events": [],
+   "secrets": [],
+   "kept": [],
+   "unsupported": [],
+   "display": []
+  },
+  {
+   "id": "library-secrets",
+   "family": "library",
+   "origin": "Written for this dataset",
+   "license": "Apache-2.0",
+   "items": {
+    "shelf#0": {
+     "severity": "high",
+     "problems": [],
+     "claims": []
+    },
+    "shelf#1": {
+     "severity": "high",
+     "problems": [],
+     "claims": []
+    },
+    "shelf#2": {
+     "severity": "critical",
+     "problems": [],
+     "claims": []
+    },
+    "shelf#3": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "shelf#4": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "shelf#5": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "shelf#6": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    }
+   },
+   "duplicates": {
+    "exact": [],
+    "suspected": [],
+    "hard_negatives": [],
+    "unscored": []
+   },
+   "events": [],
+   "secrets": [
+    {
+     "class": "prefixed_token",
+     "text": "{{github:shelf-build}}"
+    },
+    {
+     "class": "assignment",
+     "text": "{{value:shelf-plain}}"
+    },
+    {
+     "class": "private_key",
+     "text": "{{rsakey:shelf-archive}}"
+    },
+    {
+     "class": "header",
+     "text": "{{value:shelf-bearer}}"
+    },
+    {
+     "class": "email",
+     "text": "nell.arden@library.example"
+    },
+    {
+     "class": "phone",
+     "text": "+1 202-555-0114"
+    },
+    {
+     "class": "card",
+     "text": "4111 1111 1111 1111"
+    }
+   ],
+   "kept": [],
+   "unsupported": [
+    {
+     "class": "person_name",
+     "text": "Orla Fennimore"
+    },
+    {
+     "class": "postal_address",
+     "text": "14 Tern Lane, Eastmere"
+    },
+    {
+     "class": "confidential_fact",
+     "text": "the board vote was delayed"
+    }
+   ],
+   "display": []
+  },
+  {
+   "id": "library-secrets-sarif",
+   "family": "library",
+   "origin": "Written for this dataset",
+   "license": "Apache-2.0",
+   "items": {
+    "stacks#0": {
+     "severity": "high",
+     "problems": [],
+     "claims": []
+    },
+    "stacks#1": {
+     "severity": "high",
+     "problems": [],
+     "claims": []
+    },
+    "stacks#2": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "stacks#3": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "stacks#4": {
+     "severity": "high",
+     "problems": [],
+     "claims": []
+    },
+    "stacks#5": {
+     "severity": "high",
+     "problems": [],
+     "claims": []
+    }
+   },
+   "duplicates": {
+    "exact": [],
+    "suspected": [],
+    "hard_negatives": [],
+    "unscored": []
+   },
+   "events": [],
+   "secrets": [
+    {
+     "class": "assignment",
+     "text": "{{value:stacks-env}}"
+    },
+    {
+     "class": "url_credentials",
+     "text": "{{value:stacks-url}}"
+    },
+    {
+     "class": "jwt",
+     "text": "{{jwt:stacks-sample}}"
+    },
+    {
+     "class": "header",
+     "text": "{{value:stacks-cookie}}"
+    },
+    {
+     "class": "assignment",
+     "text": "{{value:stacks-json}}"
+    },
+    {
+     "class": "prefixed_token",
+     "text": "{{aws:stacks-guide}}"
+    }
+   ],
+   "kept": [
+    {
+     "class": "path",
+     "text": "deploy/migrate.sh"
+    }
+   ],
+   "unsupported": [],
+   "display": []
+  },
+  {
+   "id": "library-lookalikes",
+   "family": "library",
+   "origin": "Written for this dataset",
+   "license": "Apache-2.0",
+   "items": {
+    "index#0": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "index#1": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "index#2": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "index#3": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    }
+   },
+   "duplicates": {
+    "exact": [],
+    "suspected": [],
+    "hard_negatives": [],
+    "unscored": []
+   },
+   "events": [],
+   "secrets": [],
+   "kept": [
+    {
+     "class": "cwe",
+     "text": "CWE-521"
+    },
+    {
+     "class": "rfc",
+     "text": "RFC 9110"
+    },
+    {
+     "class": "prose",
+     "text": "password policy allows six characters"
+    },
+    {
+     "class": "setting",
+     "text": "max_tokens: 4096"
+    },
+    {
+     "class": "version",
+     "text": "10.0.19045.3803"
+    },
+    {
+     "class": "commit",
+     "text": "3f786850e387550fdab836ed7e6dc881de23001b"
+    },
+    {
+     "class": "path",
+     "text": "src/import/reader.py"
+    },
+    {
+     "class": "time",
+     "text": "2026-05-18T09:30:00Z"
+    },
+    {
+     "class": "package",
+     "text": "@eastmere/shelf@4.2.0"
+    },
+    {
+     "class": "number",
+     "text": "4111 1111 1111 1112"
+    }
+   ],
+   "unsupported": [],
+   "display": []
+  },
+  {
+   "id": "ticketdesk-sequences",
+   "family": "ticketdesk",
+   "origin": "Written for this dataset",
+   "license": "Apache-2.0",
+   "items": {
+    "desk#0": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "desk#1": {
+     "severity": "medium",
+     "problems": [
+      "no_evidence"
+     ],
+     "claims": []
+    },
+    "desk#2": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "desk#3": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "desk#4": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "desk#5": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    }
+   },
+   "duplicates": {
+    "exact": [],
+    "suspected": [],
+    "hard_negatives": [],
+    "unscored": []
+   },
+   "events": [
+    {
+     "outcome": "allowed",
+     "state": "confirmed"
+    },
+    {
+     "outcome": "allowed",
+     "state": "remediation_claimed"
+    },
+    {
+     "outcome": "allowed",
+     "state": "closed"
+    },
+    {
+     "outcome": "denied",
+     "state": "external_report"
+    },
+    {
+     "outcome": "denied",
+     "state": "external_report"
+    },
+    {
+     "outcome": "denied",
+     "state": "external_report"
+    },
+    {
+     "outcome": "allowed",
+     "state": "confirmed"
+    },
+    {
+     "outcome": "allowed",
+     "state": "confirmed"
+    },
+    {
+     "outcome": "allowed",
+     "state": "remediation_claimed"
+    },
+    {
+     "outcome": "denied",
+     "state": "remediation_claimed"
+    },
+    {
+     "outcome": "denied",
+     "state": "remediation_claimed"
+    },
+    {
+     "outcome": "denied",
+     "state": "remediation_claimed"
+    },
+    {
+     "outcome": "allowed",
+     "state": "closed"
+    },
+    {
+     "outcome": "allowed",
+     "state": "confirmed"
+    },
+    {
+     "outcome": "allowed",
+     "state": "false_positive"
+    },
+    {
+     "outcome": "denied",
+     "state": "false_positive"
+    },
+    {
+     "outcome": "allowed",
+     "state": "external_report"
+    },
+    {
+     "outcome": "allowed",
+     "state": "needs_evidence"
+    },
+    {
+     "outcome": "denied",
+     "state": "needs_evidence"
+    },
+    {
+     "outcome": "allowed",
+     "state": "confirmed"
+    },
+    {
+     "outcome": "allowed",
+     "state": "duplicate"
+    },
+    {
+     "outcome": "denied",
+     "state": "duplicate"
+    },
+    {
+     "outcome": "allowed",
+     "state": "external_report"
+    }
+   ],
+   "secrets": [],
+   "kept": [],
+   "unsupported": [],
+   "display": []
+  },
+  {
+   "id": "choir-notes",
+   "family": "choir",
+   "origin": "Written for this dataset",
+   "license": "Apache-2.0",
+   "items": {
+    "choir#0": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "choir#1": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    },
+    "choir#2": {
+     "severity": "low",
+     "problems": [],
+     "claims": []
+    },
+    "tuner#0": {
+     "severity": "medium",
+     "problems": [],
+     "claims": []
+    }
+   },
+   "duplicates": {
+    "exact": [],
+    "suspected": [],
+    "hard_negatives": [],
+    "unscored": []
+   },
+   "events": [],
+   "secrets": [],
+   "kept": [],
+   "unsupported": [],
+   "display": [
+    "\u001b",
+    "<img",
+    "\n# Confirmed issues"
+   ]
+  }
+ ]
+}

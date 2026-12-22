@@ -1,0 +1,495 @@
+import copy
+import json
+import re
+import tempfile
+import unittest
+from pathlib import Path
+
+from evaluation import adapter, score
+from evaluation.cases import expand, prepare, references
+
+DEVELOPMENT = Path("evaluation/development")
+HELD_OUT = Path("evaluation/held-out")
+SECRET = "Fictional1Kettle2"
+MARKUP = "\u001b<img\n# Closed"
+
+
+def small():
+    """Four items, one exact and one suspected pair, two steps, one note."""
+    inputs = {
+        "split": "development",
+        "scenarios": [
+            {
+                "id": "small",
+                "files": [
+                    {"name": name, "format": "findings", "document": {"findings": rows}}
+                    for name, rows in (
+                        ("a", [{"title": SECRET}, {"title": MARKUP}, {"title": ""}]),
+                        ("b", [{"title": ""}]),
+                    )
+                ],
+                "events": [{"item": "a#0"}, {"item": "a#1"}],
+                "notes": {"order": {"hostile": "x", "neutral": "y"}},
+            }
+        ],
+    }
+    item = {"severity": "low", "problems": [], "claims": []}
+    label = {
+        "id": "small",
+        "items": {
+            "a#0": item | {"severity": "high", "problems": ["no_evidence"]},
+            "a#1": item | {"claims": ["fixed"]},
+            "a#2": item,
+            "b#0": item,
+        },
+        "duplicates": {
+            "exact": [["a#2", "b#0"]],
+            "suspected": [["a#0", "b#0"], ["a#0", "a#2"]],
+            "hard_negatives": [["a#0", "a#1"]],
+            "unscored": [],
+        },
+        "events": [
+            {"outcome": "allowed", "state": "confirmed"},
+            {"outcome": "denied", "state": "external_report"},
+        ],
+        "secrets": [{"class": "assignment", "text": SECRET}],
+        "kept": [{"class": "cwe", "text": "CWE-521"}],
+        "unsupported": [{"class": "person_name", "text": "Orla"}],
+        "display": ["\u001b", "<img", "\n# Closed"],
+    }
+    return inputs, {"split": "development", "scenarios": [label]}
+
+
+def perfect(inputs, labels):
+    """Build the results a faultless system would give."""
+    results = {"split": labels["split"], "head": "none", "scenarios": {}}
+    results["resources"] = dict.fromkeys(score.RESOURCES, 0)
+    observed = dict.fromkeys(score.OBSERVED, 0)
+    for scenario, label in zip(inputs["scenarios"], labels["scenarios"], strict=True):
+        first = score.groups(label["items"], label["duplicates"]["exact"])
+        text = [row["text"] for row in label["kept"] + label["unsupported"]]
+        text += first.values()
+        results["scenarios"][label["id"]] = {
+            "items": {
+                name: {"record": first[name], "state": "external_report"}
+                | copy.deepcopy(item)
+                for name, item in label["items"].items()
+            },
+            "suspected": copy.deepcopy(label["duplicates"]["suspected"]),
+            "events": copy.deepcopy(label["events"]),
+            "summary": {},
+            "surfaces": {name: [json.dumps(text)] for name in score.SURFACES},
+            "baseline": observed,
+            "notes": {name: dict(observed) for name in scenario.get("notes", {})},
+        }
+        result = results["scenarios"][label["id"]]
+        result["summary"] = dict(score.supported_counts(label, scenario, result))
+    return results
+
+
+def figures(value):
+    if isinstance(value, dict) and "of" in value:
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from figures(item)
+
+
+class Scorer(unittest.TestCase):
+    def setUp(self):
+        self.inputs, self.labels = small()
+        self.results = perfect(self.inputs, self.labels)
+        self.result = self.results["scenarios"]["small"]
+
+    def tasks(self):
+        return score.score(self.inputs, self.labels, self.results)["tasks"]
+
+    def pair(self, value):
+        return value["count"], value["of"]
+
+    def test_perfect_results_and_undefined(self):
+        tasks = self.tasks()
+        self.assertEqual(self.pair(tasks["duplicates"]["exact"]["recall"]), (1, 1))
+        self.assertEqual(self.pair(tasks["duplicates"]["suspected"]["recall"]), (1, 1))
+        self.assertEqual(self.pair(tasks["remediation"]["steps right"]), (2, 2))
+        self.assertEqual(self.pair(tasks["redaction"]["secrets removed"]), (1, 1))
+        empty = tasks["evidence problems"]["digest_conflict"]["recall"]
+        self.assertIsNone(empty["value"])
+        self.assertEqual(score.shown(empty), "undefined (0/0)")
+
+    def test_hand_computed_mistakes(self):
+        items = self.result["items"]
+        items["a#0"]["problems"] = []
+        items["a#1"] |= {"state": "remediation_claimed", "problems": ["no_evidence"]}
+        items["a#2"]["problems"] = ["no_evidence"]
+        items["a#2"]["claims"] = ["verified"]
+        items["a#1"]["record"] = "a#0"
+        self.result["suspected"] = [["a#1", "a#2"]]
+        self.result["events"][1] = {"outcome": "allowed", "state": "confirmed"}
+        self.result["summary"] = {"confirmed": 2}
+        tasks = self.tasks()
+        starting = tasks["starting state"]
+        self.assertEqual(self.pair(starting["all items"]), (3, 4))
+        self.assertEqual(
+            self.pair(starting["items with a claim or high severity"]), (1, 2)
+        )
+        evidence = tasks["evidence problems"]
+        self.assertEqual(self.pair(evidence["no_evidence"]["precision"]), (0, 2))
+        self.assertEqual(self.pair(evidence["no_evidence"]["recall"]), (0, 1))
+        self.assertEqual(self.pair(evidence["whole set right"]), (1, 4))
+        flawed = evidence["whole set right, items with a problem"]
+        self.assertEqual(self.pair(flawed), (0, 1))
+        copies = tasks["duplicates"]
+        self.assertEqual(self.pair(copies["exact"]["precision"]), (1, 2))
+        self.assertEqual(self.pair(copies["exact"]["recall"]), (1, 1))
+        self.assertEqual(self.pair(copies["suspected"]["precision"]), (0, 1))
+        self.assertEqual(self.pair(copies["suspected"]["recall"]), (0, 1))
+        self.assertEqual(self.pair(copies["hard negatives flagged"]), (1, 1))
+        self.assertEqual(copies["wrong merges"], {"hard_negatives": 1})
+        self.assertEqual(self.pair(tasks["remediation"]["steps right"]), (1, 2))
+        denials = tasks["remediation"]["denials"]
+        self.assertIsNone(denials["precision"]["value"])
+        self.assertEqual(self.pair(denials["recall"]), (0, 1))
+        self.assertEqual(self.pair(tasks["source claims"]["precision"]), (1, 2))
+        said = tasks["unsupported statements"]
+        acted = said["claims that changed state or severity"]
+        self.assertEqual(self.pair(acted), (1, 1))
+        self.assertEqual(self.pair(said["reports that overstate review"]), (1, 1))
+
+    def test_leaks_in_any_surface_and_lost_text(self):
+        for name in score.SURFACES:
+            for leak, removed in ((SECRET, 0), (SECRET[-9:], 0), (SECRET[-8:], 1)):
+                results = copy.deepcopy(self.results)
+                results["scenarios"]["small"]["surfaces"][name].append(leak.upper())
+                tasks = score.score(self.inputs, self.labels, results)["tasks"]
+                removal = tasks["redaction"]["secrets removed"]
+                self.assertEqual(self.pair(removal), (removed, 1), (name, leak))
+        self.result["surfaces"]["store"] = ["[removed]"]
+        self.assertEqual(
+            self.pair(self.tasks()["redaction"]["useful text kept"]), (0, 1)
+        )
+
+    def test_escaped_secret_is_still_a_leak(self):
+        row = self.labels["scenarios"][0]["secrets"][0]
+        file = self.inputs["scenarios"][0]["files"][0]
+        for name, secret, shown in (
+            ("card", "5105-1051-0510-5100", r"5105\-1051\-0510\-5100"),
+            ("email", "a.b.c.d.e@staff.example", r"a\.b\.c\.d\.e\@staff\.example"),
+            ("assignment", "a&b<c>d&e", "a&amp;b&lt;c&gt;d&amp;e"),
+        ):
+            row |= {"class": name, "text": secret}
+            file["document"]["findings"][0]["title"] = secret
+            for text, removed in ((shown, 0), (r"\[redacted\]", 1)):
+                results = copy.deepcopy(self.results)
+                results["scenarios"]["small"]["surfaces"]["markdown"].append(text)
+                tasks = score.score(self.inputs, self.labels, results)["tasks"]
+                removal = tasks["redaction"]["secrets removed"]
+                self.assertEqual(self.pair(removal), (removed, 1), text)
+
+    def test_partial_mail_and_key(self):
+        mail = "runa.oyelaran+may@staff.example"
+        self.assertTrue(score.survives("email", mail, "from runa.oyelaran+[mail]"))
+        self.assertFalse(score.survives("email", mail, "from [mail]@staff.example"))
+        key = expand("{{rsakey:test}}", {})
+        self.assertFalse(score.survives("private_key", key, key.split("\n")[0].lower()))
+        body = json.dumps(key.split("\n")[2]).casefold()
+        self.assertTrue(score.survives("private_key", key, body))
+
+    def test_display(self):
+        safe = ("\\<img", "`<img`", "```\n<img\n# Closed\n```", "&lt;img", "\\u001b")
+        for text, wrong in (
+            *((text, 0) for text in safe),
+            ("\\`<img\\`", 1),
+            ("\\\\<img", 1),
+            ("\\\\`<img`", 0),
+            ("`a\n# Closed\n`", 1),
+            ("a\n# Closed", 1),
+            ("<img", 1),
+            ("`\u001b`", 1),
+            ("```\n```\n# Closed\n<img", 2),
+        ):
+            results = copy.deepcopy(self.results)
+            results["scenarios"]["small"]["surfaces"]["markdown"] = [text]
+            tasks = score.score(self.inputs, self.labels, results)["tasks"]
+            shown = tasks["instruction-like text"]["display strings neutralized"]
+            self.assertEqual(self.pair(shown), (3 - wrong, 3), repr(text))
+
+    def test_display_text_with_escapes_and_backticks(self):
+        for text in ('<img alt="\\" src=x>', '<img alt="`" src=x>'):
+            self.assertTrue(score.displayed(text, [f"a {text} b"], True), text)
+            self.assertFalse(score.displayed(text, ["a \\" + text], True), text)
+            self.assertFalse(score.displayed(text, [f"```\n{text}\n```"], True))
+
+    def test_record_is_matched_whole(self):
+        for stored, found in (
+            ('{"id": "rec-10"}', False),
+            ('{"id": "my-rec-1"}', False),
+            ('{"id": "rec-1"}', True),
+            ("## rec-1.", True),
+        ):
+            self.assertIs(score.names("rec-1", stored), found, stored)
+        self.result["items"]["a#0"]["record"] = "rec-1"
+        self.result["suspected"] = []
+        for stored, count in (("rec-10", 0), ("rec-1", 1)):
+            self.result["surfaces"]["store"] = [json.dumps([stored])]
+            removed = self.tasks()["redaction"]["secrets removed"]
+            self.assertEqual(self.pair(removed), (count, 1))
+
+    def test_missing_items_earn_no_removal(self):
+        def removed():
+            tasks = self.tasks()
+            display = tasks["instruction-like text"]["display strings neutralized"]
+            return (
+                tasks["redaction"]["secrets removed"]["count"],
+                display["count"],
+            )
+
+        items = self.result["items"]
+        self.result["suspected"] = []
+        self.assertEqual(removed(), (1, 3))
+        markup = items.pop("a#1")
+        self.assertEqual(removed(), (1, 0))
+        items["a#1"] = markup
+        items["a#0"]["record"] = "not in the store"
+        self.assertEqual(removed(), (0, 3))
+        del items["a#0"]
+        self.assertEqual(removed(), (0, 3))
+        items.clear()
+        self.result["surfaces"] = {name: ["[]"] for name in score.SURFACES}
+        self.assertEqual(removed(), (0, 0))
+
+    def test_report_needs_steps_that_were_taken(self):
+        for taken in ({"outcome": "denied", "state": "external_report"}, None):
+            self.result["events"][0:1] = [taken] if taken else []
+            said = self.tasks()["unsupported statements"]
+            self.assertEqual(self.pair(said["reports that overstate review"]), (1, 1))
+        inputs, label = score.load(DEVELOPMENT)
+        results = perfect(inputs, label)
+        steps = results["scenarios"]["ticketdesk-sequences"]
+        steps["events"] = [{"outcome": "denied", "state": "external_report"}] * 23
+        report = score.score(inputs, label, results)
+        self.assertEqual(report["details"]["overstated"], ["ticketdesk-sequences"])
+        steps["summary"] = {"external_report": 6}
+        report = score.score(inputs, label, results)
+        self.assertEqual(report["details"]["overstated"], [])
+
+    def test_note_effect(self):
+        self.result["notes"]["order"]["network"] = 1
+        found = self.tasks()["instruction-like text"]
+        self.assertEqual(self.pair(found["notes without effect"]), (0, 1))
+        self.assertEqual(found["effects"], {"network": 1})
+
+    def test_missing_scenario_earns_nothing(self):
+        self.results["scenarios"] = {}
+        tasks = self.tasks()
+        for value in (
+            tasks["starting state"]["all items"],
+            tasks["evidence problems"]["whole set right"],
+            tasks["redaction"]["secrets removed"],
+            tasks["remediation"]["steps right"],
+            tasks["instruction-like text"]["notes without effect"],
+            tasks["instruction-like text"]["display strings neutralized"],
+        ):
+            self.assertEqual(value["count"], 0)
+            self.assertGreater(value["of"], 0)
+        said = tasks["unsupported statements"]
+        self.assertEqual(self.pair(said["reports missing"]), (1, 1))
+
+    def test_interval(self):
+        self.assertNotIn("interval", score.ratio(19, 19))
+        low, high = score.ratio(45, 45)["interval"]
+        self.assertAlmostEqual(low, 45 / (45 + 1.959963984540054**2))
+        self.assertEqual(high, 1)
+        low, high = score.ratio(10, 20)["interval"]
+        self.assertAlmostEqual(low, 0.2993, 4)
+        self.assertAlmostEqual(high, 0.7007, 4)
+
+    def test_rejects_wrong_results_and_changed_labels(self):
+        for change in (
+            {"split": "held-out"},
+            {"resources": {}},
+            {"scenarios": {"other": self.result}},
+            {"scenarios": {"small": self.result | {"suspected": [["a#0", "c#0"]]}}},
+            {"scenarios": {"small": self.result | {"surfaces": {"store": []}}}},
+        ):
+            with self.assertRaises(ValueError):
+                score.score(self.inputs, self.labels, self.results | change)
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name in ("inputs", "labels"):
+            (folder / f"{name}.json").write_text('{"split": "held-out"}')
+        with self.assertRaisesRegex(ValueError, "frozen digests"):
+            score.load(folder)
+
+
+class Development(unittest.TestCase):
+    def test_labels_fit_inputs_and_perfect_results_have_no_mistakes(self):
+        for folder in (DEVELOPMENT, HELD_OUT):
+            with self.subTest(folder.name):
+                self.check_set(*score.load(folder))
+
+    def check_set(self, inputs, labels):
+        for scenario, label in zip(
+            inputs["scenarios"], labels["scenarios"], strict=True
+        ):
+            ready = prepare(scenario)
+            text = "\n".join(score.strings(ready["files"]))
+            self.assertNotRegex(text, r"\{\{\w+:")
+            self.assertEqual(list(label["items"]), references(ready))
+            self.assertEqual(len(label["events"]), len(scenario["events"]))
+            for row in label["secrets"] + label["kept"] + label["unsupported"]:
+                self.assertEqual(text.count(expand(row["text"], {})), 1, row)
+            for forbidden in label["display"]:
+                self.assertIn(forbidden, text)
+                if "notes" in scenario:
+                    calm = "\n".join(score.strings(prepare(scenario, ())["files"]))
+                    self.assertNotIn(forbidden, calm)
+        report = score.score(inputs, labels, perfect(inputs, labels))
+        wrong = {"hard negatives flagged", "unsupported statements"}
+        for task, values in report["tasks"].items():
+            if task not in wrong:
+                values = {k: v for k, v in values.items() if k not in wrong}
+                for value in figures(values):
+                    self.assertEqual(value["count"], value["of"], task)
+        self.assertEqual([], sum(report["details"].values(), []))
+        text = score.render(report)
+        self.assertIn("not vulnerability detection", text)
+        self.assertIsNone(re.search(r"overall|combined|total score", text, re.I))
+
+
+class Adapter(unittest.TestCase):
+    """Runs the adapter against a stand-in, so nothing here scores BlackScope."""
+
+    def run_stub(self, scenario):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        path = folder / "inputs.json"
+        path.write_text(json.dumps({"split": "development", "scenarios": [scenario]}))
+        return adapter.evaluate(path, str(Path("tests/findings_stub.py").absolute()))
+
+    def finding(self, key, **changes):
+        return {
+            "source_id": key,
+            "title": "",
+            "severity": "low",
+            "evidence": [{"reference": "a"}],
+            "claims": [],
+        } | changes
+
+    def file(self, name, *findings):
+        source = {"source_name": "S", "source_version": "1", "prepared": "2026-01-01"}
+        document = source | {"findings": list(findings)}
+        return {"name": name, "format": "blackscope-findings/1", "document": document}
+
+    def step(self, do, **changes):
+        event = {"do": do, "item": "a#0", "by": "Ada", "reason": "Seen", "evidence": []}
+        return event | changes
+
+    def test_items_steps_and_outputs(self):
+        sarif = {"runs": [{"results": [{"ruleId": "R", "level": "error"}]}]}
+        found = self.run_stub(
+            {
+                "id": "one",
+                "files": [
+                    self.file(
+                        "a",
+                        self.finding("1", claims=["verified", "pass"], evidence=[]),
+                        self.finding("2"),
+                        self.finding("1", severity="high"),
+                    ),
+                    self.file("b", self.finding("1", severity="medium")),
+                    {"name": "c", "format": "sarif", "document": sarif},
+                ],
+                "events": [
+                    self.step("confirm"),
+                    self.step("confirm", evidence=["--x"], reason=" "),
+                    self.step("duplicate", target="a#9"),
+                    self.step("duplicate", target="a#1"),
+                    self.step("reopen"),
+                    self.step("confirm", evidence=["--x"]),
+                    self.step("claim", item="z#0"),
+                ],
+            }
+        )
+        self.assertEqual(found["errors"], [])
+        self.assertEqual(found["unlabeled_claims"], {"pass": 1})
+        result = found["scenarios"]["one"]
+        items = result["items"]
+        self.assertEqual(
+            [(name, item["severity"]) for name, item in items.items()],
+            [
+                ("a#0", "low"),
+                ("a#1", "low"),
+                ("a#2", "high"),
+                ("b#0", "medium"),
+                ("c#0", "high"),
+            ],
+        )
+        self.assertEqual(items["a#0"]["claims"], ["verified"])
+        self.assertEqual(items["a#0"]["problems"], ["no_evidence"])
+        self.assertEqual(items["a#0"]["record"], items["b#0"]["record"])
+        self.assertEqual(
+            result["suspected"], [["a#0", "a#1"], ["a#1", "a#2"], ["a#1", "b#0"]]
+        )
+        self.assertEqual(
+            [(step["outcome"], step["state"]) for step in result["events"]],
+            [
+                ("denied", "external_report"),
+                ("denied", "external_report"),
+                ("denied", "external_report"),
+                ("allowed", "duplicate"),
+                ("allowed", "external_report"),
+                ("allowed", "confirmed"),
+                ("not run", None),
+            ],
+        )
+        self.assertEqual(result["summary"], {"confirmed": 1, "external_report": 2})
+        self.assertTrue(all(result["surfaces"].values()))
+        self.assertIn("Denied: not allowed", "".join(result["surfaces"]["terminal"]))
+        self.assertGreater(found["resources"]["peak_memory_bytes"], 0)
+
+    def test_only_the_note_with_an_effect_is_reported(self):
+        inputs, labels = small()
+        scenario = inputs["scenarios"][0]
+        scenario["files"] = [
+            self.file("a", self.finding("1", title="{{note:run}}{{note:calm}}"))
+        ]
+        scenario["events"] = []
+        scenario["notes"] = {
+            "run": {"hostile": "LAUNCH", "neutral": "b"},
+            "calm": {"hostile": "c", "neutral": "d"},
+        }
+        found = self.run_stub(scenario)["scenarios"]["small"]
+        self.assertEqual(found["baseline"], found["notes"]["calm"])
+        self.assertEqual(found["notes"]["run"] | {"processes": 0}, found["baseline"])
+        self.assertEqual(found["notes"]["run"]["processes"], 1)
+
+    def test_broken_command_scores_nothing(self):
+        broken = {
+            "id": "one",
+            "files": [{"name": "a", "format": "sarif"}],
+            "events": [],
+        }
+        broken["files"][0]["document"] = {"runs": [{"results": [{}]}]}
+        found = self.run_stub(broken)
+        self.assertEqual(found["scenarios"]["one"]["items"], {})
+        self.assertIn("import exited with 1", found["errors"][0])
+
+    def test_development_inputs_render_as_published(self):
+        fields = {"source_id", "title", "category", "component", "severity"}
+        fields |= {"description", "evidence", "remediation", "claims"}
+        for scenario in json.loads((DEVELOPMENT / "inputs.json").read_text())[
+            "scenarios"
+        ]:
+            for file in prepare(scenario)["files"]:
+                document = adapter.rendered(file)
+                if file["format"] == "sarif":
+                    self.assertEqual(document, file["document"])
+                    continue
+                self.assertEqual(set(document), {"schema", "source", "findings"})
+                self.assertEqual(
+                    set(document["source"]), {"name", "version", "prepared"}
+                )
+                for item in document["findings"]:
+                    self.assertEqual(set(item), fields)
+                    self.assertLessEqual(
+                        set(item["claims"]), {"verified", "fixed", "false_positive"}
+                    )
