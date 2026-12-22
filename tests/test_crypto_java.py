@@ -1254,6 +1254,22 @@ class Rulings(Case):
             entries, _, _ = scan(code)
             self.assertEqual([e["parameters"] for e in entries], [{"key_bits": 1024}])
 
+    def test_more_sizes_than_are_kept(self):
+        cases = "".join(f"case {n}: s = {3000 + n}; break; " for n in range(150))
+        for use in (
+            "new RSAKeyGenerator(s);",
+            "g.initialize(s);",
+            "g.initialize(new RSAKeyGenParameterSpec(s, e));",
+        ):
+            code = (
+                "import java.security.*;\nimport java.security.spec.*;\n"
+                "import com.nimbusds.jose.jwk.gen.*;\n"
+                "class A { void f(int k) throws Exception { int s = 4096;\n"
+                'var g = KeyPairGenerator.getInstance("RSA");\n'
+                f"switch (k) {{ {cases} default: s = 512; }}\n{use} }} }}"
+            )
+            self.assertEqual(scan(code)[2], "too-complex", use)
+
     def test_too_many_key_settings(self):
         start = 'var g = KeyPairGenerator.getInstance("RSA"); '
         for body, partial in (

@@ -392,6 +392,12 @@ def whole(value):
     )
 
 
+def smallest(asked, value):
+    """The smallest size a value can be. Say so if some of them were left out."""
+    asked.flow.cut(value)
+    return asked.number(value)
+
+
 def make(kind, uses):
     """The object that a call returns, or None if no rule looks at it."""
     return (
@@ -475,7 +481,7 @@ def settle(uses, found, dropped=()):
 def spec(asked, value):
     """A size, or an object that describes a key."""
     data = {}
-    size = asked.number(value)
+    size = smallest(asked, value)
     if size is not None:
         data = {"key_bits": size}
         if size in CURVE_SIZES:
@@ -595,7 +601,7 @@ def named_spec(asked):
 
 def sized_spec(index):
     def rule(asked):
-        size = asked.number(asked.value(index))
+        size = smallest(asked, asked.value(index))
         data = {"key_bits": size, "unsure": asked.unsure}
         return Thing(SPEC, data=data if size else {})
 
@@ -1323,7 +1329,7 @@ def _parsed(asked):
 
 def sized_key(algorithm, kind, purpose=None):
     def rule(asked):
-        use = asked.report(algorithm, purpose, key_bits=asked.number(asked.value(0)))
+        use = asked.report(algorithm, purpose, key_bits=smallest(asked, asked.value(0)))
         return Thing(kind, algorithm, (use,))
 
     return rule
