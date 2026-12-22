@@ -71,8 +71,9 @@ FILLS = frozenset(
 )
 NOTHING = frozenset()
 WRITTEN = ("const", "unit", "class", "pattern")
-HOSTS = ("hostname", "host", "origin")
-HOST_RULES = frozenset(("ssrf", "open-redirect"))
+# Fields of a parsed address, and what a test of them makes safe.
+HOSTS = frozenset(("netloc", "hostname", "host", "origin"))
+HOSTED = frozenset(("ssrf", "open-redirect"))
 
 
 def entry(base, path=(), *, at=(), exact=True, lead="", clean=NOTHING):
@@ -200,6 +201,7 @@ class Unit:
     # {number of a parameter: values of its decorators}, as @Body() in NestJS.
     marks: dict = field(default_factory=dict)
     words: frozenset = NOTHING  # "use server" and "use client"
+    again: bool = False  # whether a call can get the result of a later one
 
 
 @dataclass(slots=True)
@@ -341,7 +343,7 @@ class Body:
         number = self.sites.get(id(node))
         if number is None:
             return
-        for index, item in enumerate(node.args):
+        for index, item in (*enumerate(node.args), *node.named.items()):
             if self.key(item):
                 self.label(item, frozenset((("done", self.unit.id, number, index),)))
 
@@ -590,7 +592,7 @@ class Body:
         value = self.look(name)
         if path and path[-1] in HOSTS:
             # url.hostname was tested, so the address as a whole is known.
-            self.label(node.base, labels - {"*"} | (HOST_RULES if "*" in labels else labels), depth)
+            self.label(node.base, labels - {"*"} | (HOSTED if "*" in labels else labels), depth)
         if path:
             inner = value
             for part in path:
@@ -598,8 +600,8 @@ class Body:
             self.env[name] = put_path(value, path, cleaned(inner, labels))
         else:
             self.env[name] = cleaned(value, labels)
-            for source in self.derived.get(name, ()) if depth < 3 else ():
-                self.label(source, labels, depth + 1)
+        for source in self.derived.get(name, ()) if depth < 3 else ():
+            self.label(source, labels, depth + 1)
 
     def assume(self, node, holds):
         """Learn from a test that it is true or false."""
@@ -630,14 +632,26 @@ class Body:
             number = self.sites.get(id(node))
             if number is None:
                 return
-            for index, item in enumerate(node.args):
+            for index, item in (*enumerate(node.args), *node.named.items()):
                 self.label(item, self.tested(number, index, holds))
             if isinstance(node.func, Attr):
                 self.label(node.func.base, self.tested(number, -1, holds))
+        elif isinstance(node, Attr) and node.name in HOSTS:
+            if not holds:
+                self.hosted(node)
         elif self.key(node) and isinstance(node, Name):
+            if not holds:
+                self.label(node, frozenset(("*",)), 3)  # nothing is in it
             for source in self.derived.get(node.name, ()):
                 if isinstance(source, Call):
                     self.assume(source, holds)
+
+    def hosted(self, node):
+        """The host in an address is empty, or one that is known."""
+        base = node.base
+        sources = [base] if self.key(base) else self.origins(base, None)
+        for source in sources:
+            self.label(source, HOSTED)
 
     def tested(self, number, index, holds):
         return frozenset((("test", self.unit.id, number, index, holds),))
@@ -651,13 +665,16 @@ class Body:
             if constants(known[0]) and not holds:
                 if ".." in constants(known[0]):
                     self.label(right, frozenset(("path-traversal",)))
-            elif holds and not constants(known[0]) and self.fixed(known[1]):
+            elif holds and not constants(known[0]) and self.apart(*known):
                 self.label(left, frozenset(("*",)))
+                self.about_host(left)
         elif operator in ("==", "!=", "is", "is not"):
             for one, other, value in ((left, right, known[1]), (right, left, known[0])):
                 self.type_of(self.test(one), value, holds)
                 if isinstance(self.test(one), Call):
                     self.call_result(self.test(one), value, holds)
+                if holds:
+                    self.about_host(self.test(one))
                 if holds and value and self.fixed(value):
                     self.label(self.test(one), frozenset(("*",)))
 
@@ -675,6 +692,16 @@ class Body:
         for one in constants(value):
             for item in node.args[:1]:
                 self.label(item, frozenset(labels.get(one, ())))
+
+    def about_host(self, node):
+        if isinstance(node, Attr) and node.name in HOSTS:
+            self.hosted(node)
+
+    @staticmethod
+    def apart(value, others):
+        """Whether a list does not come from what is looked for in it."""
+        bases = {e[1] for e in value}
+        return bool(others) and not any(e[1] in bases for e in others)
 
     def fixed(self, value):
         """Whether nothing in a value comes from a parameter or a call."""
@@ -1043,7 +1070,7 @@ class Body:
             line, column = node.line or unit.line, node.column or 1
             unit.sites.append(Site(line, column, func, args, named, aims, kind))
         else:
-            known = unit.sites[number]
+            known, unit.again = unit.sites[number], True
             known.func = union(known.func, func)
             for index, (value, _) in enumerate(args[: len(known.args)]):
                 known.args[index] = (
