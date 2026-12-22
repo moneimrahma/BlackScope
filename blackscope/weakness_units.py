@@ -992,8 +992,9 @@ class Body:
     def _return(self, node):
         node.line = node.line or getattr(node.value, "line", None)
         value = self.value(node.value) if node.value is not None else NOTHING
+        plain = all(e[1][0] == "const" for e in self.unit.returns)
         self.unit.returns = union(self.unit.returns, value)
-        if self.unit.returns and self.unit.id not in self.unit.lines:
+        if value and plain:  # the first one that gives more than a fixed value
             self.unit.lines[self.unit.id] = node.line or self.unit.line
         if node.value is not None:
             last, said = value, node.value
@@ -1403,7 +1404,8 @@ class Body:
     def call_result(self, node, value, holds):
         """f(x) == true, and x.indexOf(y) === 0 or !== -1."""
         fixed = constants(value)
-        if len(fixed) == 1 and (one := next(iter(fixed))) in (True, False, None):
+        one = next(iter(fixed), 1)  # len(x) == 1 says nothing: 1 is no True here
+        if len(fixed) == 1 and (one is True or one in (False, None)):
             self.assume(node, holds == bool(one))
 
     def in_folder(self, node, folder):

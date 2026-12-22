@@ -18,6 +18,7 @@ from . import (
     stopping,
     weakness_code,
     weakness_registry,
+    weakness_templates,
     weakness_units,
 )
 from .crypto_analysis import FAILED
@@ -128,7 +129,8 @@ SLASHES = frozenset(("begins with /", "does not begin with //"))
 
 
 def wants(path, head):
-    return False  # weakness_registry gives it every file of a known language
+    """weakness_registry gives it every file of a known language as well."""
+    return weakness_templates.wants(path)
 
 
 # Tests have no visitors, unless they have a server of their own. What only lies in a
@@ -149,6 +151,8 @@ NAMED = re.compile(
 
 
 def read(file):
+    if weakness_templates.wants(file.path):
+        return weakness_templates.read_page(file.content)
     if file.language not in rules():
         return None
     if file.test and NAMED.fullmatch(file.path) and not SERVES.search(file.content):
@@ -262,9 +266,11 @@ class Flow:
         self.rules = rules()
         self.start, self.limit = time.process_time(), SECONDS
         self.used, self.looks, self.full_up = crypto_registry._memory(), 0, False
-        self.files, self.linked = {}, {}
+        self.files, self.linked, self.pages = {}, {}, {}
         for path, found in project.facts(NAME).items():
-            if found.language not in weakness_code.LINK:
+            if isinstance(found, weakness_templates.Page):
+                self.pages[path] = found
+            elif found.language not in weakness_code.LINK:
                 self.files[path] = found
         for language in weakness_code.LINK:
             if (whole := project.linked(language)) is not None:
@@ -292,6 +298,7 @@ class Flow:
         self.writers = defaultdict(set)  # {field: units that put something into it}
         self.unit = None
         self.views = {}  # {unit: Sink} for what it gives back to the visitor
+        self.inserted = {}  # {unit: Sink} for what a template takes from it
         self.full = {}
         self.known = {}  # names of libraries, which stay the same
         self.memo = {}  # values that cannot change while one unit is worked on
@@ -1561,9 +1568,14 @@ class Flow:
             for one in self.nested[unit.id]:
                 self.wake(one)
         line = unit.lines.get(unit.id, unit.line)
+        given = self.solve(unit, unit.returns)
+        for sink in self.inserted.get(unit.id, ()):
+            place = Step(unit.id[0], line, sink.what)
+            for item, trail in given.items():
+                self.hit(item, sink, (place, 0), trail, (place,))
         value = {
             item: longer(trail, Step(unit.id[0], line, GIVEN)) if trail else ()
-            for item, trail in self.solve(unit, unit.returns).items()
+            for item, trail in given.items()
         }
         self.grow(self.returns, unit.id, value, "returns", unit.id)
         for target, path, value in unit.effects:

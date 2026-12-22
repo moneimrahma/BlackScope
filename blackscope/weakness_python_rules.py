@@ -14,6 +14,7 @@ from .weakness_python_calls import (
 from .weakness_python_files import ALL, FETCHED, LISTED, STORES, TOOL
 from .weakness_python_objects import OBJECTS, apart, excused, member, settles, starts
 from .weakness_rules import Rules, Source
+from .weakness_templates import RENDERS
 
 QUERY = Source("Input: part of the address of the request", "query")
 BODY = Source("Input: body of the request", "body")
@@ -293,7 +294,7 @@ RULES = Rules(
             "sqlalchemy.ext.asyncio.AsyncSession",
         )
     ),
-    special={**SPECIAL, **OBJECTS, **STORES},
+    special={**SPECIAL, **OBJECTS, **STORES, **RENDERS},
     assigned=ASSIGNED,
     starts=starts,
     member=member,

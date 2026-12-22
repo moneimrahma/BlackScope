@@ -144,6 +144,7 @@ MODULES = {
         "weakness_settings",
         "weakness_settings_words",
         "weakness_spots",
+        "weakness_templates",
         "weakness_units",
         "weakness_unsafe",
         "weakness_uploads",

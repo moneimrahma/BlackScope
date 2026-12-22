@@ -12,6 +12,8 @@ from .weakness_python import chained, typed
 from .weakness_python_calls import REDIRECTED, SHOWN
 from .weakness_python_files import TOOL, tools
 from .weakness_rules import Source
+from .weakness_templates import SINKS
+from .weakness_templates import written as written_by_templates
 from .weakness_units import EVERY, NAMES, NOTHING, constants, entry, put, read
 
 SEGMENT = frozenset(("segment",))  # no slash, but it can be two dots
@@ -173,7 +175,10 @@ def starts(flow):
         for unit in facts.units[1:]:
             for number, start in parameters(flow, unit, libraries, unit.id in tied):
                 found[unit.id, number] = start
+        shown = written_by_templates(flow) if flow.pages else ()
         for unit in facts.units:
+            if unit.owner and unit.name.rpartition(".")[2] in shown:
+                flow.inserted[unit.id] = SINKS
             for one in tools(flow, unit):
                 for number in range(len(flow.units[one].params)):
                     if number != flow.units[one].more:
@@ -544,6 +549,15 @@ def narrowed(flow, unit, site, receiver, args, named):
     return many(kinds) if kinds else None
 
 
+def kin(flow, unit, site, receiver, args, named):
+    """page.descendants(): records of the same class in the libraries for trees"""
+    kinds = rows(flow, unit, site, receiver)
+    for e in flow.solve(unit, flow.object(site)):
+        if e[1][0] == "new" and not e[0] and not e[2] and recorded(flow, e[1][1:]):
+            kinds.append(e[1][1:])
+    return many(kinds) if kinds else None
+
+
 def attached(flow, unit, site, receiver, args, named):
     """Page.query.join(Author), and ", ".join(names)"""
     found = narrowed(flow, unit, site, receiver, args, named)
@@ -618,7 +632,13 @@ OBJECTS = {
             *("prefetch_related", "annotate", "only", "defer", "iterator", "using"),
             *("filter_by", "where", "limit", "offset", "options", "scalars"),
             *("outerjoin", "select_for_update", "with_for_update", "unique", "reverse"),
+            "with_tree_fields",
         )
+    },
+    **{
+        f"*.{name}": kin
+        for word in ("ancestors", "descendants", "children", "siblings", "family")
+        for name in (word, f"get_{word}")
     },
     **{
         f"*.{name}": single
