@@ -8,7 +8,7 @@ from hashlib import sha256
 from urllib.parse import unquote
 
 from .findings_redact import clean, fold, hidden, redact, sanitize
-from .policy import Denied, require
+from .policy import Denied, digest, require
 
 MAX_BYTES = 5 * 1024 * 1024
 MAX_FINDINGS = 5000
@@ -27,8 +27,32 @@ LEVELS = {
 }
 KINDS = ("pass", "open", "informational", "notApplicable", "review", "fail")
 BASELINES = ("new", "unchanged", "updated", "absent")
+NO_RULE = "(no rule given)"
+RESULT = {
+    "ruleId",
+    "ruleIndex",
+    "rule",
+    "level",
+    "kind",
+    "message",
+    "locations",
+    "fingerprints",
+    "partialFingerprints",
+    "suppressions",
+    "baselineState",
+}
+NOISE = {
+    "hostedViewerUri",
+    "occurrenceCount",
+    "provenance",
+    "rank",
+    "workItemUris",
+}
 CLAIMS = ("verified", "fixed", "false_positive")
-ACTIVE = re.compile(r"(?i)[a-z][a-z0-9+.-]+:|[\\/]{2}")
+ACTIVE = re.compile(
+    r"(?i)[a-z][a-z0-9+.-]+:|[\\/]{2}|[\\/](?:global)?\?\?[\\/]|"
+    r"[\\/]dosdevices[\\/]unc[\\/]|[\\/]device[\\/](?:mup|lanmanredirector)[\\/]"
+)
 LOCAL_FILE = re.compile(r"(?i)file:(?:[\\/]|[\\/]{3})?(?![\\/])")
 FILE_LINE = re.compile(r"(?i)[a-z0-9_-]+(?:\.[a-z0-9_-]+)+:[0-9]+(?::[0-9]+)?")
 REMOTE_FIELDS = {
@@ -41,6 +65,13 @@ REMOTE_FIELDS = {
 }
 COUNTED = REMOTE_FIELDS | {"contents", "snippet", "externalPropertyFileReferences"}
 TOKENS = re.compile(rb'"(?:[^"\\]|\\.)*+(?:"|\Z)|[\[{]|[\]}]', re.S)
+
+
+class Unread:
+    """A number that is never used as one, kept only to tell results apart."""
+
+    def __init__(self, text):
+        self.text = text
 
 
 class Repeated(dict):
@@ -78,6 +109,16 @@ def _repeated_path(document):
     return "file"
 
 
+def spoken(where):
+    """A position for people, counted from one. Stored positions count from zero."""
+    text = re.sub(
+        r"(extension|finding|run|result|rule)s\[([0-9]+)\]",
+        lambda match: f"{match[1]} {int(match[2]) + 1}",
+        where,
+    ).replace(".", ", ")
+    return text[0].upper() + text[1:]
+
+
 def parse(raw):
     require(raw.strip(), "Nothing imported. The file is empty")
     _depth(raw)
@@ -86,6 +127,7 @@ def parse(raw):
         external_property_files=0,
         embedded_contents=0,
         remote_uris=0,
+        unresolved_rules=0,
     )
     repeated = False
 
@@ -110,7 +152,7 @@ def parse(raw):
         )
 
     def integer(text):
-        return int(text) if len(text) <= 15 else None
+        return int(text) if len(text) <= 15 else Unread(text)
 
     try:
         text = raw.decode("utf-8")
@@ -121,14 +163,14 @@ def parse(raw):
             text,
             object_pairs_hook=build,
             parse_int=integer,
-            parse_float=lambda _: None,
+            parse_float=Unread,
             parse_constant=reject,
         )
     except (ValueError, RecursionError):
         raise Denied("Nothing imported. The file is not valid JSON") from None
     if repeated:
         raise Denied(
-            f"Nothing imported. {_repeated_path(document)}: repeated field name"
+            f"Nothing imported. {spoken(_repeated_path(document))}: repeated field name"
         )
     require(isinstance(document, dict), "Nothing imported. Expected a JSON object")
     return document, ignored
@@ -143,7 +185,7 @@ class Item:
 
     def check(self, condition, reason):
         if not condition:
-            raise Denied(f"Nothing imported. {self.where}: {reason}")
+            raise Denied(f"Nothing imported. {spoken(self.where)}: {reason}")
 
     def text(self, value, name, *, required=True, limit=MAX_NAME, multiline=False):
         self.check(isinstance(value, str), f"{name} must be text")
@@ -303,11 +345,12 @@ def _message(item, record, name):
     )[0]
 
 
-def _rules(driver, where, ignored):
-    rules, order = {}, []
+def _rules(component, where, ignored):
+    order = []
     item = Item(f"{where}.rules")
+    listed = component.get("rules")
     for index, rule in enumerate(
-        item.sequence(driver.get("rules", []), "rules", MAX_FINDINGS)
+        item.sequence([] if listed is None else listed, "rules", MAX_FINDINGS)
     ):
         entry = Item(f"{where}.rules[{index}]")
         entry.known(rule, "rule", required=("id",))
@@ -324,17 +367,94 @@ def _rules(driver, where, ignored):
         )
         name = rule.get("name", "")
         title = _message(entry, rule.get("shortDescription"), "rule description")
-        record = {
-            "id": rule["id"],
-            "level": level,
-            "title": clean(title) or entry.text(name, "rule name", required=False)[0],
-            "help": _message(entry, rule.get("help"), "rule help"),
-            "counts": entry.counts,
-        }
-        entry.check(rule["id"] not in rules, "rule id is repeated")
-        rules[rule["id"]] = record
-        order.append(record)
-    return rules, order
+        order.append(
+            {
+                "id": rule["id"],
+                "level": level,
+                "title": clean(title)
+                or entry.text(name, "rule name", required=False)[0],
+                "help": _message(entry, rule.get("help"), "rule help"),
+                "counts": entry.counts,
+            }
+        )
+    return order
+
+
+class Rules:
+    """Look rules up in the tool component that a result points to."""
+
+    def __init__(self, tool, where, ignored):
+        self.ignored = ignored
+        self.parts = [(tool["driver"], _rules(tool["driver"], where, ignored))]
+        header = Item(where)
+        listed = tool.get("extensions")
+        extensions = header.sequence(
+            [] if listed is None else listed, "extensions", MAX_FINDINGS
+        )
+        for index, extension in enumerate(extensions):
+            header.known(extension, "tool extension")
+            _extra(extension, {"name", "guid", "rules"}, ignored)
+            place = f"{where}.extensions[{index}]"
+            self.parts.append((extension, _rules(extension, place, ignored)))
+
+    def _part(self, reference):
+        """Return the rules of the referenced component, or None if it is not listed."""
+        if reference is None:
+            return self.parts[0][1]
+        if not isinstance(reference, dict):
+            return None
+        index = reference.get("index", -1)
+        if type(index) is int and 0 <= index < len(self.parts) - 1:
+            found = [self.parts[index + 1]]
+        elif index != -1:
+            return None
+        else:
+            found = self.parts
+        for name in ("guid", "name"):
+            if name in reference:
+                found = [part for part in found if part[0].get(name) == reference[name]]
+        named = index != -1 or "guid" in reference or "name" in reference
+        return found[0][1] if named and len(found) == 1 else None
+
+    def find(self, result, pointer):
+        """Return the rule ID and its metadata. Never borrow another rule's."""
+        rule_id = result.get("ruleId")
+        if rule_id is None:
+            rule_id = pointer.get("id")
+        reference = pointer.get("toolComponent")
+        rules = self._part(reference)
+        index = pointer.get("index", -1)
+        if index == -1 and reference is None:
+            index = result.get("ruleIndex", -1)
+        found = None
+        if rules is not None:
+            if type(index) is int and 0 <= index < len(rules):
+                found = rules[index]
+            if rule_id is None:
+                rule_id = found["id"] if found else None
+            elif found is None or not self._names(found, rule_id):
+                found = self._by_id(rules, rule_id)
+        if found is None and (rules is None or rules or index != -1):
+            self.ignored["unresolved_rules"] += 1
+        return rule_id, found
+
+    @staticmethod
+    def _names(rule, rule_id):
+        return isinstance(rule_id, str) and (
+            rule["id"] == rule_id or rule_id.startswith(rule["id"] + "/")
+        )
+
+    @staticmethod
+    def _by_id(rules, rule_id):
+        """Several rules may share an ID. Use them only if they agree."""
+        if not isinstance(rule_id, str):
+            return None
+        for name in (rule_id, rule_id.rpartition("/")[0]):
+            same = [rule for rule in rules if rule["id"] == name]
+            if same:
+                kinds = {(rule["level"], rule["title"], rule["help"]) for rule in same}
+                return same[0] if len(kinds) == 1 else None
+        return None
 
 
 def remote(uri):
@@ -444,7 +564,7 @@ def _sarif(document, ignored):
         header.known(run, "run", required=("tool",))
         _extra(run, {"tool", "results"}, ignored)
         tool = header.known(run["tool"], "tool", required=("driver",))
-        _extra(tool, {"driver"}, ignored)
+        _extra(tool, {"driver", "extensions"}, ignored)
         driver = header.known(tool["driver"], "tool driver", required=("name",))
         _extra(driver, {"name", "version", "semanticVersion", "rules"}, ignored)
         name, unsure_name = header.text(driver["name"], "tool name")
@@ -453,7 +573,7 @@ def _sarif(document, ignored):
             "tool version",
             required=False,
         )
-        rules, order = _rules(driver, where, ignored)
+        rules = Rules(tool, where, ignored)
         results = run.get("results")
         results = header.sequence(
             [] if results is None else results, "results", MAX_FINDINGS
@@ -464,12 +584,13 @@ def _sarif(document, ignored):
         )
         shared.update(header.counts)
         sources.add(name)
-        for rule in order:
-            shared.update(rule["counts"])
+        for _, listed in rules.parts:
+            for rule in listed:
+                shared.update(rule["counts"])
         for index, result in enumerate(results):
             item = Item(f"{where}.results[{index}]")
             findings.append(
-                _result(item, result, rules, order, ignored)
+                _result(item, result, rules, ignored)
                 | {
                     "position": item.where,
                     "run": number,
@@ -482,42 +603,46 @@ def _sarif(document, ignored):
     return findings, None, shared, sorted(sources)
 
 
-def _result(item, result, rules, order, ignored):
+def _detail(item, result, message):
+    """Sum up what was ignored but may tell results without a location apart.
+
+    Only sanitized text is summed up. Returns None, or a digest and whether
+    redaction changed anything.
+    """
+    left = {name: value for name, value in result.items() if name not in RESULT | NOISE}
+    if words := {name: message[name] for name in message.keys() - {"text"}}:
+        left["message"] = words
+    plain = {"logicalLocations"}, {"fullyQualifiedName"}
+    locations = result.get("locations", [])
+    if len(locations) > 1 or any(
+        entry.keys() - plain[0]
+        or len(entry.get("logicalLocations", [])) > 1
+        or any(name.keys() - plain[1] for name in entry.get("logicalLocations", []))
+        for entry in locations
+    ):
+        left["locations"] = locations
+    if not left:
+        return None, False
+    text = json.dumps(left, sort_keys=True, default=lambda value: value.text)
+    parts = re.findall(r'"(?:[^"\\]|\\.)*+"|[^"]+', text)
+    seen, changed = [], False
+    for part in parts:
+        if part[0] == '"':
+            part, counts = sanitize(json.loads(part), multiline=True)
+            changed = changed or bool(counts)
+        seen.append(part)
+    changed = changed or bool(redact(text)[1])
+    return digest(seen), changed
+
+
+def _result(item, result, rules, ignored):
     item.known(result, "result")
-    _extra(
-        result,
-        {
-            "ruleId",
-            "ruleIndex",
-            "rule",
-            "level",
-            "kind",
-            "message",
-            "locations",
-            "fingerprints",
-            "partialFingerprints",
-            "suppressions",
-            "baselineState",
-        },
-        ignored,
-    )
+    _extra(result, RESULT, ignored)
     pointer = item.known(result.get("rule", {}), "rule reference")
-    _extra(pointer, {"id", "index"}, ignored)
-    rule_id = result.get("ruleId", pointer.get("id"))
-    position = result.get("ruleIndex", pointer.get("index"))
-    metadata = None
-    if position is not None and position != -1:
-        item.check(
-            type(position) is int and 0 <= position < len(order),
-            "rule index does not match a listed rule",
-        )
-        metadata = order[position]
-    if rule_id is None and metadata is not None:
-        rule_id = metadata["id"]
-    item.check(rule_id is not None, "a rule id is required")
-    rule, unsure_rule = item.text(rule_id, "rule id")
-    if metadata is None:
-        metadata = rules.get(rule_id) or rules.get(rule_id.rpartition("/")[0])
+    _extra(pointer, {"id", "index", "toolComponent"}, ignored)
+    rule_id, metadata = rules.find(result, pointer)
+    unnamed = rule_id is None
+    rule, unsure_rule = item.text(NO_RULE if unnamed else rule_id, "rule id")
     kind = result.get("kind")
     item.check(
         kind is None or isinstance(kind, str) and kind in KINDS, "kind is not supported"
@@ -570,6 +695,9 @@ def _result(item, result, rules, order, ignored):
     component = logical[0] if logical else place["uri"] if place else None
     if place:
         unsure = unsure or place.pop("uncertain")
+    detail, unsure_detail = None, False
+    if place is None:
+        detail, unsure_detail = _detail(item, result, message)
     return {
         "source_id": None,
         "rule": rule,
@@ -584,12 +712,13 @@ def _result(item, result, rules, order, ignored):
         "claims": claims,
         "fingerprints": _fingerprints(item, result, "fingerprints"),
         "partial_fingerprints": _fingerprints(item, result, "partialFingerprints"),
-        "rule_uncertain": unsure_rule,
+        "rule_uncertain": unsure_rule or unnamed,
         "place_uncertain": bool(
             unsure
             or (logical and logical[1])
-            or (place is None and (omitted or unsure_message))
+            or (place is None and (omitted or unsure_message or unsure_detail))
         ),
+        "detail": detail,
         "source_kind": kind,
         "source_baseline": baseline,
     }

@@ -120,7 +120,6 @@ class Request:
 
     def __init__(self, task, entries, *, revision, include_text):
         self.task = task
-        self.sent = False
         shuffled = sorted(
             entries, key=lambda entry: digest([revision, task, identity(entry)])
         )
@@ -173,20 +172,17 @@ class Request:
         )
         return {self.aliases[name]: value for name, value in answer["answers"].items()}
 
-    def _sending(self):
-        self.sent = True
-
-    def ask(self, current):
+    def ask(self, current, delivery):
         """Send once. Return choices, or None with a fixed reason."""
         try:
             content, _ = local_chat.converse(
                 self.packet,
                 current,
+                delivery,
                 seconds=SECONDS,
                 characters=MAX_ANSWER,
                 prompt_tokens=PROMPT_TOKENS,
                 tokens=ANSWER_TOKENS,
-                sending=self._sending,
             )
             return self.read(content), None
         except local_chat.AuthorizationChanged:
@@ -194,6 +190,6 @@ class Request:
         except TimeoutError:
             return None, SLOW
         except OSError:
-            return None, CLOSED if self.sent else ABSENT
+            return None, CLOSED if delivery.sent else ABSENT
         except (Denied, ValueError, RuntimeError, OverflowError):
-            return None, REFUSED if self.sent else UNSAFE
+            return None, REFUSED if delivery.sent else UNSAFE

@@ -51,7 +51,9 @@ already on the item. If the two suspected items were separate problems, use
 `distinct` instead of `duplicate`.
 
 Add `--json` to any command for machine-readable output. A refusal exits with
-2, says on stderr why and what to do next, and changes nothing.
+2, says on stderr why and what to do next, and changes nothing. There is one
+exception: if the disk reports an error just after a change was saved, the message
+says "The change was saved". Do not repeat that command.
 
 ## What each state means
 
@@ -82,15 +84,39 @@ and this one permits no collection.
 
 Input can be SARIF 2.1.0 or BlackScope findings JSON. The second is described by
 [a JSON Schema](findings-import.schema.json) and
-[an example](../examples/findings/review.json). A file may have up to 5 MiB,
-5,000 findings and 32 levels of nesting. If one finding is invalid nothing is
-imported, and the message gives its position, such as `findings[2]`.
+[an example](../examples/findings/review.json). If one finding is invalid nothing
+is imported, and the message gives its position, such as `Finding 2` for the
+second one.
+
+| Limit | Value |
+| --- | --- |
+| One file | 5 MiB, 5,000 findings, 32 levels of nesting |
+| One SARIF file | 32 runs. In each tool component, 5,000 rules |
+| One finding | 50 evidence entries or locations, 50 fingerprints of each kind |
+| Text | 20,000 characters for a description, remediation, message or help text, 2,000 for any other value |
+| One import when stored | 48 MiB. Rule help is stored with every result, so a small file with long help and many results can pass this. It is refused as "too large to store" |
+| One record | 64 imports, 20,000 occurrences, 5,000 changes, 128 MiB |
+| Suspected pairs | 10,000 listed. `status` and `duplicates` say when there are more |
 
 From SARIF, BlackScope reads the tool name and version, rules, and each result's
 rule, level, kind, message text, locations, fingerprints, suppressions and
 baseline state. Other properties are counted as ignored. Remote URIs, embedded
 file contents and external property files are never stored or opened. The rule ID
 is used as the category.
+
+Rules are read from the tool and its extensions. A result's rule ID decides, even
+if its index points to another rule. If that rule is not listed, or several
+different rules share its ID and no index picks one, BlackScope does not guess.
+The result keeps its own rule ID as title and gets SARIF's default level,
+`warning`, which is medium, unless it states a level or kind. Import counts these
+results as `unresolved rules` under "Ignored input". A result that names no rule at
+all is titled "(no rule given)" and is never merged with another.
+
+Two results without a location are the same only if their message and every
+other property that could tell them apart are equal. Otherwise they stay two
+items. With the same rule and message they are listed as suspected duplicates,
+with the reason `same-message-without-location`. Two items that one file lists
+separately, with nothing in that file to link them, are not suspected later.
 
 ## Decide what to look at next
 
@@ -155,9 +181,17 @@ Two values that look equal only because both were redacted are never merged.
 
 Each change is one numbered file in `~/.blackscope/RECORD/`. It is saved whole or
 not at all, also when a command covers many items. After an interruption, run
-`status` and repeat the command if the change is missing. Files that were edited
-or removed block further use. This detects accidents and partial changes, not a
-person who rewrites the whole record.
+`status` and repeat the command if the change is missing.
+
+Each change carries the hash of the one before it, and `findings-head.json` holds
+the number of changes and the last hash, or the one before if the last command
+was interrupted. An edited, missing or reordered file blocks further use, also
+when the newest changes or the head file were removed. One case is not noticed:
+the last change is lost after an interruption, before another change was made.
+
+This only compares the files with each other. If someone replaces every file consistently, for example
+with an older complete copy of the record, BlackScope cannot detect it. Keep an
+export elsewhere if you need to notice that.
 
 `export` writes `findings.json`, `findings.md` and `findings.sarif` in the same
 folder, replacing earlier copies. They stay private: the permission does not

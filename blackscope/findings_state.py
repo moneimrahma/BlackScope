@@ -177,7 +177,8 @@ class Record:
         )
         for key, finding in zip(ids, findings, strict=True):
             item_id(key)
-            exact(finding, FINDING)
+            require(type(finding) is dict, INCONSISTENT)
+            exact({k: v for k, v in finding.items() if k != "detail"}, FINDING)
         for key, finding in zip(ids, findings, strict=True):
             if key not in self.items:
                 self.items[key] = {

@@ -205,10 +205,6 @@ REASONS = {
         "A file could not be read while permission was checked again, so the answer was withheld.",
         "blackscope status {id}",
     ),
-    "A withdrawal or another change to this record was not finished": (
-        "The record holds a file that no finished command leaves.",
-        "blackscope status {id}",
-    ),
     "The request differs from the one you reviewed": (
         "The record changed since you read the request, or the fingerprint was mistyped. Nothing was sent.",
         "Read it again: repeat the command without --confirm-text.",
@@ -453,6 +449,10 @@ REASONS = {
         "There was no room to save.",
         "Free some space, then check: blackscope status",
     ),
+    "The change was saved, but the disk then reported an error": (
+        "The change is complete. Do not repeat the command.",
+        "Check the disk, then the record: blackscope status {id}",
+    ),
     "Record is in use": (
         "Another command is using this record.",
         "Wait for it to finish, then repeat this one.",
@@ -528,8 +528,8 @@ PATTERNS = tuple(
             "Split them first. They are listed by: blackscope findings show {id} {item}",
         ),
         (
-            r"Nothing imported\. (findings|runs)\[",
-            "That entry is not in the accepted form. Positions count from 0, so [1] is the second. One bad entry stops the whole file.",
+            r"Nothing imported\. (Finding|Run|Result|Rule) [0-9]",
+            "That entry is not in the accepted form. Entries are counted from 1, in file order. One bad entry stops the whole file.",
             FINDINGS_FORMATS,
         ),
         (

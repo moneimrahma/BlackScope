@@ -9,6 +9,8 @@ this with 0.2.0.dev0 (`5dd6e10`).
 
 - [Findings from elsewhere](docs/findings.md): import SARIF or JSON, redact, find
   duplicates, record decisions, fixes and closure by another reviewer, and export.
+  Findings records made by earlier development builds that hold no import are refused.
+  Delete them and start again.
 - [`status`, `recover` and `doctor`](docs/cli.md), `status` and `doctor` with `--json`.
 - `retention` and `delete`, also after permission ended. `--unverified` covers
   your own records that this version cannot check.
@@ -16,7 +18,8 @@ this with 0.2.0.dev0 (`5dd6e10`).
   rules. An experimental, off by default option adds a local model's unverified choices. It
   has not been shown to help.
 - `explain --provider local`: an optional choice by a local service you run. Sends one
-  observation, only with `--confirm-local`. No model is included.
+  observation, only with `--confirm-local`, and says whether it was sent. No model is
+  included.
 - Reports start with what matters, the first action and what was not checked. Each
   finding says when it may not apply and how to check a change.
 - [Installer](docs/install.md) with upgrade, rollback, offline use and removal;
