@@ -226,6 +226,13 @@ def union(*values):
     return frozenset(kept[:MAX_ENTRIES])
 
 
+def later(place, key):
+    """Whether "+2", which is somewhere from position 2 on, can be this position."""
+    if place[:1] != "+" or not key.isdecimal() or not place[1:].isdecimal():
+        return False
+    return len(key) > 2 or int(key) >= int(place[1:])
+
+
 def read(value, key):
     """The part of a value behind .key or [key]."""
     found = set()
@@ -239,7 +246,7 @@ def read(value, key):
         if not at and FIELDS in clean:
             clean -= {FIELDS}
         if at:
-            if EVERY in (at[0], key) or at[0] == key:
+            if EVERY in (at[0], key) or at[0] == key or later(at[0], key):
                 clean = clean - {WITHIN} if WITHIN in clean else clean
                 found.add((at[1:], base, path, exact, lead, clean))
         elif base[0] in ("const", "pattern") and not (
@@ -1570,20 +1577,24 @@ class Body:
         return union(*found)
 
     def _group(self, node):
-        found, sure = set(), True
-        for number, item in enumerate(node.items):
+        found, sure, number = set(), True, 0
+        for item in node.items:
             if isinstance(item, Spread):
-                value = self.value(item.value)
-                if number and sure:
+                value, sure = self.value(item.value), False
+                if number:
                     # ["ls", *more]: what more holds never comes first.
-                    key = str(min(number, 19))
                     value = read(value, EVERY)
+                    key = f"+{min(number, 19)}"
                     value = {((key, *e[0])[:MAX_PATH], *e[1:]) for e in value}
                 else:
-                    sure = False
+                    places = {e[0][0] for e in value if e[0]}
+                    while str(number) in places:
+                        number += 1  # so many at least, in a list that is written out
                 found |= value
                 continue
-            key = str(number) if sure and number < 20 else EVERY
+            key = f"{number}" if sure else f"+{number}" if number else EVERY
+            key = key if number < 20 else EVERY
+            number += 1
             found |= {((key, *e[0])[:MAX_PATH], *e[1:]) for e in self.value(item)}
         return union(found)
 

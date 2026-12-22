@@ -945,6 +945,14 @@ def start(*args):
     subprocess.run([*args])  # problem
 
 
+def shell(name):
+    flags = ["-x", "-y"]
+    subprocess.run(["sh", *flags, "-c", name])  # problem
+    subprocess.run(["sh", "-c", *flags, name])  # problem
+    subprocess.run(["ffmpeg", *flags, name])  # fine
+    subprocess.run([*["ls", "-l"], name])  # fine
+
+
 @app.post("/a")
 def a():
     name = request.form["name"]
@@ -953,6 +961,7 @@ def a():
     disk.drop("/srv/files/", name)
     convert("-i", name)
     start(name)
+    shell(name)
     if re.fullmatch(r"[\\w.-]+\\.sql(\\.gz)?", name):
         os.unlink("/srv/backups/" + name)  # fine
     if re.fullmatch(r"[\\w.-]+", name):
