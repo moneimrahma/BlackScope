@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 from blackscope.findings_import import read, remote
-from blackscope.findings_redact import possible_secret, sanitize
+from blackscope.findings_redact import QUOTE, _quoted, possible_secret, sanitize
 from tests import test_findings
 from tests.test_findings_matching import native, result, sarif
 
@@ -512,7 +512,7 @@ class Doubt(test_findings.Findings):
                 code, text, _ = self.raw("findings", *args)
                 self.assertEqual(code, 0)
                 self.assertIn(f"may still contain a secret: {doubtful}", text)
-                self.assertIn("import it into a new record", " ".join(text.split()))
+                self.assertIn("start a new record without it", " ".join(text.split()))
         for form, lines in (("json", 3), ("markdown", 4), ("sarif", 6)):
             with self.subTest(form=form):
                 code, text, _ = self.raw(
@@ -520,6 +520,23 @@ class Doubt(test_findings.Findings):
                 )
                 top = "\n".join(text.split("\n")[:lines])
                 self.assertIn(f"may still contain a secret: {doubtful}", top)
+
+    def test_the_notice_fits_how_many_items_it_names(self):
+        words = "Recovery code: Kp4vTelegraph8Rz"
+        self.start(native({"description": f"{words}0"}))
+        code, one, _ = self.raw("findings", "status", self.key)
+        self.assertIn("Read it. If a secret is there", " ".join(one.split()))
+        many = [
+            {"source_id": f"B-{n}", "description": f"{words}{n}"} for n in range(12)
+        ]
+        self.ok("import", self.key, self.private(native(*many)))
+        text = " ".join(self.raw("findings", "status", self.key)[1].split())
+        self.assertIn(
+            f"and 3 more, marked in blackscope findings list {self.key}. Read them.",
+            text,
+        )
+        rows = self.raw("findings", "list", self.key)[1]
+        self.assertEqual(rows.count("May still contain a secret"), 13)
 
     def test_nothing_flagged_is_not_called_clean(self):
         self.start(native({}))
@@ -650,6 +667,33 @@ class Redaction(unittest.TestCase):
                 result, _ = sanitize(text, multiline=True)
                 self.assertEqual(result.replace("[redacted:assignment]", "#"), expected)
 
+    def assert_grows_with_length(self, work, size):
+        """Eight times the text takes about eight times as long. Quadratic takes 64.
+
+        A busy computer slows both sizes, so only their ratio counts. One of them can
+        still be unlucky, so a bad ratio must repeat with the best time of each size.
+        """
+
+        def cost(length):
+            started = time.process_time()
+            work(length)
+            return time.process_time() - started
+
+        short = long = float("inf")
+        for _ in range(5):
+            short, long = min(short, cost(size)), min(long, cost(8 * size))
+            if long < 24 * short:
+                return
+        self.assertLess(long, 24 * short)
+
+    def test_a_closed_quote_is_found_without_reading_the_rest(self):
+        def work(length):
+            text = ('password="ab" ' * length)[:length]
+            for quote in QUOTE.finditer(text):
+                _quoted(text, quote.end(), quote)
+
+        self.assert_grows_with_length(work, 40000)
+
     def test_hostile_text_takes_bounded_time(self):
         units = (
             "password: ",
@@ -657,6 +701,8 @@ class Redaction(unittest.TestCase):
             "password=a & ",
             '"password": "',
             '\\"password\\":\\"',
+            "token''@=",
+            "passwordacookie''",
             "password: [",
             "password:\n",
             "password: ''",
@@ -690,11 +736,13 @@ class Redaction(unittest.TestCase):
             "{",
         )
         for unit in units:
-            text = (unit * 20000)[:20000]
-            started = time.process_time()
-            possible_secret(sanitize(text, multiline=True)[0])
+
+            def work(length, unit=unit):
+                text = (unit * length)[:length]
+                possible_secret(sanitize(text, multiline=True)[0])
+
             with self.subTest(unit=unit):
-                self.assertLess(time.process_time() - started, 2)
+                self.assert_grows_with_length(work, 2500)
 
 
 class Addresses(unittest.TestCase):

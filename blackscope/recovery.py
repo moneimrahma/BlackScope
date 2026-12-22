@@ -11,11 +11,13 @@ import json
 import os
 import re
 import stat
+import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
+from pathlib import Path
 
-from . import stopping, workflow
+from . import crypto_store, stopping, workflow
 from .guidance import recorded
 from .policy import Denied, digest, encode, now, require, timestamp
 from .reporting import markdown
@@ -31,6 +33,10 @@ from .storage import (
     workspace,
 )
 
+# Temporary folders of check. A running check holds a lock on its folder.
+PREFIX = "blackscope-"
+LEFT = re.compile(PREFIX + "[a-z0-9_]{8}")
+YOUNG = 60
 PAIRS = (
     ("evidence.json", "receipt.json"),
     ("report.json", "report.md"),
@@ -43,17 +49,41 @@ FILES = {
     *(name for pair in PAIRS for name in pair),
 }
 # File names used by other command groups, as compiled patterns.
-OTHER_FILES = [re.compile(r"findings(-event-[0-9]{6}|-head)?\.(json|md|sarif|partial)")]
+OTHER_FILES = [
+    re.compile(r"findings(-event-[0-9]{6}|-head)?\.(json|md|sarif|partial)"),
+    crypto_store.FILES,
+]
 BUSY = "Another BlackScope command is running"
 CHUNK = 1024 * 1024
-FOREIGN = "A file here names another record"
 # Where BlackScope writes a record's own ID. A file cut short may end inside it.
 # Quotes in free text are escaped in JSON but not in Markdown, so each has its own form.
 _VALUE = rb"\s{0,64}:\s{0,64}\"([0-9a-f]{0,32})"
 _JSON_ID = rb'"(?:assessment_id|record_id|blackscope/recordId)"' + _VALUE + rb'("|\Z)'
 _APPROVAL_ID = rb'"finding"' + _VALUE + rb"(-|\Z)"
 _REPORT_ID = rb"\*\*Assessment:\*\* `([0-9a-f]{0,32})(`|\Z)"
-_EXPORT_ID = rb"\A# [^\n]*\n\nOrganization: [^\n]*\n\nRecord ([0-9a-f]{0,32})(,|\Z)"
+# A notice may stand between the title and the organization, whatever it says.
+_EXPORT_ID = (
+    rb"\A# [^\n]*\n(?:(?!Organization: )[^\n]*\n){1,20}"
+    rb"Organization: [^\n]*\n\nRecord ([0-9a-f]{0,32})(,|\Z)"
+)
+_SCAN_ID = rb"\A# [^\n]*\n\nRecord ([0-9a-f]{0,32})(,|\Z)"
+# Review files under any other name. Only the start counts, because the files that
+# belong there hold text from elsewhere, which may quote another record.
+_REVIEW_ID = (
+    rb"\A# [^\n]*\n(?:(?!Organization: |Record |\*\*Assessment:)[^\n]*\n){1,60}"
+    + _REPORT_ID
+)
+_DECISION_ID = (
+    rb'\A\{\s{0,64}"acknowledged"\s{0,64}:\s{0,64}true,\s{0,64}' + _APPROVAL_ID
+)
+
+
+class Foreign(Denied):
+    """A file states the ID of another record. name is the file."""
+
+    def __init__(self, name):
+        super().__init__("A file here names another record")
+        self.name = name
 
 
 @contextmanager
@@ -100,6 +130,47 @@ def busy():
         return False
 
 
+def hold(folder):
+    """Mark a temporary folder as in use, until this process ends or closes the result."""
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    # Where a folder cannot be locked, leftovers names none either.
+    with suppress(OSError):
+        fcntl.flock(fd, fcntl.LOCK_SH)
+    return fd
+
+
+def _unused(path, running):
+    """True for a folder of this account that no running check holds."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        return False
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            return False
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # A check that has just made its folder holds it a moment later.
+        return not (running and time.time() - info.st_mtime < YOUNG)
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def leftovers():
+    """Temporary folders of checks that were killed. Looks only, and removes nothing."""
+    running, found = busy(), set()
+    for place in {tempfile.gettempdir(), "/tmp", "/var/tmp"}:  # noqa: S108
+        try:
+            place = Path(place).resolve()
+            names = os.listdir(place)
+        except OSError:
+            continue
+        found.update(place / name for name in names if LEFT.fullmatch(name))
+    return sorted(str(path) for path in found if _unused(path, running))
+
+
 def recognized(name):
     return name in FILES or any(p.fullmatch(name) for p in (TEMPORARY, *OTHER_FILES))
 
@@ -115,32 +186,41 @@ def names_record(stream, name, key):
     while chunk := stream.read(CHUNK):
         data = tail + chunk
         if first:
-            if name.endswith(".md") or data.startswith(b"#"):
-                pattern = _REPORT_ID if ours else _EXPORT_ID
+            if data.startswith(b"#") or (
+                name.endswith(".md") and not data.startswith(b"{")
+            ):
+                review = _REPORT_ID if ours else _REVIEW_ID
+                pattern = b"|".join((_EXPORT_ID, _SCAN_ID, review))
             else:
-                pattern = _JSON_ID + (b"|" + _APPROVAL_ID if ours else b"")
-                if len(data) <= LIMIT:
-                    found = _parsed_id(data, key)
+                pattern = _JSON_ID + b"|" + (_APPROVAL_ID if ours else _DECISION_ID)
+            if len(data) <= LIMIT:
+                found = _parsed_id(data, name, key)
             first = False
         for match in re.finditer(pattern, data):
             value, end = [part for part in match.groups() if part is not None]
             whole = len(value) == 32 and end
             if whole or not end:
-                require(key.encode().startswith(value), FOREIGN)
+                if not key.encode().startswith(value):
+                    raise Foreign(name)
             found = found or bool(whole)
         tail = data[-256:]
     return found
 
 
-def _parsed_id(data, key):
+def _parsed_id(data, name, key):
     try:
         record = json.loads(data)
     except (ValueError, RecursionError):
         return False
-    stated = record.get("assessment_id") if type(record) is dict else None
+    if type(record) is not dict:
+        return False
+    stated = record.get("assessment_id")
+    if stated is None and type(finding := record.get("finding")) is str:
+        stated = finding.partition("-")[0]
     if type(stated) is not str or not re.fullmatch("[0-9a-f]{32}", stated):
         return False
-    require(stated == key, FOREIGN)
+    if stated != key:
+        raise Foreign(name)
     return True
 
 
@@ -261,6 +341,11 @@ def _unopened(folder, names):
         return stream.read() == encode(first)
 
 
+def _unsaved_scan(names):
+    """True if a code scan was stopped while its files were written."""
+    return bool(names) and all(map(crypto_store.FILES.fullmatch, names))
+
+
 def plan(key):
     """Describe the one safe way to settle a record, or None. Changes nothing."""
     folder = workspace(key)
@@ -278,6 +363,12 @@ def plan(key):
             "Removes the remaining files for good. The retired ID stays reserved. This is not secure erasure."
         )
         fields["irreversible"] = tuple(sorted(names - {RETIRED}))
+    elif "authorization.json" not in names and _unsaved_scan(names):
+        remove = tuple(sorted(infos))
+        happened.append("A code scan was stopped before its record was complete.")
+        effects.append("Removes the unfinished report. Run the scan again.")
+        fields["irreversible"] = tuple(sorted(names))
+        fields["drop_folder"] = True
     elif "authorization.json" not in names:
         require(_unopened(folder, names), "Record files are missing")
         remove = tuple(sorted(infos))
@@ -311,15 +402,16 @@ def plan(key):
         names = names | {"revoked.json"} if withdraw else names
         step = _pair_step(folder, key, names)
         if step:
-            for name in infos.keys() - strays if step[2] else ():
-                with (folder / name).open("rb") as stream:
-                    names_record(stream, name, key)
             happened.append(step[0])
             effects.append(step[1])
             remove += step[2]
             fields.update(finish=step[3], irreversible=step[2])
         if not happened:
             return None
+    # A renamed folder or a misplaced file must not cost another record its files.
+    for name in sorted(infos) if remove else ():
+        with (folder / name).open("rb") as stream:
+            names_record(stream, name, key)
     seen = {name: [str(i.st_ino), str(i.st_ctime_ns)] for name, i in infos.items()}
     fields.update(happened=" ".join(happened), effect=" ".join(effects), remove=remove)
     code = digest({"id": key, "plan": fields, "files": seen})[:12]

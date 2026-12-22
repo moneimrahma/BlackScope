@@ -14,6 +14,10 @@ from hashlib import sha256
 from pathlib import Path
 
 PINS = {"flit_core": "4.2.0", "ruff": "0.17.8"}
+GUIDE = (
+    "    name: Install guide on Ubuntu 26.04\n"
+    "    runs-on: ubuntu-26.04\n    timeout-minutes: "
+)
 SECRET = re.compile(
     rb"-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----|AKIA[A-Z0-9]{16}|"
     rb"gh[pousr]_[a-zA-Z0-9]{36}|github_pat_[a-zA-Z0-9_]{70,}|"
@@ -22,12 +26,19 @@ SECRET = re.compile(
 DEMO_DIGEST = "8b0764a9da5fc5b3ccfd7377f7ba94d34114f0173ffec08dbf98ee10ab257a18"
 EXAMPLE_REPORTS = Path("examples/reports")
 EXAMPLE_DIGESTS = {
+    "code-check-brief.txt": "067985288c426cfa1ec2daa92b4e0c91e6cc3a42214ca53679b836bfbbb9fe69",
+    "code-check.json": "41b18df458d46b74c0188b94aba1a7fd7981aff5c4b9eda476a16da9c0b14192",
+    "code-check.md": "5027d7ab6feb3f91aeab15c74cdd9e8d093212d6f848a475d17a6c71632f43f9",
+    "code-check.txt": "16596bb5c902fd8f1021e5acea86a0ae942ef968122dab742f9c6589fabf5b68",
     "configuration-review.json": "3ceca4b9df8653520294ad5cdbcf2e9d4e22633723c207c4160c409b539ae303",
     "configuration-review.md": "059ea1f8abfd63ddfff98c84d40b403caa02b65e08c292ae9a7f275197370894",
-    "findings.json": "846bb9041c6226b1f98290a97762cdc0434fe50f527d1f555554b74f0bd7aed9",
-    "findings.md": "8c0124f37d88b97cdd0144652fe11b376bd64eea5905f90f66324bc14bff5be1",
-    "findings.sarif": "544a11f2299fb445b7f5cdaa29d42962247287d29a4203eb3b81cd880ad4df9a",
+    "findings.json": "b4be075fb9d3f01e720b19450bbb30fcc6cc5e3cec4db8ebbf66c20b1a54e08e",
+    "findings.md": "54e284c047ec187b6604f44db69829b66e0cd0c3d53bfecadbf6860ac0b85185",
+    "findings.sarif": "e8b6943f30bd006d6641c7f7ca1beca732300c0f526726f3b81bcec7fba3596a",
 }
+SCAN_TEXT = re.compile(
+    rb"\s*(?:[0-9a-f]{32}  code scan of |FIX (?:PLAN|BRIEF: [^\n]*)\n\nWHAT THIS TEXT IS\n)"
+)
 PRIVATE_FIELDS = (
     {"owner", "reference", "assets", "activities"},
     {"assessment_id", "authorization"},
@@ -43,6 +54,7 @@ PRIVATE_FIELDS = (
     {"version", "runs", "properties"},
     {"record_id", "items"},
     {"record_id", "events"},
+    {"record_id", "files"},
 )
 
 
@@ -70,11 +82,13 @@ def check_file(path, data):
         not data.lstrip().startswith(
             (
                 "# BlackScope · Private review".encode(),
+                "# BlackScope · Private code scan".encode(),
                 "# Hacking Your Startup · ".encode(),
             )
         ),
         "Possible private Markdown export",
     )
+    check(not SCAN_TEXT.match(data), "Possible private scan summary or fix brief")
     if data.removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"{"):
         try:
             record = json.loads(data)
@@ -147,6 +161,8 @@ def files():
     )
     check(stat.S_ISREG(workflows[0].lstat().st_mode), "Unexpected workflow file")
     text = workflows[0].read_text().replace("${{ matrix.python }}", "")
+    # The guide runs every test one after the other, so only this job may take longer.
+    text = text.replace(GUIDE + "10\n", GUIDE + "5\n", 1)
     lines = [line.strip() for line in text.splitlines()]
     runners = [line for line in lines if line.startswith("runs-on:")]
     check(

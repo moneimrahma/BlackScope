@@ -9,6 +9,24 @@ blackscope doctor
 blackscope rehearse
 ```
 
+## Check your own code
+
+```sh
+blackscope check DIRECTORY --confirm-permission
+blackscope crypto show ID
+```
+
+`check` reads the code in one directory and says which cryptography a large quantum
+computer could break or that is weak today, what to use instead and in which order.
+`--confirm-permission` states that you own the code or may review it. Nothing in the
+directory is run or changed, and no network is used. `check` ends with what was found,
+what to do first, what was not examined and where the private report is. `--json`
+prints the whole report instead. `--delete-by TIME` sets when your use ends, 30 days
+from now if you leave it out.
+
+`crypto scan` is the cryptography part of `check` alone. `crypto show` prints a saved
+summary again. The exit code is 0 for a finished scan, whatever it found.
+
 ## Find your place
 
 ```sh
@@ -30,6 +48,7 @@ and findings are left out. Record IDs are still private.
 | no result, attempt spent | The one permitted request was used and gave no evidence. |
 | NEEDS RECOVERY | A command was interrupted. Use `recover`. |
 | DELETE DUE | Permission ended or was withdrawn. Inspect, then delete by hand. |
+| places to change, places to look at, scan saved | A record of [your code](#check-your-own-code). |
 | open findings, no open findings | A record of [imported findings](findings.md), counted by state. |
 | other kind of record | Another version keeps it. Not checked here. |
 | report cannot be checked | The evidence is sound. The saved report was changed or written by another version. |
@@ -41,6 +60,8 @@ and findings are left out. Record IDs are still private.
 - **stdout** carries the result only: an ID, a fingerprint, JSON or one sentence.
 - **stderr** carries messages and refusals. Progress, next-step hints and color
   appear only when it is a terminal. Set `NO_COLOR` to any value to turn color off.
+- `status` also names temporary folders that a killed `check` left behind, with the
+  command that removes them. It removes nothing itself.
 - `status` and `doctor` accept `--json`. Their `schema` field names the format.
 
 | Code | Meaning |
@@ -75,6 +96,7 @@ changes. If recovery is itself interrupted, run it again.
 | `approve` | An approval without a draft | Removes the approval. Approve again only if consent still stands. |
 | `revoke` | A withdrawal that was not put in place | Records the withdrawal if it was fully written. Otherwise the record is still active: run `revoke` again. |
 | `delete` | Some files behind the deletion marker | Removes the rest. The ID stays reserved. |
+| `check`, `crypto scan` | A report whose record was not completed | Removes the unfinished report. Run the scan again. |
 | `rehearse` | One or two records in any state above | Each record is settled alone. Start a new rehearsal. |
 
 Any interrupted save can also leave a temporary file. Recovery names it, removes it
@@ -109,10 +131,10 @@ blackscope delete ID --confirm-delete ID --inventory-sha256 SHA256 --unverified
 BlackScope then checks only that every file name is one it uses and that each is a
 private regular file of yours with no links. It also looks for record IDs in the
 files. If any file names another record, nothing can be deleted under this ID, with
-any option. The output says `"verified": false`, `named_by` lists the files that
-name this record, and the fingerprint does not work without `--unverified`. Such a
-record still cannot be approved. Files with other names are never deleted: move them
-out first.
+any option, and `recover` and `findings export` refuse too. The output says
+`"verified": false`, `named_by` lists the files that name this record, and the
+fingerprint does not work without `--unverified`. Such a record still cannot be
+approved. Files with other names are never deleted: move them out first.
 
 If no file names a record, BlackScope cannot tell which one it is. It refuses, lists
 the files and asks you to look at them. If they are yours to delete, add
