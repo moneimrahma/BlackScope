@@ -125,6 +125,10 @@ SOURCES = {
         "Handlebars, compilation",
         "https://handlebarsjs.com/api-reference/compilation.html",
     ),
+    "fast-xml-parser": (
+        "fast-xml-parser",
+        "https://github.com/NaturalIntelligence/fast-xml-parser",
+    ),
     "js-yaml": (
         "js-yaml, move from version 4 to 5",
         "https://github.com/nodeca/js-yaml/blob/master/docs/migrate_v4_to_v5.md",
@@ -544,6 +548,15 @@ window.location.assign(localTarget(new URLSearchParams(window.location.search).g
             "mdn-location",
         ),
         "javascript": fix(TARGET, LOCAL_TARGET, "mdn-can-parse"),
+    },
+    "close-xml-parser": {
+        "javascript": fix(
+            "Read the text with a parser that loads nothing from other places, such as fast-xml-parser. In libxmljs, do not set noent, dtdload or dtdvalid to true.",
+            """\
+import { XMLParser } from 'fast-xml-parser';
+const data = new XMLParser({ processEntities: false }).parse(text);""",
+            "fast-xml-parser",
+        ),
     },
     "replace-unsafe-loader": {
         "js-yaml": fix(
