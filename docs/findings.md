@@ -85,7 +85,8 @@ and this one permits no collection.
 Input can be SARIF 2.1.0 or BlackScope findings JSON. The second is described by
 [a JSON Schema](findings-import.schema.json) and
 [an example](../examples/findings/review.json). If one finding is invalid nothing
-is imported, and the message gives its position, such as `findings[2]`.
+is imported, and the message gives its position, such as `Finding 2` for the
+second one.
 
 | Limit | Value |
 | --- | --- |

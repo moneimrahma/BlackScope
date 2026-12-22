@@ -120,6 +120,13 @@ class Parser(argparse.ArgumentParser):
     def format_help(self):
         return self.overview.text(self.prog) if self.overview else super().format_help()
 
+    def _print_message(self, message, file=None):
+        """Help that cannot be delivered fails like any other lost result."""
+        if message and file is sys.stdout:
+            result(message)
+        else:
+            super()._print_message(message, file)
+
     def error(self, message):
         raise Usage(self._safe(message), f"{self.prog} --help")
 

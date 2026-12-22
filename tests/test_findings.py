@@ -427,23 +427,23 @@ class Privacy(Findings):
         before = self.bytes()
         canary = "CANARY"
         for reason, document in (
-            ("findings[1]: finding has an unknown field", native({}, {canary: canary})),
-            ("findings[1]: severity must be", native({}, {"severity": canary})),
-            ("findings[1]: title must be text", native({}, {"title": [canary]})),
-            ("findings[1]: title must not be blank", native({}, {"title": "\u200b"})),
+            ("Finding 2: finding has an unknown field", native({}, {canary: canary})),
+            ("Finding 2: severity must be", native({}, {"severity": canary})),
+            ("Finding 2: title must be text", native({}, {"title": [canary]})),
+            ("Finding 2: title must not be blank", native({}, {"title": "\u200b"})),
             (
-                "findings[0]: description is longer",
+                "Finding 1: description is longer",
                 native({"description": canary * 9000}),
             ),
             (
-                "findings[0]: claims must be true or false",
+                "Finding 1: claims must be true or false",
                 native({"claims": {"fixed": canary}}),
             ),
             (
-                "runs[0].results[1]: level is not supported",
+                "Run 1, result 2: level is not supported",
                 sarif([result(), result(level=canary)]),
             ),
-            ("runs[0].results[0]: startLine must be", sarif([result(line=canary)])),
+            ("Run 1, result 1: startLine must be", sarif([result(line=canary)])),
             ("only SARIF version 2.1.0", {"version": canary, "runs": []}),
             ("Expected SARIF 2.1.0", {canary: canary}),
         ):
@@ -456,7 +456,7 @@ class Privacy(Findings):
         repeated = text.replace('"title"', '"severity": "low", "title"')
         for reason, raw in (
             (
-                "findings[1]: repeated field name",
+                "Finding 2: repeated field name",
                 text[: text.rindex('"title"')].encode()
                 + b'"severity": "low", '
                 + text[text.rindex('"title"') :].encode(),

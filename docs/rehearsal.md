@@ -1,8 +1,10 @@
 # One-command application rehearsal
 
 After [installing](install.md), run `blackscope rehearse`, or the
-[tutorial](tutorial.md), which includes it. The command starts and stops both workers, prints the private
-comparison as JSON and lists report paths on stderr. Without a separate
+[tutorial](tutorial.md), which includes it. The command starts and stops both workers
+and lists the report paths on stderr. In a terminal it then names the command that
+compares them. When its output is piped or saved, it prints that private comparison
+as JSON. Without a separate
 `--approve-synthetic-outline` there is no approval or draft. No daemon, open
 port, browser or manual cleanup of services is required.
 

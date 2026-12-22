@@ -5,6 +5,7 @@ import os
 import pty
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -19,8 +20,8 @@ from blackscope import (
     cli,
     doctor,
     errors,
-    findings_suggest,
     guidance,
+    local_chat,
     policy,
     recovery,
     reporting,
@@ -480,10 +481,10 @@ class Messages(Home):
         self.assertEqual({r for r in found if errors.guidance(r) is None}, set())
 
     def test_a_refusal_keeps_its_explanation_after_the_delivery_note(self):
-        delivery = findings_suggest.Delivery()
-        for sent in (None, SimpleNamespace(sent=False), SimpleNamespace(sent=True)):
-            delivery.request = sent
-            for reason in ("Authorization revoked", findings_suggest.UNCHECKED):
+        delivery = local_chat.Delivery()
+        for sent in (False, True):
+            delivery.sent = sent
+            for reason in ("Authorization revoked", local_chat.UNCHECKED):
                 self.assertIsNotNone(errors.guidance(reason))
                 self.assertEqual(
                     errors.guidance(delivery.after(reason)), errors.guidance(reason)
@@ -653,13 +654,13 @@ class Terminal(Home):
         env = {k: v for k, v in os.environ.items() if k != "NO_COLOR"}
         return env | {"TERM": "xterm", "PYTHONPATH": str(ROOT)} | extra
 
-    def terminal(self, *args, **extra):
-        """Run with stderr on a real terminal and stdout in a pipe."""
+    def terminal(self, *args, both=False, **extra):
+        """Run with stderr on a real terminal and stdout in a pipe or there too."""
         master, slave = pty.openpty()
         try:
             process = subprocess.Popen(
                 self.command(*args),
-                stdout=subprocess.PIPE,
+                stdout=slave if both else subprocess.PIPE,
                 stderr=slave,
                 env=self.environment(**extra),
             )
@@ -676,7 +677,7 @@ class Terminal(Home):
             out = process.communicate(timeout=30)[0]
         finally:
             os.close(master)
-        return process.returncode, out.decode(), text.decode()
+        return process.returncode, (out or b"").decode(), text.decode()
 
     def test_progress_and_color_only_on_a_terminal(self):
         code, out, err = self.terminal("rehearse")
@@ -696,6 +697,56 @@ class Terminal(Home):
         self.assertNotIn(b"... ", done.stderr)
         self.assertNotIn(b"Next:", done.stderr)
         self.assertNotIn(b"\x1b", done.stdout + done.stderr)
+
+    def test_a_person_gets_the_next_command_instead_of_json(self):
+        code, _, text = self.terminal("rehearse", both=True)
+        self.assertEqual(code, 0)
+        self.assertNotIn("{", text)
+        command = text[text.index("blackscope compare ") :].split()[1:4]
+        self.assertEqual(self.call(*command)[0], 0)
+
+    def test_findings_list_names_its_columns_for_people_only(self):
+        for name in ("permission.json", "review.json"):
+            (self.home / name).write_bytes(
+                (ROOT / "examples/findings" / name).read_bytes()
+            )
+            (self.home / name).chmod(0o600)
+        grant = ("--authorization", self.home / "permission.json")
+        key = self.call("findings", "init", *grant)[1].strip()
+        listing = ("findings", "list", key)
+        self.assertNotIn("Item  ", self.terminal(*listing, both=True)[2])
+        self.call("findings", "import", key, self.home / "review.json")
+        text = self.terminal(*listing, both=True, NO_COLOR="1")[2].splitlines()
+        self.assertTrue(text[0].startswith("Item  "), text)
+        self.assertEqual(text[0].index("State"), text[2].index("external-report"))
+        self.assertNotIn("Item  ", self.terminal(*listing)[1])
+
+    def test_help_that_cannot_be_delivered_is_a_lost_result(self):
+        for args in (["--help"], ["--version"], ["findings", "list", "--help"]):
+            with self.subTest(args=args), open("/dev/full", "w") as full:
+                done = subprocess.run(
+                    self.command(*args),
+                    stdout=full,
+                    stderr=subprocess.PIPE,
+                    env=self.environment(),
+                )
+                self.assertEqual(done.returncode, 3)
+                self.assertIn(b"could not be written", done.stderr)
+                self.assertNotIn(b"Exception", done.stderr)
+
+    def test_ctrl_c_while_starting_prints_no_traceback(self):
+        (self.home / "difflib.py").write_text(
+            "import os, signal, time\n"
+            "os.kill(os.getpid(), signal.SIGINT)\n"
+            "time.sleep(5)\n"
+        )
+        done = subprocess.run(
+            self.command("status"),
+            capture_output=True,
+            env=self.environment(PYTHONPATH=f"{self.home}:{ROOT}"),
+            timeout=30,
+        )
+        self.assertEqual((done.returncode, done.stderr), (-signal.SIGINT, b""))
 
     def test_lost_result_is_reported_and_can_be_found_again(self):
         key = self.demo()
