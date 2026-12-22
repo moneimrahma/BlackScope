@@ -6,6 +6,7 @@ that language what the call means. Nothing is imported, run or evaluated: the on
 arithmetic is on small whole numbers and short strings that are written in the file.
 """
 
+import re
 from collections import deque
 from dataclasses import dataclass, field, replace
 from itertools import takewhile
@@ -28,6 +29,9 @@ MAX_GIVEN = 1000
 MAX_PASSES = 40
 MAX_REPEATS = 12
 MAX_LASTS = 3
+# A list such as DES-CBC3-SHA:AES128-SHA, or DES/ECB. It still names the same if unknown
+# text is added, but sha can become sha512.
+NAMES_MORE = re.compile(r"[:,;/\s]|-[A-Za-z]")
 MAX_ROUNDS = 3
 MAX_EARLY = 6
 MAX_SCOPES = 40
@@ -148,6 +152,21 @@ class Assign(Node):
     declares: bool = False
     # Only a type is written here, so what the name already holds stays.
     keeps: bool = False
+
+
+@dataclass(slots=True, eq=False)
+class Adjust(Node):
+    """A value is changed in place, as in bits -= 1024.
+
+    operator is one of Join, or anything else if the result is not worked out. after: the
+    expression has the value from before, as in bits++.
+    """
+
+    target: Node = None
+    operator: str = ""
+    value: Node = None
+    after: bool = False
+    declares: bool = False
 
 
 @dataclass(slots=True, eq=False)
@@ -695,6 +714,7 @@ class Flow:
         self.problem = None
         # Constants, and the algorithms that texts name.
         self.literals, self.spoken = {}, {}
+        self.fixed = set()
         self._clear()
         self.handlers = {
             Const: self._const,
@@ -711,6 +731,7 @@ class Flow:
             Function: self._function,
             Class: self._class,
             Assign: self._assign,
+            Adjust: self._adjust,
             Import: self._import,
             Block: self._block,
             Outward: self._outward,
@@ -1995,6 +2016,39 @@ class Flow:
         self._store(node.target, value, node)
         return value
 
+    def _adjust(self, node):
+        """Work out a change of a value that is written in the same function.
+
+        Any other number or text becomes unknown. What is in a list or a table stays, and
+        so does an object of a library, such as a set of flags.
+        """
+        old, part = self.value(node.target), self.value(node.value)
+        plain = [option for option in options(old) if isinstance(option, Lit)]
+        if self.loops and node.value is None:
+            # A counter. Its first value stays, but names[i++] can be any entry.
+            return None if node.after and plain else old
+        if not plain:
+            return old
+        kept = [option for option in options(old) if not isinstance(option, Lit)]
+        if self._written(node.target, old) and id(part) in self.fixed:
+            kept.append(self._combined(node.operator, [old.value, part.value]))
+        elif node.operator == "+":
+            texts = [option for option in plain if isinstance(option.value, str)]
+            kept += [option for option in texts if NAMES_MORE.search(option.value)]
+        for option in plain:
+            if option.place and option not in kept:
+                self._mention(option, option.place)
+        value = merged(*kept)
+        self._store(node.target, value, node)
+        return old if node.after else value
+
+    def _written(self, target, value):
+        """Whether a name of this function has a value that is written in it."""
+        if self.loops or id(value) not in self.fixed or not isinstance(target, Name):
+            return False
+        here = any(target.name in scope for scope in self.scopes[self.base :])
+        return here and target.name not in self.outer
+
     def _store(self, target, value, node):
         if isinstance(target, Name):
             self._store_name(target.name, value, node.declares)
@@ -2196,6 +2250,7 @@ class Flow:
         found = self.literals.get(id(node))
         if found is None:
             found = self.literals[id(node)] = Lit(node.value)
+            self.fixed.add(id(found))
         return found
 
     def _name(self, node):
@@ -2313,7 +2368,11 @@ class Flow:
     def _join(self, node):
         values = [self.value(item) for item in node.items]
         literals = [v.value if isinstance(v, Lit) else None for v in values]
-        if node.operator == "+" and all(isinstance(v, str) for v in literals):
+        return self._combined(node.operator, literals)
+
+    @staticmethod
+    def _combined(operator, literals):
+        if operator == "+" and all(isinstance(v, str) for v in literals):
             if sum(map(len, literals)) <= MAX_TEXT:
                 return Lit("".join(literals))
             return None
@@ -2321,16 +2380,18 @@ class Flow:
             type(v) is int and 0 <= v < MAX_NUMBER for v in literals
         ):
             return None
+        if operator not in ("+", "*", "-", "<<"):
+            return None
         total = literals[0]
         for number in literals[1:]:
-            if node.operator == "<<":
+            if operator == "<<":
                 total = total << number if number < 32 else MAX_NUMBER
             else:
                 total = {
                     "+": total + number,
                     "*": total * number,
                     "-": total - number,
-                }[node.operator]
+                }[operator]
             if not 0 <= total < MAX_NUMBER:
                 return None
         return Lit(total)

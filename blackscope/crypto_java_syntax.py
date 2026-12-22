@@ -12,6 +12,7 @@ from collections import Counter, defaultdict
 
 from .crypto_analysis import BROKEN, COMPLEX, NESTED
 from .crypto_flow import (
+    Adjust,
     Assign,
     Attr,
     Block,
@@ -1387,7 +1388,7 @@ class Reader:
             if sign == "+=" and isinstance(node, Name) and value:
                 value = Call(func=Name(name=CONCAT), args=[node, value])
                 return Assign(*self.place(place), node, value)
-            return Other(items=[item for item in (node, value) if item])
+            return Adjust(*self.place(place), node, sign[:-1], value)
         return node
 
     def operator(self, end):
@@ -1519,12 +1520,12 @@ class Reader:
         return None
 
     def unary(self, end):
-        casts, signs = [], False
+        casts, signs, changes = [], False, False
         node = None
         while self.at < end:
             text = self.text()
             if self.kinds[self.at] == "o" and text in ("+", "-", "!", "~", "++", "--"):
-                signs = True
+                signs, changes = True, text in ("++", "--")
                 self.at += 1
             elif text == "(" and not self.is_lambda(self.at, end):
                 cast = self.cast(end)
@@ -1541,6 +1542,7 @@ class Reader:
             self.fail()
             return None
         if signs:
+            node = Adjust(target=node) if changes else node
             return Other(items=[self.quiet(node)])
         return self.typed(node, *casts[0]) if casts else node
 
@@ -1731,7 +1733,7 @@ class Reader:
                 self.at = self.angle[self.at] + 1
             elif text in ("++", "--"):
                 self.at += 1
-                node = Other(items=[self.quiet(node)])
+                node = Adjust(target=node, after=True)
             else:
                 break
         return node

@@ -140,7 +140,9 @@ the assistant to ask you before it changes a protocol, stored data, keys or a de
 
 The [findings workflow](findings.md) records who confirmed a result, who fixed it and who
 checked it. Create a findings record with your own
-[permission file](findings.md#prepare-your-own-files), then import the results:
+[permission file](findings.md#prepare-your-own-files), then import the results. Only you may
+have access to the permission file: run `chmod 600 permission.json` first, or `init` refuses
+it.
 
 ```sh
 blackscope findings init --authorization permission.json
@@ -217,13 +219,23 @@ A weak value **can be missed**, or a stronger one named in its place, when:
 - a function gets the same object twice, under two names. It changes the object through one
   name and reads it through the other.
 - one entry of a list is replaced, as in `sizes[0] = 1024`.
+- a loop counts through a list, as in `for (int i = 0; i < sizes.length; i++)`, and uses
+  `sizes[i]`. Often only the first entry is named. For a weak size further down there is no
+  sign at all, for a weak algorithm often only a hint.
+- a branch, a loop or another function changes a size in place, as in `bits -= 1024`, or the
+  size belongs to a class, as in `Settings.bits -= 1024`, or a Java enum or record changes it
+  in its constructor. The size from before can be named.
 - a loop replaces an object with a copy of itself, and the copy is then changed through a
   second name.
 - a variable of the whole file is weak at first, is used through a function, and is set to a
   strong value later in the file. Often only a hint is left.
+- a TLS cipher list in the code names a full suite that does not say RSA although it signs
+  with it, such as `ECDHE-ARIA128-GCM-SHA256`. The report then leaves out the RSA signature.
 
 A weak value **can be reported although it is not used** when:
 
+- a TLS cipher list in the code names a suite and removes it again, as `!kRSA` does. The
+  report can still list the key exchange or signature of that suite.
 - a loop goes through a list of objects. The values of all of them count, also of those that
   the loop skips.
 - a value passes through a chain of several functions and objects before it is used. An

@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 
 from .crypto_analysis import BROKEN, NESTED
 from .crypto_flow import (
+    Adjust,
     Assign,
     Attr,
     Block,
@@ -1307,11 +1308,11 @@ class Reader:
 
     def operand(self, end, keys=True):
         """Marks in front, a value, and what is called or read on it."""
-        what, plain = self.what, True
+        what, plain, changes = self.what, True, False
         while self.i < end:
             word = what[self.i]
             if word in PREFIXES and what[self.i + 1] not in (",", ")", ":", "=>"):
-                plain = False
+                plain, changes = False, word in ("++", "--")
             elif word == "<" and self.i in self.angles and self.holds_types(self.i):
                 self.i = self.angle_end(self.i) - 1  # <Type>value
             elif word != "await" or what[self.i + 1] in (",", ")", ";", "=>", "."):
@@ -1322,6 +1323,8 @@ class Reader:
             return Other()
         first = self.i
         node = self.chain(self.primary(end), first, end, keys=keys)
+        if changes:
+            node = self.low(Adjust(target=node), self.height + 1)
         return (
             node
             if plain
@@ -1428,7 +1431,7 @@ class Reader:
                 self.i = self.angle_end(i)
             elif word in ("++", "--") and not self.fresh[i]:
                 self.i += 1
-                node = self.other([node], height)
+                node = self.low(Adjust(target=node, after=True), height + 1)
             else:
                 break
         return node
