@@ -538,6 +538,8 @@ def connect(project):
             facts.append("read-only")
         if result.rule == access.ROLE and result.severity == access.HIGH:
             facts.append("changes-rights")
+        if result.strength == 2 and question == result.question:
+            facts.append("others-ask")
         start = result.steps[0][0] if result.steps else result.place
         yield Weakness(
             result.rule,

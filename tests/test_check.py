@@ -58,6 +58,7 @@ class Lines:
             for number, line in enumerate(lines, 1):
                 line, _, ask = line.partition("? ")
                 certainty, rule, subject = (line + "  ").split(" ", 2)
+                strong, certainty = certainty.endswith("+"), certainty.rstrip("+")
                 yield Weakness(
                     rule,
                     path,
@@ -72,6 +73,7 @@ class Lines:
                     if certainty == CHECK
                     else None,
                     subject=subject.strip() or None,
+                    facts=("others-ask",) if strong else (),
                     key=str(number),
                 )
 
@@ -215,6 +217,26 @@ class Reading(Checked):
         shown = self.show(report)
         self.assertIn("in.fictional:3  Input: a field of the form", shown)
         self.assertIn("a.fictional:3  Input reaches the fictional place", shown)
+
+    def test_the_strongest_question_comes_first(self):
+        self.write(
+            "a.fictional",
+            "check missing-owner-check? May everybody?\n"
+            "check missing-sign-in-check? Is it open?\n"
+            "check+ missing-owner-check? Whose is it?\n"
+            "check+ missing-sign-in-check? Who may come?\n",
+        )
+        report = self.scan()
+        shown = self.show(report)
+        expected = (
+            "1. HIGH: Who may come?",
+            "2. MEDIUM: Whose is it?",
+            "3. MEDIUM: Is it open?",
+            "4. LOW: May everybody?",
+        )
+        places = [shown.index(line) for line in expected]
+        self.assertEqual(places, sorted(places))
+        self.assertIn("Severity high: Other routes ask before", self.text(report))
 
     def test_many_packages_are_one_line(self):
         rule = "known-vulnerable-dependency"

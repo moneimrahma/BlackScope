@@ -53,7 +53,8 @@ PERSONAL = frozenset(
 OPEN = frozenset(
     "product post article category tag blog page faq event menu recipe country currency "
     "city language locale plan price feature banner review rating testimonial announcement "
-    "changelog release job course lesson movie book song sitemap feed template".split()
+    "changelog release job course lesson movie book song sitemap feed template "
+    "public published".split()
 )
 # Routes that work before anybody is signed in.
 PUBLIC = frozenset(
@@ -102,7 +103,7 @@ class Operation:
     decide who may do this, as with a Supabase client that acts for the visitor. Without
     asked, a neighbour that compares the owner is found by the model alone. by_name: the
     record is chosen by a name that everybody knows, such as a username. shown: only what
-    is published is looked for, or whoever has a code.
+    is published is read, or the visitor has to know a code.
     """
 
     kind: str
@@ -172,7 +173,9 @@ class Facts:
 class Result:
     """rule: one of CLASSES. place: where to look first. steps: (Place, fixed text) in the
     order in which the request goes. reason: a fixed word for the recommendation. question:
-    what a person has to answer, only with CHECK. Nothing in it is text from the code."""
+    what a person has to answer, only with CHECK. strength: 2 if other routes ask before they
+    touch the same records, 1 if something else speaks for a check here, 0 if nothing does.
+    Nothing in it is text from the code."""
 
     rule: str
     certainty: str
@@ -185,6 +188,7 @@ class Result:
     test: bool = False
     steps: tuple = ()
     question: str | None = None
+    strength: int = 0
 
 
 MESSAGES = {
@@ -263,7 +267,15 @@ def _named(facts):
 
 
 def _result(
-    rule, certainty, severity, facts, reason, place=None, steps=(), question=None
+    rule,
+    certainty,
+    severity,
+    facts,
+    reason,
+    place=None,
+    steps=(),
+    question=None,
+    strength=0,
 ):
     return Result(
         rule,
@@ -277,6 +289,7 @@ def _result(
         facts.test,
         ((facts.place, ENTRY), *steps),
         question if certainty == CHECK else None,
+        strength,
     )
 
 
@@ -297,7 +310,35 @@ def _guarded(routes):
     return found
 
 
-def _sign_in(facts, owned, has_sign_in, near=(), guarded=None):
+def _worth(facts, operation, level, asked, most):
+    """Whether it is worth a question that this happens without a sign-in.
+
+    asked: another route wants to know who it is before it touches the same records.
+    most: so do most of the routes beside this one.
+    """
+    clear = private(operation.model) == 2
+    own = clear or bool(PERSONAL.intersection(operation.model.split("_")))
+    if operation.kind == READ:
+        if operation.shown or operation.by_name or facts.handed or not level:
+            return False
+        # A page is often behind a check that stands elsewhere.
+        if clear:
+            return asked or facts.method != "PAGE"
+        return asked and (own or most and not private(operation.model))
+    if operation.kind == JOB:
+        return True
+    if facts.method in ("GET", "PAGE"):
+        # Reading a page may count, or keep something for later.
+        if operation.kind in (CREATE, UPDATE) and not clear:
+            return False
+        return operation.by_request
+    if operation.kind == CREATE:
+        # Orders, messages and accounts of people who are not signed in are common.
+        return own and asked and not signs_up(facts)
+    return bool(operation.by_request or level or operation.kind != UPDATE)
+
+
+def _sign_in(facts, owned, has_sign_in, near, guarded):
     if facts.signed or facts.role or facts.secret or facts.unsure or facts.verified:
         return None
     if is_webhook(facts):
@@ -305,12 +346,17 @@ def _sign_in(facts, owned, has_sign_in, near=(), guarded=None):
     if is_public(facts):
         return None
     best = None
+    checked = [f for f in near if f.signed or f.role or f.secret]
+    most = bool(checked) and 2 * len(checked) >= len(near)
     for operation in facts.operations:
         if operation.governed or operation.tied or operation.idle:
             continue
         if not operation.by_request and KEPT.intersection(operation.model.split("_")):
             continue  # part of signing in, or of keeping track
         level = private(operation.model, owned)
+        asked = bool(guarded.get(operation.model))
+        if not facts.ignored and not _worth(facts, operation, level, asked, most):
+            continue
         if operation.kind == READ:
             # An author is no reason to hide what was written.
             level = private(operation.model)
@@ -328,39 +374,35 @@ def _sign_in(facts, owned, has_sign_in, near=(), guarded=None):
             # Reading a page may tidy up, but then nobody chooses what is changed.
             if facts.method in ("GET", "PAGE"):
                 sure &= operation.by_request and (level or operation.kind != UPDATE)
-        if guarded is not None and not facts.ignored:
-            # Only another route that asks who it is before it touches the same records is
-            # proof on code that nobody has read, or one beside this one that writes.
-            # Whoever has the id of one record may be meant to see it, as with a booking,
-            # but a private record is not there for everybody to change.
-            proof = bool(guarded.get(operation.model, set()) - {facts.place})
-            if operation.kind == READ:
-                proof = proof and not operation.by_request
-            else:
-                chosen = operation.by_request and private(operation.model) == 2
-                chosen = chosen and facts.method not in ("GET", "PAGE")
-                proof = (
-                    proof
-                    or chosen
-                    or any(
-                        (f.signed or f.role or f.secret)
-                        and any(o.kind != READ for o in f.operations)
-                        for f in near
-                    )
+        # Another route that asks who it is before it touches the same records speaks for a
+        # check here, more than a private name does or one beside this one that writes.
+        # Whoever has the id of one record may be meant to see it, as with a booking.
+        same = bool(guarded.get(operation.model, set()) - {facts.place})
+        if operation.kind in (PROGRAM, FILE):
+            same = False
+            proof = len(checked) > 1 and most
+        elif operation.kind == READ:
+            same = proof = same and not operation.by_request
+        else:
+            chosen = operation.by_request and private(operation.model) == 2
+            chosen = chosen and facts.method not in ("GET", "PAGE")
+            same = same and bool(level)
+            proof = (
+                same
+                or bool(level)
+                and (
+                    chosen or any(o.kind != READ for f in checked for o in f.operations)
                 )
-            if operation.kind in (PROGRAM, FILE):
-                checked = [f for f in near if f.signed or f.role or f.secret]
-                proof = len(checked) > 1 and 2 * len(checked) >= len(near)
-            else:
-                proof = proof and bool(level)
-            sure = sure and proof and not facts.handed
-        sure = bool(sure and has_sign_in)
-        rank = not sure, ORDER[operation.kind]
+            )
+        sure = sure and has_sign_in
+        proof = proof and not facts.handed
+        strength = 0 if not (sure and proof) else 2 if same else 1
+        rank = -strength, not sure, ORDER[operation.kind]
         if best is None or rank < best[0]:
             best = rank, operation
     if best is None:
         return None
-    (guess, _), operation = best
+    (strength, guess, _), operation = best
     guess = guess or signs_up(facts) or any(o.tied for o in facts.operations)
     if operation.kind == READ and near:
         # Nothing here asks for a sign-in: these records may be meant for everybody.
@@ -373,7 +415,8 @@ def _sign_in(facts, owned, has_sign_in, near=(), guarded=None):
     )
     return _result(
         SIGN_IN,
-        CHECK if guess else FOUND,
+        # Only a check that is written and never runs is surely a mistake.
+        FOUND if facts.ignored and has_sign_in else CHECK,
         MEDIUM if operation.kind in (CREATE, JOB) else HIGH,
         facts,
         "check-without-effect"
@@ -389,6 +432,7 @@ def _sign_in(facts, owned, has_sign_in, near=(), guarded=None):
         else "reads-without-sign-in",
         steps=((operation.place, MESSAGES[operation.kind]),),
         question=question,
+        strength=0 if guess else -strength,
     )
 
 
@@ -436,22 +480,27 @@ def _owner(facts, owned, many, near, kept, foreign):
         sure |= around and writes and bool(others)
         if not sure and not (writes and level):
             continue
-        # Only this is proof on code that nobody has read: another route here ties the
-        # same records to the user. Who may read one is often wider than who may change it.
+        # Another route here ties the same records to the user. Who may read one is often
+        # wider than who may change it.
+        unknown = facts.distant and facts.method == "PAGE"
+        unknown = unknown or facts.handed and facts.partial
+        if unknown or many and not (owned or kept):
+            continue  # too much of this route is not known, or the app has one user
         proof = others and (writes or private(operation.model) == 2)
         proof = proof or kept.get((operation.model, "one"), set()) - {facts.place}
         yield _result(
             OWNER,
-            FOUND
-            if proof
-            and not (admin or facts.distant or facts.partial or operation.joined)
-            else CHECK,
+            CHECK,
             MEDIUM,
             facts,
             "reads-record-of-others" if not writes else "changes-record-of-others",
             operation.place,
             ((operation.place, MESSAGES[operation.kind]),),
             "May every signed-in user do this with every record?",
+            2
+            if proof
+            and not (admin or facts.distant or facts.partial or operation.joined)
+            else 0,
         )
 
 
@@ -461,8 +510,8 @@ def _alone(facts, near, asks):
     alike = [f for f in near if (f.method not in ("GET", "PAGE")) == writes]
     if len(asks) < 4 or 4 * len(asks) < 3 * len(near) or len(alike) < 2:
         return None
-    if not all(f.role for f in alike):
-        return None
+    if not all(f.role for f in alike) or facts.pattern in ("", "/"):
+        return None  # the first page is often meant for everybody
     return _result(
         ROLE,
         CHECK,
@@ -492,7 +541,13 @@ def _role(facts, near, owned):
         return None  # what is not understood here also stands in front of the others
     if not facts.signed and not facts.unsure:
         return None
-    acts = [o for o in facts.operations if not o.tied and not o.governed]
+    acts = [
+        o
+        for o in facts.operations
+        if not (
+            o.tied or o.governed or o.kind == JOB or o.kind == CREATE and facts.handed
+        )
+    ]
     if not acts:
         return _alone(facts, near, asks) if around and not facts.operations else None
     operation = min(acts, key=lambda o: ORDER[o.kind])
@@ -532,12 +587,12 @@ def _role(facts, near, owned):
         for o in facts.operations
     )
     # Adding something is often open to more people than changing it.
-    sure = sure and operation.kind != CREATE
+    if operation.kind == CREATE:
+        sure = operation.model in kept - mixed
     if around and not sure and (writes or private(operation.model) != 2):
         return None
     return _result(
         ROLE,
-        # A role of the routes beside it is a hint and no proof.
         CHECK,
         HIGH if writes and strong.intersection(operation.model.split("_")) else MEDIUM,
         facts,
@@ -547,6 +602,12 @@ def _role(facts, near, owned):
         "May every signed-in user do this, although the routes beside it need a role?"
         if around
         else "May every signed-in user use this address for administrators?",
+        2
+        if sure
+        and around
+        and operation.kind != CREATE
+        and operation.model in kept - mixed
+        else 0,
     )
 
 
@@ -561,10 +622,11 @@ def _beside(facts, near):
         or is_public(facts)
     ):
         return None
-    checked = [f for f in near if f.signed or f.role or f.unsure or f.secret]
-    if len(checked) < 3 or 4 * len(checked) < 3 * len(near):
+    # All others have the same check in front, and nothing here says what this one does.
+    checked = [f for f in near if f.signed or f.role or f.secret]
+    if len(checked) < 3 or len(checked) < len(near) or facts.operations or facts.handed:
         return None
-    if any(operation.governed for operation in facts.operations):
+    if not set.intersection(*(set(f.before) for f in near)) - set(facts.before):
         return None
     return _result(
         SIGN_IN,
@@ -685,9 +747,11 @@ def judge(routes, owned=(), has_sign_in=None, failed=None, foreign=()):
             failed.add(facts.place.path)
             continue
         for result in results:
-            if (facts.loose or facts.cut) and result.certainty == FOUND:
+            if facts.loose or facts.cut:
                 question = REACHED if facts.loose else UNREAD
-                result = replace(result, certainty=CHECK, question=question)
+                if result.certainty == FOUND or result.strength == 2:
+                    result = replace(result, certainty=CHECK, question=question)
+                result = replace(result, strength=0)
             key = result.rule, result.place
             shares = result.rule == SIGN_IN and result.severity == MEDIUM
             if result.certainty == CHECK and (shares or result.method == "PAGE"):
@@ -698,10 +762,8 @@ def judge(routes, owned=(), has_sign_in=None, failed=None, foreign=()):
                 # Without any sign-in the app is one question, not one a route.
                 key = result.rule, None
             known = found.get(key)
-            if known is None or (known.certainty, result.certainty) == (
-                CHECK,
-                FOUND,
-            ):
+            rank = result.certainty == FOUND, result.strength
+            if known is None or rank > (known.certainty == FOUND, known.strength):
                 found[key] = result
     place = lambda r: (r.place.path, r.place.line, r.place.column, r.rule)  # noqa: E731
     return sorted(found.values(), key=place)

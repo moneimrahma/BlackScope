@@ -57,7 +57,8 @@ from .crypto_javascript_reader import Other
 
 ENDS = re.compile(
     r"(?i)next|redirect|abort|not_?found|forbidden|unauthori[sz]ed|sendstatus|end|send|json|"
-    r"status|throw.*|reject|exit|permanent_?redirect|code|deny|fail|error"
+    r"status|throw.*|reject|exit|permanent_?redirect|code|deny|fail|error|"
+    r"(?:permission|access)_?denied"
 )
 MAX_CALLS = 24  # functions inside each other
 FEW_CALLS = 9  # the same in a project that takes long
@@ -109,7 +110,11 @@ DECIDES = re.compile(
 ADDRESSES = re.compile(
     "url_for|url_path_for|reverse|reverse_lazy|redirect|path|re_path"
 )
+LOOKS = re.compile("(?:is|has|can|may|was|check|verify)(?:_|[A-Z])")
 SEEN_BY_ALL = re.compile("(?i)public|published|approved|active|open")
+FOR_ALL = re.compile(
+    "(?i)(?:is_?)?(?:featured|published|public|visible|listed|approved)(?:_?at)?"
+)
 MAY = frozenset(
     "can may allow allows allowed permit permits permitted permission permissions authorize "
     "authorized authorise authorised enforce owns".split()
@@ -343,6 +348,7 @@ class Query:
     keys: frozenset = NOBODY  # fields that are looked for
     asked: frozenset = NOBODY  # names of what the visitor sent and is looked for
     own: bool = False  # the new record gets the user as its owner
+    shown: bool = False  # only what everybody may see is looked for
 
 
 @dataclass(slots=True, eq=False)
@@ -391,7 +397,7 @@ class Names:
 # Ways to answer a request instead of letting it on.
 REFUSES = re.compile(
     r"(?i)status|send_?status|send|json|end|redirect|code|throw|rewrite|respond|abort|"
-    r"unauthori[sz]ed|forbidden|deny"
+    r"unauthori[sz]ed|forbidden|deny|(?:permission|access)_?denied"
 )
 ON_REQUEST = ("request", "session")
 FLAGS = (
@@ -617,6 +623,37 @@ def asked(value):
 def fields_of(value):
     """The names of the fields in a condition."""
     return frozenset(key for key, _, _ in inside(value, 5) if key and not key.isdigit())
+
+
+def for_all(value):
+    """Whether a condition finds only what is published, and the visitor cannot say no."""
+    if value.kind in ("false", "null") or REQ in marks(value):
+        return False
+    said = [*(value.table or {}).items()]
+    if len(said) == 1 and (said[0][0] or "").lower() in ("not", "ne", "$ne"):
+        return said[0][1].kind in ("false", "null")
+    return all(for_all(one) for key, one in said if key in ("equals", "eq", "$eq"))
+
+
+def shown(value, name=None):
+    """{ where: { id, isPublic: true } }, but not { NOT: { isPublic: true } }."""
+    left = [(name, value, 0)]
+    while left:
+        key, one, depth = left.pop()
+        first, _, how = (key or "").partition("__")
+        if FOR_ALL.fullmatch(first):
+            if (
+                how == "isnull"
+                and one.kind == "false"
+                or how != "isnull"
+                and for_all(one)
+            ):
+                return True
+        elif one.text and SEEN_BY_ALL.fullmatch(one.text):
+            return True  # privacy="public"
+        elif depth < 4 and first.lower() not in ("not", "nor", "$nor", "or", "$or"):
+            left += [(k, v, depth + 1) for k, v in (one.table or {}).items()]
+    return False
 
 
 def everything(value):
@@ -1603,6 +1640,8 @@ class Flow:
             if REC in around and USER in known and RECORD_RAISES.fullmatch(name):
                 self.seen.owner = True
             if method is not None and isinstance(method.made, Function):
+                if not LOOKS.match(name):
+                    self.hands_on(base)  # trip.as_dict() shows the trip
                 known_as = Value(marks=marks(base) | {REC}, kind="row", path=(name,))
                 return self.enter(
                     replace(method, own=known_as), args, named, node, name
@@ -2407,7 +2446,7 @@ class Flow:
         self.note(query)
         return Value(query=query, path=(spelled,))
 
-    def filter(self, query, args, named, key=None):
+    def filter(self, query, args, named, key=None, without=False):
         for value in args:
             if isinstance(value.made, Function):
                 continue
@@ -2416,12 +2455,9 @@ class Flow:
             query.marks |= everything(value) | of_session(value)
             query.by_request |= by_request(value, key)
         query.keys |= frozenset(named)
-        if any(
-            one.text and SEEN_BY_ALL.fullmatch(one.text)
-            for value in (*args, *named.values())
-            for _, one, _ in inside(value, 3)
-        ):
-            query.keys |= {"public"}  # privacy="public"
+        if not without:
+            query.shown |= any(map(shown, args))
+            query.shown |= any(shown(value, name) for name, value in named.items())
         for name, value in named.items():
             query.asked |= asked(value)
             query.marks |= everything(value) | of_session(value)
@@ -2520,6 +2556,7 @@ class Flow:
                 wheres or rows,
                 named if name not in ("update", "create") else {},
                 "id" if name in BY_ID or name in ("pop", "delete", "has") else None,
+                name == "exclude",
             )
             for row in (*(wheres or rows), Value(table=named)):
                 self.columns(query.model, row)
@@ -2731,6 +2768,8 @@ def names_class(value):
 def _false(flow, node, names):
     if node.value is False:
         return Value(kind="false")
+    if node.value is None:
+        return Value(kind="null")
     return flow._const(node, names)
 
 

@@ -22,6 +22,7 @@ from .findings_export import escape
 from .guidance import many
 from .policy import stamp
 from .weakness import CHECK, FOUND, SEVERITIES
+from .weakness_recommend import OTHERS_ASK
 
 SCHEMA = "blackscope-check/1"
 LIMITS = (
@@ -242,12 +243,16 @@ def causes(report, certainty):
         held = [i for i in held if i["certainty"] == certainty and not i["test_code"]]
         if held:
             result.append((step, held))
-    order = {name: place for place, name in enumerate(SEVERITIES)}
     for _, held in result:
-        held.sort(key=lambda i: (order[i["severity"]], i["path"], i["line"]))
+        held.sort(key=lambda i: (*_rank(i), i["path"], i["line"]))
     # A cause can hold results of both kinds, so its rank is that of what is shown.
-    result.sort(key=lambda entry: order[entry[1][0]["severity"]])
+    result.sort(key=lambda entry: _rank(entry[1][0]))
     return _packages(result)
+
+
+def _rank(item):
+    """The most serious first, and among equal ones what other routes speak for."""
+    return SEVERITIES.index(item["severity"]), OTHERS_ASK not in item["facts"]
 
 
 def _packages(causes):
@@ -275,7 +280,7 @@ def questions(report):
     for _, held in causes(report, CHECK):
         for item in held:
             result.setdefault(item["question"], []).append(item)
-    return list(result.items())
+    return sorted(result.items(), key=lambda entry: min(map(_rank, entry[1])))
 
 
 def _count(levels):
@@ -418,7 +423,7 @@ def _to_ask(report):
     yield "Only a person can answer these:", "bold"
     for number, (question, held) in enumerate(asked[:QUESTIONS], 1):
         yield from textwrap.wrap(
-            f"{number}. {question}",
+            f"{number}. {held[0]['severity'].upper()}: {question}",
             WIDTH,
             initial_indent="  ",
             subsequent_indent="     ",

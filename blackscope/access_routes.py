@@ -112,9 +112,13 @@ RIGHTS = re.compile("(?i)admin|role|permission|superuser")
 REFLECTS = frozenset(("get", "getAll", "getAllAndOverride", "getAllAndMerge"))
 SHORT = re.compile("_?(?:id|Id|ID)$")
 HANDLES = re.compile("(?i)(?:user|local|nick|screen|display)_?name|handle|slug|nick")
-SHOWN = re.compile(
-    "(?i)(?:is_?)?(?:featured|published|public|visible|listed|approved)(?:_?at)?|"
-    "(?:[a-z_]+_)?code|[a-z]+Code|(?:share|invite|download)_?(?:key|id|hash)|(?:access|view)_?(?:key|hash)|[a-z_]*token|secret"
+SAYS_SO = re.compile(
+    "(?i).*(?:log_?in|sign_?in|auth|token|permission|role|admin|user)_?required|"
+    "(?:require|ensure)_?(?:log_?in|sign_?in|auth(?:entication)?|admin|user)|"
+    "is_?(?:authori[sz]ed|authenticated).*"
+)
+CODES = re.compile(
+    "(?i)(?:[a-z_]+_)?code|[a-z]+Code|(?:share|invite|download)_?(?:key|id|hash)|(?:access|view)_?(?:key|hash)|[a-z_]*token|secret"
 )
 PEOPLE = frozenset(("user", "account", "profile", "member", "person", "author"))
 KEYS = frozenset(("token", "key", "secret"))
@@ -310,13 +314,15 @@ def belongs(listed):
     """Which records belong to somebody who can sign in, and which to somebody else.
 
     A sale may have a customer who is only an entry in a list. A team counts if people
-    are in it.
+    are in it, by a list of members or by a field of the person who signs in.
     """
     known = {}
     for name, owned, person in listed:
         before = known.get(name, (set(), False))
         known[name] = before[0] | {*owned}, before[1] or person
-    joined = {w for owned, _ in known.values() if owned & DIRECT for w in owned}
+    joined = {
+        w for owned, person in known.values() if person or owned & DIRECT for w in owned
+    }
 
     def counts(word, depth=0):
         word = "organization" if word in ("org", "organisation") else word
@@ -2452,7 +2458,9 @@ class App:
                     query.asked,
                     query.model.rpartition("_")[2] in PEOPLE
                     and any(HANDLES.fullmatch(k.split("__")[0]) for k in query.keys),
-                    any(SHOWN.fullmatch(k.split("__")[0]) for k in query.keys),
+                    query.shown
+                    and query.kind == READ
+                    or any(CODES.fullmatch(k.split("__")[0]) for k in query.keys),
                 )
                 operation.idle = (
                     query.kind == READ
@@ -2514,6 +2522,10 @@ class App:
         facts.unsure |= seen.maybe and not facts.signed
         facts.verified, facts.ignored = seen.verified, entry.ignored
         facts.distant = entry.distant and not seen.signed
+        facts.before = tuple(last(g[0]) for g in guards if isinstance(g, tuple))
+        if not (facts.signed or facts.role or facts.secret):
+            # Its name says that it checks, but what it does was not understood.
+            facts.unsure |= any(SAYS_SO.fullmatch(name) for name in facts.before)
         facts.tokens = [
             (place, word)
             for place, word in seen.tokens.items()
@@ -2529,7 +2541,6 @@ class App:
         ]
         facts.addresses = [*seen.addresses.items()]
         facts.guards = [*seen.guards]
-        facts.before = tuple(last(g[0]) for g in guards if isinstance(g, tuple))
         home = self.homes.get(id(entry), (None,))[0]
         facts.group = repr(home) if home else entry.unit.path
         self.identified = self.identified or seen.identified
