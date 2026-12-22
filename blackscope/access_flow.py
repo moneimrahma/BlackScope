@@ -114,7 +114,7 @@ AUTH = re.compile(
     r"can_?access|bearer|token_?required|roles?_?required|user_?passes_?test).*"
 )
 DB_SESSION = re.compile(
-    r"(?i)(?:get|make|create|use|with|start)?_?(?:db|async|sync|sql|database)?_?session(?:_?(?:maker|local|factory))?|start_?session|session"
+    r"(?!getSession$)(?i:(?:get|make|create|use|with|start)?_?(?:db|async|sync|sql|database)?_?session(?:_?(?:maker|local|factory))?|start_?session|session)"
 )
 # get_permission, set_token: they are about rights and do not say that they check them.
 ABOUT_RIGHTS = re.compile(
@@ -1393,6 +1393,8 @@ class Flow:
             and not re.fullmatch("(?i).*(cookie|header|next|redirect|response).*", name)
         ):
             # Somebody else gets what shows who the visitor is, and may check it.
+            if re.search("(?i)b64|base64|atob", name):
+                return Value(marks=known, path=target.path)
             if re.fullmatch(
                 "(?i).*(?:user|session|token|auth|decode|decrypt|unseal|verify).*", name
             ):
@@ -1979,7 +1981,8 @@ class Flow:
         if name in LOOSE and not looks or not (spelled or made):
             return None
         if name in COUNTS:
-            return Value()
+            looked = frozenset().union(*map(everything, [*args, *named.values()]))
+            return self.counted(looked)
         if any(
             p
             in (
@@ -2046,7 +2049,15 @@ class Flow:
             query.marks |= everything(value)
             query.by_request |= by_request(value, name)
 
+    def counted(self, looked):
+        """How many records there are with this id that belong to this user."""
+        if {USER, REQ} <= looked:
+            self.seen.owner = True
+        return Value(marks=looked & {USER, REQ})
+
     def note(self, query):
+        if query.model.rpartition("_")[2] in ("form", "serializer", "validator"):
+            return
         if all(query is not known for known in self.seen.queries):
             self.seen.queries.append(query)
 
@@ -2058,11 +2069,12 @@ class Flow:
             and isinstance(node, Call)
             and not isinstance(node.func, Name)
         ):
-            if query.kind is None:
-                return Value()
-            if isinstance(node.func.base, Call):
-                query.model = ""  # only how many there are
-                return Value()
+            # Only how many there are. That can still be a check of the owner.
+            if query.kind is not None and isinstance(node.func.base, Call):
+                query.model = ""
+            if query.kind is None or not query.model:
+                looked = frozenset().union(*map(everything, [*args, *named.values()]))
+                return self.counted(marks(base) | looked)
         if base.kind == "sql":
             if args and name in QUERIES:
                 # prepare("... WHERE id = ? AND owner_id = ?").get(id, user)

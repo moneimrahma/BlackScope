@@ -221,6 +221,7 @@ class Entry:
     owner: bool = False
     extra: list = field(default_factory=list)  # queries that a base class makes
     given: dict | None = None
+    distant: bool = False
     loose: bool = False  # its router is in no app that the code shows
 
 
@@ -491,6 +492,7 @@ class App:
                     if self.runs_for(unit, pattern):
                         # What it checks is the same for every address.
                         self.middleware(entry, unit, name, pattern)
+                        entry.distant = entry.signed
                     return
 
     def runs_for(self, unit, pattern):
@@ -1155,7 +1157,7 @@ class App:
             if root is None:
                 continue
             prefix = (
-                text_of(root.args[0]) if isinstance(root, Call) and root.args else ""
+                first_text(root.args[0]) if isinstance(root, Call) and root.args else ""
             )
             own = Value(made=node, unit=unit, kind="object", path=(node.name or "",))
             for method in node.body:
@@ -1177,7 +1179,7 @@ class App:
                 if verb is None:
                     continue
                 pattern = (
-                    text_of(verb.args[0])
+                    first_text(verb.args[0])
                     if isinstance(verb, Call) and verb.args
                     else ""
                 )
@@ -2045,6 +2047,7 @@ class App:
         facts.secret, facts.owner = seen.secret, seen.owner or entry.owner
         facts.unsure = seen.unsure or entry.unsure
         facts.verified, facts.ignored = seen.verified, entry.ignored
+        facts.distant = entry.distant and not seen.signed
         facts.tokens = [
             (place, word)
             for place, word in seen.tokens.items()
@@ -2188,6 +2191,13 @@ class App:
 
     script = (next, express, nest)
     python = (decorated, django)
+
+
+def first_text(node):
+    """An address, or the first one of a list of addresses."""
+    while isinstance(node, Group) and node.items:
+        node = node.items[0]
+    return text_of(node)
 
 
 def empty(node):

@@ -1026,4 +1026,18 @@ export async function fetch(ctx) { ctx.body = await sdk.fetch(); }
 export async function destroy(ctx) { ctx.body = await sdk.destroy(ctx.params.id); }
 export async function find(ctx) { ctx.body = await sdk.find(ctx.params.id); }
 export async function users(ctx) { ctx.body = await sdk.users(ctx.params.id); }
+##### owner checked by a count|
+=== app/api/posts/[postId]/route.ts
+import { getServerSession } from "next-auth/next";
+import { db } from "@/lib/db";
+async function mayUse(postId: string) {
+  const session = await getServerSession(options);
+  const count = await db.post.count({ where: { id: postId, authorId: session?.user.id } });
+  return count > 0;
+}
+export async function DELETE(req: Request, { params }) {
+  if (!(await mayUse(params.postId))) return new Response(null, { status: 403 });
+  await db.post.delete({ where: { id: params.postId } });
+  return new Response(null, { status: 204 });
+}
 """

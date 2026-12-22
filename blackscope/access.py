@@ -66,6 +66,11 @@ PUBLIC = frozenset(
     "sitemap robots rss feed search trpc graphql mfa totp 2fa password invite "
     "invitation accept setup install onboarding".split()
 )
+SIGNING = frozenset(
+    "login logout signin signout signup register registration forgot reset recover verify "
+    "verification callback oauth oauth2 sso saml oidc authenticate authentication mfa totp "
+    "2fa otp magic activate activation".split()
+)
 JOINED = re.compile(r"(?i)sign-?_?(in|up|out)|log-?_?(in|out)")
 HOOK = frozenset(("webhook", "webhooks"))
 OWNERS = re.compile(
@@ -139,6 +144,7 @@ class Facts:
     addresses: list = field(default_factory=list)
     guards: list = field(default_factory=list)  # Places of the checks that were seen
     group: str = ""
+    distant: bool = False  # only a list of addresses says that a sign-in is needed
     before: tuple = ()  # names of what stands in front, to compare it with neighbours
 
 
@@ -305,6 +311,8 @@ def _sign_in(facts, owned, has_sign_in):
 def _owner(facts, owned, many=False):
     if not facts.signed or facts.owner or facts.role or facts.secret or facts.unsure:
         return
+    if SIGNING & {*words(facts.pattern), *words(facts.name)}:
+        return  # here people show who they are
     seen = set()
     for operation in sorted(facts.operations, key=lambda o: ORDER[o.kind]):
         if operation.governed or operation.tied or not operation.by_request:
@@ -323,7 +331,7 @@ def _owner(facts, owned, many=False):
         sure = operation.model in owned or not owned and mine and not many
         yield _result(
             OWNER,
-            FOUND if sure and not admin else CHECK,
+            FOUND if sure and not admin and not facts.distant else CHECK,
             MEDIUM,
             facts,
             "reads-record-of-others"
