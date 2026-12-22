@@ -24,7 +24,7 @@ SECRET, ROLE, PLAN, OWNER, MONEY, STATE = (
     "state",
 )
 STRING = KINDS[TEXT]
-MAX_MODELS = 20_000
+MAX_MODELS = 100_000
 MAX_FIELDS = 400
 WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
 
@@ -216,9 +216,11 @@ PRISMA_MAP = re.compile(r'@map\(\s*(?:name:\s*)?"([^"\n]{1,200})"')
 
 def prisma(path, text):
     result, place = [], _lines(text)
-    for block in PRISMA_BLOCK.finditer(text):
-        end = text.find("\n}", block.end())
-        body = text[block.end() : end if end >= 0 else len(text)]
+    blocks = list(islice(PRISMA_BLOCK.finditer(text), MAX_MODELS))
+    stops = [*(block.start() for block in blocks[1:]), len(text)]
+    for block, stop in zip(blocks, stops, strict=True):
+        end = text.find("\n}", block.end(), stop)
+        body = text[block.end() : end if end >= 0 else stop]
         line = place(block.start(2))
         name = block[2]
         model = Model(name, "prisma", path, line, {name, name[:1].lower() + name[1:]})

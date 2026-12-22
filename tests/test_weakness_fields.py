@@ -1082,7 +1082,7 @@ class Limits(Case):
     def test_many_tables(self):
         tables = "create table a (" * 20_000
         tables += ";\ncreate table people (id int, is_admin boolean);\n"
-        result = scan({"a.sql": tables})
+        result = scan({"a.sql": tables, "a.prisma": "model A {\n" * 40_000})
         self.assertEqual(result["files"]["skipped"], 0)
 
 
