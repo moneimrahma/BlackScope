@@ -1,43 +1,104 @@
 # Architecture
 
-The installed `blackscope` entry point calls `cli.main`. `workflow` coordinates
-the following modules locally:
+BlackScope is one Python package with no runtime dependencies and no service.
+Each command starts, reads or writes files under `~/.blackscope`, and exits.
 
-- `policy`: reject duplicate JSON keys, numbers, extra fields, non-boolean
-  controls, expired or unapproved records and destinations outside exact scope.
-- `storage`: check trusted home and per-ID directories (0700); stage and fsync
-  private files (0600), then link exclusively. No user-selectable output path.
-- `collection`: after a separate live grant and explicit confirmation, record
-  an attempt, check the entire DNS answer set, pin one IPv4 peer, verify TLS
-  and extract bounded metadata from one response. No raw data reaches reporting.
-- `assessment`: project a snapshot into allowed facts and apply a fixed
-  mapping. Each explicit `false` yields one observation per rule. A local
-  assessment ID plus rule identifies it for approval. `finding_id` hashes
-  the source, exact asset or resource and rule for comparison, not authorization.
-  Nothing can transition to independently verified.
-- `advisory`: validate a manual provider selection separately from reporting.
-  `interpretation` projects one eligible observation and validates an advisory
-  selection. Only explicit local consent enables `local_chat` (Unix socket).
-  No response can modify a finding, draft, approval or collector setting.
-- `reporting`: render Markdown from the same record as private JSON. Generate
-  the separate educational outline from a validated rule, not report text.
-- `retention`: validate sealed records at their historical times for private
-  inventory and confirmed deletion only. Retire the ID before unlinking.
+## What a command does
 
-New authorization envelopes add the assessment ID, input source, opening time
-and a SHA-256 consistency seal. Legacy v0.1 envelopes remain offline only.
-Live IDs derive from the unique grant reference, preventing local repeat
-initialization while the directory exists. The timestamped live attempt
-references the authorization; its digest and the exact resource are in evidence.
-The normalized evidence records its SHA-256, asset, source, UTC assessment
-time and supplied controls. A receipt holds the SHA-256 of the evidence file.
-Review rechecks the current authorization, evidence time, identity, scope,
-canonical encoding and both hashes. Approval regenerates the report, compares
-the stored pair and checks the submitted JSON fingerprint and four attestations.
-Approval records the time and report digest. A separate dated revocation marker
-blocks further use but not housekeeping. These records are not a signed consent ledger.
+1. `cli` parses the arguments. Mistakes are explained without repeating them.
+2. `recovery.activity` marks the command as running, so `recover` cannot act on
+   a record in use. It does not stop two other commands from running together.
+3. `workflow.validate` loads the stored permission and checks its seal, kind,
+   time window, withdrawal and retirement.
+4. The command does its work on typed facts. Text from outside is never treated
+   as an instruction.
+5. `workflow.revalidate` checks the permission again before each save and before
+   a result is printed.
+6. `errors` turns a refusal into what changed, why, and what to do next.
 
-CI and `scripts/` are development tools, not installed application code.
-Only the explicit `collect` path invokes public network code. Only the
-[isolated rehearsal](rehearsal.md) launches subprocesses: system OpenSSL
-and a one-shot Python worker. No shell, plugin or model process is started.
+## Where things live
+
+| Behavior | Module |
+| --- | --- |
+| Commands, help, exit codes | `cli`, `errors`, `console` |
+| Permission rules, strict JSON, time | `policy` |
+| Create, assess, collect, compare, report, approve, revoke | `workflow` |
+| Private folders and files | `storage` |
+| The one HTTPS request, and what is read from it | `collection`, `markers` |
+| Control catalog and observations | `assessment` |
+| Second check of every observation before use | `reviewer` |
+| Report wording, advice and teaching draft | `guidance`, `reporting` |
+| `findings` commands | `findings_cli` |
+| Read SARIF or JSON, remove secrets | `findings_import`, `findings_redact` |
+| Duplicates, evidence checks, states | `findings_dedup`, `findings_checks`, `findings_state` |
+| Findings history and exports | `findings_store`, `findings_export` |
+| `status`, `recover`, `retention` and `delete`, `doctor` | `status`, `recovery`, `retention`, `doctor` |
+| `explain`: manual exchange, local service | `advisory`; `interpretation`, `local_chat` |
+| Rehearsal and its confined fictional application | `rehearsal`, `_workshop` |
+| Toy states for the [benchmark](benchmark.md). No command uses it | `laboratory` |
+
+Only `collection` contacts a public network, and only for `collect`. Only
+`local_chat` connects to a local service, and only with `--confirm-local`.
+Only `rehearsal` and `doctor` start other programs: the system OpenSSL and an
+isolated Python process. There is no plugin loading, shell or bundled model.
+
+`scripts/`, `build_support/`, `tests/` and `evaluation/` are development tools
+and are not installed.
+
+## Which rule protects it, and which test proves it
+
+Each rule below was broken on purpose, one at a time. The named test then failed.
+
+| Rule | Enforced in | Test |
+| --- | --- | --- |
+| Permission has exact fields, an approved status and a time window | `policy.authorize` | `test_workflow`: `test_missing_or_invalid_authorization` |
+| Only listed assets, and exclusions win | `policy.scope` | `test_workflow`: `test_scope_exclusions_and_redirects` |
+| One kind of permission never works as another | `workflow.check_grant`, `policy.permit_findings` | `test_rehearsal`: `test_grants_are_disjoint`<br>`test_findings`: `test_other_permissions_do_not_allow_an_import` |
+| Withdrawal or expiry stops the next save and withholds output | `workflow.revalidate` | `test_workflow`: `test_withdrawal_between_report_writes_or_before_fingerprint` |
+| The HTTPS attempt is spent before the request | `workflow._capture` | `test_recovery`: `test_collect_never_repeats_the_request` |
+| Every DNS answer must be public | `collection.resolve` | `test_collection`: `test_denied_endpoints_and_mixed_answers` |
+| No redirects | `collection.headers` | `test_collection`: `test_unsafe_redirect_no_retry` |
+| Evidence matches its receipt and permission | `workflow._checked_result` | `test_workflow`: `test_missing_changed_or_swapped_evidence` |
+| Observations come only from recorded gaps and fixed wording | `reviewer.check_findings` | `test_review`: `test_independent_proposal_checks` |
+| Approval needs all four attestations and the current fingerprint | `workflow.approve` | `test_workflow`: `test_approval_requires_each_flag_and_current_report` |
+| A `private` permission never allows a teaching draft | `workflow.reviewed_report` | `test_workflow`: `test_private_only_forbids_even_explicit_approval` |
+| Local advice needs consent, and its answer is only a choice from a list | `interpretation.interpret` | `test_local_chat`: `test_no_connection_without_consent_and_eligible_review`<br>`test_local_chat`: `test_untrusted_answers_do_not_dispatch_or_change_state` |
+| Input files are yours and mode 0600. Records stay outside Git | `storage` | `test_workflow`: `test_operator_snapshot_requires_private_owner_and_mode`<br>`test_workflow`: `test_git_and_symlink_storage_denied` |
+| Recovery does only what was shown | `recovery.recover` | `test_recovery`: `test_plan_is_bound_to_the_record_and_waits_for_other_commands` |
+| Deletion matches the inspected inventory | `retention.delete` | `test_retention`: `test_confirmation_binds_one_current_inventory` |
+| `--unverified` covers only your own recognized files | `retention.unverified` | `test_cli`: `test_unverified_never_covers_the_wrong_record_or_unsafe_files` |
+| Imported text is redacted before it is stored | `findings_redact` | `test_findings`: `test_no_supported_class_survives_in_any_field` |
+| Only the documented state changes are possible | `findings_state.TRANSITIONS` | `test_findings`: `test_every_transition_and_every_refusal` |
+| Closing needs another name and new evidence | `findings_state` | `test_findings`: `test_example_from_import_to_independent_closure` |
+| Values that redaction made equal are never merged | `findings_dedup` | `test_findings_matching`: `test_redacted_matches_are_at_most_suspected` |
+| An edited or missing findings event blocks use | `findings_store._events` | `test_findings`: `test_changed_removed_or_reordered_history_blocks_use` |
+| Imported text cannot format an export | `findings_export.escape` | `test_findings`: `test_hostile_text_is_inert` |
+| Refusals and faults do not repeat input | `cli`, `errors` | `test_cli`: `test_bad_arguments_are_explained_without_repeating_them`<br>`test_cli`: `test_faults_hide_details_and_use_their_own_exit_code` |
+
+[CONTRIBUTING.md](../CONTRIBUTING.md#check-a-change) says how to run the tests.
+Known gaps are in [Limitations](limitations.md#what-the-tests-do-not-show).
+
+## What a record holds
+
+One folder per ID, mode 0700. Every file is mode 0600 and written once, except
+as noted.
+
+| File | Content |
+| --- | --- |
+| `authorization.json` | Permission, kind of record, opening time and a hash that seals them |
+| `attempt.json` | HTTPS and rehearsal only. Written before the request, so it stays spent |
+| `evidence.json`, `receipt.json` | Yes or no per control, bound to the permission; the evidence hash |
+| `report.json`, `report.md` | One result in two forms. The hash of the first is the fingerprint you approve |
+| `approval.json`, `education.md` | Attestations and the local draft |
+| `findings-event-NNNNNN.json` | One import or decision each, linked by hash |
+| `findings-head.json` | Last event, so a missing one is noticed. Replaced on each change |
+| `findings.json`, `.md`, `.sarif` | Exports. Replaced by the next export |
+| `revoked.json` | Withdrawal. Blocks everything except inspection and deletion |
+| `.retired` | Deletion began. The ID cannot be used again |
+
+A file is completed under a temporary name first. HTTPS record IDs come from the
+permission reference, so one permission cannot open two records in one home.
+Hashes find accidents and partial edits. They are not signatures: see the
+[threat model](threat-model.md).
+
+To add a command group, follow [the contributor notes](cli.md#for-contributors-adding-a-command-group).

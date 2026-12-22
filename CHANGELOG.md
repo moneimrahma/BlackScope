@@ -1,17 +1,36 @@
 # Changelog
 
-## Unreleased · review candidate
+## Unreleased · 0.3.0.dev0
 
-- File-based snapshots now require owner-only mode 0600. Authorization
-  checks cover paired writes, review and explanation. New receipts distinguish
-  simulated consent from operator attestations.
-- Inspect and manually delete a sealed inventory even after withdrawal or
-  expiry. Keep the retired ID. Deletion is neither atomic nor secure erasure.
-- Optional local advice sends one eligible observation and fixed choices to
-  a separately trusted Unix socket only with explicit confirmation. No model
-  is supplied. No change to public HTTPS collection or publication authority.
-- Import sanitized SARIF or BlackScope findings into a private record, review
-  evidence and duplicates, track remediation claims and independent closure, and
-  export JSON, Markdown and SARIF. See [the workflow](docs/findings.md).
-- Added confined fictional member-session tests, offline export checks and
-  allowlisted package builds. No external assessment or LLM validation.
+No version has been released. The [capability matrix](docs/capabilities.md) compares
+this with 0.2.0.dev0 (`5dd6e10`).
+
+**Added**
+
+- [Findings from elsewhere](docs/findings.md): import SARIF or JSON, redact, find
+  duplicates, record decisions, fixes and closure by another reviewer, and export.
+- [`status`, `recover` and `doctor`](docs/cli.md), `status` and `doctor` with `--json`.
+- `retention` and `delete`, also after permission ended. `--unverified` covers
+  your own records that this version cannot check.
+- `explain --provider local`: an optional choice by a local service you run. Sends one
+  observation, only with `--confirm-local`. No model is included.
+- Reports start with what matters, the first action and what was not checked. Each
+  finding says when it may not apply and how to check a change.
+- [Installer](docs/install.md) with upgrade, rollback, offline use and removal;
+  identical builds from one commit; dependency inventory; upgrade and advisory checks.
+- [Findings evaluation](docs/evaluation.md) with labels frozen before scoring.
+- Issue templates. CI on Python 3.12 to 3.15 and on OpenSSL 3.5.
+
+**Changed**
+
+- Snapshot files must belong to you and have mode 0600.
+- `report.json` has `"schema": "blackscope-report/2"`. Reports from 0.2.0 still work and
+  are not rewritten. 0.2.0 cannot approve or delete a record with a new report.
+- Refusals still exit with 2 and start with `Denied:`. More lines may follow. Faults and
+  lost output exit with 3, Ctrl-C with 130.
+- Permission is checked again before each save and before output.
+- Approvals of demo and rehearsal records are labeled as simulated.
+
+**Fixed**
+
+- The rehearsal application ends its TLS session properly, which OpenSSL 3.5 needs.
