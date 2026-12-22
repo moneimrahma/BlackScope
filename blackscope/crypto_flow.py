@@ -131,6 +131,8 @@ class Assign(Node):
     target: Node = None
     value: Node = None
     declares: bool = False
+    # Only a type is written here, so what the name already holds stays.
+    keeps: bool = False
 
 
 @dataclass(slots=True, eq=False)
@@ -225,10 +227,15 @@ class Local:
 
 
 @dataclass(slots=True, eq=False)
-class Ready:
-    """A function whose arguments are fixed already, so its result is known."""
+class Partial:
+    """A function that already has some arguments. It is looked at when it is called,
+    or at the end if no call was seen."""
 
-    result: object
+    function: object
+    node: Node
+    args: list
+    named: dict
+    places: dict
 
 
 @dataclass(slots=True, eq=False)
@@ -437,12 +444,15 @@ class Flow:
             self.again = False
             self.earlier, self.uses, self.later = self.uses, {}, deque()
             self.told, self.mentioned, self.picking = {}, {}, False
-            self.loose = {}
+            self.loose, self.partials = {}, {}
             self.scopes, self.type = [self.module], None
             self.branch, self.returns = 0, []
             self.statements(body)
             while self.later:
                 self._body(*self.later.popleft())
+            while self.partials:
+                _, function = self.partials.popitem()
+                self._apply(function, function.node, [], {}, {})
             for number, (option, node) in self.loose.items():
                 if number not in self.taken:
                     self.report(option.name, self.rules.bare[option.name], node)
@@ -603,6 +613,15 @@ class Flow:
         return found
 
     def _assign(self, node):
+        if node.keeps:
+            known = (
+                self.scopes[-1].get(node.target.name)
+                if isinstance(node.target, Name)
+                else self.value(node.target)
+            )
+            # An object made from the type is made again, for this pass.
+            if known is not None and not (isinstance(known, Thing) and known.typed):
+                return known
         value = self.value(node.value)
         if isinstance(node.value, (Const, Attr)):
             self._mention(value, node.value)
@@ -854,22 +873,7 @@ class Flow:
                 asked = Asked(self, node, node.func.name, None, args, named, places)
                 results.append(handler(asked))
         for option in options(func):
-            if isinstance(option, Ref):
-                results.append(self._library(option, node, args, named, places))
-            elif isinstance(option, Local):
-                self._given(option, args, named, node)
-                results.append(option.result)
-            elif isinstance(option, Ready):
-                results.append(option.result)
-            elif isinstance(option, Type):
-                start = next(
-                    (option.names.get(name) for name in self.rules.constructors), None
-                )
-                if isinstance(start, Local):
-                    self._given(start, args, named, node)
-                for name, value in named.items():
-                    option.names[name] = merged(value, option.names.get(name))
-                results.append(option)
+            results.append(self._apply(option, node, args, named, places))
         self.picking = outer
         for value, item in [
             *zip(args, node.args, strict=True),
@@ -877,6 +881,28 @@ class Flow:
         ]:
             self._loose_reference(value, item)
         return merged(*results)
+
+    def _apply(self, function, node, args, named, places):
+        if isinstance(function, Ref):
+            return self._library(function, node, args, named, places)
+        if isinstance(function, Partial):
+            self.partials.pop(id(function), None)
+            args, named = [*function.args, *args], {**function.named, **named}
+            places = {**function.places, **places}
+            return self._apply(function.function, function.node, args, named, places)
+        if isinstance(function, Local):
+            self._given(function, args, named, node)
+            return function.result
+        if isinstance(function, Type):
+            start = next(
+                (function.names.get(name) for name in self.rules.constructors), None
+            )
+            if isinstance(start, Local):
+                self._given(start, args, named, node)
+            for name, value in named.items():
+                function.names[name] = merged(value, function.names.get(name))
+            return function
+        return None
 
     def _library(self, function, node, args, named, places):
         self.mentioned.pop(id(function), None)
@@ -1033,18 +1059,18 @@ def key(algorithm, thing, *, bits=None, name=None, purpose=None):
 
 def bound(asked):
     """A function with its first arguments fixed, such as Python's partial."""
-    results = []
-    names = asked.named, asked.places
+    args, named, results = asked.args[1:], asked.named, []
+    places = {name: asked.places[name] for name in named}
     for option in options(asked.value(0)):
         asked.flow.taken[id(option)] = option
-        if len(asked.args) < 2 and not asked.named:
-            return option
-        if isinstance(option, Ref):
-            done = asked.flow._library(option, asked.node, asked.args[1:], *names)
-            results.append(Ready(done))
-        elif isinstance(option, Local):
-            asked.flow._given(option, asked.args[1:], asked.named, asked.node)
-            results.append(Ready(option.result))
+        if not args and not named:
+            results.append(option)
+            continue
+        if isinstance(option, Partial):
+            asked.flow.partials.pop(id(option), None)
+        found = Partial(option, asked.node, args, named, places)
+        asked.flow.partials[id(found)] = found
+        results.append(found)
     return merged(*results)
 
 

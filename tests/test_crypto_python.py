@@ -511,10 +511,53 @@ use(rsa.generate_private_key(65537, 2048))
                 partial(partial(hashlib.new, "md5"), b"")
                 partial(tag, "md5")
                 partial(hashlib.new)("sha1")
+                named = partial(hashlib.new, data=b"")
+                named("sha1")
+                quiet = partial(hashlib.md5, usedforsecurity=False)
+                quiet(b"")
+                loud = partial(hashlib.md5, usedforsecurity=False)
+                loud(b"", usedforsecurity=True)
                 """
             )[0],
-            [(7, "SHA-1"), (8, "MD5"), (9, "MD5"), (10, "SHA-1")],
+            [
+                *((7, "SHA-1"), (8, "MD5"), (9, "MD5"), (10, "SHA-1")),
+                *((11, "SHA-1"), (15, "MD5")),
+            ],
         )
+
+    def test_a_type_alone_keeps_the_value(self):
+        self.assertEqual(
+            self.told(
+                """
+                import hashlib, ssl
+                from hashlib import sha1
+                kind = "md5"
+                kind: str
+                hashlib.new(kind)
+                class Row:
+                    sha1: str
+                    context: ssl.SSLContext
+                    def go(self):
+                        self.sha1(b"")
+                        self.context: ssl.SSLContext
+                        self.context.set_ciphers("AES128-GCM-SHA256")
+                """
+            )[0],
+            [(6, "MD5"), (13, "RSA")],
+        )
+
+    def test_a_later_call_shows_the_kind_of_a_loaded_key(self):
+        load = "key = serialization.load_pem_private_key(data, None)\n"
+        calls = (
+            "key.sign(data, chosen, chosen)",
+            "key.decrypt(data, padding.PKCS1v15())",
+        )
+        for first, second in (calls, calls[::-1]):
+            found = scan(f"{PYCA}{load}{first}\n{second}\n")[0]
+            self.assertEqual(
+                found,
+                [(6, "RSA", ["quantum-vulnerable"], "key-exchange-or-encryption")],
+            )
 
     def test_a_key_for_two_purposes_says_so(self):
         for body in ("key.sign(*a)\nkey.decrypt(*b)", "key.decrypt(*b)\nkey.sign(*a)"):
