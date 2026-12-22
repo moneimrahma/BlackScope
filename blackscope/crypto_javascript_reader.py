@@ -394,6 +394,8 @@ class Reader:
             target = waiting.pop()
             if isinstance(target, Name):
                 self.wide.append(target.name)
+            elif isinstance(target, Assign):
+                waiting.append(target.target)
             elif isinstance(target, Table):
                 waiting += [item for _, item in target.pairs]
             elif isinstance(target, Group):
@@ -449,17 +451,20 @@ class Reader:
             if isinstance(node.key.value, str):
                 return Attr(node.line, node.column, node.base, node.key.value)
         if isinstance(node, Table):
-            pairs = [
-                (name, self.target(value))
-                for name, value in node.pairs
-                if isinstance(name, Const) and isinstance(name.value, str)
-            ]
+            pairs = []
+            for name, value in node.pairs:
+                if isinstance(name, Const) and isinstance(name.value, str):
+                    item = self.target(value)
+                    if isinstance(value, Assign):
+                        # {name: item = default}
+                        item = Assign(value.line, value.column, item, value.value)
+                    pairs.append((name, item))
             return Table(node.line, node.column, pairs)
         if isinstance(node, Group):
             items = [self.target(item) for item in node.items]
             return Group(node.line, node.column, items)
         if isinstance(node, Assign):
-            return node.target
+            return self.target(node.target)
         return node
 
     def pattern(self, end):
@@ -514,7 +519,9 @@ class Reader:
                 self.i += 1
                 default = self.assign(close)
                 height = max(height, self.height + 1)
-                if isinstance(target, Name):
+                if isinstance(name, Const) and isinstance(name.value, str) and target:
+                    target = Assign(*self.where(target), target, default)
+                elif isinstance(target, Name):
                     again = Name(target.line, target.column, target.name)
                     value = Either(items=[again, default])
                     more.append(Assign(*self.where(target), target, value, True))

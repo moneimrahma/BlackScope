@@ -637,6 +637,7 @@ FOUND = (
         """
         import { createHash, generateKeyPairSync } from "crypto";
         import jwt from "jsonwebtoken";
+        import { Client } from "ssh2";
         const make = (options) => generateKeyPairSync("rsa", options);
         make({ modulusLength: 3072 });
         make({ modulusLength: 1024 });
@@ -644,14 +645,51 @@ FOUND = (
         const some = ready ? { hash: "md5" } : { size: 1 };
         createHash({ hash: "sha1", ...some }.hash);
         createHash(Object.assign({ hash: "md4" }, some).hash);
+        const one = { hash: "md5" }, other = { hash: "sha1" };
+        Object.assign(ready ? one : other, { hash: "sha256" });
+        createHash(one.hash);
+        new Client().connect({ algorithms: ready
+          ? { kex: ["mlkem768x25519-sha256"] } : { kex: ["ecdh-sha2-nistp256"] } });
         """,
-        "3 RSA QO unknown",
-        "6 ECDSA Q signature",
-        "6 RSA Q signature",
-        "8 MD5 O unknown",
-        "8 SHA-1 O unknown",
-        "9 MD4 O unknown",
+        "4 RSA QO unknown",
+        "7 ECDSA Q signature",
+        "7 RSA Q signature",
         "9 MD5 O unknown",
+        "9 SHA-1 O unknown",
+        "10 MD4 O unknown",
+        "10 MD5 O unknown",
+        "13 MD5 O unknown",
+        "15 ECDH Q key-exchange-or-encryption",
+        "15 mlkem768x25519-sha256 P key-exchange-or-encryption",
+    ),
+    (
+        "a default counts where the object does not have the field",
+        """
+        import { createHash } from "crypto";
+        const missing = ({ hash = "md5" }) => createHash(hash);
+        missing({});
+        const given = ({ hash = "md4" }) => createHash(hash);
+        given({ hash: "sha256" });
+        const renamed = ({ inner: { hash: name = "sha1" } = {} }) => createHash(name);
+        renamed({ size: 1 });
+        const plain = ({ hash }) => createHash(hash);
+        plain({ hash: "md5" });
+        let later;
+        ({ hash: later = "md4" } = {});
+        createHash(later);
+        const { HASH = "md5" } = process.env;
+        createHash(HASH);
+        function inner(options) { { var { hash = "md4" } = options; } createHash(hash); }
+        inner({});
+        const outside = ({ [key]: other = "sha1" }) => createHash(other);
+        """,
+        "2 MD5 O unknown",
+        "6 SHA-1 O unknown",
+        "8 MD5 O unknown",
+        "12 MD4 O unknown",
+        "14 MD5 O unknown",
+        "15 MD4 O unknown",
+        "17 SHA-1 O unknown",
     ),
     (
         "code between other syntax",
@@ -1170,6 +1208,7 @@ class Details(unittest.TestCase):
             ("a: b: for (;;) { while (true) { bits = 4096; break a; } }", 4096),
             ("a: for (;;) switch (x) { default: bits = 4096; break a; }", 4096),
             ("a: { bits = 4096; if (ready) break a; bits = 2048; }", 2048),
+            ("a: { if (x) break a; while (true) { bits = 4096; break; } }", 1024),
             (
                 "do { try { bits = 2048; break; } finally { bits = 4096; } } while (x);",
                 4096,
@@ -1207,8 +1246,42 @@ class Details(unittest.TestCase):
         ):
             with self.subTest((code, value)):
                 self.assertEqual(self.sizes(plan + code % (use % value)), [size])
+        copied = "class Copy { constructor(options) { Object.assign(this, options); } }"
+        copied += (
+            "const weak = new Copy({ bits: 1024 }), good = new Copy({ bits: 3072 });"
+        )
+        for value, size in (("good.bits", 3072), ("weak.bits", 1024)):
+            with self.subTest(value):
+                self.assertEqual(self.sizes(plan + copied + use % value), [size])
         entries, _, _ = scan(plan + "c.createHash(now.hash);", "src/app.ts")
         self.assertEqual([e["algorithm"] for e in entries], ["SHA-2"])
+
+    def test_the_fields_of_two_possible_objects_do_not_mix(self):
+        entries, _, _ = scan(
+            """
+            crypto.subtle.generateKey(ready
+              ? { name: "RSASSA-PKCS1-v1_5", modulusLength: 3072, hash: "SHA-256" }
+              : { name: "ECDSA", namedCurve: "P-256", hash: "SHA-1" }, true, ["sign"]);
+            """,
+            "src/app.ts",
+        )
+        found = {e["algorithm"]: e["parameters"] for e in entries}
+        self.assertEqual(found["RSA"].get("key_bits"), 3072)
+        self.assertNotEqual(found["RSA"].get("signature_hash"), "SHA-1")
+
+    def test_a_setting_that_came_through_a_call_keeps_its_place(self):
+        code = """
+        const tls = require("tls");
+        function open(options) {
+          const all = { port: 1, ...options };
+          if (ready) all.minVersion = "TLSv1.1";
+          tls.connect(all);
+        }
+        open({ minVersion: "TLSv1" });
+        """
+        entries, _, _ = scan(code, "a.js")
+        found = [(e["line"], e["algorithm"]) for e in entries]
+        self.assertEqual(found, [(4, "TLS 1.1"), (7, "TLS 1.0")])
 
     def test_a_curve_and_a_weak_signature_hash_are_named(self):
         entry = self.one(
@@ -1465,6 +1538,33 @@ class Damaged(unittest.TestCase):
                         self.assertIn("MD5", repr(entries))
                     else:
                         self.assertEqual(found, "too-complex")
+
+    def test_text_that_grows_without_end_is_unknown(self):
+        entries, _, problem = scan(
+            """
+            const c = require("crypto");
+            function add(text) { return text + "-"; }
+            let name = "md";
+            for (const part of parts) { name = add(name); }
+            c.createHash(name);
+            c.createHash("md5");
+            """,
+            "a.js",
+        )
+        self.assertIsNone(problem)
+        self.assertEqual([e["algorithm"] for e in entries], ["unknown", "MD5"])
+
+    def test_objects_of_earlier_passes_do_not_fill_a_callback(self):
+        # Each pass learns the result of one more function.
+        steps = "".join(f"function f{i}() {{ return f{i + 1}(); }}" for i in range(9))
+        rows = ", ".join(f"{{ hash: 'own-{i}' }}" for i in range(150))
+        code = (
+            f"const c = require('crypto'); {steps} function f9() {{ return 'md5'; }}"
+            f"[{rows}].forEach((row) => go(row)); c.createHash(f0());"
+        )
+        entries, _, problem = scan(code, "a.js")
+        self.assertIsNone(problem)
+        self.assertEqual([e["algorithm"] for e in entries], ["MD5"])
 
     def test_deep_callbacks_and_long_chains_are_read(self):
         code = (

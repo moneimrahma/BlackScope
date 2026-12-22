@@ -47,7 +47,16 @@ SUFFIXES = (".js", ".mjs", ".cjs", ".jsx", *TYPED)
 # What a promise or a list can do with its value.
 PROMISE = ("then", "catch", "finally")
 LIST = (*LOOPS, "join")
+MAX_JOINS = 20  # joins that one text is remembered for
+MAX_GROWTH = 3  # times that a text goes through the same join
 MAX_APART = 20  # possible option objects of one call that are looked at alone
+
+
+def plain(option):
+    """A value without the call that it came through."""
+    if isinstance(option, (Lit, Ref)):
+        return replace(option, through=None, default=None)
+    return option
 
 
 class JavaScriptFlow(Flow):
@@ -59,6 +68,8 @@ class JavaScriptFlow(Flow):
         # TLS settings of all objects by their place, and those a rule has read.
         self.settings, self.settled, self.places = {}, set(), {}
         self.written = {}  # the scope in which a setting was written
+        self.joins, self.growing = {}, set()  # how often a text went through each join
+        self.turn, self.handed = 0, {}  # the pass, and the last one for each parameter
         self.whole = False  # whether a call takes several possible objects together
         self.others = {}  # places that write the same field of an object
 
@@ -118,7 +129,10 @@ class JavaScriptFlow(Flow):
     def spread(self, rows, value):
         """Copy the fields of an object. Of several, each can be the one that is there."""
         found = [
-            dict(self.some(option.values.items()))
+            {
+                name: (self._field(option, name, place), place)
+                for name, (_, place) in self.some(option.values.items())
+            }
             for option in options(value)
             if isinstance(option, Rows)
         ]
@@ -153,6 +167,10 @@ class JavaScriptFlow(Flow):
         self.whole = function.name == "Object.assign"
         return super()._library(function, node, args, named, places)
 
+    def _compare(self, number):
+        super()._compare(number)
+        self.turn += 1
+
     def replaced(self, rows, name, by, always=True):
         """A setting that is written again right after has no effect of its own."""
         place = rows[name][1] if name in TLS_SETTINGS and name in rows else None
@@ -172,7 +190,8 @@ class JavaScriptFlow(Flow):
         found = []
         for other in group.values():
             known = options(self.settings.get(id(other), (None,))[0])
-            now = [option for option in known if option in options(value)]
+            known = [plain(option) for option in known]
+            now = [option for option in options(value) if plain(option) in known]
             if now:
                 found.append((merged(*now), other))
         return found or [(value, place)]
@@ -214,10 +233,18 @@ class JavaScriptFlow(Flow):
         names = [name for name, _ in local.node.parameters]
         for name, value in zip(names, values, strict=False):
             known = local.given.setdefault(name, {})
+            if self.handed.get(id(known)) != self.turn:
+                # Objects are made again in every pass. Those of older ones are gone.
+                self.handed[id(known)] = self.turn
+                self.steps += len(known)
+                for option, turn in [*known.items()]:
+                    if turn is not None and turn < self.turn - 1:
+                        del known[option]
             for option in self.some(options(value)):
                 self.mentioned.pop(id(option), None)
                 if len(known) < MAX_GIVEN:
-                    known[option] = None
+                    again = isinstance(option, (Rows, Seq, Thing))
+                    known[option] = self.turn if again else None
                 elif option not in known:
                     self.problem = COMPLEX
 
@@ -301,13 +328,18 @@ class JavaScriptFlow(Flow):
         if node.operator not in ("+", "text"):
             return super()._join(node)
         values = [self.value(item) for item in node.items]
-        texts, places = [""], set()
+        if id(node) in self.growing:
+            return None
+        texts, places, before = [""], set(), {}
         written = node.operator == "text"
         for value in values:
             known = [o for o in options(value) if isinstance(o, Lit)]
             places.update(o.place for o in known if o.place is not None)
             found = [o.value for o in known]
             found = [v for v in found if isinstance(v, (str, int))]
+            for part in found[:8]:
+                for join, times in self.joins.get(part, {}).items():
+                    before[join] = max(times, before.get(join, 0))
             written = written or any(isinstance(v, str) for v in found)
             if not found or len(texts) * len(found) > 8:
                 start = texts[0] if len(texts) == 1 else ""
@@ -317,6 +349,14 @@ class JavaScriptFlow(Flow):
             texts = [text + str(part) for text in texts for part in found]
         if not written:
             return super()._join(node) if len(values) < 9 else None
+        before[id(node)] = before.get(id(node), 0) + 1
+        self.steps += len(before)
+        for text in texts if len(before) <= MAX_JOINS else ():
+            known = self.joins.setdefault(text, before)
+            if known.get(id(node), 0) > MAX_GROWTH:
+                # A loop makes the text longer every time, so it has no end.
+                self.growing.add(id(node))
+                return None
         place = places.pop() if len(places) == 1 else None
         return merged(*(Lit(text, place) for text in texts))
 
