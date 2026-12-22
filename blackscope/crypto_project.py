@@ -822,7 +822,7 @@ class Group:
 
 
 def follow(project, file, names=frozenset()):
-    """Return (Group, flow, uses) for one file, or None if nothing belongs to it."""
+    """Return (Shown, what the file carries), or None if nothing belongs to it."""
     group = Group(project, file, names)
     start = [file.number * LINES + line for line in file.analysis.wanting]
     group.callers(start)
@@ -832,7 +832,12 @@ def follow(project, file, names=frozenset()):
             return result
         flow = project.reader.follow(group)
         uses = flow.run([])
-        result = group, flow, uses
+        if flow.problem == COMPLEX and result:
+            # With fewer callers it could be followed.
+            result[0].cut = True
+            break
+        shown = Shown(group, flow, uses)
+        result = shown, flow.carried(group.tops[file.number])
         if flow.problem or not group.callers(flow.wanting):
             break
         group.kept = None
@@ -888,14 +893,12 @@ def _together(project, guarded, check, start):
         some = frozenset(names[file.number])
         result, problem = guarded(lambda f=file: follow(project, f, some), SECONDS)
         project.forget()
-        if problem or result and result[1].problem == COMPLEX:
+        if problem or result and result[0].broken:
             cut.add(file.path)
         elif result:
-            group, flow, uses = result
-            found[file.number] = Shown(group, flow, uses)
-            if group.cut:
+            found[file.number], carried = result
+            if result[0].cut:
                 cut.add(file.path)
-            carried = flow.carried(group.tops[file.number])
             waiting += project.taking(file, carried, names)
     return found, cut
 
@@ -910,7 +913,7 @@ class Shown:
     def __init__(self, group, flow, uses):
         number, files = group.core.number, group.project.files
         hints = flow.hints()
-        self.cut = group.cut
+        self.cut, self.broken = group.cut, flow.problem == COMPLEX
         self.uses = [use for use in uses if number in use.sites]
         self.hints = [
             replace(hint, line=hint.line % LINES)

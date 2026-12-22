@@ -1259,12 +1259,23 @@ def jose(purpose, *places, kind=None, texts=True):
 def _signed_token(asked):
     """signWith(key, algorithm), signWith(algorithm, key) or signWith(key)."""
     keys = used_for(asked, SIGNATURE)
-    found = [n for v in asked.args for t in asked.names(v) if (n := read_jose(t))]
+    found = _token_names(asked)
     if not found and isinstance(asked.owner, Thing):
         found = _by_key(asked, keys, SIGNATURE)
     for named in catalog.distinct(found):
         asked.found(named)
     return asked.owner
+
+
+def _token_names(asked):
+    """What the arguments name. Which object a key belongs to does not matter then."""
+    found = []
+    for value in asked.args:
+        before = asked.unsure
+        some = [named for t in asked.names(value) if (named := read_jose(t))]
+        asked.unsure = asked.unsure if some else before
+        found += some
+    return found
 
 
 def _by_key(asked, keys, purpose):
@@ -1283,7 +1294,9 @@ def _by_key(asked, keys, purpose):
     ]
     if found:
         return found
+    before = asked.unsure
     if not keys and asked.texts(asked.value(0)):
+        asked.unsure = before  # every text is a key for HMAC
         return [Named("HMAC")]
     return [Named(UNKNOWN, purpose, note=HIDDEN)]
 
@@ -1302,7 +1315,7 @@ def _checked_token(purpose):
 
 def _encrypted_token(asked):
     keys = used_for(asked, EXCHANGE)
-    found = [n for v in asked.args for t in asked.names(v) if (n := read_jose(t))]
+    found = _token_names(asked)
     if not found and isinstance(asked.owner, Thing):
         found = _by_key(asked, keys, EXCHANGE)
     for named in catalog.distinct(found):
