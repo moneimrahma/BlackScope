@@ -574,7 +574,8 @@ class Privacy(Findings):
                             self.assertTrue(line.startswith("  | "), line)
                             self.assertLess(len(line), int(columns))
                 listed = self.raw("findings", "list", self.key)[1].splitlines()
-                title = [line for line in listed[-3:] if line.startswith("  | ")]
+                listed = [line for line in listed if line not in findings_cli.COLUMNS]
+                title = [line for line in listed if line.startswith("  | ")]
                 if terminal:
                     self.assertEqual(len(title), 1, listed)
                     self.assertTrue(title[0].endswith("..."))
