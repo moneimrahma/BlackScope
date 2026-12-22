@@ -235,7 +235,8 @@ RUNS = re.compile(
     r"go[ \t]+(?:test|run|generate)\b|"
     r"docker[ \t]+(?:compose\b|build(?:x)?\b)|docker-compose\b|"
     r"source\s|\.[ \t]+\./)|"
-    r"(?:^|[\s;&|(])\.{1,2}/[\w./-]*\w"
+    r"(?:^|[\s;&|(])\.{1,2}/[\w./-]*\w|"
+    r"(?<!\\\n)^[ \t]*[\w-]+/[\w./-]*\.(?:sh|bash|py|rb|js|mjs|ps1)\b"
 )
 REMARK = re.compile(r"(?m)^[ \t]*#[^\n]*")
 RUNNING_ACTIONS = frozenset(

@@ -488,6 +488,10 @@ class WorkflowTests(unittest.TestCase):
         self.check(job(run, on=target, more=f"    if: {same}\n"))
         label = "    if: contains(github.event.pull_request.labels.*.name, 'ok')\n"
         self.check(job(run, on=target, more=label), (10, ran, "check"))
+        script = self.CHECKOUT + "      - run: scripts/build.sh\n"
+        self.check(job(script, on=target), (9, ran, found))
+        listed = self.CHECKOUT + "      - run: |\n          cat \\\n          a/b.sh\n"
+        self.check(job(listed, on=target), (8, "stranger-code-fetched", "check"))
         by_hand = "      - run: |\n          gh pr checkout 1\n          make test\n"
         self.check(job(by_hand, on="issue_comment"), (8, ran, found))
         merge = run.replace(
