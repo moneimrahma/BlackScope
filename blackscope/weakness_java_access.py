@@ -70,7 +70,8 @@ FILTERS = frozenset(
 )
 
 ROLES = re.compile(
-    r"(?i)role|perm(?!it)|admin|owner|authorit|access(?!log)|privilege|\bscope|haspri"
+    r"(?i)role|perm(?!it)|admin|owner|(?<!copy)right|authorit|access(?!log)|"
+    r"privilege|\bscope|haspri"
 )
 SIGNS = re.compile(r"(?i)login|logon|sign_?in|signed|auth|token|secured|subject|user")
 MARKS_ROLE = frozenset(
@@ -129,7 +130,7 @@ class Look:
 
     def __init__(self):
         self.operations, self.seen = {}, set()
-        self.identity = self.role = self.verified = False
+        self.identity = self.role = self.verified = self.cut = False
 
 
 class Finder:
@@ -312,7 +313,10 @@ class Finder:
 
     def look(self, unit, params, method, found, deep=0):
         key = unit.id, frozenset(params.items())
-        if key in found.seen or len(found.seen) > MAX_UNITS or deep > MAX_DEEP:
+        if key in found.seen:
+            return
+        if len(found.seen) > MAX_UNITS or deep > MAX_DEEP:
+            found.cut = True
             return
         found.seen.add(key)
         self.marks(unit.notes, found)
@@ -408,6 +412,8 @@ class Finder:
             elif ID.fullmatch(name) and one.framework != SERVLET:
                 params[number] = "id"
         self.look(unit, params, one.method, look)
+        if look.cut:
+            self.project.partial(unit.id[0], COMPLEX)
         known = False
         for number, name in enumerate(unit.params):
             kind = last(unit.types.get(number, ("",))[0])
@@ -443,7 +449,10 @@ def marked(marks):
             found = SIGNED
         elif MARKS_ELSE.search(name):
             continue
-        elif ROLES.search(name):
+        elif ROLES.search(name) or any(
+            ROLES.search(key) and some and some[0] is not False
+            for key, some in values.items()
+        ):
             return ROLE
         elif SIGNS.search(name) and not name.endswith(("Mapping", "Param")):
             found = SIGNED

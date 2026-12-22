@@ -80,26 +80,7 @@ PICTURE = "Is this only for a picture that keeps programs away, and not for a si
 NAMED = (
     "Does this make a secret, such as a token or a key, as the name of its class says?"
 )
-CONSTANT = re.compile(rb"Random|Trust|Verifier|VERIFIER|ObjectInputStream|forName")
-# Object streams of a project that refuse classes, as their names say.
-REFUSING = re.compile(
-    r"(?i)valid|safe|secur|filter|restrict|look|allow|white|trust|check"
-)
-LIMITING = frozenset("setObjectInputFilter setInternalObjectInputFilter accept".split())
-OBJECTS = "Java objects are made from data that a caller hands over"
-BYTES = (
-    "Can somebody else set the data that is read here? It can run code of the program."
-)
-CLASSES = "The name of a class is cut out of a text, and an object of it is made"
-NAMES = "Can somebody else set this text? It can then have an object of any class made."
-CUT = re.compile(
-    r"split|substring\w*|\w*(?:Attribute|AttributeValue|NodeValue|TextContent)|"
-    r"readUTF|readLine|nextToken"
-)
-KNOWING = re.compile(
-    r"(?i)isAssignableFrom|asSubclass|startsWith|contains\w*|matches|\w*(?:allow|valid|"
-    r"check|verify|permit|trust)\w*"
-)
+CONSTANT = re.compile(rb"Random|Trust|Verifier|VERIFIER")
 
 
 @dataclass(slots=True)
@@ -152,7 +133,6 @@ def _classes(node, found):
             if isinstance(method, Method):
                 Random(method, name, kinds, found).run()
                 _calls(method, found)
-                _handed(method, found)
 
 
 def _made(value):
@@ -408,75 +388,6 @@ def _calls(method, found):
                     CERTIFICATE if certificate else HOSTNAME,
                 )
             )
-
-
-def _handed(method, found):
-    """Objects that are read or made from what a caller hands over. Who calls is not
-    known here, so this is a question."""
-    given = {name for name, kind in method.parameters if kind is not None}
-    body = [*walk(method.body)]
-    calls = [node for node in body if isinstance(node, Call)]
-    names = {getattr(node.func, "name", "") or "" for node in calls}
-    if not given or not names & {"readObject", "readUnshared", "newInstance"}:
-        return
-    streams, cut = set(), set()
-    for _ in range(3):  # what is set further up can be used further down
-        for node in body:
-            if not isinstance(node, Assign) or not isinstance(node.target, Name):
-                continue
-            name, value = node.target.name, node.value
-            if value is None or not _mentions(value, given):
-                continue
-            given.add(name)
-            inner = [n for n in walk([value]) if isinstance(n, Call)]
-            if any(_from_file(n) for n in inner):
-                given.discard(name)  # only the name of the file is handed over
-                continue
-            if any(_stream(n) for n in inner):
-                streams.add(name)
-            if any(CUT.fullmatch(getattr(n.func, "name", "") or "") for n in inner):
-                cut.add(name)
-            elif _mentions(value, cut):
-                cut.add(name)
-
-    def place(node):
-        return node.line or method.line or 1, max(1, node.column or 1)
-
-    if streams and not names & LIMITING:
-        for node in calls:
-            if getattr(node.func, "name", "") in ("readObject", "readUnshared"):
-                if _mentions(node.func, streams):
-                    row = (
-                        "unsafe-deserialization",
-                        *place(node),
-                        "java.ObjectInputStream",
-                    )
-                    found.spots.append((*row, BYTES, OBJECTS))
-                    break
-    if "newInstance" not in names or any(KNOWING.fullmatch(name) for name in names):
-        return
-    for node in calls:
-        if (dotted(node.func) or "").endswith("Class.forName") and len(node.args) == 1:
-            if _mentions(node.args[0], cut):
-                row = "code-injection", *place(node), "java.Class.forName"
-                found.spots.append((*row, NAMES, CLASSES))
-                break
-
-
-def _mentions(node, names):
-    return any(isinstance(n, Name) and n.name in names for n in walk([node]))
-
-
-def _from_file(node):
-    name = getattr(node.func, "name", "") or ""
-    return name.endswith(("FileInputStream", "newInputStream", "RandomAccessFile"))
-
-
-def _stream(node):
-    if not isinstance(node, Made):
-        return False
-    name = node.func.name.rpartition(".")[2]
-    return name.endswith("ObjectInputStream") and not REFUSING.search(name)
 
 
 def connect(project):

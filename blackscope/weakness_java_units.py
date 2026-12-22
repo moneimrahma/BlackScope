@@ -506,6 +506,8 @@ class Body(weakness_units.Body):
         self.store(target, self.value(value), value)
 
     def store(self, target, value, node=None):
+        if self.env is None:
+            return  # working out the value left the method
         if isinstance(target, Name):
             if not self.is_local(target.name) and target.name[:1] != "$":
                 if self.home and not self.unit.id[1] == 0:

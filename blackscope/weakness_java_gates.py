@@ -347,19 +347,33 @@ def matches(address, pattern):
     """Whether an address, which can have {names}, fits a pattern with * and **."""
     if pattern is None:
         return False
-    parts = [p for p in re.split(r"(\*\*|\*|\?|\{[^{}]*\})", pattern) if p]
-    text = ""
+    tail = r"/\*\*|" if pattern.endswith("/**") else ""
+    parts = [p for p in re.split(rf"({tail}\*\*|\*|\?|\{{[^{{}}]*\}})", pattern) if p]
+    if pattern.endswith("/*") and pattern.count("*") == 1:
+        parts[-1] = "**"  # servlet filters mean everything below
+    size, places = len(address), {0}  # where the parts so far can end
     for part in parts:
         if part == "**":
-            text += ".*"
+            places = {*range(min(places), size + 1)}
+        elif part == "/**":
+            deeper = [p for p in places if address.startswith("/", p)]
+            places |= {*range(min(deeper) + 1, size + 1)} if deeper else set()
         elif part == "*" or part.startswith("{"):
-            text += "[^/]*"
+            ends = set()
+            for place in sorted(places):
+                while place not in ends:
+                    ends.add(place)
+                    if place == size or address[place] == "/":
+                        break
+                    place += 1
+            places = ends
+        elif part == "?":
+            places = {p + 1 for p in places if p < size}
         else:
-            text += "." if part == "?" else re.escape(part)
-    text = text.replace(r"/.*", "(?:/.*)?") if pattern.endswith("/**") else text
-    if pattern.endswith("/*") and pattern.count("*") == 1:
-        text = text[: -len("[^/]*")] + ".*"  # servlet filters mean everything below
-    return re.fullmatch(text, address) is not None
+            places = {p + len(part) for p in places if address.startswith(part, p)}
+        if not places:
+            return False
+    return size in places
 
 
 class Gates:
