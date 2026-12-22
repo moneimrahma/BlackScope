@@ -177,8 +177,10 @@ class Reader:
 
     def _AnnAssign(self, node):
         value = self.read(node.value) if node.value else None
-        value = self.typed(node.annotation, value)
-        return Assign(target=self.read(node.target), value=value) if value else Other()
+        value, target = self.typed(node.annotation, value), self.read(node.target)
+        if value is None:
+            return Other()
+        return Assign(target=target, value=value, keeps=node.value is None)
 
     def typed(self, annotation, value=None):
         """The value, or an object of the written type, such as X, "X" or X | None."""
@@ -493,6 +495,11 @@ def _pyca_key(purpose, verb):
             hashed = []
         known = bool(owner) and settled(owner, purpose)
         algorithm = algorithm or (owner.algorithm if owner else None) or UNKNOWN
+        if known and owner.algorithm == UNKNOWN != algorithm:
+            # This call shows what an earlier one with the same key left open.
+            owner.algorithm = algorithm
+            for use in owner.uses:
+                use.algorithm, use.note = algorithm, catalog.note(algorithm, purpose)
         asked.api = f"{CLASSES.get(algorithm, PYCA_KEY)}.{verb}"
         if known:
             _weak(asked, hashed, purpose)
