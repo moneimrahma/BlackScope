@@ -45,12 +45,15 @@ Each command starts, reads or writes files under `~/.blackscope`, and exits.
 | Optional check for other weaknesses | `general_check` |
 | `status`, `recover`, `retention` and `delete`, `doctor` | `status`, `recovery`, `retention`, `doctor` |
 | `explain`: manual exchange, local service | `advisory`; `interpretation`, `local_chat` |
+| Copy a GitHub repository for `check` | `repository` |
+| Start another program with limits, and end all of it | `programs` |
 | Rehearsal and its confined fictional application | `rehearsal`, `_workshop` |
 | Toy states for the [benchmark](benchmark.md). No command uses it | `laboratory` |
 
-Only `collection` contacts a public network, and only for `collect`. Only
-`local_chat` connects to a local service, and only with `--confirm-local`.
-Only `rehearsal` and `doctor` start other programs: the system OpenSSL and an
+Only `collection` contacts a public network itself, and only for `collect`. Only
+`repository` starts a program that does: git, for the one GitHub address confirmed
+with `--confirm-download`. Only `local_chat` connects to a local service, and only
+with `--confirm-local`. `rehearsal` and `doctor` start the system OpenSSL and an
 isolated Python process. There is no plugin loading, shell or bundled model.
 
 `scripts/`, `build_support/`, `tests/` and `evaluation/` are development tools
@@ -72,6 +75,9 @@ Each rule below was broken on purpose, one at a time. The named test then failed
 | The connected address is the one that was checked | `collection` | `test_collection`: `test_another_connected_address_gets_no_request` |
 | No redirects | `collection.headers` | `test_collection`: `test_unsafe_redirect_no_retry` |
 | After a stop signal, no request, step or new save starts | `stopping.check` | `test_stopping`: `test_a_permitted_request_is_never_opened_or_continued`<br>`test_stopping`: `test_a_findings_import_is_whole_or_absent_and_says_which` |
+| A GitHub address is confirmed first, and no setting sends it elsewhere | `repository.fetch` | `test_repository`: `test_nothing_is_contacted_without_the_same_address_twice`<br>`test_repository`: `test_settings_of_the_user_cannot_run_or_redirect` |
+| Nothing in a downloaded repository runs or leaves its folder | `repository` | `test_repository`: `test_nothing_in_the_repository_acts_or_leaves_the_folder` |
+| A stop ends other programs and all they started | `programs.started` | `test_repository`: `test_a_stop_ends_git_and_everything_it_started` |
 | Evidence matches its receipt and permission | `workflow._checked_result` | `test_workflow`: `test_missing_changed_or_swapped_evidence` |
 | Observations come only from recorded gaps and fixed wording | `reviewer.check_findings` | `test_review`: `test_independent_proposal_checks` |
 | Approval needs all four attestations and the current fingerprint | `workflow.approve` | `test_workflow`: `test_approval_requires_each_flag_and_current_report` |
