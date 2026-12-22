@@ -30,7 +30,8 @@ and findings are left out. Record IDs are still private.
 | no result, attempt spent | The one permitted request was used and gave no evidence. |
 | NEEDS RECOVERY | A command was interrupted. Use `recover`. |
 | DELETE DUE | Permission ended or was withdrawn. Inspect, then delete by hand. |
-| other kind of record | Another command group or version keeps it. Not checked here. |
+| open findings, no open findings | A record of [imported findings](findings.md), counted by state. |
+| other kind of record | Another version keeps it. Not checked here. |
 | report cannot be checked | The evidence is sound. The saved report was changed or written by another version. |
 | DO NOT USE | The files do not pass their checks. BlackScope leaves them alone. |
 | deleted | Only the reserved ID remains. |
@@ -135,7 +136,7 @@ Older versions of BlackScope refuse the new format.
 Write a module with `register(commands)` that calls `commands.add_parser(...)`
 and `set_defaults(run=function)`. `function(args)` prints its result with
 `console.result`, and may return an exit code. Raise `Denied` with fixed text to
-refuse. It is printed as one line, so say what to do next in it. Then add one line
+refuse, and give it a reason and a next step in `errors.REASONS`. Then add one line
 to `EXTENSIONS` in `cli.py`. If the group keeps its own kind of sealed record, add a
 read-only function to `status.OTHER_KINDS` and compiled patterns for its file names
 to `recovery.OTHER_FILES`. Until then `status` lists such a record as another kind,

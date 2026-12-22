@@ -50,6 +50,10 @@ class Delivery:
             )
         return "Nothing was sent to the local service"
 
+    def after(self, reason):
+        """The reason for a refusal, then what had left by then."""
+        return f"{reason}. {self.note()}"
+
 
 def permitted(key, context):
     """The one check before sending and before an answer is shown.
@@ -381,4 +385,4 @@ def run(args):
         if not delivery.request:
             raise
         reason = str(error) if isinstance(error, Denied) else UNCHECKED
-        raise Denied(f"{reason}. {delivery.note()}") from None
+        raise Denied(delivery.after(reason)) from None

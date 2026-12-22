@@ -4,13 +4,13 @@ Private. Share only with people the owner has agreed to. Not approved for public
 
 ## Executive summary
 
-**What matters:** Exercise with fictional data. 5 of 12 recorded controls need a decision. None is a confirmed security issue. They are possible improvements. Start with Strict Transport Security. Returning visitors using HTTP links may lack an enforced upgrade to HTTPS.
+**What matters:** Exercise with fictional data. 5 of 12 recorded controls need a decision. None is a confirmed security issue. They are possible improvements. Listed first: Strict Transport Security. The severity is the same as for the next one, but every visit depends on the connection. The order is not a ranking by risk to your business. Returning visitors using HTTP links may lack an enforced upgrade to HTTPS.
 
 **First action:** Decide whether this applies to you. It may not apply if: Part of this host must still work over plain HTTP, or a parent domain policy already covers it. If it does apply: Check HTTPS coverage and certificate renewal first. Trial a short HSTS max-age on this host before extending it.
 
 **What was not checked:** Only one response from one address was read. Other pages, sign-in, server code and data access were not looked at. Controls with no recorded value: 16 of 28, listed at the end.
 
-5 marker gaps across 12 controls from one HTTPS response. No verified findings.
+5 of the 12 settings we could read were missing or incomplete in one HTTPS response. None has been confirmed as a security problem.
 
 ## About this review
 
@@ -32,7 +32,7 @@ Private. Share only with people the owner has agreed to. Not approved for public
 
 **After a change:** This is an exercise with fictional data. There is no real change to make. A changed marker shows the marker changed. It does not prove that a risk is gone.
 
-## Findings by severity and confidence
+## Observations to decide on
 
 ### Strict Transport Security
 
@@ -42,7 +42,7 @@ Stable ID: `4636f2ff5d38ebb0b5072c68d470c2e669a11afb0f60fea4ad0f2e3e31b1170e` ·
 
 **What was recorded:** No nonempty HSTS header on this response. An inherited policy, cached policy or preload entry may still apply. HTTPS availability alone does not upgrade later HTTP visits.
 
-Evidence: `evidence.json#/controls/hsts`. Private at report creation.
+Evidence: `evidence.json#/controls/hsts` (kept by the reviewer). Private at report creation.
 
 **Why it may matter:** Browser safeguards can reduce unintended sharing or display of customer data. Returning visitors using HTTP links may lack an enforced upgrade to HTTPS.
 
@@ -64,7 +64,7 @@ Stable ID: `6f01f79e7dd4928737053d917dad6a8aff492fc38a9a068de3cd0afe29a5d0c3` ·
 
 **What was recorded:** No nonempty enforcing CSP header on this response. HTML policies and report-only coverage were not assessed.
 
-Evidence: `evidence.json#/controls/csp`. Private at report creation.
+Evidence: `evidence.json#/controls/csp` (kept by the reviewer). Private at report creation.
 
 **Why it may matter:** Browser safeguards can reduce unintended sharing or display of customer data. If untrusted content reaches a page, browser restrictions may not contain it.
 
@@ -86,7 +86,7 @@ Stable ID: `a7c62c8091a7a06196c106841fa45fab13a5aeaa5f9cdd912176e4e286df0fe6` ·
 
 **What was recorded:** No recognized framing header marker on this response. Page sensitivity and actual embedding behavior are unknown.
 
-Evidence: `evidence.json#/controls/frame_protection`. Private at report creation.
+Evidence: `evidence.json#/controls/frame_protection` (kept by the reviewer). Private at report creation.
 
 **Why it may matter:** Browser safeguards can reduce unintended sharing or display of customer data. If sensitive pages can be embedded, visitors might be misled into unintended actions.
 
@@ -108,7 +108,7 @@ Stable ID: `b76470d9d58720b8c95647ab6aab782228870a45ad87ceccc08a73de5196358b` ·
 
 **What was recorded:** No nonempty Referrer-Policy header here. Browser defaults, HTML and link-level policies may limit sharing.
 
-Evidence: `evidence.json#/controls/referrer_policy`. Private at report creation.
+Evidence: `evidence.json#/controls/referrer_policy` (kept by the reviewer). Private at report creation.
 
 **Why it may matter:** Browser safeguards can reduce unintended sharing or display of customer data. If URLs include sensitive details, outgoing links may share them.
 
@@ -130,7 +130,7 @@ Stable ID: `ce6c6b2b4dda1e7bc7a134e206c1cf2dde6c8308778a4d4327033f77ede7d786` ·
 
 **What was recorded:** At least one emitted cookie lacks a recognized explicit SameSite setting. Browser defaults may apply.
 
-Evidence: `evidence.json#/controls/same_site`. Private at report creation.
+Evidence: `evidence.json#/controls/same_site` (kept by the reviewer). Private at report creation.
 
 **Why it may matter:** Session safeguards help keep customer access within its intended context and lifetime. If browsers attach sign-in cookies across sites, sensitive actions need other safeguards.
 
