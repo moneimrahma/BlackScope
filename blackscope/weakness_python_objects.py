@@ -289,9 +289,9 @@ def apart(flow, kind):
 
 def excused(flow, unit, site, sink):
     """record.save() and record.save(**fields) keep no uploaded file, and a loader may
-    stand behind a setting such as ALLOW_PICKLE.get()."""
-    if sink.rule == "unsafe-deserialization":
-        return site.allowed
+    stand behind a setting such as ALLOW_PICKLE.get(), or a request behind another."""
+    if sink.rule in site.allowed:
+        return True
     if sink.api != "file.save":
         return False
     if any(spread for _, spread in site.args[:1]) or NAMES in site.named:

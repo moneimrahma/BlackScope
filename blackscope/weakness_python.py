@@ -55,7 +55,7 @@ CHECKS = re.compile(
     r"is_(?:public|private|local|internal|external|good|bad|known|legal|clean)"
 )
 FINDS = re.compile(
-    r"(?i)_*(?!\w*(?:request|url|http|respon|page|content|input|param|header|json|form|"
+    r"(?i)_*(?!\w*(?:request|url|http|respon|page|content|input|param|header|json|form(?!at)|"
     r"body|text|file|data$))(?:(?:get|load|query|select)_\w+|(?:find|fetch|lookup|exist|"
     r"first|scalar|one_or|has_)\w*)$"
 )

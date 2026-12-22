@@ -605,6 +605,7 @@ ALLOW = r"""import pickle
 
 from flask import Flask, abort, request
 
+import requests
 import settings
 
 app = Flask(__name__)
@@ -644,6 +645,14 @@ def e():
     if not enabled and not settings.at_home():
         raise ValueError
     return pickle.loads(request.data)  # fine
+
+
+@app.post("/f")
+def f():
+    url = request.form["url"]
+    if settings.allow_localhost:
+        return requests.get(url, timeout=3).text  # fine
+    return requests.get(url, timeout=3).text  # found
 """
 WHOLE = r"""import nh3
 from django.forms import CharField
@@ -742,6 +751,158 @@ WHOLE_PAGES = {
     "d.html": "<b>{{ q|safe }}</b>{# found #}",
     "e.html": "<b>{{ part|safe }}</b>{# found #}",
 }
+ADMIN_API = r"""from typing import Annotated
+
+import httpx
+from fastapi import APIRouter, Depends, FastAPI
+from pydantic import BaseModel
+
+from users import get_admin_user, get_current_user, User
+
+app = FastAPI()
+router = APIRouter()
+
+
+class Server(BaseModel):
+    url: str
+
+
+@app.post("/try")
+async def attempt(server: Server, user=Depends(get_admin_user)):
+    async with httpx.AsyncClient() as client:
+        return (await client.get(server.url)).text  # check
+
+
+@app.post("/probe")
+async def probe(server: Server, user: Annotated[User, Depends(get_admin_user)]):
+    return await reach(server.url)
+
+
+async def reach(url):
+    async with httpx.AsyncClient() as client:
+        return (await client.get(url)).text  # check
+
+
+@app.post("/mine")
+async def mine(server: Server, user=Depends(get_current_user)):
+    async with httpx.AsyncClient() as client:
+        return (await client.get(server.url)).text  # found
+
+
+@router.post("/all", dependencies=[Depends(get_admin_user)])
+async def everyone(server: Server):
+    async with httpx.AsyncClient() as client:
+        return (await client.get(server.url)).text  # check
+"""
+ADMIN_USERS = r"""class User:
+    role = "member"
+
+
+async def get_current_user() -> User: ...
+
+
+async def get_admin_user() -> User: ...
+"""
+ADMIN_PAGES = r"""import os
+
+from flask import Blueprint, Flask, request
+from flask_login import login_required
+
+from rights import admin_required, roles_required
+
+app = Flask(__name__)
+
+
+@app.get("/folders")
+@login_required
+@admin_required
+def folders():
+    return {"names": os.listdir(request.args["path"])}  # check
+
+
+@app.get("/files")
+@login_required
+def files():
+    return {"names": os.listdir(request.args["path"])}  # found
+
+
+admin = Blueprint("admin", __name__, url_prefix="/admin")
+
+
+@admin.route("/admin/logs")
+@login_required
+def logs(kind="admin"):
+    return {"names": os.listdir(request.args["path"])}  # found
+
+
+@admin.route("/logs")
+@roles_required("admin")
+def more():
+    return {"names": os.listdir(request.args["path"])}  # check
+
+
+@admin.route("/choose")
+@admin_required
+def choose():
+    return chooser()
+
+
+def chooser():
+    return {"names": os.listdir(request.args["path"])}  # check
+
+
+@admin.route("/pick")
+@admin_required
+def pick():
+    return picker()
+
+
+@admin.route("/pick/mine")
+def pick_mine():
+    return picker()
+
+
+def picker():
+    return {"names": os.listdir(request.args["path"])}  # found
+"""
+SEARCHED = r"""import os
+
+from flask import Flask, abort, request
+
+from shelf import shelf
+
+app = Flask(__name__)
+
+
+@app.get("/a")
+def a():
+    kind = request.args["kind"]
+    if not shelf.get_format(kind.upper()):
+        abort(404)
+    return open(os.path.join("/srv", kind)).read()  # check
+
+
+@app.get("/b")
+def b():
+    kind = request.args["kind"].lower()
+    known = shelf.get_format(3, kind.upper())
+    if known:
+        return open(os.path.join("/srv", "a." + kind)).read()  # check
+    return ""
+
+
+@app.get("/c")
+def c():
+    kind = request.args["kind"].split(".")[0]
+    known = shelf.get_format(3, kind.upper())
+    if known:
+        return give(kind)
+    return ""
+
+
+def give(kind):
+    return open(os.path.join("/srv", "a." + kind)).read()  # check
+"""
 
 
 class Checks(unittest.TestCase):
@@ -799,6 +960,13 @@ class Checks(unittest.TestCase):
 
     def test_a_setting_allows_only_what_stands_behind_it(self):
         self.check({"app.py": ALLOW})
+
+    def test_what_only_administrators_reach_is_a_question(self):
+        files = {"api.py": ADMIN_API, "users.py": ADMIN_USERS, "pages.py": ADMIN_PAGES}
+        self.check(files)
+
+    def test_a_search_that_found_something(self):
+        self.check({"app.py": SEARCHED})
 
     def test_a_check_on_one_of_two_ways(self):
         self.check({"app.py": TWICE})

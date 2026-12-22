@@ -119,15 +119,19 @@ FOLDERS = frozenset(("relative_to", "is_relative_to"))
 # What a setting is called that is on while someone works on the program, and on the server.
 HOME = frozenset("debug dev develop development local localhost test testing".split())
 SERVED = frozenset("prod production live deployed".split())
-ALLOWS = re.compile(
-    r"(?i)(?:allow|enable|trust)\w*(?:pickle|deserial|unsafe|arbitrary|code)"
-)
-ALLOWED = "(allowed)"  # stands among the variables where such a setting is on
+# Settings with which whoever runs the server says that this may be done.
+ALLOWS = {
+    "unsafe-deserialization": re.compile(
+        r"(?i)(?:allow|enable|trust)\w*(?:pickle|deserial|unsafe|arbitrary|code)"
+    ),
+    "ssrf": re.compile(r"(?i)allow\w*(?:localhost|local_?net|private|internal)"),
+}
+ALLOWED = "(allowed) "  # stands among the variables where such a setting is on
 PARTS = re.compile("[A-Z]+(?![a-z])|[A-Z]?[a-z]+")  # debugMode: debug, Mode
 SAME_TEXT = frozenset(
     "toLowerCase toUpperCase trim toString String resolve normalize join relative "
     "decodeURIComponent decodeURI URL parse basename dirname realpath realpathSync "
-    "replace slice".split()
+    "replace slice upper lower strip casefold".split()
 )
 # Parts of a parsed address, in which a browser and new URL encode < and quotes.
 ENCODED = frozenset(("pathname", "hostname", "protocol", "port", "origin"))
@@ -487,7 +491,7 @@ class Site:
     before: frozenset | None = None  # the object before the dot
     name: str | None = None  # the method behind it
     awaited: bool = False
-    allowed: bool = False  # only behind a setting such as ALLOW_PICKLE
+    allowed: tuple = ()  # rules that a setting switches off here, as ALLOW_PICKLE
 
 
 @dataclass(slots=True)
@@ -827,29 +831,34 @@ class Body:
             waiting += [] if node is None else children(node)
         return not words.isdisjoint(HOME if holds else SERVED)
 
-    def allows(self, node, holds=True):
+    def allow(self, node, holds):
+        for rule, names in ALLOWS.items() if self.env is not None else ():
+            if self.allows(node, names, holds):
+                self.env[ALLOWED + rule] = NOTHING
+
+    def allows(self, node, names, holds):
         """if settings.ALLOW_PICKLE.get(): whoever runs the server wants this."""
         if isinstance(node, Not):
-            return self.allows(node.item, not holds)
+            return self.allows(node.item, names, not holds)
         if isinstance(node, Logic):
-            return any(self.allows(item, holds) for item in node.items)
+            return any(self.allows(item, names, holds) for item in node.items)
         if isinstance(node, Compare):
             turned = node.operators[0] in ("!=", "is not", "not in")
             fixed = [i.value for i in node.items if isinstance(i, Const)]
             holds = holds != (turned != any(value is False for value in fixed))
-            return any(self.allows(item, holds) for item in node.items)
+            return any(self.allows(item, names, holds) for item in node.items)
         if isinstance(node, Call):
             node = node.func
         if isinstance(node, Name):
             for _, base, *_ in self.env.get(node.name, ()):
                 if base[0] == "call" and base[1] == self.unit.id:
-                    if type(base[2]) is int and self.allowing(base[2]):
+                    if type(base[2]) is int and self.allowing(base[2], names):
                         return holds
-        return holds and bool(ALLOWS.search(dotted(node) or ""))
+        return holds and bool(names.search(dotted(node) or ""))
 
-    def allowing(self, number):
+    def allowing(self, number, names):
         called = self.unit.sites[number].func
-        return any(ALLOWS.search(".".join(map(str, (e[1][-1], *e[2])))) for e in called)
+        return any(names.search(".".join(map(str, (e[1][-1], *e[2])))) for e in called)
 
     def settings(self, node):
         """Whether a test is only about how the server is set up."""
@@ -1175,8 +1184,7 @@ class Body:
             if number < len(tests) and len(node.paths) - len(tests) in (0, 1):
                 self.env = dict(start)
                 self.assume(tests[number], True)
-                if self.env is not None and self.allows(tests[number]):
-                    self.env[ALLOWED] = NOTHING
+                self.allow(tests[number], True)
                 left = len(self.exits), self.thrown
                 self.statements(path)
                 signed = SIGNED + " "
@@ -1193,8 +1201,7 @@ class Body:
                 ends.append(self.env)
                 self.env = start
                 self.assume(tests[number], False)
-                if self.env is not None and self.allows(tests[number], False):
-                    self.env[ALLOWED] = NOTHING
+                self.allow(tests[number], False)
             else:
                 self.env = dict(start)
                 self.statements(path)
@@ -2198,7 +2205,9 @@ class Body:
             unit.sites.append(
                 Site(line, column, func, args, named, aims, kind, before, method)
             )
-            unit.sites[number].allowed = ALLOWED in (self.env or ())
+            unit.sites[number].allowed = tuple(
+                rule for rule in ALLOWS if ALLOWED + rule in (self.env or ())
+            )
         else:
             known, unit.again = unit.sites[number], True
             known.func = union(known.func, func)

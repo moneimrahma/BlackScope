@@ -114,6 +114,13 @@ LOOKED = (
     "dangerous here?"
 )
 STORED = "Who can write this record? If it is not only you, check or escape the value."
+ADMIN = (
+    "Only administrators seem to get here. May each of them reach every address, file or "
+    "command of this server?"
+)
+# What is often made for administrators on purpose, such as the address of a server.
+ADMIN_MAY = frozenset(("ssrf", "path-traversal", "code-injection"))
+ADMINS = frozenset(("admin", "admins", "administrator", "superuser", "staff"))
 MAX_KINDS = 6
 MAX_SHAPED = 5000  # models that are looked at for one value
 CLIENT = "Is this compared with the addresses that the client registered?"
@@ -336,7 +343,6 @@ class Flow:
         self.notes = {}  # what rules want to remember about a unit
         self.ancestry, self.heirs = {}, None
         self.models = 0  # that were looked at for the value under way
-        self.start = time.process_time()
         self.inputs = self.entries()
         for start in {r.starts for r in self.rules.values() if r.starts}:
             self.inputs |= start(self)
@@ -370,6 +376,46 @@ class Flow:
             elif done:
                 self.ask()
         return self.grouped([self.found[key] for key in sorted(self.found, key=repr)])
+
+    def by_admins(self, key, depth=0):
+        """@admin_required, user=Depends(get_admin_user), @roles_required("admin")"""
+        callers = {caller for caller, _ in self.callers[key]} if depth < 4 else ()
+        if 0 < len(callers) < 20 and all(
+            self.by_admins(one, depth + 1) for one in callers
+        ):
+            return True
+        while key is not None:
+            unit = self.units[key]
+            for value in unit.decorators:
+                if not ADMINS.isdisjoint(self.told(value)):
+                    return True
+            for value in unit.defaults.values():
+                made = [e for e in value if e[1][0] == "call"]
+                if not ADMINS.isdisjoint(self.told(made)):
+                    return True
+            key = unit.outer
+        return False
+
+    def told(self, value, depth=0):
+        """The words in the names of the functions that are called or handed over.
+
+        Neither an address nor the name of a group of routes says who is let in.
+        """
+        for _, base, path, *_ in value:
+            name = path[-1] if path else base[1]
+            if base[0] == "unit" and not path:
+                name = self.units[base[1]].name
+            elif base[0] == "call" and not path:
+                if base[1] not in self.units or depth > 3:
+                    continue
+                site = self.units[base[1]].sites[base[2]]
+                yield from self.told(site.func, 4)
+                for some in (*(v for v, _ in site.args), *site.named.values()):
+                    yield from self.told(some, depth + 1)
+                continue
+            if isinstance(name, str) and "/" not in name and len(name) < 200:
+                name = name.removesuffix("()").rpartition(".")[2]
+                yield from map(str.lower, weakness_units.PARTS.findall(name))
 
     @staticmethod
     def grouped(found):
@@ -2407,6 +2453,8 @@ class Flow:
         if subject is None and base[1] == "stored":
             subject = f"{way[0].path}:{way[0].line}"
         question = sink.check or question
+        if not question and sink.rule in ADMIN_MAY and self.by_admins(self.unit):
+            question = ADMIN
         if base[1] == "stored" and not question:
             if OWN.search(end.path):
                 return  # such as a change of the database
