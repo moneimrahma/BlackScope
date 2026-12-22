@@ -7,7 +7,7 @@ from . import (
     crypto_python,
     crypto_settings,
 )
-from .crypto_analysis import COMPLEX, NESTED, Analysis
+from .crypto_analysis import COMPLEX, FAILED, NESTED, Analysis
 
 ANALYZERS = (
     crypto_python,
@@ -19,15 +19,24 @@ ANALYZERS = (
 
 
 def choose(path, head):
-    return next((a for a in ANALYZERS if a.wants(path, head)), None)
+    for analyzer in ANALYZERS:
+        try:
+            if analyzer.wants(path, head):
+                return analyzer
+        except Exception:
+            # Then it is not known whose file this is. analyze says what went wrong.
+            return analyzer
+    return None
 
 
 def analyze(analyzer, path, content):
-    """Run one analyzer. Input that is built to be too deep ends here, not the scan."""
+    """Run one analyzer. Whatever goes wrong in it ends here, not the scan."""
     try:
         return analyzer.analyze(path, content)
     except RecursionError:
         problem = NESTED
     except MemoryError:
         problem = COMPLEX
+    except Exception:
+        problem = FAILED
     return Analysis(analyzer.LANGUAGE, problem=problem)

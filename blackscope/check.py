@@ -17,6 +17,7 @@ from . import (
     repository,
     stopping,
 )
+from .crypto_walk import DIRECTORY, FILE
 from .policy import now, stamp
 from .storage import store
 
@@ -67,10 +68,18 @@ def workspace():
                     )
 
 
-def _small(folder, name, limit):
-    """Text of one file of a Git folder, or nothing. Links are not followed."""
+def _small(directory, name, limit):
+    """Text of one file in the Git folder, or nothing. No part of its path may be a
+    link, because that could lead out of the directory the person named."""
+    *folders, last = f".git/{name}".split("/")
     try:
-        fd = os.open(folder / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = os.open(directory, DIRECTORY)
+        for part, kind in (*((folder, DIRECTORY) for folder in folders), (last, FILE)):
+            outer = fd
+            try:
+                fd = os.open(part, kind, dir_fd=outer)
+            finally:
+                os.close(outer)
         with os.fdopen(fd, "rb") as stream:
             if stat.S_ISREG(os.fstat(fd).st_mode):
                 return stream.read(limit).decode("ascii", "replace")
@@ -81,18 +90,15 @@ def _small(folder, name, limit):
 
 def checkout(path):
     """The commit a directory was checked out from. Reads files and runs nothing."""
-    folder = path / ".git"
-    if folder.is_symlink() or not folder.is_dir():
-        return None
-    head = _small(folder, "HEAD", 300).strip()
+    head = _small(path, "HEAD", 300).strip()
     commit, branch = head, None
     if match := BRANCH.fullmatch(head.removeprefix("ref: ")):
         name, branch = match[0], match[1]
         if ".." in name:
             return None
-        commit = _small(folder, name, 100).strip()
+        commit = _small(path, name, 100).strip()
         if not commit:
-            packed = _small(folder, "packed-refs", 8 * 1024 * 1024)
+            packed = _small(path, "packed-refs", 8 * 1024 * 1024)
             found = re.search(f"(?m)^([0-9a-f]{{40,64}}) {re.escape(name)}$", packed)
             commit = found[1] if found else ""
     if not HEX.fullmatch(commit):
