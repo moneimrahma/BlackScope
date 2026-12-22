@@ -218,7 +218,7 @@ def prisma(path, text):
     result, place = [], _lines(text)
     blocks = list(islice(PRISMA_BLOCK.finditer(text), MAX_MODELS))
     stops = [*(block.start() for block in blocks[1:]), len(text)]
-    for block, stop in zip(blocks, stops, strict=True):
+    for block, stop in zip(blocks, stops, strict=False):
         end = text.find("\n}", block.end(), stop)
         body = text[block.end() : end if end >= 0 else stop]
         line = place(block.start(2))
@@ -532,11 +532,11 @@ class _Script:
         options = self.after(opening + 1) + 1
         close = self.match.get(opening, 0)
         if options < close and self.at(options) == "{":
-            for key, _, start, end in self.pairs(options):
+            for key, _, first, end in self.pairs(options):
                 if key == "toJSON":
-                    model.clean = self.excluded(model, start, end)
+                    model.clean = self.excluded(model, first, end)
                 elif key == "toObject":
-                    model.cleaned = self.excluded(model, start, end)
+                    model.cleaned = self.excluded(model, first, end)
         self.schemas[variable] = self.places[start] = model
 
     def excluded(self, model, start, end):

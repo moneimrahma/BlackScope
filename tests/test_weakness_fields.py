@@ -741,6 +741,28 @@ class Shapes(Case):
             (EXPOSED, "found", 7),
         )
 
+    def test_options_of_a_schema_inside_the_call(self):
+        text = """
+            const app = require("express")();
+            const mongoose = require("mongoose");
+            const User = mongoose.model("User", new mongoose.Schema({
+              email: String, password: String, resetToken: String,
+            }, OPTIONS));
+            app.get("/a", async (req, res) => {
+              res.json(await User.findById(req.query.id));
+            });
+            """
+        cleans = "toJSON: { transform(doc, ret) { delete ret.password; NEXT } }"
+        both = cleans.replace("NEXT", "delete ret.resetToken;")
+        for options, count in (("timestamps: true", 1), (cleans, 1), (both, 0)):
+            with self.subTest(options):
+                self.found(
+                    {},
+                    "app.js",
+                    text.replace("OPTIONS", f"{{ {options} }}"),
+                    *[(EXPOSED, "found", 7)] * count,
+                )
+
     def test_allowed_names_through_entries(self):
         self.found(
             {},
@@ -1084,6 +1106,8 @@ class Limits(Case):
         tables += ";\ncreate table people (id int, is_admin boolean);\n"
         result = scan({"a.sql": tables, "a.prisma": "model A {\n" * 40_000})
         self.assertEqual(result["files"]["skipped"], 0)
+        result = scan({"a.prisma": "enum Role {\n  USER\n}\n"})
+        self.assertTrue(result["complete"])
 
 
 class Fastify(Case):
@@ -1952,12 +1976,18 @@ class Nest(Case):
               @Get() all() { return this.usersService.findAll(); }
             }
             """
-        for change, expected in (("map", ()), ("tap", ((EXPOSED, "found", 6),))):
-            with self.subTest(change):
+        seen = ((EXPOSED, "found", 6),)
+        logs = interceptor.replace("delete body[key]", "console.log(key)")
+        for change, text, expected in (
+            ("map", interceptor, ()),
+            ("tap", interceptor, seen),
+            ("map", logs, seen),
+        ):
+            with self.subTest(change, removes=text is interceptor):
                 base = {
                     **self.BASE,
                     "src/main.ts": main,
-                    "src/clean.ts": interceptor.replace("CHANGE", change),
+                    "src/clean.ts": text.replace("CHANGE", change),
                 }
                 self.found(base, "src/users.controller.ts", controller, *expected)
 

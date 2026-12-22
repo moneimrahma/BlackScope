@@ -78,12 +78,12 @@ class Forms:
         found = []
         for path, values in self.judge.values.items():
             for kind in values.classes.values():
-                self.view(path, kind, context)
+                self.judge.share(path, self.view, path, kind, context)
                 meta = kind.fields.get("Meta")
                 if hasattr(meta, "fields") and "model" in meta.fields:
                     found.append((path, kind, meta))
         for path, kind, meta in found:
-            self.judge_class(path, kind, meta, context)
+            self.judge.share(path, self.judge_class, path, kind, meta, context)
 
     def view(self, path, kind, context):
         """A generic view with serializer_class or form_class."""

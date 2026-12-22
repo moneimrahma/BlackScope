@@ -317,6 +317,13 @@ class Judge:
         self.forms.finish(Context)
         return [*self.found.values()]
 
+    def share(self, path, work, *args):
+        """Run something with steps of its own, and say so if they were not enough."""
+        self.begin()
+        work(*args)
+        if self.reader.cut:
+            self.project.partial(path, COMPLEX)
+
     def begin(self):
         """Every function gets its own share, so that one cannot use up everything."""
         self.reader.fresh()
@@ -442,8 +449,10 @@ class Judge:
             for body in values.bodies
             for does in body.does
         )
-        if changes:
-            for text in fixed_texts(values):
+        texts = fixed_texts(values) if changes else set()
+        # delete body[name] and {name, ...rest}, omit(body, names), or a filter of entries
+        if texts & {"without", "omit", "fromEntries"}:
+            for text in texts:
                 if protects(text) == SECRET:
                     self.stripped.add(text)
 

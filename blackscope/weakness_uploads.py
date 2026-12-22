@@ -455,4 +455,4 @@ class Uploads:
 
     def finish(self):
         for job, call, given, context in self.waiting:
-            job(call, given, context)
+            self.judge.share(call.file, job, call, given, context)
