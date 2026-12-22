@@ -11,9 +11,11 @@ import json
 import os
 import re
 import stat
+import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
+from pathlib import Path
 
 from . import crypto_store, stopping, workflow
 from .guidance import recorded
@@ -31,6 +33,10 @@ from .storage import (
     workspace,
 )
 
+# Temporary folders of check. A running check holds a lock on its folder.
+PREFIX = "blackscope-"
+LEFT = re.compile(PREFIX + "[a-z0-9_]{8}")
+YOUNG = 60
 PAIRS = (
     ("evidence.json", "receipt.json"),
     ("report.json", "report.md"),
@@ -122,6 +128,47 @@ def busy():
         return str(error) == BUSY
     except OSError:
         return False
+
+
+def hold(folder):
+    """Mark a temporary folder as in use, until this process ends or closes the result."""
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    # Where a folder cannot be locked, leftovers names none either.
+    with suppress(OSError):
+        fcntl.flock(fd, fcntl.LOCK_SH)
+    return fd
+
+
+def _unused(path, running):
+    """True for a folder of this account that no running check holds."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        return False
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            return False
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # A check that has just made its folder holds it a moment later.
+        return not (running and time.time() - info.st_mtime < YOUNG)
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def leftovers():
+    """Temporary folders of checks that were killed. Looks only, and removes nothing."""
+    running, found = busy(), set()
+    for place in {tempfile.gettempdir(), "/tmp", "/var/tmp"}:  # noqa: S108
+        try:
+            place = Path(place).resolve()
+            names = os.listdir(place)
+        except OSError:
+            continue
+        found.update(place / name for name in names if LEFT.fullmatch(name))
+    return sorted(str(path) for path in found if _unused(path, running))
 
 
 def recognized(name):

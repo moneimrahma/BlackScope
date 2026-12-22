@@ -9,6 +9,8 @@ import re
 
 from .crypto_analysis import BROKEN, NESTED, Analysis, Hint
 
+# No name that matters here is longer, and no setting has more parts.
+MAX_NAME, MAX_NAMES = 200, 12
 PYTHON = """
     argon2-cffi asn1crypto asyncssh authlib bcrypt coincurve cryptography ecdsa eciespy
     ed25519 fastecdsa gmssl josepy joserfc jwcrypto liboqs-python m2crypto oscrypto
@@ -118,9 +120,14 @@ class _Broken(ValueError):
     pass
 
 
+def _setting(names):
+    """The full name of a setting. It is used for every value, so it stays short."""
+    return ".".join(filter(None, names[:MAX_NAMES]))
+
+
 def toml(text):
     """Yield (line, names of the setting, value) for text values and bare settings."""
-    number, table, key, where, depth = 1, "", [], "key", 0
+    number, table, key, where, depth = 1, [], [], "key", 0
     position, first = 0, True
     while position < len(text):
         match = TOML.match(text, position)
@@ -142,21 +149,22 @@ def toml(text):
         first = False
         if where == "table":
             if kind in ("bare", "text"):
-                key.append(value.strip("\"'"))
+                key.append(value.strip("\"'")[:MAX_NAME])
             elif value == "]":
-                table, where = ".".join(key), "end"
+                table, where = key[:MAX_NAMES], "end"
         elif where == "key":
             if kind in ("bare", "text"):
-                key.append(value.strip("\"'"))
+                key.append(value.strip("\"'")[:MAX_NAME])
             elif value == "=":
                 where = "value"
-                yield number, ".".join([table, *key]).lstrip("."), None
+                setting = _setting([*table, *key])
+                yield number, setting, None
             elif value != ".":
                 raise _Broken
         elif where == "value":
             depth += {"[": 1, "{": 1, "]": -1, "}": -1}.get(value, 0)
             if kind == "text":
-                yield number, ".".join([table, *key]).lstrip("."), value[1:-1]
+                yield number, setting, value[1:-1]
             number += value.count("\n")
 
 
@@ -360,7 +368,7 @@ def gradle(text):
     for match in GRADLE.finditer(text):
         kind, value = match.lastgroup, match[0]
         if kind == "word":
-            before, word = word, value
+            before, word = word, value if len(value) <= MAX_NAME else ""
             if value not in ("group", "name", "version", "module"):
                 group = ""
             elif CONFIGURATION.match(before):
@@ -371,7 +379,7 @@ def gradle(text):
             value = value.strip("\"'")
             parts = value.split(":")
             if word == "group":
-                group = value
+                group = value[:MAX_NAME]
             elif word == "name" and group:
                 yield number, f"{group}:{value}"
             elif len(parts) >= 2 and (CONFIGURATION.match(word) or word == "platform"):

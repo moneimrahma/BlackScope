@@ -60,6 +60,8 @@ and findings are left out. Record IDs are still private.
 - **stdout** carries the result only: an ID, a fingerprint, JSON or one sentence.
 - **stderr** carries messages and refusals. Progress, next-step hints and color
   appear only when it is a terminal. Set `NO_COLOR` to any value to turn color off.
+- `status` also names temporary folders that a killed `check` left behind, with the
+  command that removes them. It removes nothing itself.
 - `status` and `doctor` accept `--json`. Their `schema` field names the format.
 
 | Code | Meaning |
