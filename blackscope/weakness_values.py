@@ -306,7 +306,12 @@ class Lowering:
                 if one is not None and all(one is not f and one != f for f in found):
                     found.append(one)
         # A loop that takes names out of an object runs, as far as anybody can tell.
-        taken = [one[1] for one in found if one[0] == "without"]
+        taken = []
+        for one in found:
+            while one and one[0] == "obj" and one[1] and one[1][0][0] is None:
+                one = one[1][0][1]  # The same object after other entries were set
+            if one and one[0] == "without":
+                taken += one[1][1] if one[1][0] == "any" else (one[1],)
         found = [one for one in found if all(one is not old for old in taken)]
         if len(found) < 2:
             return found[0] if found else None

@@ -97,7 +97,9 @@ def scan(files):
             target = Path(folder, path)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(textwrap.dedent(text).lstrip("\n"), encoding="utf-8")
-        return weakness_scan.scan(folder)
+        result = weakness_scan.scan(folder)
+    mine = [e for e in result["entries"] if e["class"] in (DECIDES, EXPOSED, UPLOAD)]
+    return {**result, "entries": mine}
 
 
 class Case(unittest.TestCase):
@@ -108,7 +110,6 @@ class Case(unittest.TestCase):
         mine = [
             (entry["class"], entry["certainty"], entry["line"])
             for entry in result["entries"]
-            if entry["class"] in (DECIDES, EXPOSED, UPLOAD)
         ]
         self.assertEqual(sorted(mine), sorted(expected), result["entries"])
 
@@ -740,6 +741,29 @@ class Shapes(Case):
             """,
             (EXPOSED, "found", 7),
         )
+
+    def test_a_field_is_taken_out_and_another_is_set(self):
+        for change, expected in (
+            ("delete user.passwordHash; user.isAdmin = false;", ()),
+            ("user.isAdmin = false;", ((EXPOSED, "found", 8),)),
+        ):
+            with self.subTest(change):
+                self.found(
+                    NEXT,
+                    "app/actions.ts",
+                    f"""
+                    "use server";
+                    import {{ db }} from "../lib/db";
+                    export async function mine(id: string) {{
+                      let user = null;
+                      if (id) user = await db.user.findUnique({{ where: {{ id }} }});
+                      else user = await db.user.findFirst();
+                      if (user) {{ {change} }}
+                      return {{ user }};
+                    }}
+                    """,
+                    *expected,
+                )
 
     def test_a_secret_column_that_is_chosen_by_an_option(self):
         for option, expected in (
