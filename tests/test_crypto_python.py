@@ -1524,6 +1524,40 @@ class Hostile(unittest.TestCase):
             found, _, _, problem = scan(code)
             self.assertEqual(([entry[1] for entry in found], problem), (["MD5"], None))
 
+    def test_what_a_helper_returns_belongs_to_its_call(self):
+        for helper, old, new in (
+            ("return k", "'md5'", "'sha256'"),
+            ("return k", "['md5']", "['sha256']"),
+            ("return again(k)\ndef again(k): return k", "'md5'", "'sha256'"),
+        ):
+            head = f"import hashlib\ndef plain(k): {helper}\nx = plain({old})\n"
+            for use, expected in (
+                (f"hashlib.new(plain({new}))", ["SHA-2"]),
+                (f"y = plain({new})\nhashlib.new(y)", ["SHA-2"]),
+                (f"hashlib.new(plain({new}))\nhashlib.new(x)", ["MD5", "SHA-2"]),
+                (f"hashlib.new(plain({old} if a else {new}))", ["MD5", "SHA-2"]),
+            ):
+                with self.subTest(helper=helper, old=old, use=use):
+                    _, entries, _, problem = scan(f"{head}{use}\n")
+                    names = {entry["algorithm"] for entry in entries}
+                    self.assertEqual(sorted(names), expected)
+                    self.assertIsNone(problem)
+
+    def test_a_helper_can_return_what_an_earlier_call_left(self):
+        for code in (
+            "def pick(k): return k if k else saved\nsaved = pick('md5')",
+            "def pick(k):\n global saved\n if k: saved = k\n return saved\npick('md5')",
+            "T = {}\ndef pick(k):\n if k: T['k'] = k\n return T['k']\npick('md5')",
+            "class P: pass\nP.k = ''\ndef pick(k):\n if k: P.k = k\n return P.k\npick('md5')",
+            "def last(k): return k if k else saved\ndef pick(k): return last(k)\nsaved = pick('md5')",
+        ):
+            with self.subTest(code=code):
+                found, _, _, problem = scan(
+                    f"import hashlib\n{code}\nhashlib.new(pick(''))\n"
+                )
+                self.assertIn("MD5", [entry[1] for entry in found])
+                self.assertIsNone(problem)
+
     def test_an_argument_keeps_every_caller_after_a_branch(self):
         code = "import hashlib\ndef f(k):\n if a: k = 'sha256'\n hashlib.new(k)\n"
         found, _, _, problem = scan(code + "f('md5')\n" * 300)
