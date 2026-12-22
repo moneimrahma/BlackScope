@@ -15,17 +15,19 @@ import zlib
 from collections import OrderedDict, defaultdict, deque
 from dataclasses import replace
 
-from . import crypto_javascript, crypto_python
+from . import crypto_java, crypto_javascript, crypto_python
 from .crypto_analysis import COMPLEX, UNUSED
 from .crypto_flow import (
     LINES,
     Module,
+    Type,
     Unit,
     joined,
     merged,
     options,
     steady,
 )
+from .crypto_java_syntax import Names as Names_
 from .crypto_outline import holder, without
 from .weakness_names import Module as Listed
 from .weakness_names import Names
@@ -34,6 +36,7 @@ LANGUAGES = {
     "python": crypto_python,
     "javascript": crypto_javascript,
     "typescript": crypto_javascript,
+    "java": crypto_java,
 }
 MAX_NODES = 30_000  # of other files that are followed with one file
 MAX_FILES = 150  # that are followed with one file
@@ -58,6 +61,7 @@ class File:
         self.outline, self.packed = analysis.outline, zlib.compress(content, 1)
         self.sets, self.loads, self.exports = {}, {}, {}
         self.stars, self.passed, self.whole = [], [], False
+        self.opening = set()  # the parts that import everything of a module
         for index, part in enumerate(self.outline.parts):
             for name in part.names:
                 self.sets.setdefault(name, []).append(index)
@@ -65,8 +69,9 @@ class File:
                 self.whole = self.whole or first in ("module", "exports")
             for name, module, inner in part.loads:
                 self.loads.setdefault(name, (module, inner, index))
-                if name is None and inner == "":
+                if name in (None, "*") and inner == "":
                     self.stars.append(module)
+                    self.opening.add(index)
         for name, local, target in self.outline.exports:
             if name == "*":
                 self.passed.append(target)
@@ -112,11 +117,14 @@ class Project:
         found = self.nodes.get(file.number)
         if found is None:
             content = zlib.decompress(file.packed)
-            found = self.reader.read(file.path, content, file.number * LINES)
+            found = self.parse(file, content)
             self.nodes[file.number] = found
             self.held += sum(part.size for part in file.outline.parts)
         self.nodes.move_to_end(file.number)
         return found
+
+    def parse(self, file, content):
+        return self.reader.read(file.path, content, file.number * LINES)
 
     def forget(self):
         while self.held > MAX_READ and len(self.nodes) > 1:
@@ -166,11 +174,16 @@ class Project:
             return None
         return found, rest[0] if rest else ""
 
+    def near(self, file, word):
+        """(File, name) that a word stands for without an import of its own, or None."""
+        return None
+
     def _importers(self):
         """{number of a file: {number of a file that imports from it: None}}"""
         result = defaultdict(dict)
         for file in self.files:
-            targets = [
+            targets = [*self._around(file)]
+            targets += [
                 self.loaded(file, module, inner)
                 for part in file.outline.parts
                 for item in (part, *part.members)
@@ -188,6 +201,10 @@ class Project:
                     if inner:
                         result[inner.number][file.number] = None
         return result
+
+    def _around(self, file):
+        """What the words of a file stand for without an import of their own."""
+        return {found: None for w in sorted(file.words()) if (found := self.near(file, w))}
 
     def origins(self, file, name):
         """Every (File, name) that a name of a file can stand for, through others."""
@@ -235,6 +252,8 @@ class Project:
                         found = self.loaded(file, module, inner)
                         if found:
                             wanted[found].update((own,) if own else ())
+            for found in self._around(file):
+                wanted[found].add(found[1])
             for (other, name), names in wanted.items():
                 places = self.origins(other, name)
                 for one, inner in [*places]:
@@ -295,6 +314,42 @@ class Project:
                     for word in wanted.intersection(inner.words):
                         found[word].append((file.number, index, number))
         return found
+
+
+class Packages(Project):
+    """Files of Java. All classes of a package see each other."""
+
+    def __init__(self, language, files, settings):
+        self.packages, self.outside = defaultdict(dict), Names_()
+        for file in files:
+            for name in file.sets:
+                self.packages[file.outline.package].setdefault(name, file)
+            self.outside.add(file.outline.given)
+        self.outside.settle()
+        super().__init__(language, files, settings)
+
+    def parse(self, file, content):
+        start = file.number * LINES
+        return self.reader.read(file.path, content, start, self.outside)
+
+    def loaded(self, file, module, inner):
+        if self.known(module):
+            return None
+        parts = module.split(".")
+        for size in range(len(parts) - 1, 0, -1):
+            found = self.packages.get(".".join(parts[:size]), {}).get(parts[size])
+            if found:
+                return found, parts[size]
+        return None
+
+    def near(self, file, word):
+        if word in file.sets or word in file.loads:
+            return None
+        for package in (file.outline.package, *file.stars):
+            found = self.packages.get(package, {}).get(word)
+            if found:
+                return found, word
+        return None
 
 
 class Group:
@@ -386,6 +441,9 @@ class Group:
                     self.include(method, depth + 1)
             for index in file.sets.get(word, ()):
                 self.include((file.number, index, None), depth + 1)
+            found = self.project.near(file, word)
+            if found:
+                self.want(*found, part, depth + 1)
             if word in file.loads:
                 module, inner, index = file.loads[word]
                 self.load(file, index, module, inner, part, depth)
@@ -518,21 +576,28 @@ class Group:
     # What crypto_flow asks
 
     def units(self, flow):
-        """The statements of each file. A file comes after those that it imports."""
+        """Yield the statements of each file. It comes after those that it imports."""
         if self.passes is not flow.module:
             self.passes = flow.module  # a new one if the flow starts again
             self.tops, self.values_, self.whole_ = {}, {}, {}
-            self.asked, self.stars_ = {}, {}
+            self.packages = defaultdict(dict)
             for number in self.parts:
                 self.tops[number] = {}
-                if not self.project.python:
+                if self.project.language == "javascript":
                     path = self.project.files[number].path
                     for name in ("module", "exports"):
                         self.tops[number][name] = self.module(path, name)
         if self.kept is None:
             self.kept = [(number, self.body(number)) for number in self.ordered()]
         self.asked = {}
-        return [Unit("", body, [self.tops[number]]) for number, body in self.kept]
+        for number, body in self.kept:
+            file, top = self.project.files[number], self.tops[number]
+            if file.outline.package is None:
+                yield Unit("", body, [top])
+                continue
+            package = self.packages[file.outline.package]
+            yield Unit("", body, [package, top])
+            package.update((name, top[name]) for name in file.sets if name in top)
 
     def body(self, number):
         file, chosen = self.project.files[number], self.parts[number]
@@ -541,9 +606,9 @@ class Group:
         if chosen is None:
             return nodes
         found = []
-        for index in sorted(chosen):
+        for index in sorted(file.opening.union(chosen)):
             node, members = nodes[index], file.outline.parts[index].members
-            left_out = set(range(len(members))) - chosen[index]
+            left_out = set(range(len(members))) - chosen.get(index, set())
             if left_out and holder(node):
                 node = without(node, left_out)
             found.append(node)
@@ -590,6 +655,8 @@ class Group:
     def imported(self, flow, node):
         """Give the names of an import their values. Return whether that was done."""
         file, inner = self.file(node), None
+        if file.outline.package is not None:
+            return self.packaged(flow, file, node)
         if not self.project.python:
             inner = node.target[len(node.full) :].removeprefix(".")
         if node.target[:1] != "." and self.project.known(node.full or node.target):
@@ -613,6 +680,37 @@ class Group:
         value = self.get(flow, *found)
         flow._put(flow.scopes[-1], node.name, value)
         return True
+
+    def packaged(self, flow, file, node):
+        """An import of Java: a class, members of one, or a whole package."""
+        full, name = node.full, node.name
+        found = self.project.loaded(file, full, None)
+        if found is None:
+            for word, other in self.project.packages.get(full, {}).items():
+                if name == "*" and other.number in self.parts:
+                    flow._put(flow.scopes[-1], word, self.get(flow, other, word))
+            return name == "*" and full in self.project.packages
+        value, inside = self.get(flow, *found), full.split(".")
+        for part in inside[inside.index(found[1]) + 1 :]:
+            kind = next((o for o in options(value) if isinstance(o, Type)), None)
+            if kind is None:
+                return True
+            if part == inside[-1]:
+                self.members(flow, kind, part)
+            value = kind.names.get(part)
+        if name == "*":
+            for kind in (o for o in options(value) if isinstance(o, Type)):
+                self.members(flow, kind)
+        else:
+            flow._put(flow.scopes[-1], name, value)
+        return True
+
+    @staticmethod
+    def members(flow, kind, wanted=None):
+        """import static: the names of a class, with the number of parameters."""
+        for name, value in [*kind.names.items()]:
+            if wanted in (None, name.partition("()")[0]):
+                flow._put(flow.scopes[-1], name, value)
 
     def every(self, flow, file):
         """from x import *"""
@@ -638,7 +736,7 @@ class Group:
             if whole is not None:
                 return whole
             return self.module(file.path)
-        if self.project.python:
+        if self.project.language != "javascript":
             if name in top:
                 return top[name]
             inner = self.project.below(file, name)
@@ -722,13 +820,14 @@ def connect(files, settings, guarded, check=lambda: None):
     """
     families = defaultdict(list)
     for file in files:
-        name = "python" if file.analysis.language == "python" else "javascript"
+        name = file.analysis.language
+        name = "javascript" if name == "typescript" else name
         families[name].append(file)
     changed, cut, start = [], [], time.process_time()
     for language, some in families.items():
         for number, file in enumerate(some):
             file.number = number
-        project, problem = guarded(lambda s=some, x=language: Project(x, s, settings))
+        project, problem = guarded(lambda s=some, x=language: _project(x, s, settings))
         if problem:
             cut += [file.path for file in some]
             continue
@@ -736,6 +835,11 @@ def connect(files, settings, guarded, check=lambda: None):
         cut += left
         changed += _replace(project, found)
     return changed, cut
+
+
+def _project(language, files, settings):
+    kind = Packages if language == "java" else Project
+    return kind(language, files, settings)
 
 
 def _together(project, guarded, check, start):

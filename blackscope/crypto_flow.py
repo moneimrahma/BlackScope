@@ -19,6 +19,7 @@ from .crypto_catalog import (
     WEAK_MAC,
     Named,
     digest,
+    names_one,
     note,
     spoken,
 )
@@ -585,7 +586,7 @@ class Asked:
     def __init__(self, flow, node, api, owner, args, named, places):
         self.flow, self.node, self.api, self.owner = flow, node, api, owner
         self.args, self.named, self.places = args, named, places
-        self.passed = self.origin = None
+        self.passed = self.origin = self.given = None
         self.picked = self.unsure = False
         # Options that a field holds in some object of a class, by their id.
         self.shared = ()
@@ -629,7 +630,8 @@ class Asked:
             self.flow.mentioned.pop(id(option), None)
             place = getattr(option, "place", None)
             if place is not None and place is self.passed:
-                if getattr(option, "value", None) is not UNSEEN:
+                self.given = place
+                if self.flow.moves(option, self.node):
                     self.origin = place
         return found
 
@@ -736,7 +738,7 @@ class Asked:
         use = self.flow.report(
             self.api, named, place, picked=self.picked, unsure=self.unsure
         )
-        use.loose = loose
+        use.loose, use.given = loose, self.given
         return use
 
     def hint(self, name, kind, note=None, *, place=None):
@@ -902,9 +904,10 @@ class Flow:
                 if isinstance(item, Object):
                     kind = item.kind
                     fields = {**kind.names, **self.known.get(kind, {}), **fields}
-                members.update(n for n, v in fields.items() if self._holds(v, 1))
+                held = [n for n, v in fields.items() if self._holds(v, 1)]
+                members.update(str(name).partition("()")[0] for name in held)
             if members:
-                found[name] = tuple(sorted(members, key=str))
+                found[name] = tuple(sorted(members))
             elif not classes and self._holds(value):
                 found[name] = None
         return found
@@ -947,6 +950,22 @@ class Flow:
     def hint(self, name, kind, line, note=None, *, found=None):
         found = self.told if found is None else found
         found.setdefault((name, kind, line), Hint(name, kind, line, note))
+
+    def siblings(self, call):
+        """The calls of the functions that this one calls, by their id."""
+        self.steps += len(self.locals)
+        found = [o.calls for o in self.locals.values() if id(call) in o.calls]
+        return set().union(*found)
+
+    @staticmethod
+    def moves(option, node):
+        """Whether a use belongs to the call that passed this, not to the function.
+
+        Between files that takes a text which names an algorithm, and not a password.
+        """
+        if not isinstance(option, Lit) or option.place.line // LINES == node.line // LINES:
+            return getattr(option, "value", None) is not UNSEEN
+        return isinstance(option.value, str) and names_one(option.value)
 
     def want(self, value, depth=0):
         """Remember a value that a rule asks for, if other files may decide it."""

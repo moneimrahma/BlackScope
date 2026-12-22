@@ -73,6 +73,8 @@ class Outline:
     parts: list = field(default_factory=list)
     exports: list = field(default_factory=list)
     package: str | None = None
+    # What a reader needs to know about the other files. Only crypto_java uses it.
+    given: object = None
 
 
 def outline(body, package=None, words=()):
@@ -90,10 +92,15 @@ def outline(body, package=None, words=()):
         for item in whole.body if whole else ():
             if id(item) in methods:
                 inner = _part(found, item, {}, ())
-                inner.names = (intern(methods[id(item)]),)
+                inner.names = (plain(methods[id(item)]),)
                 part.members.append(inner)
         found.parts.append(part)
     return found
+
+
+def plain(name):
+    """Without the number of parameters that crypto_java_syntax adds."""
+    return intern(name.partition("()")[0])
 
 
 def _part(found, node, left_out, words):
@@ -111,9 +118,9 @@ def _part(found, node, left_out, words):
             first = min(first or line, line)
         kind = type(node)
         if kind is Name:
-            words[intern(node.name)] = None
+            words[plain(node.name)] = None
         elif kind is Attr:
-            words[intern(node.name)] = None
+            words[plain(node.name)] = None
             waiting.append(node.base)
         elif kind is Import or kind.__name__ == "TypeImport":
             loads[_import(node)] = None

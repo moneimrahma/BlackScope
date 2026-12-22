@@ -457,6 +457,14 @@ def spoken(text):
     return None
 
 
+def names_one(text):
+    """Whether this whole text is a common name of any algorithm, curve or version."""
+    if len(text) > 100:
+        return False
+    readers = digest, signature, jose, cipher, key, curve, group, post_quantum, version
+    return any(read(text) for read in readers) or bool(suites(text))
+
+
 PLAIN_SUITE = re.compile(
     r"(?:AES(?:128|256)?|CAMELLIA(?:128|256)?|ARIA(?:128|256)|DES-CBC3?|RC4|SEED|IDEA-CBC|NULL)"
     r"-(?:GCM-|CCM8?-?|CBC-)?(?:(?:SHA|MD5)[0-9]*)?"

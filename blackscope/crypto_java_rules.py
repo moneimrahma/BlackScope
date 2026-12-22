@@ -12,6 +12,7 @@ from .crypto_analysis import COMPLEX, DEFAULT, LOADED_KEY
 from .crypto_catalog import CERTIFICATE, EXCHANGE, SIGNATURE, UNKNOWN, Named
 from .crypto_flow import (
     ANY_OBJECT,
+    ENOUGH,
     Attr,
     Lit,
     Many,
@@ -25,6 +26,7 @@ from .crypto_flow import (
     merged,
     options,
     result,
+    unseen,
 )
 from .crypto_java_syntax import CONCAT, HANDED, LISTED, QUIET, TYPED
 
@@ -456,9 +458,34 @@ def describe(text):
     return {}
 
 
+def _fitting(data, use):
+    """What a setting says, without sizes that came with the name of another algorithm.
+
+    A helper such as make(name, size) gets both in one call.
+    """
+    if use.given is None or "sizes" not in data:
+        return data
+    others = data["siblings"](use.given) - {id(use.given)}
+    if not others:
+        return data
+    kept = [o for o in options(data["sizes"]) if id(getattr(o, "place", 0)) not in others]
+    data = {k: v for k, v in data.items() if k not in ("key_bits", "curve")}
+    sizes = [o.value for o in kept if isinstance(o, Lit) and type(o.value) is int]
+    if sizes and (min(sizes) < ENOUGH or not unseen(merged(*kept))):
+        data |= _sized(min(sizes))
+    return data
+
+
+def _sized(size):
+    curve = {"curve": CURVE_SIZES[size]} if size in CURVE_SIZES else {}
+    return {"key_bits": size, **curve}
+
+
 def settle(uses, found, dropped=()):
     """Give a key the size, curve or set that it was set to. Of several, the weakest."""
+    every = found
     for use in uses:
+        found = [_fitting(data, use) for data in every]
         for name, known, rank in (
             ("key_bits", FINITE, None),
             ("curve", ("EC", "ECDSA", "ECDH"), catalog.CURVE_BITS.get),
@@ -483,9 +510,9 @@ def spec(asked, value):
     data = {}
     size = smallest(asked, value)
     if size is not None:
-        data = {"key_bits": size}
-        if size in CURVE_SIZES:
-            data["curve"] = CURVE_SIZES[size]
+        data = _sized(size)
+        if isinstance(value, Many):
+            data |= {"sizes": value, "siblings": asked.flow.siblings}
         return data
     for option in options(value):
         if isinstance(option, Thing) and option.kind == SPEC:
@@ -603,6 +630,8 @@ def sized_spec(index):
     def rule(asked):
         size = smallest(asked, asked.value(index))
         data = {"key_bits": size, "unsure": asked.unsure}
+        if isinstance(asked.value(index), Many):
+            data |= {"sizes": asked.value(index), "siblings": asked.flow.siblings}
         return Thing(SPEC, data=data if size else {})
 
     return rule

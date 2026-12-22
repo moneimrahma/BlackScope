@@ -9,6 +9,7 @@ are paired once beforehand and nesting has a limit, so time grows with the file 
 import re
 from bisect import bisect_right
 from collections import Counter, defaultdict
+from dataclasses import dataclass, field
 
 from .crypto_analysis import BROKEN, COMPLEX, NESTED
 from .crypto_flow import (
@@ -272,11 +273,53 @@ class Frame:
         return found
 
 
-class Reader:
-    """A parser that keeps going. self.at is the next token."""
+@dataclass(slots=True)
+class Names:
+    """What the classes of a file give to others, or those of all other files.
 
-    def __init__(self, tokens, packages, known):
-        self.tokens = tokens
+    methods: {(name, number of parameters): name in the nodes}. varargs: {name: (least
+    number of values, name in the nodes)}. asked: (name, number of values) of calls that
+    no class of the file has. called: names in the nodes that some file calls.
+    """
+
+    methods: dict = field(default_factory=dict)
+    varargs: dict = field(default_factory=dict)
+    enums: set = field(default_factory=set)
+    classes: set = field(default_factory=set)
+    asked: set = field(default_factory=set)
+    called: set = field(default_factory=set)
+
+    def add(self, other):
+        """Add the names of a file. A name that two files give stays the first one."""
+        self.methods = other.methods | self.methods
+        self.varargs = other.varargs | self.varargs
+        self.enums |= other.enums
+        self.classes |= other.classes
+        self.asked |= other.asked
+
+    def settle(self):
+        for name, count in self.asked:
+            full = self.find(name, count)
+            if full:
+                self.called.add(full)
+
+    def find(self, name, count):
+        full = self.methods.get((name, count))
+        if full is None and name in self.varargs:
+            least, known = self.varargs[name]
+            full = known if count >= least else None
+        return full
+
+
+class Reader:
+    """A parser that keeps going. self.at is the next token.
+
+    outside: the Names of the project, if several files are followed. start is added to
+    every line number.
+    """
+
+    def __init__(self, tokens, packages, known, outside=None, start=0):
+        self.tokens, self.outside, self.start = tokens, outside or Names(), start
         self.kinds, self.texts = tokens.kinds, tokens.texts
         self.close, self.angle = tokens.close, tokens.angle
         self.packages, self.known = packages, known
@@ -296,6 +339,8 @@ class Reader:
             and self.kinds[i] == "w"
             and (self.texts[i] in TYPES or self.texts[i] == "record")
         }
+        self.package, self.given = None, Names(classes=set(self.declared))
+        self.near = self.declared | self.outside.classes & self.words
 
     # Small helpers
 
@@ -312,7 +357,8 @@ class Reader:
         )
 
     def place(self, index):
-        return self.tokens.place(min(index, self.size - 1))
+        line, column = self.tokens.place(min(index, self.size - 1))
+        return line + self.start, column
 
     def name(self, index, text=None):
         return Name(*self.place(index), self.texts[index] if text is None else text)
@@ -403,7 +449,7 @@ class Reader:
     def typed(self, value, start, end):
         """A value whose declared type may say more than the code that made it."""
         node, last = self.type_name(start, end)
-        if last is None or last not in self.known and last not in self.declared:
+        if last is None or last not in self.known and last not in self.near:
             return value
         return Call(func=Name(name=TYPED), args=[value or Const(), node])
 
@@ -424,7 +470,9 @@ class Reader:
             start = self.at
             self.at = self.skip_annotations(self.at, self.size)
             if self.text() == "package":
+                first = self.at + 1
                 self.skip_to_semicolon()
+                self.package = "".join(self.texts[first : self.at - 1])[:MAX_NAME]
             elif self.text() == "import":
                 self.imported(stars, body)
             else:
@@ -715,7 +763,7 @@ class Reader:
                 after = self.type_at(self.at, end)
                 if after is not None:
                     _, base = self.type_name(self.at, after)
-                    if wanted and base in self.declared:
+                    if wanted and base in self.near:
                         supers[base] = None
                     self.at = after
                     continue
@@ -909,6 +957,10 @@ class Reader:
                 fields.update(frame.fields)
                 known |= frame.methods
                 varargs |= frame.varargs
+        self.given.methods, self.given.varargs = dict(known), varargs
+        self.given.enums = self.enums
+        self.called |= self.outside.called
+        self.enums = self.enums | self.outside.enums
         if self.enums:
             known.setdefault(("name", 0), "name()0")
             known.setdefault(("toString", 0), "toString()0")
@@ -917,6 +969,9 @@ class Reader:
             if full is None and name in varargs and count >= varargs[name][0]:
                 full = varargs[name][1]
             func = call.func
+            if full is None:
+                self.given.asked.add((name, count))
+                full = self.elsewhere(func, name, count)
             if full is None:
                 if name in SAME_LIST and isinstance(func, Attr):
                     call.func = Name(func.line, func.column, LISTED)
@@ -947,6 +1002,16 @@ class Reader:
             for frame in frames:
                 self.choices(frame)
                 self.inherit(frame, 0)
+
+    def elsewhere(self, func, name, count):
+        """The name of a method of another file, unless a library is asked for it."""
+        full = self.outside.find(name, count) if name not in SAME_LIST else None
+        base = func.base if full and isinstance(func, Attr) else None
+        while isinstance(base, Attr):
+            base = base.base
+        if isinstance(base, Name) and base.name[:1].isupper():
+            return full if base.name in self.near else None
+        return full
 
     def choices(self, frame):
         """A constant that a call in this file gives says more than its type."""
@@ -1756,15 +1821,16 @@ STATEMENTS = {
 YIELDED = ASSIGNMENTS | {"=", "++", "--", ".", "[", ")", ";", ",", "?", "->"}
 
 
-def read(content, packages, known):
-    """Return the nodes of one file, and why part of it was left out, or None.
+def read(content, packages, known, outside=None, start=0):
+    """Return the nodes of one file, its reader, and why part of it was left out, or
+    None.
 
     packages says which names of a library stand below which other name, so that an
     import with a star can be resolved. known holds the types whose objects matter.
     """
     tokens = Tokens(decode(content))
-    reader = Reader(tokens, packages, known)
+    reader = Reader(tokens, packages, known, outside, start)
     nodes = reader.unit()
     reader.finish()
     problem = NESTED if reader.nested else BROKEN if reader.broken else None
-    return nodes, problem or (COMPLEX if reader.cut else None)
+    return nodes, reader, problem or (COMPLEX if reader.cut else None)

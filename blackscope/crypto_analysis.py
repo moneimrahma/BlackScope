@@ -62,6 +62,8 @@ class Use:
     absorbed: bool = False
     purposes: set = field(default_factory=set)
     possible: dict = field(default_factory=dict)
+    # The call that passed the name of the algorithm to a function, if one did.
+    given: object = None
     # The numbers of the files whose calls showed this use, if several are followed.
     sites: set = field(default_factory=set)
 
