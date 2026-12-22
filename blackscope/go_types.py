@@ -817,7 +817,7 @@ class Names:
         if what == "library":
             node.aim = (target,)
         elif what == "method":
-            node.aim = target
+            node.aim = target or (f"?.{node.name}",)
         else:
             node.aim = ("field", target, node.name)
         return kind

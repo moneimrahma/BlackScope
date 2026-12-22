@@ -1,0 +1,404 @@
+"""What the web frameworks and libraries of Go do with input.
+
+Names are those that go_link writes: the import path without its major version, the type
+and the method. A name with > in it has more in it that go_link has seen in the code.
+"""
+
+from .weakness_rules import HOST, START, Clean, Guard, Rules, Sink, Source
+
+QUERY = Source("Input: query of the request", "query")
+ROUTE = Source("Input: part of the address of the request", "path")
+FIELD = Source("Input: field of the request", "field")
+BODY = Source("Input: body of the request", "body")
+HEADER = Source("Input: header of the request", "header")
+COOKIE = Source("Input: cookie of the request", "cookie")
+FILE = Source("Input: uploaded file", "file")
+ENTRY = Source("Input: name of an entry in an archive", "file")
+MESSAGE = Source("Input: message of a web socket", "body")
+
+SQL = "Input becomes part of the text of an SQL command"
+CONDITION = "Input is used as a condition, and GORM takes text there as SQL"
+FILTER = "Input chooses the operator of a database query"
+SHELL = "Input becomes part of a shell command"
+PROGRAM = "Input chooses the program that is started"
+TEMPLATE = "Input is used as the source of a template"
+CODE = "Input is run as code"
+PATH = "Input chooses the path of a file"
+FETCH = "Input chooses the address of a request that the server makes"
+MARKUP = "Input is marked as safe markup"
+PAGE = "Input is written into a page without escaping"
+SENT = "Input chooses where the visitor is sent"
+
+HTTP = "net/http.Request"
+GIN = "github.com/gin-gonic/gin.Context"
+ECHO = "github.com/labstack/echo.Context"
+FIBER = "github.com/gofiber/fiber.Ctx"
+CHI = "github.com/go-chi/chi"
+ROUTER = "github.com/julienschmidt/httprouter"
+
+
+def calls(kind, source, names):
+    return {f"{kind}.{name}()": source for name in names.split()}
+
+
+SOURCES = {
+    **calls(HTTP, FIELD, "FormValue PostFormValue Form PostForm MultipartForm"),
+    **calls(HTTP, FILE, "FormFile MultipartReader"),
+    **calls(HTTP, BODY, "Body GetBody"),
+    **calls(HTTP, HEADER, "Header Referer UserAgent Host BasicAuth"),
+    **calls(HTTP, COOKIE, "Cookie Cookies CookiesNamed"),
+    **calls(HTTP, ROUTE, "PathValue RequestURI URL.Path URL.RawPath URL.EscapedPath"),
+    **calls(HTTP, QUERY, "URL URL.Query URL.RawQuery URL.String URL.RequestURI"),
+    **calls(GIN, ROUTE, "Param Params"),
+    **calls(GIN, QUERY, "Query DefaultQuery GetQuery QueryArray GetQueryArray QueryMap"),
+    **calls(GIN, QUERY, "GetQueryMap ShouldBindQuery BindQuery"),
+    **calls(GIN, FIELD, "PostForm DefaultPostForm GetPostForm PostFormArray"),
+    **calls(GIN, FIELD, "GetPostFormArray PostFormMap GetPostFormMap Bind ShouldBind"),
+    **calls(GIN, FIELD, "BindWith ShouldBindWith MustBindWith"),
+    **calls(GIN, FILE, "FormFile MultipartForm"),
+    **calls(GIN, HEADER, "GetHeader ShouldBindHeader BindHeader"),
+    **calls(GIN, COOKIE, "Cookie"),
+    **calls(GIN, BODY, "GetRawData BindJSON ShouldBindJSON BindXML ShouldBindXML"),
+    **calls(GIN, BODY, "BindYAML ShouldBindYAML ShouldBindBodyWith"),
+    **calls(GIN, ROUTE, "BindUri ShouldBindUri"),
+    **calls(ECHO, ROUTE, "Param ParamValues"),
+    **calls(ECHO, QUERY, "QueryParam QueryParams QueryString"),
+    **calls(ECHO, FIELD, "FormValue FormParams Bind"),
+    **calls(ECHO, FILE, "FormFile MultipartForm"),
+    **calls(ECHO, COOKIE, "Cookie Cookies"),
+    "github.com/labstack/echo.DefaultBinder.Bind()": FIELD,
+    **calls(FIBER, ROUTE, "Params AllParams ParamsParser Path OriginalURL"),
+    **calls(FIBER, QUERY, "Query Queries QueryParser"),
+    **calls(FIBER, FIELD, "FormValue"),
+    **calls(FIBER, FILE, "FormFile MultipartForm"),
+    **calls(FIBER, HEADER, "Get GetReqHeaders Hostname"),
+    **calls(FIBER, COOKIE, "Cookies"),
+    **calls(FIBER, BODY, "Body BodyRaw BodyParser"),
+    **calls(CHI, ROUTE, "URLParam URLParamFromCtx"),
+    **calls(f"{CHI}.Context", ROUTE, "URLParam"),
+    "github.com/gorilla/mux.Vars()": ROUTE,
+    f"{ROUTER}.Params.ByName()": ROUTE,
+    f"{ROUTER}.Param.Value()": ROUTE,
+    "github.com/gorilla/websocket.Conn.ReadMessage()": MESSAGE,
+    "github.com/gorilla/websocket.Conn.ReadJSON()": MESSAGE,
+    "archive/zip.File.Name()": ENTRY,
+    "archive/zip.FileHeader.Name()": ENTRY,
+    "archive/tar.Header.Name()": ENTRY,
+    "archive/tar.Header.Linkname()": ENTRY,
+}
+
+
+def sinks(rule, what, part, *groups, **more):
+    """Each group: the type with its library, the methods, positions of arguments."""
+    found = {}
+    for kind, names, args in groups:
+        library = kind.rpartition("/")[2]
+        for name in names.split():
+            api = f"{library}.{name}"
+            entry = Sink(rule, args, what, api, **({"part": part} if part else {}), **more)
+            found.setdefault(f"{kind}.{name}", []).append(entry)
+    return found
+
+
+SQLS = ("database/sql", "github.com/jmoiron/sqlx")
+PGX = ("github.com/jackc/pgx", "github.com/jackc/pgx/pgxpool")
+GORMS = ("gorm.io/gorm.DB", "github.com/jinzhu/gorm.DB")
+XORMS = tuple(
+    f"{library}.{kind}"
+    for library in ("xorm.io/xorm", "github.com/go-xorm/xorm")
+    for kind in ("Session", "Engine", "EngineGroup", "Interface")
+)
+XORM_CONDITIONS = "SQL Query QueryString QueryInterface Exec Where And Or"
+SQUIRREL = "github.com/Masterminds/squirrel"
+PLAIN = "Query QueryRow Exec Prepare"
+WITH_CONTEXT = "QueryContext QueryRowContext ExecContext PrepareContext"
+SHELLS = tuple(
+    folder + name
+    for folder in ("", "/bin/", "/usr/bin/", "/usr/local/bin/")
+    for name in ("sh", "bash", "zsh", "dash", "ash", "ksh")
+) + ("cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh")
+FLAGS = ("-c", "/c", "/C", "-lc", "-ec", "-Command", "-command", "-xc", "-exc", "-euc")
+ARGUMENTS = tuple(range(2, 6))
+FILES = "Open OpenFile Create ReadFile WriteFile Remove RemoveAll Mkdir MkdirAll ReadDir"
+
+
+def tables():
+    found = {}
+    several = [
+        sinks(
+            "sql-injection",
+            SQL,
+            None,
+            *((f"{lib}.{kind}", PLAIN, (0,)) for lib in SQLS for kind in ("DB", "Tx", "Conn")),
+            *(
+                (f"{lib}.{kind}", WITH_CONTEXT, (1,))
+                for lib in SQLS
+                for kind in ("DB", "Tx", "Conn")
+            ),
+            *(
+                (f"{SQLS[1]}.{kind}", names, args)
+                for kind in ("DB", "Tx")
+                for names, args in (
+                    ("Queryx QueryRowx NamedQuery NamedExec MustExec Preparex", (0,)),
+                    ("PrepareNamed", (0,)),
+                    ("QueryxContext QueryRowxContext NamedExecContext", (1,)),
+                    ("NamedQueryContext MustExecContext PreparexContext", (1,)),
+                    ("Get Select", (1,)),
+                    ("GetContext SelectContext", (2,)),
+                )
+            ),
+            *(
+                (f"{lib}.{kind}", "Query QueryRow Exec", (1,))
+                for lib in PGX
+                for kind in ("Conn", "Tx", "Pool")
+            ),
+            *(
+                (kind, names, args)
+                for kind in GORMS
+                for names, args in (
+                    ("Raw Exec Where Or Not Having Joins Order Select Group", (0,)),
+                    ("Table Pluck Distinct", (0,)),
+                )
+            ),
+            ("gorm.io/gorm", "Expr", (0,)),
+            ("github.com/jinzhu/gorm", "Expr", (0,)),
+            *(
+                (kind, f"{XORM_CONDITIONS} OrderBy GroupBy Having Select Table Sql", (0,))
+                for kind in XORMS
+            ),
+            ("xorm.io/builder", "Expr", (0,)),
+            (SQUIRREL, "Expr Select", (0,)),
+            (f"{SQUIRREL}.?", "Where OrderBy Having From Join LeftJoin Suffix", (0,)),
+            (f"{SQUIRREL}.?", "Prefix GroupBy Column Columns", (0,)),
+            (f"{SQUIRREL}.SelectBuilder", "Where OrderBy Having From Join Suffix", (0,)),
+            (f"{SQUIRREL}.SelectBuilder", "LeftJoin Prefix GroupBy Column", (0,)),
+            (f"{SQUIRREL}.UpdateBuilder", "Where OrderBy Suffix Prefix", (0,)),
+            (f"{SQUIRREL}.DeleteBuilder", "Where OrderBy Suffix Prefix", (0,)),
+            ("github.com/doug-martin/goqu", "L", (0,)),
+            ("github.com/uptrace/bun", "Safe", (0,)),
+            ("github.com/uptrace/bun.DB", "NewRaw", (0,)),
+            ("github.com/pocketbase/dbx", "NewExp", (0,)),
+            ("github.com/pocketbase/dbx.DB", "NewQuery", (0,)),
+            ("github.com/pocketbase/dbx.Builder", "NewQuery", (0,)),
+            cwe=89,
+        ),
+        sinks(
+            "sql-injection",
+            CONDITION,
+            None,
+            *((kind, "First Last Take Find Delete FirstOrInit", (1,)) for kind in GORMS),
+            cwe=89,
+        ),
+        sinks(
+            "command-injection",
+            SHELL,
+            None,
+            ("os/exec", "Command", ARGUMENTS),
+            when={0: SHELLS, 1: FLAGS},
+        ),
+        sinks(
+            "command-injection",
+            SHELL,
+            None,
+            ("os/exec", "CommandContext", tuple(n + 1 for n in ARGUMENTS)),
+            when={1: SHELLS, 2: FLAGS},
+        ),
+        sinks(
+            "command-injection",
+            PROGRAM,
+            START,
+            ("os/exec", "Command", (0,)),
+            ("os/exec", "CommandContext", (1,)),
+            ("syscall", "Exec", (0,)),
+            ("os", "StartProcess", (0,)),
+        ),
+        sinks(
+            "code-injection",
+            TEMPLATE,
+            None,
+            ("html/template.Template", "Parse", (0,)),
+            ("text/template.Template", "Parse", (0,)),
+            cwe=1336,
+        ),
+        sinks(
+            "code-injection",
+            CODE,
+            None,
+            ("github.com/dop251/goja.Runtime", "RunString RunScript", (0, 1)),
+            ("github.com/robertkrimen/otto.Otto", "Run Eval", (0,)),
+            ("github.com/yuin/gopher-lua.LState", "DoString", (0,)),
+            ("github.com/traefik/yaegi/interp.Interpreter", "Eval", (0,)),
+            ("plugin", "Open", (0,)),
+            cwe=94,
+        ),
+        sinks(
+            "path-traversal",
+            PATH,
+            None,
+            ("os", FILES, (0,)),
+            ("os", "Rename Symlink Link", (0, 1)),
+            ("os", "DirFS Chmod Truncate", (0,)),
+            ("io/ioutil", "ReadFile WriteFile ReadDir", (0,)),
+            ("path/filepath", "Walk WalkDir", (0,)),
+            (GIN, "SaveUploadedFile", (1,)),
+            ("github.com/spf13/afero", "ReadFile WriteFile", ()),
+            (ECHO, "File Attachment Inline", (0,)),
+            (FIBER, "SendFile Download", (0,)),
+            (FIBER, "SaveFile", (1,)),
+        ),
+        # ServeFile itself refuses an address with .. in it, but knows no other input.
+        sinks(
+            "path-traversal",
+            PATH,
+            None,
+            ("net/http", "ServeFile", (2,)),
+            (GIN, "File FileAttachment", (0,)),
+            kinds=("query", "field", "body", "header", "cookie", "file"),
+        ),
+        sinks(
+            "ssrf",
+            FETCH,
+            HOST,
+            ("net/http", "Get Head Post PostForm", (0,)),
+            ("net/http.Client", "Get Head Post PostForm", (0,)),
+            ("net/http", "NewRequest", (1,)),
+            ("net/http", "NewRequestWithContext", (2,)),
+            ("net/http/httputil", "NewSingleHostReverseProxy", (0,)),
+            ("github.com/go-resty/resty.Request", "Get Post Put Patch Delete Head", (0,)),
+            ("github.com/go-resty/resty.?", "Get Post Put Patch Delete Head", (0,)),
+            ("github.com/gocolly/colly.Collector", "Visit", (0,)),
+            ("github.com/gorilla/websocket.Dialer", "Dial", (0,)),
+            ("github.com/gorilla/websocket.Dialer", "DialContext", (1,)),
+            ("github.com/valyala/fasthttp", "Get Post", (1,)),
+        ),
+        sinks(
+            "ssrf",
+            FETCH,
+            START,
+            ("net", "Dial DialTimeout", (1,)),
+            ("net.Dialer", "Dial", (1,)),
+            ("net.Dialer", "DialContext", (2,)),
+        ),
+        sinks(
+            "xss",
+            MARKUP,
+            None,
+            ("html/template", "HTML JS HTMLAttr JSStr Srcset CSS", (0,)),
+        ),
+        sinks(
+            "xss",
+            PAGE,
+            None,
+            (ECHO, "HTML HTMLBlob", (1,)),
+            ("net/http.ResponseWriter", "Write>html", (0,)),
+            ("fmt", "Fprintf>html Fprint>html Fprintln>html", ("*",)),
+            ("io", "WriteString>html", (1,)),
+            ("text/template.Template", "Execute>html", (1,)),
+            ("github.com/gin-gonic/gin.ResponseWriter", "WriteString>html", (0,)),
+        ),
+        # Without a content type Go looks at the first bytes to find out what it sends.
+        sinks(
+            "xss",
+            PAGE,
+            START,
+            ("net/http.ResponseWriter", "Write", (0,)),
+            ("io", "WriteString>net/http.ResponseWriter", (1,)),
+            ("fmt", "Fprint>net/http.ResponseWriter", (1,)),
+            ("fmt", "Fprintln>net/http.ResponseWriter", (1,)),
+            kinds=("query", "field", "path", "body"),
+        ),
+        sinks(
+            "open-redirect",
+            SENT,
+            HOST,
+            ("net/http", "Redirect", (2,)),
+            (GIN, "Redirect", (1,)),
+            (ECHO, "Redirect", (1,)),
+            (FIBER, "Redirect", (0,)),
+            ("net/http.Header", "Set>location Add>location", (1,)),
+            kinds=("query", "field", "body"),
+        ),
+    ]
+    for table in several:
+        for name, entries in table.items():
+            found[name] = (*found.get(name, ()), *entries)
+    return found
+
+
+ANY_PATH = Clean(frozenset(("path-traversal",)))
+NO_MARKUP = Clean(frozenset(("xss",)))
+NOT_INPUT = Clean()
+ENCODED = Clean(frozenset(("path-traversal", "xss", "open-redirect", "ssrf")))
+CLEANERS = {
+    "builtin.number": NOT_INPUT,
+    "path.Base": ANY_PATH,
+    "path/filepath.Base": ANY_PATH,
+    "path.Ext": ANY_PATH,
+    "path/filepath.Ext": ANY_PATH,
+    "path.Clean>rooted": ANY_PATH,
+    "path/filepath.Clean>rooted": ANY_PATH,
+    "path.Join>rooted": ANY_PATH,
+    "path/filepath.Join>rooted": ANY_PATH,
+    "path/filepath.Localize": ANY_PATH,
+    "github.com/cyphar/filepath-securejoin.SecureJoin": ANY_PATH,
+    "mime/multipart.FileHeader.Filename": ANY_PATH,
+    "mime/multipart.Part.FileName": ANY_PATH,
+    "html.EscapeString": NO_MARKUP,
+    "html/template.HTMLEscapeString": NO_MARKUP,
+    "html/template.HTMLEscaper": NO_MARKUP,
+    "html/template.JSEscapeString": NO_MARKUP,
+    "text/template.HTMLEscapeString": NO_MARKUP,
+    "github.com/microcosm-cc/bluemonday.Policy.Sanitize": NO_MARKUP,
+    "github.com/microcosm-cc/bluemonday.Policy.SanitizeBytes": NO_MARKUP,
+    "github.com/microcosm-cc/bluemonday.Policy.SanitizeReader": NO_MARKUP,
+    "net/url.QueryEscape": ENCODED,
+    "net/url.PathEscape": ENCODED,
+    "net/url.Values.Encode": ENCODED,
+    "encoding/json.Marshal": NO_MARKUP,
+    "encoding/json.MarshalIndent": NO_MARKUP,
+    "encoding/hex.EncodeToString": NOT_INPUT,
+    "encoding/base64.Encoding.EncodeToString": NOT_INPUT,
+    "github.com/lib/pq.QuoteIdentifier": Clean(frozenset(("sql-injection",))),
+    "github.com/lib/pq.QuoteLiteral": Clean(frozenset(("sql-injection",))),
+    "github.com/jackc/pgx.Identifier.Sanitize": Clean(frozenset(("sql-injection",))),
+}
+FOR_PATHS = frozenset(("path-traversal",))
+GUARDS = {
+    "strings.HasPrefix": Guard(
+        frozenset(("path-traversal", "open-redirect", "ssrf")), 0, True
+    ),
+    "path/filepath.IsLocal": Guard(FOR_PATHS, 0, True),
+    "io/fs.ValidPath": Guard(FOR_PATHS, 0, True),
+    "strings.Contains": Guard(FOR_PATHS, 0, False),
+    "strings.ContainsAny": Guard(FOR_PATHS, 0, False),
+    "slices.Contains": Guard(arg=1),
+    "regexp.Regexp.MatchString": Guard(arg=0),
+    "regexp.MatchString": Guard(arg=1),
+}
+DROPS = frozenset(
+    (
+        *("net/http.Request.Context", "net/http.Request.Method", "net/http.Request.TLS"),
+        *("net/http.Request.ParseForm", "net/http.Request.ParseMultipartForm"),
+        *("strings.Contains", "strings.HasPrefix", "strings.HasSuffix", "errors.New"),
+        *("crypto/sha256.Sum256", "crypto/md5.Sum", "crypto/sha1.Sum"),
+        *("golang.org/x/crypto/bcrypt.GenerateFromPassword", "hash.Hash.Sum"),
+        *("os.Getenv", "os.LookupEnv", "os.ReadFile", "os.Open", "os.Create"),
+        *("os.Stat", "os.Lstat", "os.OpenFile", "io/ioutil.ReadFile", "os.ReadDir"),
+        *("github.com/google/uuid.Parse", "github.com/google/uuid.MustParse"),
+        *("time.Parse", "net.ParseIP", "github.com/golang-jwt/jwt.Parse"),
+        *("github.com/golang-jwt/jwt.ParseWithClaims", f"{GIN}.Get", f"{GIN}.MustGet"),
+        *(f"{GIN}.GetString", f"{GIN}.GetInt", f"{GIN}.ClientIP", f"{ECHO}.Get"),
+        *("context.Context.Value", f"{ECHO}.RealIP", f"{FIBER}.IP", f"{FIBER}.Locals"),
+        *("fmt.Errorf", "github.com/pkg/errors.New", "github.com/pkg/errors.Wrap"),
+        *("net/http.Request.WithContext", "net/http.Request.Clone"),
+    )
+)
+
+RULES = Rules(
+    "go",
+    sources=SOURCES,
+    sinks=tables(),
+    cleaners=CLEANERS,
+    guards=GUARDS,
+    drops=DROPS,
+)

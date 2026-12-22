@@ -7,6 +7,7 @@ json.Unmarshal(data, &x) the tree says x = json.Unmarshal(data).
 """
 
 import posixpath
+import re
 
 from . import go_syntax as go
 from . import go_types
@@ -17,6 +18,7 @@ from .crypto_flow import (
     Block,
     Branch,
     Call,
+    Class,
     Const,
     Exit,
     Function,
@@ -103,10 +105,25 @@ BUFFERS = ("strings.Builder", "bytes.Buffer", "bufio.Writer", "text/tabwriter.Wr
 WRITERS = ("net/http.ResponseWriter", "github.com/gin-gonic/gin.ResponseWriter")
 WRITER_NAMES = {**dict.fromkeys(WRITERS, "net/http.ResponseWriter")}
 CLEANED = ("path.Clean", "path/filepath.Clean", "path.Join", "path/filepath.Join")
+MAKES_ERRORS = frozenset(
+    "New Errorf Error Wrap Wrapf WithMessage WithStack NewHTTPError NewError".split()
+)
 ENDINGS = frozenset(
     ("os.Exit", "runtime.Goexit", "builtin.panic")
     + tuple(f"log.{kind}{form}" for kind in ("Fatal", "Panic") for form in ("", "f", "ln"))
 )
+FORMATS = {"fmt.Sprintf": 0, "fmt.Fprintf": 1}
+VERB = re.compile(r"%(?:%|[-+# 0]*(?:[0-9]+|\*)?(?:\.[0-9*]*)?(?:\[[0-9]+\])?([a-zA-Z]))")
+# Calls that take text as SQL but objects as conditions: {name: which argument}.
+EITHER = {
+    f"{kind}.{name}": position
+    for kind in ("gorm.io/gorm.DB", "github.com/jinzhu/gorm.DB")
+    for position, names in (
+        (0, "Where Or Not Having Order Select Group"),
+        (1, "First Last Take Find Delete FirstOrInit"),
+    )
+    for name in names.split()
+}
 SWAPPED = {"<=": "<", ">": "<", ">=": "<"}
 
 
@@ -132,10 +149,28 @@ def world(files, others, made=()):
     return found
 
 
-def link(files, others, made=()):
-    """Yield (path, Code) for every file. files: {path: go_syntax.File}."""
-    known = world(files, others, made)
-    yield from trees(known)
+class link:
+    """The whole project. files: {path: go_syntax.File}.
+
+    names: {full name: Target} for its functions, types and variables.
+    """
+
+    def __init__(self, files, others, made=()):
+        self.world = world(files, others, made)
+        self.names = {}
+        for package in self.world.packages.values():
+            for name, entry in package.names.items():
+                path = entry.path if isinstance(entry, Func) else entry.source.path
+                line = entry.node.line
+                self.names[f"{package.path}.{name}"] = Target(path, name, line)
+        for function in self.world.functions:
+            full_name = f"{function.package}.{function.name}"
+            place = Target(function.path, function.name, function.node.line)
+            self.names.setdefault(full_name, place)
+
+    def trees(self):
+        """Yield (path, Code) for every file."""
+        return trees(self.world)
 
 
 def trees(known):
@@ -144,7 +179,8 @@ def trees(known):
         by_path.setdefault(function.path, []).append(function)
     for package in known.packages.values():
         for source in package.sources:
-            body = _values(known, source)
+            body = [Class(node.line, 1, node.name) for node in source.file.types]
+            body += _values(known, source)
             for function in by_path.get(source.path, ()):
                 body.append(Lower(known, function).function())
             broken = BROKEN if source.file.broken else None
@@ -161,7 +197,7 @@ def _values(known, source):
             names.expression(value)
         lower.pending = []
         values = [lower.expression(value) for value in node.values]
-        targets = [Name(node.line, 1, f"{source.package}.{n}") for n in node.names]
+        targets = [Name(node.line, 1, n) for n in node.names]
         if len(values) == len(targets):
             pairs = zip(targets, values, strict=True)
             found += lower.pending
@@ -184,7 +220,7 @@ class Lower:
 
     def __init__(self, known, function):
         self.world, self.current = known, function
-        self.pending, self.count = [], 0
+        self.pending, self.results, self.fails = [], [], []
         self.page = page(function.node.body or ()) if function else None
 
     # Names
@@ -193,8 +229,8 @@ class Lower:
     def local(name, number):
         return f"{name}#{number}" if number else name
 
-    def parameter(self, name, number, kind):
-        place = self.current.node.line, 1
+    def parameter(self, line, name, number, kind):
+        place = line, 1
         named = full(kind)
         value = Typed(*place, Name(*place, named)) if named else None
         return self.local(name or f"_{number}", number), value
@@ -210,9 +246,9 @@ class Lower:
         for index, (name, _) in enumerate(given):
             kind = kinds[index] if index < len(kinds) else None
             if name in (None, "_"):
-                found.append((f"_{index}#", self.parameter("", 0, kind)[1]))
+                found.append((f"_{index}#", self.parameter(shape.line, "", 0, kind)[1]))
                 continue
-            found.append(self.parameter(name, number, kind))
+            found.append(self.parameter(shape.line, name, number, kind))
             number += 1
         return found, number
 
@@ -222,6 +258,7 @@ class Lower:
             node.shape, function.signature, 1, node.receiver
         )
         self.results = [self.results_of(node.shape, number)]
+        self.fails = [self.can_fail(function.signature)]
         body = self.block(node.body or ())
         return Function(node.line, 1, function.name, given, body)
 
@@ -366,10 +403,9 @@ class Lower:
     def _Switch(self, node):
         first = [entry for part in node.first for entry in self.statement(part)]
         subject, before = self.apart(node.subject)
-        tests, paths, default = [], [], False
+        paths = []
         for values, body in node.cases:
             if values is None:
-                default = True
                 paths.append((None, self.block(body)))
                 continue
             found = [self.expression(value, plain=False) for value in values]
@@ -386,7 +422,6 @@ class Lower:
         for test, body in reversed([p for p in paths if p[0] is not None]):
             branch = Branch(test.line, 1, [test], [body, rest], complete=True)
             rest = [branch]
-        del tests, default
         whole = Block(node.line, 1, rest, scoped=True, always=True, leaves=True)
         return self.scoped(node.line, [*first, *before, whole])
 
@@ -420,8 +455,30 @@ class Lower:
             values = [self.expression(value) for value in node.values]
         else:
             values = [Name(*place, name) for name in self.results[-1]]
+        if values and self.fails[-1] and node.values:
+            # nil means that all went well, which the engine knows as False.
+            last = node.values[-1]
+            if isinstance(last, go.Ident) and last.name == "nil":
+                values[-1] = Const(*place, False)
+            elif self.failure(last):
+                values[-1] = Const(*place, True)
         value = values[0] if len(values) == 1 else Group(*place, values)
         return [Return(*place, value if values else None)]
+
+    @staticmethod
+    def failure(node):
+        """An error that is made here, and so is never nil."""
+        if isinstance(node, go.Unary) and node.operator == "&":
+            return True
+        if isinstance(node, go.Call):
+            aim = node.aim[0] if isinstance(node.aim, tuple) else ""
+            return isinstance(aim, str) and aim.rpartition(".")[2] in MAKES_ERRORS
+        name = getattr(node, "name", "")
+        return isinstance(node.aim, Global | tuple) and name[:3] in ("Err", "err")
+
+    @staticmethod
+    def can_fail(signature):
+        return bool(signature and signature[2] and signature[2][-1] == go_types.ERROR)
 
     def _Later(self, node):
         return [self.expression(node.call)]
@@ -518,8 +575,18 @@ class Lower:
         if isinstance(aim, tuple) and aim[0] != "field" and aim[0][:2] != "?.":
             # What a library object holds has a name of its own, such as the address of
             # a request, and the rules know it by that name.
-            return Aimed(*place, attr, [], {}, (Target(None, aim[0]),))
+            name = self.deep(node)
+            called = attr if name == aim[0] else Name(*place, name)
+            return Aimed(*place, called, [], {}, (Target(None, name),))
         return attr
+
+    @staticmethod
+    def deep(node):
+        """The name of a part of the address of a request says which part it is."""
+        below = node.base.aim if isinstance(node.base, go.Select) else None
+        if isinstance(below, tuple) and below[0] == "net/http.Request.URL":
+            return f"{below[0]}.{node.name}"
+        return node.aim[0]
 
     def x_Call(self, node):
         place = node.line, 1
@@ -551,10 +618,42 @@ class Lower:
             args = self.gathered(aim[0], args, base is not None, node.spread, place)
             name = Name(*place, aim[0].name)
             return Aimed(*place, name, args, {}, targets)
-        full_name = aim[0]
+        full_name = self.deep(func) if isinstance(func, go.Select) else aim[0]
+        if full_name in FORMATS and len(args) > FORMATS[full_name]:
+            position = FORMATS[full_name]
+            text = self.formatted(node, position, args, place)
+            if text is not None:
+                if full_name == "fmt.Sprintf":
+                    return text
+                args = [*args[:position], text]
         name = func.name if isinstance(func, (go.Select, go.Ident)) else ""
-        called = Attr(*place, base, name) if base is not None else Name(*place, full_name)
+        called = Name(*place, full_name)
+        if base is not None and full_name == aim[0]:
+            called = Attr(*place, base, name)
         return self.library(node, place, full_name, called, args, base)
+
+    @staticmethod
+    def formatted(node, position, args, place):
+        """fmt.Sprintf("a %s", x) as the texts and values that it puts together."""
+        form, values = args[position], iter(args[position + 1 :])
+        if not isinstance(form, Const) or not isinstance(form.value, str) or node.spread:
+            return None
+        parts, end = [], 0
+        for match in VERB.finditer(form.value):
+            parts.append(Const(*place, form.value[end : match.start()]))
+            end = match.end()
+            if match[0] == "%%":
+                parts.append(Const(*place, "%"))
+                continue
+            value = next(values, None)
+            if value is not None and match[1] in "svq":
+                parts.append(value)
+            elif value is not None:
+                target = (Target(None, "builtin.number"),)
+                name = Name(*place, "number")
+                parts.append(Aimed(*place, name, [value], {}, target))
+        parts.append(Const(*place, form.value[end:]))
+        return Join(*place, "text", [p for p in parts if getattr(p, "value", 1) != ""])
 
     @staticmethod
     def gathered(function, args, method, spread, place):
@@ -589,8 +688,6 @@ class Lower:
         if name.startswith(WRITTEN) and full(kind) not in BUFFERS:
             return call
         target = base if position < 0 else args[position]
-        while isinstance(target, Aimed) and not target.args and False:
-            target = target.func
         if not isinstance(target, (Name, Attr, Index)):
             return call
         if position < 0 or name.startswith(WRITTEN):
@@ -620,6 +717,11 @@ class Lower:
         if name == "text/template.Template.Execute" and node.args:
             if full(node.args[0].type) in WRITERS:
                 return f"{name}>{self.page or 'net/http.ResponseWriter'}"
+        if name in EITHER:
+            position = EITHER[name]
+            kind = node.args[position].type if position < len(node.args) else None
+            if self.world.under(kind) != go_types.STRING:
+                return f"{name}>object"
         if name in ("net/http.Header.Set", "net/http.Header.Add") and node.args:
             first = node.args[0]
             if isinstance(first, go.Text) and (first.value or "").lower() == "location":
@@ -655,10 +757,20 @@ class Lower:
         if operator in ("&&", "||"):
             items = [self.expression(item, plain=False) for item in node.items]
             return Logic(*place, "and" if operator == "&&" else "or", items)
+        if operator in ("==", "!=") and self.is_error(node.items):
+            found = self.expression(node.items[0], plain=False)
+            return found if operator == "!=" else Not(*place, found)
         items = [self.expression(item, plain=False) for item in node.items]
         if operator in ("==", "!=", "<", "<=", ">", ">="):
             return Compare(*place, [SWAPPED.get(operator, operator)], items)
         return Join(*place, operator, items)
+
+    @staticmethod
+    def is_error(items):
+        """err != nil"""
+        first, last = items[0], items[-1]
+        empty = isinstance(last, go.Ident) and last.name == "nil" and not last.aim
+        return empty and first.type == go_types.ERROR and isinstance(first, go.Ident)
 
     def x_Composite(self, node):
         place = node.line, 1
@@ -691,10 +803,12 @@ class Lower:
         start = node.aim[0] if node.aim else 1
         given, number = self.parameters(node.shape, node.type, start)
         self.results.append(self.results_of(node.shape, number))
+        self.fails.append(self.can_fail(node.type))
         outer, self.pending = self.pending, []
         body = self.block(node.body)
         self.pending = outer
         self.results.pop()
+        self.fails.pop()
         return Function(node.line, 1, None, given, body)
 
     def x_shape(self, node):

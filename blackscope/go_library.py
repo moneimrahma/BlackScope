@@ -46,11 +46,11 @@ net/http.ResponseWriter.Header = net/http.Header
 net/http.ResponseWriter.Write = int, error
 net/http.Response.Body = io.ReadCloser
 net/http.Response.Header = net/http.Header
-net/http.Response.Request = *net/http.Request
+net/http.Response.Request = *net/http.Outgoing
 net/http.Response.Status = string
 net/http.Response.StatusCode = int
-net/http.NewRequest = *net/http.Request, error
-net/http.NewRequestWithContext = *net/http.Request, error
+net/http.NewRequest = *net/http.Outgoing, error
+net/http.NewRequestWithContext = *net/http.Outgoing, error
 net/http.Get = *net/http.Response, error
 net/http.Head = *net/http.Response, error
 net/http.Post = *net/http.Response, error
@@ -755,6 +755,9 @@ def _table():
             name, _, kinds = line.partition(" = ")
             shapes = [shape(kind) for kind in _split(kinds)]
             found[name] = shapes[0] if len(shapes) == 1 else ("tuple", *shapes)
+    # A request that the program itself sends holds nothing from a visitor.
+    for name in [n for n in found if n.startswith("net/http.Request.")]:
+        found[name.replace(".Request.", ".Outgoing.")] = found[name]
     return found
 
 

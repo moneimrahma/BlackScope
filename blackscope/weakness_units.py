@@ -445,10 +445,13 @@ class Body:
         if self.unit.returns and self.unit.id not in self.unit.lines:
             self.unit.lines[self.unit.id] = node.line
         if node.value is not None:
-            fixed = constants(value)
-            always = len(value) == 1 and next(iter(fixed), None)
-            if value and always in (True, False) and fixed:
-                self.results[bool(always)].append(self.env)
+            last = value
+            if isinstance(node.value, Group) and node.value.items:
+                last = self.value(node.value.items[-1])
+            fixed = constants(last)
+            always = next(iter(fixed), None) if len(last) == 1 else None
+            if isinstance(always, bool):
+                self.results[always].append(self.env)
             else:
                 before = self.env
                 for result in (True, False):

@@ -114,6 +114,7 @@ class Flow:
         self.queue, self.queued = deque(), set()
         self.found = {}
         self.unit = None
+        self.linked = getattr(project, "linked", {})
         self.inputs = self.entries()
 
     # Order of work
@@ -309,7 +310,7 @@ class Flow:
         )
 
     def typed(self, unit, kind):
-        target = self.project.resolve(unit.id[0], kind)
+        target = self.linked.get(kind) or self.project.resolve(unit.id[0], kind)
         if target is None:
             return {}
         if target.path is None:
@@ -339,6 +340,9 @@ class Flow:
     def name(self, unit, name, path, depth):
         """What a written name with a path is: (base, path, place in the value)."""
         rules = self.language(unit)
+        if name in self.linked:
+            yield from self.own(self.linked[name], path, False, depth)
+            return
         if name.startswith("library:"):
             full = self.named(rules, name[8:], path)
             yield self.source(rules, full, unit), (), ()
