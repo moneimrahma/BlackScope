@@ -14,7 +14,16 @@ from .assessment import (
     validate_live,
 )
 from .collection import collect
-from .policy import authorize, digest, exact, now, require, stamp, timestamp
+from .policy import (
+    authorize,
+    digest,
+    exact,
+    now,
+    permit_findings,
+    require,
+    stamp,
+    timestamp,
+)
 from .reporting import markdown, outline
 from .reviewer import check_findings
 from .storage import LIMIT, RETIRED, load, regular, require_absent, save, workspace
@@ -83,6 +92,8 @@ def check_grant(record, at, source):
             "Invalid isolated exercise",
         )
         require(start <= at < timestamp(record["expires"]), "Exercise expired")
+    elif source == "findings":
+        permit_findings(record, at)
     else:
         require(source in ("https", "synthetic", "operator"))
         authorize(record, at, live=source == "https")

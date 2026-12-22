@@ -1,0 +1,10 @@
+{
+  "organization": "Workshop Example",
+  "owner": "Synthetic Owner",
+  "reference": "findings-example-only",
+  "activities": ["hold-imported-findings"],
+  "starts": "2025-01-01T00:00:00Z",
+  "expires": "2035-01-01T00:00:00Z",
+  "disclosure": "private",
+  "status": "approved"
+}

@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "Example Analyzer",
+          "version": "3.1",
+          "rules": [
+            {
+              "id": "access-control",
+              "shortDescription": {"text": "Missing owner check"},
+              "help": {"text": "Check the owner before returning a record."},
+              "defaultConfiguration": {"level": "error"}
+            },
+            {"id": "debug-enabled", "shortDescription": {"text": "Debug mode is on"}}
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "access-control",
+          "message": {"text": "Record returned without an owner check."},
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {"uri": "src/bookings.py"},
+                "region": {"startLine": 42, "startColumn": 5}
+              }
+            }
+          ],
+          "fingerprints": {"example/v1": "fictional-0001"}
+        },
+        {
+          "ruleId": "debug-enabled",
+          "level": "note",
+          "message": {"text": "Debug mode is enabled in the sample settings."},
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {"uri": "settings/sample.py"},
+                "region": {"startLine": 7}
+              }
+            }
+          ],
+          "suppressions": [{"kind": "external", "status": "accepted"}]
+        }
+      ]
+    }
+  ]
+}

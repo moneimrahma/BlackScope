@@ -1,7 +1,7 @@
 import argparse
 import sys
 
-from . import retention, workflow
+from . import findings_cli, retention, workflow
 from .advisory import explain
 from .policy import Denied, encode, require
 
@@ -119,6 +119,7 @@ def parse(argv):
                 command.add_argument(
                     "--" + flag.replace("_", "-"), action="store_true", required=True
                 )
+    findings_cli.register(commands)
     return parser.parse_args(argv)
 
 
@@ -145,6 +146,8 @@ def main(argv=None):
                         f"Synthetic draft: ~/.blackscope/{changes['before']}/education.md",
                         file=sys.stderr,
                     )
+            case "findings":
+                findings_cli.run(args)
             case "init":
                 if args.delete_by is not None:
                     require(args.demo and len(args.delete_by) == 1)

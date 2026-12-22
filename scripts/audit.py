@@ -30,6 +30,10 @@ PRIVATE_FIELDS = (
     {"before_evidence", "after_evidence"},
     {"rule", "observed", "choices"},
     {"status", "advice", "tokens"},
+    {"schema", "record_id"},
+    {"version", "runs", "properties"},
+    {"record_id", "items"},
+    {"record_id", "events"},
 )
 
 

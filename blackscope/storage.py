@@ -67,7 +67,7 @@ def workspace(key, *, create=False):
 
 
 @contextmanager
-def regular(path, *, private=False):
+def regular(path, *, private=False, limit=LIMIT):
     path = Path(path)
     require(path.absolute() == path.resolve(strict=True), "Indirect paths denied")
     require(stat.S_ISREG(path.lstat().st_mode), "Regular files only")
@@ -81,7 +81,7 @@ def regular(path, *, private=False):
                 info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o600,
                 "Unsafe private file",
             )
-        require(info.st_size <= LIMIT, "Input exceeds 64 KiB")
+        require(info.st_size <= limit, f"Input exceeds {limit // 1024} KiB")
         yield stream
 
 
@@ -93,6 +93,26 @@ def load(path, *, private=True, canonical=True):
         if canonical:
             require(encode(record) == data, "Private record changed")
         return record
+
+
+def commit(folder, name, data, partial):
+    """Replace one file while the caller holds the exclusive folder lock.
+
+    The rename is the commit point. A leftover partial file is never read.
+    """
+    staged = folder / partial
+    staged.unlink(missing_ok=True)
+    fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.rename(staged, folder / name)
+    descriptor = os.open(folder, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
 
 
 def save(path, value):
