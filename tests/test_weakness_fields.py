@@ -741,6 +741,31 @@ class Shapes(Case):
             (EXPOSED, "found", 7),
         )
 
+    def test_a_secret_column_that_is_chosen_by_an_option(self):
+        for option, expected in (
+            ("", ()),
+            (", { secret: false }", ()),
+            (", { secret: true }", ((EXPOSED, "found", 9),)),
+        ):
+            with self.subTest(option):
+                self.found(
+                    NEXT,
+                    "app/actions.ts",
+                    f"""
+                    "use server";
+                    import {{ db }} from "../lib/db";
+                    async function one(id: string, options: {{ secret?: boolean }} = {{}}) {{
+                      const {{ secret = false }} = options;
+                      const select = {{ id: true, name: true, passwordHash: secret }};
+                      return db.user.findUnique({{ where: {{ id }}, select }});
+                    }}
+                    export async function mine(id: string) {{
+                      return one(id{option});
+                    }}
+                    """,
+                    *expected,
+                )
+
     def test_options_of_a_schema_inside_the_call(self):
         text = """
             const app = require("express")();
@@ -1104,6 +1129,26 @@ class Limits(Case):
         ):
             with self.subTest(before):
                 self.assertEqual(self.scanned(**{"a.py": before + chain})[1], complete)
+
+    def test_objects_made_from_each_other(self):
+        branch = """
+                if (meta.task === "NUMBER") {
+                  form = { ...form, messages: [...form.messages, meta.first], kNUMBER: meta.kNUMBER };
+                  form.meta = { ...form.meta, n: NUMBER };
+                }"""
+        branches = "".join(branch.replace("NUMBER", str(n)) for n in range(4))
+        text = f"""
+            const app = require("express")();
+            async function answer(req, form) {{
+              form.meta = {{ ...form.meta, ...req.meta }};
+              let meta = form.meta;{branches}
+              if (form.stream) return {{ ...(await answer(req, form)), model: form.model }};
+              return {{ reply: form.messages, meta: form.meta }};
+            }}
+            app.post("/chat", async (req, res) => res.json(await answer(req, req.body)));
+            """
+        found, complete, _ = self.scanned(**{"a.js": textwrap.dedent(text)})
+        self.assertEqual((found, complete), (["zz/app.js"], True))
 
     def test_nested_assignments(self):
         text = "x[0]"

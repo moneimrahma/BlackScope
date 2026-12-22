@@ -7,6 +7,7 @@ from it.
 """
 
 import re
+import time
 from dataclasses import dataclass, field, replace
 
 from . import weakness_models as models
@@ -14,6 +15,7 @@ from . import weakness_models as models
 MAX_CALLS = 7  # functions of the project inside each other
 MAX_STEPS = 4_000_000  # for the whole project
 MAX_EACH = 40_000  # for one function and all that it calls
+EACH_SECONDS = 10  # for the same, where single steps are slow
 MAX_PARTS = 60
 MAX_LEVELS = 80
 UNKNOWN_SCHEMA = "?"
@@ -410,6 +412,7 @@ class Reader:
         self.project, self.values, self.models = project, values, known
         self.steps = self.depth = self.level = 0
         self.until, self.cut = MAX_EACH, False
+        self.end = time.monotonic() + EACH_SECONDS
         self.results, self.stopped = {}, 0  # of functions, and how many were cut off
         self.modules, self.running = {}, set()
         self.classes = {}
@@ -420,11 +423,21 @@ class Reader:
         self.touched = set()  # places of a body from which a password is read
         self.signed = set()  # functions that use the signed-in user
         self.resolved = {}
+        self.entries = {}  # with the object and the frame, so that no id is used again
 
     def fresh(self):
         """Begin with a new function, which gets its own share of the steps."""
+        self.entries.clear()
         self.cut = self.steps >= MAX_STEPS
         self.until = min(self.steps + MAX_EACH, MAX_STEPS)
+        self.end = time.monotonic() + EACH_SECONDS
+
+    def spent(self):
+        """Count one step. True if the function has used up its steps or its time."""
+        self.steps += 1
+        if not self.steps % 64 and time.monotonic() > self.end:
+            self.until = self.steps  # Nothing more for this function.
+        return self.steps > self.until
 
     # Names
 
@@ -511,8 +524,7 @@ class Reader:
         key = id(value)
         if key in frame.cache:
             return frame.cache[key][1]
-        self.steps += 1
-        if self.steps > self.until or self.level > MAX_LEVELS:
+        if self.spent() or self.level > MAX_LEVELS:
             self.cut = True
             return None
         self.level += 1
@@ -724,6 +736,19 @@ class Reader:
         return Of(base, name, line)
 
     def entry(self, base, name, line, frame):
+        """One entry of an object. Objects made from each other are asked only once."""
+        key = id(base), name, line, id(frame)
+        if key in self.entries:
+            return self.entries[key][2]
+        if self.spent():
+            self.cut = True
+            return None
+        found = self.looked_up(base, name, line, frame)
+        if not self.cut:
+            self.entries[key] = base, frame, found
+        return found
+
+    def looked_up(self, base, name, line, frame):
         found = []
         for key, value in reversed(base.pairs):
             if key == name:
@@ -2037,6 +2062,8 @@ def inside(item):
 
 
 def is_false(meaning):
+    if isinstance(meaning, Many) and meaning.kind == "any":
+        return all(is_false(item) for item in meaning.items)
     return isinstance(meaning, Lit) and meaning.value in (False, 0, None)
 
 
