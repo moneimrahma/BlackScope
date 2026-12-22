@@ -9,7 +9,7 @@ from .guidance import many
 CLASS_TEXT = {
     "quantum-vulnerable": "could be broken by a large quantum computer",
     "outdated": "weak today",
-    "post-quantum": "already post-quantum",
+    "post-quantum": "names a post-quantum algorithm",
     "unknown": "algorithm not visible",
 }
 REASON_TEXT = {
@@ -64,7 +64,7 @@ def found(report):
     names = (VULNERABLE, "quantum-vulnerable"), (OUTDATED, "outdated")
     text = ", ".join(f"{classes[k]} {name}" for k, name in names if classes[k])
     text = text or "nothing quantum-vulnerable or outdated"
-    names = (UNKNOWN, "to find out first"), (POST_QUANTUM, "already post-quantum")
+    names = (UNKNOWN, "to find out first"), (POST_QUANTUM, "with a post-quantum name")
     also = ", ".join(f"{classes[k]} {name}" for k, name in names if classes[k])
     return f"{text}. Also {also}" if also else text
 
