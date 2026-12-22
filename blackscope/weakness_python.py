@@ -96,6 +96,7 @@ def strict(text):
     if not isinstance(text, str):
         return False
     body = re.sub(r"\{\d+(?:,\d*)?\}|\(\?[:=!P][^)]*?>?|[()]", "", text)
+    body = re.sub(r"\\.|\[[^\]]*\]|\|", lambda m: m[0].strip("|"), body)
     body = body.replace("\\.", "").replace("\\-", "").replace("\\w", "a")
     body = body.replace("\\d", "0").removeprefix("^").removeprefix("\\A")
     body = body.removesuffix("$").removesuffix("\\Z")
@@ -103,8 +104,11 @@ def strict(text):
     return "[^" not in body and "." not in outside and not RISKY.search(body)
 
 
-def matched(number, whole):
-    """re.fullmatch("[a-z]+", x), and re.match if the pattern ends with $."""
+PARENTHESES = re.compile(r"\([^()]*\)|\[[^\]]*\]")
+
+
+def matched(number, whole, begins=True):
+    """re.fullmatch("[a-z]+", x), re.match with $ at the end, re.search with ^ too."""
 
     def prove(flow, unit, site, argument, holds, depth):
         if argument != number or not holds:
@@ -114,6 +118,9 @@ def matched(number, whole):
         if not number or not texts:
             texts = compiled(flow, unit, site, number, depth + 1)
         ends = whole or all(str(t).endswith(("$", "\\Z")) for t in texts)
+        ends = ends and (begins or all(str(t).startswith(("^", "\\A")) for t in texts))
+        if not whole and any("|" in PARENTHESES.sub("", str(t)) for t in texts):
+            return NOTHING  # each side has only one of the two ends
         return EVERYTHING if texts and ends and all(map(strict, texts)) else NOTHING
 
     return prove
@@ -172,8 +179,8 @@ def begins(flow, unit, site, argument, holds, depth):
         return NOTHING
     if texts == ["/"]:
         return frozenset(("begins with /",))
-    if any(re.fullmatch(r"https?:?/?/?", text) for text in texts):
-        return NOTHING
+    if any(re.match(r"https?:?/?/?[^/?#]*$", text) for text in texts):
+        return NOTHING  # https://a.example.evil.example/ begins like that, too
     return frozenset(("path-traversal", "ssrf", "open-redirect"))
 
 
@@ -197,8 +204,8 @@ PROOFS = {
     "*.startswith": begins,
     "re.fullmatch": matched(1, True),
     "re.match": matched(1, False),
-    "re.search": matched(1, False),
+    "re.search": matched(1, False, False),
     "re.compile().fullmatch": matched(0, True),
     "re.compile().match": matched(0, False),
-    "re.compile().search": matched(0, False),
+    "re.compile().search": matched(0, False, False),
 }

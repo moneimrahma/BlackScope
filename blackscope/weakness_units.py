@@ -68,6 +68,11 @@ MAX_CLEAN = 12
 MAX_WAYS = 6
 MAX_TEXT = 200
 MAX_CALLS = 20_000
+MAX_HANDED = 6
+# Where a request keeps what a visitor wrote. request.host is not among them.
+WRITES = frozenset(
+    "args form values json GET POST query query_params body params cookies data".split()
+)
 UNKNOWN = "\0"
 EVERY = "*"
 # Methods that put an argument into the object they are called on.
@@ -1017,7 +1022,9 @@ class Body:
                 self.type_of(self.test(one), value, holds)
                 if isinstance(self.test(one), Call):
                     self.call_result(self.test(one), value, holds)
-                if holds:
+                if holds and self.visitors(value):
+                    continue  # the visitor chooses both sides
+                if holds and (self.fixed(value) or self.apart(self.quiet(one), value)):
                     self.about_host(self.test(one))
                 if holds and value and self.fixed(value):
                     self.label(self.test(one), frozenset(("*",)))
@@ -1051,6 +1058,21 @@ class Body:
         """Whether a list does not come from what is looked for in it."""
         bases = {e[1] for e in value}
         return bool(others) and not any(e[1] in bases for e in others)
+
+    def visitors(self, value):
+        """request.args["host"] and request.args.get("host")"""
+        for _, base, path, *_ in value:
+            names = {*path}
+            if base[0] == "name":
+                names |= {*base[1].split(".")[1:]}
+            if base[0] == "call" and base[1] == self.unit.id:
+                for one in self.unit.sites[base[2]].func:
+                    names |= {*one[2]}
+                    if one[1][0] == "name":
+                        names |= {*one[1][1].split(".")[1:]}
+            if names & WRITES:
+                return True
+        return False
 
     def fixed(self, value):
         """Whether nothing in a value comes from a parameter or a call."""
@@ -1523,6 +1545,7 @@ class Body:
         result = self.site(node, func, args, named, aims, before=before)
         if isinstance(node, Awaited):
             self.unit.sites[next(iter(result))[1][2]].awaited = True
+        self.handed(node, args, result)
         if self.repeats and (same := self.repeated(node)) in self.env:
             return self.env[same]
         if (
@@ -1538,6 +1561,20 @@ class Body:
                 base = self.value(node.func.base)
                 self.fill(node.func.base, (EVERY,), value, base)
         return result
+
+    def handed(self, node, args, result):
+        """fill(box, x): what the function puts into a list or an object made here."""
+        for index, item in enumerate(node.args[: MAX_HANDED if result else 0]):
+            known = self.env.get(item.name) if isinstance(item, Name) else None
+            if known is None or known and not any(e[0] for e in known):
+                continue
+            if all(e[1][0] == "const" for v, _ in args for e in v):
+                continue
+            base = "put", self.unit.id, next(iter(result))[1][2], index
+            self.env[item.name] = union(known, frozenset((entry(base),)))
+            unit = self.unit
+            now = union(unit.vars.get(item.name, NOTHING), self.env[item.name])
+            unit.vars[item.name] = now
 
     def site(
         self, node, func, args, named, aims=(), kind="call", name=None, before=None

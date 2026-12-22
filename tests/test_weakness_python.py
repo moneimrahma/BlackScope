@@ -390,6 +390,9 @@ class Marked(unittest.TestCase):
     def test_answers_and_models(self):
         self.check({"web.py": WEB})
 
+    def test_helpers_that_fill_and_checks_that_prove_too_little(self):
+        self.check({"app.py": ROUND})
+
     def test_django_with_checks_in_another_file(self):
         self.check({"shop.py": DJANGO, "util.py": CHECKS})
 
@@ -428,6 +431,96 @@ def one(table):
 def both():
     one("a")
     one("b")
+"""
+
+
+ROUND = """import os
+import re
+from urllib.parse import urlparse
+
+import requests
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+def fill(box, value):
+    box["cmd"] = value
+
+
+def more(parts, value):
+    parts.append(value)
+
+
+class Job:
+    def __init__(self):
+        self.cmd = "date"
+
+
+def change(job, value):
+    job.cmd = value
+
+
+@app.get("/a")
+def filled():
+    box = {"cmd": "fixed", "dir": "/srv"}
+    fill(box, request.args["cmd"])
+    os.system(box["dir"])  # fine
+    os.system(box["cmd"])  # problem
+
+
+@app.get("/b")
+def listed():
+    parts = ["ls"]
+    more(parts, request.args["cmd"])
+    os.system(" ".join(parts))  # problem
+
+
+@app.get("/c")
+def changed():
+    job = Job()
+    change(job, request.args["cmd"])
+    os.system(job.cmd)  # problem
+
+
+@app.get("/d")
+def both():
+    url = request.args["url"]
+    if urlparse(url).netloc == request.args["host"]:
+        requests.get(url)  # problem
+    if urlparse(url).netloc == request.args.get("host"):
+        requests.get(url)  # problem
+    if urlparse(url).netloc == request.host:
+        requests.get(url)  # fine
+    if urlparse(url).netloc == "files.shop.example":
+        requests.get(url)  # fine
+
+
+@app.get("/e")
+def begins():
+    url = request.args["url"]
+    if url.startswith("https://files.shop.example"):
+        requests.get(url)  # problem
+    if url.startswith("https://files.shop.example/"):
+        requests.get(url)  # fine
+
+
+LAST = re.compile(r"[a-z]+$")
+
+
+@app.get("/f")
+def ends():
+    q = request.args["q"]
+    if re.search(r"[a-z]+$", q):
+        os.system(q)  # problem
+    if LAST.search(q):
+        os.system(q)  # problem
+    if re.search(r"^[a-z]+$", q):
+        os.system(q)  # fine
+    if re.match(r"[a-z]+|x$", q):
+        os.system(q)  # problem
+    if re.match(r"([a-z]+|x)$", q):
+        os.system(q)  # fine
 """
 
 

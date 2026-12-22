@@ -13,6 +13,7 @@ from heapq import heappop, heappush
 from itertools import takewhile
 
 from . import stopping, weakness_code, weakness_registry, weakness_units
+from .crypto_analysis import FAILED
 from .weakness import CHECK, FOUND, MAX_STEPS, Step, Weakness
 from .weakness_rules import ANY, FOLDER, HOST, START, TEXT, WHOLE, Clean, Rules, Source
 from .weakness_units import (
@@ -34,6 +35,13 @@ MAX_TARGETS = 24
 MAX_DEPTH = 32
 MAX_TESTS = 12
 MAX_CHAIN = 3
+# What only those who build or run the project start. They choose the values themselves.
+OWN = re.compile(
+    r"(?i)(?:^|/)(?:migrations?|alembic|scripts?|tools?|bin|hack|dev|ci|build|benchmarks?|"
+    r"commands|vendor|libs?/js|js/libs?|third_party|examples?|docs?|\.[a-z][^/]*)/|"
+    r"(?:^|/)(?:setup|conftest|fabfile|noxfile|tasks|release)\.py$|\.stories\.[jt]sx?$|"
+    r"\.min\.js$"
+)
 UNSEEN = "A value arrives here, and the code does not show from where"
 WHO = "Who can set this value? If it is not only you, it has to be checked or escaped."
 ASKED = {
@@ -247,12 +255,17 @@ class Flow:
         no caller shows what it is."""
         for key in sorted(self.sinks, key=repr):
             unit = self.units[key]
-            if self.project.is_test(key[0]):
+            if self.project.is_test(key[0]) or OWN.search(key[0]):
                 continue
             for (item, sink, _), hit in self.sinks[key].items():
                 _, base, path, _, lead, clean = item
                 front = lead.replace(UNKNOWN, "").strip(" \"'`(")
-                if sink.check or sink.part != ANY or SIGNED in clean or not front:
+                if (
+                    sink.check
+                    or sink.part != ANY
+                    or clean & {SIGNED, HANDLED}
+                    or not front
+                ):
                     continue
                 if sink.rule not in ASKED or sink.rule == "xss" and "<" not in lead:
                     continue
@@ -376,7 +389,12 @@ class Flow:
             if self.turns[key] > MAX_TURNS:
                 continue
             self.unit = key
-            self.examine(self.units[key])
+            try:
+                self.examine(self.units[key])
+            except MemoryError:
+                raise
+            except Exception:  # what one function brings up costs only its file
+                self.project.partial(key[0], FAILED)
         for path in sorted({k[0] for k, n in self.turns.items() if n > MAX_TURNS}):
             self.project.partial(path, "too-complex")
         return True
@@ -704,6 +722,9 @@ class Flow:
             if base[1] != self.unit:
                 self.use("call", base[1], base[2])
             return self.results.get((base[1], base[2]), {})
+        if kind == "put":
+            self.use("call", base[1], base[2:])
+            return self.results.get((base[1], base[2:]), {})
         if kind == "var":
             return self.variable(self.units[base[1]], base[2], depth)
         if kind == "param":
@@ -964,9 +985,16 @@ class Flow:
             if target[0] == "unit":
                 callee = self.units[target[1]]
                 if rules.proves:
-                    found |= rules.proves(self, callee, kind)
+                    found |= rules.proves(self, callee, kind, *holds)
                 if isinstance(argument, tuple):
-                    index = argument[0] + (receiver is not None), argument[1]
+                    first, field = argument
+                    if isinstance(first, str):
+                        if first not in callee.params:
+                            continue
+                        first = callee.params.index(first)
+                    else:
+                        first += receiver is not None
+                    index = first, field
                 elif isinstance(argument, str):
                     if argument not in callee.params:
                         continue
@@ -1156,6 +1184,7 @@ class Flow:
                 if receiver is not None:
                     before = self.solve(unit, self.object(site)) or {receiver: ()}
                 some = self.enter(unit, site, target[1], before, args, named)
+                self.filled(unit, number, site, target[1], before, args, named)
                 proven = rules.proves and rules.proves(self, self.units[target[1]], "")
                 if proven:
                     some = {(*i[:5], i[5] | proven): t for i, t in some.items()}
@@ -1224,6 +1253,33 @@ class Flow:
                 way = longer(before, step, *trail) if before else trail
                 add(result, found, way)
         return result
+
+    def filled(self, unit, number, site, target, receiver, args, named):
+        """What a function puts into the objects that it was given."""
+        callee, shift = self.units[target], int(receiver is not None)
+        found = [n for n in range(len(callee.params)) if self.effects.get((target, n))]
+        if not found:
+            return
+        bound = self.bind(callee, receiver, args, named)
+        step = Step(unit.id[0], site.line, PASSED)
+        for place in found:
+            index = place - shift
+            if index < 0:
+                given = self.object(site)
+            elif index < len(site.args):
+                given = site.args[index][0]
+            else:
+                given = site.named.get(callee.params[place], NOTHING)
+            put = {}
+            for item, trail in [*self.effects[target, place].items()]:
+                if item[0] and item[1][0] in ("input", "param"):
+                    for one, before in self.replaced(target, item, bound).items():
+                        if one[0] and one[1][0] in ("input", "param"):
+                            add(put, one, longer(before, step, *trail))
+            for (at, *rest), trail in put.items():
+                self.effect(unit, given, at[:1], {(at[1:], *rest): trail})
+            key = unit.id, (number, index)
+            self.grow(self.results, key, put, "call", *key)
 
     def replaced(self, target, item, bound):
         """An entry in terms of the callee, in terms of the caller."""
