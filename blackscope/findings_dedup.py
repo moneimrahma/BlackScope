@@ -140,8 +140,12 @@ class Matcher:
         return found.pop() if len(found) == 1 else None
 
     def create(self, finding):
-        """Hash sanitized values only, scoped so records cannot be linked by ID."""
-        identity = [self.record, *_key(finding), finding["fingerprints"]]
+        """Hash shown text only, scoped so records cannot be linked by ID.
+
+        Exports show the ID. What they do not show, such as fingerprints and the
+        summary of ignored fields, stays out, or a guess could be checked with it.
+        """
+        identity = [self.record, *_key(finding | {"detail": None})]
         key = "F-" + digest(identity)[:16]
         if (
             key in self.members

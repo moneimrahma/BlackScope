@@ -10,7 +10,9 @@ import sys
 import traceback
 
 from . import (
+    check,
     console,
+    crypto_cli,
     doctor,
     errors,
     findings_cli,
@@ -28,7 +30,11 @@ from .storage import WRITTEN
 # Command groups from other modules, one line each: (heading, name, register).
 # register(commands) adds its parser and calls set_defaults(run=function(args)).
 # A record ID argument must be called id, so that refusals and hints can use it.
-EXTENSIONS = (("Track findings from elsewhere", "findings", findings_cli.register),)
+EXTENSIONS = (
+    ("Check your own code", "check", check.register),
+    ("Check your own code", "crypto", crypto_cli.register),
+    ("Track findings from elsewhere", "findings", findings_cli.register),
+)
 
 
 def show(data):
@@ -86,6 +92,7 @@ def run_validate(args):
         {
             "https": "Authorization valid for one HTTPS resource.",
             "lab": "Authorization valid only for the isolated exercise.",
+            "scan": "Authorization valid for keeping one code scan. It permits no request.",
             "findings": "Authorization valid for holding imported findings. It permits no review or request.",
         }.get(context["source"], "Authorization valid for offline review.")
     )
@@ -196,8 +203,11 @@ def run_recover(args):
         )
         return
     done = recovery.recover(args.id, args.confirm)
+    removed = "unfinished" if done.irreversible else "empty"
     console.result(
-        "Recovered. The empty record was removed." if done.drop_folder else "Recovered."
+        f"Recovered. The {removed} record was removed."
+        if done.drop_folder
+        else "Recovered."
     )
 
 
@@ -521,12 +531,16 @@ def parse(argv):
         arguments(name, command)
     for _, _, register in EXTENSIONS:
         register(commands)
+    extensions = {}
+    for title, name, _ in EXTENSIONS:
+        extensions.setdefault(title, []).append(name)
     parser.overview = console.Overview(
         "BlackScope: private, authorized configuration review",
-        [*GROUPS, *((title, (name,)) for title, name, _ in EXTENSIONS)],
+        [*GROUPS, *extensions.items()],
         commands.choices,
         "ID is the 32-character record ID that init prints. status lists them.\n"
-        "Nothing contacts a network except collect, after separate permission.\n"
+        "Nothing contacts a network except collect, and check when you give it a\n"
+        "repository address. Each needs its own confirmation first.\n"
         "More on one command: blackscope COMMAND --help\n",
     )
     return parser.parse_args(argv)
@@ -536,8 +550,10 @@ def suggestion(argv):
     """Name a close command. The typed text itself is never repeated."""
     words = [word for word in argv if not word.startswith("-")]
     names, prefix = [*COMMANDS, *(name for _, name, _ in EXTENSIONS)], ""
-    if words[:1] == ["findings"]:
-        words, names, prefix = words[1:], findings_cli.COMMANDS, "findings "
+    groups = {"findings": findings_cli.COMMANDS, "crypto": crypto_cli.COMMANDS}
+    if words[:1] and words[0] in groups:
+        prefix = f"{words[0]} "
+        words, names = words[1:], groups[words[0]]
     if words and words[0] not in names:
         near = difflib.get_close_matches(words[0], names, n=1)
         return prefix + near[0] if near else None
@@ -549,7 +565,7 @@ def hint(args):
     key = getattr(args, "created", None) or getattr(args, "id", None)
     if not console.terminal(sys.stderr):
         return
-    if args.command in ("doctor", "status", "explain", "compare"):
+    if args.command in ("doctor", "status", "explain", "compare", "check", "crypto"):
         return
     if getattr(args, "action", None) in findings_cli.NO_HINT:
         return
@@ -579,7 +595,10 @@ def refuse(title, lines, label="Denied"):
 def execute(args):
     if args.command in ("status", "doctor", "recover"):
         return args.run(args) or 0
-    with recovery.activity(create=args.command in ("init", "rehearse")):
+    with recovery.activity(
+        create=args.command in ("init", "rehearse", "check")
+        or (args.command, getattr(args, "action", None)) == ("crypto", "scan")
+    ):
         return args.run(args) or 0
 
 

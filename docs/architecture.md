@@ -71,7 +71,7 @@ Each rule below was broken on purpose, one at a time. The named test then failed
 | Recovery does only what was shown | `recovery.recover` | `test_recovery`: `test_plan_is_bound_to_the_record_and_waits_for_other_commands` |
 | Deletion matches the inspected inventory | `retention.delete` | `test_retention`: `test_confirmation_binds_one_current_inventory` |
 | `--unverified` covers only your own recognized files | `retention.unverified` | `test_cli`: `test_unverified_never_covers_the_wrong_record_or_unsafe_files` |
-| No file that names another record is deleted | `recovery.names_record` | `test_cli`: `test_unverified_refuses_when_any_file_names_another_record`<br>`test_recovery`: `test_recovery_never_removes_evidence_of_another_record` |
+| No file that names another record is deleted or replaced | `recovery.names_record` | `test_cli`: `test_unverified_refuses_when_any_file_names_another_record`<br>`test_recovery`: `test_recovery_never_removes_evidence_of_another_record`<br>`test_ownership`: `test_interrupted_deletion_finishes_only_under_its_own_id`<br>`test_ownership`: `test_export_of_another_record_is_never_deleted_or_replaced` |
 | Imported text is redacted before it is stored | `findings_redact` | `test_findings`: `test_no_supported_class_survives_in_any_field`<br>`test_findings_redaction`: `test_every_listed_format_is_removed` |
 | Text that may still hold a secret is pointed out and never called clean | `findings_redact.possible_secret` | `test_findings_redaction`: `test_flag_is_shown_everywhere_and_changes_no_state` |
 | Only the documented state changes are possible | `findings_state.TRANSITIONS` | `test_findings`: `test_every_transition_and_every_refusal` |

@@ -24,9 +24,9 @@ EXAMPLE_REPORTS = Path("examples/reports")
 EXAMPLE_DIGESTS = {
     "configuration-review.json": "3ceca4b9df8653520294ad5cdbcf2e9d4e22633723c207c4160c409b539ae303",
     "configuration-review.md": "059ea1f8abfd63ddfff98c84d40b403caa02b65e08c292ae9a7f275197370894",
-    "findings.json": "846bb9041c6226b1f98290a97762cdc0434fe50f527d1f555554b74f0bd7aed9",
-    "findings.md": "8c0124f37d88b97cdd0144652fe11b376bd64eea5905f90f66324bc14bff5be1",
-    "findings.sarif": "544a11f2299fb445b7f5cdaa29d42962247287d29a4203eb3b81cd880ad4df9a",
+    "findings.json": "b4be075fb9d3f01e720b19450bbb30fcc6cc5e3cec4db8ebbf66c20b1a54e08e",
+    "findings.md": "54e284c047ec187b6604f44db69829b66e0cd0c3d53bfecadbf6860ac0b85185",
+    "findings.sarif": "e8b6943f30bd006d6641c7f7ca1beca732300c0f526726f3b81bcec7fba3596a",
 }
 PRIVATE_FIELDS = (
     {"owner", "reference", "assets", "activities"},
@@ -43,6 +43,7 @@ PRIVATE_FIELDS = (
     {"version", "runs", "properties"},
     {"record_id", "items"},
     {"record_id", "events"},
+    {"record_id", "files"},
 )
 
 
@@ -70,6 +71,7 @@ def check_file(path, data):
         not data.lstrip().startswith(
             (
                 "# BlackScope · Private review".encode(),
+                "# BlackScope · Private code scan".encode(),
                 "# Hacking Your Startup · ".encode(),
             )
         ),
