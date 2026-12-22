@@ -29,20 +29,25 @@ This page lists the important limits in one place. Each links to the detail.
 - BlackScope does not test them. It records what the source and your reviewers say.
 - Names are not authenticated. One person can use two names, and an evidence
   reference is text that is never opened. "Closed" means that another name was given.
-- Redaction removes [listed formats](findings.md#removed) only, with
-  [exceptions](findings.md#exceptions-in-these-formats). A secret written another
-  way stays, even next to a `[redacted]` mark. Some of that text is flagged as
-  `possible-secret`, but an item without the flag can still hold one. Names, postal
-  addresses and facts in prose are neither removed nor flagged. Harmless text can be
-  removed.
-  Read the result before you share it. [Details](findings.md#what-redaction-covers).
+- A confirmation cannot be taken back in 0.3.
+- Redaction is a safety net. It removes [listed formats](findings.md#removed) only, with
+  [exceptions](findings.md#exceptions-in-these-formats). Some other text is flagged as
+  `possible-secret`, but an item without the flag can still hold a secret.
+- These [stay without a flag](findings.md#neither-removed-nor-flagged) unless they look
+  random: login pairs and plain arguments without a word such as password, database rows
+  without column names, unlisted abbreviations, labels in other languages, and short or
+  word-like secrets without a key word. Personal names, postal addresses and confidential
+  facts always stay.
+- Redaction can remove harmless text. Read the result before you share it.
 - Exports include the record ID, reviewer names and reasons.
 - What you type after `--reason` or `--by` can stay in your shell history.
 - Duplicates are suggested by fixed rules that know no synonyms.
 - One file: 5 MiB, 5,000 findings, 32 levels. One record: 64 imports, 20,000 results,
   5,000 changes, 128 MiB. At most 10,000 suspected pairs are listed.
-- A file built to be slow can keep an import busy for over a minute.
-  [What waits meanwhile](findings.md#prepare-your-own-files).
+- A file near 5 MiB that is built to be slow can keep an import busy for over a minute.
+  While a large import saves or a large record is exported, the record is locked for about
+  3 to 4 seconds and `revoke` is refused: [repeat it](findings.md#prepare-your-own-files).
+- A SARIF column without a line is kept in the record but left out of the SARIF export.
 
 ## Local advice
 
@@ -51,11 +56,6 @@ This page lists the important limits in one place. Each links to the detail.
 - BlackScope cannot check that the service is offline or forgets what it was sent.
 - [Suggestions for findings](findings.md#decide-what-to-look-at-next) use fixed rules
   and trust the severity a source reported. "Nothing flagged" does not make a claim true.
-- Asking a local model about findings is experimental and off by default. It has not been
-  shown to help. In one [small check](prompt-injection-defenses.md#optional-suggestions-for-imported-findings),
-  labeled by the author of the rules, one small model given the text ordered findings no better
-  than chance, called every pair a duplicate and missed most unsupported claims.
-- Text in a finding can steer a model. The result is a wrong label beside the fixed rules.
 - Common model servers do not work without an adapter.
 
 ## Private data
@@ -69,7 +69,9 @@ This page lists the important limits in one place. Each links to the detail.
 
 ## Interruptions
 
-- Recovery covers stopped processes, not power loss or disk faults.
+- Recovery is tested with stopped processes. Power loss and failing disks are untested.
+- A stop signal takes effect before the next request, step or save at the latest. Work
+  already under way may still finish, and the message then says so.
 - A receipt completed by recovery cannot show changes made before the recovery.
 - Files that BlackScope does not recognize block recovery and deletion.
 - `receipt.json` and `education.md` hold no record ID. If they come from another
@@ -77,8 +79,9 @@ This page lists the important limits in one place. Each links to the detail.
 
 ## Systems
 
-- Linux on x86-64 only. [What was tested](install.md#what-was-tested) lists the
-  systems and Python versions. Shared accounts and shared homes are not supported.
+- Linux on x86-64 only. ARM and WSL are untested, and the installer refuses ARM.
+  [What was tested](install.md#what-was-tested) lists the systems and Python versions.
+  Shared accounts and shared homes are not supported.
 
 ## What the tests do not show
 
@@ -86,8 +89,10 @@ This page lists the important limits in one place. Each links to the detail.
   routing and real servers are not.
 - The [findings evaluation](evaluation.md#results) had no misses, but the same AI
   model wrote the cases and the code, no person labeled them, and the set is now
-  public. It measures handling of imported findings, not finding them.
+  public. It measures handling of imported findings, not finding them. Its 45 of 45
+  removed secrets need the [harder reviews](capabilities.md#how-far-redaction-goes)
+  beside them, where some stayed.
 - The [benchmark](benchmark.md) is a regression check on fictional cases.
-- No newcomer has been timed or observed using it.
+- Nobody has timed a person on the ten-minute demo, or watched a newcomer use it.
 - CI scans the current commit for secrets, not the history. The advisory check
   covers pinned Python tools, not Python, OpenSSL or the operating system.
