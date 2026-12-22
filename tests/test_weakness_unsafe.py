@@ -733,6 +733,9 @@ class Settings(Case):
         self.silent("function resetToken() { return wait(Math.random()); }")
         self.silent("function resetToken() { return { delay: Math.random() }; }")
         self.one("const token = `t-${Math.random()}`;", "random", "check")
+        code = "function send(user) {{\n  const code = Math.floor(1e5 + Math.random() * 9e5);\n  {};\n}}"
+        self.one(code.format("user.password = hash(code)"), "random")
+        self.silent(code.format("user.colour = code"))
         self.silent("const token = `${Date.now()}-${Math.random()}`;")
         self.silent("const nonce = Math.random();")
         self.one("const nonce = Math.random();", "random", "check", "src/oauth/a.ts")
@@ -761,6 +764,9 @@ class Settings(Case):
         host = 'debug=True, host="0.0.0.0"'
         self.one(flask + main.format(host), "debug", path="a.py")
         self.silent(flask + 'app.run(debug=True, host="127.0.0.1")', "a.py")
+        made = "from shop import create_app\napp = create_app()\n"
+        self.one(made + f"app.run({host})", "debug", path="a.py")
+        self.silent(f"import tasks\ntasks.run({host})", "a.py")
         self.silent(flask + 'app.run(debug=os.getenv("DEBUG") == "1")', "a.py")
 
     def test_django(self):

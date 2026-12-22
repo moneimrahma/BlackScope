@@ -176,6 +176,9 @@ OPENS = frozenset(
     "access auth session reset refresh api login bearer verification verify invite "
     "invitation password secret".split()
 )
+PROOFS = frozenset(
+    "password passwd otp mfa 2fa twofactor verification verify verified reset login".split()
+)
 PINNED = frozenset("fingerprint thumbprint pinned pinning".split())
 OBSCURES = frozenset("obscure obscured obfuscate obfuscation xor".split())
 ABOUT_LOGIN = frozenset("auth oauth oauth2 oidc login sso csp saml".split())
@@ -1197,7 +1200,10 @@ class Look:
         if not any(
             d.startswith(("flask", "quart", "dash")) for d in self.modules.values()
         ):
-            return
+            # from .shop import create_app; app = create_app()
+            base = name_of(getattr(node.func, "base", None)) or ""
+            if base not in ("app", "application", "create_app", "make_app"):
+                return
         if self.guarded or self.test:
             return
         host = value.get("host")
@@ -2015,6 +2021,15 @@ class Look:
                 return True
         return False
 
+    def signs_in(self):
+        """Whether the function around a code is about a password or a proof."""
+        around = [self.outermost] if self.outermost else []
+        for node in walk(around):
+            name = node.name if isinstance(node, (Name, Attr, Function)) else None
+            if name and PROOFS & set(secrets.words(name)):
+                return True
+        return False
+
     def counts_time(self, node):
         """`${Date.now()}-${Math.random()}` is the number of a request."""
         line = node.line or 0
@@ -2071,6 +2086,11 @@ class Look:
                 found[-1].isdigit() or found[-1] in ("value", "string", "str")
             ):
                 found.pop()
+            if found == ["code"] and self.once(
+                ("signs in", id(self.outermost)), self.signs_in
+            ):
+                self.add("weak-random", node, FOUND)
+                return
             if tuple(found[-1:]) in DRAWN or tuple(found[-2:]) in DRAWN:
                 if self.once(("marker", name), lambda n=name: self.marker(n)):
                     return
