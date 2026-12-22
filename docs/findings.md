@@ -67,6 +67,8 @@ says "The change was saved". Do not repeat that command.
 | `false-positive` | A named reviewer rejected it | `reopen` |
 | `duplicate` | It repeats another item | `split` |
 
+A confirmation cannot be taken back in this version, so check the item ID first.
+
 A source can say that a finding is verified, fixed, suppressed or absent. That
 is shown as a source claim and never changes the state. An item missing from a
 later file is reported as not present in that file, never as fixed.
@@ -143,10 +145,6 @@ left empty in it, and the command is refused until you fill them in.
 - `claims` lists items that claim to be verified, fixed or a false positive, or
   that report high or critical severity, and flags those without usable
   evidence. Nothing flagged does not mean the claim is true.
-
-You can also ask a model you run yourself. Read
-[what is sent and what the answer can do](prompt-injection-defenses.md#optional-suggestions-for-imported-findings)
-first.
 
 ## What redaction covers
 

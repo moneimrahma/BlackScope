@@ -43,10 +43,6 @@ def findings_commands(key, item, path):
     }
     for task in findings_suggest.TASKS:
         yield "findings", "suggest", key, task
-        yield (
-            *("findings", "suggest", key, task),
-            *("--provider", "local", "--include-text"),
-        )
     for name in findings_cli.COMMANDS:
         if name not in ("init", "suggest"):
             extra = (item, *person) if name in findings_cli.ACTIONS else ()
@@ -208,6 +204,21 @@ class Combined(Findings):
                 err = self.refused("retention", self.key, "--unverified")
                 self.assertIn("names another record", err)
                 path.write_bytes(data)
+
+    def test_a_confirmation_that_cannot_be_taken_back_says_so(self):
+        (item,) = self.start(native({}))
+        self.act("confirm", item, evidence=["a"])
+        before = self.bytes()
+        for action in ("reject", "reopen", "needs-evidence", "confirm"):
+            with self.subTest(action=action):
+                extra = ("--evidence", "b") if action == "confirm" else ()
+                err = self.refused(
+                    *("findings", action, self.key, item),
+                    *("--by", "Ann", "--reason", "Wrong item", *extra),
+                )
+                self.assertIn("cannot take a confirmation back", err)
+                self.assertIn("say so to whoever reads the export", err)
+        self.assertEqual(self.bytes(), before)
 
     def test_unknown_and_swapped_ids_are_explained(self):
         (item,) = self.start(native({}))

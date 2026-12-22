@@ -51,10 +51,13 @@ class Installer(unittest.TestCase):
             commits.append(self.git("rev-parse", "HEAD"))
         return commits
 
+    def marker(self, commit):
+        return json.dumps({"commit": commit, "wheel_sha256": "a" * 64})
+
     def installed(self, commit):
         build = install.BUILDS / (commit[:12] + "-abcd_123")
         build.mkdir(parents=True)
-        (build / "install.json").write_text(json.dumps({"commit": commit}))
+        (build / "install.json").write_text(self.marker(commit))
         install.CURRENT.symlink_to(build)
         install.LAUNCHER.parent.mkdir(parents=True)
         install.LAUNCHER.symlink_to(install.TARGET)
@@ -66,10 +69,55 @@ class Installer(unittest.TestCase):
         self.installed(old)
         self.assertEqual(install.reviewed_commit(False), new)
         self.git("checkout", "-q", old)
-        (install.CURRENT / "install.json").write_text(json.dumps({"commit": new}))
+        (install.CURRENT / "install.json").write_text(self.marker(new))
         with self.assertRaisesRegex(install.Stop, "does not follow"):
             install.reviewed_commit(False)
         self.assertEqual(install.reviewed_commit(True), old)
+
+    def test_damaged_marker_is_refused_and_can_be_removed(self):
+        (commit,) = self.history("only")
+        self.installed(commit)
+        marker = install.CURRENT / "install.json"
+        whole = marker.read_bytes()
+        record = json.loads(whole)
+
+        def tree():
+            return {
+                path: path.is_file() and path.read_bytes()
+                for path in self.home.rglob("*")
+                if path.parent != install.SOURCE / ".git"
+            }
+
+        for name, data in (
+            ("empty", b""),
+            ("cut short", whole[:-5]),
+            ("not text", b"\xff\xfe"),
+            ("nested too deeply", b"[" * 200_000),
+            ("null", b"null"),
+            ("list", b'["commit", "wheel_sha256"]'),
+            ("text", b'"commit"'),
+            ("no fields", b"{}"),
+            ("no commit", json.dumps(record | {"commit": None}).encode()),
+            ("short commit", json.dumps(record | {"commit": commit[:12]}).encode()),
+            ("option as commit", json.dumps(record | {"commit": "--all"}).encode()),
+            ("no wheel hash", json.dumps({"commit": commit}).encode()),
+        ):
+            marker.write_bytes(data)
+            before = tree()
+            for allow_downgrade in (False, True):
+                with self.subTest(name=name, allow_downgrade=allow_downgrade):
+                    with self.assertRaisesRegex(install.Stop, "damaged.*--uninstall"):
+                        install.reviewed_commit(allow_downgrade)
+                    self.assertEqual(tree(), before)
+        marker.unlink()
+        marker.mkdir()
+        for allow_downgrade in (False, True):
+            with self.assertRaisesRegex(install.Stop, "damaged.*--uninstall"):
+                install.reviewed_commit(allow_downgrade)
+        with install.locked():
+            install.uninstall()
+        self.assertFalse(install.BASE.exists())
+        self.assertEqual(install.reviewed_commit(False), commit)
 
     def test_missing_history_is_not_called_a_downgrade(self):
         old, new = self.history("old", "new")

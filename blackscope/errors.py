@@ -205,22 +205,6 @@ REASONS = {
         "A file could not be read while permission was checked again, so the answer was withheld.",
         "blackscope status {id}",
     ),
-    "The request differs from the one you reviewed": (
-        "The record changed since you read the request, or the fingerprint was mistyped. Nothing was sent.",
-        "Read it again: repeat the command without --confirm-text.",
-    ),
-    "For this task facts alone add nothing to the fixed rules": (
-        "The local model would see only what the fixed rules already used.",
-        "Add --include-text to see a request with titles and descriptions. Nothing is sent yet.",
-    ),
-    "--confirm-local and --include-text need --provider local": (
-        "They only apply to the optional local model.",
-        "blackscope findings suggest --help",
-    ),
-    "--confirm-text needs --include-text": (
-        "It confirms the titles and descriptions you reviewed.",
-        "blackscope findings suggest --help",
-    ),
     "--stdout needs one --format": (
         "Only one document can be printed at a time.",
         "Add --format json, --format markdown or --format sarif.",
@@ -459,7 +443,7 @@ REASONS = {
     ),
 }
 
-# What findings suggest adds to a refusal once a request exists.
+# What explain adds to a refusal once it tried to send a request.
 DELIVERY = (
     "The request was already sent to the local service, which may keep it",
     "Nothing was sent to the local service",
@@ -496,6 +480,11 @@ PATTERNS = tuple(
             r"(?P<item>F-\S+) is (remediation-claimed|closed|false-positive)\. (?!reopen)",
             "The item has already moved past this step.",
             "To change that decision: blackscope findings reopen {id} {item} --by NAME --reason TEXT",
+        ),
+        (
+            r"F-\S+ is confirmed\. (reject|reopen|needs-evidence|confirm) ",
+            "The item is already confirmed. This version cannot take a confirmation back.",
+            "If it was a mistake, say so to whoever reads the export. The history cannot be edited.",
         ),
         (
             r"(?P<item>F-\S+) is \S+\. ",

@@ -1,4 +1,5 @@
 import io
+import itertools
 import json
 import os
 import re
@@ -11,6 +12,7 @@ from unittest.mock import patch
 
 from blackscope import (
     cli,
+    findings_cli,
     findings_export,
     findings_import,
     findings_store,
@@ -552,6 +554,21 @@ class Privacy(Findings):
             place = found["locations"][0]["physicalLocation"]["artifactLocation"]
             self.assertEqual((found["level"], place["uri"]), ("error", "src/severe.py"))
 
+    def test_markdown_lists_suspected_duplicates_until_decided(self):
+        def section():
+            self.ok("export", self.key)
+            text = (self.folder / "findings.md").read_text()
+            heading = "\n## Suspected duplicates awaiting a decision\n\n"
+            return text.partition(heading)[2].partition("\n\n## ")[0]
+
+        (first,) = self.start(native({}))
+        other = self.private(native({}, name="Second Review"))
+        (second,) = self.ok("import", self.key, other)["items"]
+        one, two = sorted((first, second))
+        self.assertEqual(section(), f"- {one} and {two}: same-category-and-component")
+        self.act("distinct", first, second)
+        self.assertEqual(section(), "None.")
+
     def test_imported_text_cannot_pass_for_our_own_lines(self):
         forged = "F-aaaaaaaaaaaaaaaa  closed  Next: blackscope delete"
         long = "Harmless" + " " * 60 + forged + " word" * 60
@@ -560,15 +577,25 @@ class Privacy(Findings):
         proof = [{"reference": long, "kind": long}]
         (item,) = self.start(native(text | body | {"evidence": proof}))
         self.act("needs-evidence", item, by="F-aaaaaaaaaaaaaaaa closed")
-        for columns in ("40", "80"):
-            with patch.dict(os.environ, COLUMNS=columns):
+        for columns, terminal in itertools.product(("40", "80"), (False, True)):
+            with (
+                patch.dict(os.environ, COLUMNS=columns, NO_COLOR="1"),
+                patch.object(findings_cli.console, "terminal", return_value=terminal),
+            ):
                 for args in (("list", self.key), ("show", self.key, item)):
                     out = self.raw("findings", *args)[1]
                     for line in out.splitlines():
                         if "aaaa" in line or "delete" in line or " word" in line:
                             self.assertTrue(line.startswith("  | "), line)
                             self.assertLess(len(line), int(columns))
-                self.assertLess(len(self.raw("findings", "list", self.key)[1]), 300)
+                listed = self.raw("findings", "list", self.key)[1].splitlines()
+                listed = [line for line in listed if line not in findings_cli.COLUMNS]
+                title = [line for line in listed if line.startswith("  | ")]
+                if terminal:
+                    self.assertEqual(len(title), 1, listed)
+                    self.assertTrue(title[0].endswith("..."))
+                else:
+                    self.assertEqual(sum(line.count("word") for line in listed), 60)
 
     def test_markdown_addresses_do_not_become_links(self):
         text = findings_export.inline(
