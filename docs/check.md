@@ -92,7 +92,7 @@ computer, so two runs can then differ in a few results.
 | --- | --- |
 | Size of one file | 1 MiB for code, 32 MiB for lists of packages |
 | One file | 20 seconds of processor time and 1 GiB of memory for each part that reads it |
-| Judging all files together | 60 seconds of processor time for each part |
+| Judging all files together | 90 seconds of processor time for each part |
 | One project | 200,000 files and 15 minutes of reading |
 
 What meets a limit is listed as not read, or read only in part, and the check goes on.
