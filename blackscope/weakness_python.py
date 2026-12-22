@@ -6,6 +6,11 @@ from .weakness_units import AHEAD, EVERY, NAMES, NOTHING, entry, own_path
 
 EVERYTHING = frozenset(("*",))
 FILES = frozenset(("path-traversal",))
+# Types that a visitor can send, and what a request or a library can be.
+SENT = frozenset(
+    "str bytes bytearray list dict tuple set object Mapping MutableMapping Sequence "
+    "Iterable Iterator Any AnyStr Collection Container Hashable IOBase".split()
+)
 # What answers to get(x) in another way than a table of the project.
 OUTSIDE = re.compile(
     r"(?i)^(?:requests|httpx|aiohttp|urllib3)\b|session|client|cache|redis"
@@ -303,6 +308,17 @@ def looked(flow, unit, site, argument, holds, depth):
     return EVERYTHING
 
 
+def of_kind(flow, unit, site, argument, holds, depth):
+    """isinstance(x, Link): what a visitor sends is only text, numbers, lists of them."""
+    if argument != 0 or not holds or len(site.args) < 2:
+        return NOTHING
+    kinds = flow.solve(unit, site.args[1][0], depth + 1)
+    names = {e[1][1].rpartition(".")[2] if e[1][0] == "name" else "" for e in kinds}
+    if not kinds or not names.isdisjoint(SENT) or any(e[2] for e in kinds):
+        return NOTHING
+    return EVERYTHING
+
+
 def parsed(flow, unit, site, receiver, args, named):
     """json.loads(x): objects of the visitor, if x is the body of a request."""
     return (
@@ -398,6 +414,7 @@ SPECIAL = {
 }
 PROOFS = {
     "*.get": looked,
+    "isinstance": of_kind,
     "*.allowed_methods": routed,
     "*.startswith": begins,
     "re.fullmatch": matched(1, True),

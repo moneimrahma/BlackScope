@@ -26,7 +26,7 @@ ROUTERS = frozenset(
 MARKED = re.compile(r"(?<!\?P)<(?:([a-z]\w*)(?:\([^)]*\))?:)?(\w+)>")
 GROUPED = re.compile(r"\(\?P<(\w+)>((?:[^()\\\[]|\\.|\[(?:[^\]\\]|\\.)*\])*)\)")
 BRACED = re.compile(r"\{(\w+)(?::([^{}]*))?\}")
-NUMBERS = frozenset(("int", "float", "uuid", "UUID"))
+NUMBERS = frozenset(("int", "float", "uuid", "UUID", "any"))
 DIGITS = re.compile(r"(?:(?:\\d|\[0-9\]|\[\\d\])(?:[+*]|\{[\d,]+\})?)+")
 PLACE = re.compile(r"\.[*+]|\[[^\]^]*/[^\]]*\]|\[\^[^/\]]*\]")
 

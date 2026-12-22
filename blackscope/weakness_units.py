@@ -142,6 +142,10 @@ SAME = frozenset(
     "lower upper strip casefold rstrip toLowerCase toUpperCase trim as_posix resolve "
     "absolute".split()
 )
+# Functions of a project that take something away in front or at the end.
+CUTS = re.compile(
+    r"(?i)(?:remove|strip|drop|cut)_?(?:prefix|suffix|slash|space|white|leading|trailing)"
+)
 WRAPS = frozenset("str Path PurePath realpath abspath normpath String".split())
 # Behind the name of a parameter: what the caller gave, before url = url.strip().
 FIRST = " at first"
@@ -1014,9 +1018,17 @@ class Body:
 
     def key(self, node):
         """(name, path) of a variable or a field of it, or None."""
-        path = []
-        while isinstance(node, (Attr, Index)):
-            if isinstance(node, Index):
+        path, script = [], self.builder.language != "python"
+        while isinstance(node, (Attr, Index)) or not script and isinstance(node, Call):
+            if isinstance(node, Call):  # x.get("name")
+                func, args = node.func, node.args
+                if not isinstance(func, Attr) or func.name != "get" or node.named:
+                    return None
+                if len(args) != 1 or not isinstance(args[0], Const):
+                    return None
+                path.append(str(args[0].value))
+                node = func
+            elif isinstance(node, Index):
                 if not isinstance(node.key, Const):
                     return None
                 path.append(str(node.key.value))
@@ -1047,7 +1059,7 @@ class Body:
                     self.label(source, labels, depth + 1)
             return
         name, path = found
-        if path and path[-1] in HOSTS:
+        if path and path[-1] in HOSTS and not isinstance(node, Call):
             # url.hostname was tested, so the address as a whole is known.
             self.label(
                 node.base, labels - {"*"} | (HOSTED if "*" in labels else labels), depth
@@ -1199,6 +1211,8 @@ class Body:
                 self.type_of(self.test(one), value, holds)
                 if isinstance(self.test(one), Call):
                     self.call_result(self.test(one), value, holds)
+                    if holds:
+                        self.within(self.test(one))
                 if holds and self.visitors(value):
                     continue  # the visitor chooses both sides
                 if holds and isinstance(one, Attr) and one.name == "parent":
@@ -1216,6 +1230,12 @@ class Body:
         fixed = constants(value)
         if len(fixed) == 1 and (one := next(iter(fixed))) in (True, False, None):
             self.assume(node, holds == bool(one))
+
+    def within(self, node):
+        """commonpath([folder, place]) == folder: the place is in the folder."""
+        if (dotted(node.func) or "").rpartition(".")[2] == "commonpath" and node.args:
+            for item in getattr(node.args[0], "items", ()):
+                self.label(item, frozenset(("path-traversal",)))
 
     def type_of(self, node, value, holds):
         """typeof x === "string": then it is no object, and a number is harmless."""
@@ -1288,6 +1308,9 @@ class Body:
             return None
         fixed = all(isinstance(item, Const) for item in node.args)
         found = self.key(node.func.base) if node.func.name == "get" else None
+        if self.builder.language == "python" and len(node.args) == 1:
+            if found and isinstance(node.args[0].value if fixed else None, str):
+                return None  # it is the same as x["name"], see key
         if not found or not fixed or not node.args or node.named:
             return None
         return ".".join((found[0], *found[1], f"({node.args[0].value!r})"))
@@ -1372,6 +1395,8 @@ class Body:
             if isinstance(node.func, Attr) and node.func.name in SAME:
                 node = node.func.base
             elif name in WRAPS and len(node.args) == 1:
+                node = node.args[0]
+            elif node.args and CUTS.match(name):
                 node = node.args[0]
             else:
                 break

@@ -101,7 +101,7 @@ CLEAN = Clean()
 # x.startsWith("/") && !x.startsWith("//")
 SLASHED = frozenset(("raw", "query", "body", "field", "input"))
 # Parts of an address in which a framework lets no other text through.
-NUMBERS = frozenset(("int", "float", "uuid"))
+NUMBERS = frozenset(("int", "float", "uuid", "any"))
 # Between two slashes there is no slash, but there can be two dots.
 SEGMENT = "segment"
 SLASHES = frozenset(("begins with /", "does not begin with //"))
@@ -189,6 +189,12 @@ def address(args, name):
             if found:
                 return found[1] or "text"
     return None
+
+
+def written(args):
+    """Whether the whole address is a text that was written there."""
+    value = args[0][0] if args else ()
+    return bool(value) and all(e[1][0] == "const" for e in value)
 
 
 class Hit:
@@ -624,6 +630,8 @@ class Flow:
         ):
             part = address(args, unit.params[number])
             self.harmless.add((unit.id, number))
+            if part is None and source.kind == "query" and written(args):
+                continue  # the program gives it, as in defaults={"kind": "page"}
             if part in NUMBERS:
                 self.inputs.pop((unit.id, number), None)
                 continue

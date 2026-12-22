@@ -323,6 +323,13 @@ class PythonReader(crypto_python.Reader):
             annotation = Plainer().visit(annotation)
         return super().typed(annotation, value)
 
+    def _Assert(self, node):
+        """if not x: raise"""
+        words = {k: getattr(node, k) for k in node._attributes}
+        wrong = ast.UnaryOp(ast.Not(), node.test, **words)
+        end = ast.Raise(node.msg, None, **words)
+        return self.read(ast.If(wrong, [end], [], **words))
+
     def _AnnAssign(self, node):
         """name: Annotated[str, Field(pattern="[a-z]+")] says it like = Field(...)."""
         kind = node.annotation

@@ -486,6 +486,10 @@ CLEANERS = {
         (
             "html.escape",
             "markupsafe.escape",
+            "markupsafe.Markup.escape",
+            "flask.Markup.escape",
+            "*.clean",
+            "*.sanitize",
             "flask.escape",
             "django.utils.html.escape",
             "bleach.clean",
