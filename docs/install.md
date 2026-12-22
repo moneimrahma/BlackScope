@@ -1,0 +1,138 @@
+# Install, upgrade and remove
+
+You need Linux on x86-64, Python 3.12 or newer, Git and OpenSSL, and an account
+that is not shared. On Ubuntu 24.04 this installs what may be missing:
+
+```sh
+sudo apt-get update
+sudo apt-get install -y git openssl python3-venv
+```
+
+## Install
+
+```sh
+git clone https://github.com/moneimrahma/BlackScope.git
+cd BlackScope
+python3 scripts/install.py
+```
+
+The script builds the commit you have checked out, checks the result and puts it
+in its own virtual environment under `~/.local/share/blackscope`, with the
+command at `~/.local/bin/blackscope`. It needs no root access. It downloads one
+file, the build tool `flit_core`, and refuses it unless the hash matches
+`requirements-build.txt`. The installed command has no other packages with it.
+
+Make the command available in this terminal and try the built-in fictional example:
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+blackscope rehearse
+```
+
+There is no published release yet, so nothing on PyPI or the releases page is
+BlackScope. To install one exact build, check out its commit and give the hash
+you were told by someone you trust. Any other result is refused before
+anything is installed:
+
+```console
+git checkout COMMIT
+python3 scripts/install.py --wheel-sha256 HASH
+```
+
+## Upgrade
+
+```sh
+git pull
+python3 scripts/install.py
+```
+
+The new version is built beside the old one and replaces it only after it works.
+If anything fails, the old version stays in use.
+
+Your private records in `~/.blackscope` are not part of the installation, and
+installing never opens them. Every change is tested with records written by
+earlier builds:
+
+| Records written by | After upgrading |
+| --- | --- |
+| 0.2.0 (`5dd6e10`, `284694d`) | Same review results. They can be revoked and removed. |
+| 0.1.0 (`0ddf852`) | Same observations, newer wording. They can be revoked. Removal with `delete` is refused because these records were never sealed, and so is approving a report saved by 0.1.0. Delete the folder by hand when it is due. |
+
+If you installed with `pip` before, remove that copy first with
+`python -m pip uninstall blackscope` in its environment. Your records stay.
+
+## Going back to an older version
+
+The script refuses a commit that does not follow the installed one. If you
+accept the risk, add `--allow-downgrade`. Version 0.2.0 reads today's records
+and respects withdrawn and removed ones. Version 0.1.0 refuses all of them.
+Neither changes them, and they work again after you return.
+
+## Remove
+
+```sh
+python3 scripts/install.py --uninstall
+```
+
+This removes the program only. Your records stay in `~/.blackscope`. Deal with
+them first if you no longer need them, because `blackscope delete` needs the
+program. See [private retention](assessment-workflow.md#private-retention).
+
+## Without a network
+
+On a connected machine, from the same commit:
+
+```console
+python3 -m pip download --require-hashes --only-binary=:all: -r requirements-build.txt -d wheels
+```
+
+Copy the checkout and the `wheels` folder over, then run
+`python3 scripts/install.py --offline wheels`.
+
+## Develop
+
+This route uses the files as they are on disk and adds the linter. Do not use it
+to make a copy for someone else.
+
+```console
+python3.12 -m venv .venv
+. .venv/bin/activate
+python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.txt
+python -m pip install --no-build-isolation --no-index .
+python -m unittest discover -s tests
+```
+
+After an edit, repeat the last `pip install` with `--force-reinstall`. Remove it
+by deleting `.venv`. See [Contributing](../CONTRIBUTING.md).
+
+## Check that a build is the one you expect
+
+The same commit gives the same bytes, whatever the folder, date, time zone,
+file permissions or Python version. To compare your build with another person's:
+
+```console
+python -I scripts/audit.py --build "$(git rev-parse HEAD)" ../mine
+cd ../mine
+sha256sum --check ../theirs/SHA256SUMS
+```
+
+Run it in the developer environment above. A match shows that both files came
+from the same source and build tool. It does not show that the source is safe,
+that either machine was clean, or who made the build. Nothing is signed.
+
+## What was tested
+
+| System | Result |
+| --- | --- |
+| Ubuntu 24.04, Python 3.12 to 3.15 | Full test suite, run on every change |
+| Ubuntu 24.04, Ubuntu 26.04 and Debian 13 containers | Every command in this guide, as written |
+| Fedora 43 container | Offline install and the fictional example |
+| ARM processors, macOS, Windows, WSL | Not supported. The installer refuses anything but Linux on x86-64. WSL was not tried. |
+
+On systems with OpenSSL 3.5, including Ubuntu 26.04 and Debian 13, three of
+the project's own tests for the fictional application fail. The commands in this
+guide are not affected. Use Ubuntu 24.04 to work on BlackScope.
+
+If a command answers `Unsafe private directory`, check your home directory with
+`ls -ld ~`. A shared-group mark (`s` in the permissions, the default on Alpine)
+causes this. `chmod g-s ~` before the first use fixes it.
