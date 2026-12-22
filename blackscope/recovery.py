@@ -61,6 +61,15 @@ _EXPORT_ID = (
     rb"Organization: [^\n]*\n\nRecord ([0-9a-f]{0,32})(,|\Z)"
 )
 _SCAN_ID = rb"\A# [^\n]*\n\nRecord ([0-9a-f]{0,32})(,|\Z)"
+# Review files under any other name. Only the start counts, because the files that
+# belong there hold text from elsewhere, which may quote another record.
+_REVIEW_ID = (
+    rb"\A# [^\n]*\n(?:(?!Organization: |Record |\*\*Assessment:)[^\n]*\n){1,60}"
+    + _REPORT_ID
+)
+_DECISION_ID = (
+    rb'\A\{\s{0,64}"acknowledged"\s{0,64}:\s{0,64}true,\s{0,64}' + _APPROVAL_ID
+)
 
 
 class Foreign(Denied):
@@ -130,14 +139,15 @@ def names_record(stream, name, key):
     while chunk := stream.read(CHUNK):
         data = tail + chunk
         if first:
-            if name.endswith(".md") or data.startswith(b"#"):
-                pattern = (
-                    _EXPORT_ID + b"|" + _SCAN_ID + (b"|" + _REPORT_ID if ours else b"")
-                )
+            if data.startswith(b"#") or (
+                name.endswith(".md") and not data.startswith(b"{")
+            ):
+                review = _REPORT_ID if ours else _REVIEW_ID
+                pattern = b"|".join((_EXPORT_ID, _SCAN_ID, review))
             else:
-                pattern = _JSON_ID + (b"|" + _APPROVAL_ID if ours else b"")
-                if len(data) <= LIMIT:
-                    found = _parsed_id(data, name, key)
+                pattern = _JSON_ID + b"|" + (_APPROVAL_ID if ours else _DECISION_ID)
+            if len(data) <= LIMIT:
+                found = _parsed_id(data, name, key)
             first = False
         for match in re.finditer(pattern, data):
             value, end = [part for part in match.groups() if part is not None]
@@ -155,7 +165,11 @@ def _parsed_id(data, name, key):
         record = json.loads(data)
     except (ValueError, RecursionError):
         return False
-    stated = record.get("assessment_id") if type(record) is dict else None
+    if type(record) is not dict:
+        return False
+    stated = record.get("assessment_id")
+    if stated is None and type(finding := record.get("finding")) is str:
+        stated = finding.partition("-")[0]
     if type(stated) is not str or not re.fullmatch("[0-9a-f]{32}", stated):
         return False
     if stated != key:

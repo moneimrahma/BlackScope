@@ -85,8 +85,8 @@ This page lists the important limits in one place. Each links to the detail.
   already under way may still finish, and the message then says so.
 - A receipt completed by recovery cannot show changes made before the recovery.
 - Files that BlackScope does not recognize block recovery and deletion.
-- `receipt.json` and `education.md` hold no record ID. If they come from another
-  record, `--unverified` cannot notice.
+- `receipt.json`, `education.md`, `crypto-findings.json` and the fix briefs hold no
+  record ID. If they come from another record, `--unverified` cannot notice.
 
 ## Systems
 
