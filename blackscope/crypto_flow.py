@@ -380,6 +380,8 @@ class Local:
     arrivals: dict = field(default_factory=dict)
     # The object that self means around a function inside a method.
     around: object = None
+    # The parameters that got a value chosen at run time.
+    chosen: set = field(default_factory=set)
 
 
 @dataclass(slots=True, eq=False)
@@ -1471,7 +1473,10 @@ class Flow:
                 value = None if any(isinstance(g, Thing) for g in given) else value
             value = self._default(value, (local.node, name))
             value = certain(merged(value, *given, limit=MAX_GIVEN))
-            names[name] = self._one(local, name, value)
+            value = self._one(local, name, value)
+            if name in local.chosen and isinstance(value, Many):
+                value = replace(value, picked=True)
+            names[name] = value
         self._start([*scopes, names], owner)
         self.current = local
         for name, value in names.items():
@@ -2812,6 +2817,9 @@ class Flow:
             if isinstance(option, (Rows, Seq)):
                 option.places[id(node)] = node
                 self.passed[id(option)] = option
+        if isinstance(value, Many) and value.picked and name not in local.chosen:
+            local.chosen.add(name)
+            self.again = True
         self._hand(value, local)
         self.steps += 2 + 2 * len(options(value))
         known = local.given.setdefault(name, {})

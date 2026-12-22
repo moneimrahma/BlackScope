@@ -877,6 +877,11 @@ class Reader:
             for (_, count), known in frame.methods.items()
             if count == 0 and (field := self.getter(frame.first[known]))
         ]
+        shared = [
+            known
+            for (name, count), known in frame.methods.items()
+            if count == 0 and name != "<init>"
+        ]
         stored, returning, room = {}, {}, MAX_ENUM
         for name, args, body in constants:
             pairs, count = [], len(args)
@@ -884,7 +889,7 @@ class Reader:
                 maker = frame.first.get(f"<init>(){count}")
                 places = stored[count] = self.stored(maker) if maker else {}
                 returning[count] = [(k, f) for k, f in getters if f in places]
-            room -= len(stored[count]) + len(returning[count])
+            room -= len(stored[count]) + max(len(returning[count]), len(shared))
             if room < 0:
                 self.cut = True
                 nodes.append(Other(items=args))
@@ -906,6 +911,10 @@ class Reader:
                 if isinstance(item, Function) and item.name:
                     functions.append((item.name, item))
             pairs += [(Const(value=key), function) for key, function in functions]
+            own = {key for key, _ in functions}
+            for key in shared:
+                if key not in own:
+                    pairs.append((Const(value=key), self.one_of(key)))
             if not given:
                 nodes.append(Other(items=args))
             nodes.append(Assign(target=name, value=Table(pairs=pairs), declares=True))
@@ -921,6 +930,13 @@ class Reader:
         ]
         self.enums.add(frame.name)
         return nodes
+
+    @staticmethod
+    def one_of(key):
+        """A method of an enum. It can return something else for each constant, so what it
+        returns counts as chosen at run time."""
+        result = Group(items=[Call(func=Name(name=key))])
+        return Function(body=[Return(value=Index(base=result, key=Other()))])
 
     @staticmethod
     def field(node):
