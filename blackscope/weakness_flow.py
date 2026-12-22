@@ -21,7 +21,18 @@ from . import (
 )
 from .crypto_analysis import FAILED
 from .weakness import CHECK, FOUND, MAX_STEPS, Step, Weakness
-from .weakness_rules import ANY, FOLDER, HOST, START, TEXT, WHOLE, Clean, Rules, Source
+from .weakness_rules import (
+    ANY,
+    FOLDER,
+    HOST,
+    START,
+    TEXT,
+    WHOLE,
+    WORDED,
+    Clean,
+    Rules,
+    Source,
+)
 from .weakness_units import (
     EVERY,
     FIELDS,
@@ -53,6 +64,11 @@ OWN = re.compile(
     r"\.min\.js$"
 )
 UNSEEN = "A value arrives here, and the code does not show from where"
+COMMAND = re.compile(
+    r"[\s(]*(?:select|insert\s+(?:into|or|ignore)|update|delete\s+from|with\s+\w+|"
+    r"replace\s+into|(?:create|drop|alter|truncate)\s+\w+|merge\s+into|call|exec)\s",
+    re.IGNORECASE,
+)
 WHO = "Who can set this value? If it is not only you, it has to be checked or escaped."
 ASKED = {
     "sql-injection": "A value becomes part of the text of an SQL command",
@@ -370,7 +386,8 @@ class Flow:
                 front = lead.replace(UNKNOWN, "").strip(" \"'`(")
                 if (
                     sink.check
-                    or sink.part != ANY
+                    or sink.part not in (ANY, WORDED)
+                    or not reaches(sink.part, True, lead)
                     or clean & {SIGNED, HANDLED}
                     or not front
                 ):
@@ -1771,6 +1788,8 @@ class Flow:
             return
         if sink.rule == "path-traversal" and sink.part != FOLDER and SEGMENT in clean:
             return
+        if sink.part == WORDED and lead and not COMMAND.match(lead):
+            return
         if sink.part != WHOLE and FIELDS in clean:
             return
         if sink.part == HOST and clean >= SLASHES:
@@ -1852,6 +1871,8 @@ def reaches(part, exact, lead):
         return exact and not lead
     if part == TEXT:
         return True
+    if part == WORDED:
+        return bool(COMMAND.match(lead))
     if part == HOST:
         if not lead:
             return True

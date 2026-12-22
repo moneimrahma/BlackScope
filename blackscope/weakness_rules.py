@@ -20,6 +20,7 @@ HOST = "host"  # a fixed scheme and host in front of the input make it safe
 START = "start"  # any fixed text in front of the input makes it safe
 FOLDER = "folder"  # anywhere, and two dots alone do harm as well
 TEXT = "text"  # as it is or in a longer text, not only handed to some library
+WORDED = "worded"  # in a text that begins like an SQL command
 WHOLE = "whole"  # only the value itself, such as an object used as a query
 ALL = frozenset(("*",))  # in clean: for every rule
 

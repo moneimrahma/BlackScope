@@ -41,6 +41,29 @@ class Express(Flow):
             head=head,
         )
 
+    def test_text_for_a_database_that_nobody_knows(self):
+        self.handler(
+            "db.sequelize.query(`SELECT * FROM a WHERE id = '${req.query.a}'`)\n"
+            "search.query(`${req.query.a}`)\n"
+            "search.query(`name: ${req.query.a}`)\n"
+            "db.query('SELECT * FROM a WHERE id = ?', [req.query.a])",
+            ("sql-injection", 1),
+            head="const { db, search } = require('./elsewhere')",
+        )
+        self.check(
+            {
+                "tree.ts": (
+                    "const tree = ({ db, ids }: { db: any; ids: string[] }) =>\n"
+                    "  `SELECT id FROM t WHERE id IN ('${ids.join(\"','\")}')`\n"
+                    "export const load = (db: any, ids: string[]) =>\n"
+                    "  db.sequelize.query(tree({ db, ids }))\n"
+                    "export const bound = (db: any, ids: string[]) =>\n"
+                    "  db.sequelize.query('SELECT id FROM t WHERE id IN (:ids)', { replacements: { ids } })\n"
+                )
+            },
+            ("sql-injection", "tree.ts", 4),
+        )
+
     def test_operators(self):
         head = (
             "const mongoose = require('mongoose')\n"
@@ -66,6 +89,16 @@ class Express(Flow):
             "spawn('ping', [req.query.host], { shell: true })",
             *(("command-injection", line) for line in (1, 3, 4, 5)),
             head=head,
+        )
+
+    def test_words_with_spaces(self):
+        self.handler(
+            "const { a } = req.query\n"
+            "if (a !== '' && !/^[\\w .-]{0,99}$/.test(a)) return\n"
+            "exec(`grep '${a}' log`)\n"
+            "db.query(`SELECT * FROM a WHERE ${a}`)",
+            ("sql-injection", 4),
+            head="const { exec } = require('child_process')\nconst { db } = require('./db')",
         )
 
     def test_files(self):

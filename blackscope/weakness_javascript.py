@@ -802,7 +802,13 @@ def settled(text):
 
 
 def _settled(texts):
-    return frozenset.intersection(*map(settled, texts)) if texts else NOTHING
+    return frozenset.intersection(*map(_harmless, texts)) if texts else NOTHING
+
+
+def _harmless(text):
+    """A space alone starts no second command and no markup."""
+    spaced = "command-injection", "xss"
+    return settled(text).union(spaced if strict_pattern(text.replace(" ", "")) else ())
 
 
 def matched(flow, unit, site, argument, holds, depth):

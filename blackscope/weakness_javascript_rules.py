@@ -10,7 +10,17 @@ Short names stand for objects that many libraries have in the same form:
 import re
 
 from . import weakness_units
-from .weakness_rules import HOST, START, WHOLE, Clean, Guard, Rules, Sink, Source
+from .weakness_rules import (
+    HOST,
+    START,
+    WHOLE,
+    WORDED,
+    Clean,
+    Guard,
+    Rules,
+    Sink,
+    Source,
+)
 
 QUERY = Source("Input: part of the address of the request", "query")
 PATH_PART = Source("Input: part of the path of the request", "path")
@@ -518,6 +528,18 @@ RAW = (
     "whereRaw andWhereRaw orWhereRaw havingRaw andHavingRaw orHavingRaw orderByRaw "
     "groupByRaw joinRaw fromRaw columnRaw"
 ).split()
+COMMANDS = (
+    "query",
+    "execute",
+    "executeQuery",
+    "executeSql",
+    "queryRaw",
+    "rawQuery",
+    "runQuery",
+    "prepare",
+    "run",
+    "unsafe",
+)
 TYPES = (
     "text/html",
     "text/html; charset=utf-8",
@@ -599,6 +621,8 @@ SINKS = {
     "supabase.or": (
         Sink("sql-injection", (0,), FILTER, "supabase.or", cwe=943, kinds=SERVER),
     ),
+    # Whatever the object is, a text like this can only be meant for a database.
+    **{f"*.{name}": sql("database.query", part=WORDED) for name in COMMANDS},
     # Document databases
     **{
         f"mongo.{name}": (
