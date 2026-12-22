@@ -1592,6 +1592,31 @@ class Hostile(unittest.TestCase):
                 "import hashlib\nK = 'sha256'\nclass C:\n def __init__(self, k):\n  global K\n  K = k\nC('md5')\nhashlib.new(K)",
                 ["MD5", "SHA-2"],
             ),
+            (
+                "global below a local name, read there",
+                "import hashlib\nK = 'sha256'\ndef f():\n K = 'sha3_256'\n def conf(k):\n  global K\n  K = k\n conf('md5')\n hashlib.new(K)\nf()",
+                ["SHA-3"],
+            ),
+            (
+                "global below a local name, read in the module",
+                "import hashlib\nK = 'sha256'\ndef f():\n K = 'sha3_256'\n def conf(k):\n  global K\n  K = k\n conf('md5')\nf()\nhashlib.new(K)",
+                ["MD5", "SHA-2"],
+            ),
+            (
+                "passed on below a local name, read there",
+                f"{head}def f():\n K = 'sha3_256'\n def on(): conf('md5')\n on()\n hashlib.new(K)\nf()",
+                ["SHA-3"],
+            ),
+            (
+                "passed on below a local name, read in the module",
+                f"{head}def f():\n K = 'sha3_256'\n def on(): conf('md5')\n on()\nf()\nhashlib.new(K)",
+                ["MD5", "SHA-2"],
+            ),
+            (
+                "function in a branch",
+                f"{head}if x:\n K = 'sha3_256'\n def f():\n  conf('md5')\n  hashlib.new(K)\n f()",
+                ["MD5", "SHA-3"],
+            ),
         ):
             with self.subTest(name=name):
                 _, entries, _, problem = scan(code)
