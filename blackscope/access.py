@@ -626,7 +626,8 @@ def _beside(facts, near):
     checked = [f for f in near if f.signed or f.role or f.secret]
     if len(checked) < 3 or len(checked) < len(near) or facts.operations or facts.handed:
         return None
-    if not set.intersection(*(set(f.before) for f in near)) - set(facts.before):
+    fronts = [set(f.before) for f in near]
+    if any(fronts) and not set.intersection(*fronts) - set(facts.before):
         return None
     return _result(
         SIGN_IN,
@@ -700,9 +701,9 @@ def _kept(routes):
     return kept
 
 
-def _about(facts, others, owned, has_sign_in, many, kept, foreign, guarded):
+def _about(facts, others, owned, has_sign_in, many, kept, foreign, guarded, roles):
     """All results for one route."""
-    role = _role(facts, others, owned)
+    role = _role(facts, others, owned) if roles else None
     entrance = _sign_in(facts, owned, has_sign_in, others, guarded)
     entrance = entrance or _beside(facts, others)
     records = () if role else _owner(facts, owned, many, others, kept, foreign)
@@ -713,13 +714,14 @@ def _about(facts, others, owned, has_sign_in, many, kept, foreign, guarded):
     ]
 
 
-def judge(routes, owned=(), has_sign_in=None, failed=None, foreign=()):
+def judge(routes, owned=(), has_sign_in=None, failed=None, foreign=(), roles=True):
     """Return the results for all routes of a project, each place and rule once.
 
     owned: names, as model() writes them, of records with a field for their owner.
     has_sign_in: whether the project has a sign-in, if the finder knows it otherwise.
     failed: a set that gets the paths of routes that could not be judged. foreign: names of
     records that are known to belong to nobody who can sign in.
+    roles: whether to compare the roles of neighbours, if the language does not do it.
     """
     if has_sign_in is None:
         has_sign_in = any(facts.signed or facts.role for facts in routes)
@@ -740,6 +742,7 @@ def judge(routes, owned=(), has_sign_in=None, failed=None, foreign=()):
                 kept,
                 foreign,
                 guarded,
+                roles,
             )
         except Exception:
             if failed is None:

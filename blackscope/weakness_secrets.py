@@ -7,6 +7,8 @@ import base64
 import json
 import math
 import re
+import time
+from bisect import bisect_left
 from collections import Counter
 from fnmatch import fnmatchcase
 
@@ -127,7 +129,7 @@ ENDINGS = frozenset(
     "default fallback hmac value dev prod production local str string text raw plain".split()
 )
 OPEN = frozenset(
-    "website public publishable anon anonymous csrf xsrf site pub challenge placeholder dummy mock fake version page "
+    "algolia website public publishable anon anonymous csrf xsrf site pub challenge placeholder dummy mock fake version page "
     "cursor redacted masked blank".split()
 )
 # rootPasswordSecretKey: the name of a field in a secret that is kept elsewhere.
@@ -171,6 +173,37 @@ def meaning(name):
     return "key" if last in KEYS or pair in KEYS else None
 
 
+# These words in a value only say what it is.
+PLAIN_WORDS = frozenset(
+    "secret secrets key token auth password jwt encryption signing api access the my v "
+    "requires invalid missing".split()
+)
+
+
+def echoes(name, text):
+    """Whether a value only repeats its name, as in CONF_CLIENT_SECRET = client_secret."""
+    if not re.fullmatch(r"[A-Za-z]+(?:[-_. ][A-Za-z]+[0-9]?)+", text):
+        return False
+    return set(words(text)) <= {*words(name), *PLAIN_WORDS} and not text.isdigit()
+
+
+def spelled(text):
+    """Whether a value is only words, like the name under which something is stored."""
+    return bool(re.fullmatch(r"_?[A-Za-z]+(?:[-_][A-Za-z]+)*", text))
+
+
+def trusted(name, kind):
+    """Whether a program trusts whoever knows this secret. A fixed text in its place
+    matters then. A key that is only sent to another service opens nothing here."""
+    found = set(words(name))
+    if kind == "signing":
+        return True
+    if kind == "login":
+        return bool(found & {"admin", "superuser", "initial"})
+    sent = {"client", "access", "s3", "aws", "bucket", "storage"}
+    return "secret" in found and not found & sent
+
+
 def sample(text):
     """Whether the text says itself that something else belongs in its place."""
     return text.lower() in WEAK or bool(SAMPLE.search(text))
@@ -193,6 +226,8 @@ def real(text, kind):
         return False
     if re.fullmatch(r"[A-Z0-9]+(?:_[A-Z0-9]+)+", text):
         return False  # The name of a setting.
+    if re.fullmatch(r"[0-9]+/[a-z]+(?:/[a-z]+)?|[a-z]+/[0-9]{4}/.*", text):
+        return False  # 4/m/user is how often, and space/2024/01/x a place.
     if KNOWN.match(text):
         return False  # formats says more about it.
     digits, letters = re.search("[0-9]", text), re.search("[A-Za-z]", text)
@@ -223,6 +258,14 @@ def spoken(text):
 def drawn(text):
     """Whether a value looks drawn by a machine. Names and words do not."""
     return len(text) >= 16 and entropy(text) > 3.2 and spoken(text) < 0.34
+
+
+def chosen(text):
+    """Whether a default is the password of somebody, and not a word to be replaced."""
+    if not real(text, "login") or COMMON.fullmatch(text):
+        return False
+    kinds = sum(bool(re.search(k, text)) for k in ("[a-z]", "[A-Z]", "[0-9]", r"[^\w]"))
+    return drawn(text) or len(text) >= 10 and kinds >= 3
 
 
 def sure(text, kind):
@@ -266,6 +309,8 @@ def _line(line):
         sure = True
         if kind == "json-web-token":
             told = payload(value)
+            if not told or _over(told.get("exp")):
+                continue
             if (
                 told.get("iss") == "supabase-demo"
                 or told.get("role") == "anon"
@@ -290,10 +335,97 @@ def _line(line):
             and "[" not in host
         ):
             continue
-        if password.startswith("$") or SPOKEN.search(password):
+        if match["user"].startswith("$") or password == "x-oauth-basic":  # noqa: S105
+            continue
+        if LOCAL.fullmatch(match["user"]) and password.isdigit():
+            continue  # http://localhost:8080@other.example shows a trick.
+        if re.search(r"[${}]", password) or SPOKEN.search(password):
             continue
         if not sample(password) and len(password) > 3 and password != match["user"]:
             yield match.start(), "address-with-password", False
+
+
+def _over(end):
+    """Whether the time of a token has passed, so that nothing takes it any more."""
+    return isinstance(end, (int, float)) and end < time.time()
+
+
+EXPLAINED = re.compile(
+    r"(?i)\b(?:test_?cases?|expected|inputs?)[\"']?\s{0,9}[:=]|(?:#|//|\*|<!--).{0,200}\b(?:examples?|samples?|docs|fake|dummy|"
+    r"no actual|not (?:a )?real|not actual)\b"
+)
+
+
+def explained(text, offset):
+    """Whether a remark in the lines above says that this is a sample."""
+    start = max(0, offset - 600)
+    near = text[start:offset].split("\n")[-12:]
+    return any(EXPLAINED.search(line) for line in near)
+
+
+def tests_of_rust(path, text):
+    """Where the tests in a file of Rust start, or its end."""
+    at = text.find("#[cfg(test)]") if path.endswith(".rs") else -1
+    return at if at >= 0 else len(text)
+
+
+# manage.NewJWTAccessGenerate("", key, method) and token.SignedString(key)
+SIGNS_IN_GO = re.compile(
+    r"\bSignedString\(\s{0,9}(?P<a>[^()\n]{1,80}(?:\([^()\n]{0,200}\))?)\s{0,9}\)"
+    r"|\bNewJWTAccessGenerate\([^,\n]{0,80},\s{0,9}(?P<b>[^,()\n]{1,80}(?:\([^()\n]{0,200}\))?)\s{0,9},"
+)
+BYTES_IN_GO = re.compile(
+    r"\[\]byte\(\s{0,9}([\"`])(?P<text>[^\"`\n]{1,200})\1\s{0,9}\)"
+)
+SET_IN_GO = re.compile(
+    r"(?m)^[ \t]{0,40}(?:var |const )?[ \t]{0,40}(?P<name>\w{1,80})[ \t]{0,40}(?:\[\]byte[ \t]{0,9})?:?="
+    r"[ \t]{0,40}(?=\[\]byte\()"
+)
+
+
+def signed_in_go(text):
+    """The offsets of fixed texts that sign tokens in a file of Go."""
+    found = set()
+    calls = [
+        (m["a"] or m["b"], m.start("a" if m["a"] else "b"))
+        for m in SIGNS_IN_GO.finditer(text)
+    ]
+    if not calls:
+        return []
+    unread = unread_in_go(text)
+    used = {value: at for value, at in calls if not unread(at)}
+    for value, at in used.items():
+        if BYTES_IN_GO.match(value):
+            found.add(at)
+    if used:
+        places = {}
+        for match in SET_IN_GO.finditer(text):
+            places.setdefault(match["name"], []).append(match.end())
+        for name in used:
+            # A name with two values has none that counts.
+            if len(places.get(name, ())) == 1 and BYTES_IN_GO.match(
+                text, places[name][0]
+            ):
+                if len(re.findall(rf"\b{re.escape(name)}\s{{0,9}}:?=[^=]", text)) == 1:
+                    found.add(places[name][0])
+    return sorted(o for o in found if not unread(o))
+
+
+UNREAD_IN_GO = re.compile(
+    r"""//[^\n]*|/\*[^*]*(?:\*(?!/)[^*]*)*(?:\*/)?|"(?:\\.|[^"\\\n])*"?|`[^`]*`?|'(?:\\.|[^'\\\n])*'?"""
+)
+
+
+def unread_in_go(text):
+    """A function that says whether an offset is inside a remark or a text of Go."""
+    spans = [match.span() for match in UNREAD_IN_GO.finditer(text)]
+    starts = [start for start, _ in spans]
+
+    def unread(offset):
+        at = bisect_left(starts, offset) - 1  # A text that starts here is a value.
+        return at >= 0 and offset < spans[at][1]
+
+    return unread
 
 
 def exposed(name):
@@ -304,11 +436,13 @@ def exposed(name):
     inner = words(match[1])
     if (OPEN | SWITCHES) & set(inner):
         return False
-    pairs = set(zip(inner, inner[1:], strict=False))
+    pair = tuple(inner[-2:])
     return (
-        bool({"secret", "password", "passwd", "passphrase"} & set(inner))
-        or bool({("service", "role"), ("private", "key"), ("database", "url")} & pairs)
-        or ("api", "key") in pairs
+        inner[-1:] in (["secret"], ["password"], ["passwd"], ["passphrase"])
+        or pair in (("private", "key"), ("database", "url"), ("secret", "key"))
+        or inner[-2:] == ["service", "role"]
+        or inner[-3:] == ["service", "role", "key"]
+        or pair == ("api", "key")
         and bool(SERVER_ONLY & set(inner))
         or inner[-2:] == ["auth", "token"]
     )
@@ -370,6 +504,7 @@ def pairs(path, text):
         return
     live = LIVE_ENV.fullmatch(path)
     plain = PLAIN.fullmatch(path) or YAML.fullmatch(path)
+    settings = plain or path.lower().endswith((".json", ".json5", ".xml"))
     offset = 0
     remark, test, marks = False, None, path.lower().endswith(WITH_REMARKS)
     for line in text.split("\n"):
@@ -399,9 +534,9 @@ def pairs(path, text):
                 told = match.groupdict()
                 if told.get("comma") and not told["open"]:
                     continue
-                sure = _named(told["name"], told["value"])
+                sure = _named(told["name"], told["value"], live, settings)
                 if sure is None and told.get("other"):
-                    sure = _named(told["other"], told["value"])
+                    sure = _named(told["other"], told["value"], live, settings)
                 if sure is not None:
                     # Elsewhere the name alone does not show that the value is used.
                     yield (
@@ -412,16 +547,21 @@ def pairs(path, text):
         offset += len(line) + 1
 
 
-def _named(name, value):
+def _named(name, value, live, settings):
     kind = meaning(name)
     if kind is None or READS.search(value) or BUILT_IN.match(name):
         return None
+    if echoes(name, value):
+        return None
     if real(value, "login" if kind == "login" else "key"):
-        return sure(value, kind)
-    if kind == "signing" and len(value) > 11 and not re.search(r"\s", value):
+        # A plain first password in a settings file is there to be replaced.
+        found = sure(value, kind)
+        return None if settings and not live and not found else found
+    if live and kind == "signing" and len(value) > 11 and not re.search(r"\s", value):
         if (
             re.search("[-_][^-_]+[-_]", value)
             and not FILLED.search(value)
+            and not sample(value)
             and not value.isupper()
             and not re.search(r"[/.:]|(?i:unused|not.?used)", value)
         ):

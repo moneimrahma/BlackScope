@@ -1,7 +1,7 @@
 import unittest
 from unittest import mock
 
-from blackscope import weakness_flow
+from blackscope import weakness_flow, weakness_java_flow
 from tests.test_weakness_flow import found
 
 WEB = "package shop.web;\nimport org.springframework.web.bind.annotation.*;\n"
@@ -241,9 +241,9 @@ return null;"""
         )
 
     def test_addresses(self):
-        self.route("new URL(q).openStream();", ("ssrf", 1))
+        self.route("new URL(q).openStream();", ("ssrf", 1, "check"))
         self.route('new URL("https://api.example/" + q).openStream();')
-        self.route('new URL("https://" + q + "/a").openStream();', ("ssrf", 1))
+        self.route('new URL("https://" + q + "/a").openStream();', ("ssrf", 1, "check"))
         self.route(
             'URL u = new URL(q);\nif (!"api.example".equals(u.getHost())) return null;\nu.openStream();'
         )
@@ -252,7 +252,7 @@ return null;"""
 
     def test_a_place_in_an_address_that_is_filled(self):
         for text, *expected in (
-            ('"http://HOST/a".replace("HOST", q)', ("ssrf", 1)),
+            ('"http://HOST/a".replace("HOST", q)', ("ssrf", 1, "check")),
             ('"http://shop.example/HOST".replace("HOST", q)',),
             ('Settings.address().replace("{id}", q)',),
         ):
@@ -407,9 +407,12 @@ import org.springframework.web.bind.annotation.*;
     return Mono.just(q).flatMap(address -> client.get().uri(address)); } }
 class Clients { static HttpClient NAME() { return HttpClient.create(); } }
 """
-        for name, certainty in (("secureClient", "check"), ("newClient", "found")):
+        for name, question in (
+            ("secureClient", weakness_java_flow.CLIENT_QUESTION),
+            ("newClient", weakness_java_flow.ANY_ADDRESS),
+        ):
             entries = found({"A.java": code.replace("NAME", name)})
-            self.assertEqual([e["certainty"] for e in entries], [certainty], name)
+            self.assertEqual([e["question"] for e in entries], [question], name)
 
     def test_overloads_by_the_type_of_a_variable(self):
         code = """import java.nio.file.*; import org.springframework.web.bind.annotation.*;
