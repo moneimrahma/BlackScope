@@ -1255,7 +1255,7 @@ class Flow:
         else:
             target = self.value(func, names)
             name = target.path[-1] if target.path else ""
-            if name in ("()", "default") and isinstance(func, Name):
+            if name in ("", "()", "default") and isinstance(func, Name):
                 name = func.name
         args = self.many(node.args, names)
         name = (name or "")[:MAX_NAME]

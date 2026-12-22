@@ -375,7 +375,7 @@ def _beside(facts, near):
     if facts.signed or facts.role or facts.secret or facts.unsure or facts.verified:
         return None
     if (
-        facts.method in ("GET", "PAGE", "ACTION")
+        facts.method not in ("POST", "PUT", "PATCH", "DELETE")
         or is_webhook(facts)
         or is_public(facts)
     ):
