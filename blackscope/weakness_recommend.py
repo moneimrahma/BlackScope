@@ -1,0 +1,373 @@
+"""Rate and order the results of the weakness scan and recommend fixes, by fixed rules.
+
+The rules read only the fixed names in an entry: class, cwe, api, framework, language,
+certainty and facts. Nothing here opens, runs or contacts anything, no model is used and
+no line of the scanned code gets into a text.
+"""
+
+import re
+
+from . import weakness_fixes_javascript as javascript
+from . import weakness_fixes_others as others
+from . import weakness_fixes_python as python
+from .weakness import CHECK, FOUND, HIGH, LOW, MEDIUM, SEVERITIES
+from .weakness_advice import ADVICE, ANSWER, CHECKED, SOURCES
+
+SOURCES = SOURCES | javascript.SOURCES | python.SOURCES | others.SOURCES
+TABLES = {
+    "javascript": javascript.FIXES,
+    "typescript": javascript.FIXES,
+    "python": python.FIXES,
+    "go": others.FIXES,
+    "java": others.FIXES,
+}
+EVERY = (others.FIXES, javascript.FIXES, python.FIXES)
+
+# Which advice belongs to a class if the result does not name one CWE number.
+BY_API = {
+    "sql-injection": (
+        ("^(mongo|pymongo|motor)", "allow-only-plain-values-in-filters"),
+    ),
+    "code-injection": (
+        ("template|jinja|render|ejs|handlebars|pug", "keep-input-out-of-templates"),
+    ),
+    "unverified-token-or-webhook": (
+        ("webhook|stripe|svix|signature", "verify-webhook"),
+    ),
+    "secret-in-code": (("public|browser|vite", "keep-secret-on-server"),),
+    "unsafe-transport": (("http://|plain|cleartext", "use-encrypted-connection"),),
+    "unsafe-cookie-or-cors": (
+        ("cors|origin", "close-cross-origin"),
+        ("csrf|xsrf", "require-same-site-requests"),
+        ("", "protect-session-cookie"),
+    ),
+    "debug-in-production": (("error|stack|trace", "hide-error-details"),),
+    "unsafe-container": (("secret|env|copy|arg$", "keep-secret-out-of-image"),),
+    "unsafe-workflow": (("run$|script|expression", "keep-event-text-out-of-scripts"),),
+    "client-decides": (("price|amount|role", "set-price-on-server"),),
+    "private-data-exposed": (("log|print|console", "keep-private-data-out-of-logs"),),
+}
+DEFAULT = {
+    "code-injection": "stop-running-input-as-code",
+    "sql-injection": "use-query-parameters",
+    "unverified-token-or-webhook": "verify-token",
+    "secret-in-code": "remove-secret-from-code",
+    "unsafe-transport": "check-certificates",
+    "debug-in-production": "switch-debug-off",
+    "unsafe-container": "drop-container-rights",
+    "unsafe-workflow": "do-not-run-foreign-code",
+    "client-decides": "name-allowed-fields",
+    "private-data-exposed": "return-only-public-fields",
+    "known-vulnerable-dependency": "update-package",
+}
+
+# The first part of an api or a framework, as detectors name it: the key of a fix.
+SAME = {
+    "@prisma/client": "prisma",
+    "drizzle-orm": "drizzle",
+    "mysql": "mysql2",
+    "better-sqlite3": "sqlite",
+    "node:sqlite": "sqlite",
+    "mongodb": "mongoose",
+    "@supabase/supabase-js": "supabase",
+    "@supabase/ssr": "supabase",
+    "@clerk/nextjs": "clerk",
+    "nextauth": "next-auth",
+    "document": "browser",
+    "dom": "browser",
+    "element": "browser",
+    "window": "browser",
+    "res": "express",
+    "@fastify/multipart": "fastify",
+    "psycopg2": "psycopg",
+    "asyncpg": "psycopg",
+    "drf": "rest_framework",
+    "starlette": "fastapi",
+    "flask_login": "flask",
+    "flask_cors": "flask",
+    "pyyaml": "yaml",
+    "gorm.io/gorm": "gorm",
+    "dockerfile": "docker",
+    "docker-compose": "compose",
+    "actions": "github",
+    "github-actions": "github",
+    "firebase.database": "firebase-database",
+    "firebase.storage": "firebase-storage",
+    "firebase.firestore": "firestore",
+    "puppeteer": "browser.sandbox",
+    "playwright": "browser.sandbox",
+}
+# What to try for a framework that is built on another one.
+BUILT_ON = {"next": "react", "nestjs": "express", "rest_framework": "django"}
+# Titles in a report. A library that is not here goes by its own name.
+NAMES = {
+    "browser": "In the browser",
+    "browser.sandbox": "Browser in a container",
+    "bun": "Bun",
+    "clerk": "Clerk",
+    "compose": "Docker Compose",
+    "django": "Django",
+    "docker": "Docker",
+    "docker.mount": "Folders of the host",
+    "docker.port": "Open ports",
+    "docker.privileged": "Privileged mode",
+    "docker.user": "User in the image",
+    "drizzle": "Drizzle",
+    "echo": "Echo",
+    "express": "Express",
+    "fastapi": "FastAPI",
+    "fastify": "Fastify",
+    "firebase-database": "Firebase Realtime Database",
+    "firebase-storage": "Firebase Storage",
+    "firestore": "Firestore",
+    "flask": "Flask",
+    "gin": "Gin",
+    "github": "GitHub Actions",
+    "go": "Go",
+    "gorm": "GORM",
+    "gradle": "Gradle",
+    "hono": "Hono",
+    "httpx": "HTTPX",
+    "java": "Java",
+    "javascript": "JavaScript and TypeScript",
+    "jinja2": "Jinja",
+    "knex": "Knex",
+    "maven": "Maven",
+    "mongoose": "MongoDB and Mongoose",
+    "multer": "Multer",
+    "mysql2": "MySQL2",
+    "nestjs": "NestJS",
+    "next": "Next.js",
+    "next-auth": "NextAuth.js",
+    "numpy": "NumPy",
+    "pdm": "PDM",
+    "pg": "node-postgres",
+    "pipenv": "Pipenv",
+    "poetry": "Poetry",
+    "postgres": "Postgres.js",
+    "prisma": "Prisma",
+    "psycopg": "Psycopg",
+    "python": "Python",
+    "react": "React",
+    "requests": "Requests",
+    "rest_framework": "Django REST framework",
+    "sequelize": "Sequelize",
+    "spring": "Spring",
+    "sqlalchemy": "SQLAlchemy",
+    "sqlite": "SQLite",
+    "sqlite3": "SQLite",
+    "stripe": "Stripe",
+    "supabase": "Supabase",
+    "supabase.storage": "Supabase Storage",
+    "svix": "Svix",
+    "tarfile": "Archives with tarfile",
+    "torch": "PyTorch",
+    "typeorm": "TypeORM",
+    "vite": "Vite",
+    "vue": "Vue",
+    "yaml": "PyYAML",
+    "yarn": "Yarn",
+    "zipfile": "Archives with zipfile",
+}
+
+NEEDS_ACCOUNT = "It needs an account. If everybody can sign up, treat it as high."
+NEEDS_ADMIN = "It needs an admin account, or an admin who is tricked."
+DEVELOPMENT = "It is used only during development."
+# The route decides who can reach these, so a sign-in or admin check lowers them.
+BEHIND_ROUTES = {
+    "command-injection",
+    "code-injection",
+    "sql-injection",
+    "path-traversal",
+    "xss",
+    "unsafe-deserialization",
+    "missing-sign-in-check",
+    "client-decides",
+    "private-data-exposed",
+}
+# (advice, start of the api): (severity, reason), where one part is worse or milder.
+SPECIAL = {
+    ("switch-debug-off", "flask"): (
+        HIGH,
+        "The debug page of Flask can run code on the server.",
+    ),
+    ("switch-debug-off", "werkzeug"): (
+        HIGH,
+        "The debug page of Flask can run code on the server.",
+    ),
+    ("drop-container-rights", "docker.user"): (
+        LOW,
+        "It only matters after another mistake. This is hardening.",
+    ),
+    ("drop-container-rights", "docker.port"): (
+        MEDIUM,
+        "Everybody can reach the database, but still needs its password.",
+    ),
+}
+ADVISORY = {
+    "advisory-critical": (HIGH, "The advisory rates it as critical."),
+    "advisory-high": (
+        MEDIUM,
+        "The advisory rates it as high. Nobody checked whether your app uses the weak part.",
+    ),
+    "advisory-moderate": (LOW, "The advisory rates it as moderate."),
+    "advisory-low": (LOW, "The advisory rates it as low."),
+}
+MALICIOUS = "malicious"
+CHANGES_RIGHTS = "changes-rights"
+
+
+def advice(entry):
+    """The name in ADVICE that fits one entry."""
+    rule, api = entry["class"], (entry["api"] or "").lower()
+    if MALICIOUS in entry["facts"]:
+        return "remove-malicious-package"
+    named = [name for name, text in ADVICE.items() if text.rule == rule]
+    if len(entry["cwe"]) == 1:
+        for name in named:
+            if entry["cwe"][0] in ADVICE[name].cwes:
+                return name
+    for pattern, name in BY_API.get(rule, ()):
+        if re.search(pattern, api):
+            return name
+    return DEFAULT.get(rule, named[0])
+
+
+def _candidates(entry):
+    """Names under which a fix may stand, the most exact one first."""
+    parts = (entry["api"] or "").lower().split(".")
+    names = [".".join(parts[:count]) for count in range(len(parts), 0, -1)]
+    names.append((entry["framework"] or "").lower())
+    language = entry["language"]
+    names.append("javascript" if language == "typescript" else language or "")
+    for name in names:
+        name = SAME.get(name, name)
+        yield name
+        if name in BUILT_ON:
+            yield BUILT_ON[name]
+
+
+def fixes(entry, name):
+    """Return (key, Fix) for one entry and the name of its advice, or None."""
+    own = TABLES.get(entry["language"])
+    tables = [own, others.FIXES] if own else EVERY
+    for key in _candidates(entry):
+        for table in tables:
+            if key in table.get(name, {}):
+                return key, table[name][key]
+    return None
+
+
+def severity(entry):
+    """Return (high, medium or low, the reason in one sentence)."""
+    name, facts = advice(entry), entry["facts"]
+    text = ADVICE[name]
+    level, reason = text.level, text.reason
+    if MALICIOUS in facts:
+        return level, reason
+    if "development-only" in facts:
+        return LOW, DEVELOPMENT
+    for fact, rated in ADVISORY.items():
+        if fact in facts:
+            return rated
+    if name == "check-role" and CHANGES_RIGHTS in facts:
+        return HIGH, "Anybody with an account can change accounts, rights or settings."
+    library = (entry["api"] or "").lower()
+    for (where, start), rated in SPECIAL.items():
+        if where == name and (library + ".").startswith(start + "."):
+            return rated
+    if name == "keep-private-data-out-of-logs" and "browser-only" in facts:
+        return LOW, "Only the visitor can read this log, in the own browser."
+    if level == HIGH and text.rule in BEHIND_ROUTES:
+        if "needs-admin" in facts:
+            return MEDIUM, NEEDS_ADMIN
+        if "needs-sign-in" in facts:
+            return MEDIUM, NEEDS_ACCOUNT
+    return level, reason
+
+
+def _count(number, word):
+    return f"{number} {word}{'' if number == 1 else 's'}"
+
+
+def _found(entries):
+    word = (
+        "package" if entries[0]["class"] == "known-vulnerable-dependency" else "place"
+    )
+    files = len({entry["path"] for entry in entries})
+    text = f"{_count(len(entries), word)} in {_count(files, 'file')}."
+    checks = sum(entry["certainty"] == CHECK for entry in entries)
+    if checks == len(entries):
+        text += " Each needs an answer from you first."
+    elif checks:
+        text += f" {checks} of them {'needs' if checks == 1 else 'need'} an answer from you first."
+    return text
+
+
+def wanted(entry):
+    """Whether an entry gets a recommendation. A secret in a test is still a secret."""
+    return not entry["test_code"] or entry["class"] == "secret-in-code"
+
+
+def _one(name, entries):
+    text = ADVICE[name]
+    rated = [severity(entry) for entry in entries]
+    level, reason = min(rated, key=lambda pair: SEVERITIES.index(pair[0]))
+    checks = [entry["id"] for entry in entries if entry["certainty"] == CHECK]
+    chosen = dict(filter(None, (fixes(entry, name) for entry in entries)))
+    used = {source for one in chosen.values() for source in one.sources}
+    return {
+        "id": name,
+        "class": text.rule,
+        "severity": level,
+        "severity_reason": reason,
+        "title": text.title,
+        "found": _found(entries),
+        "why": text.why,
+        "could": text.harm,
+        "replacement": text.replacement,
+        "libraries": [
+            f"{NAMES.get(key, key)}: {one.text}" for key, one in chosen.items()
+        ],
+        "examples": [
+            {
+                "for": NAMES.get(key, key),
+                "text": one.text,
+                "code": one.code.rstrip("\n"),
+            }
+            for key, one in chosen.items()
+        ],
+        "first_step": f"{ANSWER} {text.first_step}" if checks else text.first_step,
+        "also_change": list(text.also_change),
+        "check": text.check,
+        "avoid": list(text.avoid),
+        "sources": [s for s in SOURCES if s in used.union(text.sources)],
+        "items": [entry["id"] for entry in entries],
+        "check_items": checks,
+    }
+
+
+def recommend(entries):
+    """Return (recommendations, sources) for the entries of weakness_scan.
+
+    One recommendation stands for one cause, and each entry is in at most one. They are
+    sorted by severity, then those with something found before those with questions only.
+    sources holds what the recommendations cite.
+    """
+    groups = {name: [] for name in ADVICE}
+    for entry in filter(wanted, entries):
+        groups[advice(entry)].append(entry)
+    result = [_one(name, found) for name, found in groups.items() if found]
+    certain = {entry["id"] for entry in entries if entry["certainty"] == FOUND}
+    result.sort(
+        key=lambda one: (
+            SEVERITIES.index(one["severity"]),
+            certain.isdisjoint(one["items"]),
+        )
+    )
+    cited = {source for one in result for source in one["sources"]}
+    return result, [
+        {"id": name, "title": title, "url": url, "checked": CHECKED}
+        for name, (title, url) in SOURCES.items()
+        if name in cited
+    ]
