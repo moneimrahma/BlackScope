@@ -169,7 +169,218 @@ class Files(Flow):
         self.assertEqual(entries[0]["steps"][0]["path"], "src/app/api/search/route.ts")
 
 
+class Inside(Flow):
+    """What functions inside other functions, and in other files, see."""
+
+    def test_outer_parameters(self):
+        self.handler(
+            "run(() => exec('ls ' + req.query.a))\n"
+            "const { b } = req.query\n"
+            "if (!/^\\w+$/.test(b)) return\n"
+            "run(() => exec('ls ' + b))\n"
+            "let c = 'x'\n"
+            "run(() => exec('ls ' + c))\n"
+            "c = req.query.c\n"
+            "let d = req.query.d\n"
+            "d = Number(d)\n"
+            "again()\n"
+            "function again() { exec('ls ' + d) }",
+            ("command-injection", 1),
+            ("command-injection", 6),
+            head="const { exec } = require('child_process')",
+        )
+
+    def test_last_value_in_a_component(self):
+        self.check(
+            {
+                "login.tsx": (
+                    "'use client'\nimport { useRouter, useSearchParams } from 'next/navigation'\n"
+                    "function safe(next: string) {\n"
+                    "  if (!next.startsWith('/') || next.startsWith('//') || next.startsWith('/\\\\')) return '/'\n"
+                    "  return next\n}\n"
+                    "export function Good() {\n"
+                    "  const search = useSearchParams(), router = useRouter()\n"
+                    "  let next = search.get('next') || ''\n  next = safe(next)\n"
+                    "  const submit = async () => { router.push(next) }\n"
+                    "  return <button onClick={submit}>a</button>\n}\n"
+                    "export function Bad() {\n"
+                    "  const search = useSearchParams(), router = useRouter()\n"
+                    "  let next = search.get('next') || ''\n"
+                    "  const submit = async () => { router.push(next) }\n"
+                    "  return <button onClick={submit}>a</button>\n}\n"
+                )
+            },
+            ("open-redirect", "login.tsx", 17),
+        )
+
+    def test_modules_that_are_called(self):
+        routes = (
+            "module.exports = function (web, db) {\n"
+            "  web.get('/a', (q, s) => db.query(`SELECT * FROM a WHERE b = '${q.query.b}'`))\n}\n"
+        )
+        self.check(
+            {
+                "server.js": (
+                    "const express = require('express')\nconst server = express()\n"
+                    "const pool = require('mysql2').createPool({})\n"
+                    "require('./one')(server, pool)\n"
+                    "const two = require('./two')\ntwo(server, pool)\n"
+                    "require('./three').setup(server, pool)\n"
+                ),
+                "one.js": routes,
+                "two.js": routes,
+                "three.js": routes.replace("module.exports", "exports.setup"),
+            },
+            ("sql-injection", "one.js", 2),
+            ("sql-injection", "three.js", 2),
+            ("sql-injection", "two.js", 2),
+        )
+
+    def test_other_names_of_the_module(self):
+        module = (
+            "const fs = require('fs')\nconst files = module.exports = {}\n"
+            "files.read = (name) => fs.readFileSync(name)\n"
+            "files.twice = function (name) { return files.read(name) }\n"
+        )
+        self.check(
+            {
+                "app.js": (
+                    f"{EXPRESS}const a = require('./a'), b = require('./b')\n"
+                    "app.get('/', (req, res) => { a.twice(req.query.a); b.twice(req.query.a) })\n"
+                ),
+                "a.js": module,
+                "b.js": module.replace(" = {}", ""),
+            },
+            ("path-traversal", "a.js", 3),
+            ("path-traversal", "b.js", 3),
+        )
+
+    def test_a_connection_that_is_handed_on(self):
+        self.check(
+            {
+                "store.js": (
+                    "function Store(db) {\n  const notes = db.collection('notes')\n"
+                    "  this.find = (id, text) => {\n"
+                    "    const wanted = () => text ? { $where: `this.a > '${text}'` } : { id: parseInt(id) }\n"
+                    "    return notes.find(wanted())\n  }\n}\nmodule.exports = { Store }\n"
+                ),
+                "app.js": (
+                    "const { MongoClient } = require('mongodb')\nconst { Store } = require('./store')\n"
+                    f"{EXPRESS}"
+                    "function Notes(db) {\n  const store = new Store(db)\n"
+                    "  this.show = async (req, res) => {\n"
+                    "    res.json(await store.find(req.params.id, req.query.text))\n  }\n}\n"
+                    "const routes = (app, db) => { app.get('/:id', new Notes(db).show) }\n"
+                    "MongoClient.connect('x', (error, db) => routes(app, db))\n"
+                ),
+            },
+            ("sql-injection", "store.js", 5),
+        )
+
+
+class Quiet(Flow):
+    """What looks like a weakness and is none, beside the same thing that is one."""
+
+    def test_the_own_address(self):
+        self.check(
+            {
+                "a.js": (
+                    "const url = new URL(window.location.href)\n"
+                    "url.searchParams.set('a', 'b')\n"
+                    "window.location.href = url.toString()\n"
+                    "window.location.href = `${url}`\n"
+                    "window.location.href = location.href.split('#')[0] + '#b'\n"
+                    "window.open(saved.url.replace('${url}', window.location.href))\n"
+                    "window.location.href = url.searchParams.get('next')\n"
+                    "window.location.href = new URL(location.href).searchParams.get('next')\n"
+                )
+            },
+            ("open-redirect", "a.js", 7),
+            ("open-redirect", "a.js", 8),
+        )
+
+    def test_names_that_the_server_made(self):
+        self.check(
+            {
+                "app.ts": (
+                    "import fs from 'node:fs/promises'\nimport Koa from 'koa'\nconst app = new Koa()\n"
+                    "app.use(async (ctx) => {\n"
+                    "  for (const file of Object.values(ctx.request.files ?? {}).flat()) {\n"
+                    "    await fs.rm(file.filepath)\n"
+                    "    await fs.writeFile('/files/' + file.originalFilename, '')\n  }\n})\n"
+                )
+            },
+            ("path-traversal", "app.ts", 7),
+        )
+
+    def test_whole_lists(self):
+        delete = "for (const f of files) fs.unlinkSync('/b/' + f)"
+        for test, good in (
+            ("files.some((f) => !ok(f))", True),
+            ("!files.every((f) => ok(f))", True),
+            ("!files.every(ok)", True),
+            ("!files.some(ok)", False),
+        ):
+            with self.subTest(test):
+                self.handler(
+                    f"const files = req.body.files\nif ({test}) return\n{delete}",
+                    *([] if good else [("path-traversal", 3)]),
+                    head="const fs = require('fs')\nconst ok = (n) => /^b-\\d+$/.test(n)",
+                )
+
+    def test_answers_that_are_no_pages(self):
+        self.handler(
+            "res.setHeader('Content-Type', 'text/event-stream')\n"
+            "run((part) => res.write(`data: ${req.body.id} ${part}`))"
+        )
+        self.handler("run(() => res.send('<b>' + req.query.a))", ("xss", 1))
+
+    def test_fields_that_are_no_operators(self):
+        head = (
+            "const mongoose = require('mongoose')\n"
+            "const User = mongoose.model('User', new mongoose.Schema({}))\n"
+            "const find = (id) => User.findOne({ 'plan.id': id })\n"
+            "const page = (res, data) => res.render('users', data)"
+        )
+        self.handler(
+            "await find({ gift: req.body.gift })\n"
+            "page(res, { sort: req.query.sort })\n"
+            "await find(req.body.id)",
+            head=head,
+            *(("sql-injection", -2),),
+        )
+
+    def test_a_message_with_a_signature(self):
+        text = (
+            f"{EXPRESS}const mongoose = require('mongoose')\n"
+            "const User = mongoose.model('User', new mongoose.Schema({}))\n"
+            "const OFF = process.env.OFF === 'true'\n"
+            "async function handle(body) {\n"
+            "  if (!OFF) { await verifyWebhook(body) }\n"
+            "  const { id } = body\n  await User.findOne({ id })\n}\n"
+            "app.post('/hook', async (req, res) => handle(req.body))\n"
+        )
+        (entry,) = scan({"app.js": text})["entries"]
+        self.assertEqual((entry["line"], entry["certainty"]), (9, "check"))
+
+
 class Next(Flow):
+    def test_unusual_markup(self):
+        html = "dangerouslySetInnerHTML={{ __html: location.hash }}"
+        self.check(
+            {
+                "a.tsx": (
+                    "const same = <T = unknown,>(x: T) => x\n"
+                    f"export const a = <Box label=<div {html} />\n"
+                    "  size={n > 0 ? <Icon of=<b /> /> : 2} title=<p>a <b title='c'>d > e</b></p>\n"
+                    f"  {html}>text <b /></Box>\neval(location.hash)\n"
+                )
+            },
+            ("xss", "a.tsx", 2),
+            ("xss", "a.tsx", 2),
+            ("code-injection", "a.tsx", 5),
+        )
+
     def test_server_actions_and_schemas(self):
         self.check(
             {

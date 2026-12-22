@@ -61,6 +61,7 @@ from .weakness_code import (
     Tagged,
     children,
     dotted,
+    is_exports,
 )
 
 MAX_ENTRIES = 48
@@ -115,11 +116,16 @@ VERIFIES = re.compile(
 )
 # A label: the fields of an object, spread into another one. No text by itself.
 FIELDS = "fields"
+# A label: a part of an address, which is encoded in the text of the whole address.
+WITHIN = "within"
+# A label: a field that the server sets if this is an uploaded file.
+MADE = "made"
 # Functions that refuse a bad argument, so that what follows can rely on it.
 REFUSES = re.compile(
     r"(?i)valid|check|assert|ensure|verif|safe|require|guard|resolveand"
 )
 BEHIND_HOST = frozenset(("searchParams", "pathname", "search", "hash"))
+PAGE = frozenset(("window", "document", "location", "globalThis"))
 PLACES = HOSTED | {"path-traversal"}
 # What only writes the same thing in another way.
 SAME = frozenset(
@@ -221,6 +227,7 @@ def read(value, key):
             clean -= {FIELDS}
         if at:
             if EVERY in (at[0], key) or at[0] == key:
+                clean = clean - {WITHIN} if WITHIN in clean else clean
                 found.add((at[1:], base, path, exact, lead, clean))
         elif base[0] in ("const", "pattern") and not (
             base[0] == "pattern" and not path
@@ -229,6 +236,7 @@ def read(value, key):
         elif exact and len(path) < MAX_PATH:
             found.add((at, base, (*path, key), exact, lead, clean))
         else:
+            clean = clean | {MADE} if key in SERVER_MADE else clean
             found.add((at, base, path, False, lead, clean))
     return frozenset(found)
 
@@ -367,6 +375,7 @@ class Unit:
     words: frozenset = NOTHING  # "use server" and "use client"
     rest: int | None = None  # the parameter that takes all further arguments
     again: bool = False  # whether a call can get the result of a later one
+    outer: tuple | None = None  # the id of the unit around it
 
 
 @dataclass(slots=True)
@@ -393,6 +402,11 @@ class Builder:
     def __init__(self, path, language, marks=None):
         self.path, self.language = path, language
         self.units, self.classes, self.names = [], {}, {}
+        self.itself = set()  # names of module.exports in its own file
+        # What a variable holds, and what tests say about it, where a function inside
+        # is made. The function sees that unless something else is put into it later.
+        self.seen = {}  # {(unit id, name, value, time): name in vars}
+        self.put, self.changed, self.time = set(), {}, 0
         self.marks = marks or {}
         self.waiting = []
         self.cut = False
@@ -406,11 +420,33 @@ class Builder:
                 name: frozenset((entry(("param", unit.id, number)),))
                 for number, name in enumerate(unit.params)
             }
+            unit.vars.update(env)
             self.run(unit, node.body, env, scopes)
+        for (unit, name, value, time), key in self.seen.items():
+            if self.changed.get((unit, name), 0) > time:
+                value = frozenset((entry(("var", unit, name)),))
+            self.units[unit[1]].vars[key] = value
         same = {}
         for unit in self.units:
             tidy(unit, same)
         return Units(self.language, self.units, self.classes, self.names, self.cut)
+
+    def note(self, unit, name, value):
+        """Something is put into a variable. In a loop the same comes twice."""
+        unit.vars[name] = union(unit.vars.get(name, NOTHING), value)
+        place = unit.id, name
+        if (*place, value) not in self.put:
+            self.put.add((*place, value))
+            self.time += 1
+            self.changed[place] = self.time
+
+    def outer(self, unit, name, seen):
+        """A variable of an outer function as a function inside sees it."""
+        env, time = seen
+        if name in env:
+            place = unit.id, name, known(env[name]), time
+            name = self.seen.setdefault(place, f"{name}@{len(self.seen)}")
+        return frozenset((entry(("var", unit.id, name)),))
 
     def unit(self, name, line):
         unit = Unit((self.path, len(self.units)), name, line or 1)
@@ -433,6 +469,8 @@ class Body:
         self.repeats = set()  # what repeated() gave for calls that a test cleaned
         self.thrown = 0
         self.outward = set()
+        self.around = {}  # what functions inside see: [variables, time]
+        self.ahead = {}  # the same for those above their first use
         self.exits = []  # values of the parameters where the function returns
         self.results = {True: [], False: []}
         self.leaving = []  # variables where a loop is left early
@@ -527,6 +565,10 @@ class Body:
                 self.outward.update(node.names)
             if isinstance(node, Function) and node.name:
                 self.define(node)
+                seen = self.around.pop(id(node), None)
+                if seen:
+                    seen[:] = {}, 0
+                    self.ahead.setdefault(node.name, seen)
 
     # Statements
 
@@ -585,7 +627,7 @@ class Body:
         while waiting:
             node = waiting.pop()
             if isinstance(node, Name):
-                if node.name in self.env:
+                if node.name in self.local:
                     return False
                 found = True
             elif node is not None:
@@ -701,7 +743,7 @@ class Body:
             return known
         unit = builder.unit(node.name or "", node.line)
         self.sites[id(node)] = unit
-        unit.owner = owner
+        unit.owner, unit.outer = owner, self.unit.id
         names = [str(name) for name, _ in node.parameters]
         if owner and builder.language != "python":
             names.insert(0, "this")
@@ -728,9 +770,15 @@ class Body:
                 unit.defaults[number] = union(*(self.value(call) for call in calls))
             elif default is not None:
                 unit.defaults[number] = self.value(default)
-        scopes = ((self.unit, self.local), *self.scopes)
+        seen = self.around[id(node)] = [{}, 0]
+        self.sees(seen)
+        scopes = ((self.unit, self.local, seen), *self.scopes)
         builder.waiting.append((unit, node, scopes))
         return unit
+
+    def sees(self, seen):
+        if self.unit.id[1] and self.env is not None:
+            seen[:] = dict(self.env), self.builder.time
 
     @staticmethod
     def types(node):
@@ -746,6 +794,7 @@ class Body:
             value = self.maker(node.value, (dotted(node.target) or "").split(".")[-1])
         if value is None:
             value = self.value(node.value)
+        self.title(node.value, (dotted(node.target) or "").rpartition(".")[2])
         self.store(node.target, value, node.value)
         self.prototype(node, value)
         if isinstance(node.value, Call) and self.builder.language != "python":
@@ -754,6 +803,12 @@ class Body:
                 vouched = VERIFIES.search(name) and "construct" not in name
                 if not vouched:
                     self.checked(node.value)
+
+    def title(self, node, name):
+        """The name of a function is that of what holds it, if it has none itself."""
+        known = self.sites.get(id(node)) if isinstance(node, Function) else None
+        if isinstance(known, Unit) and not known.name:
+            known.name = name
 
     def prototype(self, node, value):
         """Store.prototype.find = function () {...}"""
@@ -1171,10 +1226,12 @@ class Body:
 
     def look(self, name):
         if name in self.env:
+            if name in self.ahead:
+                self.sees(self.ahead.pop(name))
             return self.env[name]
-        for unit, names in self.scopes:
+        for unit, names, seen in self.scopes:
             if name in names and unit.id[1]:
-                return frozenset((entry(("var", unit.id, name)),))
+                return self.builder.outer(unit, name, seen)
         return frozenset((entry(("name", name)),))
 
     def hashes(self, node):
@@ -1203,14 +1260,16 @@ class Body:
         self.env[name] = value
         unit = self.unit
         if name in self.outward:
-            unit = next((u for u, names in self.scopes if name in names), unit)
-        unit.vars[name] = union(unit.vars.get(name, NOTHING), known(value))
+            unit = next((u for u, names, *_ in self.scopes if name in names), unit)
+        self.builder.note(unit, name, known(value))
 
     def store(self, target, value, node=None):
         if isinstance(target, Typed):
             target = target.value or target
         if isinstance(target, Name):
             name, old = target.name, None
+            if self.unit.id[1] == 0 and is_exports(node):
+                self.builder.itself.add(name)
             if self.env and name in self.unit.params:
                 old = self.env.get(name + FIRST, self.env.get(name))
             self.set_name(name, value)
@@ -1232,7 +1291,7 @@ class Body:
                 self.store(
                     item.value if spread else item,
                     value if spread else read(value, str(number)),
-                    node,
+                    node if self.builder.language == "python" else None,
                 )
         elif isinstance(target, Table):
             for key, item in target.pairs:
@@ -1240,7 +1299,13 @@ class Body:
                     self.store(item, value, node)
                     continue
                 name = str(key.value) if isinstance(key, Const) else EVERY
-                self.store(item, read(value, name), node)
+                # What a test says about b in { b } = x is said about x.b, not x.
+                part = (
+                    Attr(base=node, name=name)
+                    if node is not None and name != EVERY
+                    else None
+                )
+                self.store(item, read(value, name), part)
         elif isinstance(target, Assign):
             self.store(target.target, union(value, self.value(target.value)), node)
 
@@ -1273,6 +1338,9 @@ class Body:
     def offer(self, target, value, node):
         """exports.x = y and module.exports = {...} make names for other files."""
         name = dotted(target) if isinstance(target, Attr) else None
+        first, dot, rest = (name or "").partition(".")
+        if dot and first in self.builder.itself:
+            name = f"exports.{rest}"
         if name == "module.exports":
             pairs = [("default", value)]
             if isinstance(node, Table):
@@ -1338,13 +1406,13 @@ class Body:
             names = {path[0], node.name if isinstance(node, Attr) else ""}
             if names & BEHIND_HOST:
                 return  # it does not change where an address leads
+            if (dotted(node) or "").partition(".")[0] in PAGE - self.local:
+                return  # location.href = x leaves the page, and location stays
         found = self.key(node)
         if found is not None and self.env is not None:
             name, inner = found
             self.env[name] = put_path(self.look(name), (*inner, *path), value)
-            unit = self.unit
-            now = known(self.env[name])
-            unit.vars[name] = union(unit.vars.get(name, NOTHING), now)
+            self.builder.note(self.unit, name, known(self.env[name]))
         if value and any(e[1][0] != "const" for e in base):
             self.unit.effects.append((base, path, value))
 
@@ -1382,6 +1450,8 @@ class Body:
         if self.builder.language == "python":
             safe = frozenset(("path-traversal",)) if self.last_part(node) else NOTHING
             return cleaned(value, safe)
+        if dotted(node) == "module.exports":
+            return NOTHING  # an empty object until the file fills it
         if node.name == "length":
             return NOTHING
         if node.name in ENCODED:
@@ -1445,6 +1515,7 @@ class Body:
             name = self.index_key(key)
             if name == EVERY:
                 self.value(key)
+            self.title(item, name)
             found = put(found, name, value)
         return found
 
@@ -1672,9 +1743,7 @@ class Body:
                 continue
             base = "put", self.unit.id, next(iter(result))[1][2], index
             self.env[item.name] = union(known, frozenset((entry(base),)))
-            unit = self.unit
-            now = union(unit.vars.get(item.name, NOTHING), self.env[item.name])
-            unit.vars[item.name] = now
+            self.builder.note(self.unit, item.name, self.env[item.name])
 
     def site(
         self, node, func, args, named, aims=(), kind="call", name=None, before=None
