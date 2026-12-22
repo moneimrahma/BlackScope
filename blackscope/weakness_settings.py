@@ -12,8 +12,9 @@ from . import weakness_containers as containers
 from . import weakness_database as database
 from . import weakness_firebase as firebase
 from . import weakness_headers as headers
+from . import weakness_platforms as platforms
 from . import weakness_workflows as workflows
-from .weakness import CHECK, MAX_STEPS, Step, Weakness
+from .weakness import CHECK, FOUND, MAX_STEPS, Step, Weakness
 from .weakness_settings_words import FACTS, KINDS, PLACES, REASONS
 from .weakness_spots import BROKEN, COMPLEX, Spot
 from .weakness_yaml import read as read_yaml
@@ -43,6 +44,8 @@ class Facts:
     script: tuple | None = None  # tokens and line starts of an SQL file
     supabase: bool = False
     schemas: list | None = None
+    sandbox: tuple | None = None  # where code starts a browser without it
+    image: bool = False  # a Dockerfile
 
     @property
     def facts(self):
@@ -73,10 +76,19 @@ def read(file):
     facts = Facts()
     if headers.wants_sign(path) and name != "package.json":
         facts.frame = headers.Headers(headers.frame_sign(file.content))
+        if file.language:
+            facts.sandbox = headers.sandbox_off(path, file.content)
     whole = _read(facts, file, path, name)
     if not whole:
         facts.problem = BROKEN
-    empty = not (facts.spots or facts.problem or facts.workflow or facts.script)
+    empty = not (
+        facts.sandbox
+        or facts.image
+        or facts.spots
+        or facts.problem
+        or facts.workflow
+        or facts.script
+    )
     if (
         empty
         and facts.schemas is None
@@ -93,6 +105,7 @@ def _text(file):
 def _read(facts, file, path, name):
     """Fill the facts. Return whether all of the file was understood."""
     if _dockerfile(path):
+        facts.image = True
         facts.spots, whole = containers.dockerfile(path, _text(file))
         return whole
     if name.endswith(YAML):
@@ -124,6 +137,13 @@ def _read(facts, file, path, name):
         reader = headers.host_json if name.endswith(".json") else headers.host_lines
         facts.spots, whole = reader(_text(file))
         return whole
+    elif name == "fly.toml" or name.startswith("fly.") and name.endswith(".toml"):
+        facts.spots, _ = platforms.fly(_text(file))
+    elif (
+        name.endswith((".conf", ".template", ".nginx"))
+        and b"add_header" in file.content
+    ):
+        facts.spots = platforms.nginx(_text(file))
     elif name == "procfile":
         facts.spots, _ = headers.procfile(_text(file))
     return True
@@ -132,7 +152,8 @@ def _read(facts, file, path, name):
 def _yaml(facts, file, path):
     flow = workflows.WORKFLOW.fullmatch(path)
     action = not flow and workflows.ACTION.fullmatch(path)
-    if not (flow or action or KEYS.search(file.content)):
+    host = _name(path) in platforms.HOSTED
+    if not (flow or action or host or KEYS.search(file.content)):
         return True
     source = _text(file)
     documents, whole = read_yaml(source)
@@ -151,6 +172,8 @@ def _yaml(facts, file, path):
             facts.spots += containers.kubernetes(path, document)
         elif containers.compose_file(document):
             facts.spots += containers.compose(path, document)
+        elif host:
+            facts.spots += platforms.hosted(document)
     return whole
 
 
@@ -220,10 +243,24 @@ def connect(project):
             yield _weakness(path, spot)
     for path, spot, subject in _database(facts):
         yield _weakness(path, spot, subject)
+    yield from _browsers(project, facts)
     signs = {path: found.frame for path, found in facts.items() if found.frame}
     signs = {path: sign for path, sign in signs.items() if not project.is_test(path)}
     for path, spot in headers.missing(signs):
         yield _weakness(path, spot)
+
+
+def _browsers(project, facts):
+    """Browsers that code starts without a sandbox, and whether they run as root."""
+    images = [found for path, found in facts.items() if found.image]
+    root = any(spot.kind == "runs-as-root" for found in images for spot in found.spots)
+    for path, found in facts.items():
+        if found.sandbox and not project.is_test(path) and (root or not images):
+            certainty = FOUND if root else CHECK
+            spot = Spot(
+                "browser-sandbox-off", *found.sandbox, certainty, "page-breaks-out"
+            )
+            yield _weakness(path, spot)
 
 
 def _weakness(path, spot, subject=None):

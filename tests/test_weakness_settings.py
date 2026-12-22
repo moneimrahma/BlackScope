@@ -9,7 +9,9 @@ from datetime import date
 from unittest import mock
 
 from blackscope import weakness_settings as settings
+from blackscope.crypto_scan import is_test
 from blackscope.weakness import File
+from blackscope.weakness_code import language
 from blackscope.weakness_scan import Project
 from blackscope.weakness_settings_words import KINDS, REASONS, severity
 from blackscope.weakness_yaml import Map, Scalar, items, pairs, read, read_json
@@ -24,7 +26,9 @@ def look(files):
     for path, content in files.items():
         content = content.encode()
         if settings.wants(path, content[:4096]):
-            found = settings.read(File(path, content))
+            found = settings.read(
+                File(path, content, language(path, content[:4096]), is_test(path))
+            )
             if found is not None:
                 facts[path] = pickle.loads(pickle.dumps(found))
     project = Project({settings.NAME: facts}, files, {})
@@ -273,6 +277,63 @@ class ComposeTests(unittest.TestCase):
 
 def job(steps, on="issues", more="", head=""):
     return f"on: {on}\n{head}jobs:\n  a:\n    runs-on: ubuntu-latest\n{more}    steps:\n{steps}"
+
+
+class PlatformTests(unittest.TestCase):
+    def check(self, path, text, *expected):
+        self.assertEqual(kinds(path, text), set(expected), text)
+
+    def test_fly(self):
+        self.check(
+            "fly.toml",
+            f'[env]\n  API_KEY = "{MADE_UP}"\n  FLASK_DEBUG = "1"\n  A = "b"\n'
+            "[http_service]\n  internal_port = 5432\n  force_https = false\n"
+            "[[services]]\n  internal_port = 5432\n",
+            *((2, "secret-in-settings"), (3, "debug-variable")),
+            *((7, "https-not-forced"), (9, "database-port-open")),
+        )
+        self.check("fly.toml", "[http_service]\nforce_https = true\ninternal_port = 80")
+
+    def test_render(self):
+        text = (
+            "services:\n- type: web\n  startCommand: npm run dev\n  envVars:\n"
+            f"  - key: API_KEY\n    value: {MADE_UP}\n  - key: OTHER_KEY\n    sync: false\n"
+            "databases:\n- name: a\n  ipAllowList:\n  - source: 0.0.0.0/0\n"
+        )
+        self.check(
+            "render.yaml",
+            text,
+            *((3, "debug-server"), (6, "secret-in-settings")),
+            (12, "database-port-open"),
+        )
+        self.check(
+            "render.yaml",
+            "services:\n- startCommand: npm start\ndatabases:\n- name: a\n",
+        )
+
+    def test_nginx(self):
+        both = (
+            "server {\n add_header Access-Control-Allow-Origin %s;\n"
+            ' add_header "Access-Control-Allow-Credentials" "true" always;\n}\n'
+        )
+        self.check(
+            "nginx.conf", both % "$http_origin", (2, "every-origin-with-cookies")
+        )
+        self.check("nginx.conf", both % "*", (2, "any-origin-with-cookies"))
+        self.check("nginx.conf", both % "$allowed")
+        self.check("nginx.conf", "# " + (both % "$http_origin").replace("\n", "\n# "))
+
+    def test_browser_in_code(self):
+        code = "a.launch({\n args: ['--no-sandbox'],\n})\n"
+        name, image = "browser-sandbox-off", "FROM node:22\n%sCMD node a.js\n"
+        root = {"Dockerfile": image % ""}
+        user = {"Dockerfile": image % "USER node\n"}
+        self.assertEqual(results({"a.js": code}), {(2, name, "check", "medium")})
+        self.assertIn((2, name, "found", "medium"), results({"a.js": code} | root))
+        self.assertEqual(results({"a.js": code} | user), set())
+        self.assertEqual(results({"a.test.js": code}), set())
+        self.assertEqual(results({"playwright.config.ts": code}), set())
+        self.assertEqual(results({"a.js": code.replace(" args", " // args")}), set())
 
 
 class WorkflowTests(unittest.TestCase):

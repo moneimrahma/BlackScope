@@ -40,6 +40,15 @@ COMMENTED = re.compile(rb"\s*(?://|#|\*|/\*|<!--|--)")
 REMOVED = re.compile(
     rb"(?i)remove_?header|hide_header|hidePoweredBy|proxy_hide|unset|delete\b"
 )
+SANDBOX = re.compile(
+    rb"[\"'`](?:--no-sandbox|--disable-setuid-sandbox)[\"'`]|"
+    rb"\bchromiumSandbox[\"']?\s*:\s*false\b|\bchromium_sandbox\s*=\s*False\b"
+)
+# These start a browser for tests only.
+BROWSER_TESTS = re.compile(
+    r"(?i)(?:.*/)?(?:playwright|karma|cypress|jest|vitest|wdio|nightwatch|protractor)"
+    r"[\w.-]*\.[cm]?[jt]s"
+)
 SETTINGS = (
     ".js",
     ".mjs",
@@ -93,6 +102,18 @@ def frame_sign(content):
         if not COMMENTED.match(line) and not REMOVED.search(line):
             return True
     return False
+
+
+def sandbox_off(path, content):
+    """Where code starts a browser without its sandbox, or None."""
+    if BROWSER_TESTS.fullmatch(path):
+        return None
+    for match in SANDBOX.finditer(content):
+        start = content.rfind(b"\n", 0, match.start()) + 1
+        if not COMMENTED.match(content[start : min(match.start(), start + 200)]):
+            place = len(content[start : match.start()].decode("utf-8", "replace"))
+            return content.count(b"\n", 0, start) + 1, place + 1
+    return None
 
 
 def package(source):

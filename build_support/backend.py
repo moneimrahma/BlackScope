@@ -91,6 +91,7 @@ MODULES = {
         "weakness_headers",
         "weakness_logic",
         "weakness_names",
+        "weakness_platforms",
         "weakness_registry",
         "weakness_rules",
         "weakness_scan",

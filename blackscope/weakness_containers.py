@@ -472,10 +472,13 @@ def _ports(path, service, image, variables, dev):
             yield Spot("database-port-open", *_place(entry), CHECK, "development-file")
         elif open_to_all and LIVE_PART.search(path):
             yield Spot(
-                "open-database-without-password", *_place(entry), FOUND, "no-password"
+                "open-database-without-password",
+                *_place(entry),
+                FOUND,
+                "opens-to-anyone",
             )
         else:
-            reason = "no-password" if open_to_all else "one-password"
+            reason = "opens-to-anyone" if open_to_all else "one-lock"
             yield Spot("database-port-open", *_place(entry), FOUND, reason)
 
 
@@ -576,7 +579,7 @@ def _exposed(service, dev):
                         "database-port-open",
                         *_place(entry),
                         FOUND,
-                        "one-password",
+                        "one-lock",
                     )
                 )
 
