@@ -23,6 +23,7 @@ from .weakness_rules import (
 
 QUERY = Source("Input: query of the request", "query")
 ROUTE = Source("Input: part of the address of the request", "path")
+PLACE = Source("Input: path of the address of the request", "path")
 ADDRESS = Source("Input: address of the request", "path")
 FIELD = Source("Input: field of the request", "field")
 BODY = Source("Input: body of the request", "body")
@@ -66,7 +67,8 @@ SOURCES = {
     **calls(HTTP, BODY, "Body GetBody"),
     **calls(HTTP, HEADER, "Header Referer UserAgent Host BasicAuth"),
     **calls(HTTP, COOKIE, "Cookie Cookies CookiesNamed"),
-    **calls(HTTP, ROUTE, "PathValue RequestURI URL.Path URL.RawPath URL.EscapedPath"),
+    **calls(HTTP, ROUTE, "PathValue RequestURI URL.RawPath URL.EscapedPath"),
+    **calls(HTTP, PLACE, "URL.Path"),
     **calls(HTTP, QUERY, "URL.Query URL.RawQuery"),
     # The address as a whole has no host of its own on a server.
     **calls(HTTP, ADDRESS, "URL URL.String URL.RequestURI"),
@@ -540,7 +542,13 @@ STATEMENTS = re.compile(
     r"\.(?:Exec|Query|QueryRow|Raw|Queryx|NewRaw|MustExec)(?:Context)?$"
 )
 STATEMENT = "Is whoever sends this meant to write whole statements?"
+OPENED = "Can somebody else let a visitor open this page with input of their choice?"
+CLEANED = "Does a router take .. out of this path before, as http.ServeMux does?"
+DOTS = "Can this one part of the address be two dots and nothing else?"
+PACKED = "Can somebody whom you do not trust make this archive, and are names with .. in them refused before?"
 TRUSTED = "Can only people whom you trust enter this markup?"
+
+ASKED = {ENTRY.what: PACKED, PLACE.what: CLEANED}
 
 
 def asks(sink, base, whole, way):
@@ -555,14 +563,19 @@ def asks(sink, base, whole, way):
         return RUNS
     if sink.what == PATH and whole and handed:
         return CHOICE
+    if sink.what == PATH and base[2] in ASKED:
+        return ASKED[base[2]]
+    if sink.api == "os.Rename" and base[1] == PART.kind:
+        return DOTS
     if sink.what == MARKUP:
         return TRUSTED
     if sink.what == SQL and whole and STATEMENTS.search(sink.api):
         return STATEMENT
     if sink.rule in ("xss", "open-redirect") and handed + back:
         return FAR
-    most = 2 if base[2] == ENTRY.what else 1
-    return FAR if handed > most or handed + back > most + 1 else None
+    if sink.rule == "xss":
+        return OPENED
+    return FAR if handed > 1 or handed + back > 2 else None
 
 
 def weighs(linked, steps):

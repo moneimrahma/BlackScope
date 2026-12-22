@@ -23,6 +23,8 @@ This page lists the important limits in one place. Each links to the detail.
 - Whether a route lacks a sign-in, a role or an owner check is always asked and never
   claimed, because a check can stand in a place that the scan did not understand. Of many
   such routes, the first three stand for the rest.
+- Text written into a page, names in an archive and the path of a request as a file name
+  are asked too. On projects that were new to the scan, too many of these were harmless.
 - Files marked `//go:build ignore`, and folders named like tests that the app does not
   import, are left out. What is found in a folder with examples is a question.
 

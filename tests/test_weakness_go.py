@@ -282,7 +282,7 @@ class Flow(Go):
     def test_names_in_an_archive(self):
         self.check(
             self.archive(""),
-            ("path-traversal", "found", "unpack/unpack.go", "os.Create"),
+            ("path-traversal", "check", "unpack/unpack.go", "os.Create"),
         )
         self.check(
             self.archive(
@@ -320,7 +320,7 @@ class Flow(Go):
             fmt.Fprintf(w, "<p>%s</p>", html.EscapeString(r.FormValue("b")))
             fmt.Fprintf(w, "<p>%d</p>", len(r.FormValue("c")))
             """,
-            ("xss", "found", '"a"'),
+            ("xss", "check", '"a"'),
             imports="fmt html",
         )
         self.handler(
@@ -340,7 +340,7 @@ class Flow(Go):
             'var page = template.Must(template.New("page").Parse("<b>{{.Name}}</b>"))'
         )
         self.handler(
-            body, ("xss", "found", "page.Execute"), imports="text/template", more=more
+            body, ("xss", "check", "page.Execute"), imports="text/template", more=more
         )
         self.handler(body, imports="html/template", more=more)
 
@@ -1156,6 +1156,26 @@ class Doubts(Go):
                     more=more,
                 )
 
+    def test_the_path_of_a_cookie_is_no_test(self):
+        self.handler(
+            """
+            c := &http.Cookie{Name: "color", Value: "red"}
+            c.Path = "/"
+            http.SetCookie(w, c)
+            http.Redirect(w, r, r.FormValue("next"), 302)
+            """,
+            ("open-redirect", "found", "http.Redirect"),
+        )
+
+    def test_a_path_that_a_router_may_have_cleaned(self):
+        self.handler(
+            """
+            os.Remove("/srv/files" + r.URL.Path)
+            """,
+            ("path-traversal", "check", "os.Remove"),
+            imports="os",
+        )
+
     def test_input_that_loses_signs_or_was_registered(self):
         self.handler(
             """
@@ -1204,7 +1224,7 @@ class Doubts(Go):
         )
         for text, *found in (
             ("here.String()",),
-            ('here.Query().Get("q")', ("xss", "found", "w.Write")),
+            ('here.Query().Get("q")', ("xss", "check", "w.Write")),
         ):
             self.handler(
                 """
@@ -1594,6 +1614,27 @@ class Settings(Go):
         self.check({path: read}, ("unsafe-transport", "check", path, skip))
         self.check({"cmd/e2e-shop/main.go": client([skip])})
 
+    def test_a_connection_for_trying_things_out(self):
+        text = """
+            package client
+
+            import (
+                "crypto/tls"
+                "net/http"
+            )
+
+            func NAME() {
+                http.DefaultTransport = &http.Transport{
+                    TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+                }
+            }
+        """
+        for name, certainty in (("connect", "found"), ("useLocalTesting", "check")):
+            self.check(
+                {"client.go": text.replace("NAME", name)},
+                ("unsafe-transport", certainty, "client.go", "InsecureSkipVerify"),
+            )
+
     def test_random_numbers(self):
         files = {
             "text/text.go": """
@@ -1647,6 +1688,23 @@ class Settings(Go):
             files, ("weak-random", "found", "account/account.go", "u.ResetToken")
         )
         self.assertEqual(entry["steps"][0]["path"], "text/text.go")
+
+    def test_random_numbers_with_a_start_that_nobody_knows(self):
+        text = """
+            package account
+
+            import "RAND"
+
+            func fill(u *User) {
+                u.Token = rand.Uint64()
+            }
+        """
+        path = "account/account.go"
+        for name, certainty in (("math/rand", "found"), ("math/rand/v2", "check")):
+            self.check(
+                {path: text.replace("RAND", name)},
+                ("weak-random", certainty, path, "rand.Uint64"),
+            )
 
     def test_who_relies_on_a_random_number(self):
         text = """

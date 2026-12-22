@@ -135,11 +135,11 @@ READABLE = "Scripts in the page can read the cookie of the sign-in"
 REFLECTED = "Every site may ask in the name of a visitor who is signed in"
 ANY_ORIGIN = "Pages of other sites can open this connection"
 KEPT = re.compile(r"(?i)^(?:key|value|code|hash|id|string|text|data)$")
-DUMMY = re.compile(r"(?i)insecure|invalid|dummy|fake|mock|fortests?$|^test")
+DUMMY = re.compile(r"(?i)insecure|invalid|dummy|fake|mock|fortests?$|testing|^test")
 SWITCHES = re.compile(
     r"(?i)insecure|skip.?(?:tls|ssl|cert|verif)|"
     r"verify.?mode|ignore.?(?:tls|ssl|cert)|(?:tls|ssl|cert)\w*verif|probe|scann|"
-    r"latency|health|fingerprint|(?:^|/|_)(?:test|check(?!out|sum|redirect)|ping)"
+    r"latency|health|fingerprint|testing|(?:^|/|_)(?:test|check(?!out|sum|redirect)|ping)"
 )
 # What cannot be worked out, also if something from math/rand stands beside it.
 STRONG = re.compile(r"crypto/rand\.|github\.com/(?:google/|gofrs/|satori/go\.)uuid")
@@ -149,11 +149,13 @@ SHOWN = re.compile(
     r"(?:[/_.-]|$)"
 )
 TIMES = re.compile(r"time\.")
+STARTED = re.compile(r"math/rand\.(?!Rand\.)")  # with math/rand/v2
 LOOKS = frozenset(("VerifyConnection", "VerifyPeerCertificate"))
 SEEN = frozenset(("Certificates", "PeerCertificates", "ConnectionState"))
 MADE = "A predictable random number is made here"
 USED = "It becomes a secret value here"
 RELIED = "Does something rely on nobody being able to guess this?"
+GUESSED = "math/rand/v2 has a random start, but is not made for secrets. Does something rely on nobody being able to guess this?"
 RANDOM_WHAT = "A secret value is made from math/rand, whose numbers can be worked out"
 
 
@@ -205,6 +207,13 @@ class Places:
     def __init__(self, world):
         self.world = world
         self.random = {}  # {function: line of the random number that it gives back}
+        self.second = {
+            source.path
+            for package in world.packages.values()
+            for source in package.sources
+            if any(path == "math/rand/v2" for _, path in source.file.imports)
+        }
+        self.started = set()  # places with numbers whose start nobody can work out
         self.found = []
 
     def find(self):
@@ -253,6 +262,8 @@ class Places:
                         continue  # a random time to wait
                     if RANDOM.match(aim[0]):
                         numbers.append(node)
+                        if function.path in self.second and STARTED.match(aim[0]):
+                            self.started.add((function.path, node.line))
                 elif aim and isinstance(aim[0], Func):
                     calls.append(node)
                 if node.aim == "convert" and named(node.type) == "time.Duration":
@@ -366,6 +377,7 @@ class Places:
         return None
 
     def weak(self, path, line, made, name, question=None):
+        question = question or (GUESSED if made in self.started else None)
         steps = [Step(made[0], made[1], MADE)]
         if (path, line) != made:
             steps.append(Step(path, line, USED))
