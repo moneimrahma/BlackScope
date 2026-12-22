@@ -148,6 +148,8 @@ class Rules:
     proves: object = None
     # says(name): the same for a function that is out of sight, such as sanitizePath.
     says: object = None
+    # doubts(name): the labels of what such a function out of sight was asked about.
+    doubts: object = None
     # settles(flow, unit): {full name of a source: rules for which it is safe there}
     settles: object = None
     # excused(flow, unit, site, sink): whether something else at this place makes the

@@ -5,6 +5,7 @@ import re
 from .weakness_units import (
     AHEAD,
     BEGINS,
+    DOUBTED,
     EVERY,
     HOSTED,
     KEYS,
@@ -43,6 +44,19 @@ SET = re.compile(r"\[\^((?:[^\]\\]|\\.)+)\][+*]?")
 SLASHED = re.compile(r"\[(?!\^)[^\]]*/[^\]]*\][+*]?")
 CHOICE = re.compile(r"\[(?!\^)(?:[^\]\\]|\\.)*\][+*]?")
 SEGMENT = frozenset(("segment",))  # no slash, but it can be two dots
+
+
+# Names of functions that check a value, and of those that give it back clean.
+CHECKS = re.compile(
+    r"(?i)(?<!in)valid(?!ity)|check(?!out|box|sum)|verif|safe(?!_load|_dump)|secure|"
+    r"allow|permit|forbid|refuse|reject|block|trust|sanit|restrict|guard|within|inside|"
+    r"(?:ensure|assert)(?!_?(?:dir|str|text|list|exist|equal|bytes|unicode))|_ok$|^ok_|"
+    r"is_(?:public|private|local|internal|external|good|bad|known|legal|clean)"
+)
+CLEANS = re.compile(
+    r"(?i)^_*(?:sanit|escap|quot|clean|safe(?!_load|_dump|_eval|_exec|string|text)|"
+    r"secure|neutral|purif|bleach|strip_(?:tags|html))"
+)
 
 
 def constants(value):
@@ -557,6 +571,21 @@ def routed(flow, unit, site, argument, holds, depth):
     return frozenset(("ssrf", "open-redirect")) if holds and argument == 0 else NOTHING
 
 
+def proves(flow, unit, kind, holds=None):
+    """valid_name(x), ensure_public(url): what it refuses is not fully understood."""
+    name = unit.name.rpartition(".")[2]
+    return doubts(name) if kind else says(name)
+
+
+def doubts(name):
+    return frozenset((DOUBTED,)) if CHECKS.search(name) else NOTHING
+
+
+def says(name):
+    """sanitize_path(x)"""
+    return frozenset((DOUBTED,)) if CLEANS.match(name) else NOTHING
+
+
 SPECIAL = {
     "re.sub": replaced(1),
     "re.compile().sub": replaced(0),
@@ -596,7 +625,12 @@ SPECIAL = {
     "*.values": entries(None, ()),
     "*.items": entries(("0",), ("1",)),
     "str": said,
-    **{f"{n}.loads": parsed for n in ("json", "orjson", "simplejson", "ujson")},
+    **{
+        f"{n}.loads": parsed
+        for n in ("json", "orjson", "simplejson", "ujson", "tomllib", "toml", "msgpack")
+    },
+    **{f"yaml.{n}": parsed for n in ("safe_load", "load", "full_load", "unsafe_load")},
+    "xmltodict.parse": parsed,
     "httpx.Client": client("httpx"),
     "httpx.AsyncClient": client("httpx"),
 }

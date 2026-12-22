@@ -38,6 +38,7 @@ from .weakness_rules import (
 )
 from .weakness_units import (
     BEGINS,
+    DOUBTED,
     EVERY,
     FIELDS,
     HANDLED,
@@ -105,6 +106,10 @@ PARTNER = (
 KEPT = (
     "A library made this object of the input. Is this field still what was sent? Then "
     "it has to be checked."
+)
+LOOKED = (
+    "The code checks this value first. Does that check refuse everything that is "
+    "dangerous here?"
 )
 STORED = "Who can write this record? If it is not only you, check or escape the value."
 MAX_KINDS = 6
@@ -194,9 +199,11 @@ def together(first, second):
     merged.drops = first.drops | second.drops
     merged.plain = first.plain | second.plain
     merged.passes = first.passes | second.passes
+    merged.refuses = first.refuses | second.refuses
     merged.proves = first.proves or second.proves
     merged.member = first.member or second.member
     merged.says = first.says or second.says
+    merged.doubts = first.doubts or second.doubts
     merged.settles = first.settles or second.settles
     merged.excused = first.excused or second.excused
     merged.builders = first.builders + second.builders
@@ -1335,7 +1342,7 @@ class Flow:
             if isinstance(label, str) or label[0] == "not":
                 found.add(label)
             elif label[0] == "item":  # of a list, which is itself no address
-                some = self.labels(unit, frozenset(label[1:]), depth)
+                some = self.labels(unit, frozenset(label[1:]), depth) - {DOUBTED}
                 found |= some - {LISTED, *PLACES} if LISTED in some else some
             elif label[0] == "both":
                 ways = [self.labels(unit, frozenset(way), depth) for way in label[1:]]
@@ -1379,6 +1386,8 @@ class Flow:
                 found |= self.labels(callee, some, depth + 1)
             elif target[0] == "name":
                 holds = holds or [True]
+                if rules.doubts and argument != -1:
+                    found |= rules.doubts(target[1].rpartition(".")[2])
                 for name in (target[1], "*." + target[1].rpartition(".")[2]):
                     if kind == "done" and name not in rules.refuses:
                         continue
@@ -2314,7 +2323,8 @@ class Flow:
             return  # a part of a path holds no slash of its own
         if sink.rule == "open-redirect" and SIGNED in clean:
             return  # whoever has the secret may choose where the visitor goes
-        question = PARTNER if SIGNED in clean else KEPT if SUPPOSED in clean else None
+        labels = (SIGNED, PARTNER), (DOUBTED, LOOKED), (SUPPOSED, KEPT)
+        question = next((text for label, text in labels if label in clean), None)
         if sink.rule == "open-redirect" and OAUTH in clean:
             question = CLIENT
         self.report(base, sink, place, trail, steps, question)

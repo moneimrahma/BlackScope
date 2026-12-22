@@ -158,6 +158,8 @@ LISTED = "no text"
 NO_DOTS = "no more dots"
 # A label: a field of an object that a library made of input.
 SUPPOSED = "kept by a library"
+# A label: a function whose name says that it checks this value was asked about it.
+DOUBTED = "looked at"
 # What only writes the same thing in another way.
 SAME = frozenset(
     "lower upper strip casefold rstrip toLowerCase toUpperCase trim as_posix resolve "
