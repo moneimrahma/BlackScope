@@ -67,7 +67,7 @@ class JavaAccess(unittest.TestCase):
     DELETE = '  @DeleteMapping("/{id}") void delete(@PathVariable Long id) {\n    notes.deleteById(id); }'
 
     def test_record_of_others(self):
-        self.notes(self.DELETE, ("missing-owner-check", 6, "found"))
+        self.notes(self.DELETE, ("missing-owner-check", 6, "check"))
 
     def test_the_user_is_asked_for(self):
         self.notes(
@@ -100,14 +100,14 @@ class JavaAccess(unittest.TestCase):
         ):
             with self.subTest(body):
                 text = f'  @DeleteMapping("/{{id}}") void delete(@PathVariable Long id, {user}) {{ {body}\n    notes.deleteById(id); }}'
-                self.notes(text, *[("missing-owner-check", 6, "found")] * count)
+                self.notes(text, *[("missing-owner-check", 6, "check")] * count)
 
     def test_addresses_that_are_not_understood(self):
         rule = '.regexMatchers("/(notes|lists)/.*").KIND'
         for kind, *expected in (
             ("authenticated()",),
             ('hasRole("EDITOR")',),
-            ("permitAll()", ("missing-owner-check", 6, "found")),
+            ("permitAll()", ("missing-owner-check", 6, "check")),
         ):
             more = ".anyRequest().authenticated()"
             chain = CHAIN.replace("RULE", rule.replace("KIND", kind) + more)
@@ -117,7 +117,7 @@ class JavaAccess(unittest.TestCase):
         rule = '.regexMatchers("/ADDRESS/.*").hasRole("EDITOR")' + more
         for address, *expected in (
             ("notes",),
-            ("lists", ("missing-owner-check", 6, "found")),
+            ("lists", ("missing-owner-check", 6, "check")),
         ):
             chain = CHAIN.replace("RULE", rule.replace("ADDRESS", address))
             self.notes(self.DELETE, *expected, chain=chain)
@@ -126,7 +126,7 @@ class JavaAccess(unittest.TestCase):
         rule = '.regexMatchers("/notes/.*").permitAll().anyRequest().authenticated()'
         body = "  @DeleteMapping void delete(@RequestParam Long id) {\n    notes.deleteById(id); }"
         chain = CHAIN.replace("RULE", rule)
-        self.notes(body, ("missing-owner-check", 6, "found"), chain=chain)
+        self.notes(body, ("missing-owner-check", 6, "check"), chain=chain)
 
     def test_roles(self):
         self.notes(self.DELETE, front="/admin/notes")
@@ -162,7 +162,7 @@ public class LoginInterceptor implements HandlerInterceptor {
         )
         self.notes(
             self.DELETE,
-            ("missing-owner-check", 6, "found"),
+            ("missing-owner-check", 6, "check"),
             chain=config.replace("PATH", "/**"),
             more=guard,
         )
@@ -187,7 +187,7 @@ public class LoginInterceptor implements HandlerInterceptor {
         self.notes(
             body
             + '\n  @PostMapping("/four") void four(@RequestParam Long id) {\n    notes.deleteById(id); }',
-            ("missing-role-check", 8, "found"),
+            ("missing-role-check", 8, "check"),
         )
         body += "\n" + body.splitlines()[0].replace("one", "none")
         for name, *expected in (
@@ -225,7 +225,7 @@ class Rights implements HandlerInterceptor, WebMvcConfigurer {
                 "  interface Groups { void remove(Long id); } }",
             ]
         )
-        role = "missing-role-check", 6, "found"
+        role = "missing-role-check", 6, "check"
         for mark, *expected in (
             ("", role),
             ("@Needs(admin = false)", role),

@@ -14,6 +14,7 @@ from .access import (
     DELETE,
     FILE,
     FORWARDED,
+    JOB,
     NONE,
     OFF,
     OWNERS,
@@ -28,7 +29,7 @@ from .access import (
     single,
     words,
 )
-from .access_reader import Compare, From, Not
+from .access_reader import HOLDERS, Compare, From, Not
 from .crypto_flow import (
     Adjust,
     Assign,
@@ -331,6 +332,7 @@ class Query:
     of: object = None  # the class of the records, as a Value
     keys: frozenset = NOBODY  # fields that are looked for
     asked: frozenset = NOBODY  # names of what the visitor sent and is looked for
+    own: bool = False  # the new record gets the user as its owner
 
 
 @dataclass(slots=True, eq=False)
@@ -605,6 +607,12 @@ def everything(value):
     return NOBODY.union(*(marks(one) for _, one, _ in inside(value, 6)))
 
 
+def of_session(value):
+    """{ where: { UUID: req.session.UUID } } looks for the visitor, by whatever name."""
+    found = any(one.kind == "session" for _, one, _ in inside(value, 5))
+    return frozenset((USER,)) if found else NOBODY
+
+
 class Flow:
     def __init__(self, project):
         self.project = project
@@ -615,6 +623,7 @@ class Flow:
         self.unread = set()  # names from files that could not be read
         self.classes = {}  # classes by their names, for those that others are built on
         self.owned = set()  # models with a field for an owner
+        self.cursors = {}  # what a database cursor was asked last
         self.seen = Seen()
         self.unit = None
         self.left = LEFT
@@ -1066,6 +1075,11 @@ class Flow:
         if isinstance(kind, Either) and kind.items:
             kind = kind.items[0]
         if isinstance(kind, Index):
+            held = getattr(kind.key, "name", None)
+            if held and getattr(kind.base, "name", None) in HOLDERS:
+                # orders: Repository<Order>, and users: Model<UserDocument>
+                held = held.removesuffix("Document") or held
+                return Value(kind="model", path=(held[:MAX_NAME],))
             kind = kind.base
         value = (
             self.once((unit.path, "type", id(kind)), kind, unit)
@@ -2085,7 +2099,27 @@ class Flow:
                 return base
         first = args[0] if args else EMPTY
         if name in QUERIES and first.text and (found := SQL.match(first.text)):
-            return self.sql(found, first, everyone, target, node)
+            result = self.sql(found, first, everyone, target, node)
+            if base is not None and self.unit.python:
+                # cursor.execute(...) and then cursor.fetchone()
+                self.cursors[id(base)] = self.cursors[base.path] = base, result
+            return result
+        if name in ("fetchone", "fetchall", "fetchmany") and base is not None:
+            known = self.cursors.get(id(base)) or self.cursors.get(base.path)
+            if known is not None:
+                return known[1]
+        jobs = [p for p in (base.path if base is not None else ()) if p != "()"]
+        if (
+            name in ("add", "addBulk", "enqueue", "enqueue_job")
+            and jobs
+            and re.fullmatch(r"(?i).*(?:queue|jobs?|worker|scheduler)", jobs[-1])
+            or name in ("delay", "apply_async")
+            and self.unit.python
+            and base is not None
+        ):
+            query = Query("job", self.place(node), JOB, everything(first))
+            self.note(query)
+            return Value(path=("job",))
         if (
             name in ("add", "delete", "refresh", "merge", "remove", "save")
             and first.query
@@ -2300,6 +2334,8 @@ class Flow:
                     query, args[:1], {}, None if first.table is not None else "id"
                 )
             self.columns(query.model, first)
+        if query.kind == CREATE:
+            query.own = any(USER in everything(value) for value in args[:1])
         self.callbacks(Value(query=query), args, node)
         self.note(query)
         return Value(query=query, path=(spelled,))
@@ -2310,12 +2346,12 @@ class Flow:
                 continue
             query.keys |= fields_of(value)
             query.asked |= asked(value)
-            query.marks |= everything(value)
+            query.marks |= everything(value) | of_session(value)
             query.by_request |= by_request(value, key)
         query.keys |= frozenset(named)
         for name, value in named.items():
             query.asked |= asked(value)
-            query.marks |= everything(value)
+            query.marks |= everything(value) | of_session(value)
             query.by_request |= by_request(value, name)
 
     def counted(self, query):

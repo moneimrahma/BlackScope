@@ -161,8 +161,15 @@ class Rules(unittest.TestCase):
                 self.assertEqual(self.rules(facts, has_sign_in=True), [])
 
     def test_owner(self):
-        found = [(access.OWNER, access.FOUND)]
-        self.assertEqual(self.rules(self.facts(signed=True)), found)
+        asked, found = ([(access.OWNER, c)] for c in (access.CHECK, access.FOUND))
+        self.assertEqual(self.rules(self.facts(signed=True)), asked)
+        other = self.facts(signed=True)
+        other.place, other.operations[0].tied = Place("c.go", 5), True
+        self.assertEqual(self.rules(self.facts(signed=True), other), found)
+        for doubt in ("loose", "cut", "partial", "distant"):
+            with self.subTest(doubt):
+                facts = self.facts(signed=True, **{doubt: True})
+                self.assertEqual(self.rules(facts, other), asked)
         self.assertEqual(self.rules(self.facts(signed=True, owner=True)), [])
         self.assertEqual(self.rules(self.facts("read", "product", signed=True)), [])
 

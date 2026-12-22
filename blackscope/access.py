@@ -7,10 +7,11 @@ need all of them: whether the app has a sign-in at all, and which records have a
 """
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 READ, CREATE, UPDATE, DELETE = "read", "create", "update", "delete"
-FILE, PROGRAM = "file", "program"  # what a route does outside the stored records
+# What a route does outside the stored records.
+FILE, PROGRAM, JOB = "file", "program", "job"
 FOUND, CHECK = "found", "check"
 HIGH, MEDIUM, LOW = "high", "medium", "low"
 SIGN_IN = "missing-sign-in-check"
@@ -66,6 +67,7 @@ PUBLIC = frozenset(
     "sitemap robots rss feed search trpc graphql mfa totp 2fa password invite "
     "invitation accept setup install onboarding".split()
 )
+OWN = frozenset("account profile me my mine self own dashboard".split())
 SIGNING = frozenset(
     "login logout signin signout signup register registration forgot reset recover verify "
     "verification callback oauth oauth2 sso saml oidc authenticate authentication mfa totp "
@@ -99,7 +101,8 @@ class Operation:
     record. tied: the signed-in user is part of the query. governed: rules in the database
     decide who may do this, as with a Supabase client that acts for the visitor. Without
     asked, a neighbour that compares the owner is found by the model alone. by_name: the
-    record is chosen by a name that everybody knows, such as a username.
+    record is chosen by a name that everybody knows, such as a username. shown: only what
+    is published is looked for, or whoever has a code.
     """
 
     kind: str
@@ -110,6 +113,7 @@ class Operation:
     governed: bool = False
     asked: frozenset = frozenset()  # names under which the visitor sent the ids
     by_name: bool = False
+    shown: bool = False
 
 
 @dataclass(slots=True)
@@ -158,6 +162,8 @@ class Facts:
     partial: bool = False  # the user is looked up with an id, but not for every record
     handed: bool = False  # the whole request goes to something that is not shown
     matched: bool = False  # what the visitor sent is compared with the stored record
+    loose: bool = False  # nothing shows that it is part of the running app
+    cut: bool = False  # the calls behind it were not followed to their end
 
 
 @dataclass(slots=True, frozen=True)
@@ -186,6 +192,7 @@ MESSAGES = {
     DELETE: "A stored record is deleted here",
     FILE: "A file is written or deleted here, with what the visitor sent",
     PROGRAM: "A program is started here, with what the visitor sent",
+    JOB: "A job for later is started here",
 }
 ENTRY = "The request arrives here"
 
@@ -271,8 +278,10 @@ def _result(
     )
 
 
+REACHED = "Can this be reached in the running app? Nothing in the code shows it."
+UNREAD = "Is there a check in the code behind this route that the scan did not follow?"
 MANY = 12  # routes from which on a project should show who owns what
-ORDER = {PROGRAM: 0, DELETE: 0, UPDATE: 1, FILE: 1, READ: 2, CREATE: 3}
+ORDER = {PROGRAM: 0, DELETE: 0, UPDATE: 1, FILE: 1, READ: 2, CREATE: 3, JOB: 4}
 
 
 def _sign_in(facts, owned, has_sign_in, near=()):
@@ -298,8 +307,11 @@ def _sign_in(facts, owned, has_sign_in, near=()):
                 continue
             # Whoever knows several ids that belong together was given them, as in a link.
             sure = level == 2 and not operation.by_name and not facts.matched
+            sure = sure and not operation.shown
         else:
-            sure = operation.kind != CREATE and (level or operation.by_request)
+            sure = operation.kind not in (CREATE, JOB) and (
+                level or operation.by_request
+            )
             # Reading a page may tidy up, but then nobody chooses what is changed.
             if facts.method in ("GET", "PAGE"):
                 sure &= operation.by_request and (level or operation.kind != UPDATE)
@@ -323,7 +335,7 @@ def _sign_in(facts, owned, has_sign_in, near=()):
     return _result(
         SIGN_IN,
         CHECK if guess else FOUND,
-        MEDIUM if operation.kind == CREATE else HIGH,
+        MEDIUM if operation.kind in (CREATE, JOB) else HIGH,
         facts,
         "check-without-effect"
         if facts.ignored
@@ -331,6 +343,8 @@ def _sign_in(facts, owned, has_sign_in, near=()):
         if operation.kind == PROGRAM
         else "writes-file-without-sign-in"
         if operation.kind == FILE
+        else "starts-job-without-sign-in"
+        if operation.kind == JOB
         else "changes-without-sign-in"
         if writes
         else "reads-without-sign-in",
@@ -350,17 +364,20 @@ def _compared(operation, near):
     )
 
 
-def _owner(facts, owned, many=False, near=(), kept=()):
+def _owner(facts, owned, many, near, kept, foreign):
     if not facts.signed or facts.owner or facts.role or facts.secret or facts.unsure:
         return
-    if SIGNING & {*words(facts.pattern), *words(facts.name)}:
-        return  # here people show who they are
+    named = {*words(facts.pattern), *words(facts.name)}
+    if SIGNING & named or "public" in named:
+        return  # here people show who they are, or it is open on purpose
     seen = set()
-    around = any(o.tied and o.by_request for o in facts.operations)
+    around = any(o.tied and o.by_request and o.kind != CREATE for o in facts.operations)
     for operation in sorted(facts.operations, key=lambda o: ORDER[o.kind]):
         if operation.governed or operation.tied or not operation.by_request:
             continue
-        if operation.kind in (CREATE, FILE, PROGRAM) or operation.model in seen:
+        if operation.kind not in (READ, UPDATE, DELETE) or operation.model in seen:
+            continue
+        if operation.model in foreign:
             continue
         level = private(operation.model, owned)
         beside = _compared(operation, near)
@@ -375,15 +392,21 @@ def _owner(facts, owned, many=False, near=(), kept=()):
         sure = bool(operation.model in owned or not owned and mine and not many)
         sure |= beside and (operation.kind != READ or level > 0)
         # The team is looked up here, and other routes look for the record in the team.
-        sure |= around and operation.kind != READ and operation.model in kept
+        writes = operation.kind != READ
+        others = kept.get((operation.model, "any"), set()) - {facts.place}
+        sure |= around and writes and bool(others)
+        if not sure and not (writes and level):
+            continue
+        # Only this is proof on code that nobody has read: another route here ties the
+        # same records to the user. Who may read one is often wider than who may change it.
+        proof = others and (writes or private(operation.model) == 2)
+        proof = proof or kept.get((operation.model, "one"), set()) - {facts.place}
         yield _result(
             OWNER,
-            FOUND if sure and not (admin or facts.distant or facts.partial) else CHECK,
+            FOUND if proof and not (admin or facts.distant or facts.partial) else CHECK,
             MEDIUM,
             facts,
-            "reads-record-of-others"
-            if operation.kind == READ
-            else "changes-record-of-others",
+            "reads-record-of-others" if not writes else "changes-record-of-others",
             operation.place,
             ((operation.place, MESSAGES[operation.kind]),),
             "May every signed-in user do this with every record?",
@@ -444,7 +467,10 @@ def _role(facts, near, owned):
     # Everything else here that changes these records needs a role.
     if operation.kind in (UPDATE, DELETE) and operation.model in kept - mixed:
         around |= not (operation.by_request and operation.model in owned)
-    admin = "admin" in {*words(facts.pattern), *words(facts.name)}
+    named = {*words(facts.pattern), *words(facts.name)}
+    admin = "admin" in named
+    if OWN & named and not admin and not any(o.by_request for o in acts):
+        return None  # /account shows or changes the visitor's own
     if not around and not (admin and (writes or private(operation.model, owned))):
         return None
     if not writes and not private(operation.model):
@@ -454,14 +480,23 @@ def _role(facts, near, owned):
         if len(asks) < 3 or not reads or not all(f.role for f in reads):
             return None
     strong = {"user", "account", "role", "permission", "setting", "member", "config"}
+    sure = writes and (
+        operation.model in kept - mixed
+        or strong.intersection(operation.model.split("_"))
+    )
+    # Who places an order for himself also lowers the stock.
+    sure = sure and not any(
+        o.kind == CREATE and o.tied and not KEPT.intersection(o.model.split("_"))
+        for o in facts.operations
+    )
+    # Adding something is often open to more people than changing it.
+    sure = sure and operation.kind != CREATE
+    if around and not sure and (writes or private(operation.model) != 2):
+        return None
     return _result(
         ROLE,
-        # Adding something is often open to more people than changing it.
-        FOUND
-        if around
-        and not facts.unsure
-        and (writes and operation.kind != CREATE or private(operation.model) == 2)
-        else CHECK,
+        # A role of the routes beside it is a hint and no proof.
+        CHECK,
         HIGH if writes and strong.intersection(operation.model.split("_")) else MEDIUM,
         facts,
         "neighbours-need-role" if around else "admin-without-role",
@@ -543,11 +578,29 @@ def _others(facts):
         )
 
 
-def _about(facts, others, owned, has_sign_in, many, kept=()):
+def _kept(routes):
+    """Which routes tie which records to the user: {(record, how): places of routes}.
+
+    how: "any", or "one" when one record is read by an id that the visitor sent.
+    """
+    kept = {}
+    for facts in routes:
+        for operation in facts.operations:
+            if not getattr(operation, "model", "") or operation.kind == CREATE:
+                continue
+            one = operation.kind == READ and operation.by_request
+            if operation.tied or facts.owner and one:
+                kept.setdefault((operation.model, "any"), set()).add(facts.place)
+                if one:
+                    kept.setdefault((operation.model, "one"), set()).add(facts.place)
+    return kept
+
+
+def _about(facts, others, owned, has_sign_in, many, kept, foreign):
     """All results for one route."""
     role = _role(facts, others, owned)
     entrance = _sign_in(facts, owned, has_sign_in, others) or _beside(facts, others)
-    records = () if role else _owner(facts, owned, many, others, kept)
+    records = () if role else _owner(facts, owned, many, others, kept, foreign)
     return [
         result
         for result in (entrance, _webhook(facts), role, *records, *_others(facts))
@@ -555,22 +608,18 @@ def _about(facts, others, owned, has_sign_in, many, kept=()):
     ]
 
 
-def judge(routes, owned=(), has_sign_in=None, failed=None):
+def judge(routes, owned=(), has_sign_in=None, failed=None, foreign=()):
     """Return the results for all routes of a project, each place and rule once.
 
     owned: names, as model() writes them, of records with a field for their owner.
     has_sign_in: whether the project has a sign-in, if the finder knows it otherwise.
-    failed: a set that gets the paths of routes that could not be judged.
+    failed: a set that gets the paths of routes that could not be judged. foreign: names of
+    records that are known to belong to nobody who can sign in.
     """
     if has_sign_in is None:
         has_sign_in = any(facts.signed or facts.role for facts in routes)
     found, groups = {}, {}
-    kept = {
-        operation.model
-        for facts in routes
-        for operation in facts.operations
-        if getattr(operation, "tied", False) and operation.by_request
-    }
+    kept = _kept(routes)
     for facts in routes:
         groups.setdefault(facts.group or facts.place.path, []).append(facts)
     for facts in routes:
@@ -578,7 +627,7 @@ def judge(routes, owned=(), has_sign_in=None, failed=None):
         others = [f for f in near if f is not facts]
         try:
             results = _about(
-                facts, others, owned, has_sign_in, len(routes) > MANY, kept
+                facts, others, owned, has_sign_in, len(routes) > MANY, kept, foreign
             )
         except Exception:
             if failed is None:
@@ -586,6 +635,9 @@ def judge(routes, owned=(), has_sign_in=None, failed=None):
             failed.add(facts.place.path)
             continue
         for result in results:
+            if (facts.loose or facts.cut) and result.certainty == FOUND:
+                question = REACHED if facts.loose else UNREAD
+                result = replace(result, certainty=CHECK, question=question)
             key = result.rule, result.place
             shares = result.rule == SIGN_IN and result.severity == MEDIUM
             if result.certainty == CHECK and (shares or result.method == "PAGE"):

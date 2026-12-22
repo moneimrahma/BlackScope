@@ -4,6 +4,7 @@ Next.js, Express, Fastify, Hono, NestJS, Flask, Django and FastAPI. Each route i
 followed with access_flow, and access.judge says what is missing.
 """
 
+import collections
 import re
 import time
 import zlib
@@ -15,6 +16,7 @@ from .access import (
     DELETE,
     FILE,
     FORWARDED,
+    JOB,
     OFF,
     PROGRAM,
     READ,
@@ -27,6 +29,7 @@ from .access import (
     Place,
     judge,
     model,
+    single,
 )
 from .access_flow import (
     AUTH,
@@ -106,8 +109,12 @@ RIGHTS = re.compile("(?i)admin|role|permission|superuser")
 REFLECTS = frozenset(("get", "getAll", "getAllAndOverride", "getAllAndMerge"))
 SHORT = re.compile("_?(?:id|Id|ID)$")
 HANDLES = re.compile("(?i)(?:user|local|nick|screen|display)_?name|handle|slug|nick")
+SHOWN = re.compile(
+    "(?i)(?:is_?)?(?:featured|published|public|visible|listed|approved)(?:_?at)?|"
+    "(?:[a-z_]+_)?code|[a-z]+Code|(?:share|access|view|invite|download)_?(?:token|key|id|hash)"
+)
 PEOPLE = frozenset(("user", "account", "profile", "member", "person", "author"))
-KEPT_KINDS = (READ, CREATE, UPDATE, DELETE, FILE, PROGRAM)
+KEPT_KINDS = (READ, CREATE, UPDATE, DELETE, FILE, PROGRAM, JOB)
 MAY_CHECK = re.compile(
     "(?i)with|guard|check|user|middleware|secure|private|only|auth|gate|protect|access|deny"
 )
@@ -117,7 +124,7 @@ OPEN_MARK = re.compile(
 # What makes a file worth a look for routes. Other files are read when one leads there.
 ROUTE_WORDS = re.compile(
     rb"@Controller\b|APP_GUARD|useGlobalGuards|\.forRoutes\(|\burlpatterns\b|REST_FRAMEWORK|LoginRequiredMiddleware|"
-    rb"add_url_rule|add_resource|include_router|before_(?:app_)?request|\.middleware\(|"
+    rb"add_url_rule|add_resource|include_router|register_blueprint|add_router|before_(?:app_)?request|\.middleware\(|"
     rb"@[\w.]+\.(?:route|get|post|put|patch|delete|api_route|websocket)\(|"
     rb"\.(?:get|post|put|patch|delete|del|all|route|use|register)\s*\(\s*\[?\s*['\"`](?:[/*:]|['\"`])|"
     rb"\.(?:use|addHook)\s*\(|\.register\s*\(\s*[\w(]|\.route\s*\(\s*\{|['\"]use server['\"]"
@@ -143,11 +150,14 @@ MADE = re.compile(
     rb"(?is)create\s+table\s+(?:if\s+not\s+exists\s+)?[\"`]?(\w+)[\"`]?\s*\((.{0,4000}?)\)\s{0,100}[;'\"`]"
 )
 OWNED = re.compile(
-    rb"(?im)^[ \t]*[\"`]?(?:user|owner|author|creator|created_?by|account|customer|member|tenant|org|organi[sz]ation|workspace|team|patient)_?id[\"`]?\s"
+    rb"(?im)^[ \t]*[\"`]?(user|owner|author|creator|created_?by|account|customer|member|tenant|org|organi[sz]ation|workspace|team|patient)_?(?:id)?[\"`]?(?:\s|$)"
 )
+DIRECT = frozenset("user owner author creator created_by createdby".split())
+PASSWORD = re.compile(rb"(?i)password|passwd|last_?login|email_?verified")
+PERSON = re.compile(rb"AbstractUser|AbstractBaseUser|UserMixin|UserTable")
 PYTHON_CLASS = re.compile(rb"^class\s+(\w+)\s*\(")
-PYTHON_OWNED = re.compile(
-    rb"\s+(?:user|owner|author|creator|created_by|account|customer|tenant|organi[sz]ation|workspace|team|patient)(?:_id)?\s*(?::[^=]*)?=\s*(?:\w+\.)*(?:Column|mapped_column|ForeignKey|OneToOneField|relationship|Field)\b"
+PYTHON_FIELD = re.compile(
+    rb"\s+(\w+)\s*(?::[^=]*)?=\s*(?:\w+\.)*(?:Column|mapped_column|\w*Key|\w*Field|relationship|Field)\b"
 )
 LIBRARIES = (
     ("stripe", b"stripe"),
@@ -187,8 +197,14 @@ SHAPE = re.compile("(?:Model|Generic|API|Api)?View(?:Set)?$|Resource$")
 WIRING = frozenset((*VERBS, "use", "register", "addHook", "route"))
 PLACED = frozenset(
     "include_router register_blueprint before_request before_app_request add_url_rule "
-    "add_resource register".split()
+    "add_resource register add_router".split()
 )
+WORD = re.compile(rb"[A-Za-z_]\w+")
+USED = re.compile(rb"([A-Za-z_]\w+)(\s?\()?")
+MODULE = re.compile(rb"@Module\s*\([^@]*?(?:@\w+\(\)[^@]*?)?\bclass\s+(\w+)")
+HOOK_FILE = re.compile(r"(?:^|/)(?:hooks?/|use[-A-Z][^/]*$)")
+IMPORTED = re.compile(rb"\bimport\s[^;'\"]*")
+PAGE_FILE = re.compile(r"(?:^|/)(?:page|layout|template|default)\.[jt]sx?$")
 FEW_STEPS = 4000  # nodes to find out what the names around a route stand for
 MAX_ROUTES = 5000
 MAX_DEPTH = 40
@@ -240,19 +256,20 @@ class Entry:
     loose: bool = False  # its router is in no app that the code shows
     marked: frozenset = frozenset()  # what decorators of NestJS say to the guards
     within: object = None  # the class that has this route
+    ninja: bool = False  # Django Ninja, where auth= says who may come in
 
 
 def pack(content):
     """What stays of one file: its text, packed, and which words are in it."""
-    owned = []
-    current = None
+    found, current = {}, None
     for line in content.split(b"\n") if b"class " in content else ():
-        if found := PYTHON_CLASS.match(line):
-            current = found[1]
-        elif current and PYTHON_OWNED.match(line):
-            owned.append(model(current.decode("ascii", "replace")))
-            current = None
-    owned += owners(MADE.findall(content))
+        if start := PYTHON_CLASS.match(line):
+            current = start[1]
+            if PERSON.search(line):
+                found.setdefault(current, []).append(b"password")
+        elif current and (field := PYTHON_FIELD.match(line)):
+            found.setdefault(current, []).append(field[1])
+    listed = [(name, b"\n".join(fields)) for name, fields in found.items()]
     return Source(
         zlib.compress(content, 1),
         bool(ROUTE_WORDS.search(content)),
@@ -260,18 +277,50 @@ def pack(content):
         bool(PROXY.search(content)),
         bool(TRUSTS_ALL.search(content)),
         bool(SIGNS_IN.search(content)),
-        tuple(owned),
+        owners([*listed, *MADE.findall(content)]),
     )
 
 
 def tables(content):
-    """The tables of a Prisma schema or of SQL that have a field for an owner."""
+    """The tables of a Prisma schema or of SQL."""
     return Source(owned=owners([*PRISMA.findall(content), *TABLE.findall(content)]))
 
 
 def owners(found):
-    names = [name for name, body in found if OWNED.search(body.replace(b",", b"\n"))]
-    return tuple(model(name.decode("ascii", "replace")) for name in names)
+    """(name, words for an owner, whether it is a person who signs in) for each table."""
+    result = []
+    for name, body in found:
+        body = body.replace(b",", b"\n")
+        words = {
+            single(word.decode("ascii", "replace").lower())
+            for word in OWNED.findall(body)
+        }
+        person = bool(PASSWORD.search(body))
+        spelled = model(name.decode("ascii", "replace"))
+        result.append((spelled, tuple(sorted(words)), person))
+    return tuple(result)
+
+
+def belongs(listed):
+    """Which records belong to somebody who can sign in, and which to somebody else.
+
+    A sale may have a customer who is only an entry in a list. A team counts if people
+    are in it.
+    """
+    known = {}
+    for name, words, person in listed:
+        before = known.get(name, (set(), False))
+        known[name] = before[0] | {*words}, before[1] or person
+    joined = {w for words, _ in known.values() if words & DIRECT for w in words}
+
+    def counts(word, depth=0):
+        word = "organization" if word in ("org", "organisation") else word
+        if word in DIRECT or word not in known or word in joined or known[word][1]:
+            return True
+        return depth < 3 and any(counts(w, depth + 1) for w in known[word][0])
+
+    mine = {name for name, (words, _) in known.items() if any(map(counts, words))}
+    return mine, {name for name, (words, _) in known.items() if words} - mine
 
 
 def last(node):
@@ -309,13 +358,15 @@ class App:
         self.sources, self.locate = sources, locate
         self.units = {}
         self.flow = Flow(self)
-        for source in sources.values():
-            self.flow.owned.update(source.owned)
+        listed = [table for source in sources.values() for table in source.owned]
+        mine, self.others = belongs(listed)
+        self.flow.owned |= mine
         self.entries = []
         self.events, self.parents, self.shared = {}, {}, {}
         self.scopes, self.homes = {}, {}
         self.guarded, self.known, self.held = {}, {}, {}
         self.own_routers, self.fronts = set(), {}
+        self.mounted = {}  # {router: the call that puts it into an api of Django Ninja}
         self.reflected, self.nest_applied = {}, []
         self.wide = set()  # what stands in front of a whole app or router
         self.partly = set()  # files that were not followed to the end
@@ -730,7 +781,12 @@ class App:
                 unit.names.get(node.base.name), From
             ):
                 home = unit.names[node.base.name]
-                other = self.find(unit, home.module)
+                other = None
+                if unit.python and home.member:
+                    # from routers import notes, and then notes.router
+                    below = self.flow.below(home.module, home.member)
+                    other = self.find(unit, below)
+                other = other or self.find(unit, home.module)
                 return self.exported(other, node.name) if other else None
             return unit.path, 0, f"{last(node.base)}.{node.name}"
         if not isinstance(node, Name):
@@ -1076,7 +1132,7 @@ class App:
                 guards = found + guards
                 above = self.parents.get(key, ())
                 if not above:
-                    entry.loose = not python and self.is_loose(key)
+                    entry.loose = self.is_loose(key)
                     break
                 if len(above) > 1:
                     # The way with the fewest checks counts.
@@ -1102,7 +1158,7 @@ class App:
         )
         for entry in self.entries:
             # Something checks in front of an app, and this router is in none we know.
-            entry.unsure |= entry.loose and checked
+            entry.unsure |= entry.loose and checked and not entry.unit.python
 
     def is_loose(self, key):
         """Whether this is a router that nothing puts into an app."""
@@ -1110,7 +1166,12 @@ class App:
         made = unit and (self.local(unit, key) if key[1] else self.shown(key))
         while isinstance(made, Typed):
             made = made.value
-        return isinstance(made, Call) and last(made) in ("Router", "PromiseRouter")
+        return isinstance(made, Call) and last(made) in (
+            "Router",
+            "PromiseRouter",
+            "Blueprint",
+            "APIRouter",
+        )
 
     def own_router(self, key):
         """class Safe(Blueprint) that adds a check to itself when it is made."""
@@ -1505,7 +1566,27 @@ class App:
             self.python_class(unit, node, names, pattern or "", "Flask", key)
             return
         value = Value(made=node, unit=unit, env=names, path=(node.name or "",))
-        if fast:
+        if fast and made in ("NinjaAPI", "Router") and self.is_ninja(unit):
+            value.given = {
+                key: chosen(key) if i else request()
+                for i, (key, _) in enumerate(node.parameters)
+            }
+            guards = [(d, names) for d in decorators if d not in routes]
+            if "auth" in decorator.named:
+                guards.append(("ninja", decorator.named["auth"], names))
+            entry = self.add(
+                "Django",
+                method,
+                pattern or "",
+                unit,
+                node,
+                names,
+                value,
+                guards,
+                name=node.name or "",
+            )
+            entry.ninja = True
+        elif fast:
             value.given = self.fast_given(unit, node)
             guards = self.dependencies(decorator, names)
             holder = self.holders(unit).get(id(node))
@@ -1556,6 +1637,27 @@ class App:
             entry.open = any(OPEN_MARK.fullmatch(last(d)) for d in decorators)
         self.homes[id(entry)] = key, (node.line, node.column)
 
+    def is_ninja(self, unit):
+        return b"ninja" in self.text(unit)
+
+    def ninja_front(self, entry):
+        """The auth of the nearest router or api that has one. None there lets all in."""
+        if any(isinstance(g, tuple) and g[0] == "ninja" for g in entry.guards):
+            return []
+        key = self.homes.get(id(entry), (None,))[0]
+        for _ in range(6):
+            unit = self.unit(key[0]) if key else None
+            if unit is None:
+                return []
+            made = unit.names.get(key[2]) if not key[1] else self.local(unit, key)
+            above = self.parents.get(key)
+            for node, home in ((made, unit), self.mounted.get(key, (None, None))):
+                if isinstance(node, Call) and "auth" in node.named:
+                    names = self.flow.module(home)
+                    return [("ninja", node.named["auth"], names)]
+            key = above[0][0] if above else None
+        return []
+
     @staticmethod
     def dependencies(call, names):
         listed = call.named.get("dependencies")
@@ -1594,7 +1696,21 @@ class App:
             return
         if base is None:
             return
-        if name in ("include_router", "register_blueprint") and args:
+        if name == "add_router" and len(args) > 1 and self.is_ninja(unit):
+            key = self.router(unit, base, around, None)
+            spelled = text_of(args[1])
+            if spelled:  # api.add_router("/notes/", "notes.api.router")
+                module, _, member = spelled.rpartition(".")
+                other = self.find(unit, module)
+                child = self.exported(other, member) if other else None
+            else:
+                child = self.router(unit, args[1], around, None)
+            if child and key and child != key:
+                place = node.line, node.column
+                prefix = "/" + (text_of(args[0]) or "").strip("/")
+                self.parents.setdefault(child, []).append((key, place, prefix, []))
+                self.mounted[child] = node, unit
+        elif name in ("include_router", "register_blueprint") and args:
             key = self.router(unit, base, around, None)
             child = self.router(unit, args[0], around, None)
             if child and key and child != key:
@@ -2152,6 +2268,24 @@ class App:
     def in_guard(self, guard, args):
         flow = self.flow
         seen = flow.seen
+        if isinstance(guard, tuple) and guard[0] == "ninja":
+            _, node, names = guard
+            shown = flow.value(node, names)
+            listed = node.items if isinstance(node, Group) else [node]
+            if not listed or any(
+                isinstance(n, (Const, Name)) and getattr(n, "value", 0) is None
+                for n in listed
+            ):
+                return  # auth=None: everybody
+            for one in [*shown.table.values()] if shown.table else [shown]:
+                check = one if isinstance(one.made, Function) else None
+                if isinstance(one.made, Class):
+                    check = flow.of_class(one, "authenticate")
+                if check is not None and isinstance(check.made, Function):
+                    token = Value(marks=frozenset((CRED,)), path=("token",))
+                    flow.enter(check, [request(), token], {}, check.made, "")
+            flow.signed(node)
+            return
         if isinstance(guard, tuple) and guard[0] == "result":
             _, value, query = guard
             result = self.invoke(value, args)
@@ -2226,6 +2360,7 @@ class App:
         flow = self.flow
         seen = flow.seen = Seen()
         flow.left = LEFT
+        flow.cursors = {}
         flow.unit, self.at = entry.unit, entry.node
         facts = Facts(
             entry.framework,
@@ -2245,6 +2380,8 @@ class App:
             guards = [*self.fastapi_all, *self.above(key), *guards]
         elif entry.framework == "Django" and not entry.open:
             facts.signed = "LoginRequiredMiddleware" in self.settings("MIDDLEWARE")
+            if entry.ninja:
+                guards = [*self.ninja_front(entry), *guards]
         args = entry.args or (
             [request()]
             if entry.unit.python
@@ -2292,11 +2429,12 @@ class App:
                     query.model,
                     query.place,
                     query.by_request,
-                    bool({USER, CRED} & query.marks),
+                    query.own or bool({USER, CRED} & query.marks),
                     query.governed,
                     query.asked,
                     query.model.rpartition("_")[2] in PEOPLE
                     and any(HANDLES.fullmatch(k.split("__")[0]) for k in query.keys),
+                    any(SHOWN.fullmatch(k.split("__")[0]) for k in query.keys),
                 )
                 noted.append((query, operation))
                 facts.operations.append(operation)
@@ -2338,7 +2476,9 @@ class App:
                 or query.asked
                 and not query.asked & likely
             )
-        facts.partial = bool(scoped) and not named
+        # Something on the way may check, and was not followed to its end.
+        facts.partial = bool(scoped) and not named or seen.maybe or seen.cut
+        facts.loose, facts.cut = entry.loose, seen.cut
         facts.handed, facts.matched = seen.handed, bool(seen.links)
         facts.signed |= seen.signed or entry.signed
         facts.role |= seen.role or entry.role
@@ -2459,7 +2599,62 @@ class App:
                 )
             )
         self.addresses(found)
+        self.apart(found, is_test)
         return found
+
+    def apart(self, found, is_test):
+        """Actions that no page uses, and controllers that are in no module of the app."""
+        actions, controllers = {}, {}
+        for entry, facts in zip(self.entries, found, strict=False):
+            if not facts.operations or facts.unsure:
+                continue
+            if entry.framework == "NestJS":
+                controllers.setdefault(entry.within.name, []).append(facts)
+            elif entry.method == "ACTION" and entry.unit.server:
+                actions.setdefault(entry.name, []).append(facts)
+        actions.pop("default", None)
+        modules, outside = {}, set()
+        for path, source in self.sources.items() if actions or controllers else ():
+            if not source.packed or path.endswith(".py") or is_test(path):
+                continue
+            text = zlib.decompress(source.packed)
+            if actions:
+                for name in actions.keys() & used_by_pages(path, text):
+                    del actions[name]
+            if not controllers:
+                continue
+            words = collections.Counter(WORD.findall(text))
+            if made := MODULE.findall(text):
+                modules[path] = {*made}, words
+            else:
+                outside |= {word for word, count in words.items() if count > 1}
+        names = {name for made, _ in modules.values() for name in made}
+        waiting = [n for n in names if n in outside] or [
+            n for n in names if n == b"AppModule"
+        ]
+        reached, listed = {*waiting}, outside
+        while waiting:
+            name = waiting.pop()
+            for made, words in modules.values():
+                if name in made:
+                    several = {word for word, count in words.items() if count > 1}
+                    listed |= several
+                    more = (names & several) - reached
+                    reached |= more
+                    waiting += more
+        if reached:
+            controllers = {
+                n: f for n, f in controllers.items() if n and n.encode() not in listed
+            }
+        else:
+            controllers = {}
+        for facts in (
+            f
+            for listed in (actions, controllers)
+            for group in listed.values()
+            for f in group
+        ):
+            facts.loose = True
 
     def late(self, limit=SECONDS):
         return time.process_time() - self.start > limit
@@ -2491,7 +2686,8 @@ class App:
             source.signs_in for source in self.sources.values()
         )
         signs_in = signs_in or any(f.signed or f.role or f.unsure for f in found)
-        return judge(found, self.flow.owned, signs_in, self.partly)
+        owned = self.flow.owned - self.others
+        return judge(found, owned, signs_in, self.partly, self.others)
 
     def function(self, entry):
         """The function that answers, inside its wrappers, and the file it is in."""
@@ -2508,6 +2704,24 @@ class App:
 
     script = (next, express, nest)
     python = (decorated, django)
+
+
+def used_by_pages(path, text):
+    """The names in a file that works in the browser, or that a page passes on."""
+    client = b"use client" in text[:400]
+    if not client and (
+        b"use server" in text[:200]
+        or path.endswith(".ts")
+        and not HOOK_FILE.search(path)
+    ):
+        return set()
+    # A page on the server that only calls the function does not make it an address.
+    page = PAGE_FILE.search(path) and not client and b"use server" not in text
+    return {
+        found[1].decode("ascii", "replace")
+        for found in USED.finditer(IMPORTED.sub(b"", text) if page else text)
+        if not (page and found[2])
+    }
 
 
 def first_text(node):

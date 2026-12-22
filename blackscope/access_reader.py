@@ -74,6 +74,12 @@ class Unit:
         return self.language == "python"
 
 
+# Types of an object that keeps the records of the class in its brackets.
+HOLDERS = frozenset(
+    "Repository EntityRepository MongoRepository TreeRepository Model PaginateModel".split()
+)
+
+
 class ScriptReader(Reader):
     def __init__(self, tokens):
         super().__init__(tokens)
@@ -103,6 +109,21 @@ class ScriptReader(Reader):
         if marks:
             self.marks[id(found)] = found, marks
         return found, before
+
+    def annotation(self, end):
+        """Repository<Order> keeps the name in it, as Index(Repository, Order)."""
+        start = self.i + 1
+        found = super().annotation(end)
+        if (
+            type(found) is Name
+            and found.name in HOLDERS
+            and self.what[start + 1] == "<"
+            and start + 1 in self.angles
+        ):
+            held = self.type_name(start + 2, self.angle_end(start + 1) - 1)
+            if held is not None:
+                return Index(found.line, found.column, found, held)
+        return found
 
     def named(self, i):
         """The name of the function that is declared at i, if it has one."""
