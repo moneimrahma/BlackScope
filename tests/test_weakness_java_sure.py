@@ -1,10 +1,16 @@
 """Which results of the Java flow are found, and which are only a question."""
 
+import time
 import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from blackscope import weakness_flow, weakness_java_flow, weakness_java_sure
+from blackscope import (
+    weakness_flow,
+    weakness_java,
+    weakness_java_flow,
+    weakness_java_sure,
+)
 from blackscope.weakness import Step, Weakness
 from tests.test_weakness_flow import found
 
@@ -172,6 +178,26 @@ class Sure(unittest.TestCase):
         self.assertEqual([row[0] for row in small], ["path-traversal"])
         with mock.patch.object(weakness_flow, "MANY", 0):
             self.assertEqual(self.route(body, more), small)
+
+    def test_the_time_of_the_preparation_counts(self):
+        """The scan stops a detector after a time and keeps nothing of it then."""
+        prepared, begun = [], []
+
+        def handlers(space):
+            prepared.append(time.process_time())
+            return ()
+
+        with (
+            mock.patch.object(weakness_java, "handlers", handlers),
+            mock.patch.object(
+                weakness_java_flow.Flow,
+                "run",
+                lambda flow: begun.append(flow.start) or [],
+            ),
+        ):
+            self.route("return null;")
+        self.assertTrue(begun)
+        self.assertLessEqual(begun[0], prepared[0])
 
     def test_methods_with_the_name_of_a_view(self):
         """In Python these answer a request. In Java they are methods like others."""
