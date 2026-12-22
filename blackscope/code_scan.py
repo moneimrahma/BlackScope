@@ -5,6 +5,7 @@ content for cryptography and for weaknesses, each file alone. Then what was lear
 from all files is judged together.
 """
 
+import pickle
 from collections import Counter
 
 from . import (
@@ -70,7 +71,22 @@ def examine(path, content, analyzer, detectors):
     if detectors:
         chosen = [weakness_registry.DETECTORS[number] for number in detectors]
         facts, problem = weakness_scan.examine(path, chosen, content)
+        # They stay packed until they are judged, which takes far less memory.
+        facts = {name: pickle.dumps(value, -1) for name, value in facts.items()}
     return analysis, result, facts, problem
+
+
+class _Packed:
+    """The facts of all files, by detector. They are opened when one asks for them."""
+
+    def __init__(self, held):
+        self.held, self.opened = held, {}
+
+    def get(self, name, _=None):
+        if name not in self.opened:
+            packed = self.held.get(name, {})
+            self.opened[name] = {p: workers.plain(d) for p, d in packed.items()}
+        return self.opened[name]
 
 
 def _batches(files, languages):
@@ -157,32 +173,39 @@ def _read(walk, jobs, progress):
     return outcome, facts, paths, languages
 
 
-def _judge(project, jobs):
-    """Let each detector judge the project in a process of its own."""
+def _judge(facts, paths, unread, jobs):
+    """Let each detector judge the project in a process of its own.
+
+    The one that lists the routes comes first, and the others get its list.
+    """
+    routes, found, failed, parts = None, [], [], {}
 
     def work(number):
-        found, failed = weakness_scan.judge(
-            project, [weakness_registry.DETECTORS[number]]
-        )
-        return found, failed, project.parts
+        detector = weakness_registry.DETECTORS[number]
+        project = weakness_scan.Project(_Packed(facts), paths, unread)
+        project._routes = routes
+        some, wrong = weakness_scan.judge(project, [detector])
+        listed = detector is weakness_registry.ROUTES and not wrong
+        return some, wrong, project.parts, project.routes if listed else None
 
-    found, failed = [], []
-    crypto_registry.guarded(lambda: project.routes, weakness_scan.CONNECT_SECONDS)
-    wanted = [
-        [(number,)]
-        for number, detector in enumerate(weakness_registry.DETECTORS)
-        if hasattr(detector, "connect")
-    ]
-    with workers.Crew(work, jobs) as crew:
-        for (number,), result in crew.results(wanted):
-            if result is None:
-                failed.append(weakness_registry.DETECTORS[number].NAME)
-                continue
-            found += result[0]
-            failed += result[1]
-            for path, reason in result[2].items():
-                project.partial(path, reason)
-    return found, failed
+    detectors = weakness_registry.DETECTORS
+    wanted = [n for n, d in enumerate(detectors) if hasattr(d, "connect")]
+    first = [n for n in wanted if detectors[n] is weakness_registry.ROUTES]
+    for numbers in (first, [n for n in wanted if n not in first]):
+        with workers.Crew(work, jobs) as crew:
+            for (number,), result in crew.results([(n,)] for n in numbers):
+                if result is None:
+                    failed.append(detectors[number].NAME)
+                    continue
+                found += result[0]
+                failed += result[1]
+                for path, reason in result[2].items():
+                    parts.setdefault(path, reason)
+                if result[3] is not None:
+                    routes = result[3]
+        if first and routes is None:
+            routes = ()  # Or every other detector would fail over them as well.
+    return found, failed, parts
 
 
 def scan(directory, *, private=None, left_out=None, jobs=1, progress=lambda text: None):
@@ -193,11 +216,9 @@ def scan(directory, *, private=None, left_out=None, jobs=1, progress=lambda text
     outcome, facts, paths, languages = _read(walk, jobs, progress)
     progress("Following values from file to file")
     unread = {entry["path"]: entry["reason"] for entry in walk.entries}
-    project = weakness_scan.Project(facts, paths, unread | outcome.problems)
-    found, failed = _judge(project, jobs)
-    del facts
+    found, failed, parts = _judge(facts, paths, unread | outcome.problems, jobs)
     stopping.check()
-    for path, reason in sorted(project.parts.items()):
+    for path, reason in sorted(parts.items()):
         outcome.problem(path, reason)
     outcome.count(walk, paths)
     results = weakness_scan.entries(found)
