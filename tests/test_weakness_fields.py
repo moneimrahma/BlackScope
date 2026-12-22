@@ -2467,5 +2467,68 @@ class Robust(Case):
         self.assertEqual(result["files"]["partly_examined"], 1)
 
 
+class Kept(Case):
+    """What is kept for later: one client for the server, one record for a request."""
+
+    def test_prisma_client_that_is_kept_between_reloads(self):
+        kept = """
+        import { PrismaClient } from "@prisma/client";
+        const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
+        export const db = globalForPrisma.prisma ?? new PrismaClient();
+        if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = db;
+        """
+        self.found(
+            {**NEXT, "lib/db.ts": kept},
+            "app/api/people/route.ts",
+            """
+            import { db } from "../../../lib/db";
+            export async function POST(request: Request) {
+              const data = await request.json();
+              await db.user.create({ data });
+              return Response.json({ ok: true });
+            }
+            """,
+            (DECIDES, "found", 4),
+        )
+
+    FLASK = """
+    import sqlite3
+    from functools import wraps
+    from flask import Flask, abort, g, jsonify, session
+    app = Flask(__name__)
+    SCHEMA = "CREATE TABLE members (id INTEGER, email TEXT, name TEXT, password_hash TEXT)"
+    def get_db():
+        if "db" not in g:
+            g.db = sqlite3.connect("a.db")
+        return g.db
+    def one(sql, args=()):
+        return get_db().execute(sql, args).fetchone()
+    def login_required(view):
+        @wraps(view)
+        def wrapped(*args, **kwargs):
+            member = one("SELECT COLUMNS FROM members WHERE id = ?", (session["id"],))
+            if member is None:
+                abort(401)
+            g.member = member
+            return view(*args, **kwargs)
+        return wrapped
+    @app.get("/me")
+    @login_required
+    def me():
+        return jsonify(dict(g.member))
+    @app.get("/name")
+    @login_required
+    def name():
+        return jsonify(name=g.member["name"], id=g.member_id)
+    """
+
+    def test_record_that_flask_keeps_for_a_request(self):
+        for columns, expected in (("*", ((EXPOSED, "found", 24),)), ("id, name", ())):
+            with self.subTest(columns):
+                self.found(
+                    {}, "app.py", self.FLASK.replace("COLUMNS", columns), *expected
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1061,7 +1061,10 @@ class Judge:
         guards = [(reader.read(t, frame), holds) for t, holds in does.guards]
         guards += context.guards
         self.payment(call, text, guards, context)
-        self.stores(call, what, guards, context)
+        # globalThis.prisma ?? new PrismaClient() is one of two, and either may store.
+        several = isinstance(what, Many) and what.kind == "any"
+        for one_of in what.items[:6] if several else (what,):
+            self.stores(replace(call, what=one_of), one_of, guards, context)
         self.log(call, text, path, body, does.line, context)
         self.answer(call, what, text, path, does.line, context)
         self.uploads.look(call, what, text, guards, context)

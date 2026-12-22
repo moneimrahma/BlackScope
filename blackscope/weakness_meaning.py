@@ -80,6 +80,7 @@ SAME = frozenset(
     "clone cast refresh reload fresh".split()
 )
 READS_BODY = frozenset(("json", "formData", "form", "text", "parseBody"))
+CONNECTION = re.compile(r"_*(?:db|database|conn|connection|cur|cursor|pool|engine)")
 PATH_WRITES = frozenset(("write_bytes", "write_text", "open"))
 # In JavaScript, req.data is the job of a queue or the answer of another server.
 PYTHON_ONLY = frozenset(
@@ -415,6 +416,7 @@ class Reader:
         self.end = time.process_time() + EACH_SECONDS
         self.results, self.stopped = {}, 0  # of functions, and how many were cut off
         self.modules, self.running = {}, set()
+        self.g, self.g_records = None, {}  # what Flask keeps for one request
         self.signs = {}  # {(id of a value, depth): (the value, its sign)}
         self.classes = {}
         self.declared, self.held = declared or {}, held or {}
@@ -855,11 +857,38 @@ class Reader:
                 return In(kind.get(name, "cookie"), frame.file, line)
         if base.name == "trpc.ctx" and name in ("session", "user", "auth", "userId"):
             return Session(name)
-        if base.name in ("flask_login.current_user", "flask.session", "flask.g"):
+        if base.name == "flask.g":
+            if CONNECTION.fullmatch(name):
+                return Of(base, name, line)
+            return self.in_g(name)
+        if base.name in ("flask_login.current_user", "flask.session"):
             return Session(name)
         if base.name == "flask_login.current_user" or base.name == "flask.current_user":
             return Session(name)
         return Lib(full)
+
+    def in_g(self, name):
+        """What g.name = ... keeps for one request: often the record of who signed in."""
+        if self.g is None:
+            self.g = {}
+            for path, values in self.values.items():
+                for body in values.bodies:
+                    for does in body.does:
+                        if does.kind == "set" and does.name and does.value:
+                            kept = self.read(does.value, self.module(path))
+                            if isinstance(kept, Lib) and kept.name == "flask.g":
+                                self.g.setdefault(does.name, []).append((path, does))
+        if name not in self.g_records:
+            self.g_records[name] = None  # g.a = g.a or ...
+            some = (
+                one(self.read(does.new, Frame(path)), Rec)
+                for path, does in self.g.get(name, ())[:8]
+            )
+            self.g_records[name] = next((rec for rec in some if rec), None)
+        rec = self.g_records[name]
+        if rec is None:
+            return Session(name)
+        return Session("", rec) if models.person(rec.model) else rec
 
     def member(self, base, name, line, frame):
         """A method, or a field that the class gives to its objects."""
