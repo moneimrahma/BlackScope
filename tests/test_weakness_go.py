@@ -645,10 +645,15 @@ class Checks(Go):
             client := &http.Client{Transport: &http.Transport{DialContext: dial}}
             client.Get(r.FormValue("a"))
             http.Get(r.FormValue("b"))
+            plain.Get(r.FormValue("c"))
+            transport := &http.Transport{DialContext: dial}
+            strict := &http.Client{Transport: transport}
+            strict.Get(r.FormValue("d"))
             """,
             ("ssrf", "found", 'http.Get(r.FormValue("b"))'),
+            ("ssrf", "found", 'plain.Get(r.FormValue("c"))'),
             imports="context errors net",
-            more=textwrap.dedent(more),
+            more=textwrap.dedent(more) + "\nvar plain = &http.Client{}\n",
         )
 
     def test_a_dialer_that_refuses_addresses(self):
@@ -702,6 +707,125 @@ class Checks(Go):
             imports="os",
             more=textwrap.dedent(more),
         )
+
+    def test_patterns_that_a_text_has_to_fit(self):
+        body = """
+            name := r.FormValue("a")
+            if TEST {
+            \treturn
+            }
+            os.Remove("files/" + name)
+        """
+        for pattern, good, sure in (
+            ("^[a-z0-9-]+$", True, True),
+            ("[a-z0-9]+", True, False),
+            ("^[a-z]+|x$", True, False),
+            ("^.*$", True, False),
+            (r"^[\w.-]+/[\w.-]+$", True, False),
+            (r"^[\w-]+\.txt$", True, True),
+            (r"^[\w/-]+$", True, False),
+            (r"^\w[\w/-]*$", True, True),
+            (r"[^\w-]", False, True),
+            (r"[^\w./-]", False, False),
+            (r"\.\.", False, True),
+            (r"^[a-z0-9-]+$", False, False),
+        ):
+            with self.subTest(pattern, good=good):
+                test = f"{'!' if good else ''}pattern.MatchString(name)"
+                self.handler(
+                    textwrap.dedent(body).replace("TEST", test),
+                    *(() if sure else (("path-traversal", "found", "os.Remove"),)),
+                    imports="os regexp",
+                    more=f"var pattern = regexp.MustCompile(`{pattern}`)",
+                )
+
+    def test_a_check_of_what_a_getter_gives(self):
+        self.handler(
+            """
+            cookie, err := r.Cookie("id")
+            if err != nil || !plain(cookie.Value) || !plain(r.FormValue("a")) {
+            \treturn
+            }
+            os.Remove("files/" + cookie.Value)
+            os.Remove("files/" + r.FormValue("a"))
+            os.Remove("files/" + r.FormValue("b"))
+            """,
+            ("path-traversal", "found", 'r.FormValue("b"))'),
+            imports="os",
+            more=textwrap.dedent("""
+                func plain(text string) bool {
+                \tfor i := range len(text) {
+                \t\tfits := text[i] >= 'a' && text[i] <= 'z'
+                \t\tif !fits {
+                \t\t\treturn false
+                \t\t}
+                \t}
+                \treturn true
+                }
+            """),
+        )
+
+    def test_a_list_that_a_loop_makes_anew(self):
+        body = """
+            names := strings.Split(r.FormValue("a"), ",")
+            for i, name := range names {
+            \tLOOP
+            }
+            for _, name := range names {
+            \tos.Remove("files/" + name)
+            }
+        """
+        found = "path-traversal", "found", 'os.Remove("files/" + name)'
+        for loop, sure in (
+            ("names[i] = filepath.Base(name)", True),
+            ("if i > 2 { continue }; names[i] = filepath.Base(name)", False),
+            ("if i > 2 { names[i] = filepath.Base(name) }", False),
+            ('if name == "" { names[i] = "x" } else { names[i] = "y" }', True),
+            ("names[0] = filepath.Base(name)", False),
+        ):
+            with self.subTest(loop):
+                self.handler(
+                    textwrap.dedent(body).replace("LOOP", loop),
+                    *(() if sure else (found,)),
+                    imports="os path/filepath strings",
+                )
+
+    def test_markup_whose_parts_are_escaped_by_their_kind(self):
+        more = """
+            func escaped(given []any) []any {
+            \tparts := slices.Clone(given)
+            \tfor i, part := range parts {
+            \t\tswitch part := part.(type) {
+            \t\tcase nil, int, template.HTML:
+            \t\tcase KIND:
+            \t\t\tparts[i] = template.HTMLEscapeString(part)
+            \t\tdefault:
+            \t\t\tDEFAULT
+            \t\t}
+            \t}
+            \treturn parts
+            }
+
+            func markup(text string, given ...any) template.HTML {
+            \treturn template.HTML(fmt.Sprintf(text, escaped(given)...))
+            }
+        """
+        more = textwrap.dedent(more).replace("KIND", "string")
+        rest = "parts[i] = template.HTMLEscapeString(fmt.Sprint(part))"
+        body = 'fmt.Fprint(w, markup("<b>%s</b>", r.FormValue("a")))'
+        for default, sure in ((rest, True), ("println(i)", False)):
+            text = more.replace("DEFAULT", default)
+            result = scan(
+                {
+                    "main.go": 'package main\n\nimport (\n\t"fmt"\n'
+                    '\t"html/template"\n\t"net/http"\n\t"slices"\n)\n'
+                    + text
+                    + "func show(w http.ResponseWriter, r *http.Request) {\n\t"
+                    + body
+                    + '\n}\n\nfunc main() {\n\thttp.HandleFunc("/", show)\n}\n'
+                }
+            )
+            self.assertEqual(not result["entries"], sure, result["entries"])
 
     def test_code_that_is_nested_too_deep(self):
         cases = "\n".join(f'case "{i}":\n\tb += "a"' for i in range(1500))
@@ -1567,10 +1691,11 @@ class Access(Go):
             LEAVE
         }""",
         )
-        self.check(
-            {"main.go": text.replace("LEAVE", ""), "auth/auth.go": AUTH},
-            ("missing-owner-check", "found", "main.go", 'WHERE id = $1",'),
-        )
+        for goes_on in ("", 'w.Write([]byte("no"))'):
+            self.check(
+                {"main.go": text.replace("LEAVE", goes_on), "auth/auth.go": AUTH},
+                ("missing-owner-check", "found", "main.go", 'WHERE id = $1",'),
+            )
         self.check({"main.go": text.replace("LEAVE", "return"), "auth/auth.go": AUTH})
 
 

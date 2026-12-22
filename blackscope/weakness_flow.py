@@ -9,6 +9,7 @@ with its own arguments, so two callers do not mix.
 import re
 import time
 from collections import defaultdict
+from dataclasses import replace
 from heapq import heappop, heappush
 from itertools import takewhile
 
@@ -91,6 +92,9 @@ VAGUE = "vague"
 THROUGH = "Can the input still do harm here, after all that happens to it on its way?"
 PARTNER = (
     "A signature or a secret is checked first. Can its holder be trusted with this?"
+)
+UNSURE = (
+    "There was no time to work this out a second time. Is the input checked on its way?"
 )
 CLIENT = "Is this compared with the addresses that the client registered?"
 LEADS = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#\\]+[/?#]")
@@ -318,7 +322,10 @@ class Flow:
             needed, before = self.behind_results(), self.found
             self.forget()
             if not self.settle([unit for unit in units if unit in needed]):
-                self.found = {**before, **self.found}
+                for key, one in before.items():
+                    question = one.question or UNSURE
+                    one = replace(one, certainty=CHECK, question=question)
+                    self.found.setdefault(key, one)
             elif done:
                 self.ask()
         return [self.found[key] for key in sorted(self.found, key=repr)]

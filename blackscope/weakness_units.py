@@ -1325,6 +1325,8 @@ class Body:
 
     def repeated(self, node):
         """request.args.get("next") as text. It gives the same each time."""
+        if again := getattr(node, "again", None):
+            return again
         if not isinstance(node, Call) or not isinstance(node.func, Attr):
             return None
         fixed = all(isinstance(item, Const) for item in node.args)
@@ -1347,6 +1349,10 @@ class Body:
         self.builder.note(unit, name, known(value), node)
 
     def store(self, target, value, node=None):
+        if self.repeats and (found := self.key(target)) and found[1]:
+            for same in self.repeats:
+                if same.startswith(found[0] + "."):
+                    self.env.pop(same, None)
         if isinstance(target, Typed):
             target = target.value or target
         if isinstance(target, Name):

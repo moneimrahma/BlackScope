@@ -23,7 +23,8 @@ GIVES = re.compile(
 )
 JUDGES = re.compile(
     r"(?i)valid|verif|allow|match|safe|permit|trust|check|local|relative|inside|within|"
-    r"legal|legit|internal|private|blocked|forbidden"
+    r"legal|legit|internal|private|blocked|forbidden|risky|"
+    r"(?:own|same|current).*(?:site|host|url|address|origin|domain)"
 )
 PRIVATE = frozenset(
     "IsPrivate IsLoopback IsLinkLocalUnicast IsGlobalUnicast IsUnspecified".split()
@@ -33,7 +34,7 @@ DIALS = frozenset("DialContext Dial Control ControlContext DialTLSContext".split
 # Where the name of a function says that it looks for something bad.
 AGAINST = re.compile(
     r"(?i)(?:^|_)(?:is|has|contains?|check|matches)?_?(?:private|internal|local(?!e)|"
-    r"loopback|reserved|block|bad|unsafe|invalid|forbid|denied|disallow|illegal|danger)"
+    r"loopback|reserved|block|bad|unsafe|invalid|forbid|denied|disallow|illegal|danger|risky)"
 )
 LOCAL = re.compile(r"(?i)local|internal")  # good for a path, and bad for an address
 GETS = tuple(f"net/http.{name}" for name in ("Get", "Head", "Post", "PostForm"))
@@ -161,13 +162,51 @@ class Checks:
     def several(function):
         """Whether a function has more than one client, so that a dialer may belong to
         another one than that which makes the request."""
-        clients = 0
+        clients = set()
         for node in walk(function.node.body or ()):
             if getattr(node, "name", "") == "DefaultClient":
                 return True
+            if (strip(node.type) or ())[1:2] != ("net/http.Client",):
+                continue
             if isinstance(node, go.Composite):
-                clients += (strip(node.type) or ())[1:2] == ("net/http.Client",)
-        return clients > 1
+                clients.add(node)
+            elif isinstance(node, (go.Ident, go.Select, go.Call)):
+                aim = node.aim
+                if isinstance(aim, tuple) and aim and isinstance(aim[0], Func):
+                    aim = aim[0]
+                if isinstance(aim, (Global, Func)):
+                    clients.add(aim)
+                elif isinstance(node, go.Select):
+                    clients.add(node.name)
+        return len(clients) > 1
+
+    def client(self, function, line):
+        """What makes the client of a request in this line, or None if that is not seen."""
+        made = {}  # {local variable: what it is made from}
+        for item in walk(function.node.body or ()):
+            if isinstance(item, go.Assign):
+                for target, value in zip(item.targets, item.values, strict=False):
+                    if isinstance(target, go.Ident) and isinstance(target.aim, int):
+                        made.setdefault(target.aim, []).append(value)
+        for node in walk(function.node.body or ()):
+            base = (
+                getattr(node.func, "base", None) if isinstance(node, go.Call) else None
+            )
+            if base is None or node.line != line:
+                continue
+            if (strip(base.type) or ())[1:2] != ("net/http.Client",):
+                continue
+            if isinstance(base.aim, Global):
+                return base.aim.node.values or None
+            if isinstance(base, go.Ident) and len(made.get(base.aim, ())) == 1:
+                found, seen = made[base.aim], {base.aim}
+                for value in found:  # and what the variables in it are made from
+                    for item in walk([value]):
+                        if isinstance(item, go.Ident) and item.aim not in seen:
+                            seen.add(item.aim)
+                            found += made.get(item.aim, ())
+                return found
+        return None
 
     def has_dialer(self, function):
         makers = [function]
@@ -181,7 +220,11 @@ class Checks:
                 and other.signature
                 and any((strip(k) or ())[1:2] == (own,) for k in other.signature[2])
             ][:5]
-        return any(self.dialer(one.node.body or (), 0, set()) for one in makers)
+        return any(
+            self.dialer(one.node.body or (), 0, set())
+            and (one is function or not self.several(one))
+            for one in makers
+        )
 
     def dialer(self, nodes, depth, seen):
         for node in walk(nodes):
@@ -258,6 +301,8 @@ def excused(flow, unit, site, sink):
         return False  # http.Get uses the client that all share
     checks = of(flow)
     function = checks.function(unit.id[0], site.line)
-    return (
-        function is not None and checks.dials(function) and not checks.several(function)
-    )
+    if function is None or not checks.dials(function):
+        return False
+    if (made := checks.client(function, site.line)) is not None:
+        return checks.dialer(made, 0, set())
+    return not checks.several(function)

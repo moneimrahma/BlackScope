@@ -6,6 +6,7 @@ and the method. A name with > in it has more in it that go_link has seen in the 
 
 import re
 
+from . import go_patterns
 from .go_checks import excused, proves
 from .weakness_rules import FOLDER, HOST, START, Clean, Guard, Rules, Sink, Source
 
@@ -403,11 +404,6 @@ def tables():
 ANY_PATH = Clean(frozenset(("path-traversal",)))
 NO_MARKUP = Clean(frozenset(("xss",)))
 NOT_INPUT = Clean()
-NO_SIGNS = Clean(
-    frozenset(
-        ("sql-injection", "command-injection", "xss", "code-injection", "segment")
-    )
-)
 ENCODED = Clean(frozenset(("path-traversal", "xss", "open-redirect", "ssrf")))
 TIDY = Clean(frozenset(("without dots",)))
 CLEANERS = {
@@ -435,10 +431,12 @@ CLEANERS = {
     "github.com/microcosm-cc/bluemonday.Policy.Sanitize": NO_MARKUP,
     "github.com/microcosm-cc/bluemonday.Policy.SanitizeBytes": NO_MARKUP,
     "github.com/microcosm-cc/bluemonday.Policy.SanitizeReader": NO_MARKUP,
-    "regexp.Regexp.ReplaceAllString>negated": NOT_INPUT,
-    "regexp.Regexp.ReplaceAllLiteralString>negated": NOT_INPUT,
-    "regexp.Regexp.ReplaceAllString>listed": NO_SIGNS,
-    "regexp.Regexp.ReplaceAllLiteralString>listed": NO_SIGNS,
+    **{
+        f"regexp.Regexp.{name}>{code}": Clean(rules)
+        for name in ("ReplaceAllString", "ReplaceAllLiteralString")
+        for code, rules in go_patterns.named().items()
+        if rules
+    },
     "github.com/gorilla/feeds.Feed.ToRss": NO_MARKUP,
     "github.com/gorilla/feeds.Feed.ToAtom": NO_MARKUP,
     "github.com/gorilla/feeds.Feed.ToJSON": NO_MARKUP,
@@ -476,8 +474,17 @@ GUARDS = {
     "strings.Contains>..": Guard(FOR_PATHS, 0, False),
     "strings.ContainsAny": Guard(FOR_PATHS, 0, False),
     "slices.Contains": Guard(arg=1),
-    "regexp.Regexp.MatchString": Guard(arg=0),
-    "regexp.MatchString": Guard(arg=1),
+    **{
+        f"{name}>{'' if holds else 'not '}{code}": Guard(rules, number, holds)
+        for number, name in enumerate(
+            ("regexp.Regexp.MatchString", "regexp.MatchString")
+        )
+        for holds in (True, False)
+        for code, rules in go_patterns.named().items()
+    },
+    # The pattern comes from somewhere else.
+    "regexp.Regexp.MatchString>unknown": Guard(frozenset(("vague",)), 0, True),
+    "regexp.MatchString>unknown": Guard(frozenset(("vague",)), 1, True),
 }
 DROPS = frozenset(
     (

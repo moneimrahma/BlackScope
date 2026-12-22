@@ -228,7 +228,8 @@ class Trial:
             return self.statements(node.body, known, kept)
         if isinstance(node, go.Assign):
             for target, value in zip(node.targets, node.values, strict=False):
-                if isinstance(target, go.Ident) and strip(target.type) in SIGN:
+                kind = strip(target.type)
+                if isinstance(target, go.Ident) and kind in (*SIGN, ("basic", "bool")):
                     if isinstance(target.aim, int):
                         known[target.aim] = self.value(value, known)
                 elif isinstance(target, go.Index) and mentions(target.base, self.given):
@@ -298,6 +299,8 @@ def looped(node, given):
     """(statements, variables that hold the sign, those that hold its place) of a loop
     over each sign of the text, or None."""
     if isinstance(node, go.Range):
+        if node.base.aim == ("builtin.len",) and mentions(node.base.args, given):
+            return node.body, [], {node.targets[0].aim} if node.targets else set()
         if strip(node.base.type) not in TEXT or not mentions(node.base, given):
             return None
         if sliced(node.base):

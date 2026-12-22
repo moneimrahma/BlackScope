@@ -9,7 +9,7 @@ json.Unmarshal(data, &x) the tree says x = json.Unmarshal(data).
 import posixpath
 import re
 
-from . import go_routes, go_types
+from . import go_patterns, go_routes, go_types
 from . import go_syntax as go
 from .crypto_analysis import BROKEN
 from .crypto_flow import (
@@ -31,7 +31,7 @@ from .crypto_flow import (
     Table,
     Typed,
 )
-from .go_rules import vague
+from .go_rules import SOURCES, vague
 from .go_signs import fixed
 from .go_types import BASIC, Func, Global, strip
 from .weakness_code import Aimed, Code, Compare, Logic, Not, Results
@@ -159,8 +159,12 @@ CHANGES_TEXT = re.compile(
     r"(?:Remove|Strip|Trim|Normali[sz]e|Unescape|Decode|Substr|Pad|Collapse)(?![a-z])|"
     r"(?:To|As)(?:String|Text|Camel|Snake|Title)\w{0,8}$"
 )
-LISTED = re.compile(r"\(?\[\^(?:\\[-\w.*@#$: ]|[-\w.*@#$: ])+\][+*]?\)?$")
-NEGATED = re.compile(r"\(?\[\^[^\]./<>'\"\x60]+\][+*]?\)?$|\\W\+?$")
+SAFE = frozenset(("html/template.HTML", "html/template.HTMLAttr"))
+# Methods that give the same value for the same request each time.
+STEADY = frozenset(
+    "FormValue PostFormValue PathValue Param Query PostForm GetHeader QueryParam Params "
+    "URLParam ByName".split()
+)
 MARKUP = re.compile(r"<(?:!doctype|/?[a-z][a-z0-9]*[\s>/])", re.I)
 TEMPLATES = {
     "text/template.Template.Execute": 1,
@@ -288,6 +292,23 @@ def full(kind):
     return kind[1] if kind and kind[0] == "named" else None
 
 
+def same(base, name, args):
+    """A name for a field or a getter of base, which gives the same each time."""
+    if not all(isinstance(arg, Const) for arg in args):
+        return None
+    path = [f"{name}({', '.join(repr(arg.value) for arg in args)})"]
+    while isinstance(base, Attr):
+        path.append(base.name)
+        base = base.base
+    if isinstance(base, Aimed) and base.again:
+        path.append(base.again)
+    elif isinstance(base, Name):
+        path.append(base.name)
+    else:
+        return None
+    return ".".join(reversed(path))
+
+
 class Lower:
     """One function."""
 
@@ -295,6 +316,8 @@ class Lower:
         self.world, self.current = known, function
         self.pending, self.results, self.fails = [], [], []
         self.later = set()  # local variables that are a position, but never the first
+        self.given = set()  # numbers of parameters
+        self.renews = {}  # {(list, place): the list that a loop makes of it}
         self.once = {}  # {number of a local variable: what it was made from}
         self.page = page(function.node.body or ()) if function else None
         self.held, self.open = (
@@ -328,6 +351,7 @@ class Lower:
                 found.append((f"_{index}#", self.parameter(shape.line, "", 0, kind)[1]))
                 continue
             found.append(self.parameter(shape.line, name, number, kind))
+            self.given.add(number)
             number += 1
         return found, number
 
@@ -429,6 +453,8 @@ class Lower:
             return Name(node.line, 1, "_")
         found = self.expression(node, plain=False)
         if isinstance(node, go.Index) and isinstance(found, Index):
+            if new := self.renews.get((node.base.aim, getattr(node.keys[0], "aim", 0))):
+                return Index(node.line, 1, Name(node.line, 1, new))
             if getattr(node.keys[0], "aim", None) in self.later:
                 found.key = Const(node.line, 1, "+1")
         return found
@@ -500,8 +526,55 @@ class Lower:
         first += self.shared(t.aim for t in node.targets if isinstance(t, go.Ident))
         if node.targets and self.leaves_first(node.targets[0], node.body):
             self.later.add(node.targets[0].aim)
+        old = node.base.aim if isinstance(node.base, go.Ident) else None
+        new = None
+        if isinstance(base, Name) and node.targets and old not in self.given:
+            aims = old, node.targets[0].aim
+            if all(isinstance(aim, int) for aim in aims):
+                if self.written(node.body, aims):
+                    new = self.renews[aims] = f"{base.name} anew"
         body = [*first, *self.block(node.body)]
-        return self.scoped(node.line, [Block(*place, body, loop=True)])
+        if new is None:
+            return self.scoped(node.line, [Block(*place, body, loop=True)])
+        # After the loop there is nothing left of what was in the list before.
+        name = Name(*place, new)
+        first = Assign(*place, name, Group(*place), declares=True)
+        last = Assign(*place, base, name)
+        loop = Block(*place, body, loop=True)
+        return [first, *self.scoped(node.line, [loop]), last]
+
+    def written(self, nodes, aims):
+        """for i, v := range list { list[i] = clean(v) }: whether every way through these
+        statements puts something new into the list."""
+        for node in nodes or ():
+            if isinstance(node, go.Assign) and node.operator == "=":
+                for target in node.targets:
+                    if isinstance(target, go.Index) and len(target.keys) == 1:
+                        if (target.base.aim, target.keys[0].aim) == aims:
+                            return True
+            elif isinstance(node, go.Body):
+                if self.written(node.body, aims):
+                    return True
+            elif isinstance(node, go.If) and node.orelse:
+                if all(self.written(some, aims) for some in (node.body, node.orelse)):
+                    return True
+            elif isinstance(node, go.TypeSwitch):
+                kinds = node.kinds or [()] * len(node.cases)
+                if any(shapes is None for shapes, _ in node.cases) and all(
+                    self.written(body, aims)
+                    or some
+                    and all(
+                        getattr(shape, "name", "") == "nil"
+                        or self.plain(kind)
+                        or full(kind) in SAFE
+                        for shape, kind in zip(shapes, some, strict=True)
+                    )
+                    for (shapes, body), some in zip(node.cases, kinds, strict=True)
+                ):
+                    return True
+            if any(isinstance(item, go.Jump) for item in go_routes.walk([node])):
+                return False
+        return False
 
     @staticmethod
     def leaves_first(target, body):
@@ -761,7 +834,8 @@ class Lower:
             # a request, and the rules know it by that name.
             name = self.deep(node)
             called = attr if name == aim[0] else Name(*place, name)
-            return Aimed(*place, called, [], {}, (Target(None, name),))
+            again = same(base, node.name, ())
+            return Aimed(*place, called, [], {}, (Target(None, name),), again)
         return attr
 
     @staticmethod
@@ -906,7 +980,11 @@ class Lower:
         if (data := TEMPLATES.get(name.partition(">")[0])) and len(args) > data:
             # A template can show every part of what it gets.
             args[data] = Join(*place, "text", [args[data]])
-        call = Aimed(*place, called, args, {}, (Target(None, name),))
+        again = None
+        if f"{name}()" in SOURCES and name.rpartition(".")[2] in STEADY:
+            again = same(args[0], name, args[1:]) if base is None and args else None
+            again = again or same(base, name, args)
+        call = Aimed(*place, called, args, {}, (Target(None, name),), again)
         position = FILLS.get(name.partition(">")[0])
         if position is None or position >= len(args):
             return call
@@ -986,9 +1064,13 @@ class Lower:
                 return f"{name}>{self.page or 'net/http.ResponseWriter'}"
         if name.startswith("regexp.Regexp.ReplaceAll"):
             text = self.pattern(node.func.base)
-            if NEGATED.match(text):
-                return f"{name}>negated"
-            return f"{name}>listed" if LISTED.match(text) else name
+            return f"{name}>{go_patterns.code(go_patterns.removed(text))}"
+        if name in ("regexp.Regexp.MatchString", "regexp.MatchString"):
+            given = node.args[0] if name == "regexp.MatchString" else node.func.base
+            known = go_patterns.proven(self.pattern(given))
+            if known is None:
+                return f"{name}>unknown"
+            return f"{name}>{'' if known[1] else 'not '}{go_patterns.code(known[0])}"
         if name in SEGMENTS:
             if self.world.wide is False:
                 self.world.wide = wide(self.world)
@@ -1051,19 +1133,17 @@ class Lower:
             return "folder" if text.endswith("/") else "open"
         return "bare"
 
-    @staticmethod
-    def pattern(node):
+    def pattern(self, node):
         """The text of a regular expression that is compiled once."""
-        aim = getattr(node, "aim", None)
-        if isinstance(aim, Global) and aim.index < len(aim.node.values):
-            node = aim.node.values[aim.index]
-        if (
-            isinstance(node, go.Call)
-            and node.args
-            and isinstance(node.args[0], go.Text)
-        ):
-            return node.args[0].value or ""
-        return ""
+        for _ in range(4):
+            aim = getattr(node, "aim", None)
+            if isinstance(aim, Global) and aim.index < len(aim.node.values):
+                node = aim.node.values[aim.index]
+            elif isinstance(node, go.Ident) and aim in self.once:
+                node = self.once[aim]
+            elif isinstance(node, go.Call) and node.args:
+                node = node.args[0]
+        return node.value or "" if isinstance(node, go.Text) else ""
 
     def x_Index(self, node):
         if isinstance(node.aim, tuple) and isinstance(node.aim[0], Func):
@@ -1210,7 +1290,7 @@ def page(body):
             waiting += node
         elif isinstance(node, go.Node):
             if isinstance(node, go.Call) and len(node.args) == 2:
-                first, second = node.args
+                first, second = map(fixed, node.args)
                 named = isinstance(first, go.Text) and isinstance(node.func, go.Select)
                 if named and node.func.name in ("Set", "Add", "Header"):
                     if (first.value or "").lower() == "content-type":

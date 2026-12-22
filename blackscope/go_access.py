@@ -80,6 +80,8 @@ WEAK = frozenset("user users auth authenticated login session token jwt signed".
 WRITES_LOG = frozenset(
     "log logger logging slog zap logrus print printf println".split()
 )
+HOLDERS = frozenset(("context.Context", "net/http.Request"))
+LEAVES = frozenset("abort panic fatal fatalf exit goexit".split())
 REFUSES = frozenset(
     "unauthorized forbidden unauthenticated unauthorised notauthorized accessdenied "
     "permissiondenied notloggedin".split()
@@ -489,8 +491,7 @@ class Body:
         self.block(node.first)
         labels = self.labels(node.test)
         said = self.said([*node.first, node.test])
-        if self.matters(node):
-            self.compared(node.test, node)
+        self.compared(node.test, node)
         self.tests.append((labels, said))
         fixed = self.fixed(node.test)
         if fixed is not False:
@@ -500,10 +501,23 @@ class Body:
         self.tests.pop()
 
     @staticmethod
-    def matters(node):
-        """Whether anything else than a line in a log depends on a test."""
+    def matters(node, same):
+        """Whether a test keeps others away. same: whether the body is for the case that
+        both sides are the same. An answer is written in the other case as well, and the
+        function goes on behind it."""
         for item in go_routes.walk([node.body, node.orelse]):
-            if isinstance(item, (go.Return, go.Jump, go.Assign, go.If)):
+            if isinstance(item, (go.Return, go.Jump)):
+                return True
+            if isinstance(item, go.Assign):
+                kinds = [strip(target.type) for target in item.targets]
+                none = any(getattr(v, "name", "") == "nil" for v in item.values)
+                if none or {("basic", "bool"), ("basic", "error")} & set(kinds):
+                    return True  # it is remembered for later
+            if isinstance(item, go.Call):
+                if tokens(getattr(item.func, "name", "") or "") & LEAVES:
+                    return True
+        for item in go_routes.walk(node.body if same else node.orelse):
+            if isinstance(item, go.Assign):
                 return True
             if isinstance(item, go.Call):
                 base = getattr(getattr(item.func, "base", None), "name", "")
@@ -541,8 +555,11 @@ class Body:
 
     def compared(self, test, node):
         """The signed-in user is compared with a record or with what was asked for."""
+        turned = isinstance(test, go.Unary) and test.operator == "!"
         for item in go_routes.walk([test]):
             if isinstance(item, go.Binary) and item.operator in ("==", "!="):
+                if not self.matters(node, (item.operator == "==") != turned):
+                    continue
                 left, right = (self.labels(i) for i in item.items[:2])
                 for one, other, there in (
                     (left, right, item.items[1]),
@@ -750,7 +767,12 @@ class Body:
             near |= tokens(self.function.name)
         if isinstance(node.func, go.Select):
             near |= tokens(getattr(node.func.base, "name", "") or "")
-        if ADDRESS in given and LIMITS & near:
+        # A context may hold the address as well, and much else.
+        addressed = any(
+            ADDRESS in labels and (strip(arg.type) or ("", ""))[1] not in HOLDERS
+            for arg, labels in zip(node.args, args, strict=False)
+        )
+        if addressed and LIMITS & near:
             self.seen.addresses.append((self.place(node), "forwarded"))
         if CHECKS & tokens(name) and any(
             ROLES & tokens(getattr(arg, "name", "") or "") for arg in node.args

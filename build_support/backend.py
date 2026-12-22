@@ -84,6 +84,7 @@ MODULES = {
         "go_link",
         "go_routes",
         "go_rules",
+        "go_patterns",
         "go_signs",
         "go_syntax",
         "go_types",
