@@ -94,7 +94,7 @@ WEAK = frozenset(
 SPOKEN = re.compile(r"(?i)pass|token|secret|user|e-?mail|key")
 LOCAL = re.compile(
     r"(?i)localhost|127\.[0-9.]+|0\.0\.0\.0|\[?::1\]?|host\.docker\.internal|"
-    r"(?:.*\.)?(?:example|test|invalid|local|localhost|internal|lan|svc)|(?:.*\.)?example\.(?:com|org|net)"
+    r"(?:.*\.)?(?:example|test|invalid|local|localhost)|(?:.*\.)?example\.(?:com|org|net)"
 )
 # The usual first choice, which is mostly a default that a person replaces.
 COMMON = re.compile(r"(?i).*(?:pass|pswd|pwd|admin|user|demo|agent).*")

@@ -155,6 +155,7 @@ class Secrets(Case):
             ("app.ts", 'const PLACEHOLDER_TOKEN = "@RANDOM@";'),
             (".env.production", 'REACT_APP_MAPS_API_KEY="@RANDOM@"'),
             ("de.json", '{"hint": "https://name:api-token@203.0.113.7/"}'),
+            ("app.ts", "function f(token: string | symbol = 'item') {}"),
             ("app.ts", 'const APPS_CHALLENGE_TOKEN = "@RANDOM@";'),
             (
                 "app.ts",
@@ -214,6 +215,8 @@ class Secrets(Case):
     def test_a_password_in_an_address_is_a_question(self):
         text = "postgres://shop:" + "q8Zt3Lm9Xc@203.0.113.7/x"
         self.one(f'x("{text}")', "secret.address-with-password", "check")
+        text = text.replace("203.0.113.7", "db.shop.internal")
+        self.one(f'x("{text}")', "secret.address-with-password", "check")
 
     def test_formats_that_are_public_or_samples(self):
         for text in (
@@ -230,6 +233,7 @@ class Secrets(Case):
     def test_private_key(self):
         self.one(f"{BEGIN}\n{BODY}\n", "secret.private-key", "check", "server.pem")
         self.silent(f'x.startsWith("{BEGIN}")')
+        self.one(f"{BEGIN}\n{BODY}\n", "secret.private-key", "check", "deploy/id_rsa")
 
     def test_a_private_key_that_a_form_shows_is_a_question(self):
         text = f'const keyPlaceholder =\n  "{BEGIN}\\n{BODY}";'
@@ -530,6 +534,26 @@ class Settings(Case):
         ):
             with self.subTest(text=text):
                 self.one(text, "random", path=path)
+        for path, text in (
+            ("a.ts", "const sessionToken = () => Math.random().toString(36);"),
+            ("a.ts", "function resetToken() { return `${Math.random()}`; }"),
+            (
+                "a.py",
+                "import random\ndef invite_token():\n    return str(random.random())",
+            ),
+            (
+                "a.py",
+                "import random\ndef session_token():\n    n = random.random()\n    return str(n)",
+            ),
+            (
+                "a.py",
+                "import random\ncode = str(random.randint(1, 9))\nuser.verification_code = code",
+            ),
+        ):
+            with self.subTest(text=text):
+                self.one(text, "random", path=path)
+        self.silent("function resetToken() { return wait(Math.random()); }")
+        self.silent("function resetToken() { return { delay: Math.random() }; }")
         self.one("const token = `t-${Math.random()}`;", "random", "check")
         self.silent("const colour = Math.random();")
         self.silent("function makeIdForToken() { return Math.random(); }")

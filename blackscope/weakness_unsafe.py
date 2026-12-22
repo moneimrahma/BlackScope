@@ -172,6 +172,9 @@ WEAK_DRAW = re.compile(
     r"random\.(?:random|randint|randrange|choice|choices|sample|getrandbits|uniform|shuffle|randbytes)"
     r"|numpy\.random\.\w+|Math\.random"
 )
+CONVERTS = frozenset(
+    "str String int Number parseInt floor ceil round trunc join format from f hex".split()
+)
 LOOKS_UP = frozenset(
     "includes has test match indexOf some find endsWith startsWith exec every get search "
     "fullmatch endswith startswith".split()
@@ -241,6 +244,7 @@ class Look:
         self.reached, self.tables, self.facts = {}, {}, {}
         self.wanted, self.exempt = {}, False
         self.inside = None  # the function that is looked at
+        self.inside_name = ""  # its own name, or that of the variable it is put into
         self.lines, self.accepted, self.sent = text.split("\n"), {}, {}
         self.around, self.guarded = [], False
         self.loosened, self.optional, self.held = False, False, {}
@@ -582,6 +586,7 @@ class Look:
                 self.named(name, value)
         elif isinstance(node, Return):
             self.returned(node)
+            self.given_back(node)
             self.children(node)
         elif isinstance(node, Attr):
             self.attribute(node)
@@ -609,7 +614,14 @@ class Look:
     def function(self, node):
         for name, default in node.parameters:
             if default is not None:
-                self.hold(name, default, fallback=True)
+                # token = "item" is about a kind of token, not about a secret one.
+                text = self.fixed(default)
+                if (
+                    secrets.meaning(name) != "key"
+                    or isinstance(text, str)
+                    and secrets.real(text, "key")
+                ):
+                    self.hold(name, default, fallback=True)
                 self.visit(default)
         around, self.around = self.around, []
         names = [name for name in (node.name, around[-1] if around else "") if name]
@@ -618,9 +630,11 @@ class Look:
         )
         self.around = [maker] if maker else []
         outer, self.inside = self.inside, node
+        outer_name, self.inside_name = self.inside_name, names[0] if names else ""
         for item in node.body:
             self.visit(item)
         self.around, self.inside = around, outer
+        self.inside_name = outer_name
 
     def live(self, nodes):
         """Whether a condition asks where the program runs."""
@@ -1723,26 +1737,37 @@ class Look:
 
     def drawn_name(self, node):
         """A name that got a random number earlier and now becomes a token."""
-        value = self.single(node.name)
-        if value is None or self.test or not self.around:
-            return
-        inner = [value]
-        for _ in range(3):
-            if not inner or not isinstance(inner[0], (Call, Attr, Join)):
-                return
-            if isinstance(inner[0], Call) and WEAK_DRAW.fullmatch(
-                self.dotted(inner[0].func)
-            ):
-                self.drawn(inner[0])
-                return
-            first = inner[0]
-            inner = [
-                first.func
-                if isinstance(first, Call)
-                else first.base
-                if isinstance(first, Attr)
-                else first.items[0]
-            ]
+        if self.around and not self.test and self.single(node.name) is not None:
+            for draw in self.once(("draws", node.name), lambda: self.draws(node)):
+                self.drawn(draw)
+
+    def draws(self, node):
+        """The random numbers that a value is made of, not those that a call only gets."""
+        found, waiting, names, left = [], [node], set(), 300
+        while waiting and len(names) < MAX_FOLLOWED and left:
+            node, left = waiting.pop(), left - 1
+            if isinstance(node, Name) and node.name not in names:
+                names.add(node.name)
+                waiting.append(self.single(node.name))
+            elif isinstance(node, Call):
+                if WEAK_DRAW.fullmatch(self.dotted(node.func)):
+                    found.append(node)
+                    continue
+                waiting.append(getattr(node.func, "base", None))
+                if name_of(node.func) in CONVERTS:
+                    waiting += node.args
+            elif node is not None and not isinstance(node, (Name, Table, Function)):
+                waiting += children(node)
+        return found
+
+    def given_back(self, node):
+        """reset_token() returns the number, so the function says what it is for."""
+        name = getattr(self.inside, "name", None) or self.inside_name
+        if name and node.value is not None and not self.test:
+            around, self.around = self.around, [name]
+            for draw in self.draws(node.value):
+                self.drawn(draw)
+            self.around = around
 
     def drawn(self, node):
         if any(SHOWS & set(secrets.words(name)) for name in self.around):
@@ -1850,7 +1875,9 @@ class Look:
         )
 
 
-NEAR = re.compile(r"10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.|169\.254\.")
+NEAR = re.compile(
+    r"10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.|169\.254\.|.*\.(?:internal|lan|svc)$"
+)
 STARTS_WITH = ("startsWith", "startswith")
 PEER = ("getPeerCertificate", "getPeerX509Certificate", "fingerprint256", "authorized")
 WEB = {"http://", "https://"}
@@ -1952,6 +1979,8 @@ def wants(path, head):
     name = path.rpartition("/")[2].lower()
     if b"\0" in head or LISTS.fullmatch(path):
         return False
+    if secrets.PRIVATE.match(head[:200].decode("latin-1").lstrip()):
+        return True  # id_rsa and others without an ending
     if name in (".gitignore", "dockerfile") or name.startswith((".env", "dockerfile.")):
         return True
     ending = name.rpartition(".")[2] if "." in name else ""
