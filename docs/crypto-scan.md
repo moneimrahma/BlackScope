@@ -193,6 +193,8 @@ A weak value **can be reported although it is not used** when:
   the loop skips.
 - a value passes through a chain of several functions and objects before it is used. An
   earlier setting can be reported, even if your code replaced it at the start of the chain.
+- two values go through the same helper function, such as one that trims a name. What the
+  helper returns can stand for both of them.
 - a value is shared by the whole file. A function sets it and then calls another function
   that sets it again. The earlier value can be reported.
 - a JavaScript class adds its own defaults to the options it gets, as in
