@@ -12,7 +12,7 @@ from blackscope import (
     weakness_scan,
 )
 from blackscope.crypto_flow import Assign, Const, Function, Group, Name, Return
-from blackscope.weakness_code import Aimed, Code
+from blackscope.weakness_code import Aimed, Code, Results
 
 
 def found(files):
@@ -136,6 +136,22 @@ class Python(unittest.TestCase):
                     len(found({"app.py": text, "helper.py": helper})), expected
                 )
 
+    def test_a_tuple_is_never_false(self):
+        self.check(
+            FLASK
+            + """def known(v):
+    if v in ("a", "b"):
+        return v, True
+    return v, False
+@app.route('/x')
+def x():
+    q = request.args['q']
+    if known(q):
+        os.system(q)
+""",
+            ("command-injection", "app.py", 12),
+        )
+
     def test_fastapi_and_django(self):
         self.check(
             {
@@ -208,7 +224,7 @@ class Linked(unittest.TestCase):
                 ),
                 call(3, run, Name(3, 1, "x")),
             ]
-            pair = Group(4, 1, [call(4, ask), Const(4, 1, True)])
+            pair = Results(4, 1, [call(4, ask), Const(4, 1, True)])
             trees = {
                 "a.toy": [Function(1, 1, "main", [], first)],
                 "b.toy": [Function(1, 1, "read", [], [Return(4, 1, pair)])],
