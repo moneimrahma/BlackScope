@@ -55,7 +55,9 @@ profile asks for is a question.
 One result stands for one package version in one lock file, with all its advisories
 together. It names the lowest version outside every known range and whether that is a
 small update or a new main version. If the files show it, it also says that only
-development needs the package, and whether the project asks for it itself.
+development needs the package, and whether the project asks for it itself. If not, it names
+the package that the project asks for and that brings this one in. Update that one first:
+it often allows only one version of the packages it needs.
 
 - An advisory is about the package. Whether your code uses the weak part is not checked.
 - It is a question, not a finding, if the project patches the package, if it came from Git
