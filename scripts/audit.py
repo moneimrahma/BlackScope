@@ -26,9 +26,9 @@ SECRET = re.compile(
 DEMO_DIGEST = "8b0764a9da5fc5b3ccfd7377f7ba94d34114f0173ffec08dbf98ee10ab257a18"
 EXAMPLE_REPORTS = Path("examples/reports")
 EXAMPLE_DIGESTS = {
-    "code-check-brief.txt": "347d7bd20346b62a5b6c423d162a4b42de3c7ad1b475ba7c7169beb115b0a6d5",
-    "code-check.json": "15d3876f16197821ff58c14f4367da8f1dd9062316747e0f032a3d6ab15e1b5c",
-    "code-check.md": "e6663d6d7c626d210a2b56359f7ea0e9004cedfc33416e861b44f20ba1d2fa79",
+    "code-check-brief.txt": "067985288c426cfa1ec2daa92b4e0c91e6cc3a42214ca53679b836bfbbb9fe69",
+    "code-check.json": "41b18df458d46b74c0188b94aba1a7fd7981aff5c4b9eda476a16da9c0b14192",
+    "code-check.md": "5027d7ab6feb3f91aeab15c74cdd9e8d093212d6f848a475d17a6c71632f43f9",
     "code-check.txt": "16596bb5c902fd8f1021e5acea86a0ae942ef968122dab742f9c6589fabf5b68",
     "configuration-review.json": "3ceca4b9df8653520294ad5cdbcf2e9d4e22633723c207c4160c409b539ae303",
     "configuration-review.md": "059ea1f8abfd63ddfff98c84d40b403caa02b65e08c292ae9a7f275197370894",
