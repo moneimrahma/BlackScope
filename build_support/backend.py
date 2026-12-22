@@ -35,6 +35,8 @@ MODULES = {
         "crypto_go",
         "crypto_go_reader",
         "crypto_java",
+        "crypto_java_rules",
+        "crypto_java_syntax",
         "crypto_javascript",
         "crypto_python",
         "crypto_recommend",
