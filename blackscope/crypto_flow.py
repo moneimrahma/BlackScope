@@ -1776,7 +1776,8 @@ class Flow:
             return value
         self._changed()
         self._affect(local, node, passed)
-        return self._results(local.result, local, node, passed)
+        value = self._here_only(local.result, local, node, passed)
+        return self._results(value, local, node, passed)
 
     def _short(self, local, passed):
         """Follow a function that only gets a field with the object it is for."""
