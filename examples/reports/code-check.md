@@ -93,7 +93,7 @@ Sources: nist-sp-800-63b, nist-sha-1, rfc-6149, rfc-6150, rfc-6151, rfc-7914, rf
 
 ### Step 3: Use a hybrid post-quantum key exchange in TLS
 
-Equal rank with step 4 and 5. The order among them says nothing.
+Equal rank with steps 4 and 5. The order among them says nothing.
 
 **Found:** ECDH and RSA in 2 places in 1 file \(nginx\).
 
@@ -131,7 +131,7 @@ Sources: nist-fips-203, nist-ir-8547, rfc-10024, openssl-3.5, nginx-ssl, listed 
 
 ### Step 4: Keep the hybrid first and plan the end of the classical fallback
 
-Equal rank with step 3 and 5. The order among them says nothing.
+Equal rank with steps 3 and 5. The order among them says nothing.
 
 **Found:** X25519 in 1 place in 1 file \(JavaScript and TypeScript\).
 
@@ -165,7 +165,7 @@ Sources: nist-fips-203, nist-ir-8547, rfc-10024, rfc-10042, nginx-ssl, listed at
 
 ### Step 5: Use a hybrid with ML-KEM for encryption and key agreement in your code
 
-Equal rank with step 3 and 4. The order among them says nothing.
+Equal rank with steps 3 and 4. The order among them says nothing.
 
 **Found:** RSA in 1 place in 1 file \(JavaScript and TypeScript\).
 
@@ -183,6 +183,7 @@ Equal rank with step 3 and 4. The order among them says nothing.
 - The protocol: ML-KEM is not a drop-in for RSA encryption or Diffie-Hellman. The receiver publishes a key, the sender gets a shared secret and a ciphertext, and sends the ciphertext along.
 - Sizes: a public key of ML-KEM-768 has 1184 bytes and its ciphertext 1088. RSA with 2048 bits has 256. Check columns, headers and message limits.
 - Everybody who sends to this key needs the new public key.
+- If the same key also signs, make a separate key for signatures and plan that change as its own step.
 
 **Do not:**
 
@@ -200,7 +201,7 @@ Equal rank with step 3 and 4. The order among them says nothing.
 
 - src/notes.ts, line 9: RSA
 
-Sources: nist-fips-203, nist-ir-8547, nist-sp-800-227, rfc-9936, draft-hpke-pq, node-crypto, node-webcrypto, listed at the end.
+Sources: nist-fips-203, nist-ir-8547, nist-sp-800-227, nist-sp-800-57, rfc-9936, draft-hpke-pq, node-crypto, node-webcrypto, listed at the end.
 
 ### Step 6: Prepare signed tokens with ML-DSA
 
@@ -378,6 +379,7 @@ Worth a look, but not results, because no use or no algorithm was visible.
 - nist-fips-205: NIST FIPS 205, SLH-DSA. Final, August 2024, https://csrc.nist.gov/pubs/fips/205/final, checked 2026-12-22
 - nist-ir-8547: NIST IR 8547, transition to post-quantum standards. Final, October 2026, https://csrc.nist.gov/pubs/ir/8547/final, checked 2026-12-22
 - nist-sp-800-227: NIST SP 800-227, use of key encapsulation. Final, September 2025, https://csrc.nist.gov/pubs/sp/800/227/final, checked 2026-12-22
+- nist-sp-800-57: NIST SP 800-57 part 1 revision 5, key management. Final, May 2020, https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final, checked 2026-12-22
 - nist-sp-800-63b: NIST SP 800-63B-4, passwords and authentication. Final, 2025, https://pages.nist.gov/800-63-4/sp800-63b.html, checked 2026-12-22
 - nist-sha-1: NIST retires SHA-1. News, December 2022, https://www.nist.gov/news-events/news/2022/12/nist-retires-sha-1-cryptographic-algorithm, checked 2026-12-22
 - rfc-6149: RFC 6149, MD2 to historic status. March 2011, https://www.rfc-editor.org/rfc/rfc6149, checked 2026-12-22

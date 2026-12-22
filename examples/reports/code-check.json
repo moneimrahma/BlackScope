@@ -661,7 +661,8 @@
         "Stored data: decrypt it with the old key, encrypt it again in the new way, then remove the old copies, also in backups. Copies that somebody else already took cannot be repaired.",
         "The protocol: ML-KEM is not a drop-in for RSA encryption or Diffie-Hellman. The receiver publishes a key, the sender gets a shared secret and a ciphertext, and sends the ciphertext along.",
         "Sizes: a public key of ML-KEM-768 has 1184 bytes and its ciphertext 1088. RSA with 2048 bits has 256. Check columns, headers and message limits.",
-        "Everybody who sends to this key needs the new public key."
+        "Everybody who sends to this key needs the new public key.",
+        "If the same key also signs, make a separate key for signatures and plan that change as its own step."
       ],
       "avoid": [
         "Do not write your own version of an algorithm or of the step that joins two keys. Use a maintained library.",
@@ -686,6 +687,7 @@
         "nist-fips-203",
         "nist-ir-8547",
         "nist-sp-800-227",
+        "nist-sp-800-57",
         "rfc-9936",
         "draft-hpke-pq",
         "node-crypto",
@@ -846,6 +848,12 @@
       "id": "nist-sp-800-227",
       "title": "NIST SP 800-227, use of key encapsulation. Final, September 2025",
       "url": "https://csrc.nist.gov/pubs/sp/800/227/final"
+    },
+    {
+      "checked": "2026-12-22",
+      "id": "nist-sp-800-57",
+      "title": "NIST SP 800-57 part 1 revision 5, key management. Final, May 2020",
+      "url": "https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final"
     },
     {
       "checked": "2026-12-22",
