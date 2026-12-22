@@ -606,7 +606,10 @@ class Flow:
 
     def _attribute(self, node):
         base = self.type if self._own(node.base) else self.value(node.base)
-        return merged(*(self._field(b, node.name, node) for b in options(base)))
+        value = merged(*(self._field(b, node.name, node) for b in options(base)))
+        if isinstance(value, Many) and isinstance(base, Many) and base.picked:
+            return replace(value, picked=True)
+        return value
 
     def _field(self, base, name, node):
         if isinstance(base, Ref):
@@ -753,7 +756,7 @@ class Flow:
                 if isinstance(start, Local):
                     self._given(start, args, named, node)
                 for name, value in named.items():
-                    option.names[name] = merged(option.names.get(name), value)
+                    option.names[name] = merged(value, option.names.get(name))
                 results.append(option)
         self.picking = outer
         for value, item in [

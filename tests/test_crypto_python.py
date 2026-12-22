@@ -235,6 +235,17 @@ curve.exchange(ec.ECDH(), peer)
             [(3, "openssl-program"), (4, "openssl-program")],
         )
 
+    def test_10_a_table_of_modules_gives_one_unknown_item(self):
+        found, entries, _, _ = scan(
+            """
+            from Crypto.Hash import MD5, SHA256
+            T = {"a": MD5, "b": SHA256}
+            T[x].new(b"")
+            """
+        )
+        self.assertEqual(found, [(4, "unknown", ["unknown"], "unknown")])
+        self.assertIn("MD5, SHA-2", entries[0]["note"])
+
     def test_a_used_field_is_no_hint(self):
         found, _, hints, _ = scan(
             """
