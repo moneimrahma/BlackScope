@@ -290,6 +290,7 @@ SINKS = {
     "django.template.Template": runs("django.Template", TEMPLATE, 1336),
     "open": path("python.open", 0, "file"),
     "io.open": path("python.open", 0, "file"),
+    "*.open_file": path("open_file"),
     "codecs.open": path("python.open", 0, "filename"),
     "aiofiles.open": path("aiofiles.open"),
     **{

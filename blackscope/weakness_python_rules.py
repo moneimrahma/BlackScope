@@ -11,6 +11,7 @@ from .weakness_python_calls import (
     SINKS,
     page,
 )
+from .weakness_python_files import ALL, FETCHED, LISTED, STORES
 from .weakness_python_objects import OBJECTS, apart, excused, member, settles, starts
 from .weakness_rules import Rules, Source
 
@@ -29,15 +30,16 @@ TOOL = Source("Input: argument of a tool that a model calls", "tool")
 # is stored as well, and so are addresses that somebody saved to be opened.
 KEPT = frozenset(("path-traversal", "open-redirect"))
 STORED = Source("Input: value from a stored record", "stored", KEPT)
-LISTED = Source(
-    "Input: name inside an archive or a bucket",
+# What a middleware puts into each request: records of whoever uses the page.
+THEIRS = Source(
+    STORED.what,
     "stored",
-    frozenset(
-        (
-            *("ssrf", "xss", "open-redirect", "sql-injection", "command-injection"),
-            *("code-injection", "unsafe-deserialization"),
-        )
-    ),
+    frozenset(("ssrf", "sql-injection", "command-injection", "code-injection")) | KEPT,
+)
+MADE = Source(STORED.what, "stored", ALL)
+OWNERS = (
+    *("event", "organizer", "organization", "tenant", "team", "site", "user"),
+    *("project", "workspace", "account", "company", "customer", "shop"),
 )
 DJANGO = {
     "GET": QUERY,
@@ -49,6 +51,8 @@ DJANGO = {
     "META": HEADER,
     "COOKIES": COOKIE,
     "FILES": NAMED,
+    **dict.fromkeys(OWNERS, THEIRS),
+    **{f"{name}.{key}": MADE for name in OWNERS for key in ("id", "pk", "slug")},
 }
 FLASK = {
     "args": QUERY,
@@ -151,6 +155,8 @@ SOURCES = {
     **{f"flask_wtf.file.{n}().data": FILE for n in ("FileField", "MultipleFileField")},
     "~form.text": FIELD,
     "~record.text": STORED,
+    "~bucket.list()": LISTED,
+    "~store.download()": FETCHED,
     **{f"~sql.{n}()": STORED for n in ("fetchall", "fetchone", "fetchmany")},
     "zipfile.ZipFile().namelist()": LISTED,
     "zipfile.ZipFile().infolist()": LISTED,
@@ -288,7 +294,7 @@ RULES = Rules(
             "sqlalchemy.ext.asyncio.AsyncSession",
         )
     ),
-    special={**SPECIAL, **OBJECTS},
+    special={**SPECIAL, **OBJECTS, **STORES},
     assigned=ASSIGNED,
     starts=starts,
     member=member,
