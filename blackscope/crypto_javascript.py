@@ -88,6 +88,7 @@ class JavaScriptFlow(Flow):
         self.relevant = False  # whether a name or call has to do with known libraries
         self.whole = False  # whether a call takes several possible objects together
         self.others = {}  # places that write the same field of an object
+        self.setters = {}  # where a function writes a setting, by its name
         self.exact = True  # whether every statement stands where the file has it
         self.unreached = False  # after a statement that always goes somewhere else
 
@@ -235,24 +236,42 @@ class JavaScriptFlow(Flow):
         group[id(by)] = by
         self.others[id(by)] = group
 
+    def _affect(self, local, node, passed):
+        """A setting that a called function writes stays where the file writes it."""
+        rows = {id(o): o for v in passed.values() for o in options(v)}
+        rows = [o.values for o in rows.values() if isinstance(o, Rows)]
+        self.steps += len(rows)
+        before = [{k: v[1] for k, v in r.items() if k in TLS_SETTINGS} for r in rows]
+        super()._affect(local, node, passed)
+        for row, places in zip(rows, before, strict=True):
+            for name in TLS_SETTINGS.keys() & row.keys():
+                if row[name][1] is node:
+                    place = places.get(name) or self.setters.get((local, name), node)
+                    row[name] = row[name][0], place
+
     def places_of(self, value, place):
         """What each place gives to a field that is written at several of them."""
         group = self.others.get(id(place), {})
         self.settled.update(group, (id(place),))
         self.steps += len(group)
-        found = []
+        found, left = [], [*options(value)]
         for other in group.values():
             known = options(self.settings.get(id(other), (None,))[0])
             known = [plain(option) for option in known]
             now = [option for option in options(value) if plain(option) in known]
             if now:
                 found.append((merged(*now), other))
+                left = [option for option in left if option not in now]
+        if left and id(place) not in self.settings:
+            # A call set it, and nothing shows where the file writes it.
+            found.append((merged(*left), place))
         return found or [(value, place)]
 
     def _store(self, target, value, node):
         if isinstance(target, Attr) and target.name in TLS_SETTINGS:
             self.relevant = True
             self.settings[id(target)] = value, target
+            self.setters[self.current, target.name] = target
             base = target.base
             if isinstance(base, Name) or (
                 isinstance(base, Attr) and isinstance(base.base, Name)
