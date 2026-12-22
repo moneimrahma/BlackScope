@@ -24,6 +24,7 @@ from . import (
 from .crypto_analysis import COMPLEX, FAILED
 from .weakness import CHECK, FOUND, Step, Weakness
 from .weakness_meaning import (
+    MAX_EACH,
     REPLIES,
     UNKNOWN_SCHEMA,
     Cls,
@@ -67,6 +68,7 @@ NAME = "fields"
 MAX_DEPTH = 6
 MAX_SECONDS = 40  # of the 60 that a detector has, after which it would lose everything
 MAX_WALKS = 4_000  # for one function and all that it calls
+MAX_AGAIN = 1_000_000  # steps for a function whose first share was not enough
 ROUTE_CALLS = frozenset("get post put patch delete all route use options head".split())
 ROUTE_DECORATORS = re.compile(
     r"(?:.*\.)?(?:route|get|post|put|patch|delete|Get|Post|Put|Patch|Delete|All|api_view"
@@ -85,12 +87,18 @@ ADMIN_VALUE = re.compile(
     r"(?i).*(?:admin|owner|staff|moderator|superuser|root|manager).*"
 )
 SIGNED = re.compile(
-    r"\b(?:auth|authenticated?|authentication|login|logged|signed|jwt|token|session|protect"
+    r"\b(?:auth|authenticated?|authentication|login|logged|signed|sign in|jwt|token|session|protect"
     r"|protected|verify user|current user|guard|require user|passport|clerk|bearer)\b"
 )
 VALIDATES = re.compile(r"\b(?:validat\w*|schema|celebrate|zod|joi|check schema|dto)\b")
 # loginValidator and authLimiter stop nobody who is not signed in.
 NO_GATE = re.compile(r"\b(?:validat\w*|schema|limit\w*|rate|throttle|slow down)\b")
+# Middleware of packages that says nothing about who may come in
+HARMLESS = re.compile(
+    r"\b(?:json|urlencoded|raw|text|cors|helmet|compression|morgan|logger|log|multer|upload\w*"
+    r"|single|array|fields|file|files|image|images|static|cookies?|body|parser|parse|cache"
+    r"|csrf|csurf|async|handler|form|formidable|captcha|recaptcha|i18n|proxy|timeout|swagger)\b"
+)
 NO_CHECK = re.compile(
     r"(?i)(?:.*\.)?(?:isnan|isfinite|isinteger|isarray|isempty|typeof|length|len|bool"
     r"|boolean|isinstance|isemail|parsefloat|parseint|number|string|trim|json|log|error"
@@ -98,6 +106,10 @@ NO_CHECK = re.compile(
 )
 FREE = re.compile(
     r"(?i)donat|\btips?\b|tipping|contribut|pledge|top.?up|deposit|fund|sponsor|gift"
+)
+# Somebody names a price, and somebody else says yes or no.
+OFFERED = re.compile(
+    r"(?i)offer|quote|quotation|proposal|proposed|negotiat|\bbids?\b|budget"
 )
 COUNT = re.compile(
     r"(?:.* )?(?:quantity|qty|count|number|seats?|nights?|days|hours|months|units?|pieces"
@@ -137,6 +149,9 @@ LOGS = re.compile(
     r"(?:console\.(?:log|info|warn|error|debug|dir|table)|print|pprint(?:\.pprint)?"
     r"|(?:.*\.)?(?:_?logger|logging|log|logs|winston|pino|getLogger|get_logger)\.(?:log|info|warn|warning|error"
     r"|debug|exception|critical|trace|verbose))"
+)
+PASSWORD = re.compile(
+    r"(?:.* )?(?:password|passwd|pwd|passcode)(?: (?:confirm.*|again))?"
 )
 SIGNS = re.compile(
     r"(?:.*\.)?(?:jwt\.sign|jsonwebtoken\.sign|jwt\.encode|signToken|jose\.jwt\.encode)"
@@ -193,6 +208,7 @@ RETURNS_QUESTION = (
 LOGGED = "A stored record is written to the log with private fields in it"
 LOGGED_SENT = "A password or token that a visitor sent is written to the log"
 LOGGED_NEW = "A new sign-in token is written to the log"
+LOGGED_QUESTION = "Can this value hold a password or token, and who can read this log?"
 LOGGED_KEY = "A secret from the settings of the server is written to the log"
 
 
@@ -222,6 +238,7 @@ class Context:
     guards: tuple = ()  # what was tested before this function was called
     open: bool = False  # a schema was seen that lets other fields through as well
     before: frozenset = frozenset()  # names of the body that the server set itself
+    unsure: bool = False  # something in front of the handler could not be read
 
     def but(self, **changes):
         values = {name: getattr(self, name) for name in self.__slots__}
@@ -279,6 +296,7 @@ class Judge:
         declared = {p: f.declared for p, f in facts.items() if f.declared}
         held = {p: f.held for p, f in facts.items() if f.held}
         self.reader = Reader(project, self.values, self.models, declared, held)
+        self.reader.proves = self.proves
         self.found, self.seen, self.walks = {}, set(), 0
         self.handlers, self.files = {}, {}
         self.setters = {}  # {(file, number of the function): names of the body}
@@ -305,12 +323,20 @@ class Judge:
             if not body.inner
         ]
         # What a request reaches comes first, in case that the time is not enough.
-        for path, body in sorted(bodies, key=lambda found: not self.reached(*found)):
-            self.begin()
-            if not self.reader.cut:
-                self.trying(path, self.start, path, body)
-            if self.reader.cut or self.walks > MAX_WALKS:
-                self.project.partial(path, COMPLEX)
+        bodies.sort(key=lambda found: not self.reached(*found))
+        # Functions with much to follow come again, when all others had their turn.
+        for each, last in ((MAX_EACH, False), (MAX_AGAIN, True)):
+            waiting = []
+            self.seen.clear()  # A call that was cut short is followed again.
+            for path, body in bodies:
+                self.begin(each)
+                if not self.reader.cut:
+                    self.trying(path, self.start, path, body)
+                if self.walks > MAX_WALKS or self.reader.cut and last:
+                    self.project.partial(path, COMPLEX)
+                elif self.reader.cut:
+                    waiting.append((path, body))
+            bodies = waiting
         self.end = None
         self.begin()
         self.finish_logs()
@@ -335,9 +361,9 @@ class Judge:
         if self.reader.cut:
             self.project.partial(path, COMPLEX)
 
-    def begin(self):
+    def begin(self, each=MAX_EACH):
         """Every function gets its own share, so that one cannot use up everything."""
-        self.reader.fresh()
+        self.reader.fresh(each)
         if self.end is not None and time.process_time() > self.end:
             self.reader.cut = True
         self.walks = 0
@@ -508,12 +534,15 @@ class Judge:
             label=str(pattern),
             before=self.set_by(front, path, frame),
         )
+        for item in flat if what[2] == "use" else flat[:-1]:
+            self.in_front(item, context, what[2] == "use")
         earlier = self.front.setdefault(router, [])
         for prefix, more in earlier:
             if str(pattern).startswith(prefix):
                 context.admin = context.admin or more.admin
                 context.signed = context.signed or more.signed
                 context.before = context.before | more.before
+                context.unsure = context.unsure or more.unsure
         if what[2] == "use":
             found = False
             for item in flat:
@@ -546,6 +575,55 @@ class Judge:
                 self.merge(
                     self.handlers, (function.file, function.body.number), context, path
                 )
+
+    def in_front(self, item, context, every):
+        """What one middleware lets through: only who is signed in, or has a right."""
+        function = self.function(item)
+        if function is not None:
+            signed, admin = self.lets_in(function)
+            context.signed = context.signed or signed
+            context.admin = context.admin or admin
+            return
+        text = dotted(item) or ""
+        if every and not text.startswith("."):
+            return  # app.use(...) of a package is hardly ever about rights.
+        text = self.called(item)
+        if not any(
+            known.search(text) for known in (HARMLESS, SIGNED, NO_GATE, VALIDATES)
+        ):
+            context.unsure = True
+
+    def lets_in(self, function):
+        """(only who is signed in, only who has a right) for a middleware or decorator.
+
+        Both have to hold on every way on, which is next() or the decorated function.
+        """
+        body, inside = function.body, self.values[function.file].bodies
+        goes_on = {("param", body.number, i) for i, _ in enumerate(body.parameters)}
+        names = [name for name, _ in body.parameters]
+        python = self.values[function.file].language == weakness_code.PYTHON
+        if python:
+            goes_on = {("param", body.number, 0)}
+        elif "next" in names:
+            goes_on = {("param", body.number, names.index("next"))}
+        else:
+            return False, False
+        frame = Frame(function.file, function.frame, function.this)
+        ways = [
+            does.guards
+            for other in (inside[body.number :] if python else (body,))
+            for does in other.does
+            if does.kind == "call" and does.value[1] in goes_on
+            if python or not leaves_with_error(does.value[2])
+        ]
+        if not ways:
+            return False, False
+        admin = all(
+            any(self.proves(self.reader.read(t, frame), h) for t, h in way)
+            for way in ways
+        )
+        signed = all(any(somebody(t, h) for t, h in way) for way in ways)
+        return signed or admin, admin
 
     def set_by(self, front, path, frame):
         """The names of the body that the middleware in front of a handler sets."""
@@ -662,6 +740,7 @@ class Judge:
             context.signed = context.signed and old.signed
             context.checked = context.checked and old.checked
             context.before = context.before & old.before
+            context.unsure = context.unsure or old.unsure
             context.schema = context.schema or old.schema
             context.open = context.open or old.open
         if path is not None:
@@ -699,6 +778,7 @@ class Judge:
                 context.admin = context.admin or more.admin
                 context.signed = context.signed or more.signed
                 context.before = context.before | more.before
+                context.unsure = context.unsure or more.unsure
         parts = words(path.replace("/", " ")).split()
         context.admin = (
             context.admin or "admin" in parts or "seed" in parts or "scripts" in parts
@@ -722,6 +802,11 @@ class Judge:
         context.admin = context.admin or bool(ADMIN.search(names))
         context.signed = context.signed or bool(SIGNED.search(names))
         routed = any(ROUTE_DECORATORS.fullmatch(p) for p in plain if p)
+        for mark in marks if python else ():
+            if (function := one(mark, Fun)) is not None:
+                signed, admin = self.lets_in(function)
+                context.signed = context.signed or signed
+                context.admin = context.admin or admin
         context.handler = context.handler or routed
         server = values.directive == "use server" and body.exported or body.server
         if body.exported and body.name in NEXT_HANDLERS | PAGE_DATA:
@@ -1009,6 +1094,8 @@ class Judge:
     @staticmethod
     def role_name(meaning, alone=False):
         """user.isAdmin, and unless it stands alone also user.role."""
+        if isinstance(meaning, Many) and meaning.kind == "any":
+            return all(Judge.role_name(item, alone) for item in meaning.items)
         if isinstance(meaning, FieldOf):
             if protects(meaning.name, meaning.rec.model.name) != ROLE:
                 return False
@@ -1061,7 +1148,10 @@ class Judge:
         guards = [(reader.read(t, frame), holds) for t, holds in does.guards]
         guards += context.guards
         self.payment(call, text, guards, context)
-        self.stores(call, what, guards, context)
+        # globalThis.prisma ?? new PrismaClient() is one of two, and either may store.
+        several = isinstance(what, Many) and what.kind == "any"
+        for one_of in what.items[:6] if several else (what,):
+            self.stores(replace(call, what=one_of), one_of, guards, context)
         self.log(call, text, path, body, does.line, context)
         self.answer(call, what, text, path, does.line, context)
         self.uploads.look(call, what, text, guards, context)
@@ -1306,7 +1396,8 @@ class Judge:
         first = prices[0]
         if self.held(first, guards):
             return
-        unclear = known or context.admin
+        # Without a stored price the visitor may be meant to choose the amount.
+        unclear = known or context.admin or not self.priced
         self.add(
             "client-decides",
             call.file,
@@ -1539,6 +1630,8 @@ class Judge:
             certainty, what, question = FOUND, WHOLE, None
             if context.open:
                 certainty, question = CHECK, OPEN_QUESTION
+            elif not person(model) and MONEY not in reasons or context.unsure:
+                certainty, question = CHECK, WHOLE_QUESTION
         elif typed and not context.checked:
             certainty, what, question, strong = (
                 CHECK,
@@ -1549,9 +1642,13 @@ class Judge:
         elif strong or reasons.get(OWNER) and not named:
             if whole.allow == UNKNOWN_SCHEMA or loose:
                 return
+            if not strong and op == "update":
+                return  # Who may change a record can give it away.
             strong = strong or reasons[OWNER]
-            certainty = FOUND if self.signed(context) else CHECK
-            what, question = WHOLE, WHOLE_QUESTION if certainty == CHECK else None
+            certainty, what, question = CHECK, WHOLE, WHOLE_QUESTION
+            if any(one(fields.get(name), Session) for name in reasons.get(OWNER, ())):
+                # {ownerId: user.id, ...body}: the body wins over the server.
+                certainty, question = FOUND, None
         elif (
             not model.fields
             and not named
@@ -1658,10 +1755,6 @@ class Judge:
             if text.startswith("stripe") and self.from_payment(fields):
                 return
             certainty = CHECK
-            if re.search(r"credit|balance|is |has |quota", text) and (
-                person(model) or HOLDS_VALUE.search(words(model.name))
-            ):
-                certainty = FOUND
         elif why == OWNER:
             if op != "create" or not re.fullmatch(
                 r"(?:user|owner|author|creator|customer|buyer|created by)(?: (?:id|uid))?",
@@ -1672,12 +1765,13 @@ class Judge:
                 return
             if any(isinstance(i, Session) for v in fields.values() for i in leaves(v)):
                 return  # The other person of a pair, such as somebody to follow
-            certainty = FOUND if self.signed(context) else CHECK
+            certainty = CHECK
         elif why == STATE:
             if words(first.last) != text and not text.startswith(("is ", "payment")):
                 return
             certainty = CHECK
-        if whole_schema(first) or settled:
+        offered = why == MONEY and OFFERED.search(f"{model.name} {name}")
+        if whole_schema(first) or settled or context.unsure or offered:
             certainty = CHECK
         if why == MONEY and re.search(r"\b(?:cart|basket)", words(model.name)):
             certainty = CHECK  # The order that follows may count again.
@@ -1946,8 +2040,9 @@ class Judge:
             unclear = unclear or all(TOKEN_HASH.fullmatch(words(n)) for n in strong)
             if not strong and (single or not person(rec.model)):
                 continue
-            # Who runs a database or a mail server may be shown its password.
-            unclear = unclear or not someone and (context.admin or self.signed(context))
+            # Who runs a database or a mail server may be shown its password, and a
+            # check in front of the route is not always seen.
+            unclear = unclear or not someone
             certainty = FOUND if strong and not unclear else CHECK
             shown = ", ".join(sorted(strong or names)[:4])
             here = context.but(
@@ -2047,40 +2142,45 @@ class Judge:
         }:
             return  # Run by hand, by those who know the data
         api = "console.log" if text.startswith("console") else "log"
+        # Only what the function itself has in hand is sure to be what it writes.
+        near = context.entry in (None, (path, body.number))
         for value in (*call.args, *(v for k, v in call.named.items() if k)):
             plain = []
             for rec, names, single in self.secrets(value):
                 if path.endswith(".py") and not single and not rec.plain:
                     continue  # print(user) shows what __str__ gives, not the fields.
                 strong = [n for n in names if NEVER_SHOWN.fullmatch(words(n))]
-                if strong or single:
-                    shown = ", ".join(sorted(strong or names)[:4])
+                if strong and "*" not in rec.drop:
+                    shown = ", ".join(sorted(strong)[:4])
+                    sure = near and person(rec.model)
                     self.add(
                         "private-data-exposed",
                         path,
                         line,
-                        FOUND,
+                        FOUND if sure else CHECK,
                         LOGGED,
                         api,
                         context,
                         end="Written to the log",
+                        question=None if sure else LOGGED_QUESTION,
                         subject=f"{rec.model.name}: {shown}",
                         cwe=532,
                     )
             items = leaves(value) if not isinstance(value, Lit) else plain
             for item in items:
                 if isinstance(item, In) and item.kind in ("body", "query"):
-                    self.logged.append((item, path, line, api, context))
+                    self.logged.append((item, path, line, api, context, near))
                 elif isinstance(item, Res) and SIGNS.fullmatch(dotted(item) or ""):
                     self.add(
                         "private-data-exposed",
                         path,
                         line,
-                        FOUND,
+                        FOUND if near else CHECK,
                         LOGGED_NEW,
                         api,
                         context,
                         end="Written to the log",
+                        question=None if near else LOGGED_QUESTION,
                         cwe=532,
                     )
                 elif isinstance(item, Lib) and (match := ENV.fullmatch(item.name)):
@@ -2109,15 +2209,17 @@ class Judge:
 
     def finish_logs(self):
         """A logged body counts if its handler reads a password or token from it."""
-        for sent, path, line, api, context in self.logged:
-            last = sent.last if sent.path else ""
+        for sent, path, line, api, context, near in self.logged:
+            last = words(sent.last) if sent.path else ""
             secret = protects(last) == SECRET if last else False
+            sure = near and (not last or bool(PASSWORD.fullmatch(last)))
             if not secret and not sent.path:
                 first, last_line = self.span(context.entry)
                 secret = (
                     any(
-                        file == sent.file and first <= line_ <= last_line
-                        for file, line_ in self.reader.touched
+                        (file, label) == (sent.file, sent.label)
+                        and first <= line_ <= last_line
+                        for file, line_, label in self.reader.touched
                     )
                     or isinstance(sent.allow, dict)
                     and any(
@@ -2129,11 +2231,12 @@ class Judge:
                     "private-data-exposed",
                     path,
                     line,
-                    FOUND,
+                    FOUND if sure else CHECK,
                     LOGGED_SENT,
                     api,
                     context,
                     origin=sent,
+                    question=None if sure else LOGGED_QUESTION,
                     end="Written to the log",
                     cwe=532,
                 )
@@ -2147,6 +2250,14 @@ def within_guards(some, more):
 def dotted_value(value):
     """The last name of an expression."""
     return value[2] if value and value[0] == "attr" else value and value[1]
+
+
+def leaves_with_error(args):
+    """Whether next(...) goes to what answers with an error and not to the handler."""
+    first = args[0] if args else None
+    if not first:
+        return False
+    return first[0] == "call" or bool(ERRORS.search(spelled(first)))
 
 
 def somebody(test, holds, level=0):
@@ -2169,13 +2280,15 @@ def somebody(test, holds, level=0):
                 return False
             # user !== null, or user.role === "admin", which nobody else can be
             there = holds != (fixed[0] is None)
-            return there and any(somebody(i, True, level + 1) for i in items)
+            some = [i for i in items if i and i[0] != "lit"]
+            return there and any(somebody(i, True, level + 1) for i in some)
         return False
     return holds and bool(strings([test]) & {"user", "session", "userId", "auth"})
 
 
 # What a record has that keeps the access to another service.
 OUTSIDE = re.compile(r"(?:.* )?(?:client (?:id|secret)|(?:access|refresh) token)")
+ERRORS = re.compile(r"\b(?:e|ex|err|errors?|exception)\b")
 TESTED = "a private name"
 RIGHTS_CHECK = re.compile(
     r"\b(?:permissions?|authori[sz]e|require (?:user|auth|role))\b"

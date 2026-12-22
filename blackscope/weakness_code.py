@@ -95,6 +95,11 @@ class Spread(Node):
 
 
 @dataclass(slots=True, eq=False)
+class Pairs(Spread):
+    """**value in a call of Python."""
+
+
+@dataclass(slots=True, eq=False)
 class Listing(Node):
     """A comprehension. body sets the names, items are what it collects."""
 
@@ -293,6 +298,8 @@ class Plainer(ast.NodeTransformer):
         if name == "Literal":
             return node.value
         node = self.generic_visit(node)
+        if name == "Mapped":  # a column of SQLAlchemy
+            return node.slice
         inner = getattr(node.slice, "attr", getattr(node.slice, "id", ""))
         if name in LISTS and inner in ("int", "float", "bool", "UUID", "Literal"):
             return node.slice
@@ -301,6 +308,10 @@ class Plainer(ast.NodeTransformer):
 
 class Rest(str):
     """The name of a parameter that takes all further arguments."""
+
+
+class More(str):
+    """The name of a parameter that takes all further named arguments."""
 
 
 class Yield(Other):
@@ -318,6 +329,27 @@ class PythonReader(crypto_python.Reader):
         if isinstance(annotation, (ast.Subscript, ast.BinOp)):
             annotation = Plainer().visit(annotation)
         return super().typed(annotation, value)
+
+    def _Assert(self, node):
+        """if not x: raise"""
+        words = {k: getattr(node, k) for k in node._attributes}
+        wrong = ast.UnaryOp(ast.Not(), node.test, **words)
+        end = ast.Raise(node.msg, None, **words)
+        return self.read(ast.If(wrong, [end], [], **words))
+
+    def _AnnAssign(self, node):
+        """name: Annotated[str, Field(pattern="[a-z]+")] says it like = Field(...)."""
+        kind = node.annotation
+        if isinstance(kind, ast.Subscript) and isinstance(kind.slice, ast.Tuple):
+            if node.value is None or isinstance(node.value, ast.Constant):
+                for mark in kind.slice.elts[1:]:
+                    if isinstance(mark, ast.Call) and any(
+                        k.arg in ("pattern", "regex") for k in mark.keywords
+                    ):
+                        value = self.typed(kind, self.read(mark))
+                        target = self.read(node.target)
+                        return Assign(target=target, value=value, keeps=True)
+        return super()._AnnAssign(node)
 
     def filled(self, node):
         """total: ClassVar[int] = 5 is not set by the constructor, nor is _x in a model."""
@@ -342,12 +374,12 @@ class PythonReader(crypto_python.Reader):
             names = [name for name, _ in found]
             more = found.pop(names.index(args.vararg.arg))
             found.insert(names.index(args.kwonlyargs[0].arg), more)
+        kinds = {}
         if args.vararg:
-            return [
-                (Rest(name) if name == args.vararg.arg else name, default)
-                for name, default in found
-            ]
-        return found
+            kinds[args.vararg.arg] = Rest
+        if args.kwarg:
+            kinds[args.kwarg.arg] = More
+        return [(kinds.get(name, str)(name), default) for name, default in found]
 
     def annotated(self, args):
         found = {}
@@ -425,6 +457,9 @@ class PythonReader(crypto_python.Reader):
     def _UnaryOp(self, node):
         if isinstance(node.op, ast.Not):
             return Not(*self.at(node), self.read(node.operand))
+        if isinstance(node.op, ast.USub) and isinstance(node.operand, ast.Constant):
+            if type(node.operand.value) is int:
+                return Const(*self.at(node), -node.operand.value)
         return Other(items=[self.read(node.operand)])
 
     def _BoolOp(self, node):
@@ -453,12 +488,12 @@ class PythonReader(crypto_python.Reader):
         named = {k.arg: self.read(k.value) for k in node.keywords if k.arg}
         args = self.many(node.args)
         args += [
-            Spread(*self.at(k.value), self.read(k.value))
+            Pairs(*self.at(k.value), self.read(k.value))
             for k in node.keywords
             if not k.arg
         ]
         func = self.read(node.func)
-        name = dotted(func) or ""
+        name = dotted(func) or getattr(func, "name", None) or ""
         first = RELAYS.get(name, RELAYS.get(name.rpartition(".")[2]))
         if first is not None and len(args) > first:
             func, args = args[first], args[first + 1 :]
