@@ -11,7 +11,7 @@ import time
 from collections import defaultdict, deque
 from itertools import takewhile
 
-from . import stopping, weakness_registry, weakness_units
+from . import stopping, weakness_code, weakness_registry, weakness_units
 from .weakness import CHECK, FOUND, MAX_STEPS, Step, Weakness
 from .weakness_rules import HOST, START, WHOLE, Rules, Source
 from .weakness_units import EVERY, NOTHING, UNKNOWN, cleaned, entry
@@ -41,6 +41,8 @@ def wants(path, head):
 def read(file):
     if file.language not in rules():
         return None
+    if file.language in weakness_code.LINK:
+        return file.code()
     return weakness_units.build(file.path, file.code())
 
 
@@ -75,6 +77,7 @@ def together(first, second):
     merged.drops = first.drops | second.drops
     merged.plain = first.plain | second.plain
     merged.starts = first.starts or second.starts
+    merged.apart = first.apart or second.apart
     return merged
 
 
@@ -113,7 +116,16 @@ class Flow:
     def __init__(self, project):
         self.project = project
         self.rules = rules()
-        self.files = project.facts(NAME)
+        self.start = time.process_time()
+        self.files, self.linked = {}, {}
+        for path, found in project.facts(NAME).items():
+            if found.language not in weakness_code.LINK:
+                self.files[path] = found
+        for language in weakness_code.LINK:
+            if (whole := project.linked(language)) is not None:
+                self.linked[language] = whole.names
+                for path, code in whole.trees():
+                    self.files[path] = weakness_units.build(path, code)
         self.units = {u.id: u for f in self.files.values() for u in f.units}
         self.results = defaultdict(dict)
         self.returns = defaultdict(dict)
@@ -140,10 +152,9 @@ class Flow:
                 self.project.partial(path, "too-complex")
         for unit in self.sorted():
             self.enqueue(unit)
-        start = time.process_time()
         while self.queue:
             stopping.check()
-            if time.process_time() - start > SECONDS:
+            if time.process_time() - self.start > SECONDS:
                 for path in sorted({key[0] for key in self.queue}):
                     self.project.partial(path, "too-complex")
                 break
@@ -179,13 +190,15 @@ class Flow:
         """Units that a unit names in its calls, without following any value."""
         found = []
         for site in unit.sites:
-            for _, base, path, *_ in site.func:
+            for aim in site.aims:
+                facts = self.files.get(aim.path) if aim.path else None
+                if facts and aim.name in facts.names:
+                    found.append((aim.path, facts.names[aim.name]))
+            for _, base, path, *_ in () if site.aims else site.func:
                 if base[0] == "unit" and not path:
                     found.append(base[1])
                 elif base[0] == "name":
-                    target = self.project.resolve(
-                        unit.id[0], ".".join((base[1], *path))
-                    )
+                    target = self.resolve(unit, ".".join((base[1], *path)))
                     facts = target and target.path and self.files.get(target.path)
                     if not facts:
                         continue
@@ -212,6 +225,12 @@ class Flow:
         if len(known) > before:
             for unit in self.readers.get(name, ()):
                 self.enqueue(unit)
+
+    def resolve(self, unit, name):
+        names = self.linked.get(self.files[unit.id[0]].language)
+        if names is not None:
+            return names.get(name)
+        return self.project.resolve(unit.id[0], name)
 
     # Where input arrives
 
@@ -264,7 +283,7 @@ class Flow:
         return False
 
     def plain(self, unit, kind, rules):
-        target = self.project.resolve(unit.id[0], kind)
+        target = self.resolve(unit, kind)
         if target is None:
             return kind in rules.plain
         return target.path is None and (
@@ -393,7 +412,7 @@ class Flow:
         )
 
     def typed(self, unit, kind):
-        target = self.project.resolve(unit.id[0], kind)
+        target = self.resolve(unit, kind)
         if target is None:
             return {}
         if target.path is None:
@@ -437,6 +456,10 @@ class Flow:
     def name(self, unit, name, path, depth):
         """The entries that a written name with a path stands for."""
         rules = self.language(unit)
+        known = self.linked.get(rules.language, {}).get(name)
+        if known is not None and known.path is not None:
+            yield from self.own(known, path, False, depth)
+            return
         if name.startswith("library:"):
             full = self.named(rules, name[8:], path)
             yield entry(self.source(rules, full, unit))
@@ -449,7 +472,7 @@ class Flow:
         rest = path[len(whole) - 1 :]
         text = ".".join(whole)
         called = text.endswith("()")
-        target = self.project.resolve(unit.id[0], text.removesuffix("()"))
+        target = self.resolve(unit, text.removesuffix("()"))
         if target is None:
             full = self.named(rules, name, path)
             yield entry(self.source(rules, full, unit))
@@ -677,10 +700,11 @@ class Flow:
             place = (*inner, *path)[: weakness_units.MAX_PATH]
             if base[0] in ("new", "class"):
                 key = base[1], base[2], place[0]
+                left = ("param", "input") if self.language(unit).apart else ("param",)
                 put = {
                     ((*place[1:], *e[0]), *e[1:]): trail
                     for e, trail in value.items()
-                    if e[1][0] != "param"
+                    if e[1][0] not in left
                 }
                 self.grow(self.fields, key, put, "field", *key)
             if base[0] == "param":
