@@ -22,6 +22,7 @@ FOLDER = "folder"  # anywhere, and two dots alone do harm as well
 TEXT = "text"  # as it is or in a longer text, not only handed to some library
 WHOLE = "whole"  # only the value itself, such as an object used as a query
 COMMAND = "command"  # behind text that is the beginning of an SQL command
+TAGS = "tags"  # behind text with a tag
 ALL = frozenset(("*",))  # in clean: for every rule
 
 

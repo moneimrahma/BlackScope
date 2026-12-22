@@ -9,8 +9,9 @@ asks here what such an object has (member), what the parameters of such a method
 import re
 
 from .weakness_python import typed
+from .weakness_python_calls import REDIRECTED, SHOWN
 from .weakness_rules import Source
-from .weakness_units import EVERY, NOTHING, constants, entry, put
+from .weakness_units import EVERY, NOTHING, constants, entry, put, read
 
 SEGMENT = frozenset(("segment",))  # no slash, but it can be two dots
 ANSWER = "Input: part of the address of the request"
@@ -201,6 +202,7 @@ def rest(flow, unit, first):
     """The parameters that an address gives a view."""
     for number in range(first, len(unit.params)):
         name = unit.params[number]
+        flow.harmless.add((unit.id, number))
         kinds = unit.types.get(number, ())
         if kinds and all(flow.plain(unit, kind, flow.language(unit)) for kind in kinds):
             continue
@@ -222,6 +224,10 @@ def method(flow, unit, libraries):
         for e in mark
         if e[1][0] in ("name", "call")
     )
+    if name in ("get_redirect_url", "get_success_url"):
+        flow.views[unit.id] = (REDIRECTED,)
+    if len(params) < 2:
+        return
     if params[1] == "request" and libraries & {*DJANGO}:
         if "django" not in libraries:
             yield 1, "django.request"
@@ -241,6 +247,8 @@ def method(flow, unit, libraries):
         for base in bases
     ):
         yield from rest(flow, unit, 1)
+        if any(base.startswith("flask.views.") for base in bases):
+            flow.views[unit.id] = SHOWN
 
 
 def called(flow, e):
@@ -322,10 +330,12 @@ def column(flow, unit, value, types):
 def words(flow, unit, value):
     """The last parts of the names in a value, also of what it calls."""
     for e in value:
-        if e[1][0] == "call":
+        if e[2]:
+            yield e[2][-1]
+        elif e[1][0] == "call":
             yield called(flow, e)
         elif e[1][0] == "name":
-            yield (e[2][-1] if e[2] else e[1][1]).rpartition(".")[2]
+            yield e[1][1].rpartition(".")[2]
 
 
 def related(flow, unit, site):
@@ -373,7 +383,7 @@ def member(flow, unit, kind, path):
         if path[1:] == ("data",) and columns(flow, kind).get(path[0]) == "text":
             return [flow.arrival(flow.language(unit), "~form.text", unit)]
     if path[0] == "object" and (model := held(flow, kind, "model")):
-        return behind([entry(("new", *one)) for one in model], path[1:])
+        return [entry(("new", *one), path[1:]) for one in model]
     rules, found = flow.language(unit), []
     for base in bases:
         full = flow.named(rules, base + "()", path)
@@ -391,6 +401,8 @@ def known(rules, name):
     """Whether the rules say anything about this name."""
     if name in rules.sinks or name in rules.special or name in rules.kinds:
         return True
+    if name + "()" in rules.sources or name + "()" in rules.kinds:
+        return True
     while name:
         if name in rules.sources:
             return True
@@ -399,10 +411,9 @@ def known(rules, name):
 
 
 def behind(value, path):
-    for at, base, inner, exact, lead, clean in value:
-        if not path or at[: len(path)] == path[: len(at)]:
-            left = path[len(at) :]
-            yield at[len(path) :], base, (*inner, *left), exact, lead, clean
+    for key in path:
+        value = read(value, key)
+    return value
 
 
 def record(flow, unit, kind, path):

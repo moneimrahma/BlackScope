@@ -135,6 +135,10 @@ SAME = frozenset(
 WRAPS = frozenset("str Path PurePath realpath abspath normpath String".split())
 # Behind the name of a parameter: what the caller gave, before url = url.strip().
 FIRST = " at first"
+# Methods whose result a framework uses itself, as if they had a decorator.
+ANSWERS = frozenset(
+    "get post put patch delete get_redirect_url get_success_url".split()
+)
 # Calls that never come back.
 ENDS = {
     "python": {"abort", "exit", "quit", "sys.exit", "os._exit", "flask.abort"},
@@ -862,7 +866,8 @@ class Body:
                     self.assume(said, result)
                     self.results[result].append(self.env)
                 self.env = before
-        if self.unit.decorators and value:
+        own = self.unit.owner and self.unit.name.rpartition(".")[2] in ANSWERS
+        if (self.unit.decorators or own) and value:
             # What a framework gets from a view is like an argument of a call.
             answer = node.value
             if isinstance(answer, Group) and len(answer.items) in (2, 3):
@@ -1156,6 +1161,8 @@ class Body:
             if constants(known[0]) and not holds:
                 if ".." in constants(known[0]):
                     self.label(right, frozenset(("path-traversal",)))
+            elif holds and isinstance(right, Attr) and right.name == "parents":
+                self.label(right.base, frozenset(("path-traversal",)))
             elif holds and not constants(known[0]) and self.apart(*known):
                 self.label(left, frozenset(("*",)))
                 self.about_host(left)
@@ -1170,6 +1177,9 @@ class Body:
                     self.call_result(self.test(one), value, holds)
                 if holds and self.visitors(value):
                     continue  # the visitor chooses both sides
+                if holds and isinstance(one, Attr) and one.name == "parent":
+                    if value and self.apart(self.quiet(one), value):
+                        self.label(one.base, frozenset(("path-traversal",)))
                 if holds and (self.fixed(value) or self.apart(self.quiet(one), value)):
                     self.about_host(self.test(one))
                 if holds and value and self.fixed(value):

@@ -27,6 +27,7 @@ from .weakness_rules import (
     FOLDER,
     HOST,
     START,
+    TAGS,
     TEXT,
     WHOLE,
     Clean,
@@ -596,7 +597,7 @@ class Flow:
                     continue
                 name = self.named(rules, base[1].removesuffix("()"), path)
                 view = rules.views.get(name)
-                if view and self.applies(view, args, named):
+                if view and self.applies(view[0], args, named):
                     self.views[unit.id] = view
                 if source := rules.handlers.get(name):
                     self.fed(unit, source, args, rules)
@@ -899,8 +900,12 @@ class Flow:
         """Look up names, and fields of objects of the project."""
         at, base, path, exact, lead, clean = item
         if base[0] == "name":
+            outer = at, None, (), exact, lead, clean
             for inner in self.name(unit, base[1], path, depth):
-                yield from self.compose((at, None, (), exact, lead, clean), inner)
+                yield from self.compose(outer, inner)
+                if inner[1][0] == "class" and inner[2] and self.language(unit).member:
+                    for one in [*self.field(unit, inner[1], inner[2], depth)]:
+                        yield from self.compose(outer, one)
             return
         if base[0] == "module" and exact:
             names = [*takewhile(str.isidentifier, path)]
@@ -1348,7 +1353,7 @@ class Flow:
         if site.kind == "return":
             if unit.id in self.views:
                 args = [(self.solve(unit, site.args[0][0]), False)]
-                self.sink(unit, site, (self.views[unit.id],), args, {}, True)
+                self.sink(unit, site, self.views[unit.id], args, {}, True)
             return
         args = [(self.solve(unit, value), spread) for value, spread in site.args]
         named = {name: self.solve(unit, value) for name, value in site.named.items()}
@@ -1918,6 +1923,8 @@ def reaches(part, exact, lead):
         return exact and not lead
     if part == TEXT:
         return True
+    if part == TAGS:
+        return "<" in lead
     if part == COMMAND:
         return SQL.match(lead) is not None
     if part == HOST:

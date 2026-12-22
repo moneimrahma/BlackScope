@@ -6,6 +6,7 @@ from .weakness_rules import (
     FOLDER,
     HOST,
     START,
+    TAGS,
     TEXT,
     WHOLE,
     Clean,
@@ -78,9 +79,14 @@ def marks(api):
 
 
 def page(api, *args, **more):
-    """A page made of input. Only an address or a form can hold it for a visitor."""
+    """A page made of input. Only an address or a form can hold it for a visitor, but
+    what was stored before is sent to everybody."""
     kinds = "query", "field", "input"
-    return Sink("xss", args or (0,), PAGE, api, TEXT, kinds=kinds, **more)
+    args = args or (0,)
+    return (
+        Sink("xss", args, PAGE, api, TEXT, kinds=kinds, **more),
+        Sink("xss", args, PAGE, api, TAGS, kinds=("stored",), **more),
+    )
 
 
 SHELLS = {
@@ -262,7 +268,10 @@ SINKS = {
     "asyncio.create_subprocess_exec": starts("asyncio.create_subprocess_exec"),
     **{f"subprocess.{n}": program("subprocess." + n) for n in SUBPROCESS},
     **{
-        f"os.{n}": starts("os." + n)
+        f"os.{n}": (
+            *starts("os." + n),
+            Sink("command-injection", (3,), SHELL, "os." + n, when={2: ("-c",)}),
+        )
         for n in ("execv", "execve", "execvp", "execvpe", "execl", "execlp", "execle")
     },
     "pexpect.spawn": shell("pexpect.spawn"),
@@ -360,13 +369,13 @@ SINKS = {
     "django.utils.html.format_html": marks("django.format_html"),
     **{
         f"{module}.responses.HTMLResponse": (
-            page("fastapi.HTMLResponse", 0, "content"),
+            *page("fastapi.HTMLResponse", 0, "content"),
         )
         for module in ("fastapi", "starlette")
     },
     **{
         f"django.http.{n}": (
-            page(
+            *page(
                 "django.HttpResponse",
                 *(0, "content"),
                 unless={"content_type": DATA, "mimetype": DATA, 1: DATA},
@@ -376,7 +385,7 @@ SINKS = {
     },
     **{
         name: (
-            page(
+            *page(
                 "flask.Response",
                 *(0, "response"),
                 unless={"content_type": DATA, "mimetype": DATA, 3: DATA},
@@ -384,11 +393,13 @@ SINKS = {
         )
         for name in ("flask.Response", "werkzeug.wrappers.Response")
     },
-    "flask.make_response": (page("flask.make_response", 0, "0.0"),),
+    "flask.make_response": (*page("flask.make_response", 0, "0.0"),),
     "aiohttp.web.Response": (
-        page("aiohttp.Response", "text", "body", when={"content_type": ("text/html",)}),
+        *page(
+            "aiohttp.Response", "text", "body", when={"content_type": ("text/html",)}
+        ),
     ),
-    "tornado.web.RequestHandler().write": (page("tornado.write"),),
+    "tornado.web.RequestHandler().write": (*page("tornado.write"),),
     "flask.redirect": sends("flask.redirect", 0, "location"),
     "werkzeug.utils.redirect": sends("flask.redirect"),
     "django.shortcuts.redirect": sends("django.redirect"),
@@ -422,6 +433,9 @@ SINKS = {
         *loads("yaml.load", when={1: OLD}),
     ),
 }
+# What some methods of a view give back.
+REDIRECTED = sends("django.redirect")[0]
+SHOWN = page("flask.view")
 # Something that is set: response.headers["Location"] = x
 ASSIGNED = {
     "*.Location": (

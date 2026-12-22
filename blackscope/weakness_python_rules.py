@@ -61,6 +61,9 @@ FLASK = {
     "headers": HEADER,
     "cookies": COOKIE,
     "files": FILE,
+    "view_args": QUERY,
+    "query_string": QUERY,
+    "stream": BODY,
     "referrer": HEADER,
     "user_agent": HEADER,
 }
@@ -129,9 +132,7 @@ def named(first, table):
 
 
 SOURCES = {
-    "flask.request": FIELD,
     **named("flask.request", FLASK),
-    "quart.request": FIELD,
     **named("quart.request", FLASK),
     **named("django.request", DJANGO),
     "~view.kwargs": QUERY,
@@ -210,6 +211,7 @@ KINDS = {
 }
 GIVERS = (
     *("urllib.parse.", "os.path.", "posixpath.", "base64.", "html.", "textwrap."),
+    *("io.", "zlib.", "gzip.", "bz2.", "lzma.", "brotli.", "tarfile.", "zipfile."),
     *("string.", "unicodedata.", "pathlib.", "re.", "copy.", "itertools.", "next"),
 )
 PAGES = ("fastapi.responses.HTMLResponse", "starlette.responses.HTMLResponse")

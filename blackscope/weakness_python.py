@@ -186,6 +186,24 @@ def listed(flow, unit, site, receiver, args, named):
     return dict(args[0][0]) if args else {}
 
 
+def parsed(flow, unit, site, receiver, args, named):
+    """json.loads(x): objects of the visitor, if x is the body of a request."""
+    return (
+        {
+            (at, b, p, b[0] in ("input", "param"), "", c): t
+            for (at, b, p, _, _, c), t in args[0][0].items()
+        }
+        if args
+        else {}
+    )
+
+
+def said(flow, unit, site, receiver, args, named):
+    """str(x) is no object any more, which matters where one chooses operators."""
+    text = frozenset(("text",))
+    return {(*i[:5], i[5] | text): t for i, t in args[0][0].items()} if args else {}
+
+
 def typed(flow, unit, site, receiver, args, named):
     """request.args.get("page", type=int)"""
     kinds = {i[1][1] for i in named.get("type", ()) if i[1][0] == "name"}
@@ -247,9 +265,9 @@ SPECIAL = {
     "*.get": typed,
     "*.getlist": typed,
     "zip": paired,
-    **dict.fromkeys(
-        ("list", "tuple", "set", "sorted", "reversed", "iter", "str"), listed
-    ),
+    **dict.fromkeys(("list", "tuple", "set", "sorted", "reversed", "iter"), listed),
+    "str": said,
+    **{f"{n}.loads": parsed for n in ("json", "orjson", "simplejson", "ujson")},
     "httpx.Client": client("httpx"),
     "httpx.AsyncClient": client("httpx"),
 }
