@@ -33,6 +33,7 @@ MODULES = {
         "crypto_cli",
         "crypto_flow",
         "crypto_go",
+        "crypto_go_reader",
         "crypto_java",
         "crypto_javascript",
         "crypto_python",
