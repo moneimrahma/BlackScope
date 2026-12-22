@@ -193,6 +193,9 @@ class Rules(Imported):
                 with self.subTest(change=change, rules=len(rules)):
                     found = self.found(change, *rules, extensions=[pack])
                     self.assertEqual(found, expected)
+        many = [{"name": f"empty-{n}"} for n in range(60)]
+        found = self.found(point(name="pack"), extensions=[*many, pack])
+        self.assertEqual(found, right)
         wrong = pack | {"rules": [self.rule("other", "error", "Not this one")]}
         self.assertEqual(self.found(point(index=0), extensions=[wrong]), default)
 
@@ -300,6 +303,8 @@ class History(Findings):
             )
         self.assertEqual((code, out), (2, ""))
         self.assertIn("The change was saved", err)
+        self.assertIn("Do not repeat the command", err)
+        self.assertNotIn("Nothing in the record was changed", err)
         self.assertEqual(self.state(item), "confirmed")
 
 

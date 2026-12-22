@@ -377,10 +377,11 @@ class Rules:
         self.ignored = ignored
         self.parts = [(tool["driver"], _rules(tool["driver"], where, ignored))]
         header = Item(where)
-        extensions = tool.get("extensions")
-        for index, extension in enumerate(
-            header.sequence([] if extensions is None else extensions, "extensions")
-        ):
+        listed = tool.get("extensions")
+        extensions = header.sequence(
+            [] if listed is None else listed, "extensions", MAX_FINDINGS
+        )
+        for index, extension in enumerate(extensions):
             header.known(extension, "tool extension")
             _extra(extension, {"name", "guid", "rules"}, ignored)
             place = f"{where}.extensions[{index}]"

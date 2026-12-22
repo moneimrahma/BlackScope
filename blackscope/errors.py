@@ -452,6 +452,10 @@ REASONS = {
         "There was no room to save.",
         "Free some space, then check: blackscope status",
     ),
+    "The change was saved, but the disk then reported an error": (
+        "The change is complete. Do not repeat the command.",
+        "Check the disk, then the record: blackscope status {id}",
+    ),
     "Record is in use": (
         "Another command is using this record.",
         "Wait for it to finish, then repeat this one.",
