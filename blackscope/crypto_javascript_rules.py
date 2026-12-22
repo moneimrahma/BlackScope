@@ -43,6 +43,7 @@ MODP = {"1": 768, "2": 1024, "5": 1536, "14": 2048, "15": 3072, "16": 4096}
 MODP |= {"17": 6144, "18": 8192}
 NODE_KEY, WEB_KEY = "crypto.KeyObject", "crypto.CryptoKey"
 SECRET, BYTES = "crypto.Secret", "bytes"
+INSIDE = object()  # what a rule keeps in an object. No code can read or write it.
 PEM = re.compile(r"\s*-----BEGIN (RSA|EC|DSA|DH) (?:PRIVATE KEY|PUBLIC KEY|PARAMETERS)")
 OPENSSL = re.compile(r"\s*(?:\S*/)?openssl(?:\.exe)?(?:\s|$)")
 
@@ -385,13 +386,13 @@ def signer(asked):
     use = asked.report(
         algorithm or UNKNOWN, SIGNATURE, signature_hash=weak or next(iter(hashed), None)
     )
-    data = {"api": asked.api, "place": asked.node, "hashes": hashed}
+    data = {INSIDE: (asked.api, hashed, asked.node)}
     return Thing("crypto.Sign", algorithm, (use,), data)
 
 
 def finish_signature(asked):
     owner = asked.owner
-    if not isinstance(owner, Thing) or "place" not in owner.data:
+    if not isinstance(owner, Thing) or INSIDE not in owner.data:
         operate(asked, asked.value(0), SIGNATURE)
         return
     key = asked.value(0)
@@ -401,14 +402,14 @@ def finish_signature(asked):
         return
     for use in owner.uses:
         use.absorbed = True
-    asked.api = owner.data["api"]
+    asked.api, hashed, place = owner.data[INSIDE]
     operate(
         asked,
         key,
         SIGNATURE,
         algorithm=algorithm or owner.algorithm,
-        hashed=owner.data["hashes"],
-        place=owner.data["place"],
+        hashed=hashed,
+        place=place,
     )
 
 
@@ -474,6 +475,11 @@ def loaded(name):
 def nothing(asked):
     """A use of the library that says nothing about an algorithm."""
     asked.flow.reached.add(asked.api)
+
+
+def built_in(asked):
+    """A hash function given to a mask or key derivation is no use of its own."""
+    asked.names(asked.value(0))
 
 
 def program(asked):
@@ -1281,12 +1287,12 @@ def new_map(asked):
                 name, value = part.values
                 if isinstance(name, Lit) and isinstance(name.value, str):
                     rows[name.value] = value, asked.node
-    return Thing("Map", data={"rows": rows})
+    return Thing("Map", data={INSIDE: rows})
 
 
 def from_map(asked):
     """map.get(name). An unknown name can give every value."""
-    rows = asked.owner.data["rows"] if isinstance(asked.owner, Thing) else {}
+    rows = asked.owner.data[INSIDE] if isinstance(asked.owner, Thing) else {}
     names = asked.texts(asked.value(0))
     if names:
         return merged(*(rows[name][0] for name in names if name in rows))
@@ -1821,11 +1827,10 @@ CALLS = Calls(
             )
         },
         "node-forge.pkcs5.pbkdf2": mac("PBKDF2", 4),
-        "node-forge.mgf.mgf1.create": lambda asked: (
-            asked.names(asked.value(0)) and None
-        ),
-        "node-forge.kem.kdf1": lambda asked: asked.names(asked.value(0)) and None,
-        "node-forge.kem.kdf2": lambda asked: asked.names(asked.value(0)) and None,
+        **{
+            f"node-forge.{name}": built_in
+            for name in ("mgf.mgf1.create", "kem.kdf1", "kem.kdf2")
+        },
         "node-forge.kem.rsa.create": fixed("RSA", EXCHANGE),
         "node-forge.pkcs7.createEnvelopedData": fixed("RSA", EXCHANGE),
         "node-forge.pkcs7.createSignedData": fixed("RSA", SIGNATURE),
