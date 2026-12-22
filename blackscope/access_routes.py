@@ -31,6 +31,7 @@ from .access_flow import (
     EMPTY,
     FLAGS,
     MAX_NAME,
+    MAX_STEPS,
     NO_CHECK,
     REQ,
     USER,
@@ -160,6 +161,7 @@ PLACED = frozenset(
     "include_router register_blueprint before_request before_app_request add_url_rule "
     "add_resource register".split()
 )
+FEW_STEPS = 4000  # nodes to find out what the names around a route stand for
 MAX_ROUTES = 5000
 MAX_DEPTH = 40
 MAX_PARENTS = 3
@@ -317,7 +319,7 @@ class App:
                     finder(self, unit)
                 except (RecursionError, TooLong):
                     self.partly.add(path)
-            if len(self.entries) > MAX_ROUTES or self.late():
+            if len(self.entries) > MAX_ROUTES or self.late(SECONDS // 2):
                 self.partly.update(p for p, s in self.sources.items() if s.routes)
                 del self.entries[MAX_ROUTES:]
                 break
@@ -620,6 +622,7 @@ class App:
                 names.known[name] = self.flow.typed(kind, name, unit)
             flow, seen, home = self.flow, self.flow.seen, self.flow.unit
             flow.seen, flow.unit = Seen(), unit
+            flow.seen.steps = MAX_STEPS - FEW_STEPS
             try:
                 for node in function.body:
                     if isinstance(node, (Assign, Function)):
@@ -712,6 +715,8 @@ class App:
                 continue
             verb, args = node.func.name, node.args
             if verb not in WIRING or not args:
+                continue
+            if not wires(node):
                 continue
             names = self.scope(unit, around)
             if verb in VERBS and len(args) >= 1:
@@ -1910,8 +1915,8 @@ class App:
         self.addresses(found)
         return found
 
-    def late(self):
-        return time.process_time() - self.start > SECONDS
+    def late(self, limit=SECONDS):
+        return time.process_time() - self.start > limit
 
     def addresses(self, found):
         """What the settings of the whole app say about proxies."""
@@ -1957,6 +1962,29 @@ class App:
 
     script = (next, express, nest)
     python = (decorated, django)
+
+
+def wires(node):
+    """Whether a call can add a route or something in front of it, by its form alone."""
+    verb, args = node.func.name, node.args
+    first = args[0]
+    if isinstance(first, Group) and first.items:
+        first = first.items[0]
+    text = text_of(first)
+    if verb in VERBS:
+        if text is not None and len(args) > 1:
+            return not text or text[0] in "/*:"
+        base = node.func.base
+        while isinstance(base, Call) and isinstance(base.func, Attr):
+            if base.func.name == "route":
+                return True
+            base = base.func.base
+        return False
+    if verb == "addHook":
+        return text in HOOKS
+    if verb == "route":
+        return isinstance(first, Table)
+    return text is None or not text or text[0] in "/*:"
 
 
 def names_a_decorator(value):

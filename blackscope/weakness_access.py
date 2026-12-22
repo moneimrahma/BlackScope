@@ -109,11 +109,7 @@ def routes(project):
             function.name or "",
             function.line or 1,
             entry.framework,
-            tuple(
-                name
-                for name, _ in function.parameters
-                if name not in ("self", "res", "next")
-            ),
+            (),  # the input flow knows better which parameters hold input, and their types
             entry.method,
             entry.pattern or None,
             tuple(checks),

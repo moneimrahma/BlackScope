@@ -57,6 +57,7 @@ ENDS = re.compile(
 )
 MAX_CALLS = 9  # functions inside each other
 MAX_STEPS = 60_000  # nodes for one route
+MAX_DONE = 50_000  # calls that are remembered
 MAX_PATH = 8
 MAX_NAME = 80  # letters of a name that are looked at
 MAX_HOPS = 12  # files that pass a name on
@@ -330,6 +331,7 @@ class Seen:
         self.testing, self.touched = 0, None
         self.calls = []
         self.outside = 0  # calls of functions that the code does not show
+        self.cut = False  # a call was left out because it was too deep
 
     def take(self, other):
         """Add what was seen somewhere in front of this route."""
@@ -340,9 +342,66 @@ class Seen:
         self.tokens |= other.tokens
         self.addresses |= other.addresses
 
+    def add(self, other, copies):
+        """Add what was seen in a call. copies: None, or the queries copied so far."""
+        self.take(other)
+        self.queries += [copied_query(query, copies) for query in other.queries]
+        self.refused |= other.refused
+        self.outside += other.outside
+        self.touched = other.touched or self.touched
+        self.cut |= other.cut
+
 
 class TooLong(Exception):
     pass
+
+
+class NotKnown(Exception):
+    pass
+
+
+def spelled(value, depth=0):
+    """A value as a key: two values with the same key lead to the same results."""
+    table = value.table
+    if (
+        value.query is not None
+        or value.given
+        or depth > 4
+        or (table is not None and len(table) > 60)
+        or (value.env is not None and value.env.around is not None)
+    ):
+        raise NotKnown
+    return (
+        value.marks,
+        value.path,
+        value.kind,
+        value.text,
+        value.column,
+        id(value.made) if value.made is not None else 0,
+        value.own and spelled(value.own, depth + 1),
+        table is not None
+        and tuple((k, spelled(v, depth + 1)) for k, v in table.items()),
+        tuple(spelled(v, depth + 1) for v in value.inner),
+    )
+
+
+def copied_query(query, copies):
+    if copies is None:
+        return query
+    if id(query) not in copies:
+        copies[id(query)] = replace(query)
+    return copies[id(query)]
+
+
+def copied(value, copies, depth=0):
+    """The same value with queries and tables of its own."""
+    if value.query is None and value.table is None:
+        return value
+    table = value.table
+    if table is not None and depth < 6:
+        table = {k: copied(v, copies, depth + 1) for k, v in table.items()}
+    query = value.query and copied_query(value.query, copies)
+    return replace(value, query=query, table=table)
 
 
 def request():
@@ -408,6 +467,7 @@ class Flow:
         self.project = project
         self.modules, self.busy = {}, set()
         self.fields_of = {}
+        self.done = {}  # calls that were followed: what was seen, and the result
         self.owned = set()  # models with a field for an owner
         self.seen = Seen()
         self.unit = None
@@ -1435,10 +1495,57 @@ class Flow:
         return False
 
     def enter(self, target, args, named, node, name):
-        """Go through a function of the project."""
+        """Go through a function of the project, once for each kind of arguments."""
+        key = self.key(target, args, named, name)
+        if key is None:
+            return self.follow(target, args, named, name)
+        seen, known = self.seen, self.done.get(key)
+        if known is not None:
+            seen.steps += 1
+            copies = {}
+            seen.add(known[0], copies)
+            return copied(known[1], copies)
+        fresh = self.seen = Seen()
+        fresh.placed, fresh.calls = dict(seen.placed), seen.calls
+        fresh.steps, fresh.testing = seen.steps, seen.testing
+        try:
+            result = self.follow(target, args, named, name)
+        finally:
+            self.seen = seen
+            seen.steps = fresh.steps
+            seen.add(fresh, None)
+        if not fresh.cut and len(self.done) < MAX_DONE:
+            # What is given may have been changed on the way. Then nothing is kept.
+            if self.key(target, args, named, name) == key:
+                copies, kept = {}, Seen()
+                kept.add(fresh, copies)
+                self.done[key] = kept, copied(result, copies)
+        return result
+
+    def key(self, target, args, named, name):
+        """What the result of a call depends on, or None if that is not known."""
+        if target.given or target.env is None or target.env.around is not None:
+            return None
+        if any(target.made is known for known, _ in self.seen.calls):
+            return None
+        try:
+            return (
+                id(target.made),
+                name,
+                bool(self.seen.testing),
+                target.own and spelled(target.own),
+                tuple(spelled(value) for value in args),
+                tuple((k, spelled(value)) for k, value in named.items()),
+                tuple((k, spelled(value)) for k, value in self.seen.placed.items()),
+            )
+        except NotKnown:
+            return None
+
+    def follow(self, target, args, named, name):
         function, seen = target.made, self.seen
         inside = any(function is known for known, _ in seen.calls)
         if inside or len(seen.calls) >= MAX_CALLS:
+            seen.cut = True
             known = (
                 frozenset().union(*map(marks, (*args, *named.values())))
                 if args or named

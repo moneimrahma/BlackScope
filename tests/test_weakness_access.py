@@ -86,7 +86,7 @@ class Apps(unittest.TestCase):
             )
         }
         (route,) = project(files).routes
-        self.assertEqual(route.inputs, ("id", "text"))
+        self.assertEqual(route.inputs, ())
         self.assertEqual(
             (route.name, route.line, route.method, route.address, route.framework),
             ("change", 4, "POST", "/notes/{id}", "FastAPI"),
