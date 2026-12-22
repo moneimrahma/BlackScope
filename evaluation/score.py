@@ -439,7 +439,8 @@ def score(inputs, labels, results):
                 ),
             },
         },
-        "details": lists,
+        "claims outside the labels": results.get("unlabeled_claims", {}),
+        "details": lists | {"run errors": results.get("errors", [])},
     }
 
 
@@ -474,6 +475,7 @@ def render(report):
     ]
     for task, values in report["tasks"].items():
         lines += ["", task, *rows(values)]
+    lines += ["", *rows(report["claims outside the labels"], "claims outside labels")]
     lines += ["", "details"]
     for name, found in report["details"].items():
         lines.append(f"  {name}: {len(found)}")

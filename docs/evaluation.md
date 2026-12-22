@@ -89,20 +89,44 @@ and its record is in the stored output.
 Intervals are 95% Wilson intervals, shown only for 20 cases or more. The cases
 were chosen by hand and those in one family are related. An interval shows how
 much evidence there is. It does not estimate results on other organizations'
-files. Wall time, CPU time and peak memory cover the whole evaluation process on
-the named machine.
+files. Wall time and CPU time cover all commands of the whole run on the named
+machine, including the repeated runs for notes. Peak memory is that of the
+largest single command.
 
 ## Scoring
 
+Install the reviewed commit, then run from the checkout:
+
 ```sh
+python -m evaluation.adapter evaluation/development results.json --commit "$reviewed"
 python -m evaluation.score evaluation/development results.json
-python -m evaluation.score evaluation/development results.json --json
 ```
 
-The results format is described at the top of
-[`evaluation/score.py`](../evaluation/score.py). The adapter that runs
-BlackScope and writes this file does not exist yet, so there are **no BlackScope
-results so far**. It will read inputs only, never labels.
+Add `--json` to the second command for a machine-readable report. There are
+**no BlackScope results yet**.
+
+[`evaluation/adapter.py`](../evaluation/adapter.py) refuses to run if the
+installed package differs from the given commit. It reads inputs, never labels,
+and uses only the published commands. It was written from version 1 of the
+interface description (SHA-256
+`82a868caac1bc244edf4ad7bb379966c458bbbc21d2972a4e2d197c04b6c0854`),
+before the import code was finished and without reading it. Its choices:
+
+- Every scenario gets a new private home folder.
+- Severity and claims are read for each occurrence. Evidence problems are read
+  from the item, because the interface reports them there.
+- A suspected group counts as every pair in it.
+- A step that returns a duplicate to an external report uses `split`. All other
+  reopening uses `reopen`.
+- Exit code 2 with nothing on standard output is a denial. Any other failure is
+  an error and counts as wrong.
+- Claims of a kind the contract does not name are listed, not scored.
+- "Stored output" means every file in the private record folder, after export.
+- For notes, each scenario runs once with all notes neutral and once for each
+  hostile note. Processes and connections are counted with Python audit events,
+  which do not see everything the operating system does.
+
+The adapter is tested against a small stand-in for the commands, not BlackScope.
 
 The scorer is tested with cases computed by hand and with deliberately wrong
 results: missed and invented problems, a wrong merge, an allowed step that
@@ -121,6 +145,11 @@ half a secret, erased useful text, active markup, and a missing scenario.
   not a labeled set.
 
 ## Changes after freezing
+
+The contract wording went from 1.1 to 1.3 after the freeze. The new rulings
+settle the first three cases under "Not labeled", which stay unscored. Version
+1.2 briefly conflicted with one held-out label. The wording was wrong and was
+corrected in 1.3. No label changed.
 
 The labels were frozen in commit `689a425`, before the scorer was written.
 They do not change. A mistake is listed here as an erratum, with

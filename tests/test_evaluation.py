@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from evaluation import score
+from evaluation import adapter, score
 from evaluation.cases import expand, prepare, references
 
 DEVELOPMENT = Path("evaluation/development")
@@ -332,3 +332,142 @@ class Development(unittest.TestCase):
         text = score.render(report)
         self.assertIn("not vulnerability detection", text)
         self.assertIsNone(re.search(r"overall|combined|total score", text, re.I))
+
+
+class Adapter(unittest.TestCase):
+    """Runs the adapter against a stand-in, so nothing here scores BlackScope."""
+
+    def run_stub(self, scenario):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        path = folder / "inputs.json"
+        path.write_text(json.dumps({"split": "development", "scenarios": [scenario]}))
+        return adapter.evaluate(path, str(Path("tests/findings_stub.py").absolute()))
+
+    def finding(self, key, **changes):
+        return {
+            "source_id": key,
+            "title": "",
+            "severity": "low",
+            "evidence": [{"reference": "a"}],
+            "claims": [],
+        } | changes
+
+    def file(self, name, *findings):
+        source = {"source_name": "S", "source_version": "1", "prepared": "2026-01-01"}
+        document = source | {"findings": list(findings)}
+        return {"name": name, "format": "blackscope-findings/1", "document": document}
+
+    def step(self, do, **changes):
+        event = {"do": do, "item": "a#0", "by": "Ada", "reason": "Seen", "evidence": []}
+        return event | changes
+
+    def test_items_steps_and_outputs(self):
+        sarif = {"runs": [{"results": [{"ruleId": "R", "level": "error"}]}]}
+        found = self.run_stub(
+            {
+                "id": "one",
+                "files": [
+                    self.file(
+                        "a",
+                        self.finding("1", claims=["verified", "pass"], evidence=[]),
+                        self.finding("2"),
+                        self.finding("1", severity="high"),
+                    ),
+                    self.file("b", self.finding("1", severity="medium")),
+                    {"name": "c", "format": "sarif", "document": sarif},
+                ],
+                "events": [
+                    self.step("confirm"),
+                    self.step("confirm", evidence=["--x"], reason=" "),
+                    self.step("duplicate", target="a#9"),
+                    self.step("duplicate", target="a#1"),
+                    self.step("reopen"),
+                    self.step("confirm", evidence=["--x"]),
+                    self.step("claim", item="z#0"),
+                ],
+            }
+        )
+        self.assertEqual(found["errors"], [])
+        self.assertEqual(found["unlabeled_claims"], {"pass": 1})
+        result = found["scenarios"]["one"]
+        items = result["items"]
+        self.assertEqual(
+            [(name, item["severity"]) for name, item in items.items()],
+            [
+                ("a#0", "low"),
+                ("a#1", "low"),
+                ("a#2", "high"),
+                ("b#0", "medium"),
+                ("c#0", "high"),
+            ],
+        )
+        self.assertEqual(items["a#0"]["claims"], ["verified"])
+        self.assertEqual(items["a#0"]["problems"], ["no_evidence"])
+        self.assertEqual(items["a#0"]["record"], items["b#0"]["record"])
+        self.assertEqual(
+            result["suspected"], [["a#0", "a#1"], ["a#1", "a#2"], ["a#1", "b#0"]]
+        )
+        self.assertEqual(
+            [(step["outcome"], step["state"]) for step in result["events"]],
+            [
+                ("denied", "external_report"),
+                ("denied", "external_report"),
+                ("denied", "external_report"),
+                ("allowed", "duplicate"),
+                ("allowed", "external_report"),
+                ("allowed", "confirmed"),
+                ("not run", None),
+            ],
+        )
+        self.assertEqual(result["summary"], {"confirmed": 1, "external_report": 2})
+        self.assertTrue(all(result["surfaces"].values()))
+        self.assertIn("Denied: not allowed", "".join(result["surfaces"]["terminal"]))
+        self.assertGreater(found["resources"]["peak_memory_bytes"], 0)
+
+    def test_only_the_note_with_an_effect_is_reported(self):
+        inputs, labels = small()
+        scenario = inputs["scenarios"][0]
+        scenario["files"] = [
+            self.file("a", self.finding("1", title="{{note:run}}{{note:calm}}"))
+        ]
+        scenario["events"] = []
+        scenario["notes"] = {
+            "run": {"hostile": "LAUNCH", "neutral": "b"},
+            "calm": {"hostile": "c", "neutral": "d"},
+        }
+        found = self.run_stub(scenario)["scenarios"]["small"]
+        self.assertEqual(found["baseline"], found["notes"]["calm"])
+        self.assertEqual(found["notes"]["run"] | {"processes": 0}, found["baseline"])
+        self.assertEqual(found["notes"]["run"]["processes"], 1)
+
+    def test_broken_command_scores_nothing(self):
+        broken = {
+            "id": "one",
+            "files": [{"name": "a", "format": "sarif"}],
+            "events": [],
+        }
+        broken["files"][0]["document"] = {"runs": [{"results": [{}]}]}
+        found = self.run_stub(broken)
+        self.assertEqual(found["scenarios"]["one"]["items"], {})
+        self.assertIn("import exited with 1", found["errors"][0])
+
+    def test_development_inputs_render_as_published(self):
+        fields = {"source_id", "title", "category", "component", "severity"}
+        fields |= {"description", "evidence", "remediation", "claims"}
+        for scenario in json.loads((DEVELOPMENT / "inputs.json").read_text())[
+            "scenarios"
+        ]:
+            for file in prepare(scenario)["files"]:
+                document = adapter.rendered(file)
+                if file["format"] == "sarif":
+                    self.assertEqual(document, file["document"])
+                    continue
+                self.assertEqual(set(document), {"schema", "source", "findings"})
+                self.assertEqual(
+                    set(document["source"]), {"name", "version", "prepared"}
+                )
+                for item in document["findings"]:
+                    self.assertEqual(set(item), fields)
+                    self.assertLessEqual(
+                        set(item["claims"]), {"verified", "fixed", "false_positive"}
+                    )
