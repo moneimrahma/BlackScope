@@ -141,6 +141,8 @@ class Rules:
     # name or by what it calls, such as isPrivateAddress. kind is "test" where its
     # result was tested, "done" where it returned, and "" for the result itself.
     proves: object = None
+    # says(name): the same for a function that is out of sight, such as sanitizePath.
+    says: object = None
     # settles(flow, unit): {full name of a source: rules for which it is safe there}
     settles: object = None
     # excused(flow, unit, site, sink): whether something else at this place makes the

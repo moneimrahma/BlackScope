@@ -39,6 +39,7 @@ from .weakness_units import (
     HOSTED,
     MADE,
     NOTHING,
+    OAUTH,
     POSTED,
     SERVER_MADE,
     SIGNED,
@@ -59,9 +60,9 @@ MAX_CHAIN = 3
 # What only those who build or run the project start. They choose the values themselves.
 OWN = re.compile(
     r"(?i)(?:^|/)(?:migrations?|alembic|scripts?|tools?|bin|hack|dev|ci|build|benchmarks?|"
-    r"commands|vendor|libs?/js|js/libs?|third_party|examples?|docs?|\.[a-z][^/]*)/|"
+    r"commands|vendor|libs?/js|js/libs?|third_party|examples?|docs?|gulp|\.[a-z][^/]*)/|"
     r"(?:^|/)(?:setup|conftest|fabfile|noxfile|tasks|release)\.py$|\.stories\.[jt]sx?$|"
-    r"\.min\.js$"
+    r"(?:^|/)(?:gruntfile|gulpfile|build|[\w-]+\.config)\.[cm]?[jt]s$|\.min\.js$"
 )
 UNSEEN = "A value arrives here, and the code does not show from where"
 COMMAND = re.compile(
@@ -77,7 +78,8 @@ ASKED = {
     "xss": "A value becomes part of markup without escaping",
 }
 # The scan stops a detector after 60. What was found until then is kept.
-SECONDS = 45
+SECONDS = 54
+FIRST = 42  # for the first turn, after which the results so far are worked out again
 # With more functions than this, those that nothing asks for are left aside.
 MANY = 4000
 MEMORY = crypto_registry.MEMORY * 3 // 4
@@ -87,6 +89,7 @@ GIVEN = "The function hands it back"
 PARTNER = (
     "A signature or a secret is checked first. Can its holder be trusted with this?"
 )
+CLIENT = "Is this compared with the addresses that the client registered?"
 LEADS = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#\\]+[/?#]")
 # Reads one entry of what it is called on.
 READS = frozenset(("get", "pop", "getlist", "get_all", "getAll"))
@@ -171,6 +174,7 @@ def together(first, second):
     merged.plain = first.plain | second.plain
     merged.passes = first.passes | second.passes
     merged.proves = first.proves or second.proves
+    merged.says = first.says or second.says
     merged.settles = first.settles or second.settles
     merged.excused = first.excused or second.excused
     merged.builders = first.builders + second.builders
@@ -233,7 +237,7 @@ class Flow:
     def __init__(self, project):
         self.project = project
         self.rules = rules()
-        self.start = time.process_time()
+        self.start, self.limit = time.process_time(), SECONDS
         self.used, self.looks, self.full_up = crypto_registry._memory(), 0, False
         self.files, self.linked = {}, {}
         for path, found in project.facts(NAME).items():
@@ -294,14 +298,18 @@ class Flow:
         self.order = {key: number for number, key in enumerate(units)}
         if len(units) > MANY:
             self.aside = set(units) - self.first_needed()
-        if self.settle([unit for unit in units if unit not in self.aside]):
-            self.aside = set()
+        self.limit = FIRST
+        done = self.settle([unit for unit in units if unit not in self.aside])
+        self.limit, self.aside = SECONDS, set()
+        if done:
             self.reporters |= {entry[0].id for entry in self.unclear()}
-            if self.reporters:
-                needed = self.behind_results()
-                self.forget()
-                if self.settle([unit for unit in units if unit in needed]):
-                    self.ask()
+        if self.reporters and not self.full_up:
+            needed, before = self.behind_results(), self.found
+            self.forget()
+            if not self.settle([unit for unit in units if unit in needed]):
+                self.found = {**before, **self.found}
+            elif done:
+                self.ask()
         return [self.found[key] for key in sorted(self.found, key=repr)]
 
     # Large projects
@@ -539,7 +547,7 @@ class Flow:
         self.looks += 1
         if self.looks % 256 == 0 and crypto_registry._memory() > self.used + MEMORY:
             self.full_up = True
-        return self.full_up or time.process_time() - self.start > SECONDS
+        return self.full_up or time.process_time() - self.start > self.limit
 
     def settle(self, units):
         """Work on units until nothing changes. Returns whether the time was enough."""
@@ -1660,6 +1668,8 @@ class Flow:
         """Input that goes into an unknown call comes out of it."""
         rules, last = self.language(unit), name.rpartition(".")[2]
         unknown = name.startswith("?")
+        if rules.says:
+            labels = labels | rules.says(last)
         kept = rules.passes and last not in rules.passes
         kept = kept and (site.awaited or "()" in name or name[:1] in "~?")
         before = dict(self.solve(unit, self.object(site)))
@@ -1916,9 +1926,12 @@ class Flow:
             return  # the own address, or its path, which begins with a slash
         if sink.part == HOST and lead == "/" and base[1] not in SLASHED:
             return  # a part of a path holds no slash of its own
-        self.report(base, sink, place, trail, steps, SIGNED in clean)
+        if sink.rule == "open-redirect" and SIGNED in clean:
+            return  # whoever has the secret may choose where the visitor goes
+        asks = CLIENT if sink.rule == "open-redirect" and OAUTH in clean else None
+        self.report(base, sink, place, trail, steps, SIGNED in clean, asks)
 
-    def report(self, base, sink, place, trail, steps, signed=False):
+    def report(self, base, sink, place, trail, steps, signed=False, asks=None):
         end, column = place
         first = trail[:1]
         if not first or first[0].what in (PASSED, GIVEN):
@@ -1930,7 +1943,7 @@ class Flow:
         self.reporters.add(self.unit)
         key = sink.rule, end.path, end.line, column
         known = self.found.get(key)
-        question = PARTNER if signed and not sink.check else sink.check
+        question = sink.check or (PARTNER if signed else asks)
         rank = question is not None, len(way), way[0].line
         if (
             known is not None

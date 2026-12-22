@@ -385,6 +385,55 @@ class Quiet(Flow):
             ("open-redirect", "a.js", 8),
         )
 
+    def test_ways_back(self):
+        self.handler(
+            "if (req.query.a) return res.redirect(req.get('Referrer') || '/')\n"
+            "if (req.query.b) return res.redirect(req.headers.referer)\n"
+            "res.redirect(req.query.next)",
+            ("open-redirect", 3),
+        )
+
+    def test_an_address_that_a_client_registered(self):
+        entries = found(
+            {
+                "app.js": f"{EXPRESS}app.get('/a', (req, res) => {{\n"
+                "  res.redirect(`${req.query.redirect_uri}?code=1`)\n})\n"
+            }
+        )
+        self.assertEqual([e["certainty"] for e in entries], ["check"])
+        self.assertIn("registered", entries[0]["question"])
+
+    def test_patterns_that_look_ahead(self):
+        text = (
+            "const local = (x) => {test} && !/[\\s]/.test(x)\n"
+            "const to = new URLSearchParams(location.search).get('to')\n"
+            "if (local(to ?? '')) location.href = to\n"
+        )
+        for pattern, good in {
+            "/^\\/(?![/\\\\])/": True,
+            "/^\\/(?!\\/)/": False,
+            "/^\\/(?!a)/": False,
+        }.items():
+            with self.subTest(pattern):
+                self.check(
+                    {"a.js": text.replace("{test}", f"{pattern}.test(x)")},
+                    *([] if good else [("open-redirect", "a.js", 3)]),
+                )
+
+    def test_what_another_server_answers(self):
+        self.check(
+            {
+                "a.js": (
+                    "export async function go() {\n"
+                    "  const a = await api.post('a', { json: { q: location.search } }).json()\n"
+                    "  location.href = a.next\n"
+                    "  location.href = clean.sanitizeRedirect(location.hash.slice(1))\n"
+                    "  location.href = clean.other(location.hash.slice(1))\n}\n"
+                )
+            },
+            ("open-redirect", "a.js", 5),
+        )
+
     def test_names_that_the_server_made(self):
         self.check(
             {

@@ -25,6 +25,7 @@ from .weakness_javascript_rules import RULES as TABLES
 from .weakness_units import (
     EVERY,
     NOTHING,
+    OAUTH,
     UNKNOWN,
     WITHIN,
     entry,
@@ -421,6 +422,26 @@ def unwrapped(flow, unit, site, receiver, args, named):
     return found
 
 
+def came(flow, unit, site, receiver, args, named):
+    """req.get("Referer") is the page a visitor comes from, to which he may go back."""
+    texts = [i[1][1] for i in args[0][0] if i[1][0] == "const"] if args else []
+    if not texts or not all(str(t).lower() in ("referer", "referrer") for t in texts):
+        return None
+    base = "input", HEADER.kind, HEADER.what, "~node.request.headers"
+    clean = frozenset(("open-redirect",))
+    return {((), base, ("referer",), True, "", clean): ()}
+
+
+def answered(flow, unit, site, receiver, args, named):
+    """client.post(url, input).json() is what the other side answers."""
+    before = flow.solve(unit, flow.object(site))
+    return {} if site.awaited and not args and before and handled(before) else None
+
+
+def handled(value):
+    return all(i[1][0] not in ("input", "param") or "handled" in i[5] for i in value)
+
+
 def computed(flow, unit, site, receiver, args, named):
     """useMemo(() => x) is x."""
     found = {}
@@ -672,6 +693,12 @@ SPECIAL = {
     "*.spa": parsed("data"),
     "*.attempt": parsed(),
     # The language itself
+    **{
+        f"~{start}.{name}": came
+        for start in ("node.request", "koa.context", "koa.request", "hono.request")
+        for name in ("get", "header")
+    },
+    "*.json": answered,
     "require": loaded,
     "import": loaded,
     "URL": address,
@@ -876,6 +903,15 @@ REFUSED = re.compile(
 )
 
 
+def says(name):
+    """sanitizeRedirect(x) and getSafeUrl(x)"""
+    found = GIVES_SAFE.match(name)
+    if not found:
+        return NOTHING
+    file = (found[1] or found[2]).lower() in ("path", "file")
+    return frozenset(("path-traversal",)) if file else AWAY
+
+
 def proves(flow, unit, kind, holds=None):
     """isSafeUrl(x) and assertPublicUrl(x). A name like checkUrl does not say whether
     true or false is the good answer, so both are taken."""
@@ -884,11 +920,7 @@ def proves(flow, unit, kind, holds=None):
         if holds == bool(REFUSED.search(name)):
             return NOTHING
     if not kind:
-        found = GIVES_SAFE.match(name)
-        if not found:
-            return NOTHING
-        file = (found[1] or found[2]).lower() in ("path", "file")
-        return frozenset(("path-traversal",)) if file else AWAY
+        return says(name)
     if ADDRESSED.match(name):
         return NOTHING if anywhere(flow, unit) else AWAY
     if PLACED.match(name):
@@ -945,6 +977,16 @@ PLACES = {
     "param": ("params",),
     "check": ("body", "query", "params"),
 }
+# The page a visitor comes from. Nobody but that page can send him back to it.
+BACK = {
+    f"~{start}.{name}": frozenset(("open-redirect",))
+    for start in ("node.request.headers", "koa.context.headers", "koa.request.headers")
+    for name in ("referer", "referrer")
+} | {
+    f"~{start}.{name}": frozenset((OAUTH,))
+    for start in ("node.request.query", "node.request.body", "koa.context.query")
+    for name in ("redirect_uri", "redirectUri")
+}
 NARROW = frozenset(
     "isUUID isInt isNumeric isAlphanumeric isAlpha isMongoId isIn isBoolean isDecimal "
     "isFloat isHexadecimal isISO8601 isDate isEmail toInt toFloat toBoolean toDate "
@@ -957,7 +999,7 @@ def settles(flow, unit):
     found = flow.notes.get(("settled", unit.id))
     if found is not None:
         return found
-    found = flow.notes["settled", unit.id] = {}
+    found = flow.notes["settled", unit.id] = dict(BACK)
     for site in unit.sites:
         for start, names in _chain(flow, unit, site):
             for name in names if start in CHECKED else ():
@@ -1276,6 +1318,7 @@ RULES.proofs = PROOFS
 RULES.hands = HANDS
 RULES.proves = proves
 RULES.settles = settles
+RULES.says = says
 RULES.excused = excused
 RULES.passes = frozenset(
     "replace replaceAll concat join parse stringify format trim padStart padEnd render "

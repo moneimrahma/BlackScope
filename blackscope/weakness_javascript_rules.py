@@ -828,7 +828,7 @@ ASSIGNED = {
     "*.srcdoc": markup("srcdoc"),
     "<>.dangerouslySetInnerHTML": markup("react.dangerouslySetInnerHTML", "0.__html"),
     "<>.srcDoc": markup("react.srcDoc"),
-    "<>.href": sent("react.href"),
+    "<>.href": (Sink("open-redirect", (0,), SENT, "react.href", START, kinds=LINKED),),
     "location.href": sent("location.href"),
     "location": sent("location"),
     "window.location": sent("location"),
@@ -1054,7 +1054,7 @@ DROPS = frozenset(
         ),
         *("*.sendMail", "*.getServerSession", "*.auth", "*.getUser", "*.getSession"),
     )
-) - {"*.json", "*.exec"}
+) - {"*.json", "*.exec"} | {"*.post", "*.put", "*.patch"}
 
 
 # A short name begins with ~, so that it is never taken for a name in the code.
