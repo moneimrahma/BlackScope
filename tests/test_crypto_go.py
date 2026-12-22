@@ -560,6 +560,27 @@ func f(c *tls.Config, name string) {
 }
 """)
 
+    def test_17_one_key_that_signs_and_encrypts(self):
+        entries = self.check("""
+type box struct { key *rsa.PrivateKey }
+func (b *box) sign() { rsa.SignPSS(rand.Reader, b.key, crypto.SHA256, digest, nil) }
+func (b *box) open() { rsa.DecryptOAEP(sha256.New(), rand.Reader, b.key, text, nil) }
+func make() box {
+	key, _ := rsa.GenerateKey(rand.Reader, 2048) //= RSA q exchange
+	return box{key}
+}
+func f(key *rsa.PrivateKey) {
+	key.Decrypt(rand.Reader, text, nil) //= RSA q exchange
+	key.Sign(rand.Reader, digest, crypto.SHA256)
+	other, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader) //= ECDH q exchange
+	other.Sign(rand.Reader, digest, crypto.SHA256)
+	turned, _ := other.ECDH()
+	turned.ECDH(peer)
+}
+""")
+        for entry in entries:
+            self.assertIn("also signs", entry["note"])
+
     def test_choices_at_run_time_name_what_is_possible(self):
         entries = self.check("""
 var versions = []uint16{tls.VersionTLS10, tls.VersionTLS12}
