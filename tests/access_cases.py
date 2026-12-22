@@ -1008,4 +1008,22 @@ async def check(request: Request, call_next):
     return await call_next(request)
 @app.delete("/invoices/{invoice_id}")
 def remove(invoice_id: int): db.delete(db.get(Invoice, invoice_id))
+##### one route without the role, and the code shows only names|R?
+=== routes/groups.ts
+import Router from "@koa/router";
+import { auth, features } from "@acme/core";
+import * as controller from "../controllers/groups";
+const router = new Router();
+router
+  .post("/api/groups", auth.adminOnly, features.require("groups"), controller.save)
+  .get("/api/groups", features.require("groups"), controller.fetch)
+  .delete("/api/groups/:id", features.require("groups"), auth.adminOnly, controller.destroy)
+  .get("/api/groups/:id", features.require("groups"), auth.builderOrAdmin, controller.find)
+  .get("/api/groups/:id/users", features.require("groups"), auth.builderOrAdmin, controller.users);
+=== controllers/groups.ts
+export async function save(ctx) { ctx.body = await sdk.save(ctx.request.body); }
+export async function fetch(ctx) { ctx.body = await sdk.fetch(); }
+export async function destroy(ctx) { ctx.body = await sdk.destroy(ctx.params.id); }
+export async function find(ctx) { ctx.body = await sdk.find(ctx.params.id); }
+export async function users(ctx) { ctx.body = await sdk.users(ctx.params.id); }
 """

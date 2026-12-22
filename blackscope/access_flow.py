@@ -60,6 +60,7 @@ ENDS = re.compile(
 MAX_CALLS = 9  # functions inside each other
 MAX_STEPS = 60_000  # nodes for one route
 MAX_DONE = 50_000  # calls that are remembered
+LEFT = 40  # calls that are followed after something that may be a check
 MAX_PATH = 8
 MAX_NAME = 80  # letters of a name that are looked at
 MAX_HOPS = 12  # files that pass a name on
@@ -96,6 +97,8 @@ ROLES = re.compile(
     r"(?i)(?:is_?|has_?)?(?:role|roles|admin|superuser|staff|super_?admin|permission|permissions|"
     r"role_?\w+|scope|scopes|org_?role|user_?role|access_?level|privileges?|moderator)s?"
 )
+# What may be read before a signature is checked: how to check it, and until when.
+PEEKS = frozenset("exp iss kid aud iat nbf alg header typ".split())
 # Something in front of the views puts this on the request, by who is signed in.
 TENANT = re.compile(
     r"(?i)(?:current_?)?(?:space|tenant|team|org|organi[sz]ation|workspace|company|household|"
@@ -112,6 +115,11 @@ AUTH = re.compile(
 )
 DB_SESSION = re.compile(
     r"(?i)(?:get|make|create|use|with|start)?_?(?:db|async|sync|sql|database)?_?session(?:_?(?:maker|local|factory))?|start_?session|session"
+)
+# get_permission, set_token: they are about rights and do not say that they check them.
+ABOUT_RIGHTS = re.compile(
+    r"(?i)_?(?:get|fill|list|build|set|insert|update|create|delete|format|parse|migrate|normalize|"
+    r"custom|count|add|remove|send|make|save|find)_?(?!.*(?:current|session|auth_?user|claims)).*"
 )
 SIGNATURE = re.compile(
     r"(?i)(?:verify|check|valid|assert|ensure|require|with).*(?:signature|qstash|webhook|hmac).*"
@@ -259,6 +267,7 @@ RUNS = frozenset(
     "exec execSync execFile execFileSync spawn spawnSync Popen check_output check_call "
     "system popen create_subprocess_exec create_subprocess_shell".split()
 )
+COUNTS = frozenset(("count", "exists", "aggregate"))
 QUERIES = frozenset(
     "query execute executemany raw $queryRaw $executeRaw $queryRawUnsafe $executeRawUnsafe "
     "prepare unsafe run get all each exec fetch fetchrow fetchval fetch_one fetch_all sql "
@@ -363,6 +372,7 @@ class Seen:
         self.calls = []
         self.outside = 0  # calls of functions that the code does not show
         self.cut = False  # a call was left out because it was too deep
+        self.enough = False  # around this call it is known that something may check
 
     def take(self, other):
         """Add what was seen somewhere in front of this route."""
@@ -520,6 +530,8 @@ class Flow:
         self.owned = set()  # models with a field for an owner
         self.seen = Seen()
         self.unit = None
+        self.left = LEFT
+        self.peeked = {}  # {place: fields that were read from a token without a check}
 
     # Names of files
 
@@ -724,6 +736,8 @@ class Flow:
             return EMPTY
         name = name[:MAX_NAME]
         made = base.made
+        if base.kind == "token" and base.given and name != "get":
+            self.peeked.setdefault(base.given["token"], set()).add(name)
         if base.table is not None and name in base.table:
             return base.table[name]
         if name in self.seen.placed and (base.kind in ON_REQUEST or REQ in base.marks):
@@ -1059,6 +1073,10 @@ class Flow:
             owned = values[i - 1] if len(values) == 2 else EMPTY
             if USER in side and owned.query and OWNERS.fullmatch(owned.column or ""):
                 self.owned.add(owned.query.model)
+            other = values[i - 1] if len(values) == 2 else EMPTY
+            if USER in side and not others and other.path:
+                if OWNERS.fullmatch(other.path[-1]):
+                    self.seen.owner = True  # this.get_object().owner == request.user
             if ROLE in side:
                 self.seen.role = True
             if CRED in side and (ENV in others or REC in others):
@@ -1298,6 +1316,8 @@ class Flow:
             return EMPTY
         if name in FILES or name in RUNS:
             self.outside_store(target, name, everyone, node)
+        if name == "get" and base is not None and base.kind == "token" and base.given:
+            self.attribute(base, args[0].text if args else None)
         known = frozenset().union(*map(everything, everyone)) if everyone else NOBODY
         around = marks(base) if base is not None else NOBODY
         around |= target.marks & {ROLE}  # user.is_admin()
@@ -1585,6 +1605,7 @@ class Flow:
         self.seen.proved |= word is None
         if word:
             self.seen.tokens.setdefault(self.place(node), word)
+            return replace(user, kind="token", given={"token": self.place(node)})
         return user
 
     def limited(self, name, base, everyone, node):
@@ -1604,6 +1625,12 @@ class Flow:
 
     def enter(self, target, args, named, node, name):
         """Go through a function of the project, once for each kind of arguments."""
+        if self.seen.unsure or self.seen.enough:
+            # No missing check is reported any more. Look a little further for tokens.
+            self.left -= 1
+            if self.left < 0:
+                self.seen.cut = True
+                return EMPTY
         key = self.key(target, args, named, name)
         if key is None:
             return self.follow(target, args, named, name)
@@ -1616,6 +1643,7 @@ class Flow:
         fresh = self.seen = Seen()
         fresh.placed, fresh.calls = dict(seen.placed), seen.calls
         fresh.steps, fresh.testing = seen.steps, seen.testing
+        fresh.enough = seen.enough or seen.unsure
         try:
             result = self.follow(target, args, named, name)
         finally:
@@ -1692,6 +1720,7 @@ class Flow:
             and AUTH.fullmatch(name)
             and not NO_CHECK.fullmatch(name)
             and not DB_SESSION.fullmatch(name)
+            and not ABOUT_RIGHTS.fullmatch(name)
         )
         if checks and before[:2] == after[:2] and before[3:] == after[3:]:
             if after[2] > before[2] or USER in marks(result):
@@ -1949,6 +1978,8 @@ class Flow:
         )
         if name in LOOSE and not looks or not (spelled or made):
             return None
+        if name in COUNTS:
+            return Value()
         if any(
             p
             in (
@@ -2022,6 +2053,16 @@ class Flow:
     def step(self, base, name, args, named, node):
         """The next call on a query that is being put together."""
         query = base.query
+        if (
+            name in COUNTS
+            and isinstance(node, Call)
+            and not isinstance(node.func, Name)
+        ):
+            if query.kind is None:
+                return Value()
+            if isinstance(node.func.base, Call):
+                query.model = ""  # only how many there are
+                return Value()
         if base.kind == "sql":
             if args and name in QUERIES:
                 # prepare("... WHERE id = ? AND owner_id = ?").get(id, user)

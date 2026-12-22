@@ -15,6 +15,7 @@ from .access import (
     DELETE,
     FILE,
     FORWARDED,
+    OFF,
     PROGRAM,
     READ,
     SHARED,
@@ -32,9 +33,11 @@ from .access_flow import (
     CRED,
     EMPTY,
     FLAGS,
+    LEFT,
     MAX_NAME,
     MAX_STEPS,
     NO_CHECK,
+    PEEKS,
     REC,
     REQ,
     USER,
@@ -88,6 +91,10 @@ HARMLESS = re.compile(
     r"http_?code|header|param|room|jsonify|cross_?origin|limiter|wraps|route|classmethod|"
     r"staticmethod|property|memo|connect|db|database|mongo).*"
 )
+OPENED = re.compile(
+    "(?i)public|open|allow|except|ignore|skip|unauth|no_?auth|guest|white"
+)
+RIGHTS = re.compile("(?i)admin|role|permission|superuser")
 SHORT = re.compile("_?(?:id|Id|ID)$")
 KEPT_KINDS = (READ, CREATE, UPDATE, DELETE, FILE, PROGRAM)
 MAY_CHECK = re.compile(
@@ -101,7 +108,8 @@ ROUTE_WORDS = re.compile(
     rb"@Controller\b|APP_GUARD|useGlobalGuards|\burlpatterns\b|REST_FRAMEWORK|LoginRequiredMiddleware|"
     rb"add_url_rule|add_resource|include_router|before_(?:app_)?request|\.middleware\(|"
     rb"@[\w.]+\.(?:route|get|post|put|patch|delete|api_route|websocket)\(|"
-    rb"\.(?:get|post|put|patch|delete|all|use|route|register|addHook)\s*\(\s*(?:\[|['\"`{]|\w)|['\"]use server['\"]"
+    rb"\.(?:get|post|put|patch|delete|del|all|route|use|register)\s*\(\s*\[?\s*['\"`](?:[/*:]|['\"`])|"
+    rb"\.(?:use|addHook)\s*\(|\.register\s*\(\s*[\w(]|\.route\s*\(\s*\{|['\"]use server['\"]"
 )
 ADDRESSED = re.compile(
     rb"(?i)x-forwarded-for|x_forwarded_for|x-real-ip|x_real_ip|remote_addr|get_remote_address|\.ip\b|remoteAddress"
@@ -170,7 +178,8 @@ FEW_STEPS = 4000  # nodes to find out what the names around a route stand for
 MAX_ROUTES = 5000
 MAX_DEPTH = 40
 MAX_PARENTS = 3
-SECONDS = 40  # of CPU time for the routes of one project
+COLLECTING = 28  # of these for finding the routes
+SECONDS = 45  # of CPU time for the routes of one project
 
 
 @dataclass(slots=True)
@@ -212,6 +221,7 @@ class Entry:
     owner: bool = False
     extra: list = field(default_factory=list)  # queries that a base class makes
     given: dict | None = None
+    loose: bool = False  # its router is in no app that the code shows
 
 
 def pack(content):
@@ -285,7 +295,7 @@ class App:
         self.events, self.parents, self.shared = {}, {}, {}
         self.scopes, self.homes = {}, {}
         self.guarded, self.known, self.held = {}, {}, {}
-        self.own_routers = set()
+        self.own_routers, self.fronts = set(), {}
         self.wide = set()  # what stands in front of a whole app or router
         self.partly = set()  # files that were not followed to the end
         self.start = time.process_time()
@@ -313,7 +323,12 @@ class App:
     # Finding
 
     def collect(self):
-        for path, source in self.sources.items():
+        def order(path):
+            # What is a route by its name comes first, in case the time ends.
+            return not (APP_FILE.fullmatch(path) or path.endswith("urls.py")), path
+
+        for path in sorted(self.sources, key=order):
+            source = self.sources[path]
             named = APP_FILE.fullmatch(path) or PAGES_FILE.fullmatch(path)
             if not source.routes and not named:
                 continue
@@ -325,7 +340,7 @@ class App:
                     finder(self, unit)
                 except (RecursionError, TooLong):
                     self.partly.add(path)
-            if len(self.entries) > MAX_ROUTES or self.late(SECONDS // 2):
+            if len(self.entries) > MAX_ROUTES or self.late(COLLECTING):
                 self.partly.update(p for p, s in self.sources.items() if s.routes)
                 del self.entries[MAX_ROUTES:]
                 break
@@ -389,7 +404,7 @@ class App:
                 self.next_entry(
                     unit, "PAGE", "getServerSideProps", pattern, found[1], [request()]
                 )
-        for name in unit.exports if unit.server else ():
+        for name in unit.exports if unit.server and not found else ():
             value = self.flow.member(unit, name)
             if isinstance(value.made, Function):
                 self.action(unit, value, name, value.unit)
@@ -501,6 +516,37 @@ class App:
                 return any(text is None or fits(text, pattern) for text in texts)
         return True
 
+    def written(self, unit):
+        """Addresses and names in middleware.ts, the same for every route."""
+        opened, texts, calls = [], [], set()
+        waiting = [(node, False) for node in unit.nodes]
+        for module in {n.module for n in unit.names.values() if isinstance(n, From)}:
+            if (other := self.find(unit, module)) and "/api/" not in other.path:
+                if re.search(b"nextUrl|pathname", self.text(other)):
+                    waiting += [(node, False) for node in other.nodes]
+        while waiting:
+            node, inside = waiting.pop()
+            text = text_of(node)
+            if isinstance(node, Assign) and isinstance(node.target, Name):
+                listed = isinstance(node.value, (Group, Call, Table))
+                inside = inside or listed and bool(OPENED.search(node.target.name))
+            if text and text.startswith("/"):
+                (opened if inside else texts).append(text)
+            elif isinstance(node, Call):
+                calls.add(last(node))
+            waiting += [(part, inside) for part in parts_of(node)]
+        config = unit.names.get("config")
+        if isinstance(config, Table):
+            for text in [text_of(node) for node in self.every([config])]:
+                if text in texts:
+                    texts.remove(text)
+        negated = any(isinstance(n, access_reader.Not) for n in self.every(unit.nodes))
+        public = any(
+            re.search("(?i)public|open|allowed|except|ignore|skip", w)
+            for w in (*calls, *unit.names, *self.locals(unit))
+        )
+        return opened, texts, calls, negated, public
+
     def middleware(self, entry, unit, name, pattern):
         exported = next(
             (n for n in ("default", name, "middleware", "proxy") if n in unit.exports),
@@ -509,19 +555,27 @@ class App:
         if exported is None:
             return
         value = self.flow.member(unit, exported)
-        texts, calls = [], set()
-        for node in self.every(unit.nodes):
-            text = text_of(node)
-            if text and text.startswith("/"):
-                texts.append(text)
-            elif isinstance(node, Call):
-                calls.add(last(node))
-        config = unit.names.get("config")
-        if isinstance(config, Table):
-            inside = [text_of(node) for node in self.every([config])]
-            for text in inside:
-                if text in texts:
-                    texts.remove(text)
+        if unit.path not in self.fronts:
+            self.fronts[unit.path] = self.written(unit)
+        opened, texts, calls, negated, public = self.fronts[unit.path]
+
+        def names_it(listed):
+            return any(
+                fits(text, pattern)
+                or text != "/"
+                and pattern.startswith(text.rstrip("/") + "/")
+                for text in listed
+            )
+
+        if opened and unit.path not in self.known:
+            self.known[unit.path] = self.checks(value)
+        if opened and self.known[unit.path]:
+            # A list of open addresses: everything else needs a sign-in.
+            if names_it(texts):
+                entry.unsure = True
+            elif not names_it(opened):
+                entry.signed = True
+            return
         clerk = {"clerkMiddleware", "authMiddleware"} & calls
         if (
             "clerkMiddleware" in clerk
@@ -539,11 +593,7 @@ class App:
             or text != "/"
             and pattern.startswith(text.rstrip("/") + "/")
         ]
-        negated = any(isinstance(n, access_reader.Not) for n in self.every(unit.nodes))
-        public = any(
-            re.search("(?i)public|open|allowed|except|ignore|skip", w)
-            for w in (*calls, *unit.names, *self.locals(unit))
-        )
+
         if clerk or texts:
             if (
                 public
@@ -700,6 +750,12 @@ class App:
         if unit.python:
             return self.origin(unit, name, hops + 1) if hops < 8 else None
         node = unit.exports.get(name)
+        if node is None and name != "default" and hops < 8:
+            for module in unit.stars:
+                other = self.find(unit, module)
+                found = other and self.exported(other, name, hops + 1)
+                if found and self.shown(found):
+                    return found
         if node is None and name == "default" and len(unit.exports) == 1:
             node = next(iter(unit.exports.values()))
         if isinstance(node, From) and hops < 8:
@@ -712,6 +768,11 @@ class App:
         if isinstance(node, Name):
             return self.origin(unit, node.name, hops + 1)
         return unit.path, 0, name
+
+    def shown(self, key):
+        """What a router was made with, if the project shows it."""
+        unit = self.unit(key[0])
+        return unit and (unit.names.get(key[2]) or unit.exports.get(key[2]))
 
     def express(self, unit):
         if unit.path.endswith(".d.ts") or APP_FILE.fullmatch(unit.path):
@@ -992,6 +1053,7 @@ class App:
                 guards = found + guards
                 above = self.parents.get(key, ())
                 if not above:
+                    entry.loose = not python and self.is_loose(key)
                     break
                 if len(above) > 1:
                     # The way with the fewest checks counts.
@@ -1006,6 +1068,26 @@ class App:
                 prefix = join(more, prefix)
             entry.pattern = join(prefix, entry.pattern)
             entry.guards = guards + entry.guards
+        checked = any(
+            MAY_CHECK.search(word)
+            and AUTH.fullmatch(word)
+            and not NO_CHECK.fullmatch(word)
+            for events in self.events.values()
+            for _, _, guards in events
+            for guard in guards
+            if isinstance(guard, tuple) and (word := last(guard[0]))
+        )
+        for entry in self.entries:
+            # Something checks in front of an app, and this router is in none we know.
+            entry.unsure |= entry.loose and checked
+
+    def is_loose(self, key):
+        """Whether this is a router that nothing puts into an app."""
+        unit = self.unit(key[0])
+        made = unit and (self.local(unit, key) if key[1] else self.shown(key))
+        while isinstance(made, Typed):
+            made = made.value
+        return isinstance(made, Call) and last(made) in ("Router", "PromiseRouter")
 
     def own_router(self, key):
         """class Safe(Blueprint) that adds a check to itself when it is made."""
@@ -1627,7 +1709,13 @@ class App:
                     or (value.path[-1] if value.path else "")
                 )
             )
-        looks = methods.get("get_queryset") or methods.get("get_object")
+        line = self.line(node, unit)
+        inherited = {}
+        for part, home in reversed(line):
+            for item in part.body:
+                if isinstance(item, Function):
+                    inherited[item.name] = item, home
+        looks = inherited.get("get_queryset") or inherited.get("get_object")
         made = {
             READ: "retrieve",
             UPDATE: "update",
@@ -1688,11 +1776,11 @@ class App:
                     "perform_update",
                     "perform_destroy",
                 ):
-                    if given in methods:
+                    if given in inherited:
                         value = Value(
-                            made=methods[given],
-                            unit=unit,
-                            env=names,
+                            made=inherited[given][0],
+                            unit=inherited[given][1],
+                            env=flow.module(inherited[given][1]),
                             own=own,
                             path=(given,),
                             given={"request": request()},
@@ -1710,16 +1798,26 @@ class App:
             entry.role = any(
                 re.search("(?i)permission|staff|superuser|passes", b) for b in mixed
             )
-            if "test_func" in methods:
-                entry.guards.append(
-                    Value(
-                        made=methods["test_func"],
-                        unit=unit,
-                        env=names,
-                        own=own,
-                        path=("test_func",),
+
+            for part, _ in line:
+                for item in part.body:
+                    if isinstance(item, Assign) and not empty(item.value):
+                        given = getattr(item.target, "name", "")
+                        entry.signed |= given == "login_required"
+                        entry.role |= given == "permission_required"
+            for given in ("dispatch", "setup", "initial", "test_func"):
+                if name != given and given in inherited:
+                    made_in, home = inherited[given]
+                    entry.guards.append(
+                        Value(
+                            made=made_in,
+                            unit=home,
+                            env=flow.module(home),
+                            own=own,
+                            path=(given,),
+                            given={"request": request()},
+                        )
                     )
-                )
             if rest:
                 self.permissions(entry, fields.get("permission_classes"), names)
                 entry.unsure |= "get_permissions" in methods
@@ -1750,6 +1848,10 @@ class App:
                 flow.seen.role = True
         elif re.fullmatch("(?i)jwt|express_?jwt|session_?auth", name) and called:
             flow.signed(self.at)
+        elif RIGHTS.search(name) and not HARMLESS.fullmatch(name):
+            # adminOnly, builderOrAdmin: a library checks, and its name says what.
+            flow.signed(self.at)
+            flow.seen.identified = flow.seen.role = True
         elif (
             name
             and not HARMLESS.fullmatch(name)
@@ -1862,6 +1964,7 @@ class App:
         """Go through one route and write down what was seen."""
         flow = self.flow
         seen = flow.seen = Seen()
+        flow.left = LEFT
         flow.unit, self.at = entry.unit, entry.node
         facts = Facts(
             entry.framework,
@@ -1919,6 +2022,8 @@ class App:
                 query.marks |= {USER}
             if query.memory and query.kind == READ and not query.by_request:
                 continue  # a list in memory is read all the time
+            if query.kind == FILE and entry.method == "GET":
+                continue  # keeps what it made, such as a small picture
             if query.kind in KEPT_KINDS and query.model:
                 facts.operations.append(
                     Operation(
@@ -1943,10 +2048,12 @@ class App:
         facts.tokens = [
             (place, word)
             for place, word in seen.tokens.items()
-            if word != UNSIGNED or not seen.proved
+            if not (seen.proved and word in (UNSIGNED, OFF))
+            and not flow.peeked.get(place, {""}) <= PEEKS
         ]
         facts.addresses = [*seen.addresses.items()]
         facts.guards = [*seen.guards]
+        facts.before = tuple(last(g[0]) for g in guards if isinstance(g, tuple))
         home = self.homes.get(id(entry), (None,))[0]
         facts.group = repr(home) if home else entry.unit.path
         self.identified = self.identified or seen.identified
@@ -2081,6 +2188,12 @@ class App:
 
     script = (next, express, nest)
     python = (decorated, django)
+
+
+def empty(node):
+    """Whether a field of a class is not set: None, False or an empty text."""
+    node = node.value if isinstance(node, Typed) else node
+    return node is None or isinstance(node, Const) and not node.value
 
 
 def wires(node):

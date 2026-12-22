@@ -139,6 +139,7 @@ class Facts:
     addresses: list = field(default_factory=list)
     guards: list = field(default_factory=list)  # Places of the checks that were seen
     group: str = ""
+    before: tuple = ()  # names of what stands in front, to compare it with neighbours
 
 
 @dataclass(slots=True, frozen=True)
@@ -244,6 +245,7 @@ def _result(
     )
 
 
+MANY = 12  # routes from which on a project should show who owns what
 ORDER = {PROGRAM: 0, DELETE: 0, UPDATE: 1, FILE: 1, READ: 2, CREATE: 3}
 
 
@@ -300,7 +302,7 @@ def _sign_in(facts, owned, has_sign_in):
     )
 
 
-def _owner(facts, owned):
+def _owner(facts, owned, many=False):
     if not facts.signed or facts.owner or facts.role or facts.secret or facts.unsure:
         return
     seen = set()
@@ -317,7 +319,8 @@ def _owner(facts, owned):
         # If owners have a field in this project, only a record with one is surely
         # somebody's.
         mine = level == 2 or PERSONAL.intersection(operation.model.split("_"))
-        sure = operation.model in owned or not owned and mine
+        # An app of some size without such a field has one user, or does not show it.
+        sure = operation.model in owned or not owned and mine and not many
         yield _result(
             OWNER,
             FOUND if sure and not admin else CHECK,
@@ -332,20 +335,43 @@ def _owner(facts, owned):
         )
 
 
+def _alone(facts, near, asks):
+    """Nothing shows what this route does. It is the only one here without the role."""
+    writes = facts.method not in ("GET", "PAGE")
+    alike = [f for f in near if (f.method not in ("GET", "PAGE")) == writes]
+    if len(asks) < 4 or 4 * len(asks) < 3 * len(near) or len(alike) < 2:
+        return None
+    if not all(f.role for f in alike):
+        return None
+    return _result(
+        ROLE,
+        CHECK,
+        MEDIUM,
+        facts,
+        "neighbours-need-role",
+        question="May every signed-in user do this, although the routes beside it need a role?",
+    )
+
+
 def _role(facts, near, owned):
     """near: the other routes of the group. A role that most of them need is missing."""
-    if not facts.signed or facts.role or facts.secret or facts.unsure or facts.owner:
-        return None
-    if is_public(facts) or facts.verified:
-        return None
-    acts = [o for o in facts.operations if not o.tied and not o.governed]
-    if not acts:
-        return None
-    operation = min(acts, key=lambda o: ORDER[o.kind])
-    writes = operation.kind != READ
     known = [other for other in near if other.signed or other.role]
     asks = [other for other in known if other.role]
     around = len(asks) > 1 and 2 * len(asks) >= len(known)
+    shared = {name for other in asks for name in other.before}
+    if facts.role or facts.secret or facts.owner or is_public(facts) or facts.verified:
+        return None
+    if facts.unsure and not (
+        around and facts.before and shared.issuperset(facts.before)
+    ):
+        return None  # what is not understood here also stands in front of the others
+    if not facts.signed and not facts.unsure:
+        return None
+    acts = [o for o in facts.operations if not o.tied and not o.governed]
+    if not acts:
+        return _alone(facts, near, asks) if around and not facts.operations else None
+    operation = min(acts, key=lambda o: ORDER[o.kind])
+    writes = operation.kind != READ
     admin = "admin" in {*words(facts.pattern), *words(facts.name)}
     if not around and not (admin and (writes or private(operation.model, owned))):
         return None
@@ -456,7 +482,7 @@ def judge(routes, owned=(), has_sign_in=None):
         role = _role(facts, others, owned)
         entrance = _sign_in(facts, owned, has_sign_in) or _beside(facts, others)
         single_ones = (entrance, _webhook(facts), role)
-        records = () if role else _owner(facts, owned)
+        records = () if role else _owner(facts, owned, len(routes) > MANY)
         for result in (*single_ones, *records, *_others(facts)):
             if result is not None:
                 key = result.rule, result.place
