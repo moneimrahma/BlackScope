@@ -115,11 +115,16 @@ VERIFIES = re.compile(
 )
 # A label: the fields of an object, spread into another one. No text by itself.
 FIELDS = "fields"
+# A label: a part of an address, which is encoded in the text of the whole address.
+WITHIN = "within"
+# A label: a field that the server sets if this is an uploaded file.
+MADE = "made"
 # Functions that refuse a bad argument, so that what follows can rely on it.
 REFUSES = re.compile(
     r"(?i)valid|check|assert|ensure|verif|safe|require|guard|resolveand"
 )
 BEHIND_HOST = frozenset(("searchParams", "pathname", "search", "hash"))
+PAGE = frozenset(("window", "document", "location", "globalThis"))
 PLACES = HOSTED | {"path-traversal"}
 # What only writes the same thing in another way.
 SAME = frozenset(
@@ -199,6 +204,7 @@ def read(value, key):
             clean -= {FIELDS}
         if at:
             if EVERY in (at[0], key) or at[0] == key:
+                clean = clean - {WITHIN} if WITHIN in clean else clean
                 found.add((at[1:], base, path, exact, lead, clean))
         elif base[0] in ("const", "pattern") and not (
             base[0] == "pattern" and not path
@@ -207,6 +213,7 @@ def read(value, key):
         elif exact and len(path) < MAX_PATH:
             found.add((at, base, (*path, key), exact, lead, clean))
         else:
+            clean = clean | {MADE} if key in SERVER_MADE else clean
             found.add((at, base, path, False, lead, clean))
     return frozenset(found)
 
@@ -322,6 +329,7 @@ class Unit:
     marks: dict = field(default_factory=dict)
     words: frozenset = NOTHING  # "use server" and "use client"
     again: bool = False  # whether a call can get the result of a later one
+    outer: tuple | None = None  # the id of the unit around it
 
 
 @dataclass(slots=True)
@@ -510,10 +518,10 @@ class Body:
                 self.outward.update(node.names)
             if isinstance(node, Function) and node.name:
                 self.define(node)
-                if id(node) in self.around:
-                    self.ahead.setdefault(node.name, self.around[id(node)])
-        for seen in self.around.values():
-            seen[:] = {}, 0
+                seen = self.around.pop(id(node), None)
+                if seen:
+                    seen[:] = {}, 0
+                    self.ahead.setdefault(node.name, seen)
 
     # Statements
 
@@ -572,7 +580,7 @@ class Body:
         while waiting:
             node = waiting.pop()
             if isinstance(node, Name):
-                if node.name in self.env:
+                if node.name in self.local:
                     return False
                 found = True
             elif node is not None:
@@ -688,7 +696,7 @@ class Body:
             return known
         unit = builder.unit(node.name or "", node.line)
         self.sites[id(node)] = unit
-        unit.owner = owner
+        unit.owner, unit.outer = owner, self.unit.id
         names = [name for name, _ in node.parameters]
         if owner and builder.language != "python":
             names.insert(0, "this")
@@ -736,6 +744,7 @@ class Body:
             value = self.maker(node.value, (dotted(node.target) or "").split(".")[-1])
         if value is None:
             value = self.value(node.value)
+        self.title(node.value, (dotted(node.target) or "").rpartition(".")[2])
         self.store(node.target, value, node.value)
         self.prototype(node, value)
         if isinstance(node.value, Call) and self.builder.language != "python":
@@ -744,6 +753,12 @@ class Body:
                 vouched = VERIFIES.search(name) and "construct" not in name
                 if not vouched:
                     self.checked(node.value)
+
+    def title(self, node, name):
+        """The name of a function is that of what holds it, if it has none itself."""
+        known = self.sites.get(id(node)) if isinstance(node, Function) else None
+        if isinstance(known, Unit) and not known.name:
+            known.name = name
 
     def prototype(self, node, value):
         """Store.prototype.find = function () {...}"""
@@ -1335,6 +1350,8 @@ class Body:
             names = {path[0], node.name if isinstance(node, Attr) else ""}
             if names & BEHIND_HOST:
                 return  # it does not change where an address leads
+            if (dotted(node) or "").partition(".")[0] in PAGE - self.local:
+                return  # location.href = x leaves the page, and location stays
         found = self.key(node)
         if found is not None and self.env is not None:
             name, inner = found
@@ -1439,6 +1456,7 @@ class Body:
             name = self.index_key(key)
             if name == EVERY:
                 self.value(key)
+            self.title(item, name)
             found = put(found, name, value)
         return found
 

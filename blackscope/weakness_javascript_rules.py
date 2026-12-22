@@ -236,6 +236,8 @@ SOURCES = {
     "lambda.event.pathParameters": PATH_PART,
     "lambda.event.headers": HEADER,
     "unzipper.entry.path": ARCHIVED,
+    "unzipper.Open.buffer().files.*.path": ARCHIVED,
+    "unzipper.Open.file().files.*.path": ARCHIVED,
     "yauzl.entry.fileName": ARCHIVED,
     "tar.header.name": ARCHIVED,
     # In the browser
@@ -427,6 +429,11 @@ KINDS = {
     "mongodb.Db()": "mongodatabase",
     "mongodatabase.collection()": "mongo",
     "mongodatabase.db()": "mongodatabase",
+    "marsdb.Collection()": "mongo",
+    "nedb()": "mongo",
+    "@seald-io/nedb()": "mongo",
+    "monk().get()": "mongo",
+    "monk().create()": "mongo",
     "mongoose.connection.collection()": "mongo",
     "mongoose.connection.db": "mongodatabase",
     # Supabase
@@ -574,6 +581,12 @@ SINKS = {
         for name in MONGO
     },
     "mongo.aggregate": operators("mongodb.aggregate", 0),
+    # Whatever the object is, this field only means one thing.
+    **{
+        f"*.{name}": sql(f"mongodb.{name}", "0.$where", what=WHERE)
+        for name in MONGO
+        if name.startswith("find") or name == "count"
+    },
     # Shell
     "child_process.exec": shell("child_process.exec"),
     "child_process.execSync": shell("child_process.execSync"),

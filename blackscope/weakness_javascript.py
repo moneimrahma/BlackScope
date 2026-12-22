@@ -22,7 +22,7 @@ from .weakness_javascript_rules import (
     TEXT,
 )
 from .weakness_javascript_rules import RULES as TABLES
-from .weakness_units import EVERY, NOTHING, UNKNOWN, entry, read
+from .weakness_units import EVERY, NOTHING, UNKNOWN, WITHIN, entry, read
 
 REQUESTS = frozenset(("req", "request", "_req", "_request"))
 RESPONSES = frozenset(("res", "response", "reply", "_res", "resp"))
@@ -246,7 +246,8 @@ def address(flow, unit, site, receiver, args, named):
         if base == ("name", "~fetch.request.url"):
             found[entry(("name", "~fetch.url"))] = trail
         elif base[0] == "input" and base[1] in ("raw", "place", "own"):
-            found[("searchParams",), _decoded(base), path, False, lead, clean] = trail
+            inner = clean | {WITHIN}
+            found[("searchParams",), _decoded(base), path, False, lead, inner] = trail
             for part in ("href", "search", "pathname"):
                 found[(part,), base, path, False, lead, clean] = trail
         elif base[0] in ("input", "param"):
@@ -963,7 +964,7 @@ def routed(flow):
 SAYS_TYPE = frozenset(
     ("setHeader", "header", "set", "type", "contentType", "writeHead")
 )
-PAGES = re.compile(r"(?i)html|svg|xml")
+PAGES = re.compile(r"(?i)html|svg")
 
 
 def answers(flow, unit):
@@ -1002,6 +1003,9 @@ def excused(flow, unit, site, sink):
     api = sink.api
     if api in ("express.send", "http.write", "http.end"):
         types = answers(flow, unit)
+        while not types and unit.outer:
+            unit = flow.units[unit.outer]
+            types = answers(flow, unit)
         return bool(types) and not any(map(PAGES.search, types))
     if api in ("express.sendFile", "express.sendfile") and len(site.args) > 1:
         # Fastify, and express with { root }: the folder is given apart.
@@ -1065,7 +1069,29 @@ def _origins(flow, unit, site):
     }
 
 
+def of_all(wanted):
+    """list.every(ok), and !list.some((one) => !ok(one)), speak about each entry."""
+
+    def proof(flow, unit, site, argument, holds, depth):
+        if argument != -1 or holds != wanted:
+            return NOTHING
+        found = []
+        for item in _given(flow, unit, site, depth):
+            if item[1][0] != "unit" or item[0]:
+                return NOTHING
+            callee = flow.units[item[1][1]]
+            first = 1 if callee.owner else 0
+            labels = callee.holds.get((first, holds), NOTHING)
+            labels = flow.labels(callee, labels, depth + 1)
+            found.append(labels | proves(flow, callee, "test", holds))
+        return frozenset.intersection(*found) if found else NOTHING
+
+    return proof
+
+
 PROOFS = {
+    "*.every": of_all(True),
+    "*.some": of_all(False),
     "*.includes": in_list,
     "*.has": in_list,
     "*.hasOwnProperty": in_list,

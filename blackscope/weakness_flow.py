@@ -19,10 +19,12 @@ from .weakness_rules import ANY, FOLDER, HOST, START, TEXT, WHOLE, Clean, Rules,
 from .weakness_units import (
     EVERY,
     FIELDS,
+    MADE,
     NOTHING,
     SERVER_MADE,
     SIGNED,
     UNKNOWN,
+    WITHIN,
     cleaned,
     entry,
 )
@@ -1264,7 +1266,8 @@ class Flow:
         for number, value in bound.items():
             facts = {
                 item: ()
-                for item in value
+                for given in value
+                for item in (given, *self.handed_on(given))
                 if item[1][0] in WRITTEN and item[1][0] != "const" and item[3]
             }
             self.grow(self.facts, (target, number), facts, "facts", target, number)
@@ -1274,6 +1277,8 @@ class Flow:
         for key, hit in [*self.sinks.get(target, {}).items()]:
             outer = key[0]
             for item, trail in self.replaced(target, outer, bound).items():
+                if item[0]:
+                    continue  # only a field of what goes into the dangerous call
                 self.hit(item, hit.sink, hit.place, longer(trail, step), hit.steps)
         result = {}
         for item, trail in [*self.returns.get(target, {}).items()]:
@@ -1281,6 +1286,15 @@ class Flow:
                 way = longer(before, step, *trail) if before else trail
                 add(result, found, way)
         return result
+
+    def handed_on(self, item):
+        """What the callers of this function gave for a parameter that goes on."""
+        at, base, path, exact, *_ = item
+        if base[0] != "param" or not exact or at:
+            return
+        self.use("facts", base[1], base[2])
+        for known in [*self.facts.get((base[1], base[2]), {})]:
+            yield from self.compose(((), None, path, True, "", NOTHING), known)
 
     def filled(self, unit, number, site, target, receiver, args, named):
         """What a function puts into the objects that it was given."""
@@ -1652,7 +1666,9 @@ class Flow:
             return
         if base[0] != "input" or sink.kinds and base[1] not in sink.kinds:
             return
-        if not reaches(sink.part, exact, lead):
+        if not reaches(sink.part, exact, lead) or WITHIN in clean:
+            return
+        if base[1] == "file" and MADE in clean:
             return
         if sink.part == HOST and base[1] in ("place", "raw", "own"):
             return  # the own address, or its path, which begins with a slash
