@@ -151,7 +151,8 @@ class Rules(unittest.TestCase):
             name
             for name, (classes, _) in ALGORITHMS.items()
             if classes == (POST_QUANTUM,)
-            and name not in (*crypto_catalog.DRAFTS, "sntrup761x25519")
+            and name not in crypto_catalog.DRAFTS
+            and not name.startswith("sntrup761x25519")
         }
         for entry in every_item():
             chosen = crypto_recommend.choose(entry)
@@ -310,6 +311,52 @@ class Order(unittest.TestCase):
             with self.subTest(expected=expected):
                 self.assertEqual(self.chosen(entry)[0][0], expected)
 
+    def test_names_of_the_analyzers_lead_to_the_right_advice(self):
+        tls, signed = "hybrid-key-exchange-tls", "post-quantum-tokens"
+        cases = (
+            ("javascript", "http2.connect.ecdhCurve", EXCHANGE, tls),
+            ("javascript", "http2.createSecureServer.ciphers", EXCHANGE, tls),
+            ("javascript", "undici.Agent.connect.ecdhCurve", EXCHANGE, tls),
+            ("javascript", "undici.ProxyAgent.requestTls.ciphers", EXCHANGE, tls),
+            ("javascript", "undici.ProxyAgent.proxyTls.ciphers", EXCHANGE, tls),
+            ("javascript", "nodemailer.createTransport.tls.ciphers", EXCHANGE, tls),
+            ("go", "crypto/tls.Config.CurvePreferences", EXCHANGE, tls),
+            ("certificate", "Diffie-Hellman parameters", EXCHANGE, tls),
+            ("javascript", "jsonwebtoken.sign", SIGNATURE, signed),
+            ("javascript", "jsonwebtoken.verify", SIGNATURE, signed),
+            ("javascript", "jwa", SIGNATURE, signed),
+            ("go", "github.com/golang-jwt/jwt.NewWithClaims", SIGNATURE, signed),
+            ("go", "github.com/lestrrat-go/jwx/jwa.RS256", SIGNATURE, signed),
+            (
+                "go",
+                "github.com/lestrrat-go/jwx/jwa.RSA_OAEP",
+                EXCHANGE,
+                "hybrid-token-encryption",
+            ),
+            (
+                "go",
+                "golang.org/x/crypto/ssh.Config.KeyExchanges",
+                EXCHANGE,
+                "hybrid-key-exchange-ssh",
+            ),
+            (
+                "go",
+                "filippo.io/age/agessh.NewRSARecipient",
+                EXCHANGE,
+                "hybrid-encryption-in-code",
+            ),
+            (
+                "python",
+                "OpenSSL.crypto.PKey.generate_key",
+                EXCHANGE,
+                "hybrid-encryption-in-code",
+            ),
+        )
+        for language, name, purpose, expected in cases:
+            with self.subTest(name=name):
+                entry = item("RSA", purpose, language=language, api=name)
+                self.assertEqual(self.chosen(entry)[0][0], expected)
+
     def test_old_algorithms_in_protocol_settings_are_removed_not_rewritten(self):
         setting = "remove-old-protocol-algorithm"
         cases = (
@@ -325,6 +372,16 @@ class Order(unittest.TestCase):
                 "replace-old-cipher",
             ),
             (item("SHA-1", api="hashlib.sha1"), "replace-old-hash"),
+            (
+                item(
+                    "DH",
+                    EXCHANGE,
+                    language="certificate",
+                    api="Diffie-Hellman parameters",
+                    parameters={"key_bits": 1024},
+                ),
+                "replace-short-key",
+            ),
         )
         for entry, expected in cases:
             with self.subTest(entry=entry):
@@ -332,6 +389,26 @@ class Order(unittest.TestCase):
         text = json.dumps(recommend([cases[0][0]])[0])
         self.assertNotIn("nonce", text)
         self.assertNotIn("AESGCM", text)
+
+    def test_a_suite_without_encryption_has_its_own_advice(self):
+        name = "NULL cipher"
+        with patch.dict(ALGORITHMS, {name: ((OUTDATED,), EXCHANGE)}):
+            for language, api in (
+                ("python", "ssl.SSLContext.set_ciphers"),
+                ("nginx", "ssl_ciphers"),
+            ):
+                entry = item(name, EXCHANGE, language=language, api=api)
+                self.assertEqual(
+                    self.chosen(entry), [("remove-suites-without-encryption", 1)]
+                )
+
+    def test_both_names_of_the_old_ssh_hybrid_get_the_same_advice(self):
+        for name in ("sntrup761x25519", "sntrup761x25519-sha512"):
+            with patch.dict(ALGORITHMS, {name: ((POST_QUANTUM,), EXCHANGE)}):
+                entry = item(name, EXCHANGE, language="openssh", api="KexAlgorithms")
+                self.assertEqual(
+                    self.chosen(entry), [("prefer-standard-ssh-hybrid", 5)]
+                )
 
     def test_a_purpose_that_cannot_be_is_a_question(self):
         for entry in (item("Ed25519", EXCHANGE), item("X25519", SIGNATURE)):

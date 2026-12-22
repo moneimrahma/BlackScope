@@ -71,7 +71,7 @@ default of the library.
 | 4 | Other signatures and certificates | They are at risk only once a large quantum computer exists |
 | 5 | No rank | Something must be found out first, or a draft algorithm should move to the final one |
 
-The readable report counts only the ranks that occur, so its "Step 2" can be `order` 4.
+The number of a step in the readable report is not its `order`, because ranks can be missing.
 Entries with the same `order` are ties, listed in `tied_with`. Their sequence in the
 report means nothing. One place can be in two recommendations: RSA with 1024 bits is too
 short today and also needs a post-quantum replacement.
@@ -136,6 +136,9 @@ there are too many results for one file, `findings_left_out` says how many are m
 
 - Code in other languages than Python. This version has no rules for them yet. Such files
   are counted as `unsupported-language`, or as `not-code-or-settings`.
+- Servers other than nginx, Apache, OpenSSL and OpenSSH, and settings kept by a cloud
+  service. Files with certificates, keys and lists of packages are read as well. The
+  content of key stores such as `.p12` and `.jks` is not.
 - Folders of dependencies, generated and minified files, links, and files that are too
   large, damaged or unreadable. The report counts them under `skipped`, with the reason. A
   skipped file was **not examined**.

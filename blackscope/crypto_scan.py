@@ -6,7 +6,7 @@ import re
 from hashlib import sha256
 
 from . import crypto_registry, stopping
-from .crypto_analysis import BESIDE
+from .crypto_analysis import BESIDE, FAILED
 from .crypto_catalog import (
     CLASSES,
     EXCHANGE,
@@ -63,7 +63,7 @@ def items(path, analysis):
         same = path, use.api, algorithm
         seen[same] = seen.get(same, 0) + 1
         name = "\0".join((*same, str(seen[same])))
-        classes, purpose, note = use.classes(), use.settled(), use.note
+        classes, purpose, note = use.classes(), use.settled(), use.remark()
         if modern and VULNERABLE in classes and purpose == EXCHANGE:
             note = note or BESIDE
         result.append(
@@ -101,11 +101,21 @@ def _hints(path, analysis):
     ]
 
 
+def _written(path, analysis):
+    """Return (entries, hints, problem). What cannot be written down is a problem."""
+    try:
+        found = items(path, analysis), _hints(path, analysis)
+        json.dumps(found, ensure_ascii=False).encode()
+        return *found, analysis.problem
+    except Exception:
+        return [], [], FAILED
+
+
 def examine(path, content):
     """Return (entries, hints, problem) for one file that an analyzer wants."""
     analyzer = crypto_registry.choose(path, content[:4096])
     analysis = crypto_registry.analyze(analyzer, path, content)
-    return items(path, analysis), _hints(path, analysis), analysis.problem
+    return _written(path, analysis)
 
 
 def inventory(entries):
@@ -137,10 +147,12 @@ class _Results:
     """What was found so far. A file that would make it too large is cut and said so."""
 
     def __init__(self, walk):
-        self.walk, self.entries, self.hints, self.size = walk, [], [], 0
+        self.walk, self.entries, self.size = walk, [], 0
+        self.hints, self.told = [], 0
 
     def add(self, path, analysis):
-        walk, found, problem = self.walk, items(path, analysis), analysis.problem
+        walk = self.walk
+        found, hints, problem = _written(path, analysis)
         for count, entry in enumerate(found):
             self.size += len(json.dumps(entry)) + 200
             if len(self.entries) + count >= MAX_USES or self.size > MAX_SIZE:
@@ -155,7 +167,8 @@ class _Results:
             walk.found += 1
             walk.examined += 1
         self.entries += found
-        self.hints += _hints(path, analysis)
+        self.hints += hints[: MAX_HINTS - len(self.hints)]
+        self.told += len(hints)
 
 
 def scan(directory, *, private=None, left_out=None, progress=lambda text: None):
@@ -163,27 +176,34 @@ def scan(directory, *, private=None, left_out=None, progress=lambda text: None):
     walk = Walk(directory, private)
     if left_out:
         walk.add(left_out)
-    results, together = _Results(walk), {}
+    results, together, held = _Results(walk), {}, 0
     for count, (path, analyzer, content) in enumerate(walk.files(), 1):
         stopping.check()
         analysis = crypto_registry.analyze(analyzer, path, content)
         if hasattr(analyzer, "connect"):
             # Settings files can include each other, so they are judged together.
             together.setdefault(analyzer, {})[path] = analysis
+            held += len(analysis.uses) + len(analysis.hints)
+            if held > MAX_USES:
+                walk.limit("result-limit")
         else:
             results.add(path, analysis)
         if count % 500 == 0:
             progress(f"Read {count} files of code and settings")
     for analyzer, analyses in together.items():
-        analyzer.connect(analyses)
+        try:
+            analyzer.connect(analyses)
+        except Exception:
+            for analysis in analyses.values():
+                analysis.problem = analysis.problem or FAILED
         for path, analysis in analyses.items():
             results.add(path, analysis)
     results.entries.sort(key=lambda e: (e["path"], e["line"], e["column"]))
     return {
         "complete": walk.complete,
         "entries": results.entries,
-        "hints": results.hints[:MAX_HINTS],
-        "hint_count": len(results.hints),
+        "hints": results.hints,
+        "hint_count": results.told,
         "files": {
             "found": walk.found,
             "examined": walk.examined,

@@ -5,7 +5,7 @@ import json
 import re
 from contextlib import redirect_stderr
 
-from blackscope import cli
+from blackscope import cli, crypto_store, recovery
 from tests.test_findings import EXAMPLES, native
 from tests.test_recovery import FLAGS, Store
 
@@ -14,7 +14,16 @@ EXPORTS = ("findings.json", "findings.md", "findings.sarif")
 PARTIAL = "findings.partial"
 SPARE = "tmpabcdefgh"
 UNKNOWN = "a" * 32
-NAMELESS = ("receipt.json", "education.md")
+NAMELESS = ("receipt.json", "education.md", crypto_store.FINDINGS)
+SCAN = (
+    crypto_store.REPORT,
+    crypto_store.TEXT,
+    crypto_store.FINDINGS,
+    crypto_store.RECEIPT,
+    crypto_store.PARTIAL,
+    "brief.txt",
+)
+EVENT = "findings-event-000001.json"
 
 
 class Ownership(Store):
@@ -41,6 +50,13 @@ class Ownership(Store):
         args = ("--rule", "hsts", "--report-sha256", fingerprint)
         self.call("approve", key, *args, *FLAGS)
         return key
+
+    def scan(self):
+        code = self.root.parent / "code"
+        code.mkdir(exist_ok=True)
+        (code / "app.py").write_text("import hashlib\nhashlib.md5(b'fictional')\n")
+        args = ("check", code, "--confirm-permission", "--json")
+        return json.loads(self.call(*args))["record_id"]
 
     def put(self, key, name, data):
         path = self.root / key / name
@@ -143,6 +159,62 @@ class Ownership(Store):
                         (self.root / key / name).unlink()
                         self.remove(key, "--unverified")
             self.remove(other)
+
+    def test_any_file_is_recognized_under_any_name(self):
+        """Also when it is cut short just after the start of the ID."""
+        names = (*recovery.FILES, *EXPORTS, PARTIAL, EVENT, *SCAN, SPARE)
+        for make in (self.review, self.findings, self.scan):
+            key = make()
+            for source, data in self.files(key).items():
+                if source in NAMELESS or source.startswith("brief"):
+                    continue
+                with self.subTest(source=source):
+                    place = data.index(key.encode())
+                    for name in names:
+                        for found in (data, data[: place + 9]):
+                            stream = io.BytesIO(found)
+                            with self.assertRaises(recovery.Foreign, msg=name):
+                                recovery.names_record(stream, name, UNKNOWN)
+                            recovery.names_record(io.BytesIO(found), name, key)
+
+    def test_review_file_under_another_name_is_never_deleted_or_replaced(self):
+        review = self.files(self.review())
+        for source in ("report.md", "report.json", "approval.json"):
+            for make, names in (
+                (self.findings, (*EXPORTS, PARTIAL)),
+                (self.scan, SCAN),
+            ):
+                for name in names:
+                    with self.subTest(source=source, name=name):
+                        key = make()
+                        self.put(key, name, review[source])
+                        self.stays(key, interrupted=False)
+                        if make == self.findings:
+                            self.denied("findings", "export", key)
+                        self.assertEqual(self.files(key)[name], review[source])
+                        self.put(key, ".retired", b"")
+                        self.stays(key)
+            for name in (PARTIAL, *SCAN):
+                with self.subTest(source=source, unfinished=name):
+                    (self.root / UNKNOWN).mkdir(mode=0o700)
+                    self.put(UNKNOWN, name, review[source])
+                    self.stays(UNKNOWN)
+                    (self.root / UNKNOWN / name).unlink()
+                    (self.root / UNKNOWN).rmdir()
+
+    def test_imported_text_that_quotes_another_record_changes_nothing(self):
+        text = (
+            f"**Assessment:** `{UNKNOWN}`\n\n# Title\n\n**Assessment:** `{UNKNOWN}`\n"
+            f'{{"acknowledged": true, "finding": "{UNKNOWN}-hsts"}}\nRecord {UNKNOWN},'
+        )
+        key = self.findings(exported=False)
+        document = native({"title": text[:100], "description": text})
+        self.call("findings", "import", key, self.private(document))
+        for _ in range(2):
+            self.call("findings", "export", key)
+        self.assertIn(UNKNOWN.encode(), self.files(key)["findings.md"])
+        self.put(key, "findings-head.json", b"{}")
+        self.remove(key, "--unverified")
 
     def test_notice_is_recognized_by_its_place_not_its_words(self):
         other = self.findings(secret=True)
