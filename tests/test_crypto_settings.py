@@ -1030,6 +1030,15 @@ class Together(unittest.TestCase):
             self.assertEqual(self.scan(files)["nginx.conf"], {"TLS 1.0"})
             self.assertLess(time.perf_counter() - start, 10)
 
+    def test_many_files_with_one_name_are_bounded(self):
+        found = {f"d{n}/a.conf": [] for n in range(200)} | {"x/a.conf": []}
+        nodes = [servers.Node("include", ["x/a.conf"], f"r{n}/b", 1, 1) for n in "12"]
+        files = servers.Files(found)
+        self.assertEqual([files.paths(node) for node in nodes], [["x/a.conf"]] * 2)
+        with mock.patch.object(servers, "MAX_COMPARED", 300):
+            files = servers.Files(found)
+            self.assertEqual([files.paths(n) for n in nodes], [["x/a.conf"], []])
+
     def test_a_file_in_the_middle_is_not_read_as_the_first(self):
         files = {
             "sshd_config": "KexAlgorithms mlkem768x25519-sha256\nInclude b/1.conf",

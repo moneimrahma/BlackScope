@@ -969,6 +969,9 @@ class Files:
             if fnmatchcase(name, parts[-1])
             for path in self.names.get(name, ())
         ]
+        self.compared += len(paths)
+        if self.compared > MAX_COMPARED:
+            return []
         scored = {}
         for path in paths:
             score = _shared(path.split("/"), parts)
