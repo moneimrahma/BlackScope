@@ -379,6 +379,9 @@ class Flow(weakness_flow.Flow):
         """Methods with the same name and number of arguments differ by their types."""
         for number, (value, _) in enumerate(site.args):
             kinds, texts = set(), False
+            said = self.said_type(unit, site, number)
+            if said:
+                kinds, texts, value = {said}, said == "String", NOTHING
             for _, base, path, exact, *_ in self.solve(unit, value, depth):
                 if base[0] in ("name", "new") and exact and not path:
                     kinds.add(base[-1].removesuffix("()").rpartition(".")[2])
@@ -399,10 +402,18 @@ class Flow(weakness_flow.Flow):
                 position = number + (callee.owner is not None)
                 written = callee.types.get(position, ("",))[0].rpartition(".")[2]
                 text = written in ("String", "CharSequence", "T", "Object")
-                if kinds and written in kinds or not kinds and texts and text:
+                if kinds and written in kinds or (said or not kinds) and texts and text:
                     fits.append(target)
             targets = fits or targets
         return targets
+
+    @staticmethod
+    def said_type(unit, site, index):
+        for (number, place), kind in unit.handed.items():
+            if place == index and unit.sites[number] is site:
+                last = kind.rpartition(".")[2]
+                return None if last in ("Object", "var", "T") else last
+        return None
 
     def call(self, unit, number, site, rules):
         if site.kind == "return":

@@ -376,6 +376,21 @@ class Clients { static HttpClient NAME() { return HttpClient.create(); } }
             entries = found({"A.java": code.replace("NAME", name)})
             self.assertEqual([e["certainty"] for e in entries], [certainty], name)
 
+    def test_overloads_by_the_type_of_a_variable(self):
+        code = """import java.nio.file.*; import org.springframework.web.bind.annotation.*;
+@RestController class A {
+  @GetMapping("/a") void a(@RequestParam java.util.Map<String, String> all) throws Exception {
+    KIND name = all.get("name"); Reader.read(name);
+  } }
+class Reader {
+  static void read(String text) { }
+  static void read(Path file) throws Exception { Files.readAllBytes(file); }
+}
+"""
+        for kind, count in (("String", 0), ("Path", 1)):
+            entries = found({"A.java": code.replace("KIND", kind)})
+            self.assertEqual(len(entries), count, kind)
+
     def test_overloads_for_files(self):
         entries = found(
             {
