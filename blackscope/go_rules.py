@@ -543,7 +543,7 @@ STATEMENT = "Is whoever sends this meant to write whole statements?"
 TRUSTED = "Can only people whom you trust enter this markup?"
 
 
-def doubts(sink, base, whole, way):
+def asks(sink, base, whole, way):
     """On projects that were never seen before, input that went through one function at
     most was nearly always as dangerous as it looked. Longer ways were often checked in
     a place that was not understood, and many apps open addresses that people enter."""
@@ -661,6 +661,6 @@ RULES = Rules(
     texts=(*STANDARD, *KNOWN),
     proves=proves,
     excused=excused,
-    doubts=doubts,
+    asks=asks,
     weighs=weighs,
 )

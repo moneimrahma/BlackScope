@@ -7,12 +7,15 @@ from .weakness_units import (
     BEGINS,
     EVERY,
     HOSTED,
+    KEYS,
+    LATER,
     LISTED,
     MAX_TEXT,
     NAMES,
     NO_DOTS,
     NOTHING,
     PLACES,
+    UNSURE,
     WORKED_OUT,
     entry,
     more_than_dots,
@@ -42,6 +45,22 @@ SET = re.compile(r"\[\^((?:[^\]\\]|\\.)+)\][+*]?")
 SLASHED = re.compile(r"\[(?!\^)[^\]]*/[^\]]*\][+*]?")
 CHOICE = re.compile(r"\[(?!\^)(?:[^\]\\]|\\.)*\][+*]?")
 SEGMENT = frozenset(("segment",))  # no slash, but it can be two dots
+
+
+# Names of functions that check a value, and of those that give it back clean.
+FINDS = re.compile(
+    r"(?i)_*(?!\w*(?:request|url|http|respon|page|content|input|param|header|json|form(?!at)|"
+    r"body|text|file|data$))(?:(?:get|load|query|select)_\w+|(?:find|fetch|lookup|exist|"
+    r"first|scalar|one_or|has_)\w*)$"
+)
+# Functions that only ask whether a file is there.
+THERE = frozenset(
+    "Path fspath str isinstance exists isfile isdir is_file is_dir access".split()
+)
+GIVES_CLEAN = re.compile(
+    r"(?i)^_*(?:sanit|escap|quot|clean|safe(?!_load|_dump|_eval|_exec|string|text)|"
+    r"secure|neutral|purif|bleach|strip_(?:tags|html))"
+)
 
 
 def constants(value):
@@ -357,6 +376,33 @@ def filled(flow, unit, site, receiver, args, named):
     return found
 
 
+def tupled(flow, unit, site, receiver, args, named):
+    """Query = namedtuple("Query", ["where", "vars"]), and Query(where=x, vars=y)"""
+    if args or not named or NAMES in named:
+        return None
+    return filled(flow, unit, site, receiver, args, named)
+
+
+def entries(names, values):
+    """fields.keys(), fields.values() and fields.items()"""
+
+    def give(flow, unit, site, receiver, args, named):
+        value = flow.solve(unit, flow.object(site))
+        if args or named or not value:
+            return None
+        for at, base, *_ in value:
+            if base[0] not in ("input", "param") and at[:1] in ((), (EVERY,)):
+                return None  # the rows of a library
+        found = {}
+        for key, place in ((KEYS, names), (EVERY, values)):
+            some = flow.inside(value, key) if place is not None else {}
+            for item, trail in some.items():
+                found[((EVERY, *place, *item[0])[:5], *item[1:])] = trail
+        return found
+
+    return give
+
+
 def copied(flow, unit, site, receiver, args, named):
     """x.copy()"""
     return None if args else dict(flow.solve(unit, flow.object(site)))
@@ -421,7 +467,13 @@ def chained(flow, unit, site, receiver, args, named):
     if not any(e[1][0] == "const" for e in before):
         return None
     result, text = {}, frozenset(("text",))
-    flow.through(unit, site, "?.join", receiver, args, named, text, result)
+    rows = {}
+    for item, trail in args[0][0].items() if args else ():
+        if item[0] or item[1][0] in LATER and item[3]:
+            rows |= flow.inside({item: trail}, KEYS)
+        else:
+            rows[item] = trail
+    flow.through(unit, site, "?.join", receiver, [(rows, False)], named, text, result)
     return result
 
 
@@ -455,6 +507,9 @@ def of_kind(flow, unit, site, argument, holds, depth):
         return NOTHING
     if not holds and "str" in names and names <= SENT:
         return HOSTED | {LISTED}
+    own = [e[1][1:] for e in kinds if e[1][0] == "class"]
+    if holds and len(own) == len(kinds) and not any(map(flow.libraries, own)):
+        return PLACES | {LISTED}  # an object is no path, but its fields can be
     if holds and names <= BOXES:
         return PLACES | {LISTED}
     return EVERYTHING if holds and names <= COUNTS else NOTHING
@@ -479,8 +534,9 @@ def said(flow, unit, site, receiver, args, named):
 
 
 def typed(flow, unit, site, receiver, args, named):
-    """request.args.get("page", type=int)"""
-    kinds = {i[1][1] for i in named.get("type", ()) if i[1][0] == "name"}
+    """request.args.get("page", type=int), and get("page", 1, int)"""
+    given = named.get("type") or (args[2][0] if len(args) == 3 else ())
+    kinds = {i[1][1] for i in given if i[1][0] == "name"}
     return {} if kinds and kinds <= {"int", "float", "bool", "uuid.UUID"} else None
 
 
@@ -532,12 +588,45 @@ def shared(flow, unit, site, argument, holds, depth):
             return NOTHING  # the visitor chooses the folder as well
     value = flow.object(site) if argument else site.args[0][0]
     value = flow.solve(unit, value, depth + 1)
+    if not argument:
+        places = {e[0][:1] for e in value}
+        if places == {e[0][:1] for e in value if e[1][0] == "input"}:
+            return NOTHING
     return in_folder(flow, value if argument else flow.inside(value))
 
 
 def routed(flow, unit, site, argument, holds, depth):
     """url_map.bind(host).allowed_methods(path): the application has such a page."""
     return frozenset(("ssrf", "open-redirect")) if holds and argument == 0 else NOTHING
+
+
+def proves(flow, unit, kind, holds=None):
+    """find_room(x), clean_name(x): nobody knows what that says about x."""
+    name = unit.name.rpartition(".")[2]
+    if not kind:
+        return says(name)
+    asked = {
+        site.name or str(path[-1] if path else base[-1]).rpartition(".")[2]
+        for site in unit.sites
+        for _, base, path, *_ in site.func
+    }
+    if asked and asked <= THERE:
+        return NOTHING
+    return doubts(name, holds)
+
+
+def doubts(full, holds=None):
+    """A search in a list or a database that found something. The engine knows the names
+    of checks itself."""
+    name = full.rpartition(".")[2]
+    if full.startswith(("os.", "pathlib.")):
+        return NOTHING  # that a file is there does not say that it may be read
+    return frozenset((UNSURE + name,)) if holds and FINDS.match(name) else NOTHING
+
+
+def says(name):
+    """sanitize_path(x)"""
+    return frozenset((UNSURE + name,)) if GIVES_CLEAN.match(name) else NOTHING
 
 
 SPECIAL = {
@@ -569,14 +658,24 @@ SPECIAL = {
     **dict.fromkeys(("list", "tuple", "set", "sorted", "reversed", "iter"), listed),
     **dict.fromkeys(("copy.copy", "copy.deepcopy"), listed),
     "dict": filled,
+    "collections.namedtuple()": tupled,
+    "types.SimpleNamespace": tupled,
     "*._replace": changed(False),
     "*.model_copy": changed(False),
     "dataclasses.replace": changed(True),
     **{f"*.{name}": parts for name in ("split", "rsplit", "rpartition")},
     "os.path.splitext": ending,
     "*.copy": copied,
+    "*.keys": entries((), None),
+    "*.values": entries(None, ()),
+    "*.items": entries(("0",), ("1",)),
     "str": said,
-    **{f"{n}.loads": parsed for n in ("json", "orjson", "simplejson", "ujson")},
+    **{
+        f"{n}.loads": parsed
+        for n in ("json", "orjson", "simplejson", "ujson", "tomllib", "toml", "msgpack")
+    },
+    **{f"yaml.{n}": parsed for n in ("safe_load", "load", "full_load", "unsafe_load")},
+    "xmltodict.parse": parsed,
     "httpx.Client": client("httpx"),
     "httpx.AsyncClient": client("httpx"),
 }
@@ -585,6 +684,7 @@ PROOFS = {
     "isinstance": of_kind,
     **dict.fromkeys(("os.path.commonpath", "posixpath.commonpath"), shared),
     "*.is_relative_to": shared,
+    "*.relative_to": shared,
     "*.allowed_methods": routed,
     "*.startswith": begins,
     "re.fullmatch": matched(1, True),

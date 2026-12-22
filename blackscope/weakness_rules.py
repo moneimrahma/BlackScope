@@ -146,6 +146,8 @@ class Rules:
     starts: object = None
     special: dict = field(default_factory=dict)
     proofs: dict = field(default_factory=dict)
+    # Those of them, and of the guards, that throw where the test does not hold.
+    refuses: frozenset = frozenset()
     # {name of a call: what the function gets that it is given, by position}
     hands: dict = field(default_factory=dict)
     # Methods whose result can hold their arguments. If it is empty, all can. Functions
@@ -158,15 +160,20 @@ class Rules:
     proves: object = None
     # says(name): the same for a function that is out of sight, such as sanitizePath.
     says: object = None
+    # doubts(name, holds): the labels of what a function out of sight was asked about,
+    # if its result was holds.
+    doubts: object = None
+    # Whether inner functions that nothing calls are most often routes, which run later.
+    serves: bool = False
     # settles(flow, unit): {full name of a source: rules for which it is safe there}
     settles: object = None
     # excused(flow, unit, site, sink): whether something else at this place makes the
     # call harmless, such as a content type that is no page.
     excused: object = None
-    # doubts(sink, base, whole, way): a question if a result is not certain, because the
+    # asks(sink, base, whole, way): a question if a result is not certain, because the
     # way is long or because such a call is often meant. whole: nothing stands around the
     # input. Questions about the same input are then asked once.
-    doubts: object = None
+    asks: object = None
     # weighs(linked, steps): the same for a result that is certain so far, asked at the
     # end. linked: what weakness_code.LINK made of the files.
     weighs: object = None
