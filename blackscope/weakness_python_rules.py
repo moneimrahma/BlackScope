@@ -11,7 +11,7 @@ from .weakness_python_calls import (
     SINKS,
     page,
 )
-from .weakness_python_objects import OBJECTS, member, settles, starts
+from .weakness_python_objects import OBJECTS, apart, excused, member, settles, starts
 from .weakness_rules import Rules, Source
 
 QUERY = Source("Input: part of the address of the request", "query")
@@ -291,6 +291,8 @@ RULES = Rules(
     assigned=ASSIGNED,
     starts=starts,
     member=member,
+    excused=excused,
+    apart=apart,
     settles=settles,
     builders=BUILDERS,
     proofs=PROOFS,

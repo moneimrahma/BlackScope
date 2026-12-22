@@ -9,6 +9,7 @@ with its own arguments, so two callers do not mix.
 import re
 import time
 from collections import defaultdict
+from dataclasses import replace
 from heapq import heappop, heappush
 from itertools import takewhile
 
@@ -289,7 +290,22 @@ class Flow:
                 self.forget()
                 if self.settle([unit for unit in units if unit in needed]):
                     self.ask()
-        return [self.found[key] for key in sorted(self.found, key=repr)]
+        return self.grouped([self.found[key] for key in sorted(self.found, key=repr)])
+
+    @staticmethod
+    def grouped(found):
+        """One question for each field of a record, however often it is used."""
+        kept, same = [], defaultdict(list)
+        for one in found:
+            (same[one.rule, one.subject] if one.subject else kept).append(one)
+        for entries in same.values():
+            first = min(entries, key=lambda e: (len(e.steps), e.path, e.line, e.column))
+            more = len({(e.path, e.line) for e in entries}) - 1
+            note = f"The same field gets into such a call at {more} other places."
+            if more == 1:
+                note = "The same field gets into such a call at one other place."
+            kept.append(replace(first, note=note) if more else first)
+        return kept
 
     # Text for a dangerous call made of a value that nobody can see arrive
 
@@ -1191,7 +1207,7 @@ class Flow:
             or self.language(unit).member is None
         ):
             return [found]
-        made, waiting, seen = {}, [unit.owner], set()
+        made, waiting, seen = {}, [unit.owner or kind], set()
         while waiting and len(made) < MAX_KINDS:
             one = waiting.pop(0)
             if one in seen:
@@ -1330,7 +1346,10 @@ class Flow:
             place = (*inner, *path)[: weakness_units.MAX_PATH]
             if base[0] in ("new", "class"):
                 key = base[1], base[2], place[0]
-                left = ("param", "input") if self.language(unit).apart else ("param",)
+                apart = self.language(unit).apart
+                if callable(apart):
+                    apart = apart(self, base[1:])
+                left = ("param", "input") if apart else ("param",)
                 put = {
                     ((*place[1:], *e[0]), *e[1:]): trail
                     for e, trail in value.items()
@@ -1861,6 +1880,14 @@ class Flow:
             return
         if base[0] != "input" or sink.kinds and base[1] not in sink.kinds:
             return
+        if isinstance(base[3], str):
+            known = self.language(self.units[self.unit]).sources.get(base[3])
+            if known and sink.rule in known.clean:
+                return
+        if self.project.is_test(self.unit[0]) and not self.project.is_test(
+            place[0].path
+        ):
+            return  # a test hands this over, and no visitor
         if not reaches(sink.part, exact, lead) or WITHIN in clean:
             return
         if base[1] == "file" and MADE in clean:
@@ -1885,6 +1912,8 @@ class Flow:
         known = self.found.get(key)
         question = PARTNER if signed and not sink.check else sink.check
         if base[1] == "stored" and not question:
+            if OWN.search(end.path):
+                return  # such as a change of the database
             question = STORED
         rank = question is not None, len(way), way[0].line
         if (
@@ -1906,6 +1935,7 @@ class Flow:
             framework=sink.framework,
             cwe=sink.cwe,
             key=sink.api,
+            subject=base[4] if len(base) > 4 else None,
         )
 
     def place(self, trail, steps):

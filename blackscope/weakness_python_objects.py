@@ -31,6 +31,10 @@ DIGITS = re.compile(r"(?:(?:\\d|\[0-9\]|\[\\d\])(?:[+*]|\{[\d,]+\})?)+")
 PLACE = re.compile(r"\.[*+]|\[[^\]^]*/[^\]]*\]|\[\^[^/\]]*\]")
 
 DJANGO = "django", "rest_framework"
+SERVERS = frozenset(
+    "flask quart django rest_framework fastapi starlette aiohttp tornado bottle".split()
+)
+SHARED = "flask.views.", "flask_restful.", "flask_restx.", "tornado.", "starlette."
 VIEWS = "django.views.", "rest_framework.", "django.contrib."
 MANAGERS = re.compile(r"objects$|^(?:query|_default_manager|_base_manager)$")
 # Fields of forms, serializers and models by the last part of their names.
@@ -158,6 +162,9 @@ def starts(flow):
     found, tied = {}, views(flow)
     for path, facts in python(flow):
         libraries = imported(flow, path)
+        if libraries & {"click", "typer", "argparse"} and not libraries & SERVERS:
+            for unit in facts.units:  # whoever starts it chooses the values
+                flow.harmless |= {(unit.id, n) for n in range(len(unit.params))}
         for unit in facts.units[1:]:
             for number, start in parameters(flow, unit, libraries, unit.id in tied):
                 found[unit.id, number] = start
@@ -198,7 +205,7 @@ def request(libraries):
     return None
 
 
-def rest(flow, unit, first):
+def rest(flow, unit, first, sure=False):
     """The parameters that an address gives a view."""
     for number in range(first, len(unit.params)):
         name = unit.params[number]
@@ -209,7 +216,10 @@ def rest(flow, unit, first):
         if name in ("args", "kwargs"):
             yield number, f"~view.{name}"
             continue
-        clean = flow.notes["places"].get(name, SEGMENT)
+        clean = flow.notes["places"].get(name)
+        if clean is None and not sure:
+            continue  # a decorator gives it
+        clean = SEGMENT if clean is None else clean
         if "*" not in clean:
             yield number, Source(ANSWER, "query", clean)
 
@@ -246,7 +256,9 @@ def method(flow, unit, libraries):
         base.startswith(("flask.views.", "flask_restful.", "flask_restx.", "tornado."))
         for base in bases
     ):
-        yield from rest(flow, unit, 1)
+        yield from rest(
+            flow, unit, 1, any(base.startswith("tornado.") for base in bases)
+        )
         if any(base.startswith("flask.views.") for base in bases):
             flow.views[unit.id] = SHOWN
 
@@ -254,6 +266,25 @@ def method(flow, unit, libraries):
 def called(flow, e):
     """The last part of the name of the function whose result this is."""
     return last(flow.units[e[1][1]].sites[e[1][2]])
+
+
+def apart(flow, kind):
+    """A framework makes one view for each request, so its methods share the fields."""
+    if any(base.startswith((*VIEWS, *SHARED)) for base in flow.libraries(kind)):
+        return False
+    return flow.method(kind, "__init__") not in flow.dependencies
+
+
+def excused(flow, unit, site, sink):
+    """record.save() and record.save(**fields) keep no uploaded file."""
+    if sink.api != "file.save":
+        return False
+    if any(spread for _, spread in site.args[:1]):
+        return True
+    return any(
+        e[1][0] in ("new", "class") and not e[0]
+        for e in flow.solve(unit, flow.object(site))
+    )
 
 
 def settles(flow, unit):
@@ -425,7 +456,10 @@ def record(flow, unit, kind, path):
         return [entry(("new", *column), path[1:])]
     if column != "text":
         return []
-    return [flow.arrival(flow.language(unit), "~record.text", unit)]
+    known = flow.language(unit).sources["~record.text"]
+    subject = f"{kind[1]}.{path[0]}"
+    base = "input", known.kind, known.what, "~record.text", subject
+    return [entry(base, clean=known.clean)]
 
 
 def sent(flow, unit, kind):

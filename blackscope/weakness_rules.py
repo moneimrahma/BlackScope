@@ -127,7 +127,8 @@ class Rules:
     # Types that make an argument of a handler harmless, or that are no input.
     plain: frozenset = frozenset()
     # Input in a field counts for the object it was put into, not for its whole class.
-    apart: bool = False
+    # It can also be a function of the flow and the class (path, name).
+    apart: object = False
     # Functions of the language: starts(flow) says which parameters hold input, special
     # works out calls by name, proofs says what a test by such a call shows.
     starts: object = None
