@@ -248,7 +248,7 @@ def of(flow):
     return found
 
 
-def proves(flow, unit, kind):
+def proves(flow, unit, kind, holds=True):
     if not unit.name:
         return NOTHING
     checks = of(flow)

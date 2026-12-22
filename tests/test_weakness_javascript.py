@@ -3,6 +3,7 @@
 import unittest
 
 from tests.test_weakness_flow import found
+from tests.test_weakness_python import scan
 
 EXPRESS = "const express = require('express')\nconst app = express()\n"
 
@@ -251,6 +252,122 @@ class Others(Flow):
             ("sql-injection", "store.service.ts", 5),
         )
 
+    def test_checks_that_prove_too_little(self):
+        files = {"web.ts": WEB, "urls.ts": URLS, "shop.controller.ts": SHOP}
+        result = scan(files)
+        self.assertEqual(result["failed"], [])
+        self.assertTrue(result["complete"])
+        self.assertEqual(
+            {(e["path"], e["line"]) for e in result["entries"]},
+            {
+                (name, number)
+                for name, text in files.items()
+                for number, line in enumerate(text.split("\n"), 1)
+                if line.endswith("// problem")
+            },
+        )
+
+
+WEB = """import express from "express";
+import dns from "dns/promises";
+import { Agent } from "undici";
+import { exec } from "child_process";
+import { isPublicUrl } from "./urls";
+
+const app = express();
+
+app.get("/a", async (req, res) => {
+  const url = String(req.query.url);
+  if (!isPublicUrl(url)) {
+    await fetch(url); // problem
+    return;
+  }
+  await fetch(url); // fine
+});
+
+app.get("/b", async (req, res) => {
+  await fetch(req.query.url, { dispatcher: new Agent() }); // problem
+});
+
+app.get("/c", async (req, res) => {
+  await dns.lookup("db.shop.example");
+  await fetch(req.query.url); // problem
+});
+
+app.get("/d", async (req, res) => {
+  const url = new URL(req.query.url);
+  const found = await dns.lookup(url.hostname);
+  if (found.address.startsWith("10.")) throw new Error("no");
+  await fetch(url); // fine
+});
+
+const HOME = process.env.HOME_URL;
+const HELP = process.env.HELP_URL;
+
+function near(url) {
+  const parsed = new URL(url);
+  if (![HOME, HELP].some((u) => new URL(u).origin === parsed.origin)) return HOME;
+  return url;
+}
+
+const named = (id) => {
+  const pattern = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
+  return pattern.test(id);
+};
+
+app.get("/i", (req, res) => {
+  const id = String(req.query.id);
+  if (!id || !named(id)) return;
+  exec(`docker logs ${id}`);
+});
+
+app.get("/j", (req, res) => {
+  const id = String(req.query.id);
+  if (!/^[a-z.-]+$/.test(id)) return;
+  exec(`docker logs ${id}`);
+  res.sendFile(`/srv/${id}/x`); // problem
+});
+
+app.get("/n", (req, res) => {
+  res.redirect(near(String(req.query.next)));
+});
+
+app.get("/f", (req, res) => {
+  const url = String(req.query.next);
+  const parsed = new URL(url);
+  if (![HOME, req.query.home].some((u) => new URL(u).origin === parsed.origin)) return;
+  res.redirect(url); // problem
+});
+
+function fill(box, value) {
+  box.cmd = value;
+}
+
+app.get("/e", (req, res) => {
+  const box = { cmd: "date" };
+  fill(box, req.query.cmd);
+  exec(box.cmd); // problem
+});
+"""
+
+URLS = """export function isPublicUrl(url: string): boolean {
+  return new URL(url).hostname === "files.shop.example";
+}
+"""
+
+SHOP = """import { Controller, Get, Query } from "@nestjs/common";
+import { DataSource } from "typeorm";
+
+@Controller("shop")
+export class ShopController {
+  constructor(private readonly db: DataSource) {}
+
+  @Get()
+  find(@Query("id") id: number) {
+    return this.db.query(`SELECT a FROM t WHERE id = ${id}`); // problem
+  }
+}
+"""
 
 if __name__ == "__main__":
     unittest.main()

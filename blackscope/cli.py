@@ -13,6 +13,7 @@ from . import (
     check,
     console,
     crypto_cli,
+    dependency_data,
     doctor,
     errors,
     findings_cli,
@@ -33,6 +34,7 @@ from .storage import WRITTEN
 EXTENSIONS = (
     ("Check your own code", "check", check.register),
     ("Check your own code", "crypto", crypto_cli.register),
+    ("Check your own code", "advisories", dependency_data.register),
     ("Track findings from elsewhere", "findings", findings_cli.register),
 )
 
@@ -540,8 +542,8 @@ def parse(argv):
         [("Check your own code", own), *GROUPS, *extensions.items()],
         commands.choices,
         "ID is the 32-character record ID that init prints. status lists them.\n"
-        "Nothing contacts a network except collect, and check when you give it a\n"
-        "repository address. Each needs its own confirmation first.\n"
+        "Nothing contacts a network except collect, advisories update, and check when\n"
+        "you give it a repository address. Each needs its own confirmation first.\n"
         "More on one command: blackscope COMMAND --help\n",
     )
     return parser.parse_args(argv)
@@ -551,7 +553,11 @@ def suggestion(argv):
     """Name a close command. The typed text itself is never repeated."""
     words = [word for word in argv if not word.startswith("-")]
     names, prefix = [*COMMANDS, *(name for _, name, _ in EXTENSIONS)], ""
-    groups = {"findings": findings_cli.COMMANDS, "crypto": crypto_cli.COMMANDS}
+    groups = {
+        "findings": findings_cli.COMMANDS,
+        "crypto": crypto_cli.COMMANDS,
+        "advisories": dependency_data.COMMANDS,
+    }
     if words[:1] and words[0] in groups:
         prefix = f"{words[0]} "
         words, names = words[1:], groups[words[0]]
