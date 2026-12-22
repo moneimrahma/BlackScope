@@ -111,6 +111,9 @@ class Rules:
     plain: frozenset = frozenset()
     # Input in a field counts for the object it was put into, not for its whole class.
     apart: bool = False
+    # vague(name) says that nothing is known about a library function. What comes out of
+    # it may not be input any more, so a result that depends on it is a check.
+    vague: object = None
     # Functions of the language: starts(flow) says which parameters hold input, special
     # works out calls by name, proofs says what a test by such a call shows.
     starts: object = None

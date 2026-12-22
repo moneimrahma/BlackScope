@@ -89,11 +89,21 @@ class Router:
     before: list = field(default_factory=list)  # (Layers, function, number)
     mark: tuple = (None, 0)
     same: object = None
+    beside: bool = False  # made for one route of the parent, as chi does it
 
     def real(self):
         found = self
         while found.same is not None:
             found = found.same
+        return found
+
+
+class Outside(str):
+    """The name of a library function, with the arguments that it is called with."""
+
+    def __new__(cls, name, args):
+        found = super().__new__(cls, name)
+        found.args = args
         return found
 
 
@@ -468,6 +478,8 @@ class Finder:
         aim = node.aim if isinstance(node.aim, tuple) else ()
         if aim and isinstance(aim[0], str) and aim[0] != "field":
             name = aim[0]
+        if "/" in name and isinstance(node, go.Call):
+            return Layers([Outside(name, node.args)])
         return Layers([name if "/" in name else f"?{name}"])
 
     def router(self, node, frame, kind):
@@ -528,8 +540,8 @@ class Finder:
         kind = strip(node.type)
         returns = bool(kind) and (kind[0] == "library" or kind[:2] in GIVES)
         if any(given) and (returns or kind is None):
-            return self.wrapped(Layers([name]), given)
-        return Layers([name]) if returns else None
+            return self.wrapped(Layers([Outside(name, node.args)]), given)
+        return Layers([Outside(name, node.args)]) if returns else None
 
     @staticmethod
     def wrapped(front, given):
@@ -614,7 +626,9 @@ class Finder:
                     router.before.append((layers, *self.mark(frame)))
             return router
         if kind == CHI and method == "With":
-            return self.child(router, "", args, frame)
+            found = self.child(router, "", args, frame)
+            found.beside = True
+            return found
         if kind == CHI and method in ("Group", "Route"):
             prefix = text(args[0]) if method == "Route" and args else ""
             inner = self.child(router, prefix, (), frame)

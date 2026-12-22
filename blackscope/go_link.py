@@ -9,8 +9,8 @@ json.Unmarshal(data, &x) the tree says x = json.Unmarshal(data).
 import posixpath
 import re
 
+from . import go_routes, go_types
 from . import go_syntax as go
-from . import go_types
 from .crypto_analysis import BROKEN
 from .crypto_flow import (
     Assign,
@@ -32,7 +32,7 @@ from .crypto_flow import (
     Typed,
 )
 from .go_types import BASIC, Func, Global, strip
-from .weakness_code import Aimed, Code, Compare, Logic, Not
+from .weakness_code import Aimed, Code, Compare, Logic, Not, Results
 from .weakness_names import Target
 
 LANGUAGE = "go"
@@ -103,6 +103,8 @@ WRITTEN = ("io.", "fmt.F")
 BUFFERS = ("strings.Builder", "bytes.Buffer", "bufio.Writer", "text/tabwriter.Writer")
 WRITERS = ("net/http.ResponseWriter", "github.com/gin-gonic/gin.ResponseWriter")
 WRITER_NAMES = {**dict.fromkeys(WRITERS, "net/http.ResponseWriter")}
+# Parts of library objects that are tested in one place and used in another.
+PARTS = ("archive/zip.File", "archive/tar.Header.", "net/http.Request.URL.")
 CLEANED = ("path.Clean", "path/filepath.Clean", "path.Join", "path/filepath.Join")
 MAKES_ERRORS = frozenset(
     "New Errorf Error Wrap Wrapf WithMessage WithStack NewHTTPError NewError".split()
@@ -131,6 +133,12 @@ BUILDERS = (
     *("github.com/Masterminds/squirrel.", "xorm.io/", "github.com/go-xorm/xorm."),
     "github.com/doug-martin/goqu.",
 )
+NEGATED = re.compile(r"\(?\[\^[^\]./<>'\"\x60]+\][+*]?\)?$|\\W\+?$")
+MARKUP = re.compile(r"<(?:!doctype|/?[a-z][a-z0-9]*[\s>/])", re.I)
+TEMPLATES = {
+    "text/template.Template.Execute": 1,
+    "text/template.Template.ExecuteTemplate": 2,
+}
 SWAPPED = {"<=": "<", ">": "<", ">=": "<"}
 
 
@@ -216,7 +224,12 @@ class Lower:
     def __init__(self, known, function):
         self.world, self.current = known, function
         self.pending, self.results, self.fails = [], [], []
+        self.once = {}  # {number of a local variable: what it was made from}
         self.page = page(function.node.body or ()) if function else None
+        self.held, self.open = (
+            self.parts(function.node.body or ()) if function else {},
+            False,
+        )
 
     # Names
 
@@ -254,7 +267,7 @@ class Lower:
         )
         self.results = [self.results_of(node.shape, number)]
         self.fails = [self.can_fail(function.signature)]
-        body = self.block(node.body or ())
+        body = [*self.shared(range(1, number)), *self.block(node.body or ())]
         return Function(node.line, 1, function.name, given, body)
 
     def results_of(self, shape, number):
@@ -314,7 +327,11 @@ class Lower:
             if self.plain(node.targets[0].type):
                 return [value]
             return [Assign(*place, targets[0], value)]
-        return self.assigned(place, targets, values, declares)
+        numbers = [t.aim for t in node.targets if isinstance(t, go.Ident)]
+        if declares and len(node.targets) == len(node.values):
+            self.once.update(zip(numbers, node.values, strict=False))
+        found = self.assigned(place, targets, values, declares)
+        return [*found, *self.shared(numbers)]
 
     def assigned(self, place, targets, values, declares):
         if len(targets) == 1 and len(values) == 1:
@@ -403,6 +420,7 @@ class Lower:
             first.append(Assign(*place, targets[0], key, declares=node.declares))
             if len(targets) > 1:
                 first.append(Assign(*place, targets[1], entry, declares=node.declares))
+        first += self.shared(t.aim for t in node.targets if isinstance(t, go.Ident))
         body = [*first, *self.block(node.body)]
         return self.scoped(node.line, [Block(*place, body, loop=True)])
 
@@ -468,7 +486,7 @@ class Lower:
                 values[-1] = Const(*place, False)
             elif self.failure(last):
                 values[-1] = Const(*place, True)
-        value = values[0] if len(values) == 1 else Group(*place, values)
+        value = values[0] if len(values) == 1 else Results(*place, values)
         return [Return(*place, value if values else None)]
 
     @staticmethod
@@ -520,15 +538,17 @@ class Lower:
             kind = under
         return False
 
+    def harmless(self, node, found):
+        """A value that can hold no input."""
+        place, target = (node.line, 1), (Target(None, "builtin.number"),)
+        return Aimed(*place, Name(*place, "number"), [found], {}, target)
+
     def expression(self, node, plain=True):
         if node is None:
             return None
         found = getattr(self, "x_" + type(node).__name__)(node)
         if plain and self.plain(node.type) and not isinstance(found, Const):
-            target = (Target(None, "builtin.number"),)
-            found = Aimed(
-                node.line, 1, Name(node.line, 1, "number"), [found], {}, target
-            )
+            found = self.harmless(node, found)
         return found
 
     def x_Text(self, node):
@@ -567,9 +587,51 @@ class Lower:
             else:
                 yield Target(None, entry)
 
+    def parts(self, node):
+        """{number: {name: node}} of parts of library objects that a function tests and
+        uses, such as the name of an archive entry. Each gets a variable."""
+        found, seen = {}, {}
+        for item in go_routes.walk(node):
+            if isinstance(item, go.Select) and (key := self.part(item)):
+                number, name = key
+                seen[key] = seen.get(key, 0) + 1
+                found.setdefault(number, {}).setdefault(name, item)
+        return {
+            number: {n: i for n, i in names.items() if seen[number, n] > 1}
+            for number, names in found.items()
+        }
+
+    def part(self, node):
+        """(number of the local variable, its name with the fields) or None."""
+        aim, names = node.aim, []
+        if not isinstance(aim, tuple) or not isinstance(aim[0], str):
+            return None
+        if not aim[0].startswith(PARTS):
+            return None
+        while isinstance(node, go.Select):
+            names.insert(0, node.name)
+            node = node.base
+        if not isinstance(node, go.Ident) or not isinstance(node.aim, int):
+            return None
+        return node.aim, ".".join((self.local(node.name, node.aim), *names))
+
+    def shared(self, numbers):
+        """Fill the variables for the parts of these local variables."""
+        found, self.open = [], True
+        for number in numbers:
+            for name, node in self.held.get(number, {}).items():
+                place = node.line, 1
+                value = self.expression(node)
+                found.append(Assign(*place, Name(*place, name), value, declares=True))
+        self.open = False
+        return found
+
     def x_Select(self, node):
         place = node.line, 1
         aim = node.aim
+        if self.held and not self.open and (key := self.part(node)):
+            if key[1] in self.held.get(key[0], ()):
+                return Name(*place, key[1])
         if isinstance(aim, Global):
             return Name(*place, aim.full)
         if node.base.type and node.base.type[0] == "package":
@@ -627,6 +689,13 @@ class Lower:
             name = Name(*place, aim[0].name)
             return Aimed(*place, name, args, {}, targets)
         full_name = self.deep(func) if isinstance(func, go.Select) else aim[0]
+        # What an error says is made of input at most by accident.
+        args = [
+            self.harmless(arg, found) if arg.type == go_types.ERROR else found
+            for arg, found in zip(node.args, args, strict=True)
+        ]
+        if base is not None and func.base.type == go_types.ERROR:
+            return self.harmless(node, base)
         if full_name in FORMATS and len(args) > FORMATS[full_name]:
             position = FORMATS[full_name]
             text = self.formatted(node, position, args, place)
@@ -694,6 +763,9 @@ class Lower:
 
     def library(self, node, place, name, called, args, base):
         name = self.special(node, name, args)
+        if (data := TEMPLATES.get(name.partition(">")[0])) and len(args) > data:
+            # A template can show every part of what it gets.
+            args[data] = Join(*place, "text", [args[data]])
         call = Aimed(*place, called, args, {}, (Target(None, name),))
         position = FILLS.get(name.partition(">")[0])
         if position is None or position >= len(args):
@@ -723,14 +795,25 @@ class Lower:
             if isinstance(first, Const) and str(first.value or "").startswith("/"):
                 rooted = name.endswith("Clean") or first.value == "/"
                 return f"{name}>rooted" if rooted else name
+        said = self.page
+        if said is None and any(
+            isinstance(item, go.Text) and MARKUP.search(item.value or "")
+            for item in go_routes.walk(node.args)
+        ):
+            said = "html"  # Go finds out by itself what it sends
         writes = name.startswith(("fmt.Fprint", "io.WriteString", "io.Copy"))
         if writes and node.args and full(node.args[0].type) in WRITERS:
-            return f"{name}>{self.page or 'net/http.ResponseWriter'}"
-        if name == "net/http.ResponseWriter.Write" and self.page:
-            return f"{name}>{self.page}"
-        if name == "text/template.Template.Execute" and node.args:
+            return f"{name}>{said or 'net/http.ResponseWriter'}"
+        if name == "net/http.ResponseWriter.Write" and said:
+            return f"{name}>{said}"
+        if name in TEMPLATES and node.args:
             if full(node.args[0].type) in WRITERS:
                 return f"{name}>{self.page or 'net/http.ResponseWriter'}"
+        if name.startswith("regexp.Regexp.ReplaceAll") and self.negated(node.func.base):
+            return f"{name}>negated"
+        if name == "strings.HasPrefix" and len(node.args) == 2:
+            if kind := self.folder(node.args[1]):
+                return f"{name}>{kind}"
         if name in ("strings.HasPrefix", "strings.Contains", "strings.TrimLeft"):
             text = node.args[1].value if isinstance(node.args[-1], go.Text) else None
             return f"{name}>{about(text)}" if text else name
@@ -744,6 +827,40 @@ class Lower:
             if isinstance(first, go.Text) and (first.value or "").lower() == "location":
                 return f"{name}>location"
         return name
+
+    def folder(self, node):
+        """What a value is compared with at its start: "folder" if that ends with a
+        separator, "bare" if a name beside the folder can begin like this, else None."""
+        for _ in range(3):
+            if isinstance(node, go.Ident) and node.aim in self.once:
+                node = self.once[node.aim]
+        last = node.items[-1] if isinstance(node, go.Binary) else node
+        while isinstance(last, go.Call) and last.aim == "convert" and last.args:
+            last = last.args[0]
+        if isinstance(last, go.Select) and "Separator" in last.name:
+            return "folder"
+        if isinstance(last, go.Text):
+            text = last.value or ""
+            if text == "//":
+                return None
+            if last is node and not text.startswith(("/", "./")) or len(text) < 2:
+                return "folder" if last is not node and text == "/" else None
+            return "folder" if text.endswith("/") else "bare"
+        return "bare"
+
+    @staticmethod
+    def negated(node):
+        """A pattern that takes away every sign outside a list."""
+        aim = getattr(node, "aim", None)
+        if isinstance(aim, Global) and aim.index < len(aim.node.values):
+            node = aim.node.values[aim.index]
+        if (
+            isinstance(node, go.Call)
+            and node.args
+            and isinstance(node.args[0], go.Text)
+        ):
+            return bool(NEGATED.match(node.args[0].value or ""))
+        return False
 
     def x_Index(self, node):
         if isinstance(node.aim, tuple) and isinstance(node.aim[0], Func):
@@ -762,7 +879,10 @@ class Lower:
         return Aimed(node.line, 1, Name(node.line, 1, "slice"), args, {}, target)
 
     def x_Assert(self, node):
-        return self.expression(node.base, plain=False)
+        found = self.expression(node.base, plain=False)
+        if node.base.type == go_types.ERROR:
+            return self.harmless(node, found)
+        return found
 
     def x_Unary(self, node):
         value = self.expression(node.value, plain=False)
@@ -843,7 +963,7 @@ class Lower:
         self.results.append(self.results_of(node.shape, number))
         self.fails.append(self.can_fail(node.type))
         outer, self.pending = self.pending, []
-        body = self.block(node.body)
+        body = [*self.shared(range(start, number)), *self.block(node.body)]
         self.pending = outer
         self.results.pop()
         self.fails.pop()

@@ -7,7 +7,7 @@ result is one Facts for each route. access judges them, the same way for every l
 """
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from . import go_routes
 from . import go_syntax as go
@@ -17,6 +17,7 @@ from .access import (
     FOUND,
     MEDIUM,
     MESSAGES,
+    SIGN_IN,
     Facts,
     Operation,
     Place,
@@ -106,6 +107,13 @@ SQL = re.compile(
     r"(?is)\s*(?:with\s.*?\)\s*)?(select|insert|update|delete)\b"
     r"(?:.*?\b(?:from|into)\s+|\s+(?:only\s+)?)[\x60\"\[]?([\w.]{1,80})"
 )
+CHECKING = re.compile(
+    r"(?i)(?:is|has|must|check|verify|validate|ensure|require|need|authenticate|authori[sz]e)"
+)
+# Written down for the records only, not to decide who may do something.
+MADE_BY = re.compile(r"(?i)(?:created|uploaded)_?by$|^(?:author|creator)_?name$")
+COUNTS = re.compile(r"(?i)\s*select\s+(?:1|true|count\s*\(|exists\s*\()")
+SECRETS = frozenset("token tokens secret code hash nonce otp apikey".split())
 WHERE = re.compile(r"(?is)\bwhere\b(.*)")
 COLUMN = re.compile(r"(?i)([a-z_][\w]*)[\x60\"\]]?\s*(?:=|\bin\b|<=>)")
 VERBS = {"select": "read", "insert": "create", "update": "update", "delete": "delete"}
@@ -200,6 +208,17 @@ def switch(node):
     return NOTHING
 
 
+def skipped(found, item):
+    """JWTWithConfig(JWTConfig{Skipper: ...}) lets some requests pass, in echo and fiber."""
+    if found.signed and any(
+        isinstance(key, go.Ident) and key.name in ("Skipper", "Next")
+        for node in go_routes.walk(getattr(item, "args", ()))
+        if isinstance(node, go.Composite)
+        for key, _ in node.rows
+    ):
+        found.signed, found.maybe = False, True
+
+
 class Reader:
     def __init__(self, world):
         self.world, self.known, self.active = world, {}, set()
@@ -236,6 +255,7 @@ class Reader:
             for function in [*item][:4]:
                 own = (NOTHING, *given) if function.node.receiver else given
                 found.join(self.look(function, own if any(given) else ()))
+            skipped(found, item)
             if not (found.signed or found.role):
                 self.doubt(found, tokens(item[0].name))
             return found
@@ -258,6 +278,7 @@ class Reader:
         last = tokens(name.rpartition("/")[2])
         if SIGNS.search(name):
             found.signed = True
+            skipped(found, name)
         elif name == "?":
             found.unsure = True
         elif not last & {"csrf", "cors"}:
@@ -434,10 +455,10 @@ class Body:
                     (left, right, item.items[1]),
                     (right, left, item.items[0]),
                 ):
-                    if USER not in one or USER in other:
+                    if USER not in one:
                         continue
-                    name = getattr(there, "name", "")
-                    if ASKED in other or OWNERS.match(name or ""):
+                    asked = ASKED in other and USER not in other
+                    if asked or OWNERS.match(getattr(there, "name", "") or ""):
                         self.seen.owner = True
                         self.seen.guards.append(self.place(node))
 
@@ -599,6 +620,8 @@ class Body:
             self.seen.addresses.append((self.place(node), "forwarded"))
         if ROLES & tokens(name) and USER in base | given:
             self.seen.role = self.seen.role or self.seen.signed
+        if CHECKING.match(name) and CHECKS & tokens(name) and not self.seen.signed:
+            self.seen.maybe = True
         may = {
             "can",
             "may",
@@ -683,6 +706,10 @@ class Body:
         both = frozenset().union(*rest) if rest else NOTHING
         where = WHERE.search(text)
         columns = COLUMN.findall(where[1]) if where else []
+        if any(SECRETS & tokens(column) for column in columns):
+            return None  # who knows the secret may use the record
+        if COUNTS.match(text):
+            return None
         if any(OWNERS.match(column) for column in columns):
             # A record is tied to an owner, unless all of it is what was asked for.
             both |= {USER} if not rest or any(ASKED not in r for r in rest) else NOTHING
@@ -757,7 +784,7 @@ def owned(world):
         shape = entry.node.shape
         if isinstance(shape, go.StructOf):
             names = [name for name, *_ in shape.fields if name]
-            if any(OWNERS.match(name) for name in names) and any(
+            if any(OWNERS.match(n) and not MADE_BY.match(n) for n in names) and any(
                 name.lower() in ("id", "uid", "uuid", "slug") or name.endswith("ID")
                 for name in names
             ):
@@ -793,10 +820,15 @@ def facts(world, found=None):
         for item in before:
             whole.join(reader.layer(item), False)
         *front, handler = route.layers or ["?"]
-        role = False
+        role, router = False, route.router.real() if route.router else None
+        while router is not None and router.beside:
+            of_one = [item for layers, *_ in router.before for item in layers.items]
+            before = [item for item in before if all(item is not i for i in of_one)]
+            front, router = [*of_one, *front], router.parent.real()
         for item in front:
             own.join(reader.layer(item), False)
             role = role or bool(ROLES & named(item))
+        role = role or own.role
         own.join(reader.layer(handler))
         whole.join(own)
         if route.method in ("POST", "PUT", "PATCH", "DELETE"):
@@ -824,16 +856,52 @@ def facts(world, found=None):
             addresses=whole.addresses,
             guards=whole.guards,
         )
-        router = route.router.real() if route.router else None
         result.append(
             Asked(
                 one,
                 router,
-                role or own.role,
+                # Checks inside the functions count where the group itself has none.
+                role or own.role and not any(reader.layer(i).role for i in before),
                 own.unsure or own.maybe and not whole.signed,
             )
         )
     return result
+
+
+def certain(every, results):
+    """Many routes are open on purpose. A missing sign-in is only certain if others on the
+    same server ask for one, and the app touches such records elsewhere behind it."""
+    places = {one.facts.place: one for one in every}
+    signed = {top(one.group) for one in every if one.facts.signed or one.facts.role}
+    guarded = {
+        (o.model, o.kind == "read")
+        for one in every
+        if one.facts.signed or one.facts.role
+        for o in one.facts.operations
+        if o.model
+    }
+    for result in results:
+        one = places.get(result.steps[0][0]) if result.steps else None
+        if result.rule == SIGN_IN and result.certainty == FOUND and one is not None:
+            own = [
+                o
+                for o in one.facts.operations
+                if (o.model, o.kind == "read") in guarded
+                and (o.kind != "read" or private(o.model) == 2)
+            ]
+            if top(one.group) not in signed or not own:
+                question = "Is this meant to work for people who are not signed in?"
+                result = replace(result, certainty=CHECK, question=question)
+        yield result
+
+
+def top(router):
+    """The server that a group of routes belongs to."""
+    for _ in range(30):
+        if router is None or router.real().parent is None:
+            break
+        router = router.real().parent
+    return id(router.real()) if router else None
 
 
 READS = frozenset(("GET", "HEAD", "OPTIONS"))

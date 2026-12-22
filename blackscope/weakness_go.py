@@ -66,7 +66,8 @@ def routes(world):
     every = go_access.facts(world)
     found = access.judge([one.facts for one in every], go_access.owned(world))
     names = {one.facts.place: one.facts.name for one in every}
-    for one in [*found, *go_access.roles(every)][:MAX_RESULTS]:
+    found = [*go_access.certain(every, found), *go_access.roles(every)]
+    for one in found[:MAX_RESULTS]:
         steps = tuple(Step(p.path, p.line, text) for p, text in one.steps)
         signed = one.rule in (access.OWNER, go_access.ROLE)
         yield Weakness(

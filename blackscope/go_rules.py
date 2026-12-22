@@ -319,6 +319,7 @@ def tables():
             ("fmt", "Fprintf>html Fprint>html Fprintln>html", ("*",)),
             ("io", "WriteString>html", (1,)),
             ("text/template.Template", "Execute>html", (1,)),
+            ("text/template.Template", "ExecuteTemplate>html", (2,)),
             ("github.com/gin-gonic/gin.ResponseWriter", "WriteString>html", (0,)),
         ),
         # Without a content type Go looks at the first bytes to find out what it sends.
@@ -376,6 +377,11 @@ CLEANERS = {
     "github.com/microcosm-cc/bluemonday.Policy.Sanitize": NO_MARKUP,
     "github.com/microcosm-cc/bluemonday.Policy.SanitizeBytes": NO_MARKUP,
     "github.com/microcosm-cc/bluemonday.Policy.SanitizeReader": NO_MARKUP,
+    "regexp.Regexp.ReplaceAllString>negated": NOT_INPUT,
+    "regexp.Regexp.ReplaceAllLiteralString>negated": NOT_INPUT,
+    "github.com/gorilla/feeds.Feed.ToRss": NO_MARKUP,
+    "github.com/gorilla/feeds.Feed.ToAtom": NO_MARKUP,
+    "github.com/gorilla/feeds.Feed.ToJSON": NO_MARKUP,
     "strings.TrimLeft>/": Clean(frozenset(("open-redirect",))),
     "net/url.QueryEscape": ENCODED,
     "net/url.PathEscape": ENCODED,
@@ -391,8 +397,12 @@ CLEANERS = {
 FOR_PATHS = frozenset(("path-traversal",))
 FOR_HOSTS = frozenset(("open-redirect", "ssrf"))
 GUARDS = {
-    "strings.HasPrefix": Guard(frozenset(("path-traversal", "ssrf")), 0, True),
-    "strings.HasPrefix>//": Guard(FOR_HOSTS, 0, False),
+    "strings.HasPrefix>folder": Guard(frozenset(("path-traversal", "ssrf")), 0, True),
+    # "/srv/files-old" begins with "/srv/files" as well.
+    "strings.HasPrefix>bare": Guard(frozenset(("vague",)), 0, True),
+    # Both together make sure that an address stays on this site.
+    "strings.HasPrefix>/": Guard(frozenset(("begins with /",)), 0, True),
+    "strings.HasPrefix>//": Guard(frozenset(("does not begin with //",)), 0, False),
     "strings.HasPrefix>host": Guard(FOR_HOSTS, 0, True),
     "strings.HasPrefix>..": Guard(FOR_PATHS, 0, False),
     "net/url.URL.Host>is": Guard(FOR_HOSTS, 0, True),
@@ -430,6 +440,24 @@ DROPS = frozenset(
     )
 )
 
+# Libraries that hand on what they get, as their rules above expect.
+KNOWN = (
+    *("golang.org/x/", GIN.rpartition(".")[0], ECHO.rpartition(".")[0], CHI),
+    *(FIBER.rpartition(".")[0], "github.com/gorilla/", ROUTER, "github.com/samber/lo"),
+    *("gorm.io/", "github.com/jinzhu/", "github.com/jmoiron/", "github.com/jackc/"),
+    *("github.com/pkg/errors", "github.com/spf13/cast", "github.com/goccy/"),
+    *("github.com/json-iterator/", "github.com/mitchellh/", "gopkg.in/yaml"),
+    *("github.com/go-resty/", "github.com/spf13/afero"),
+)
+
+
+def vague(name):
+    """The standard library has no dot in the first part of its names."""
+    return name.startswith("?") or (
+        "." in name.partition("/")[0] and "/" in name and not name.startswith(KNOWN)
+    )
+
+
 RULES = Rules(
     "go",
     sources=SOURCES,
@@ -438,4 +466,5 @@ RULES = Rules(
     guards=GUARDS,
     drops=DROPS,
     apart=True,
+    vague=vague,
 )

@@ -21,11 +21,14 @@ MAX_VALUE = 64
 MAX_TURNS = 12
 MAX_TARGETS = 24
 MAX_DEPTH = 12
+MAX_STORED = 500
 # The scan stops a detector after 60. What was found until then is kept.
 SECONDS = 45
 INPUT = "Input arrives here"
 PASSED = "It is handed to a function of the project"
 GIVEN = "The function hands it back"
+VAGUE = "vague"
+THROUGH = "Can the input still do harm here, after all that happens to it on its way?"
 LEADS = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#\\]+[/?#]")
 # Reads one entry of what it is called on.
 READS = frozenset(("get", "pop", "getlist", "get_all", "getAll"))
@@ -78,6 +81,7 @@ def together(first, second):
     merged.plain = first.plain | second.plain
     merged.starts = first.starts or second.starts
     merged.apart = first.apart or second.apart
+    merged.vague = first.vague or second.vague
     return merged
 
 
@@ -345,7 +349,7 @@ class Flow:
     def compose(outer, inner):
         """What outer reads from a value of which inner is one entry."""
         at, _, path, exact, lead, clean = outer
-        values = frozenset((inner,))
+        values = (inner,)
         for key in path:
             values = weakness_units.read(values, key)
         for at2, base, path2, exact2, lead2, clean2 in values:
@@ -440,18 +444,32 @@ class Flow:
                 yield item
             return
         if base[0] == "new" and path and exact:
-            method = self.method(base[1:], path[0])
-            if method is None:
+            yield from self.stored(unit, item, depth)
+            return
+        yield item
+
+    def stored(self, unit, item, depth):
+        """What the fields of an object hold, each once however many ways lead to it."""
+        waiting, seen = [(item, depth)], {item}
+        while waiting:
+            one, depth = waiting.pop()
+            at, base, path, exact, lead, clean = one
+            if base[0] != "new" or not path or not exact:
+                yield from self.normal(unit, one, depth)
+                continue
+            if self.method(base[1:], path[0]) is None:
                 self.use("field", base[1], base[2], path[0])
-                some = self.fields.get((base[1], base[2], path[0]), {})
-                for inner in [*some]:
-                    outer = at, None, path[1:], exact, lead, clean
+                outer = at, None, path[1:], exact, lead, clean
+                for inner in [*self.fields.get((base[1], base[2], path[0]), {})]:
                     for found in self.compose(outer, inner):
+                        if found in seen or len(seen) > MAX_STORED:
+                            continue
+                        seen.add(found)
                         if found[1][0] not in ("new", "name") or not found[2]:
                             yield found
                         elif depth < MAX_DEPTH:
-                            yield from self.normal(unit, found, depth + 4)
-        yield item
+                            waiting.append((found, depth + 4))
+            yield one
 
     def name(self, unit, name, path, depth):
         """The entries that a written name with a path stands for."""
@@ -875,6 +893,8 @@ class Flow:
         if cleaner is not None and "*" in cleaner.rules:
             return result
         labels = cleaner.rules if cleaner else NOTHING
+        if cleaner is None and rules.vague and rules.vague(name):
+            labels = frozenset((VAGUE,))
         self.through(unit, site, last, receiver, args, named, labels, result)
         return result
 
@@ -1062,9 +1082,10 @@ class Flow:
             return
         if not reaches(sink.part, exact, lead):
             return
-        self.report(base, sink, place, trail, steps)
+        question = sink.check or (THROUGH if VAGUE in clean else None)
+        self.report(base, sink, place, trail, steps, question)
 
-    def report(self, base, sink, place, trail, steps):
+    def report(self, base, sink, place, trail, steps, question):
         end, column = place
         first = trail[:1]
         if not first or first[0].what in (PASSED, GIVEN):
@@ -1075,21 +1096,23 @@ class Flow:
             way = (*way[: MAX_STEPS - 1], end)
         key = sink.rule, end.path, end.line, column
         known = self.found.get(key)
-        if known is not None and (len(known.steps), known.steps[0].line) <= (
-            len(way),
-            way[0].line,
+        rank = question is not None, len(way), way[0].line
+        if known is not None and rank >= (
+            known.question is not None,
+            len(known.steps),
+            known.steps[0].line,
         ):
             return
         self.found[key] = Weakness(
             rule=sink.rule,
             path=end.path,
             line=end.line,
-            certainty=CHECK if sink.check else FOUND,
+            certainty=CHECK if question else FOUND,
             what=sink.what,
             api=sink.api,
             column=max(1, column),
             steps=way,
-            question=sink.check,
+            question=question,
             framework=sink.framework,
             cwe=sink.cwe,
             key=sink.api,

@@ -1,0 +1,569 @@
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+from blackscope import weakness_scan
+
+
+def scan(files):
+    with tempfile.TemporaryDirectory() as folder:
+        for name, text in {"go.mod": "module shop.example/app\n\ngo 1.24\n", **files}.items():
+            path = Path(folder, name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(textwrap.dedent(text).lstrip("\n"))
+        return weakness_scan.scan(folder)
+
+
+def line_of(files, path, text):
+    lines = textwrap.dedent(files[path]).lstrip("\n").split("\n")
+    return next(n for n, line in enumerate(lines, 1) if text in line)
+
+
+class Go(unittest.TestCase):
+    def check(self, files, *expected):
+        """expected: (rule, certainty, path, part of the line)."""
+        result = scan(files)
+        self.assertEqual((result["failed"], result["complete"]), ([], True), result)
+        self.assertEqual(
+            sorted(
+                (e["class"], e["certainty"], e["path"], e["line"])
+                for e in result["entries"]
+            ),
+            sorted((r, c, p, line_of(files, p, text)) for r, c, p, text in expected),
+            [e["steps"] for e in result["entries"]],
+        )
+        return result["entries"]
+
+    def handler(self, body, *expected, imports="", more=""):
+        """The body of one net/http handler."""
+        names = "".join(f'\t"{name}"\n' for name in ["net/http", *imports.split()])
+        text = (
+            f"package main\n\nimport (\n{names})\n\n{more}\n"
+            "func show(w http.ResponseWriter, r *http.Request) {\n"
+            + textwrap.dedent(body).strip("\n")
+            + '\n}\n\nfunc main() {\n\thttp.HandleFunc("/show", show)\n}\n'
+        )
+        return self.check(
+            {"main.go": text}, *((r, c, "main.go", part) for r, c, part in expected)
+        )
+
+
+class Flow(Go):
+    def shop(self, query):
+        return {
+            "main.go": """
+                package main
+
+                import (
+                    "database/sql"
+
+                    "github.com/gin-gonic/gin"
+
+                    "shop.example/app/internal/api"
+                    "shop.example/app/internal/store"
+                )
+
+                func main() {
+                    db, _ := sql.Open("pgx", "")
+                    server := &api.Server{Items: store.New(db)}
+                    r := gin.Default()
+                    r.GET("/items", server.List)
+                }
+            """,
+            "internal/api/api.go": """
+                package api
+
+                import (
+                    "net/http"
+
+                    "github.com/gin-gonic/gin"
+                )
+
+                type Items interface {
+                    Search(name, order string) ([]string, error)
+                }
+
+                type Server struct{ Items Items }
+
+                func (s *Server) List(c *gin.Context) {
+                    found, err := s.Items.Search(c.Query("name"), c.DefaultQuery("sort", "id"))
+                    if err != nil {
+                        c.Status(http.StatusInternalServerError)
+                        return
+                    }
+                    c.JSON(http.StatusOK, found)
+                }
+            """,
+            "internal/store/store.go": """
+                package store
+
+                import (
+                    "database/sql"
+                    "fmt"
+                )
+
+                type Items struct{ db *sql.DB }
+
+                func New(db *sql.DB) *Items { return &Items{db: db} }
+
+                func column(name string) string {
+                    switch name {
+                    case "price", "name":
+                        return name
+                    }
+                    return "id"
+                }
+
+                func (s *Items) Search(name, order string) ([]string, error) {
+                    query := "SELECT name FROM items WHERE name = $1 ORDER BY id"
+                    QUERY
+                    rows, err := s.db.Query(query, name)
+                    if err != nil {
+                        return nil, err
+                    }
+                    defer rows.Close()
+                    return nil, nil
+                }
+
+                var _ = fmt.Sprint
+            """.replace("QUERY", query),
+        }
+
+    def test_input_is_followed_through_packages_and_interfaces(self):
+        sink = "sql-injection", "found", "internal/store/store.go", "s.db.Query("
+        (entry,) = self.check(
+            self.shop('query = fmt.Sprintf("SELECT name FROM items ORDER BY %s", order)'),
+            sink,
+        )
+        self.assertEqual(entry["steps"][0]["path"], "internal/api/api.go")
+        self.check(self.shop("query += \" AND kind = '\" + name + \"'\""), sink)
+
+    def test_parameters_and_fixed_columns_are_safe(self):
+        self.check(self.shop(""))
+        self.check(
+            self.shop('query = "SELECT name FROM items ORDER BY " + column(order)')
+        )
+
+    def test_commands(self):
+        self.handler(
+            """
+            host := r.FormValue("host")
+            exec.Command("sh", "-c", "ping "+host).Run()
+            exec.Command("ping", "-c", "1", host).Run()
+            """,
+            ("command-injection", "found", '"sh"'),
+            imports="os/exec",
+        )
+
+    def test_a_path_is_kept_inside_its_folder(self):
+        read = "\n    data, _ := os.ReadFile(name)\n    _ = data"
+        start = 'name := filepath.Join("/srv/files", r.FormValue("name"))\n'
+        found = "path-traversal", "found", "os.ReadFile"
+        both = "os path/filepath"
+        self.handler(start + read, found, imports=both)
+        self.handler(
+            start
+            + 'if !strings.HasPrefix(name, "/srv/files/") {\n    return\n}'
+            + read,
+            imports=both + " strings",
+        )
+        self.handler(
+            'name := filepath.Join("/srv/files", filepath.Base(r.FormValue("name")))'
+            + read,
+            imports=both,
+        )
+        self.handler(
+            "name := r.FormValue(\"name\")\nif !filepath.IsLocal(name) {\n    return\n}"
+            + read,
+            imports=both,
+        )
+
+    def test_a_folder_beside_the_right_one_begins_with_the_same_text(self):
+        self.handler(
+            """
+            name := filepath.Join(root, r.FormValue("name"))
+            if !strings.HasPrefix(name, root) {
+                return
+            }
+            os.Remove(name)
+            """,
+            ("path-traversal", "check", "os.Remove"),
+            imports="os path/filepath strings",
+            more='var root = os.Getenv("FILES")',
+        )
+        self.handler(
+            """
+            name := filepath.Join(root, r.FormValue("name"))
+            if !strings.HasPrefix(name, root+string(os.PathSeparator)) {
+                return
+            }
+            os.Remove(name)
+            """,
+            imports="os path/filepath strings",
+            more='var root = os.Getenv("FILES")',
+        )
+
+    def archive(self, test):
+        return {
+            "unpack/unpack.go": """
+                package unpack
+
+                import (
+                    "archive/zip"
+                    "errors"
+                    "io"
+                    "os"
+                    "path/filepath"
+                    "strings"
+                )
+
+                func Unpack(source, folder string) error {
+                    archive, err := zip.OpenReader(source)
+                    if err != nil {
+                        return err
+                    }
+                    for _, f := range archive.File {
+                        TEST
+                        target, err := os.Create(filepath.Join(folder, f.Name))
+                        if err != nil {
+                            return err
+                        }
+                        content, _ := f.Open()
+                        io.Copy(target, content)
+                    }
+                    return nil
+                }
+
+                var _ = errors.New(strings.ToLower(""))
+            """.replace("TEST", test)
+        }
+
+    def test_names_in_an_archive(self):
+        self.check(
+            self.archive(""),
+            ("path-traversal", "found", "unpack/unpack.go", "os.Create"),
+        )
+        self.check(
+            self.archive(
+                'if strings.Contains(f.Name, "..") { return errors.New("bad name") }'
+            )
+        )
+
+    def test_addresses(self):
+        self.handler(
+            """
+            target := r.URL.Query().Get("to")
+            http.Get(target)
+            http.Get("https://api.shop.example/items/" + target)
+            http.Redirect(w, r, target, http.StatusFound)
+            http.Redirect(w, r, "/items/"+target, http.StatusFound)
+            """,
+            ("ssrf", "found", "http.Get(target)"),
+            ("open-redirect", "found", "r, target,"),
+        )
+        self.handler(
+            """
+            target := r.URL.Query().Get("to")
+            if !strings.HasPrefix(target, "/") || strings.HasPrefix(target, "//") {
+                target = "/"
+            }
+            http.Redirect(w, r, target, http.StatusFound)
+            """,
+            imports="strings",
+        )
+
+    def test_markup(self):
+        self.handler(
+            """
+            fmt.Fprintf(w, "<h1>%s</h1>", r.FormValue("a"))
+            fmt.Fprintf(w, "<p>%s</p>", html.EscapeString(r.FormValue("b")))
+            fmt.Fprintf(w, "<p>%d</p>", len(r.FormValue("c")))
+            """,
+            ("xss", "found", '"a"'),
+            imports="fmt html",
+        )
+        self.handler(
+            """
+            w.Header().Set("Content-Type", "text/plain")
+            fmt.Fprintf(w, "<h1>%s</h1>", r.FormValue("a"))
+            """,
+            imports="fmt",
+        )
+
+    def test_a_page_from_the_template_package_that_does_not_escape(self):
+        body = """
+            w.Header().Set("Content-Type", "text/html")
+            page.Execute(w, map[string]string{"Name": r.FormValue("name")})
+        """
+        more = 'var page = template.Must(template.New("page").Parse("<b>{{.Name}}</b>"))'
+        self.handler(
+            body, ("xss", "found", "page.Execute"), imports="text/template", more=more
+        )
+        self.handler(body, imports="html/template", more=more)
+
+    def test_what_another_library_returns_is_a_question(self):
+        (entry,) = self.handler(
+            """
+            id := slug.Make(r.FormValue("id"))
+            db.Query("SELECT 1 FROM items WHERE id = '" + id + "'")
+            """,
+            ("sql-injection", "check", "db.Query"),
+            imports="database/sql words.example/slug",
+            more="var db *sql.DB",
+        )
+        self.assertTrue(entry["question"])
+
+    def test_errors_hold_no_input(self):
+        self.handler(
+            """
+            number, err := strconv.Atoi(r.FormValue("n"))
+            if err != nil {
+                w.Header().Set("Content-Type", "text/html")
+                fmt.Fprintf(w, "<p>%s %d</p>", err.Error(), number)
+            }
+            """,
+            imports="fmt strconv",
+        )
+
+    def test_a_file_that_a_program_wrote_is_read(self):
+        files = self.shop('query = "SELECT name FROM items ORDER BY " + order')
+        path = "internal/store/store.go"
+        files[path] = "// Code generated by a tool. DO NOT EDIT.\n" + textwrap.dedent(
+            files[path]
+        ).lstrip("\n")
+        self.check(files, ("sql-injection", "found", path, "s.db.Query("))
+
+    def test_a_broken_file_is_named(self):
+        result = scan({"main.go": "package main\nfunc main() { if }\n"})
+        self.assertFalse(result["complete"])
+        self.assertEqual([e["path"] for e in result["skipped"]["entries"]], ["main.go"])
+
+
+class Settings(Go):
+    def test_connections_that_accept_everybody(self):
+        self.check(
+            {
+                "client.go": """
+                    package client
+
+                    import "crypto/tls"
+
+                    type Options struct{ Insecure bool }
+
+                    var always = &tls.Config{
+                        InsecureSkipVerify: true,
+                    }
+
+                    func New(o Options) *tls.Config {
+                        found := &tls.Config{InsecureSkipVerify: o.Insecure}
+                        if o.Insecure {
+                            found.InsecureSkipVerify = true
+                        }
+                        return found
+                    }
+                """
+            },
+            ("unsafe-transport", "found", "client.go", "InsecureSkipVerify: true"),
+            ("unsafe-transport", "check", "client.go", "found.InsecureSkipVerify = true"),
+        )
+
+    def test_random_numbers(self):
+        files = {
+            "text/text.go": """
+                package text
+
+                import (
+                    crypto "crypto/rand"
+                    "math/rand"
+                )
+
+                func Random(n int) string {
+                    found := make([]byte, n)
+                    for i := range found {
+                        found[i] = byte('a' + rand.Intn(26))
+                    }
+                    return string(found)
+                }
+
+                func Safe(n int) string {
+                    found := make([]byte, n)
+                    crypto.Read(found)
+                    return string(found)
+                }
+            """,
+            "account/account.go": """
+                package account
+
+                import (
+                    "math/rand"
+                    "time"
+
+                    "shop.example/app/text"
+                )
+
+                type User struct{ ResetToken, Color string }
+
+                func Reset(u *User) {
+                    u.Color = text.Random(6)
+                    u.ResetToken = text.Random(32)
+                    sessionToken := text.Safe(32)
+                    _ = sessionToken
+                }
+
+                func RefreshToken() string {
+                    time.Sleep(time.Duration(rand.Intn(100)) * time.Millisecond)
+                    return text.Safe(10)
+                }
+            """,
+        }
+        (entry,) = self.check(
+            files, ("weak-random", "found", "account/account.go", "u.ResetToken")
+        )
+        self.assertEqual(entry["steps"][0]["path"], "text/text.go")
+
+
+APP = """
+    package main
+
+    import (
+        "database/sql"
+        "net/http"
+
+        "github.com/go-chi/chi/v5"
+
+        "shop.example/app/auth"
+    )
+
+    type App struct{ db *sql.DB }
+
+    func main() {
+        app := &App{}
+        r := chi.NewRouter()
+        r.Post("/login", app.login)
+        ROUTES
+    }
+
+    func (a *App) login(w http.ResponseWriter, r *http.Request) {}
+
+    func (a *App) invoice(w http.ResponseWriter, r *http.Request) {
+        user := auth.CurrentUser(r)
+        a.db.QueryRow("SELECT total FROM invoices WHERE id = $1 AND user_id = $2",
+            chi.URLParam(r, "id"), user.ID)
+    }
+
+    func (a *App) anyInvoice(w http.ResponseWriter, r *http.Request) {
+        a.db.QueryRow("SELECT total FROM invoices WHERE id = $1", chi.URLParam(r, "id"))
+    }
+
+    func (a *App) remove(w http.ResponseWriter, r *http.Request) {
+        a.db.Exec("DELETE FROM invoices WHERE number = $1", r.FormValue("number"))
+    }
+"""
+AUTH = """
+    package auth
+
+    import (
+        "context"
+        "net/http"
+    )
+
+    type User struct {
+        ID   int
+        Role string
+    }
+
+    type key struct{}
+
+    func CurrentUser(r *http.Request) *User {
+        user, _ := r.Context().Value(key{}).(*User)
+        return user
+    }
+
+    func Required(next http.Handler) http.Handler {
+        return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+            user := load(r)
+            if user == nil {
+                http.Error(w, "sign in", http.StatusUnauthorized)
+                return
+            }
+            next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), key{}, user)))
+        })
+    }
+
+    func Admin(next http.Handler) http.Handler {
+        return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+            if CurrentUser(r).Role != "admin" {
+                http.Error(w, "no", http.StatusForbidden)
+                return
+            }
+            next.ServeHTTP(w, r)
+        })
+    }
+
+    func load(r *http.Request) *User { return nil }
+"""
+
+
+class Access(Go):
+    def routes(self, text, *expected):
+        text = textwrap.indent(textwrap.dedent(text).strip("\n"), " " * 8).strip()
+        files = {"main.go": APP.replace("ROUTES", text), "auth/auth.go": AUTH}
+        return self.check(files, *((r, c, "main.go", part) for r, c, part in expected))
+
+    def test_everything_is_checked(self):
+        self.routes(
+            """
+            r.Group(func(r chi.Router) {
+                r.Use(auth.Required)
+                r.Get("/invoices/{id}", app.invoice)
+                r.With(auth.Admin).Get("/all/{id}", app.anyInvoice)
+                r.With(auth.Admin).Delete("/invoices", app.remove)
+            })
+            """
+        )
+
+    def test_a_route_without_a_sign_in(self):
+        self.routes(
+            """
+            r.Group(func(r chi.Router) {
+                r.Use(auth.Required)
+                r.Get("/invoices/{id}", app.invoice)
+            })
+            r.Get("/export/{id}", app.anyInvoice)
+            """,
+            ("missing-sign-in-check", "found", '"/export/{id}"'),
+        )
+
+    def test_a_record_of_somebody_else(self):
+        self.routes(
+            """
+            r.Use(auth.Required)
+            r.Get("/export/{id}", app.anyInvoice)
+            """,
+            ("missing-owner-check", "found", "WHERE id = $1\","),
+        )
+
+    def test_a_route_that_asks_for_no_role_unlike_those_beside_it(self):
+        entries = self.routes(
+            """
+            r.Use(auth.Required)
+            r.With(auth.Admin).Post("/prices", app.remove)
+            r.With(auth.Admin).Post("/stock", app.remove)
+            r.With(auth.Admin).Post("/staff", app.remove)
+            r.Post("/clear", app.remove)
+            """,
+            ("missing-role-check", "found", '"/clear"'),
+            ("missing-owner-check", "found", "DELETE FROM"),
+        )
+        self.assertTrue(all("needs-sign-in" in e["facts"] for e in entries))
+
+    def test_an_app_without_any_sign_in_is_a_question(self):
+        self.routes(
+            'r.Get("/export/{id}", app.anyInvoice)',
+            ("missing-sign-in-check", "check", '"/export/{id}"'),
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
