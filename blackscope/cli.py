@@ -534,9 +534,10 @@ def parse(argv):
     extensions = {}
     for title, name, _ in EXTENSIONS:
         extensions.setdefault(title, []).append(name)
+    own = extensions.pop("Check your own code", [])
     parser.overview = console.Overview(
-        "BlackScope: private, authorized configuration review",
-        [*GROUPS, *extensions.items()],
+        "BlackScope: private review of your code, settings and findings",
+        [("Check your own code", own), *GROUPS, *extensions.items()],
         commands.choices,
         "ID is the 32-character record ID that init prints. status lists them.\n"
         "Nothing contacts a network except collect, and check when you give it a\n"

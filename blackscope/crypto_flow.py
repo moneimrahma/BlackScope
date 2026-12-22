@@ -8,7 +8,7 @@ arithmetic is on small whole numbers and short strings that are written in the f
 
 from collections import deque
 from dataclasses import dataclass, field, replace
-from itertools import islice
+from itertools import islice, takewhile
 
 from .crypto_analysis import COMPLEX, IMPORT, UNUSED, Hint, Use
 from .crypto_catalog import (
@@ -423,23 +423,29 @@ class Flow:
 
     def report(self, api, named, place, *, picked=False):
         picked = picked or self.picking
-        key = api, None if picked else named.algorithm, place.line, place.column
+        key = api, named.algorithm, place.line, place.column
+        if picked:
+            key = None if self.picking else api, None, place.line, place.column
         use = self.uses.get(key) or self.earlier.get(key)
         if use is None:
             use = Use(api, named.algorithm, None, {}, None, place.line, place.column)
         if key not in self.uses:
             use.purpose, use.parameters = named.purpose, dict(named.parameters)
             use.note = named.note or note(named.algorithm, named.purpose)
-            use.algorithm, use.possible = named.algorithm, {}
+            use.api, use.algorithm, use.possible = api, named.algorithm, {}
         if picked:
-            self._possible(use, named)
+            self._possible(use, api, named)
         self.uses[key] = use
         self.reached.add(api)
         return use
 
     @staticmethod
-    def _possible(use, named):
+    def _possible(use, api, named):
         """One use that is chosen at run time stands for every possible algorithm."""
+        if api != use.api:
+            pairs = zip(use.api.split("."), api.split("."), strict=False)
+            same = [a for a, b in takewhile(lambda pair: pair[0] == pair[1], pairs)]
+            use.api = ".".join(same) or "chosen at run time"
         use.possible[named.algorithm] = None
         if len(use.possible) > 1:
             if named.purpose != use.purpose:
@@ -544,11 +550,11 @@ class Flow:
                 )
             keep = not node.declares and self._may_keep(scope)
             old = scope.get(target.name) if keep else None
-            scope[target.name] = merged(old, value) if old is not None else value
+            scope[target.name] = merged(value, old)
         elif isinstance(target, Attr):
             if self._own(target.base):
                 names = self.type.names
-                names[target.name] = merged(names.get(target.name), value)
+                names[target.name] = merged(value, names.get(target.name))
                 return
             base = self.value(target.base)
             for option in options(base):
@@ -558,7 +564,7 @@ class Flow:
                     self._setting(option, target, value)
                 elif isinstance(option, Type):
                     option.names[target.name] = merged(
-                        option.names.get(target.name), value
+                        value, option.names.get(target.name)
                     )
         elif isinstance(target, Group):
             values = value.values if isinstance(value, Seq) else []
@@ -606,7 +612,10 @@ class Flow:
 
     def _attribute(self, node):
         base = self.type if self._own(node.base) else self.value(node.base)
-        return merged(*(self._field(b, node.name, node) for b in options(base)))
+        value = merged(*(self._field(b, node.name, node) for b in options(base)))
+        if isinstance(value, Many) and isinstance(base, Many) and base.picked:
+            return replace(value, picked=True)
+        return value
 
     def _field(self, base, name, node):
         if isinstance(base, Ref):
@@ -753,7 +762,7 @@ class Flow:
                 if isinstance(start, Local):
                     self._given(start, args, named, node)
                 for name, value in named.items():
-                    option.names[name] = merged(option.names.get(name), value)
+                    option.names[name] = merged(value, option.names.get(name))
                 results.append(option)
         self.picking = outer
         for value, item in [
