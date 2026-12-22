@@ -260,6 +260,8 @@ class Lowering:
                     self.own.add(node.name)
                 if isinstance(node, Assign):
                     waiting.append(node.target)
+                    if isinstance(node.target, (Table, Group)):
+                        waiting += code.children(node.target)
                 elif not isinstance(node, Name):
                     inner = code.children(node)
                     waiting += [n for n in inner if not isinstance(n, Name)]

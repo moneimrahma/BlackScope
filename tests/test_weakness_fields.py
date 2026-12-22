@@ -1095,6 +1095,16 @@ class Limits(Case):
         _, complete, partly = self.scanned(before)
         self.assertEqual((complete, partly), (False, 1))
 
+    def test_only_a_known_name_makes_a_long_chain_incomplete(self):
+        chain = "b()" + "".join(f".add({n})" for n in range(150)) + "\n"
+        for before, complete in (
+            ("", True),
+            ("from c import b\n", False),
+            ("a, b = make()\n", False),
+        ):
+            with self.subTest(before):
+                self.assertEqual(self.scanned(**{"a.py": before + chain})[1], complete)
+
     def test_nested_assignments(self):
         text = "x[0]"
         for _ in range(40):
@@ -2004,14 +2014,17 @@ class Nest(Case):
             + copies[copies.index("export class") :]
         )
         self.assertNotIn("delete", copies)
+        whole = copies.replace("if (!hidden.has(key)) left", "left")
+        self.assertNotEqual(whole, copies)
         for change, text, expected in (
             ("map", interceptor, ()),
             ("map", helper, ()),
             ("map", copies, ()),
+            ("map", whole, seen),
             ("tap", interceptor, seen),
             ("map", logs, seen),
         ):
-            with self.subTest(change, removes=text is not logs):
+            with self.subTest(change, removes=text not in (logs, whole)):
                 base = {
                     **self.BASE,
                     "src/main.ts": main,
