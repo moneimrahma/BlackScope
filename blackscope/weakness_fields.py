@@ -245,7 +245,9 @@ class Judge:
             value = value[1][0][1]
         if value and value[0] == "attr" and value[2] in ("body", "query") and value[1]:
             if value[1][0] == "param" and does.name:
-                self.set_before.add(does.name)
+                new = leaves(self.reader.read(does.new, frame))
+                if not any(isinstance(item, In) and item.kind in ("body", "query") for item in new):
+                    self.set_before.add(does.name)
 
     def registers(self, path, does, frame, body):
         """router.post("/a", auth, handler), router.use(auth), app.use("/admin", isAdmin, router)"""
@@ -264,7 +266,8 @@ class Judge:
         flat = []
         for item in rest:
             flat += item.items if isinstance(item, Many) and item.kind == "list" else [item]
-        names = " ".join(self.called(item) for item in flat[:-1])
+        front = args if what[2] == "use" else args[:-1]
+        names = " ".join(spelled(a) for a in front if not a or a[0] != "lit")
         context = Context(
             admin=bool(ADMIN.search(names)) or "admin" in words(str(pattern)).split(),
             signed=bool(SIGNED.search(names)),
@@ -275,9 +278,6 @@ class Judge:
             label=str(pattern),
         )
         if what[2] == "use":
-            names = " ".join(self.called(item) for item in flat)
-            context.admin = context.admin or bool(ADMIN.search(names))
-            context.signed = context.signed or bool(SIGNED.search(names))
             for item in flat:
                 if isinstance(item, Of) and isinstance(item.base, Lib) and item.base.name == "module":
                     self.merge(self.files, item.name, context)
@@ -297,16 +297,23 @@ class Judge:
     def schema_of(self, args, frame):
         """The names that validate(schema) in front of a handler lets through."""
         found = None
-        for arg in args[1:-1]:
-            if not arg or arg[0] != "call" or not VALIDATES.search(self.called(self.reader.read(arg[1], frame))):
+        for arg in args[:-1]:
+            if not arg or arg[0] != "call" or not VALIDATES.search(spelled(arg)):
                 continue
             for inner in arg[2]:
-                shape = self.reader.shape(self.reader.read(inner, frame))
+                schema = self.reader.read(inner, frame)
+                if isinstance(schema, Res) and schema.args and isinstance(schema.args[0], Obj):
+                    schema = self.part(schema.args[0], "body") or schema
+                elif isinstance(schema, Obj):
+                    schema = self.part(schema, "body")
+                shape = self.reader.shape(schema)
                 if shape:
                     found = {**(found or {}), **shape}
-        if found and set(found) <= {"body", "query", "params", "headers"}:
-            return None
         return found
+
+    @staticmethod
+    def part(entries, name):
+        return next((v for k, v in entries.pairs if k == name), None)
 
     def handler(self, value, path, frame, level=0):
         """The function behind the last argument of a route.
@@ -625,6 +632,8 @@ class Judge:
                 given, around = self.procedure(base, name, call, context)
             else:
                 registered = self.handlers.get((function.file, function.body.number))
+                if registered is None and name in ROUTE_CALLS and len(call.args) > 1:
+                    continue  # The handler inside a wrapper is looked at where it stands.
                 if registered is not None:
                     outer = self.files.get(call.file, Context())
                     around = registered.but(
@@ -994,6 +1003,8 @@ class Judge:
                 return
             if words(first.last) in ("email", "name"):
                 return
+            if any(isinstance(i, Session) for v in fields.values() for i in leaves(v)):
+                return  # The other person of a pair, such as somebody to follow
             certainty = FOUND if context.signed else CHECK
         elif why == STATE:
             if words(first.last) != text and not text.startswith(("is ", "payment")):
@@ -1156,7 +1167,7 @@ class Judge:
                     continue
                 if rec.only is not None and name not in rec.only:
                     continue
-                if entry.hidden and not rec.made:
+                if entry.hidden and not rec.made or entry.sealed and not rec.plain:
                     continue
                 names.append(name)
         found = [(rec, names, False)] if names else []
@@ -1255,6 +1266,25 @@ class Judge:
                     "private-data-exposed", path, line, FOUND, LOGGED_SENT, api, context,
                     origin=sent, end="Written to the log", cwe=532,
                 )
+
+
+def spelled(value, level=0):
+    """The words in the names of an expression, such as a middleware with arguments."""
+    if not value or level > 8:
+        return ""
+    if value[0] == "name":
+        return words(value[1])
+    if value[0] == "attr":
+        return f"{spelled(value[1], level + 1)} {words(value[2])}"
+    if value[0] == "lit":
+        return words(value[1]) if isinstance(value[1], str) else ""
+    if value[0] == "call":
+        parts = [value[1], *value[2]]
+    elif value[0] in ("list", "any", "mix"):
+        parts = value[1]
+    else:
+        return ""
+    return " ".join(spelled(part, level + 1) for part in parts)
 
 
 def whole_schema(sent):

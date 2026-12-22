@@ -76,9 +76,14 @@ def is_file(sent):
 
 
 def named(meaning):
-    """The input that is the name of an uploaded file, if the value is made from it."""
+    """The input that is the name of an uploaded file, if the value is made from it.
+
+    Multer calls the name that it made itself filename.
+    """
     for item in inside(meaning):
         if is_file(item) and item.path and item.path[-1] in NAMES:
+            if item.path[-1] == "filename" and not item.file.endswith(".py"):
+                continue
             if item.kind == "file" or len(item.path) > 1:
                 return item
     return None

@@ -498,7 +498,15 @@ class Reader:
         return Par(name, kind, frame.file, body)
 
     def _attr(self, value, frame):
-        return self.attr(self.read(value[1], frame), value[2], value[3], frame)
+        base = self.read(value[1], frame)
+        if isinstance(base, Of) and isinstance(base.base, Lib) and base.base.name == "module":
+            names, first = [value[2]], value[1]
+            while first and first[0] == "attr":
+                names.append(first[2])
+                first = first[1]
+            if first and first[0] == "name":
+                return self.named(frame.file, ".".join([first[1], *reversed(names)]))
+        return self.attr(base, value[2], value[3], frame)
 
     def _item(self, value, frame):
         return self.item(self.read(value[1], frame))
@@ -608,6 +616,11 @@ class Reader:
             cls = getattr(base.model, "cls", None)
             if cls is not None and (name in cls.kind.methods):
                 return self.member(cls, name, line, frame)
+            here = self.values.get(base.model.path)
+            given = here.names.get(name) if here else None
+            if given and given[0] == "func" and here.bodies[given[1]].exported:
+                # module.exports = model("User", schema); module.exports.create = ...
+                return self.read(given, self.module(base.model.path))
             return Of(base, name, line)
         if isinstance(base, Of) and base.name in ("request", "req"):
             root = base.base

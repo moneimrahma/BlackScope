@@ -9,6 +9,7 @@ import ast
 import re
 from dataclasses import dataclass, field
 
+from . import crypto_python
 from .crypto_javascript_tokens import KINDS, TEXT, Tokens
 
 # Why a field is protected.
@@ -138,13 +139,14 @@ def protects(name, model="", kind=""):
 
 @dataclass(slots=True)
 class Field:
-    """hidden: the model itself leaves it out when a record is read or shown."""
+    """hidden: it is left out when a record is read. sealed: when it becomes JSON."""
 
     name: str
     column: str = ""
     kind: str = ""
     line: int = 1
     hidden: bool = False
+    sealed: bool = False
     protected: str | None = None
     relation: str | None = None
 
@@ -393,7 +395,7 @@ class _Script:
 
     def path_(self, model, key, line, start, end):
         """Mongoose and Sequelize: role: String, or role: {type: String, select: false}"""
-        kind, hidden, relation = "", False, None
+        kind, hidden, relation, sealed = "", False, None, False
         while self.at(start) == "[":
             start += 1
         if self.at(start) == "{":
@@ -401,6 +403,8 @@ class _Script:
             if "type" in options:
                 kind = self.kind(options["type"])
                 hidden = self.at(options.get("select", -1)) == "false"
+                # What the usual toJSON plugin goes by
+                sealed = self.at(options.get("private", -1)) == "true"
                 if self.at(options.get("ref", -1)) == STRING:
                     relation = self.values[options["ref"]]
             elif options:
@@ -410,7 +414,14 @@ class _Script:
                 return
         else:
             kind = self.kind(start)
-        model.add(key, kind=simple(kind), line=line, hidden=hidden, relation=relation)
+        model.add(
+            key,
+            kind=simple(kind),
+            line=line,
+            hidden=hidden,
+            relation=relation,
+            sealed=sealed,
+        )
 
     def kind(self, i):
         while self.at(i) == "[":
@@ -517,6 +528,7 @@ class _Script:
                 line=entry.line,
                 hidden=entry.hidden,
                 relation=entry.relation,
+                sealed=entry.sealed,
             )
         start = i
         while self.at(start - 1) not in ("=", ";", "", "(", "{", "}", ",") and start > i - 14:
@@ -525,6 +537,13 @@ class _Script:
         if variable and variable not in ("exports", "model"):
             model.names.add(variable)
         self.result.append(model)
+
+    def around(self, i):
+        """The name of the class that the token at i stands in."""
+        for k in range(i, max(0, i - 400), -1):
+            if self.what[k] == "class" and self.match.get(k, 0) == 0:
+                return self.at(k + 1)
+        return ""
 
     def define(self, i):
         """sequelize.define("User", {...}) and User.init({...}, {modelName})"""
@@ -536,6 +555,8 @@ class _Script:
             name, opening = self.values[i + 2], i + 4
         elif self.at(i + 1) == "(" and self.at(i + 2) == "{" and self.at(i - 1) == ".":
             name = self.at(i - 2)
+            if name in ("super", "this"):
+                name = self.around(i)
             close = self.match.get(i + 1, i)
             if not any(w in ("sequelize", "modelName", "tableName") for w in self.what[self.after(opening) : close]):
                 return
@@ -817,7 +838,7 @@ def read(path, content, tree=None):
     """The models in one file. tree is the syntax tree of a Python file, if known."""
     if path.endswith(".py"):
         if tree is None:
-            tree = ast.parse(content)
+            tree, _ = crypto_python.parse(content)
         return python(path, tree)
     if path.endswith((".prisma", ".sql")):
         text = content.decode("utf-8", "replace")
