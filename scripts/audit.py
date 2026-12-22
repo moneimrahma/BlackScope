@@ -37,7 +37,7 @@ EXAMPLE_DIGESTS = {
     "findings.sarif": "e8b6943f30bd006d6641c7f7ca1beca732300c0f526726f3b81bcec7fba3596a",
 }
 SCAN_TEXT = re.compile(
-    rb"\s*(?:[0-9a-f]{32}  code scan of |FIX (?:PLAN|BRIEF: [^\n]*)\n\nWHAT THIS TEXT IS\n)"
+    rb"\s*(?:[0-9a-f]{32}  code (?:scan|check) of |FIX (?:PLAN|BRIEF: [^\n]*)\n\nWHAT THIS TEXT IS\n)"
 )
 PRIVATE_FIELDS = (
     {"owner", "reference", "assets", "activities"},
@@ -83,6 +83,7 @@ def check_file(path, data):
             (
                 "# BlackScope · Private review".encode(),
                 "# BlackScope · Private code scan".encode(),
+                "# BlackScope · Private code check".encode(),
                 "# Hacking Your Startup · ".encode(),
             )
         ),

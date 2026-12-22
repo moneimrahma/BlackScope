@@ -36,8 +36,8 @@ blackscope crypto show ID
 it the scan is refused. The scan prints a short summary that starts with the record ID,
 which is `ID` in all commands here. `show` prints it again.
 
-[`blackscope check`](check.md) makes the same scan as one part of a wider check. Its files
-are called `check-report` and `check-findings`, and what this page says about results,
+`blackscope check DIRECTORY --confirm-permission` makes the same scan as one part of a
+[wider check](check.md). Its files are called `check-report` and `check-findings`, and what this page says about results,
 recommendations and fix briefs holds for the part about cryptography there.
 
 These private files are in `~/.blackscope/ID/`:

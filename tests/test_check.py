@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -14,8 +15,10 @@ from unittest.mock import patch
 from blackscope import (
     check,
     code_scan,
+    crypto_registry,
     crypto_scan,
     crypto_store,
+    crypto_walk,
     weakness_registry,
     weakness_scan,
     workers,
@@ -236,6 +239,33 @@ class Reading(Checked):
         self.assertIn("1 Java file read for cryptography only", text)
         self.assertIn("read only in part", text)
         self.assertIn("Not all code and settings were read", text)
+
+
+class Guide(Checked):
+    def test_every_file_option_and_field_of_the_guide_is_real(self):
+        page = (ROOT / "docs/check.md").read_text()
+        self.write("a.fictional", "found xss\n")
+        report = self.scan()
+        listed = re.findall(r"`((?:check|brief)[\w-]*\.\w+)`", page)
+        saved = os.listdir(self.root / report["record_id"])
+        for name in listed:
+            self.assertTrue(name in saved or name == "brief-NAME.txt", name)
+        for name in re.findall(r"`summary\.(\w+)`", page):
+            self.assertIn(name, report["summary"])
+        help_text = self.call("check", "--help")
+        for option in re.findall(r"--[a-z][a-z-]+", page):
+            self.assertIn(option, help_text)
+        for text in ("20 seconds", "200,000 files", "32 MiB", "at most 8"):
+            self.assertIn(text, page)
+        limits = (
+            crypto_registry.SECONDS,
+            crypto_walk.MAX_FILES,
+            weakness_registry.MAX_DATA >> 20,
+            workers.USUAL,
+            weakness_scan.CONNECT_SECONDS,
+            crypto_walk.MAX_SECONDS,
+        )
+        self.assertEqual(limits, (20, 200_000, 32, 8, 60, 900))
 
 
 class Tracking(Checked):

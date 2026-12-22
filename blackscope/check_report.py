@@ -631,7 +631,10 @@ def sarif(report):
                         ],
                     }
                 ],
-                "properties": {"complete": report["complete"]},
             }
         ],
+        "properties": {
+            "blackscope/recordId": report["record_id"],
+            "blackscope/complete": report["complete"],
+        },
     }
