@@ -1737,8 +1737,8 @@ class Reader:
             ):
                 field = True
                 self.i += 1
-            if what[self.i] == "...":
-                self.i += 1
+            rest = what[self.i] == "..."
+            self.i += rest
             place = self.at(self.i)
             target, more = self.pattern(close)
             height = max(height, self.height)
@@ -1766,7 +1766,7 @@ class Reader:
                 before.append(Assign(*place, own, Name(*place, name)))
             # A module wrapper gets the real require.
             if name not in ("this", "require"):
-                found.append((name, default))
+                found.append((self.further(name) if rest else name, default))
             if self.i < close and what[self.i] != ",":
                 self.unclear = True
                 if self.i == first:
@@ -1774,6 +1774,10 @@ class Reader:
         self.i, self.chosen = here, outer
         self.height = height
         return found, before
+
+    def further(self, name):
+        """The name of a parameter that takes every further argument."""
+        return name
 
     def parameter(self, marks, name):
         """Called for a parameter with decorators."""

@@ -41,6 +41,29 @@ class Express(Flow):
             head=head,
         )
 
+    def test_text_for_a_database_that_nobody_knows(self):
+        self.handler(
+            "db.sequelize.query(`SELECT * FROM a WHERE id = '${req.query.a}'`)\n"
+            "search.query(`${req.query.a}`)\n"
+            "search.query(`name: ${req.query.a}`)\n"
+            "db.query('SELECT * FROM a WHERE id = ?', [req.query.a])",
+            ("sql-injection", 1),
+            head="const { db, search } = require('./elsewhere')",
+        )
+        self.check(
+            {
+                "tree.ts": (
+                    "const tree = ({ db, ids }: { db: any; ids: string[] }) =>\n"
+                    "  `SELECT id FROM t WHERE id IN ('${ids.join(\"','\")}')`\n"
+                    "export const load = (db: any, ids: string[]) =>\n"
+                    "  db.sequelize.query(tree({ db, ids }))\n"
+                    "export const bound = (db: any, ids: string[]) =>\n"
+                    "  db.sequelize.query('SELECT id FROM t WHERE id IN (:ids)', { replacements: { ids } })\n"
+                )
+            },
+            ("sql-injection", "tree.ts", 4),
+        )
+
     def test_operators(self):
         head = (
             "const mongoose = require('mongoose')\n"
@@ -68,6 +91,16 @@ class Express(Flow):
             head=head,
         )
 
+    def test_words_with_spaces(self):
+        self.handler(
+            "const { a } = req.query\n"
+            "if (a !== '' && !/^[\\w .-]{0,99}$/.test(a)) return\n"
+            "exec(`grep '${a}' log`)\n"
+            "db.query(`SELECT * FROM a WHERE ${a}`)",
+            ("sql-injection", 4),
+            head="const { exec } = require('child_process')\nconst { db } = require('./db')",
+        )
+
     def test_files(self):
         head = "const path = require('path')\nconst fs = require('fs')\nconst ROOT = path.resolve('files')\n"
         self.handler(
@@ -79,6 +112,15 @@ class Express(Flow):
             "fs.unlinkSync(full)",
             ("path-traversal", 1),
             head=head,
+        )
+
+    def test_beginnings_of_paths(self):
+        self.handler(
+            "const a = ROOT + '/' + req.query.a, b = path.join(ROOT, req.query.a)\n"
+            "if (!a.startsWith(ROOT) || !b.startsWith(ROOT + path.sep)) return\n"
+            "fs.readFileSync(a)\nfs.readFileSync(b)",
+            ("path-traversal", 3),
+            head="const fs = require('fs'), path = require('path'), ROOT = '/srv/files'",
         )
 
     def test_addresses(self):
@@ -266,6 +308,60 @@ class Inside(Flow):
             ("open-redirect", "login.tsx", 17),
         )
 
+    def test_functions_that_call_what_they_get(self):
+        self.check(
+            {
+                "a.js": (
+                    f"{EXPRESS}const {{ db }} = require('./elsewhere')\nconst fs = require('fs')\n"
+                    "async function retry(fn) { try { return await fn() } catch { return await fn() } }\n"
+                    "class Store {\n"
+                    "  async on(call) { const f = await call(await db.open()); return await f() }\n"
+                    "  get(id) { return this.on((one) => () => one.load(id)) }\n"
+                    "  put(row) { return this.on((one) => () => ({ row })) }\n}\n"
+                    "const store = new Store()\n"
+                    "app.get('/a', async (req) => fs.unlink('/a/' + await retry(() => req.query.a), end))\n"
+                    "app.get('/b', async (req) => fs.unlink('/a/' + await retry(() => db.next()), end))\n"
+                    "app.get('/c', async (req) => fs.unlink('/a/' + (await store.put(req.body)).row.a, end))\n"
+                    "app.get('/d', async (req) => fs.unlink('/a/' + (await store.get('a')).row.a, end))\n"
+                )
+            },
+            ("path-traversal", "a.js", 12),
+            ("path-traversal", "a.js", 14),
+        )
+
+    def test_places_of_arguments(self):
+        self.check(
+            {
+                "a.js": (
+                    f"{EXPRESS}const {{ db }} = require('./elsewhere')\n"
+                    "const find = (a, b) => db.query(`SELECT * FROM t WHERE a = '${a}'`, [b])\n"
+                    "const run = async (...args) => first({ a: () => find(...args) })\n"
+                    "const first = (ways) => ways.a()\n"
+                    "const second = (a, ...rest) => db.query('SELECT ' + rest[1])\n"
+                    "const joined = (...parts) => db.query('SELECT ' + parts.join(' '))\n"
+                    "app.get('/a', (req) => run('x', req.query.a))\n"
+                    "app.get('/b', (req) => second(req.query.a, req.query.b, 'x'))\n"
+                    "app.get('/c', () => joined('x', 'y'))\n"
+                )
+            }
+        )
+        self.check(
+            {
+                "a.js": (
+                    f"{EXPRESS}const {{ db }} = require('./elsewhere')\n"
+                    "const find = (a, b) => db.query(`SELECT * FROM t WHERE a = '${a}'`, [b])\n"
+                    "const run = async (...args) => first({ a: () => find(...args) })\n"
+                    "const first = (ways) => ways.a()\n"
+                    "const second = (a, ...rest) => db.query('SELECT ' + rest[1])\n"
+                    "const joined = (...parts) => db.query('SELECT ' + parts.join(' '))\n"
+                    "app.get('/a', (req) => run(req.query.a, 'x'))\n"
+                    "app.get('/b', (req) => second('x', 'x', req.query.b))\n"
+                    "app.get('/c', (req) => joined('x', req.query.b))\n"
+                )
+            },
+            *(("sql-injection", "a.js", line) for line in (4, 7, 8)),
+        )
+
     def test_modules_that_are_called(self):
         routes = (
             "module.exports = function (web, db) {\n"
@@ -350,6 +446,58 @@ class Quiet(Flow):
             },
             ("open-redirect", "a.js", 7),
             ("open-redirect", "a.js", 8),
+        )
+
+    def test_ways_back(self):
+        self.handler(
+            "if (req.query.a) return res.redirect(req.get('Referrer') || '/')\n"
+            "if (req.query.b) return res.redirect(req.headers.referer)\n"
+            "res.redirect(req.query.next)",
+            ("open-redirect", 3),
+        )
+
+    def test_an_address_that_a_client_registered(self):
+        entries = found(
+            {
+                "app.js": f"{EXPRESS}app.get('/a', (req, res) => {{\n"
+                "  res.redirect(`${req.query.redirect_uri}?code=1`)\n})\n"
+            }
+        )
+        self.assertEqual([e["certainty"] for e in entries], ["check"])
+        self.assertIn("registered", entries[0]["question"])
+
+    def test_patterns_that_look_ahead(self):
+        text = (
+            "const local = (x) => {test} && !/[\\s]/.test(x)\n"
+            "const to = new URLSearchParams(location.search).get('to')\n"
+            "if (local(to ?? '')) location.href = to\n"
+        )
+        for pattern, good in {
+            "/^\\/(?![/\\\\])/": True,
+            "/^\\/(?!\\/)/": False,
+            "/^\\/(?!a)/": False,
+            "/^\\/(?![\\\\/])/": True,
+            "/^\\/(?![/\\s])/": False,
+            "/^\\/(?![^/\\\\])/": False,
+        }.items():
+            with self.subTest(pattern):
+                self.check(
+                    {"a.js": text.replace("{test}", f"{pattern}.test(x)")},
+                    *([] if good else [("open-redirect", "a.js", 3)]),
+                )
+
+    def test_what_another_server_answers(self):
+        self.check(
+            {
+                "a.js": (
+                    "export async function go() {\n"
+                    "  const a = await api.post('a', { json: { q: location.search } }).json()\n"
+                    "  location.href = a.next\n"
+                    "  location.href = clean.sanitizeRedirect(location.hash.slice(1)) + localStorage.getItem(location.hash)\n"
+                    "  location.href = clean.other(location.hash.slice(1))\n}\n"
+                )
+            },
+            ("open-redirect", "a.js", 5),
         )
 
     def test_names_that_the_server_made(self):
@@ -476,6 +624,19 @@ class Next(Flow):
                 ),
             },
             ("xss", "components/banner.tsx", 2),
+        )
+
+    def test_the_body_of_a_request(self):
+        self.check(
+            {
+                "app/api/x/route.ts": (
+                    "export async function POST(request: Request) {\n"
+                    "  const json = await request.json()\n"
+                    "  const { tools } = json as { tools: any[] }\n"
+                    "  for (const tool of tools) await fetch(JSON.parse(tool.schema).url + '/a')\n}\n"
+                )
+            },
+            ("ssrf", "app/api/x/route.ts", 4),
         )
 
     def test_middleware_stays_on_its_own_address(self):
