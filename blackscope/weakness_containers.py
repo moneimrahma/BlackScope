@@ -294,7 +294,7 @@ def _arguments(final):
             for match in USED.finditer(step.text):
                 if match[1] in given and match[0][0] != "\\":
                     place = given.pop(match[1])
-                    spot = Spot("build-argument-secret", *place, FOUND, "image-readers")
+                    spot = Spot("build-argument-secret", *place, CHECK, "image-readers")
                     spot.steps.append(("", *step.at(match.start()), "used-here"))
                     yield spot
 
@@ -329,7 +329,8 @@ def _user(path, chain, final):
     sure = known and starts and not script
     if known or starts:
         certainty = FOUND if sure else CHECK
-        yield Spot("runs-as-root", place.line, place.column, certainty, "hardening")
+        reason = "hardening" if known and starts else "base-unknown"
+        yield Spot("runs-as-root", place.line, place.column, certainty, reason)
 
 
 # Compose
@@ -358,6 +359,33 @@ def compose_file(document):
     )
 
 
+def sets_user(document):
+    """Whether a compose or Kubernetes file starts an app as a user that is not root."""
+    if compose_file(document):
+        return any(
+            isinstance(service, Map)
+            and text(service.get("user")).partition(":")[0] not in ("", "root", "0")
+            and base_name(text(service.get("image")))[0] not in DATABASE_IMAGES
+            for _, service in document.get("services").items
+        )
+    return kubernetes_file(document) and any(
+        _not_root(security)
+        for found in _objects(document)
+        for spec in [found.get(*TEMPLATES.get(text(found.get("kind")), ()), "spec")]
+        if isinstance(spec, Map)
+        for holder in [spec, *items(spec.get("containers"))]
+        if isinstance(holder, Map)
+        for security in [holder.get("securityContext")]
+    )
+
+
+def _not_root(security):
+    return isinstance(security, Map) and (
+        text(security.get("runAsUser")) not in ("", "0")
+        or text(security.get("runAsNonRoot")).lower() == "true"
+    )
+
+
 def compose(path, document):
     spots = []
     for _, service in pairs(document.get("services")):
@@ -382,7 +410,8 @@ def _service(path, service):
     for entry in listed(service.get("security_opt")):
         if re.fullmatch(r"(?:seccomp|apparmor)[:=]\s*unconfined", text(entry)):
             certainty = CHECK if dev else FOUND
-            yield Spot("container-guard-off", *_place(entry), certainty, "hardening")
+            reason = "development-file" if dev else "hardening"
+            yield Spot("container-guard-off", *_place(entry), certainty, reason)
     for name in ("network_mode", "pid", "ipc"):
         if text(service.get(name)) == "host" and not dev:
             yield Spot("host-namespace", *_place(service.key(name)), CHECK, "hardening")
@@ -406,7 +435,8 @@ def _service(path, service):
         elif secret_name(name) and real_value(value):
             # Tests often start the app with a made-up key.
             certainty = CHECK if dev else FOUND
-            yield Spot("secret-in-settings", *_place(place), certainty, "code-readers")
+            reason = "development-file" if dev else "code-readers"
+            yield Spot("secret-in-settings", *_place(place), certainty, reason)
     for name in ("command", "entrypoint"):
         for entry in listed(service.get(name)):
             yield from _sandbox(

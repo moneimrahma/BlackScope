@@ -28,6 +28,7 @@ from .dependency_advisories import (
 from .dependency_versions import major
 from .guidance import many
 from .weakness import CHECK, FOUND, MAX_SUBJECT, Weakness
+from .weakness_recommend import ordinary
 from .workers import plain
 
 NAME = "dependencies"
@@ -42,8 +43,9 @@ MOST_VALUES = 1_500_000  # in all pom.xml files
 MOST_IDS = 5
 
 # What an attacker can do, by weakness number. The first one that fits is named.
+CODE = 94, 95, 77, 78, 88, 434, 502, 829, 913, 1336
 EFFECTS = (
-    ((94, 95, 77, 78, 74, 88, 434, 502, 829, 913, 1336), "run code or commands"),
+    (CODE, "run code or commands"),
     ((1321, 915), "change properties of objects that the program relies on"),
     (
         (287, 288, 289, 290, 294, 306, 307, 345, 346, 347, 384, 613, 798),
@@ -54,7 +56,7 @@ EFFECTS = (
     ((22, 23, 24, 29, 35, 36, 59, 73, 611), "reach files that they should not"),
     ((918, 441), "make the server send requests to other addresses"),
     ((79, 80, 83, 87, 116), "put script into a page"),
-    ((444, 93, 113), "smuggle content into requests or answers"),
+    ((444, 93, 113, 74), "smuggle content into requests or answers"),
     ((352, 1385), "act through a signed-in visitor's browser"),
     ((601,), "send visitors to another site"),
     (
@@ -248,8 +250,9 @@ def read(file):
     return _held(found) if isinstance(found, locks.Lock) else found
 
 
-def effect(weaknesses):
-    for numbers, words in EFFECTS:
+def effect(weaknesses, level):
+    # Who rates it low does not mean that anybody can run code through it.
+    for numbers, words in EFFECTS[level == LOW :]:
         if not set(numbers).isdisjoint(weaknesses):
             return words
     return None
@@ -265,8 +268,22 @@ def _what(hits):
     rated = "" if level == UNRATED else f", rated {level}"
     if len(hits) > 1 and rated:
         rated = f". The most serious is rated {level}"
-    words = next((w for r, _, _ in hits if r[2] == level and (w := effect(r[3]))), None)
+    words = next(
+        (w for r, _, _ in hits if r[2] == level and (w := effect(r[3], level))), None
+    )
     return f"{text}{rated}." + (f" An attacker could {words}." if words else "")
+
+
+def _way(package):
+    """How the project gets a package. Only ordinary names of others are repeated."""
+    first, last, more = package.through or (None, None, False)
+    if not (first and last and ordinary(first) and ordinary(last)):
+        if package.ecosystem == locks.GO:
+            return "Another package brings it in. go mod why -m shows which one."
+        return "Another package brings it in."
+    text = f"It comes with {first}, which the project asks for itself"
+    text += "." if first == last else f", through {last}."
+    return text + (" It comes in other ways too." if more else "")
 
 
 def _note(package, hits, repaired):
@@ -289,7 +306,7 @@ def _note(package, hits, repaired):
     if package.direct:
         parts.append("The project asks for it itself.")
     elif package.direct is False:
-        parts.append("Another package brings it in.")
+        parts.append(_way(package))
     if level != MALICIOUS:
         parts.append("Whether the project uses the weak part was not checked.")
     named = [
