@@ -2,9 +2,34 @@
 
 import re
 
-from .weakness_units import EVERY, NOTHING, entry, more_than_dots, own_path
+from .weakness_units import (
+    AHEAD,
+    BEGINS,
+    EVERY,
+    HOSTED,
+    LISTED,
+    NAMES,
+    NOTHING,
+    PLACES,
+    WORKED_OUT,
+    entry,
+    more_than_dots,
+    own_path,
+    read,
+)
 
 EVERYTHING = frozenset(("*",))
+FILES = frozenset(("path-traversal",))
+# Types that a visitor can send, and what a request or a library can be.
+SENT = frozenset(
+    "str bytes bytearray list dict tuple set object Mapping MutableMapping Sequence "
+    "Iterable Iterator Any AnyStr Collection Container Hashable IOBase".split()
+)
+# What answers to get(x) in another way than a table of the project.
+OUTSIDE = re.compile(
+    r"(?i)^(?:requests|httpx|aiohttp|urllib3)\b|session|client|cache|redis"
+)
+CLEANS = re.compile(r"(?i)clean|saniti|bleach|escap")
 PLAIN = frozenset(
     ("ssrf", "open-redirect", "xss", "sql-injection", "command-injection")
 )
@@ -12,6 +37,7 @@ PLAIN = frozenset(
 RISKY = re.compile(r"\\[SDW]|[/<>'\"`;:@&|$(){}\\]|\s")
 SET = re.compile(r"\[\^((?:[^\]\\]|\\.)+)\][+*]?")
 SLASHED = re.compile(r"\[(?!\^)[^\]]*/[^\]]*\][+*]?")
+QUOTES = re.compile(r"\[(?!\^)(?:[^\]\\]|\\.)*[\"'`](?:[^\]\\]|\\.)*\][+*]?")
 SEGMENT = frozenset(("segment",))  # no slash, but it can be two dots
 
 
@@ -28,11 +54,14 @@ def replaced(number):
         if not number or not patterns:
             patterns = compiled(flow, unit, site, number, 0)
         labels = NOTHING
+        patterns = [str(pattern) for pattern in patterns]
         listed = SET.fullmatch(patterns[0]) if len(patterns) == 1 else None
-        if listed and isinstance(patterns[0], str):
+        if listed:
             kept = re.sub(r"\\([-.\[\]_])", r"\1", listed[1].replace("\\w", "a"))
             if not RISKY.search(kept):
                 labels = PLAIN if "." in kept else EVERYTHING
+        if len(patterns) == 1 and QUOTES.fullmatch(patterns[0]):
+            labels = labels | {"sql-injection"}  # it stands between quotes later
         new = constants(args[number][0]) if len(args) > number else []
         if len(patterns) == 1 and SLASHED.fullmatch(str(patterns[0])):
             if new and not any("/" in str(text) for text in new):
@@ -92,7 +121,7 @@ def swapped(flow, unit, site, receiver, args, named):
     (old,), (new,) = texts
     if not isinstance(old, str) or not isinstance(new, str):
         return None
-    if (old, new) == ("'", "''"):
+    if old in ("'", '"', "`") and new == old * 2:
         labels = frozenset(("sql-injection",))
     elif old in new:
         return None
@@ -122,7 +151,7 @@ def strict(text):
     body = re.sub(r"\\.|\[[^\]]*\]|\|", lambda m: m[0].strip("|"), body)
     body = body.replace("\\.", "").replace("\\-", "").replace("\\w", "a")
     body = body.replace("\\d", "0").removeprefix("^").removeprefix("\\A")
-    body = body.removesuffix("$").removesuffix("\\Z")
+    body = body.removesuffix("$").removesuffix("\\Z").removesuffix("\\z")
     outside = re.sub(r"\[[^\]]*\]", "", body)
     return "[^" not in body and "." not in outside and not RISKY.search(body)
 
@@ -137,6 +166,8 @@ def paths(texts, begins):
 
 
 FIRST_DOT = re.compile(r"(?:\^|\\A|\(|\?:|\?P<\w+>)*\[[^\]]*\.")
+MAX_PATTERN = 2000
+WITHOUT = re.compile(r"\[\^(?:[^\]\\]|\\.)*/(?:[^\]\\]|\\.)*\][+*]?")  # [^/]+
 PARENTHESES = re.compile(r"\([^()]*\)|\[[^\]]*\]")
 
 
@@ -150,21 +181,131 @@ def matched(number, whole, begins=True):
             texts = constants(flow.solve(unit, site.args[0][0], depth + 1))
         if not number or not texts:
             texts = compiled(flow, unit, site, number, depth + 1)
-        ends = whole or all(str(t).endswith(("$", "\\Z")) for t in texts)
-        ends = ends and (begins or all(str(t).startswith(("^", "\\A")) for t in texts))
-        if not whole and any("|" in PARENTHESES.sub("", str(t)) for t in texts):
-            return NOTHING  # each side has only one of the two ends
-        if not texts or not ends or not all(map(strict, texts)):
-            return paths(texts, begins)
-        # ".." fits [a-z.]+, but not [a-z][a-z.]+.
-        dots = any(
-            FIRST_DOT.match(text)
-            and not more_than_dots(re.sub(r"^\^|^\\A|\$$|\\Z$", "", text))
-            for text in map(str, texts)
-        )
-        return PLAIN | {"code-injection"} if dots else EVERYTHING
+        return shown(texts, whole, begins)
 
     return prove
+
+
+def shown(texts, whole=False, begins=False):
+    """The rules for which a text is safe that fits one of these patterns."""
+    texts = [t for t in texts if isinstance(t, str)]
+    ends = whole or all(t.endswith(("$", "\\Z", "\\z")) for t in texts)
+    ends = ends and (begins or all(t.startswith(("^", "\\A")) for t in texts))
+    if not whole and any("|" in PARENTHESES.sub("", t) for t in texts):
+        return NOTHING  # each side has only one of the two ends
+    if not texts or not ends or not all(map(strict, texts)):
+        return paths(texts, begins)
+    # ".." fits [a-z.]+, but not [a-z][a-z.]+.
+    dots = any(
+        FIRST_DOT.match(text)
+        and not more_than_dots(re.sub(r"^\^|^\\A|\$$|\\Z$", "", text))
+        for text in texts
+    )
+    return PLAIN | {"code-injection"} if dots else EVERYTHING
+
+
+def groups(text):
+    """[(name or None, pattern)] for the groups of a pattern, in their order."""
+    found, opened, listed, at = [], [], False, 0
+    while at < len(text):
+        sign = text[at]
+        if sign == "\\":
+            at += 1
+        elif listed:
+            listed = sign != "]" or at == listed
+        elif sign == "[":
+            listed = at + (2 if text[at + 1 : at + 2] == "^" else 1)
+        elif sign == "(":
+            name = re.compile(r"\?P<(\w+)>").match(text, at + 1)
+            if text[at + 1 : at + 2] == "?" and not name:
+                opened.append(None)
+            else:
+                opened.append((len(found), name.end() if name else at + 1))
+                found.append((name and name[1], ""))
+        elif sign == ")" and opened and (one := opened.pop()):
+            found[one[0]] = found[one[0]][0], text[one[1] : at]
+        at += 1
+    return found
+
+
+def cut(number, listed=False):
+    """re.match("([0-9]+)/(.*)", x): each group has the characters its pattern allows."""
+
+    def give(flow, unit, site, receiver, args, named):
+        patterns = constants(args[0][0]) if number and args else []
+        if not number or not patterns:
+            patterns = compiled(flow, unit, site, number, 0)
+        if len(patterns) != 1 or not isinstance(patterns[0], str):
+            return None
+        some = groups(patterns[0][:MAX_PATTERN])
+        if len(args) <= number or listed and not some:
+            return None
+        result = {}
+        for item, trail in args[number][0].items():
+            at, base, path, _, _, clean = item
+            if at or base[0] not in ("input", "param"):
+                continue
+            if not listed:
+                result[("0",), base, path, False, "", clean] = trail
+            for place, (name, pattern) in enumerate(some, not listed):
+                labels = shown([pattern], True, True)
+                if WITHOUT.fullmatch(pattern):
+                    labels = SEGMENT
+                for key in {str(place), name or str(place)}:
+                    where = (key,) if not listed else (EVERY, key)[: len(some)]
+                    result[where, base, path, False, "", clean | labels] = trail
+        return result or None
+
+    return give
+
+
+def grouped(flow, unit, site, receiver, args, named):
+    """match.group(1), match.group("name")"""
+    value = flow.solve(unit, flow.object(site))
+    if not any(e[0] for e in value):
+        return None
+    keys = constants(args[0][0]) if args else [0]
+    if len(args) > 1 or not keys:
+        return None
+    found = {}
+    for key in keys:
+        for item, trail in value.items():
+            for one in read(frozenset((item,)), str(key)):
+                found[one] = trail
+    return found
+
+
+def rendered(flow, unit, site, receiver, args, named):
+    """markdown(x, extensions=[CleanExtension()]): one of them takes out what can run."""
+    listed = [e for value in named.values() for e in flow.inside(value)]
+    names = {str(e[1][-1]).rpartition(".")[2] for e in listed if not e[0]}
+    labels = frozenset(("xss",)) if any(map(CLEANS.search, names)) else NOTHING
+    result = {}
+    flow.through(unit, site, "markdown", None, args[:1], {}, labels, result)
+    return result
+
+
+def described(flow, unit, site):
+    """Field(pattern="^[a-z]+$"): the framework refuses everything else."""
+    for name in ("pattern", "regex"):
+        if name in site.named:
+            texts = constants(flow.solve(unit, site.named[name], 1))
+            return shown([t for t in texts if t is not None])
+    return NOTHING
+
+
+PROMISES = {
+    **{
+        f"pydantic.{name}": described
+        for name in ("Field", "constr", "StringConstraints")
+    },
+    "pydantic.fields.Field": described,
+    "sqlmodel.Field": described,
+    **{
+        f"fastapi.{name}": described
+        for name in ("Query", "Path", "Body", "Form", "Header", "Cookie")
+    },
+}
 
 
 def counted(flow, unit, site, receiver, args, named):
@@ -187,6 +328,122 @@ def paired(flow, unit, site, receiver, args, named):
 def listed(flow, unit, site, receiver, args, named):
     """list(x), sorted(x): the same entries."""
     return dict(args[0][0]) if args else {}
+
+
+def filled(flow, unit, site, receiver, args, named):
+    """dict(x, name=y)"""
+    found = listed(flow, unit, site, receiver, args, named)
+    for name, value in named.items():
+        place = () if name == NAMES else (name,)
+        for item, trail in value.items():
+            found[((*place, *item[0])[:5], *item[1:])] = trail
+    return found
+
+
+def copied(flow, unit, site, receiver, args, named):
+    """x.copy()"""
+    return None if args else dict(flow.solve(unit, flow.object(site)))
+
+
+def changed(first):
+    """meta._replace(title=x) and replace(meta, title=x): only these fields change."""
+
+    def give(flow, unit, site, receiver, args, named):
+        if first and not args:
+            return None
+        value = args[0][0] if first else flow.solve(unit, flow.object(site))
+        rows = {}
+        for name, some in named.items():
+            if name == "update" and not first:  # model_copy(update={...})
+                rows |= some
+                continue
+            for item, trail in some.items():
+                rows[((name, *item[0])[:5], *item[1:])] = trail
+        new = {item[0][0] for item in rows if item[0]}
+        kept = {i: t for i, t in value.items() if not i[0] or i[0][0] not in new}
+        return kept | rows
+
+    return give
+
+
+def parts(flow, unit, site, receiver, args, named):
+    """name.rsplit(".", 1): there is no dot in the last part."""
+    separators = constants(args[0][0]) if args else []
+    if separators != ["."] or named or not site.name:
+        return None
+    result, found, last = {}, {}, "2" if site.name == "rpartition" else "1"
+    flow.through(unit, site, "?.split", receiver, [], {}, NOTHING, result)
+    limited = len(args) > 1 or site.name == "rpartition"
+    for (at, *rest, clean), trail in result.items():
+        if at:
+            return None
+        if limited:
+            found[(("0",), *rest, clean | {AHEAD})] = trail
+        found[((last if limited else EVERY,), *rest, clean | FILES)] = trail
+    return found
+
+
+def ending(flow, unit, site, receiver, args, named):
+    """name, ending = os.path.splitext(x): the ending has no slash."""
+    result, found = {}, {}
+    flow.through(unit, site, "os.path.splitext", None, args, named, NOTHING, result)
+    for (_, *rest, clean), trail in result.items():
+        found[(("0",), *rest, clean | {AHEAD})] = trail
+        found[(("1",), *rest, clean | FILES)] = trail
+    return found
+
+
+def chained(flow, unit, site, receiver, args, named):
+    """ " ".join(x) is one text, and no list with a program in front."""
+    before = flow.solve(unit, flow.object(site))
+    if not any(e[1][0] == "const" for e in before):
+        return None
+    result, text = {}, frozenset(("text",))
+    flow.through(unit, site, "?.join", receiver, args, named, text, result)
+    return result
+
+
+def looked(flow, unit, site, argument, holds, depth):
+    """if table.get(x): x is one of the keys of a table that no visitor fills."""
+    if argument != 0 or not holds:
+        return NOTHING
+    for e in flow.solve(unit, flow.object(site), depth + 1):
+        if e[1][0] == "input" or e[1][0] == "name" and OUTSIDE.search(e[1][1]):
+            return NOTHING
+    return EVERYTHING
+
+
+def of_kind(flow, unit, site, argument, holds, depth):
+    """isinstance(x, Link): what a visitor sends is only text, numbers, lists of them."""
+    if argument != 0 or len(site.args) < 2:
+        return NOTHING
+    kinds = flow.solve(unit, site.args[1][0], depth + 1)
+    names = {e[1][1].rpartition(".")[2] if e[1][0] == "name" else "" for e in kinds}
+    if not kinds or any(e[2] for e in kinds):
+        return NOTHING
+    if holds != ("str" in names) and names <= SENT:
+        return PLACES | {LISTED}
+    if not holds or not names.isdisjoint(SENT):
+        return NOTHING
+    return EVERYTHING
+
+
+def parsed(flow, unit, site, receiver, args, named):
+    """json.loads(x): objects of the visitor, if x is the body of a request."""
+    return (
+        {
+            (at, b, p, b[0] in ("input", "param"), "", c): t
+            for (at, b, p, _, _, c), t in args[0][0].items()
+        }
+        if args
+        else {}
+    )
+
+
+def said(flow, unit, site, receiver, args, named):
+    """str(x) is no object any more, which matters where one chooses operators."""
+    text = frozenset(("text",))
+    return {(*i[:5], i[5] | text): t for i, t in args[0][0].items()} if args else {}
 
 
 def typed(flow, unit, site, receiver, args, named):
@@ -213,7 +470,7 @@ def begins(flow, unit, site, argument, holds, depth):
     given = {**given, **flow.inside(given)}
     texts = [i[1][1] for i in given if i[1][0] == "const" and isinstance(i[1][1], str)]
     if not holds:
-        if {"..", "../", "/"} & {*texts}:
+        if {"..", "../"} & {*texts}:
             return frozenset(("path-traversal",))
         return frozenset(("does not begin with //",)) if "//" in texts else NOTHING
     if any(i[1][0] == "input" for i in given):
@@ -222,7 +479,22 @@ def begins(flow, unit, site, argument, holds, depth):
         return frozenset(("begins with /",))
     if any(re.match(r"(?:https?:?/?/?|//)[^/?#]*$", text) for text in texts):
         return NOTHING  # https://a.example.evil.example/ begins like that, too
-    return frozenset(("path-traversal", "ssrf", "open-redirect"))
+    return HOSTED | in_folder(flow, flow.solve(unit, flow.object(site), depth + 1))
+
+
+def in_folder(flow, value):
+    """/srv/files/../secret begins with /srv/files, so .. has to be worked out first."""
+    raw = any(e[1][0] in ("input", "param") and WORKED_OUT not in e[5] for e in value)
+    return frozenset((BEGINS,)) if raw else FILES
+
+
+def shared(flow, unit, site, argument, holds, depth):
+    """os.path.commonpath([FOLDER, path]) == FOLDER, path.is_relative_to(FOLDER)"""
+    if not holds or argument not in (0, -1):
+        return NOTHING
+    value = flow.object(site) if argument else site.args[0][0]
+    value = flow.solve(unit, value, depth + 1)
+    return in_folder(flow, value if argument else flow.inside(value))
 
 
 def routed(flow, unit, site, argument, holds, depth):
@@ -233,6 +505,12 @@ def routed(flow, unit, site, argument, holds, depth):
 SPECIAL = {
     "re.sub": replaced(1),
     "re.compile().sub": replaced(0),
+    **{f"re.{n}": cut(1) for n in ("match", "fullmatch", "search")},
+    **{f"re.compile().{n}": cut(0) for n in ("match", "fullmatch", "search")},
+    "re.findall": cut(1, True),
+    "re.compile().findall": cut(0, True),
+    "*.group": grouped,
+    "markdown.markdown": rendered,
     "enumerate": counted,
     "*.replace": swapped,
     **dict.fromkeys(
@@ -250,13 +528,25 @@ SPECIAL = {
     "*.get": typed,
     "*.getlist": typed,
     "zip": paired,
-    **dict.fromkeys(
-        ("list", "tuple", "set", "sorted", "reversed", "iter", "str"), listed
-    ),
+    **dict.fromkeys(("list", "tuple", "set", "sorted", "reversed", "iter"), listed),
+    **dict.fromkeys(("copy.copy", "copy.deepcopy"), listed),
+    "dict": filled,
+    "*._replace": changed(False),
+    "*.model_copy": changed(False),
+    "dataclasses.replace": changed(True),
+    **{f"*.{name}": parts for name in ("split", "rsplit", "rpartition")},
+    "os.path.splitext": ending,
+    "*.copy": copied,
+    "str": said,
+    **{f"{n}.loads": parsed for n in ("json", "orjson", "simplejson", "ujson")},
     "httpx.Client": client("httpx"),
     "httpx.AsyncClient": client("httpx"),
 }
 PROOFS = {
+    "*.get": looked,
+    "isinstance": of_kind,
+    **dict.fromkeys(("os.path.commonpath", "posixpath.commonpath"), shared),
+    "*.is_relative_to": shared,
     "*.allowed_methods": routed,
     "*.startswith": begins,
     "re.fullmatch": matched(1, True),

@@ -1,0 +1,351 @@
+"""Where values go in Python: spread arguments, fields of dictionaries, folder checks."""
+
+import unittest
+
+from tests.test_weakness_python import Marked as Base
+
+SPREAD = """import asyncio
+import subprocess
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+def store(folder, name, text):
+    with open(folder, "w") as out:  # fine
+        out.write(name + text)
+
+
+def load(folder, name, text):
+    with open(name) as out:  # problem
+        return out.read() + folder + text
+
+
+def go(function, *rest):
+    return function(*rest)
+
+
+def show(first, *rest):
+    open(first)  # fine
+    open(rest[0])  # fine
+    open(rest[1])  # problem
+
+
+@app.route("/a")
+def a():
+    args = ("/srv/x", request.args["name"], "x")
+    store(*args)
+    load(*args)
+    return ""
+
+
+@app.route("/b")
+def b():
+    show("a", "b", request.args["name"])
+    return ""
+
+
+@app.route("/c")
+def c():
+    more = ("b", request.args["name"])
+    show("a", *more)
+    return ""
+
+
+async def d():
+    args = ("/srv/x", request.args["name"], "x")
+    await asyncio.to_thread(store, *args)
+
+
+def run(*parts):
+    subprocess.run(" ".join(parts), shell=True)  # problem
+
+
+@app.route("/e")
+def e():
+    run("ls", request.args["x"])
+    return ""
+
+
+async def relayed():
+    args = ("/srv/x", request.args["name"], "x")
+    await asyncio.get_running_loop().run_in_executor(None, store, *args)
+"""
+NAMED = """import os
+import requests
+import subprocess
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+class Box(dict):
+    def __init__(self, *arg, **kw):
+        self.root = kw.get("root")
+        self.update({"id": "fixed", "title": None})
+        if kw.get("start"):
+            self.update(kw["start"])
+
+    def place(self):
+        os.mkdir(os.path.join(self.root, self["id"]))  # fine
+        open(self["title"])  # problem
+
+
+@app.post("/box")
+def box():
+    new = Box(root="/srv", start={"title": request.form["title"]}, url=request.form["url"])
+    new.place()
+    return ""
+
+
+def one(name, path):
+    open(name)  # fine
+    open(path)  # problem
+
+
+def two(**kw):
+    open(kw["name"])  # fine
+    open(kw["path"])  # problem
+    one(**kw)
+
+
+@app.post("/two")
+def go():
+    two(name="a", path=request.form["p"])
+    three(name="a", **{"path": request.form["p"]})
+    return ""
+
+
+def three(name, **more):
+    open(name)  # fine
+    open(more["path"])  # problem
+
+
+@app.post("/four")
+def four():
+    options = {"timeout": 3}
+    options["url"] = request.form["u"]
+    requests.get(**options)  # problem
+    requests.get("https://a.example/", **{"params": request.form["u"]})  # fine
+    subprocess.run(request.form["u"], **{"shell": True})  # problem
+    five(**request.get_json())
+    return ""
+
+
+def five(a, b):
+    open(a)  # problem
+"""
+LISTS = """import ipaddress
+import socket
+from urllib.parse import urlparse
+
+import requests
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+def simple(addresses):
+    for address in addresses:
+        if not ipaddress.ip_address(address).is_global:
+            raise ValueError("no")
+
+
+def two(addresses):
+    parsed = [ipaddress.ip_address(address) for address in addresses]
+    for address in parsed:
+        if not address.is_global:
+            raise ValueError("no")
+
+
+def three(addresses):
+    parsed = [ipaddress.ip_address(address) for address in addresses]
+    for address in [*parsed, *(a.ipv4_mapped for a in parsed if a.version == 6)]:
+        if address and not address.is_global:
+            raise ValueError("no")
+
+
+def lookup(host):
+    infos = socket.getaddrinfo(host, None)
+    return [i[4][0] for i in infos if i[0] == socket.AF_INET], [i[4][0] for i in infos if i[0] == socket.AF_INET6]
+
+
+def one_list(host):
+    return [i[4][0] for i in socket.getaddrinfo(host, None)]
+
+
+@app.get("/1")
+def a1():
+    url = request.args["url"]
+    parsed = urlparse(url)
+    four = one_list(parsed.hostname)
+    simple(four)
+    return requests.get(url).text  # fine
+
+
+@app.get("/2")
+def a2():
+    url = request.args["url"]
+    parsed = urlparse(url)
+    four = one_list(parsed.hostname)
+    two(four)
+    return requests.get(url).text  # fine
+
+
+@app.get("/3")
+def a3():
+    url = request.args["url"]
+    parsed = urlparse(url)
+    four = one_list(parsed.hostname)
+    three(four)
+    return requests.get(url).text  # fine
+
+
+@app.get("/4")
+def a4():
+    url = request.args["url"]
+    parsed = urlparse(url)
+    four, six = lookup(parsed.hostname)
+    simple(four + six)
+    return requests.get(url).text  # fine
+
+
+@app.get("/5")
+def a5():
+    url = request.args["url"]
+    parsed = urlparse(url)
+    four, six = lookup(parsed.hostname)
+    two(four + six)
+    return requests.get(url).text  # fine
+
+
+@app.get("/6")
+def a6():
+    url = request.args["url"]
+    parsed = urlparse(url)
+    four, six = lookup(parsed.hostname)
+    three(four + six)
+    return requests.get(url).text  # fine
+"""
+CHECKS = """import ipaddress
+import os
+import socket
+from pathlib import Path
+from urllib.parse import urlparse
+
+import requests
+from flask import Flask, request
+
+app = Flask(__name__)
+FOLDER = "/srv/photos"
+LOCAL = os.environ.get("LOCAL") == "yes"
+
+
+def public(url):
+    host = urlparse(url).hostname
+    if not LOCAL:
+        for info in socket.getaddrinfo(host, None):
+            if ipaddress.ip_address(info[4][0]).is_private:
+                raise ValueError("no")
+    return True
+
+
+def each(url):
+    if isinstance(url, str):
+        return public(url)
+    elif isinstance(url, list):
+        return all(each(one) for one in url)
+    return False
+
+
+def begins(path):
+    if not path.startswith(FOLDER):
+        raise ValueError("no")
+
+
+@app.get("/a")
+def a():
+    url = request.args["url"]
+    public(url)
+    requests.get(url)  # fine
+    return ""
+
+
+@app.get("/b")
+def b():
+    url = request.args["url"]
+    if each(url):
+        requests.get(url)  # fine
+    return ""
+
+
+@app.get("/c")
+def c():
+    urls = request.get_json()
+    if not isinstance(urls, list):
+        return requests.get(urls).text  # problem
+    if isinstance(urls, str):
+        return ""
+    for url in urls:
+        requests.get(url)  # problem
+    return ""
+
+
+@app.get("/d")
+def d():
+    path = os.path.join(FOLDER, request.args["name"])
+    begins(path)
+    open(path)  # problem
+    path = os.path.realpath(path)
+    begins(path)
+    open(path)  # fine
+
+
+@app.get("/e")
+def e():
+    path = os.path.join(FOLDER, request.args["name"])
+    if os.path.commonpath([FOLDER, path]) == FOLDER:
+        open(path)  # problem
+    if os.path.commonpath([FOLDER, os.path.abspath(path)]) == FOLDER:
+        open(path)  # fine
+    full = os.path.normpath(path)
+    assert os.path.commonpath([FOLDER, full]) == FOLDER
+    open(full)  # fine
+
+
+@app.get("/f")
+def f():
+    path = Path(FOLDER) / request.args["name"]
+    if Path(FOLDER) in path.parents:
+        path.unlink()  # problem
+    if path.is_relative_to(FOLDER):
+        path.unlink()  # problem
+    path = path.resolve()
+    if Path(FOLDER) in path.parents:
+        path.unlink()  # fine
+    if path.is_relative_to(FOLDER):
+        path.unlink()  # fine
+    path.unlink()  # problem
+"""
+
+
+class Places(unittest.TestCase):
+    check = Base.check
+
+    def test_spread_arguments_keep_their_places(self):
+        self.check({"app.py": SPREAD})
+
+    def test_named_arguments_and_fields_of_a_dictionary(self):
+        self.check({"app.py": NAMED})
+
+    def test_addresses_in_lists_that_are_put_together(self):
+        self.check({"app.py": LISTS})
+
+    def test_folders_switches_and_types(self):
+        self.check({"app.py": CHECKS})
+
+
+del Base
+
+if __name__ == "__main__":
+    unittest.main()
