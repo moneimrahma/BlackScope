@@ -303,6 +303,35 @@ class Matching(Imported):
         for name in IGNORED | {"properties"}:
             self.assertIn(f"`{name}`", text)
 
+    def test_a_free_name_is_not_read_as_a_field(self):
+        def found(name, n, text="on"):
+            state = {name: {"text": text, "properties": {"n": n}}}
+            return words() | {"codeFlows": [{"threadFlows": [{"initialState": state}]}]}
+
+        for name in ("state", "headers", "properties", "x"):
+            with self.subTest(name):
+                self.setUp()
+                first, second = self.load(sarif([found(name, 1), found(name, 2)]))
+                self.assertEqual(first, second)
+                (third,) = self.load(sarif([found(name, 1, "off")]))
+                self.assert_pair(first, third, "same-message-without-location")
+
+    def test_a_remote_address_leaves_no_trace_in_what_is_compared(self):
+        def at(host):
+            file = {"uri": f"https://{host}.example/a", "index": 1}
+            return words() | {
+                "locations": [{"physicalLocation": {"artifactLocation": file}}]
+            }
+
+        first, second = self.load(sarif([at("one"), at("two")]))
+        self.assert_pair(first, second, "redacted-match")
+        details = {
+            entry["detail"]
+            for item in self.record.items.values()
+            for entry in item["occurrences"]
+        }
+        self.assertEqual(len(details), 1)
+
     def test_details_that_vary_between_runs_do_not_matter(self):
         one, two = (words() | {"rank": n, "provenance": {"n": n}} for n in (1.5, 2.5))
         first, second = self.load(sarif([one, two]))
