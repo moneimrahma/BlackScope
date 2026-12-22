@@ -593,6 +593,19 @@ class Next(Flow):
             ("xss", "components/banner.tsx", 2),
         )
 
+    def test_the_body_of_a_request(self):
+        self.check(
+            {
+                "app/api/x/route.ts": (
+                    "export async function POST(request: Request) {\n"
+                    "  const json = await request.json()\n"
+                    "  const { tools } = json as { tools: any[] }\n"
+                    "  for (const tool of tools) await fetch(JSON.parse(tool.schema).url + '/a')\n}\n"
+                )
+            },
+            ("ssrf", "app/api/x/route.ts", 4),
+        )
+
     def test_middleware_stays_on_its_own_address(self):
         self.check(
             {

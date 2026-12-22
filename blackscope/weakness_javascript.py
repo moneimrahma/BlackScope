@@ -435,11 +435,9 @@ def came(flow, unit, site, receiver, args, named):
 def answered(flow, unit, site, receiver, args, named):
     """client.post(url, input).json() is what the other side answers."""
     before = flow.solve(unit, flow.object(site))
-    return {} if site.awaited and not args and before and handled(before) else None
-
-
-def handled(value):
-    return all(i[1][0] not in ("input", "param") or "handled" in i[5] for i in value)
+    given = [item[5] for item in before if item[1][0] in ("input", "param")]
+    # With nothing in it, this may be the request itself.
+    return {} if given and not args and all("handled" in e for e in given) else None
 
 
 def computed(flow, unit, site, receiver, args, named):
