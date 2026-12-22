@@ -1109,8 +1109,8 @@ class Reader:
     def divided(self, i, end):
         """Whether the : of a conditional expression comes after its first value."""
         what, inner = self.what, 0
-        while i < end and what[i] not in (",", ";") and self.looks:
-            self.looks -= 1
+        while i < end and what[i] not in (",", ";") and self.looks > 0:
+            self.looks -= 1 + max(self.angles.get(i, 0) - i, 0)
             if what[i] == "?":
                 inner += 1
             elif what[i] == ":":
