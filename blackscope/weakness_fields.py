@@ -112,7 +112,9 @@ SHOPS = re.compile(
     r"|enrollments?|tickets?|rentals?)(?: (?:items?|lines?|products?|details?|entry|entries))?"
 )
 HOLDS_VALUE = re.compile(r"\b(?:wallets?|credits?|subscriptions?|quotas?|licenses?)\b")
-TOKEN_HASH = re.compile(r"(?:.* )?(?:token|key) hash(?:ed)?|hashed (?:.* )?(?:token|key)")
+TOKEN_HASH = re.compile(
+    r"(?:.* )?(?:token|key) hash(?:ed)?|hashed (?:.* )?(?:token|key)"
+)
 SETTLED = re.compile(
     r"paid|payed|completed?|confirmed|succeeded|success|captured|settled"
 )

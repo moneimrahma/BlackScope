@@ -35,6 +35,7 @@ FACTS = (
     "advisory-high",
     "advisory-moderate",
     "advisory-low",
+    "changes-rights",
 )
 # Reasons for a file that was read in part, besides those of crypto_analysis.
 PROBLEMS = ("unsupported-lock-file", "no-lock-file")
