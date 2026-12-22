@@ -313,8 +313,7 @@ class Body(weakness_units.Body):
         shape.inner = [tuple(a.name for a in base.args) for base in node.supers]
         shape.marks, shape.flags = marked(node.marks), node.flags
         shape.fields = {
-            n: (written(t), marked(m), f)
-            for n, (t, m, f) in node.fields.items()
+            n: (written(t), marked(m), f) for n, (t, m, f) in node.fields.items()
         }
         outer, self.home = self.home, full
         entries = frozenset((entry(("class", path, full)),))

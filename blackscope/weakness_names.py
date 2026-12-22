@@ -27,7 +27,7 @@ from .crypto_flow import (
     Typed,
 )
 from .crypto_javascript_reader import TypeImport
-from .weakness_code import PYTHON, Decorated, Export, names
+from .weakness_code import LINK, PYTHON, Decorated, Export, names
 
 NAME = "names"
 SETTINGS = re.compile(r"(?:package|[jt]sconfig(?:\.[\w.-]+)?)\.json")
@@ -97,6 +97,8 @@ def wants(path, head):
 def read(file):
     if file.language is None:
         return _settings(file)
+    if file.language in LINK:
+        return None
     code = file.code()
     found = Module(file.language)
     _statements(found, code.body, "")
@@ -322,15 +324,16 @@ class Names:
                 self.packages.setdefault(found.package, folder)
             self.offers[folder], self.inner[folder] = found.offers, found.inner
         # tsconfig.json comes first, then others next to it, such as tsconfig.app.json.
-        left = MAX_TOTAL
+        left, self.left = MAX_TOTAL, []  # and settings that were not used
         for path in sorted(configs, key=lambda p: (len(p), p)):
             if configs[path].package is None:
                 known = self.settings.setdefault(posixpath.dirname(path), [])
                 more = self._extended(configs, path)
                 left -= 1 + sum(len(found.aliases) for _, found in more)
                 if left < 0:
-                    break
-                known += more
+                    self.left.append(path)
+                else:
+                    known += more
         self.found = {}
 
     def resolve(self, path, name):

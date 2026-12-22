@@ -4,11 +4,19 @@ This needs no values, so it is fast. The flow engine then only looks at methods 
 lie between a place where input arrives and a dangerous call.
 """
 
-from . import weakness_flow
 from .weakness_java_units import plain, textual
 
 MAX_KINDS = 6
 MAX_DEEP = 40
+
+
+def named(rules, name, path):
+    """The full name of what a path reads, with the short names of kinds."""
+    name = rules.kinds.get(name, name)
+    for key in path:
+        name = f"{name}.{key}"
+        name = rules.kinds.get(name, name)
+    return name
 
 
 class Calls:
@@ -54,7 +62,7 @@ class Calls:
         if target is None:
             return "name", kind + "()"
         if target.path is None:
-            return "name", weakness_flow.Flow.named(self.table, target.name + "()", ())
+            return "name", named(self.table, target.name + "()", ())
         if self.space.shape((target.path, target.name)):
             return "new", target.path, target.name
         return None
@@ -62,7 +70,6 @@ class Calls:
     def known(self, path, name, rest):
         """What a written name with a path is: (base, path). A name of a library is one
         whole name."""
-        named = weakness_flow.Flow.named
         called, given = name.endswith("()"), rest
         whole = name.removesuffix("()")
         if not called:
@@ -221,7 +228,6 @@ class Calls:
         if some is not None:
             return {some: None}
         library = [b for b in self.space.bases(own) if b[0] is None]
-        named = weakness_flow.Flow.named
         found = {
             ("name", named(self.table, other + "()", (name,))): None
             for _, other in library

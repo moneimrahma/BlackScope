@@ -97,6 +97,12 @@ class Space:
     def resolve(self, path, name):
         return self.space.resolve(path, name)
 
+    def is_test(self, path):
+        return self.project.is_test(path)
+
+    def linked(self, language):
+        return None
+
     def partial(self, path, reason):
         self.project.partial(path, reason)
 
@@ -182,7 +188,7 @@ class Flow(weakness_flow.Flow):
     def normal(self, unit, item, depth):
         at, base, path, exact, lead, clean = item
         if base[0] == "name":
-            for base2, path2 in self.known(unit.id[0], base[1], path):
+            for base2, path2 in self.meant(unit.id[0], base[1], path):
                 item = at, base2, path2, exact, lead, clean
                 if base2[0] in ("new", "class") and path2:
                     yield from self.normal(unit, item, depth)
@@ -214,7 +220,7 @@ class Flow(weakness_flow.Flow):
                 else:
                     yield found
 
-    def known(self, path, name, rest):
+    def meant(self, path, name, rest):
         base, path2 = self.calls.known(path, name, rest)
         if base[0] == "name":
             base = self.source(self.table, base[1], None)
@@ -535,7 +541,9 @@ class Flow(weakness_flow.Flow):
             return front == "?" or front.startswith(HANDS_ON) or "uilder" in made
         return front in ("file",) or "()" not in front
 
-    def through(self, unit, site, last, receiver, args, named, labels, result):
+    def through(
+        self, unit, site, last, receiver, args, named, labels, result, unknown=False
+    ):
         given = (
             args
             if self.passing
@@ -615,13 +623,13 @@ class Flow(weakness_flow.Flow):
             return base[3].endswith(CONTENT)
         return base[0] == "name" and ".".join((base[1], *path)).endswith(STREAMS)
 
-    def sink(self, unit, site, sinks, args, named):
+    def sink(self, unit, site, sinks, args, named, sure=False):
         if sinks and sinks[0].api == "servlet.Writer" and self.no_page(unit):
             return
         if sinks and sinks[0].rule == "command-injection":
             self.command(unit, site, sinks[0], args)
             return
-        super().sink(unit, site, sinks, args, named)
+        super().sink(unit, site, sinks, args, named, sure)
 
     def command(self, unit, site, sink, args):
         """A program is started with a list of words, or one text that Java splits."""
