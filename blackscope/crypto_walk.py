@@ -18,6 +18,7 @@ from .crypto_analysis import MAX_SOURCE, UNSUPPORTED
 HEAD = 4096
 MAX_FILES = 200_000
 MAX_FOLDERS = 64
+MAX_LEVELS = 200
 MAX_PATH = 1000
 MAX_SECONDS = 900
 MAX_LISTED = 2000
@@ -226,28 +227,44 @@ class Walk:
             os.close(fd)
 
     def _count(self, start):
-        """Count files below a folder by name only. Nothing in it is opened."""
-        total, open_folders = 0, [os.dup(start)]
+        """Count files below a folder by name only. No file is opened.
+
+        One folder is open at each level, however many lie side by side.
+        """
+        total, levels = 0, []
+
+        def enter(name, parent):
+            fd = os.open(name, DIRECTORY, dir_fd=parent)
+            try:
+                levels.append((fd, os.scandir(fd)))
+            except OSError:
+                os.close(fd)
+
+        def leave():
+            fd, entries = levels.pop()
+            entries.close()
+            os.close(fd)
+
         try:
-            while open_folders and self.found + total < MAX_FILES:
+            enter(".", start)
+            while levels and self.found + total < MAX_FILES:
                 stopping.check()
-                fd = open_folders.pop()
+                fd, entries = levels[-1]
                 try:
-                    with os.scandir(fd) as entries:
-                        for entry in entries:
-                            if not entry.is_dir(follow_symlinks=False):
-                                total += 1
-                            elif len(open_folders) < 400:
-                                open_folders.append(
-                                    os.open(entry.name, DIRECTORY, dir_fd=fd)
-                                )
+                    entry = next(entries, None)
+                    if entry is None:
+                        leave()
+                    elif not entry.is_dir(follow_symlinks=False):
+                        total += 1
+                    elif len(levels) < MAX_LEVELS:
+                        enter(entry.name, fd)
                 except OSError:
                     continue
-                finally:
-                    os.close(fd)
+        except OSError:
+            return total
         finally:
-            for fd in open_folders:
-                os.close(fd)
+            while levels:
+                leave()
         return total
 
     def _read(self, fd, name, path):

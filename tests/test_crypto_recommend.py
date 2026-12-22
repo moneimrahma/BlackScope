@@ -310,6 +310,52 @@ class Order(unittest.TestCase):
             with self.subTest(expected=expected):
                 self.assertEqual(self.chosen(entry)[0][0], expected)
 
+    def test_names_of_the_analyzers_lead_to_the_right_advice(self):
+        tls, signed = "hybrid-key-exchange-tls", "post-quantum-tokens"
+        cases = (
+            ("javascript", "http2.connect.ecdhCurve", EXCHANGE, tls),
+            ("javascript", "http2.createSecureServer.ciphers", EXCHANGE, tls),
+            ("javascript", "undici.Agent.connect.ecdhCurve", EXCHANGE, tls),
+            ("javascript", "undici.ProxyAgent.requestTls.ciphers", EXCHANGE, tls),
+            ("javascript", "undici.ProxyAgent.proxyTls.ciphers", EXCHANGE, tls),
+            ("javascript", "nodemailer.createTransport.tls.ciphers", EXCHANGE, tls),
+            ("go", "crypto/tls.Config.CurvePreferences", EXCHANGE, tls),
+            ("certificate", "Diffie-Hellman parameters", EXCHANGE, tls),
+            ("javascript", "jsonwebtoken.sign", SIGNATURE, signed),
+            ("javascript", "jsonwebtoken.verify", SIGNATURE, signed),
+            ("javascript", "jwa", SIGNATURE, signed),
+            ("go", "github.com/golang-jwt/jwt.NewWithClaims", SIGNATURE, signed),
+            ("go", "github.com/lestrrat-go/jwx/jwa.RS256", SIGNATURE, signed),
+            (
+                "go",
+                "github.com/lestrrat-go/jwx/jwa.RSA_OAEP",
+                EXCHANGE,
+                "hybrid-token-encryption",
+            ),
+            (
+                "go",
+                "golang.org/x/crypto/ssh.Config.KeyExchanges",
+                EXCHANGE,
+                "hybrid-key-exchange-ssh",
+            ),
+            (
+                "go",
+                "filippo.io/age/agessh.NewRSARecipient",
+                EXCHANGE,
+                "hybrid-encryption-in-code",
+            ),
+            (
+                "python",
+                "OpenSSL.crypto.PKey.generate_key",
+                EXCHANGE,
+                "hybrid-encryption-in-code",
+            ),
+        )
+        for language, name, purpose, expected in cases:
+            with self.subTest(name=name):
+                entry = item("RSA", purpose, language=language, api=name)
+                self.assertEqual(self.chosen(entry)[0][0], expected)
+
     def test_old_algorithms_in_protocol_settings_are_removed_not_rewritten(self):
         setting = "remove-old-protocol-algorithm"
         cases = (
@@ -325,6 +371,16 @@ class Order(unittest.TestCase):
                 "replace-old-cipher",
             ),
             (item("SHA-1", api="hashlib.sha1"), "replace-old-hash"),
+            (
+                item(
+                    "DH",
+                    EXCHANGE,
+                    language="certificate",
+                    api="Diffie-Hellman parameters",
+                    parameters={"key_bits": 1024},
+                ),
+                "replace-short-key",
+            ),
         )
         for entry, expected in cases:
             with self.subTest(entry=entry):

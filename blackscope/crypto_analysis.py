@@ -29,10 +29,13 @@ NESTED = "nested-too-deeply"
 COMPLEX = "too-complex"
 KEY_STORE = "unsupported-key-store"
 UNSUPPORTED = "unsupported-language"
-PROBLEMS = (BROKEN, NESTED, COMPLEX, KEY_STORE, UNSUPPORTED)
+# An error in BlackScope itself. Only the scan sets it.
+FAILED = "examination-failed"
+PROBLEMS = (BROKEN, NESTED, COMPLEX, KEY_STORE, UNSUPPORTED, FAILED)
 # Allowed keys of Use.parameters.
 PARAMETERS = ("key_bits", "curve", "set", "signature_hash", "mode", "long_lived")
 BESIDE = "ML-KEM is used in the same file. If the two are combined by hand, prefer a standard hybrid."
+SIGNS_TOO = "The same key also signs. Use a key of its own for each purpose."
 # Why something is a hint and not a result.
 DEPENDENCY = "dependency"
 IMPORT = "import"
@@ -61,13 +64,26 @@ class Use:
     possible: dict = field(default_factory=dict)
 
     def settled(self):
-        """The purpose, if the algorithm, the call or all later calls show one."""
-        purpose = self.purpose or ALGORITHMS[self.algorithm][1]
-        if purpose is None and self.purposes == {SIGNATURE, CERTIFICATE}:
-            purpose = SIGNATURE
-        elif purpose is None and len(self.purposes) == 1:
-            (purpose,) = self.purposes
-        return purpose or UNKNOWN
+        """The purpose, if the algorithm, the call or a later call shows one.
+
+        A key with several purposes gets the one that is urgent first.
+        """
+        only = self.purpose or ALGORITHMS[self.algorithm][1]
+        if only and not self.both():
+            return only
+        order = (EXCHANGE, SIGNATURE, CERTIFICATE)
+        shown = {self.purpose, *self.purposes}
+        return next((p for p in order if p in shown), UNKNOWN)
+
+    def both(self):
+        """Whether one key, which can do both, encrypts and signs."""
+        shown = {self.purpose, *self.purposes}
+        both = EXCHANGE in shown and bool(shown & {SIGNATURE, CERTIFICATE})
+        return both and ALGORITHMS[self.algorithm][1] is None
+
+    def remark(self):
+        """The note, or that a key for encryption also signs."""
+        return self.note or (SIGNS_TOO if self.both() else None)
 
     def shown(self):
         """The algorithm. A curve key is named by its purpose once that is known."""
