@@ -10,6 +10,7 @@ from . import crypto_catalog as catalog
 from .crypto_analysis import BROKEN, DEFAULT, LOADED_KEY, PROGRAM, Analysis
 from .crypto_catalog import CERTIFICATE, EXCHANGE, SIGNATURE, UNKNOWN, Named
 from .crypto_flow import (
+    Adjust,
     Assign,
     Attr,
     Block,
@@ -294,7 +295,9 @@ class Reader:
     _ListComp = _SetComp = _DictComp = _GeneratorExp = _comprehension
 
     def _AugAssign(self, node):
-        return Other(items=[self.read(node.value)])
+        operator = OPERATORS.get(type(node.op), "")
+        target, value = self.read(node.target), self.read(node.value)
+        return Adjust(*self.at(node), target, operator, value)
 
     def _With(self, node):
         body = []

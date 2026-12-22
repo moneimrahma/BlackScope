@@ -6,6 +6,7 @@ that language what the call means. Nothing is imported, run or evaluated: the on
 arithmetic is on small whole numbers and short strings that are written in the file.
 """
 
+import re
 from collections import deque
 from dataclasses import dataclass, field, replace
 from itertools import takewhile
@@ -28,6 +29,13 @@ MAX_GIVEN = 1000
 MAX_PASSES = 40
 MAX_REPEATS = 12
 MAX_LASTS = 3
+# Different results of one change in place, such as a counter in a loop.
+MAX_ADJUSTED = 16
+# Changes in place that follow each other.
+MAX_CHANGES = 200
+# A list such as DES-CBC3-SHA:AES128-SHA, or DES/ECB. It still names the same if unknown
+# text is added, but sha can become sha512.
+NAMES_MORE = re.compile(r"[:,;/\s]|-[A-Za-z]")
 MAX_ROUNDS = 3
 MAX_EARLY = 6
 MAX_SCOPES = 40
@@ -148,6 +156,21 @@ class Assign(Node):
     declares: bool = False
     # Only a type is written here, so what the name already holds stays.
     keeps: bool = False
+
+
+@dataclass(slots=True, eq=False)
+class Adjust(Node):
+    """A value is changed in place, as in bits -= 1024.
+
+    operator is one of Join, or anything else if the result is not worked out. after: the
+    expression has the value from before, as in bits++.
+    """
+
+    target: Node = None
+    operator: str = ""
+    value: Node = None
+    after: bool = False
+    declares: bool = False
 
 
 @dataclass(slots=True, eq=False)
@@ -711,6 +734,7 @@ class Flow:
             Function: self._function,
             Class: self._class,
             Assign: self._assign,
+            Adjust: self._adjust,
             Import: self._import,
             Block: self._block,
             Outward: self._outward,
@@ -733,6 +757,9 @@ class Flow:
         self.facts, self.known, self.loosened = {}, {}, set()
         self.loosenings = 0
         self.rounds, self.mixed = {}, ({}, {})
+        # What came out where a value is changed in place. For each of these results: how
+        # many changes it went through, the last one, and the same for the value before.
+        self.adjusted, self.sources = {}, {}
         self.locals = {}
 
     def run(self, body):
@@ -1995,6 +2022,56 @@ class Flow:
         self._store(node.target, value, node)
         return value
 
+    def _adjust(self, node):
+        """A number or text that cannot be worked out becomes unknown. What is in a list
+        or a table stays, and so does an object of a library, such as a set of flags."""
+        old, part = self.value(node.target), self.value(node.value)
+        found = self.adjusted.setdefault(id(node), {})
+        plain = [option for option in options(old) if isinstance(option, Lit)]
+        if self.loops:
+            # A counter has many values. The first ones stay.
+            if node.value is None or len(found) > MAX_ADJUSTED:
+                return old
+        else:
+            # Outside this function its own result can be there already.
+            plain = [o for o in plain if not self._went_through(o, node)]
+        if not plain:
+            return old
+        rest = [option for option in options(old) if not isinstance(option, Lit)]
+        value = merged(*rest, self._adjusted(node, plain, options(part), found))
+        self._store(node.target, value, node)
+        return old if node.after else value
+
+    def _went_through(self, option, node):
+        source = self.sources.get(id(option))
+        while source:
+            if source[1] is node:
+                return True
+            source = source[2]
+        return False
+
+    def _adjusted(self, node, old, part, found):
+        if len(old) * len(part) > MAX_OPTIONS or len(found) > MAX_ADJUSTED:
+            return None
+        results = []
+        for first in old:
+            grows = node.operator == "+" and isinstance(first.value, str)
+            for second in part or (None,):
+                if not isinstance(second, Lit):
+                    keeps = grows and NAMES_MORE.search(first.value)
+                    results.append(first if keeps else None)
+                    continue
+                source = self.sources.get(id(first))
+                changes = source[0] + 1 if source else 1
+                key = first.value, second.value, id(source)
+                if key not in found:
+                    result = self._combined(node.operator, key[:2])
+                    found[key] = result if changes <= MAX_CHANGES else None
+                    if found[key]:
+                        self.sources[id(found[key])] = changes, node, source
+                results.append(found[key])
+        return None if None in results else merged(*results)
+
     def _store(self, target, value, node):
         if isinstance(target, Name):
             self._store_name(target.name, value, node.declares)
@@ -2313,7 +2390,11 @@ class Flow:
     def _join(self, node):
         values = [self.value(item) for item in node.items]
         literals = [v.value if isinstance(v, Lit) else None for v in values]
-        if node.operator == "+" and all(isinstance(v, str) for v in literals):
+        return self._combined(node.operator, literals)
+
+    @staticmethod
+    def _combined(operator, literals):
+        if operator == "+" and all(isinstance(v, str) for v in literals):
             if sum(map(len, literals)) <= MAX_TEXT:
                 return Lit("".join(literals))
             return None
@@ -2321,16 +2402,18 @@ class Flow:
             type(v) is int and 0 <= v < MAX_NUMBER for v in literals
         ):
             return None
+        if operator not in ("+", "*", "-", "<<"):
+            return None
         total = literals[0]
         for number in literals[1:]:
-            if node.operator == "<<":
+            if operator == "<<":
                 total = total << number if number < 32 else MAX_NUMBER
             else:
                 total = {
                     "+": total + number,
                     "*": total * number,
                     "-": total - number,
-                }[node.operator]
+                }[operator]
             if not 0 <= total < MAX_NUMBER:
                 return None
         return Lit(total)

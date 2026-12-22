@@ -33,7 +33,7 @@ Run these as well when they apply:
 
 | When you change | Run |
 | --- | --- |
-| Records, storage, reports or the version | `python -I scripts/upgrade_check.py` after committing. Needs full Git history, no network, about a minute. |
+| Records, storage, reports or the version | `python -I scripts/upgrade_check.py` after committing. Needs full Git history, no network, about 2 to 4 minutes. |
 | Package files | Add new modules to `MODULES` in `build_support/backend.py`. The build refuses files it does not know. |
 | A pinned tool | Update the requirements file or `scripts/offline_checks.py`, then `PINS` in `scripts/audit.py`, `scripts/inventory.py` and [the license list](THIRD_PARTY_LICENSES.md). Run `python -I scripts/inventory.py`, `python -I scripts/audit.py --pypi` and `python -I scripts/advisories.py`. The last two use the network. |
 | The workflow | The [offline scanners](docs/audits.md) |
