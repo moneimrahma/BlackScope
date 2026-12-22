@@ -133,6 +133,7 @@ def files():
     check(
         [line for line in lines if line.startswith("permissions:")]
         == ["permissions: {}"]
+        and runners
         and set(runners) <= {"runs-on: ubuntu-24.04", "runs-on: ubuntu-26.04"}
         and lines.count("timeout-minutes: 5") == len(runners),
         "Missing workflow restriction",
