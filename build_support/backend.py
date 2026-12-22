@@ -89,6 +89,8 @@ MODULES = {
         "weakness_registry",
         "weakness_rules",
         "weakness_scan",
+        "weakness_secrets",
+        "weakness_unsafe",
         "workflow",
     )
 }
