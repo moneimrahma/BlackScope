@@ -4,11 +4,12 @@ import os
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from blackscope import cli, findings_store, storage
 from blackscope.findings_dedup import suspected
-from blackscope.findings_import import remote
+from blackscope.findings_import import IGNORED, remote
 from blackscope.policy import Denied
 from tests.test_findings import Findings
 from tests.test_findings_matching import Imported, native, result, sarif
@@ -23,6 +24,104 @@ def prints(value):
 
 def words(text="Weak key {0}", **extra):
     return {"ruleId": "rule-a", "message": {"text": text, **extra}}
+
+
+# Every property the OASIS SARIF 2.1.0 schema allows in a result, by object. After
+# the name comes its type: s text, i and n numbers, b true or false, p a property
+# bag, or another object. * marks a list and % free names.
+SARIF = {
+    "result": "ruleId:s ruleIndex:i rule:reportingDescriptorReference kind:s level:s message:message analysisTarget:artifactLocation locations:location* guid:s correlationGuid:s occurrenceCount:i partialFingerprints:s% fingerprints:s% stacks:stack* codeFlows:codeFlow* graphs:graph* graphTraversals:graphTraversal* relatedLocations:location* suppressions:suppression* baselineState:s rank:n attachments:attachment* hostedViewerUri:s workItemUris:s* provenance:resultProvenance fixes:fix* taxa:reportingDescriptorReference* webRequest:webRequest webResponse:webResponse properties:p",
+    "reportingDescriptorReference": "id:s index:i guid:s toolComponent:toolComponentReference properties:p",
+    "toolComponentReference": "name:s index:i guid:s properties:p",
+    "message": "text:s markdown:s id:s arguments:s* properties:p",
+    "artifactLocation": "uri:s uriBaseId:s index:i description:message properties:p",
+    "location": "id:i physicalLocation:physicalLocation logicalLocations:logicalLocation* message:message annotations:region* relationships:locationRelationship* properties:p",
+    "physicalLocation": "address:address artifactLocation:artifactLocation region:region contextRegion:region properties:p",
+    "address": "absoluteAddress:i relativeAddress:i length:i kind:s name:s fullyQualifiedName:s offsetFromParent:i index:i parentIndex:i properties:p",
+    "region": "startLine:i startColumn:i endLine:i endColumn:i charOffset:i charLength:i byteOffset:i byteLength:i snippet:artifactContent message:message sourceLanguage:s properties:p",
+    "artifactContent": "text:s binary:s rendered:multiformatMessageString properties:p",
+    "multiformatMessageString": "text:s markdown:s properties:p",
+    "logicalLocation": "name:s index:i fullyQualifiedName:s decoratedName:s parentIndex:i kind:s properties:p",
+    "locationRelationship": "target:i kinds:s* description:message properties:p",
+    "stack": "message:message frames:stackFrame* properties:p",
+    "stackFrame": "location:location module:s threadId:i parameters:s* properties:p",
+    "codeFlow": "message:message threadFlows:threadFlow* properties:p",
+    "threadFlow": "id:s message:message initialState:multiformatMessageString% immutableState:multiformatMessageString% locations:threadFlowLocation* properties:p",
+    "threadFlowLocation": "index:i location:location stack:stack kinds:s* taxa:reportingDescriptorReference* module:s state:multiformatMessageString% nestingLevel:i executionOrder:i executionTimeUtc:s importance:s webRequest:webRequest webResponse:webResponse properties:p",
+    "webRequest": "index:i protocol:s version:s target:s method:s headers:s% parameters:s% body:artifactContent properties:p",
+    "webResponse": "index:i protocol:s version:s statusCode:i reasonPhrase:s headers:s% body:artifactContent noResponseReceived:b properties:p",
+    "graph": "description:message nodes:node* edges:edge* properties:p",
+    "node": "id:s label:message location:location children:node* properties:p",
+    "edge": "id:s label:message sourceNodeId:s targetNodeId:s properties:p",
+    "graphTraversal": "runGraphIndex:i resultGraphIndex:i description:message initialState:multiformatMessageString% immutableState:multiformatMessageString% edgeTraversals:edgeTraversal* properties:p",
+    "edgeTraversal": "edgeId:s message:message finalState:multiformatMessageString% stepOverEdgeCount:i properties:p",
+    "suppression": "guid:s kind:s status:s justification:s location:location properties:p",
+    "attachment": "description:message artifactLocation:artifactLocation regions:region* rectangles:rectangle* properties:p",
+    "rectangle": "top:n left:n bottom:n right:n message:message properties:p",
+    "resultProvenance": "firstDetectionTimeUtc:s lastDetectionTimeUtc:s firstDetectionRunGuid:s lastDetectionRunGuid:s invocationIndex:i conversionSources:physicalLocation* properties:p",
+    "fix": "description:message artifactChanges:artifactChange* properties:p",
+    "artifactChange": "artifactLocation:artifactLocation replacements:replacement* properties:p",
+    "replacement": "deletedRegion:region insertedContent:artifactContent properties:p",
+}
+SARIF = {
+    name: dict(entry.split(":") for entry in text.split())
+    for name, text in SARIF.items()
+}
+LEAVES = {
+    "s": ("a", "b"),
+    "i": (1, 2),
+    "n": (1.5, 2.5),
+    "b": (False, True),
+    "p": ({"x": 1}, {"x": 2}),
+}
+# Only these texts are accepted there.
+CHOICES = {
+    ("level",): ("error", "note"),
+    ("kind",): ("pass", "open"),
+    ("baselineState",): ("new", "unchanged"),
+    ("suppressions", "status"): ("accepted", "rejected"),
+}
+FULL_NAME = "locations", "logicalLocations", "fullyQualifiedName"
+STORED_FILE = "locations", "physicalLocation", "artifactLocation", "uri"
+
+
+def sarif_values(kind, path=(), seen=()):
+    """Yield each property as a path and two results that differ only there."""
+    for name, inner in SARIF[kind].items():
+        here, plain = (*path, name), inner.rstrip("*%")
+        if plain in LEAVES:
+            found = [(here, *CHOICES.get(here, LEAVES[plain]))]
+        elif plain in (*seen, kind):
+            continue
+        else:
+            found = sarif_values(plain, here, (*seen, kind))
+        for where, *values in found:
+            if inner.endswith("*"):
+                values = [[value] for value in values]
+            elif inner.endswith("%"):
+                values = [{"x": value} for value in values]
+            yield (where, *({name: value} for value in values))
+
+
+def rescanned(n):
+    """One result as scan number n reports it. Only bookkeeping differs."""
+    name = {"fullyQualifiedName": "f", "index": n, "parentIndex": n}
+    place = {"id": n, "logicalLocations": [name], "properties": {"n": n}}
+    return {
+        "ruleId": "rule-a",
+        "ruleIndex": n,
+        "rule": {"id": "rule-a", "index": n},
+        "message": {"text": "Same", "arguments": ["a"], "properties": {"n": n}},
+        "locations": [place],
+        "guid": f"g-{n}",
+        "correlationGuid": f"c-{n}",
+        "occurrenceCount": n,
+        "provenance": {"lastDetectionRunGuid": f"r-{n}"},
+        "hostedViewerUri": f"https://viewer.example/{n}",
+        "workItemUris": [f"https://work.example/{n}"],
+        "rank": n + 0.5,
+        "properties": {"time": n + 0.5},
+    }
 
 
 class Matching(Imported):
@@ -75,23 +174,76 @@ class Matching(Imported):
         self.assertEqual(self.pairs(), {})
 
     def test_results_without_a_location_need_equal_details(self):
-        def place(**fields):
-            return words("Same") | {"locations": [fields]}
+        def physical(**fields):
+            return {"locations": [{"physicalLocation": fields}]}
 
-        for one, two in (
-            (words(arguments=["alpha"]), words(arguments=["beta"])),
-            (words(id="a"), words(id="b")),
+        def logical(*names):
+            return {"locations": [{"logicalLocations": list(names)}]}
+
+        def line(number, **fields):
+            return {"region": {"startLine": number}} | fields
+
+        file, other = ({"artifactLocation": {"index": n}} for n in (0, 1))
+        for name, one, two in (
+            ("file index", physical(**line(3, **file)), physical(**line(3, **other))),
+            ("line", physical(**line(3, **file)), physical(**line(90, **file))),
             (
-                place(physicalLocation={"artifactLocation": {"index": 0}}),
-                place(physicalLocation={"artifactLocation": {"index": 1}}),
+                "column",
+                physical(**file, region={"startLine": 3, "startColumn": 1}),
+                physical(**file, region={"startLine": 3, "startColumn": 50}),
+            ),
+            ("logical index", logical({"index": 0}), logical({"index": 1})),
+            (
+                "decorated name",
+                logical({"decoratedName": "?f@@"}),
+                logical({"decoratedName": "?g@@"}),
+            ),
+            ("logical name", logical({"name": "f"}), logical({"name": "g"})),
+            (
+                "parent index",
+                logical({"name": "run", "parentIndex": 0}),
+                logical({"name": "run", "parentIndex": 1}),
             ),
             (
-                place(logicalLocations=[{"name": "f"}]),
-                place(logicalLocations=[{"name": "g"}]),
+                "address",
+                physical(address={"absoluteAddress": 4096}),
+                physical(address={"absoluteAddress": 8192}),
             ),
+            ("region alone", physical(**line(3)), physical(**line(90))),
+            (
+                "request",
+                {"webRequest": {"target": "/login"}},
+                {"webRequest": {"target": "/admin"}},
+            ),
+            (
+                "header called properties",
+                {"webRequest": {"headers": {"properties": "a"}}},
+                {"webRequest": {"headers": {"properties": "b"}}},
+            ),
+            (
+                "analysis target",
+                {"analysisTarget": {"uri": "a.c"}},
+                {"analysisTarget": {"uri": "b.c"}},
+            ),
+            (
+                "second full name",
+                logical({"fullyQualifiedName": "a"}, {"fullyQualifiedName": "b"}),
+                logical({"fullyQualifiedName": "a"}, {"fullyQualifiedName": "c"}),
+            ),
+            ("arguments", words(arguments=["alpha"]), words(arguments=["beta"])),
+            ("message id", words(id="a"), words(id="b")),
+            ("markdown", words(markdown="in a"), words(markdown="in b")),
+            ("markdown or none", words(markdown="a"), words()),
+            (
+                "graph child",
+                {"graphs": [{"nodes": [{"children": [{"id": "a"}]}]}]},
+                {"graphs": [{"nodes": [{"children": [{"id": "b"}]}]}]},
+            ),
+            ("unknown field", {"later": 1.25}, {"later": 1.5}),
         ):
-            with self.subTest(one=one):
+            with self.subTest(name):
                 self.setUp()
+                one, two = words() | one, words() | two
                 first, second = self.load(sarif([one, two]))
                 self.assert_pair(first, second, "same-message-without-location")
                 self.assertEqual(
@@ -102,6 +254,54 @@ class Matching(Imported):
         first, second = self.load(sarif([one, two]))
         self.assert_pair(first, second, "redacted-match")
         self.assertNotIn("mail.example", json.dumps(self.record.items))
+
+    def test_no_sarif_property_outside_the_list_merges_results(self):
+        """Walk every property SARIF 2.1.0 allows in a result, at any depth."""
+        same = {
+            ("ruleIndex",),
+            ("level",),
+            ("kind",),
+            ("baselineState",),
+            ("rule", "index"),
+        }
+        starts = {"suppressions", "partialFingerprints"} | IGNORED
+        apart = {("ruleId",), ("message", "text"), FULL_NAME}
+        base = {"ruleId": "rule-a", "message": {"text": "Same"}}
+        walked, objects = 0, set()
+        for path, one, two in sarif_values("result"):
+            if path == STORED_FILE:
+                continue
+            walked += 1
+            objects.update(path)
+            merged = path in same or path[0] in starts or "properties" in path
+            merged = merged or path == ("locations", "id")
+            pairs = [(one, two)]
+            if path[0] != "fingerprints" and path not in apart:
+                pairs.append((one, {}))
+            for left, right in pairs:
+                with self.subTest(".".join(path), alone=not right):
+                    self.setUp()
+                    results = []
+                    for part in (left, right):
+                        entry = base | part
+                        if "message" in part:
+                            entry["message"] = base["message"] | part["message"]
+                        results.append(entry)
+                    first, second = self.load(sarif(results))
+                    self.assertEqual(first == second, merged)
+                    if not merged and path not in apart:
+                        self.assertEqual(
+                            list(self.pairs()), [tuple(sorted((first, second)))]
+                        )
+        # A node's children are nodes. The list of cases above has one.
+        every = {name for kind in SARIF.values() for name in kind}
+        self.assertEqual(objects, every - {"children"})
+        self.assertGreater(walked, 1000)
+
+    def test_the_ignored_fields_are_documented(self):
+        text = (Path(__file__).parent.parent / "docs/findings.md").read_text()
+        for name in IGNORED | {"properties"}:
+            self.assertIn(f"`{name}`", text)
 
     def test_details_that_vary_between_runs_do_not_matter(self):
         one, two = (words() | {"rank": n, "provenance": {"n": n}} for n in (1.5, 2.5))
@@ -125,23 +325,9 @@ class Matching(Imported):
         self.assertEqual(len(set(self.load(sarif([named("f"), named("g", 2)])))), 2)
 
     def test_volatile_fields_do_not_make_a_new_result(self):
-        def found(n):
-            name = {"fullyQualifiedName": "f", "name": f"f{n}", "index": n}
-            place = {"id": n, "logicalLocations": [name | {"parentIndex": n}]}
-            message = {"text": "Same", "markdown": f"*{n}*", "arguments": ["a"]}
-            return {
-                "ruleId": "rule-a",
-                "message": message,
-                "locations": [place | {"properties": {"n": n}}],
-                "guid": f"g-{n}",
-                "correlationGuid": f"c-{n}",
-                "properties": {"time": n + 0.5},
-                "rank": n + 0.5,
-            }
-
-        first, second = self.load(sarif([found(1), found(2)]))
+        first, second = self.load(sarif([rescanned(1), rescanned(2)]))
         self.assertEqual(first, second)
-        self.assertEqual(self.load(sarif([found(3)])), [first])
+        self.assertEqual(self.load(sarif([rescanned(3)])), [first])
         self.assertEqual(self.pairs(), {})
 
     def test_settled_items_do_not_hide_new_pairs(self):
@@ -302,6 +488,16 @@ class Rules(Imported):
 
 
 class History(Findings):
+    def test_a_closed_result_without_a_location_is_recognized_in_the_next_scan(self):
+        (item,) = self.start(sarif([rescanned(1)]))
+        self.act("confirm", item, evidence=["a"])
+        self.act("claim-fixed", item, by="Bo Kim")
+        self.act("close", item, by="Cy Fox", evidence=["b"])
+        self.ok("import", self.key, self.private(sarif([rescanned(2)])))
+        (found,) = self.ok("list", self.key)["items"]
+        self.assertEqual((found["id"], found["state"]), (item, "closed"))
+        self.assertTrue(found["reported_after_closure"])
+
     def test_a_shortened_history_is_refused(self):
         def closed():
             (item,) = self.start(native({}))
