@@ -3,7 +3,15 @@
 import re
 
 from . import crypto_catalog as catalog
-from .crypto_analysis import BROKEN, DEFAULT, LOADED_KEY, NESTED, Analysis, Use
+from .crypto_analysis import (
+    BROKEN,
+    DEFAULT,
+    LOADED_KEY,
+    NESTED,
+    PROGRAM,
+    Analysis,
+    Use,
+)
 from .crypto_catalog import CERTIFICATE, EXCHANGE, SIGNATURE, UNKNOWN, Named
 from .crypto_flow import (
     Flow,
@@ -18,7 +26,7 @@ from .crypto_flow import (
     merged,
     options,
 )
-from .crypto_go_reader import ASSERTED, COMPARED, TYPED, Reader
+from .crypto_go_reader import ASSERTED, BYTES, COMPARED, TYPED, Reader
 
 LANGUAGE = "go"
 SUFFIXES = (".go",)
@@ -54,6 +62,7 @@ LOADED = "The kind of key comes from the data, not from the code."
 NO_HYBRID = (
     "This setting turns off the default ML-KEM groups, so only classical ones remain."
 )
+REMOVED = "Go {} removed this setting, so it only matters for older versions."
 OLD_SUITES = "Go uses this list for TLS 1.2 and older only."
 
 
@@ -68,6 +77,20 @@ class Following(Flow):
         super().__init__(rules)
         self.groups = set()
         self.parsed, self.checked = set(), False
+
+    def _field(self, base, name, node):
+        """crypto.MD5.New() uses the constant, so it is not an unused name."""
+        self.mentioned.pop(id(base), None)
+        return super()._field(base, name, node)
+
+    def _class(self, node):
+        """Fields keep what the first pass learned, although it was set further down."""
+        known = self.types.get(id(node))
+        before = dict(known.names) if known else {}
+        found = super()._class(node)
+        for name, value in before.items():
+            found.names[name] = merged(found.names.get(name), value)
+        return found
 
 
 def analyze(path, content):
@@ -103,6 +126,19 @@ def things(value, kind=KEY):
 def spelled(asked, value):
     """Texts and named constants, both as texts that the catalog can read."""
     return [*asked.texts(value), *asked.names(value)]
+
+
+def by_call(asked, value):
+    """The options of a value, together with those of the same call.
+
+    A constant that a function of this file got is reported where it was passed.
+    """
+    asked.read(value)
+    found = {}
+    for option in options(value):
+        place = option.place if isinstance(option, Ref) else None
+        found.setdefault(place, []).append(option)
+    return [(place, merged(*group)) for place, group in found.items()] or [(None, None)]
 
 
 def hashes(asked, value):
@@ -252,9 +288,11 @@ def by_method(purpose, verb, *hashed):
         key = thing(asked.owner)
         algorithm = key.algorithm
         if purpose == EXCHANGE and algorithm in ("EC", "ECDSA") and not asked.args:
+            # crypto/ecdsa makes the key, but the code turns it into one for ECDH.
             for use in key.uses:
+                use.algorithm, use.purpose = "EC", None
                 use.purposes.add(EXCHANGE)
-            return pair(key)
+            return pair(Thing(KEY, "ECDH", key.uses, key.data))
         chosen = [
             name for place in hashed for name in hashes(asked, asked.value(place))
         ]
@@ -324,7 +362,8 @@ def compared(asked):
         refs = [
             o.name for o in options(value) if isinstance(o, Ref) and o.name in TOKENS
         ]
-        names = asked.names(value)
+        curve_of(asked, value)
+        names = asked.names(merged(*[o for o in options(value) if isinstance(o, Ref)]))
         texts = asked.texts(value) if by_name else []
         if refs:
             asked.api = refs[0]
@@ -393,11 +432,14 @@ def tls_names(asked, value, known):
 
 
 def tls_version(asked, value, place=None):
-    names = [n for n in tls_names(asked, value, VERSION_NUMBERS) if n in catalog.ORDER]
     highest = asked.api.endswith("MaxVersion")
-    for name in dict.fromkeys(names):
-        only = OLD_ONLY if highest and name != "TLS 1.3" else None
-        asked.report(name, note=only, place=place)
+    names = []
+    for passed, part in by_call(asked, value):
+        for name in dict.fromkeys(tls_names(asked, part, VERSION_NUMBERS)):
+            if name in catalog.ORDER:
+                only = OLD_ONLY if highest and name != "TLS 1.3" else None
+                asked.report(name, note=only, place=passed or place)
+                names.append(name)
     if not names and not empty(value):
         asked.report(UNKNOWN, EXCHANGE, place=place)
     return names
@@ -496,6 +538,12 @@ def tls_default(index):
     return rule
 
 
+def served(asked):
+    """server.ListenAndServeTLS in a file without any settings for TLS."""
+    if not any(api.startswith(TLS) for api in asked.flow.reached):
+        asked.hint("crypto/tls", DEFAULT, DEFAULT_GROUPS)
+
+
 # Certificates
 
 
@@ -579,6 +627,8 @@ def pem_cipher(asked):
 
 def hash_function(algorithm, *, direct=False):
     def rule(asked):
+        if asked.flow.picking:
+            asked.api = "crypto.Hash.New"
         use = asked.found(Named(algorithm), loose=not direct)
         return Thing("go.digest" if direct else "go.hash", algorithm, (use,))
 
@@ -690,12 +740,17 @@ def by_text(read, index, purpose, *, result=None):
 
     def rule(asked):
         value = asked.value(index)
-        texts = spelled(asked, value)
-        found = catalog.distinct([k for t in texts if (k := read(t))])
-        if not found and not (texts and all(t == "none" for t in texts)):
-            found = [Named(UNKNOWN, purpose)]
-        uses = tuple(asked.found(named) for named in found)
-        return result(uses, found) if result else None
+        methods = things(value, METHOD)
+        uses = [use for method in methods for use in method.uses]
+        for place, part in by_call(asked, value) if not methods else ():
+            texts = spelled(asked, part)
+            found = catalog.distinct([k for t in texts if (k := read(t))])
+            if not found and not (texts and all(t == "none" for t in texts)):
+                found = [Named(UNKNOWN, purpose)]
+            if asked.picked:
+                found = [k._replace(purpose=k.purpose or purpose) for k in found]
+            uses += [asked.found(named, place=place) for named in found]
+        return result(tuple(uses)) if result else None
 
     return rule
 
@@ -703,8 +758,15 @@ def by_text(read, index, purpose, *, result=None):
 # JSON Web Tokens
 
 
-def token(uses, found):
-    return Thing("go.token", found[0].algorithm if found else None, uses)
+METHOD = "go.token-method"
+
+
+def token(uses):
+    return Thing("go.token", None, uses)
+
+
+def token_method(uses):
+    return Thing(METHOD, None, uses)
 
 
 def signed_token(asked):
@@ -717,17 +779,18 @@ def token_field(field, purpose, read=catalog.jose):
     """jose.SigningKey{Algorithm: jose.RS256}"""
 
     def rule(asked):
-        texts = spelled(asked, asked.value(0, field))
-        found = catalog.distinct([k for t in texts if (k := read(t))])
-        if not found and not asked.given(0, field):
+        if not asked.given(0, field):
             return
         asked.api += f".{field}"
         asked.flow.checked = True
         for key in things(asked.value(1, "Key")):
             for use in key.uses:
                 use.purposes.add(purpose)
-        for named in found or [Named(UNKNOWN, purpose)]:
-            asked.found(named, place=asked.places.get(field))
+        for place, part in by_call(asked, asked.value(0, field)):
+            texts = spelled(asked, part)
+            found = catalog.distinct([k for t in texts if (k := read(t))])
+            for named in found or [Named(UNKNOWN, purpose)]:
+                asked.found(named, place=place or asked.places.get(field))
 
     return rule
 
@@ -756,11 +819,19 @@ def parsed_token(index):
         for key in keys:
             algorithm = "ECDSA" if key.algorithm == "EC" else key.algorithm
             operate(asked, [key], algorithm, SIGNATURE)
-        if not keys:
+        if any(is_bytes(option) for part in returned for option in options(part)):
+            # Only HMAC takes plain bytes as its key.
+            asked.report("HMAC")
+        elif not keys:
             use = asked.found(Named(UNKNOWN, SIGNATURE, note=NAMED_BY_DATA))
             asked.flow.parsed.add(use)
 
     return rule
+
+
+def is_bytes(option):
+    text = isinstance(option, Lit) and isinstance(option.value, str)
+    return text or isinstance(option, Thing) and option.kind == "go.bytes"
 
 
 def token_algorithm(asked):
@@ -973,6 +1044,20 @@ def converted(asked):
     return asked.value(0)
 
 
+def plain_bytes(asked):
+    """[]byte(text), or a variable of that type."""
+    known = asked.value(0)
+    return known if isinstance(known, Lit) else Thing("go.bytes")
+
+
+def program(asked):
+    """A started program. Only openssl is told, and only as a hint."""
+    first = 1 if asked.api.endswith("Context") else 0
+    for text in asked.texts(merged(*asked.args[first : first + 1])):
+        if text.replace("\\", "/").rpartition("/")[2] in ("openssl", "openssl.exe"):
+            asked.hint("openssl", PROGRAM)
+
+
 def fresh(asked):
     """new(tls.Config)"""
     return typed(asked)
@@ -1077,6 +1162,11 @@ JOSE = (
 JWX = "github.com/lestrrat-go/jwx"
 OTHER_JWT = ("github.com/cristalhq/jwt", "github.com/kataras/jwt")
 SHORT = "github.com/gbrlsnchs/jwt"
+CHI, GIN, ECHO = (
+    "github.com/go-chi/jwtauth",
+    "github.com/appleboy/gin-jwt",
+    "github.com/labstack/echo-jwt",
+)
 JWS_NAMES = [f"{a}{n}" for a in ("RS", "PS", "ES", "HS") for n in (256, 384, 512)]
 JOSE_KEYS = {
     "RSA1_5": "RSA1_5",
@@ -1341,6 +1431,9 @@ CALLS = {
     "go.append": appended,
     "go.same": converted,
     "go.new": fresh,
+    "go.bytes": plain_bytes,
+    "os/exec.Command": program,
+    "os/exec.CommandContext": program,
     **{
         name: converted
         for name in (
@@ -1528,7 +1621,10 @@ CALLS = {
         for name, rule in (
             ("New", by_text(catalog.jose, 0, SIGNATURE, result=token)),
             ("NewWithClaims", by_text(catalog.jose, 0, SIGNATURE, result=token)),
-            ("GetSigningMethod", by_text(catalog.jose, 0, SIGNATURE)),
+            (
+                "GetSigningMethod",
+                by_text(catalog.jose, 0, SIGNATURE, result=token_method),
+            ),
             (
                 "WithValidMethods",
                 valid_methods(by_text(catalog.jose, 0, SIGNATURE)),
@@ -1604,6 +1700,9 @@ CALLS = {
     },
     **{f"{SHORT}.NewHS{n}": fixed("HMAC") for n in (256, 384, 512)},
     f"{SHORT}.NewEd25519": fixed("Ed25519"),
+    f"{CHI}.New": by_text(catalog.jose, 0, SIGNATURE),
+    f"{GIN}.GinJWTMiddleware": token_field("SigningAlgorithm", SIGNATURE),
+    f"{ECHO}.Config": token_field("SigningMethod", SIGNATURE),
     # OpenPGP
     f"{OLD_PGP}.NewEntity": openpgp_entity(always=True),
     f"{PROTON}.NewEntity": openpgp_entity(),
@@ -1728,6 +1827,7 @@ CALLS = {
 METHODS = {
     "SignedString": signed_token,
     "Alg": token_algorithm,
+    "ListenAndServeTLS": served,
     **{f":{field}": by_field(field, TLS) for field in TLS_FIELDS},
     **{f":{field}": by_field(field, SSH_CONFIG) for field in SSH_FIELDS},
 }
@@ -1736,6 +1836,8 @@ PACKAGES = {
     "github.com/dgrijalva/jwt-go": "jwt",
     **dict.fromkeys(JOSE, "jose"),
     "github.com/cristalhq/jwt": "jwt",
+    GIN: "jwt",
+    ECHO: "echojwt",
 }
 LIBRARIES = (
     *("crypto/des", "crypto/dsa", "crypto/ecdh", "crypto/ecdsa", "crypto/ed25519"),
@@ -1750,7 +1852,17 @@ LIBRARIES = (
             *("tea", "xtea"),
         )
     ),
-    *(*JWT, *JOSE, *OTHER_JWT, JWX, SHORT, "github.com/pascaldekloe/jwt"),
+    *(
+        *JWT,
+        *JOSE,
+        *OTHER_JWT,
+        JWX,
+        SHORT,
+        CHI,
+        GIN,
+        ECHO,
+        "github.com/pascaldekloe/jwt",
+    ),
     *(PROTON, CIRCL, *SECP, ETHEREUM, OQS, AGE, "filippo.io/mlkem768"),
     "filippo.io/edwards25519",
 )
@@ -1779,6 +1891,7 @@ RULES = Rules(
         TYPED: "go.typed",
         ASSERTED: "go.asserted",
         COMPARED: "go.compared",
+        BYTES: "go.bytes",
         "append": "go.append",
         "new": "go.new",
         **dict.fromkeys(
@@ -1793,11 +1906,11 @@ RULES = Rules(
 
 DIRECTIVE = re.compile(r"//go:debug[ \t]+([a-z0-9]+)=([01])[ \t\r]*")
 DEBUG = {
-    ("tls10server", "1"): Named("TLS 1.0"),
-    ("tls3des", "1"): Named("3DES"),
-    ("tlsrsakex", "1"): Named("RSA", EXCHANGE),
+    ("tls10server", "1"): Named("TLS 1.0", note=REMOVED.format("1.27")),
+    ("tls3des", "1"): Named("3DES", note=REMOVED.format("1.27")),
+    ("tlsrsakex", "1"): Named("RSA", EXCHANGE, note=REMOVED.format("1.27")),
     ("tlssha1", "1"): Named("SHA-1", SIGNATURE),
-    ("x509sha1", "1"): Named("SHA-1", CERTIFICATE),
+    ("x509sha1", "1"): Named("SHA-1", CERTIFICATE, note=REMOVED.format("1.24")),
     ("tlsmlkem", "0"): Named("ECDH", EXCHANGE, note=NO_HYBRID),
 }
 

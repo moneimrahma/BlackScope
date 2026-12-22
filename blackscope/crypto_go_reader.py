@@ -33,6 +33,7 @@ MAX_TEXT = 4096
 TYPED = ":typed"
 ASSERTED = ":asserted"
 COMPARED = ":compared"
+BYTES = ":bytes"
 
 TOKEN = re.compile(
     r"""(?P<space>[ \t\r]++|//[^\n]*+)
@@ -151,6 +152,7 @@ class Reader:
         self.pending, self.results = [], [[]]
         self.imports, self.dotted, self.count = {}, False, 0
         self.declared, self.wanted = set(), {}
+        self.layouts, self.unnamed = {}, []
 
     # Tokens
 
@@ -310,6 +312,11 @@ class Reader:
             else:
                 self.broken = True
                 nodes += self.statements(once=True)
+        for shape, place, values, node in self.unnamed:
+            names = self.layouts.get(shape.name, ())
+            if len(names) == len(values):
+                named = dict(zip(names, values, strict=True))
+                node.items = [Call(*place, shape, [], named)]
         missing = [] if self.dotted else self.wanted.items()
         known = [
             Class(*place, name) for name, place in missing if name not in self.declared
@@ -400,9 +407,11 @@ class Reader:
         self.declared.add(name)
         if self.kind == "struct" and self.after(self.i + 1) == "{":
             self.i += 1
+            known = self.within(self.fields) or []
+            self.layouts[name] = [field for field, _ in known]
             fields = [
                 Assign(target=Name(name=field), value=value, declares=True)
-                for field, shape in self.within(self.fields) or []
+                for field, shape in known
                 if (value := self.typed(shape))
             ]
             return [Class(*place, name, [Block(body=fields)])]
@@ -573,6 +582,8 @@ class Reader:
     def typed(self, shape):
         """A value about which only the type is known."""
         if isinstance(shape, Group):
+            if isinstance(shape.items[0], Name) and shape.items[0].name == "byte":
+                return Call(shape.line, shape.column, Name(name=BYTES))
             inner = self.typed(shape.items[0])
             return Group(items=[inner]) if inner else None
         if shape is None or isinstance(shape, Name) and shape.name in PLAIN_TYPES:
@@ -919,8 +930,9 @@ class Reader:
         if self.kind == "{":
             return self.content(kind, inner)
         if self.kind == "(":
-            given = self.within(self.arguments)
-            return given[0] if given else Other()
+            given = self.within(self.arguments) or [Other()]
+            plain = isinstance(inner, Name) and inner.name == "byte"
+            return Call(func=Name(name=BYTES), args=given) if plain else given[0]
         return Other()
 
     def suffixes(self, node, place):
@@ -1002,7 +1014,10 @@ class Reader:
         }
         others = [value for key, value in rows if not isinstance(key, Name)]
         if isinstance(shape, Name) and others:
-            return self.listed(rows)
+            whole = Either(*place, [self.listed(rows)])
+            if not named:
+                self.unnamed.append((shape, place, others, whole))
+            return whole
         if isinstance(shape, Name):
             self.wanted.setdefault(shape.name, place)
         return Call(*place, shape, others, named)

@@ -1,0 +1,659 @@
+"""The code scan on fictional Go files.
+
+A comment at the end of a line says what is expected there. After //= stand items:
+algorithm, first letters of the classes, purpose. After //? stand kinds of hints.
+Every line without such a comment must stay without an item.
+"""
+
+import re
+import time
+import unittest
+
+from blackscope import crypto_scan
+from blackscope.crypto_go_reader import MAX_DEPTH, Reader
+
+PURPOSES = {
+    "exchange": "key-exchange-or-encryption",
+    "sign": "signature",
+    "cert": "certificate",
+    "?": "unknown",
+}
+STANDARD = (
+    *("crypto", "crypto/dsa", "crypto/ecdh", "crypto/ecdsa", "crypto/ed25519"),
+    *("crypto/elliptic", "crypto/hmac", "crypto/hpke", "crypto/md5"),
+    *("crypto/mldsa", "crypto/mlkem", "crypto/rand", "crypto/rc4", "crypto/rsa"),
+    *("crypto/sha1", "crypto/sha256", "crypto/tls", "crypto/x509", "net/http"),
+    *("os/exec", "github.com/golang-jwt/jwt/v5", "golang.org/x/crypto/ssh"),
+)
+# On one line, so that line 2 of a file is the first line of the case.
+HEAD = "package demo; import (" + "; ".join(f'"{name}"' for name in STANDARD) + ")\n"
+
+
+def scan(code, path="src/app.go"):
+    code = code if isinstance(code, bytes) else code.encode()
+    return crypto_scan.examine(path, code)
+
+
+def expected(code):
+    items, hints = [], []
+    for number, line in enumerate(code.split("\n"), 1):
+        if match := re.search(r"//= (.*)", line):
+            for part in match[1].split(" | "):
+                algorithm, classes, purpose = part.rsplit(" ", 2)
+                items.append((number, algorithm, classes, PURPOSES[purpose]))
+        if match := re.search(r"//\? (.*)", line):
+            hints += [(number, kind) for kind in match[1].split()]
+    return sorted(items), sorted(hints)
+
+
+class GoCase(unittest.TestCase):
+    maxDiff = None
+
+    def check(self, code, head=HEAD):
+        """Compare all items and hints with the comments, and return the entries."""
+        code = head + code.strip("\n")
+        entries, hints, problem = scan(code)
+        found = sorted(
+            (
+                e["line"],
+                e["algorithm"],
+                "".join(name[0] for name in e["classes"]),
+                e["purpose"],
+            )
+            for e in entries
+            if e["classes"]
+        )
+        told = sorted((h["line"], h["kind"]) for h in hints if h["kind"] != "import")
+        self.assertEqual((found, told), expected(code), code[len(head) :])
+        self.assertIsNone(problem)
+        return entries
+
+
+class Standard(GoCase):
+    def test_rsa(self):
+        entries = self.check("""
+const small = 1 << 9
+func keys() {
+	a, _ := rsa.GenerateKey(rand.Reader, 2048) //= RSA q ?
+	b, err := rsa.GenerateKey(rand.Reader, 2*small) //= RSA qo sign
+	c, _ := rsa.GenerateKey(rand.Reader, bits()) //= RSA q exchange
+	rsa.SignPSS(rand.Reader, b, crypto.SHA256, digest, nil)
+	c.Decrypt(rand.Reader, text, &rsa.OAEPOptions{Hash: crypto.SHA256})
+}
+func verify(key *rsa.PublicKey) error {
+	return rsa.VerifyPKCS1v15(key, crypto.SHA1, digest, sig) //= RSA qo sign
+}
+func seal(key *rsa.PublicKey) {
+	rsa.EncryptOAEP(sha1.New(), rand.Reader, key, text, nil) //= RSA q exchange
+}
+""")
+        self.assertEqual(
+            [e["parameters"] for e in entries],
+            [
+                {"key_bits": 2048},
+                {"key_bits": 1024},
+                {},
+                {"signature_hash": "SHA-1"},
+                {},
+            ],
+        )
+
+    def test_curves(self):
+        entries = self.check("""
+func keys() {
+	a, _ := ecdsa.GenerateKey(elliptic.P224(), rand.Reader) //= ECDSA q sign
+	a.Sign(rand.Reader, digest, crypto.SHA256)
+	b, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader) //= ECDH q exchange
+	turned, _ := b.ECDH()
+	turned.ECDH(peer)
+	c, _ := ecdh.P384().GenerateKey(rand.Reader) //= ECDH q exchange
+	c.ECDH(peer)
+	curve := ecdh.X25519() //= X25519 q exchange
+	d, _ := curve.GenerateKey(rand.Reader)
+	d.ECDH(peer)
+	public, private, _ := ed25519.GenerateKey(nil) //= Ed25519 q sign
+	ed25519.Sign(private, text)
+	ed25519.Verify(public, text, sig)
+}
+""")
+        self.assertEqual(
+            [e["parameters"].get("curve") for e in entries],
+            ["P-224", "P-256", "P-384", None, None],
+        )
+
+    def test_dsa_and_old_ciphers(self):
+        self.check("""
+func old() {
+	var parameters dsa.Parameters
+	dsa.GenerateParameters(&parameters, rand.Reader, dsa.L1024N160) //= DSA qo sign
+	rc4.NewCipher(secret) //= RC4 o exchange
+	md5.Sum(text) //= MD5 o ?
+	h := sha1.New() //= SHA-1 o ?
+	h.Write(text)
+}
+""")
+
+    def test_a_key_in_a_struct_is_one_item(self):
+        for made in ("Box{key: key}", "&Box{key}", "new(Box).with(key)"):
+            self.check(f"""
+func (b *Box) with(key *ecdsa.PrivateKey) *Box {{ b.key = key; return b }}
+func (b *Box) Sign(d []byte) ([]byte, error) {{
+	return ecdsa.SignASN1(rand.Reader, b.key, d)
+}}
+type Box struct {{ key *ecdsa.PrivateKey }}
+func make() any {{
+	key, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader) //= ECDSA q sign
+	return {made}
+}}
+""")
+
+    def test_loaded_keys(self):
+        entries = self.check("""
+func load(der []byte) {
+	some, _ := x509.ParsePKCS8PrivateKey(der) //? loaded-key
+	some.(crypto.Signer).Sign(rand.Reader, digest, crypto.SHA256) //= unknown u sign
+	public, _ := x509.ParsePKIXPublicKey(der) //? loaded-key
+	switch key := public.(type) {
+	case *rsa.PublicKey:
+		rsa.VerifyPSS(key, crypto.SHA256, digest, sig, nil) //= RSA q sign
+	case *ecdsa.PublicKey:
+		ecdsa.VerifyASN1(key, digest, sig) //= ECDSA q sign
+	case ed25519.PublicKey:
+		panic("not used")
+	}
+}
+""")
+        self.assertEqual(entries[0]["api"], "crypto.Signer.Sign")
+
+    def test_certificates(self):
+        entries = self.check("""
+func issue() {
+	key, _ := rsa.GenerateKey(rand.Reader, 4096) //= RSA q cert
+	root := &x509.Certificate{IsCA: true}
+	x509.CreateCertificate(rand.Reader, root, root, &key.PublicKey, key) //= RSA q cert
+	leaf := &x509.Certificate{SignatureAlgorithm: x509.SHA1WithRSA}
+	x509.CreateCertificate(rand.Reader, leaf, root, other, signer) //= RSA qo cert
+	request := &x509.CertificateRequest{SignatureAlgorithm: x509.ECDSAWithSHA256}
+	x509.CreateCertificateRequest(rand.Reader, request, signer) //= ECDSA q cert
+}
+""")
+        self.assertTrue(entries[1]["parameters"]["long_lived"])
+
+    def test_already_migrated(self):
+        entries = self.check("""
+func modern() {
+	key, _ := mlkem.GenerateKey768() //= ML-KEM p exchange
+	key.Decapsulate(text)
+	signer, _ := mldsa.GenerateKey(mldsa.MLDSA65()) //= ML-DSA p sign
+	signer.Sign(rand.Reader, text, nil)
+	hpke.MLKEM768X25519() //= ML-KEM hybrid p exchange
+	hpke.MLKEM768P256() //= ML-KEM hybrid p exchange
+	hpke.MLKEM1024P384() //= ML-KEM hybrid p exchange
+	hpke.NewKEM(0x647a) //= ML-KEM hybrid p exchange
+	sha256.Sum256(text)
+}
+""")
+        self.assertEqual(entries[0]["parameters"], {"set": "ML-KEM-768"})
+        self.assertEqual(entries[-1]["algorithm"], "SHA-2")
+
+
+class Settings(GoCase):
+    def test_tls(self):
+        entries = self.check("""
+var modern = &tls.Config{
+	MinVersion: tls.VersionTLS13,
+	CurvePreferences: []tls.CurveID{tls.X25519MLKEM768}, //= X25519MLKEM768 p exchange
+}
+var mixed = tls.Config{
+	CurvePreferences: []tls.CurveID{ //= X25519MLKEM768 p exchange | X25519 q exchange
+		tls.X25519MLKEM768, tls.X25519},
+}
+func old(server *http.Server) {
+	c := new(tls.Config)
+	c.MinVersion = 0x0301 //= TLS 1.0 o exchange
+	c.CurvePreferences = []tls.CurveID{tls.CurveP256} //= ECDH q exchange
+	server.TLSConfig.MinVersion = tls.VersionTLS11 //= TLS 1.1 o exchange
+}
+""")
+        fallback = next(e for e in entries if e["algorithm"] == "X25519")
+        self.assertIn("fallback", fallback["note"])
+
+    def test_suites(self):
+        self.check("""
+var groups = []tls.CurveID{tls.X25519MLKEM768}
+var a = tls.Config{
+	CurvePreferences: groups, //= X25519MLKEM768 p exchange
+	CipherSuites: []uint16{ //= RC4 o exchange | RSA q exchange
+		tls.TLS_RSA_WITH_RC4_128_SHA},
+}
+var b = tls.Config{
+	CurvePreferences: groups, //= X25519MLKEM768 p exchange
+	CipherSuites: append(shared, 0xc02f), //= ECDH q exchange | RSA q sign
+}
+var shared = []uint16{tls.TLS_AES_128_GCM_SHA256}
+var c = tls.Config{
+	MinVersion: tls.VersionTLS13, CipherSuites: []uint16{tls.TLS_RSA_WITH_RC4_128_SHA},
+	CurvePreferences: groups, //= X25519MLKEM768 p exchange
+}
+""")
+
+    def test_defaults_are_hints_that_name_the_version(self):
+        code = """
+var a = &tls.Config{} //? library-default
+var b = &tls.Config{MinVersion: tls.VersionTLS12} //? library-default
+var c = tls.Config{MaxVersion: tls.VersionTLS12} //? library-default
+func f() {
+	http.ListenAndServeTLS(":443", "cert", "key", nil) //? library-default
+	d := &ssh.ClientConfig{User: "demo"} //? library-default
+	e := &tls.Config{}
+	e.CurvePreferences = []tls.CurveID{tls.X25519MLKEM768} //= X25519MLKEM768 p exchange
+}
+"""
+        self.check(code)
+        notes = [h["note"] for h in scan(HEAD + code)[1] if h["note"]]
+        self.assertIn("Go 1.24", notes[0])
+        self.assertIn("below TLS 1.3", notes[2])
+        self.assertIn("0.38.0", notes[4])
+        plain = 'package demo\nimport "net/http"\nfunc f(s http.Server) { %s }'
+        for body, count in (
+            ('s.ListenAndServeTLS("cert", "key")', 1),
+            ('s.ListenAndServe("cert")', 0),
+        ):
+            self.assertEqual(len(scan(plain % body)[1]), count)
+
+    def test_debug_lines(self):
+        lines = (
+            "//go:debug tls10server=1 //= TLS 1.0 o exchange",
+            "//go:debug tls3des=0",
+            "// go:debug tls3des=1",
+        )
+        entries, _, _ = scan("//go:debug tls10server=1\npackage demo\n")
+        self.assertEqual(
+            [(e["line"], e["algorithm"]) for e in entries], [(1, "TLS 1.0")]
+        )
+        self.assertIn("Go 1.27 removed", entries[0]["note"])
+        entries, _, _ = scan("//go:debug tlsmlkem=0\npackage demo\n")
+        self.assertEqual(entries[0]["classes"], ["quantum-vulnerable"])
+        for text in (*lines[1:], "package demo\n//go:debug tls10server=1"):
+            self.assertEqual(scan(text + "\npackage demo\n")[0], [])
+
+    def test_ssh(self):
+        self.check("""
+func f() {
+	signer, _ := ssh.ParsePrivateKey(pem) //? loaded-key
+	c := &ssh.ClientConfig{Auth: keys(signer)}
+	c.KeyExchanges = []string{ //= ML-KEM hybrid p exchange | X25519 q exchange
+		ssh.KeyExchangeMLKEM768X25519, "curve25519-sha256"}
+	c.Ciphers = []string{"aes128-ctr", "arcfour"} //= RC4 o exchange
+	c.MACs = []string{"hmac-sha1"}
+	c.HostKeyAlgorithms = []string{ssh.KeyAlgoED25519} //= Ed25519 q sign
+	ssh.FingerprintLegacyMD5(key) //= MD5 o ?
+}
+""")
+
+
+TOKENS = {
+    '"github.com/go-jose/go-jose/v4"': """
+func f() {
+	jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: key}, nil) //= RSA q sign
+	jose.NewEncrypter(jose.A256GCM, jose.Recipient{
+		Algorithm: jose.ECDH_ES, Key: key}, nil) //= ECDH q exchange
+	jose.ParseSigned(text, []jose.SignatureAlgorithm{"ES256"}) //= ECDSA q sign
+	jose.NewSigner(jose.SigningKey{jose.HS256, key}, nil)
+}
+""",
+    '"github.com/lestrrat-go/jwx/v3/jwa"; "github.com/lestrrat-go/jwx/v3/jwt"': """
+func f() {
+	jwt.Sign(token, jwt.WithKey(jwa.RS256(), key)) //= RSA q sign
+	jwt.Sign(token, jwt.WithKey(jwa.HS256(), key))
+}
+""",
+    '"github.com/go-chi/jwtauth/v5"': """
+var a = jwtauth.New("HS256", []byte("demo"), nil)
+var b = jwtauth.New("RS256", key, nil) //= RSA q sign
+""",
+    'jwt "github.com/appleboy/gin-jwt/v2"': """
+var a = jwt.GinJWTMiddleware{SigningAlgorithm: "RS512"} //= RSA q sign
+var b = jwt.GinJWTMiddleware{Realm: "RS512"}
+""",
+    '"github.com/labstack/echo-jwt/v4"': """
+var a = echojwt.Config{SigningMethod: "ES256"} //= ECDSA q sign
+var b = echojwt.Config{SigningKey: key}
+""",
+}
+
+
+class Tokens(GoCase):
+    def test_signing(self):
+        self.check("""
+func f() {
+	jwt.NewWithClaims(jwt.SigningMethodRS256, claims).SignedString(key) //= RSA q sign
+	jwt.New(jwt.GetSigningMethod("ES256")) //= ECDSA q sign
+	jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	jwt.New(method()) //= unknown u sign
+}
+""")
+
+    def test_checking(self):
+        for body in (
+            """
+	jwt.Parse(text, find) //= unknown u sign""",
+            """
+	jwt.Parse(text, find,
+		jwt.WithValidMethods([]string{"PS256"})) //= RSA q sign""",
+            """
+	jwt.Parse(text, func(t *jwt.Token) (any, error) {
+		if _, ok := t.Method.(*jwt.SigningMethodECDSA); !ok { //= ECDSA q sign
+			return nil, bad
+		}
+		return public, nil
+	})""",
+            """
+	jwt.Parse(text, func(t *jwt.Token) (any, error) {
+		if t.Method.Alg() != "RS256" { return nil, bad } //= RSA q sign
+		return public, nil
+	})""",
+            """
+	jwt.Parse(text, func(t *jwt.Token) (any, error) { return []byte(secret), nil })""",
+            """
+	key, _ := jwt.ParseRSAPublicKeyFromPEM(pem) //= RSA q sign
+	jwt.Parse(text, func(t *jwt.Token) (any, error) { return key, nil })""",
+        ):
+            self.check("func f() {" + body + "\n}")
+
+    def test_other_libraries(self):
+        for imports, code in TOKENS.items():
+            self.check(code, f"package demo; import ({imports})\n")
+
+
+class Rulings(GoCase):
+    """Contract 1.4, where another test does not show it already."""
+
+    def test_1_hmac_is_no_finding(self):
+        entries = self.check("""
+func f() {
+	hmac.New(sha1.New, key)
+	hmac.New(func() hash.Hash { return md5.New() }, key)
+	hmac.New(sha256.New, key)
+}
+""")
+        self.assertEqual([e["algorithm"] for e in entries], ["HMAC"] * 3)
+        self.assertEqual(
+            ["SHA-2" in (e["note"] or "") for e in entries], [True, True, False]
+        )
+
+    def test_4_parts_combined_by_hand_say_so(self):
+        entries = self.check("""
+func f() {
+	key, _ := ecdh.X25519().GenerateKey(rand.Reader) //= X25519 q exchange
+	old, _ := key.ECDH(peer)
+	_, fresh := remote.Encapsulate()
+	local, _ := mlkem.GenerateKey768() //= ML-KEM p exchange
+	secret := append(old, fresh...)
+}
+""")
+        self.assertIn("ML-KEM", entries[0]["note"])
+
+    def test_9_wrappers(self):
+        self.check("""
+func sign(method jwt.SigningMethod) { jwt.NewWithClaims(method, claims) }
+func sum(h crypto.Hash) { x := h.New(); x.Write(text) }
+func config(lowest uint16) *tls.Config {
+	return &tls.Config{MinVersion: lowest, CurvePreferences: groups()} //= unknown u exchange
+}
+func key(bits int) { rsa.GenerateKey(rand.Reader, bits) } //= RSA qo ?
+func main() {
+	sign(jwt.SigningMethodES256) //= ECDSA q sign
+	sign(jwt.SigningMethodHS256)
+	sum(crypto.MD5) //= MD5 o ?
+	sum(crypto.SHA256)
+	config(tls.VersionTLS10) //= TLS 1.0 o exchange
+	config(tls.VersionTLS13)
+	key(1024)
+}
+""")
+
+    def test_10_tables(self):
+        entries = self.check("""
+var methods = map[string]jwt.SigningMethod{
+	"a": jwt.SigningMethodRS256, "b": jwt.SigningMethodHS256}
+func f(name string) {
+	jwt.New(methods[name]) //= unknown u sign
+	jwt.New(methods["b"])
+}
+""")
+        self.assertIn("RSA, HMAC", entries[0]["note"])
+        self.check("""
+var names = []string{"RS256"} //? unused-name
+const old = crypto.SHA1 //? unused-name
+const used = crypto.MD5
+func f() { used.New() } //= MD5 o ?
+""")
+
+    def test_11_the_openssl_program_is_a_hint(self):
+        self.check("""
+func f() {
+	exec.Command("openssl", "genrsa", "1024").Run() //? openssl-program
+	exec.CommandContext(ctx, "/usr/bin/openssl", "md5") //? openssl-program
+	exec.Command("ls", "openssl")
+	exec.CommandContext(openssl, "ls")
+}
+""")
+
+
+class LookAlikes(GoCase):
+    def test_text_and_comments(self):
+        self.check("""
+// rsa.GenerateKey(rand.Reader, 1024)
+/* md5.New()
+   sha1.New() */
+func f() {
+	print("rsa.GenerateKey(rand.Reader, 1024) // md5.New()")
+	print(`
+		md5.New()
+		tls.VersionTLS10 `)
+	print('"', "\\"", '\\'') ; print("md5.New()")
+}
+""")
+
+    def test_other_packages_with_the_same_name(self):
+        self.check(
+            """
+func f() {
+	rsa.GenerateKey(nil, 1024)
+	md5.New()
+	jwt.New(jwt.SigningMethodRS256)
+	c := tls.Config{MinVersion: tls.VersionTLS10}
+	sha1.New() //= SHA-1 o ?
+}
+""",
+            'package demo; import ("demo.example/rsa"; "demo.example/crypto/md5"; '
+            '"demo.example/jwt"; "demo.example/tls"; "crypto/sha1")\n',
+        )
+
+    def test_own_names_hide_a_package(self):
+        self.check("""
+type fake struct{ MinVersion uint16 }
+func (fake) New() fake { return fake{} }
+func (fake) Sign(data []byte) []byte { return data }
+func f(md5 fake) {
+	md5.New()
+	rsa := fake{MinVersion: 0x0301}
+	rsa.GenerateKey(nil, 1024)
+	rsa.Sign(text)
+	{
+		sha1 := fake{}
+		sha1.New()
+	}
+	sha1.New() //= SHA-1 o ?
+}
+""")
+
+    def test_looking_at_a_setting_is_no_use(self):
+        self.check("""
+func f(state tls.ConnectionState, h crypto.Hash) string {
+	if state.Version < tls.VersionTLS12 || h == crypto.SHA1 {
+		return "RSA-SHA1"
+	}
+	switch state.Version {
+	case tls.VersionTLS10, tls.VersionTLS11:
+		return "TLS 1.0"
+	}
+	size := key.(*rsa.PublicKey).Size()
+	return names[tls.X25519]
+}
+func size(key *rsa.PublicKey) int { return key.N.BitLen() }
+type holder struct { key *ecdsa.PrivateKey }
+""")
+
+    def test_an_import_alone_is_a_hint(self):
+        entries, hints, _ = scan('package demo\nimport _ "crypto/md5"\n')
+        self.assertEqual(entries, [])
+        self.assertEqual(
+            [(h["name"], h["kind"], h["line"]) for h in hints],
+            [("crypto/md5", "import", 2)],
+        )
+
+
+class Language(GoCase):
+    def test_imports(self):
+        for imported, call in (
+            ('r "crypto/rsa"', "r.GenerateKey"),
+            ('. "crypto/rsa"', "GenerateKey"),
+            ("`crypto/rsa`", "rsa.GenerateKey"),
+            ('"\\x63rypto/rsa"', "rsa.GenerateKey"),
+        ):
+            self.check(
+                f"func f() {{ {call}(nil, 0x4_00) }} //= RSA qo ?",
+                f"package demo; import {imported}\n",
+            )
+
+    def test_syntax(self):
+        self.check("""
+type pair[K comparable, V any] struct { key K; value V }
+type number interface { ~int | ~int64 }
+func each[T number](items ...T) (n int, err error) {
+	defer func() { md5.New() }() //= MD5 o ?
+	go sha1.New() //= SHA-1 o ?
+outer:
+	for i, item := range items {
+		select {
+		case x, ok := <-channel:
+			md5.Sum(x[:]) //= MD5 o ?
+		default:
+			break outer
+		}
+	}
+	for i := 0; i < 3; i++ { md5.New() } //= MD5 o ?
+	if h := md5.New(); h != nil { //= MD5 o ?
+	} else if v, ok := any(h).(interface{ Sum([]byte) []byte }); ok {
+		sha1.New() //= SHA-1 o ?
+	}
+	list := [...]pair[string, func() int]{{"a", func() int { sha1.New(); return 1 }}} //= SHA-1 o ?
+	return each[int](1, 2)
+}
+var h = chain().
+	first().
+	second(md5.New()) //= MD5 o ?
+var newHash = sha1.New
+func g() { newHash() } //= SHA-1 o ?
+""")
+
+    def test_positions(self):
+        entries, _, _ = scan(
+            'package demo\r\nimport "crypto/md5"\r\nfunc f() {\r\n'
+            '\tg("\u00e4\U0001f600", md5.New())\r\n}\r\n'
+        )
+        self.assertEqual([(e["line"], e["column"]) for e in entries], [(4, 10)])
+        entries, _, _ = scan(
+            'package demo\nimport "crypto/md5"\nvar a = `\n\n`; var b = md5.New()\n'
+        )
+        self.assertEqual([(e["line"], e["column"]) for e in entries], [(5, 12)])
+
+
+class Hostile(unittest.TestCase):
+    def test_what_was_not_read_is_said(self):
+        start = 'package demo\nimport "crypto/md5"\nvar a = md5.New()\n'
+        deep = MAX_DEPTH + 5
+        for text, problem in (
+            ("", None),
+            ("func f() { g( }", "broken-syntax"),
+            ("func f() { g(1 2) }", "broken-syntax"),
+            ('var b = "open', "broken-syntax"),
+            ("var b = `open", "broken-syntax"),
+            ("/* open", "broken-syntax"),
+            ("}", "broken-syntax"),
+            ("x := 1", "broken-syntax"),
+            ("var b = '\\\\", "broken-syntax"),
+            ("\\0", "broken-syntax"),
+            ("var b = " + "(" * deep + "1" + ")" * deep, "nested-too-deeply"),
+            ("var b " + "[]" * 20_000 + "int", None),
+            ("var b " + "map[int]" * deep + "int", "nested-too-deeply"),
+        ):
+            entries, _, said = scan(start + text)
+            self.assertEqual(said, problem, text[:40])
+            self.assertEqual([e["algorithm"] for e in entries], ["MD5"], text[:40])
+        self.assertEqual(scan(start.encode() + b"// \xff")[2], "broken-syntax")
+        self.assertIsNone(scan(b"\xef\xbb\xbf" + start.encode())[2])
+
+    def test_reading_goes_on_after_an_error(self):
+        entries, _, problem = scan(
+            'package demo\nimport "crypto/md5"\n'
+            "func f() { md5.New(; ) ] }\n"
+            'var bad = "open\n'
+            "func g() { md5.New() }\n"
+        )
+        self.assertEqual([e["line"] for e in entries], [3, 5])
+        self.assertEqual(problem, "broken-syntax")
+
+    def test_nothing_from_the_file_is_repeated(self):
+        secret = "fictional-secret-7f3a"
+        entries, hints, _ = scan(
+            HEAD
+            + f"""
+const a = "{secret}"
+func f() {{
+	jwt.New(jwt.GetSigningMethod("{secret}")).SignedString([]byte("{secret}"))
+	c := ssh.ClientConfig{{User: "{secret}"}}
+	c.KeyExchanges = []string{{"{secret}"}}
+	exec.Command("{secret}/openssl")
+	hpke.NewKEM({secret!r})
+}}
+"""
+        )
+        self.assertTrue(entries and hints)
+        self.assertNotIn(secret, repr((entries, hints)))
+
+    def test_work_grows_with_the_file_only(self):
+        start = 'package demo\nimport ("crypto/tls"; "github.com/golang-jwt/jwt")\n'
+        size = 300_000
+        body = "func f() {\n"
+        for text in (
+            "(" * size,
+            "{" * size,
+            "([{" * (size // 6) + ")]}" * (size // 6),
+            "var a " + "func() " * (size // 7),
+            body + "a" + ".b()" * (size // 4),
+            body + "a" + "+a*a" * (size // 4),
+            body + "if " * (size // 3),
+            body + "if x {}" + " else if x {}" * (size // 13),
+            body + "a[b[c[" * (size // 6),
+            body + "case " * (size // 5),
+            body + "a := []int{1,2,3,4,5,6,7,8}\n" + "a = append(a, a...)\n" * 15_000,
+            body + "jwt.Parse(a, b)\n" * (size // 16),
+            body + "s.ListenAndServeTLS()\n" * (size // 22),
+            "type a struct { b int }\n" + "var c = a{1}\n" * (size // 13),
+            "func f(v uint16) { a(tls.Config{MinVersion: v}) }\nfunc g() {\n"
+            + "f(tls.VersionTLS10)\n" * (size // 20),
+            '"' * size,
+            "/*" * (size // 2),
+            "9" * size,
+        ):
+            started = time.process_time()
+            Reader((start + text).encode(), {}, set()).file()
+            scan(start + text)
+            self.assertLess(time.process_time() - started, 20, text[:60])
+
+
+if __name__ == "__main__":
+    unittest.main()
