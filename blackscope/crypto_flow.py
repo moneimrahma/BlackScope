@@ -2142,7 +2142,9 @@ class Flow:
             if kind is not None:
                 self._member(self._self() if kind is self.type else kind, name, value)
                 return
-        if (self.rules.assigns_outward or name in self.outward) and not declares:
+        # The body of a class has names of its own, whatever the function says.
+        outward = name in self.outward and top is self.scopes[self.base]
+        if (self.rules.assigns_outward or outward) and not declares:
             if self.outward.get(name):
                 self.outer[name] = self.scopes[0]
                 scope = self.scopes[self.base]

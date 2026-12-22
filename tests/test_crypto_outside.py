@@ -51,6 +51,11 @@ class Outside(unittest.TestCase):
                     BOTH,
                 ),
                 (
+                    "an attribute of a class",
+                    INNER % ("md5", " global K\n class C:\n  K = 'sha256'"),
+                    ["MD5"],
+                ),
+                (
                     "every path sets it",
                     INNER
                     % ("md5", " global K\n if s: K = 'sha256'\n else: K = 'sha3_256'"),
