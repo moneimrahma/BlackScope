@@ -77,6 +77,9 @@ CHECKS = frozenset(
 )
 STRONG = ROLES | {"owner", "manager", "editor", "operator", "super", "internal", "can"}
 WEAK = frozenset("user users auth authenticated login session token jwt signed".split())
+WRITES_LOG = frozenset(
+    "log logger logging slog zap logrus print printf println".split()
+)
 REFUSES = frozenset(
     "unauthorized forbidden unauthenticated unauthorised notauthorized accessdenied "
     "permissiondenied notloggedin".split()
@@ -480,7 +483,8 @@ class Body:
         self.block(node.first)
         labels = self.labels(node.test)
         said = self.said([*node.first, node.test])
-        self.compared(node.test, node)
+        if self.matters(node):
+            self.compared(node.test, node)
         self.tests.append((labels, said))
         fixed = self.fixed(node.test)
         if fixed is not False:
@@ -488,6 +492,19 @@ class Body:
         if fixed is not True:
             self.block(node.orelse)
         self.tests.pop()
+
+    @staticmethod
+    def matters(node):
+        """Whether anything else than a line in a log depends on a test."""
+        for item in go_routes.walk([node.body, node.orelse]):
+            if isinstance(item, (go.Return, go.Jump, go.Assign, go.If)):
+                return True
+            if isinstance(item, go.Call):
+                base = getattr(getattr(item.func, "base", None), "name", "")
+                said = tokens(getattr(item.func, "name", "") or "") | tokens(base)
+                if not said & WRITES_LOG:
+                    return True
+        return False
 
     def fixed(self, test):
         """True or False if the caller has decided a test, else None."""

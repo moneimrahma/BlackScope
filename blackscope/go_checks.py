@@ -7,6 +7,7 @@ the name of a function says that it checks something, the result stays a questio
 
 import re
 
+from . import go_signs
 from . import go_syntax as go
 from .go_routes import walk
 from .go_types import Func, Global, strip
@@ -29,17 +30,13 @@ PRIVATE = frozenset(
 )
 RANGES = ("net.IPNet.Contains", "net/netip.Prefix.Contains")
 DIALS = frozenset("DialContext Dial Control ControlContext DialTLSContext".split())
-LETTERS = frozenset(
-    f"unicode.{name}" for name in ("IsLetter", "IsDigit", "IsNumber", "In")
+# Where the name of a function says that it looks for something bad.
+AGAINST = re.compile(
+    r"(?i)(?:^|_)(?:is|has|contains?|check|matches)?_?(?:private|internal|local(?!e)|"
+    r"loopback|reserved|block|bad|unsafe|invalid|forbid|denied|disallow|illegal|danger)"
 )
-LISTS = frozenset(
-    f"{library}.{name}"
-    for library in ("strings", "bytes")
-    for name in ("ContainsRune", "IndexRune", "IndexByte", "ContainsAny", "Contains")
-)
-# Signs that end a text or a command, or begin something new in it.
-SPECIAL = frozenset("'\"`\\;|&$<>\n")
-MAX_NODES = 600
+LOCAL = re.compile(r"(?i)local|internal")  # good for a path, and bad for an address
+GETS = tuple(f"net/http.{name}" for name in ("Get", "Head", "Post", "PostForm"))
 MAX_DEPTH = 3
 
 
@@ -70,87 +67,50 @@ class Checks:
 
     # Functions that let only some signs through
 
-    def rules(self, function, kind):
-        """The rules that a function settles. kind: see weakness_rules.Rules.proves."""
+    def rules(self, function, kind, holds=None):
+        """The rules that a function settles. kind: see weakness_rules.Rules.proves.
+        holds: whether what it gives back is true. An error is true."""
         kinds = function.signature[2] if function.signature else ()
-        first = strip(kinds[0]) if kinds else None
+        first, last = (strip(kinds[0]), strip(kinds[-1])) if kinds else (None, None)
         found = NOTHING
-        if first in TEXT if not kind else kinds and strip(kinds[-1]) in ANSWERS:
-            found |= self.once("signs", function, self.signs)
-        found |= self.once("addresses", function, self.addresses)
+        if not kind and first in go_signs.TEXT:
+            found |= self.once("removed", function, self.removed)
+        elif kind and last in ANSWERS:
+            signs, answer = self.once("refused", function, self.refused) or ((), None)
+            if holds is not None and holds is not answer:
+                found |= settled(signs)
+        name = function.name.rpartition(".")[2]
+        good = None  # the answer that says that all is well
+        if kind and last == ("basic", "error"):
+            good = False
+        elif kind and last in ANSWERS:
+            good = not AGAINST.match(name)
+        fits = good is None or holds is None or holds is good
+        if fits:
+            found |= self.once("addresses", function, self.addresses)
         if found or not self.takes_text(function):
             return found
+        if not fits and not LOCAL.search(name):
+            return NOTHING
         if kind and any(map(open_folder, walk(function.node.body or ()))):
             return NOTHING  # what the engine sees of this test is all there is
-        name = function.name.rpartition(".")[2]
         return VAGUE if (JUDGES if kind else GIVES).search(name) else NOTHING
 
     def takes_text(self, function):
         kinds = function.signature[1] if function.signature else ()
         for one in kinds:
             one = strip(one)
-            if one in TEXT or one == ("named", "net/url.URL", ()):
+            if one in go_signs.TEXT or one == ("named", "net/url.URL", ()):
                 return True
         return False
 
-    def signs(self, function):
-        signs, ranged, loops = self.allowed(function.node.body or (), 0)
-        if not (ranged and loops) or signs & SPECIAL:
-            return NOTHING
-        found = TEXTS
-        if "/" not in signs:
-            found |= {"path-traversal", "open-redirect"}
-            if not signs & {".", ":"}:
-                found |= {"ssrf"}
-        return found
-
-    def allowed(self, body, depth):
-        """The signs that are named, whether ranges of letters are, and whether it is a
-        loop over a text."""
-        signs, ranged, loops = set(), False, False
-        for number, node in enumerate(walk(body)):
-            if number > MAX_NODES:
-                return set(), False, False
-            if isinstance(node, (go.For, go.Range)):
-                loops = True
-            elif isinstance(node, go.Binary):
-                runes = {getattr(item, "rune", None) for item in node.items} - {None}
-                if node.operator in ("<", "<=", ">", ">="):
-                    ranged = ranged or bool(runes & set("azAZ09"))
-                elif node.operator in ("==", "!="):
-                    signs |= runes
-            elif isinstance(node, go.Switch):
-                for values, _ in node.cases:
-                    signs |= {getattr(v, "rune", None) for v in values or ()} - {None}
-            elif isinstance(node, go.Call) and isinstance(node.aim, tuple) and node.aim:
-                aim = node.aim[0]
-                if aim in LETTERS:
-                    ranged = True
-                elif aim == "strings.Map":
-                    loops = True
-                elif aim in LISTS and node.args:
-                    text = self.text(node.args[0])
-                    if sum(sign.isalnum() for sign in text) > 9:
-                        ranged = True
-                        signs |= {sign for sign in text if not sign.isalnum()}
-            if depth < 2 and isinstance(node, (go.Call, go.Ident, go.Select)):
-                aim = node.aim[0] if isinstance(node.aim, tuple) and node.aim else None
-                if isinstance(aim, Func) and self.judges_sign(aim):
-                    more = self.allowed(aim.node.body or (), depth + 1)
-                    signs, ranged = signs | more[0], ranged or more[1]
-        return signs, ranged, loops
+    @staticmethod
+    def removed(function):
+        return settled(go_signs.removed(function))
 
     @staticmethod
-    def judges_sign(function):
-        kinds = function.signature[1] if function.signature else ()
-        return any(strip(k) in SIGN for k in kinds)
-
-    @staticmethod
-    def text(node):
-        if isinstance(node, (go.Ident, go.Select)) and isinstance(node.aim, Global):
-            values = node.aim.node.values
-            node = values[node.aim.index] if node.aim.index < len(values) else None
-        return node.value or "" if isinstance(node, go.Text) else ""
+    def refused(function):
+        return go_signs.refused(function)
 
     # Functions that refuse addresses of the own network
 
@@ -197,6 +157,18 @@ class Checks:
         """Whether requests of a function go through a dialer that refuses some."""
         return bool(self.once("dials", function, self.has_dialer))
 
+    @staticmethod
+    def several(function):
+        """Whether a function has more than one client, so that a dialer may belong to
+        another one than that which makes the request."""
+        clients = 0
+        for node in walk(function.node.body or ()):
+            if getattr(node, "name", "") == "DefaultClient":
+                return True
+            if isinstance(node, go.Composite):
+                clients += (strip(node.type) or ())[1:2] == ("net/http.Client",)
+        return clients > 1
+
     def has_dialer(self, function):
         makers = [function]
         if function.owner:
@@ -238,16 +210,16 @@ class Checks:
         return False
 
 
-def fixed(node):
-    """What stands for a constant of the project, otherwise the node itself."""
-    for _ in range(3):
-        aim = getattr(node, "aim", None)
-        if not isinstance(aim, Global) or not aim.node.constant:
-            break
-        if aim.index >= len(aim.node.values):
-            break
-        node = aim.node.values[aim.index]
-    return node
+def settled(signs):
+    """The rules for which a text without these signs is harmless."""
+    found = NOTHING
+    if signs and set(go_signs.SPECIAL) <= set(signs):
+        found |= TEXTS
+        if "/" in signs:
+            found |= {"path-traversal", "open-redirect"}
+            if ":" in signs and "." in signs:
+                found |= {"ssrf"}
+    return found
 
 
 def open_folder(node):
@@ -255,13 +227,11 @@ def open_folder(node):
     at its end. A name beside the folder, such as /srv/files-old, passes this test."""
     if not isinstance(node, go.Call) or node.aim != ("strings.HasPrefix",):
         return False
-    last = fixed(node.args[-1]) if node.args else None
+    last = go_signs.fixed(node.args[-1]) if node.args else None
     text = last.value or "" if isinstance(last, go.Text) else ""
     return text.startswith("/") and not text.endswith("/")
 
 
-SIGN = (("basic", "byte"), ("basic", "rune"), ("basic", "uint8"), ("basic", "int32"))
-TEXT = (("basic", "string"), *(("list", kind) for kind in SIGN))
 ANSWERS = (("basic", "bool"), ("basic", "error"))
 
 
@@ -272,20 +242,22 @@ def of(flow):
     return found
 
 
-def proves(flow, unit, kind, holds=True):
+def proves(flow, unit, kind, holds=None):
     if not unit.name:
         return NOTHING
     checks = of(flow)
     function = checks.function(unit.id[0], unit.line)
     if function is None or function.name != unit.name:
         return NOTHING
-    return checks.rules(function, kind)
+    return checks.rules(function, kind, holds)
 
 
 def excused(flow, unit, site, sink):
     """A request whose dialer looks at the address before it connects."""
-    if sink.rule != "ssrf":
-        return False
+    if sink.rule != "ssrf" or any(aim.name in GETS for aim in site.aims):
+        return False  # http.Get uses the client that all share
     checks = of(flow)
     function = checks.function(unit.id[0], site.line)
-    return function is not None and checks.dials(function)
+    return (
+        function is not None and checks.dials(function) and not checks.several(function)
+    )

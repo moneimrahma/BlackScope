@@ -93,6 +93,8 @@ NUMBERS = frozenset(("int", "float", "uuid"))
 # Between two slashes there is no slash, but there can be two dots.
 SEGMENT = "segment"
 SLASHES = frozenset(("begins with /", "does not begin with //"))
+# "/srv/files/../x" begins with the folder as well, so its two dots must be gone.
+INSIDE = frozenset(("in a folder", "without dots"))
 
 
 def wants(path, head):
@@ -1910,6 +1912,8 @@ class Flow:
         if sink.part in (TEXT, HOST) and HANDLED in clean:
             return
         if sink.rule == "path-traversal" and sink.part != FOLDER and SEGMENT in clean:
+            return
+        if sink.rule == "path-traversal" and clean >= INSIDE:
             return
         if sink.part != WHOLE and FIELDS in clean:
             return

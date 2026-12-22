@@ -468,6 +468,99 @@ class Checks(Go):
             more=textwrap.dedent(more),
         )
 
+    def test_only_the_right_answer_of_a_check_counts(self):
+        more = """
+            func plain(text string) bool {
+            \tfor _, one := range text {
+            \t\tif one < '0' || one > '9' {
+            \t\t\treturn false
+            \t\t}
+            \t}
+            \treturn true
+            }
+
+            func digits(text string) error {
+            \tfor _, one := range text {
+            \t\tswitch {
+            \t\tcase unicode.IsDigit(one), one == '-':
+            \t\tdefault:
+            \t\t\treturn errors.New("no digit")
+            \t\t}
+            \t}
+            \treturn nil
+            }
+
+            func anyLetter(text string) bool {
+            \tfor _, one := range text {
+            \t\tif unicode.IsLetter(one) {
+            \t\t\treturn true
+            \t\t}
+            \t}
+            \treturn false
+            }
+        """
+        imports, more = "errors os unicode", textwrap.dedent(more)
+        for test, sure in (
+            ("plain(name)", True),
+            ("!plain(name)", False),
+            ("digits(name) == nil", True),
+            ("digits(name) != nil", False),
+            ("anyLetter(name)", False),
+            ("!anyLetter(name)", False),
+        ):
+            with self.subTest(test):
+                expected = ("path-traversal", "found", "os.Remove")
+                self.handler(
+                    'name := r.FormValue("a")\nif TEST {\n    os.Remove(name)\n}'.replace(
+                        "TEST", test
+                    ),
+                    *(() if sure else (expected,)),
+                    imports=imports,
+                    more=more,
+                )
+
+    def test_two_dots_behind_the_name_of_a_folder(self):
+        body = """
+            name := GIVEN
+            if !strings.HasPrefix(name, "/srv/files/") {
+                return
+            }
+            os.ReadFile(name)
+        """
+        both = "os path/filepath strings"
+        for given, sure in (
+            ('r.FormValue("name")', False),
+            ('filepath.Clean(r.FormValue("name"))', True),
+        ):
+            with self.subTest(given):
+                expected = "path-traversal", "check", "os.ReadFile"
+                self.handler(
+                    body.replace("GIVEN", given),
+                    *(() if sure else (expected,)),
+                    imports=both,
+                )
+
+    def test_a_dialer_of_another_client(self):
+        more = """
+            func dial(ctx context.Context, network, address string) (net.Conn, error) {
+            \thost, _, _ := net.SplitHostPort(address)
+            \tif net.ParseIP(host).IsPrivate() {
+            \t\treturn nil, errors.New("not allowed")
+            \t}
+            \treturn (&net.Dialer{}).DialContext(ctx, network, address)
+            }
+        """
+        self.handler(
+            """
+            client := &http.Client{Transport: &http.Transport{DialContext: dial}}
+            client.Get(r.FormValue("a"))
+            http.Get(r.FormValue("b"))
+            """,
+            ("ssrf", "found", 'http.Get(r.FormValue("b"))'),
+            imports="context errors net",
+            more=textwrap.dedent(more),
+        )
+
     def test_a_dialer_that_refuses_addresses(self):
         more = """
             var client = &http.Client{Transport: &http.Transport{DialContext: dial}}
@@ -656,6 +749,50 @@ class Checks(Go):
             }
         """
         self.handler("serve(w, r)", more=textwrap.dedent(more))
+
+    def test_arguments_that_are_put_behind_the_program(self):
+        body = """
+            command := []string{"convert", "in", "out"}
+            for i := range command {
+                if i == FIRST {
+                    continue
+                }
+                command[i] = r.FormValue("name")
+            }
+            exec.Command(command[0], command[1:]...)
+        """
+        self.handler(body.replace("FIRST", "0"), imports="os/exec")
+        self.handler(
+            body.replace("FIRST", "1"),
+            ("command-injection", "found", "exec.Command"),
+            imports="os/exec",
+        )
+
+    def test_an_error_beside_a_result_speaks_for_what_was_given(self):
+        body = """
+            to := r.FormValue("to")
+            key, err := look(to)
+            if err != nil {
+                return
+            }
+            http.Redirect(w, r, to+"?key="+key, 302)
+        """
+        more = """
+            func look(to string) (string, error) {
+            \tif to != "/a" {
+            \t\treturn "", errors.New("unknown")
+            \t}
+            \treturn "key", nil
+            }
+        """
+        more = textwrap.dedent(more)
+        self.handler(body, imports="errors", more=more)
+        self.handler(
+            body.replace("err != nil", 'key == ""'),
+            ("open-redirect", "found", "http.Redirect"),
+            imports="errors",
+            more=more,
+        )
 
     def test_a_function_inside_sees_what_was_tested_before_it(self):
         body = """
@@ -1276,6 +1413,23 @@ class Access(Go):
             },
             ("missing-sign-in-check", "check", "main.go", '"/one"'),
         )
+
+    def test_a_difference_that_is_only_written_down(self):
+        text = APP.replace(
+            "ROUTES", 'r.With(auth.Required).Get("/invoices/{id}", app.anyInvoice)'
+        ).replace(
+            "    func (a *App) anyInvoice(w http.ResponseWriter, r *http.Request) {",
+            """    func (a *App) anyInvoice(w http.ResponseWriter, r *http.Request) {
+        if auth.CurrentUser(r).ID != chi.URLParam(r, "user") {
+            log.Print("somebody else")
+            LEAVE
+        }""",
+        )
+        self.check(
+            {"main.go": text.replace("LEAVE", ""), "auth/auth.go": AUTH},
+            ("missing-owner-check", "found", "main.go", 'WHERE id = $1",'),
+        )
+        self.check({"main.go": text.replace("LEAVE", "return"), "auth/auth.go": AUTH})
 
 
 if __name__ == "__main__":

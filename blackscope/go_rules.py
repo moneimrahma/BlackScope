@@ -409,7 +409,11 @@ NO_SIGNS = Clean(
     )
 )
 ENCODED = Clean(frozenset(("path-traversal", "xss", "open-redirect", "ssrf")))
+TIDY = Clean(frozenset(("without dots",)))
 CLEANERS = {
+    **dict.fromkeys(("path.Clean", "path.Join", "path/filepath.Clean"), TIDY),
+    **dict.fromkeys(("path/filepath.Join", "path/filepath.Abs"), TIDY),
+    "path/filepath.EvalSymlinks": TIDY,
     "builtin.number": NOT_INPUT,
     "path.Base": ANY_PATH,
     "path/filepath.Base": ANY_PATH,
@@ -454,6 +458,8 @@ FOR_PATHS = frozenset(("path-traversal",))
 FOR_HOSTS = frozenset(("open-redirect", "ssrf"))
 GUARDS = {
     "strings.HasPrefix>folder": Guard(frozenset(("path-traversal", "ssrf")), 0, True),
+    # Only together with "without dots", see TIDY.
+    "strings.HasPrefix>start": Guard(frozenset(("in a folder", "vague")), 0, True),
     # "/srv/files-old" begins with "/srv/files" as well.
     "strings.HasPrefix>bare": Guard(frozenset(("vague",)), 0, True),
     # Both together make sure that an address stays on this site.

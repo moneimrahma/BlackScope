@@ -295,7 +295,11 @@ def own_path(pattern):
         if some.startswith("[^"):
             fits = "/" in some and "\\\\" in some
         else:
-            fits = not re.search(r"/|\\[^wd.-]|\s|[^\\\w]-[^\]]|\w-[^\w\]]", some)
+            fits = not re.search(
+                r"/|\\[^wd.-]|\s|[^\\\w]-[^\]]|\w-[^\w\]]|"
+                r"[0-9A-Z]-[_a-z]",  # between Z and a stands a backslash
+                some,
+            )
         if fits and (not optional or behind in ("$", "\\Z")):
             found |= HOSTED
     return frozenset(found)
@@ -1356,13 +1360,19 @@ class Body:
             if self.builder.language != "python":
                 self.offer(target, value, node)
         elif isinstance(target, Group):
-            pairs = isinstance(node, Group) and len(node.items) == len(target.items)
+            pairs = (
+                isinstance(node, Group)
+                and len(node.items) == len(target.items)
+                and not any(isinstance(i, Spread) for i in (*node.items, *target.items))
+            )
             for number, item in enumerate(target.items):
                 spread = isinstance(item, Spread)
                 if self.builder.language == "python":
                     made = node
                 else:
                     made = node.items[number] if pairs else None
+                    if isinstance(node, Call) and item is target.items[-1]:
+                        made = node  # name, err := check(text) in Go
                 self.store(
                     item.value if spread else item,
                     value if spread else read(value, str(number)),

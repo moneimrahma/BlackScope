@@ -31,8 +31,8 @@ from .crypto_flow import (
     Table,
     Typed,
 )
-from .go_checks import fixed
 from .go_rules import vague
+from .go_signs import fixed
 from .go_types import BASIC, Func, Global, strip
 from .weakness_code import Aimed, Code, Compare, Logic, Not, Results
 from .weakness_names import Target
@@ -285,6 +285,7 @@ class Lower:
     def __init__(self, known, function):
         self.world, self.current = known, function
         self.pending, self.results, self.fails = [], [], []
+        self.later = set()  # local variables that are a position, but never the first
         self.once = {}  # {number of a local variable: what it was made from}
         self.page = page(function.node.body or ()) if function else None
         self.held, self.open = (
@@ -417,7 +418,11 @@ class Lower:
     def target(self, node):
         if isinstance(node, go.Ident) and node.name == "_":
             return Name(node.line, 1, "_")
-        return self.expression(node, plain=False)
+        found = self.expression(node, plain=False)
+        if isinstance(node, go.Index) and isinstance(found, Index):
+            if getattr(node.keys[0], "aim", None) in self.later:
+                found.key = Const(node.line, 1, "+1")
+        return found
 
     def _Declare(self, node):
         place = node.line, 1
@@ -484,8 +489,24 @@ class Lower:
             if len(targets) > 1:
                 first.append(Assign(*place, targets[1], entry, declares=node.declares))
         first += self.shared(t.aim for t in node.targets if isinstance(t, go.Ident))
+        if node.targets and self.leaves_first(node.targets[0], node.body):
+            self.later.add(node.targets[0].aim)
         body = [*first, *self.block(node.body)]
         return self.scoped(node.line, [Block(*place, body, loop=True)])
+
+    @staticmethod
+    def leaves_first(target, body):
+        """for i := range x { if i == 0 { continue } ... }"""
+        test = body[0].test if body and isinstance(body[0], go.If) else None
+        return (
+            isinstance(target, go.Ident)
+            and isinstance(target.aim, int)
+            and isinstance(test, go.Binary)
+            and test.operator == "=="
+            and getattr(test.items[0], "aim", None) == target.aim
+            and getattr(test.items[1], "value", None) == 0
+            and isinstance(body[0].body[-1] if body[0].body else None, go.Jump)
+        )
 
     def _Switch(self, node):
         first = [entry for part in node.first for entry in self.statement(part)]
@@ -978,8 +999,11 @@ class Lower:
         if name == "strings.HasPrefix" and len(node.args) == 2:
             if kind := self.folder(node.args[1]):
                 first = self.once.get(getattr(node.args[0], "aim", None), node.args[0])
-                if kind == "folder" and isinstance(first, go.Binary):
-                    kind = "bare"  # "/srv/files/" + "../x" begins like the folder
+                if kind == "folder" and not (
+                    isinstance(first, go.Call)
+                    and first.aim in (*RESOLVED, *((c,) for c in CLEANED))
+                ):
+                    kind = "start"  # "/srv/files/../x" begins like the folder too
                 return f"{name}>{kind}"
         if name in ("strings.HasPrefix", "strings.Contains", "strings.TrimLeft"):
             text = node.args[1].value if isinstance(node.args[-1], go.Text) else None
