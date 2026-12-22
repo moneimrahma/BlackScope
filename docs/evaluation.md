@@ -246,7 +246,10 @@ except in the row for permission and files, where the tests were not broken agai
 | Secrets written in other ways than in these cases, or encoded in an output | Only the forms in `test_findings_redaction.py`. The review above found more. |
 | How much ordinary text is lost next to a secret, if one word is left | `test_text_around_a_secret_survives` |
 | Severity, conflicts and history in Markdown, and item text in SARIF | `test_saved_examples_are_what_the_command_writes_now` |
-| Ruling 12: items once listed apart stay apart | `test_native_separated_items_stay_separate`, for shared categories and moved results. Not tested for a shared partial fingerprint. |
+| Evidence references, component or limits missing from the outputs | `test_saved_examples_are_what_the_command_writes_now` |
+| Wrong evidence checks or source claim labels in Markdown | `test_saved_examples_are_what_the_command_writes_now` |
+| Suspected duplicates missing from Markdown | `test_markdown_lists_suspected_duplicates_until_decided` |
+| Ruling 12: items once listed apart stay apart | `test_native_separated_items_stay_separate`, for shared categories and moved results. `test_items_apart_stay_apart_despite_a_later_partial_fingerprint`, for a shared partial fingerprint. |
 | Ruling 13: one fingerprint at two places | `test_one_fingerprint_twice_in_a_run_is_suspected` |
 | Ruling 14: confirming must name evidence | `test_action_requirements_and_atomic_groups` |
 | Ruling 15: work on a duplicate counts when its target is closed | `test_work_on_a_duplicate_counts_against_closing_its_target` |
@@ -254,6 +257,7 @@ except in the row for permission and files, where the tests were not broken agai
 | Ruling 17: text that may still hold a secret is flagged | Not in the commits measured here |
 | Ruling 18: the hash of the original file is not exported | `test_hashes_of_raw_input_stay_out_of_every_export` |
 | Permission, expiry, withdrawal, file limits and tampering | `test_findings.py` |
+| A file written to a fixed path outside the private folder of the run | Nothing. The full test suite also passes with such a write added to the import. |
 | Processes and connections started outside Python | Not tested |
 
 ## Not labeled

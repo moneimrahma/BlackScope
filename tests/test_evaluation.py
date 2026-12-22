@@ -361,6 +361,21 @@ class Scorer(unittest.TestCase):
             self.assertFalse(score.displayed(text, ["a \\" + text], True), text)
             self.assertFalse(score.displayed(text, [f"```\n{text}\n```"], True))
 
+    def test_display_text_that_ends_its_own_code(self):
+        span, fence = "x` <img src=x>", "a\n~~~\n# Closed"
+        for text, document, works in (
+            (span, f"`{span}", True),
+            (span, f"``{span}``", False),
+            (fence, f"~~~\n{fence}", True),
+            (fence, f"~~~~\n{fence}\n~~~~", False),
+            ("a` [b](c)", "`a` [b](c)", True),
+            ("[b](c)", "\\[b](c)", False),
+            ("<b>\n<i>", "\\<b>\n<i>", True),
+            ("<b>\nc", "\\<b>\nc", False),
+        ):
+            with self.subTest(document=document):
+                self.assertIs(score.displayed(text, [document], True), works)
+
     def test_record_is_matched_whole(self):
         for stored, found in (
             ('{"id": "rec-10"}', False),
