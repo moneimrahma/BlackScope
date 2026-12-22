@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 from blackscope import crypto_recommend, weakness_brief, weakness_scan
 from blackscope.weakness import FACTS, RULES, SEVERITIES, Step, Weakness
 from blackscope.weakness_advice import ADVICE
+from blackscope.weakness_fix import RAW_BODY, WAYS, in_framework
 from blackscope.weakness_recommend import (
     BUILT_ON,
     BY_API,
@@ -34,6 +35,27 @@ from blackscope.weakness_recommend import (
 )
 
 SITE = "https://www.example.com"
+CLOSED = (
+    "0.0.0.0",
+    "10.0.0.1",
+    "100.64.0.1",
+    "127.0.0.1",
+    "169.254.169.254",
+    "172.16.0.1",
+    "192.88.99.1",
+    "192.168.0.1",
+    "224.0.0.1",
+    "255.255.255.255",
+    "::",
+    "::1",
+    "::ffff:127.0.0.1",
+    "64:ff9b::a00:1",
+    "2001:db8::1",
+    "2002:7f00:1::1",
+    "3fff::1",
+    "fd00::1",
+    "fe80::1",
+)
 # These hold no code of an app, or need no library of its language.
 FILES_ONLY = {
     "keep-secret-on-server",
@@ -129,6 +151,7 @@ class TableTests(unittest.TestCase):
         for table in EVERY:
             for topic in table.values():
                 used |= {s for fix in topic.values() for s in fix.sources}
+        used |= {source for _, source in RAW_BODY.values()}
         self.assertEqual(set(SOURCES), used)
         addresses = [url for _, url in SOURCES.values()]
         self.assertEqual(len(addresses), len(set(addresses)))
@@ -441,7 +464,7 @@ class RecommendTests(unittest.TestCase):
         only = recommend(found)[0][0]
         self.assertEqual([found[1]["id"]], only["check_items"])
         self.assertIn("1 of them needs an answer from you first.", only["found"])
-        self.assertTrue(only["first_step"].startswith("For each place under TO CHECK"))
+        self.assertTrue(only["first_step"].startswith("Where a place has a question"))
 
     def test_test_code_counts_only_for_secrets(self):
         path = "tests/test_app.py"
@@ -464,6 +487,66 @@ class RecommendTests(unittest.TestCase):
         )
         shown = recommend([one(rule, api="webhook-not-verified", language="go")])[0]
         self.assertEqual(["Go"], [e["for"] for e in shown[0]["examples"]])
+
+    def test_the_only_framework_of_the_project_counts_if_a_file_names_none(self):
+        cookie = weakness("unsafe-cookie-or-cors", path="app.js", cwe=614)
+        text = weakness("xss", path="page.js", api="somelib.html")
+        routes = [
+            weakness("missing-sign-in-check", path=f"{name}.ts", framework=name)
+            for name in ("Express", "Next.js")
+        ]
+
+        def shown(*found):
+            return {
+                r["class"]: [e["for"] for e in r["examples"]]
+                for r in recommend(entries(*found))[0]
+            }
+
+        one_only = shown(cookie, text, routes[0])
+        self.assertEqual(
+            ["Express", "express-session"], one_only["unsafe-cookie-or-cors"]
+        )
+        self.assertEqual(["JavaScript and TypeScript"], one_only["xss"])
+        for found in ((cookie, *routes), (cookie,)):
+            self.assertEqual(
+                ["JavaScript and TypeScript"], shown(*found)["unsafe-cookie-or-cors"]
+            )
+
+    def test_an_example_answers_in_the_way_of_the_framework(self):
+        rule = "client-decides"
+        for framework, heading, answer in (
+            ("express", "Express", "res.status(400).json("),
+            ("fastify", "Fastify", "reply.code(400).send("),
+            ("hono", "Hono", "return c.json({ error: 'Unknown product' }, 400);"),
+            ("nestjs", "NestJS", "throw new HttpException("),
+            ("next", "JavaScript and TypeScript", "Response.json("),
+        ):
+            found = one(rule, path="a.js", cwe=602, framework=framework)
+            (shown,) = recommend([found])[0][0]["examples"]
+            self.assertEqual(heading, shown["for"])
+            self.assertIn(answer, shown["code"])
+        (shown,) = advised(rule, path="a.js", cwe=602)["examples"]
+        self.assertIn("in Express for example", shown["text"])
+        found = one(rule, path="a.py", cwe=602, framework="fastapi")
+        (shown,) = recommend([found])[0][0]["examples"]
+        self.assertIn("raise HTTPException(status_code=400)", shown["code"])
+
+    def test_no_example_mixes_the_answers_of_two_frameworks(self):
+        foreign = re.compile(
+            r"\bResponse\.json|new Response\(|request\.headers\.get|request\.text\("
+        )
+        flask = re.compile(r"\babort\(")
+        for framework in WAYS:
+            for table, words in (("javascript", foreign), ("python", flask)):
+                if framework not in str(TABLES[table]):
+                    continue
+                for topic, keys in TABLES[table].items():
+                    for key in {table, framework, "prisma", "stripe", "svix"} & {*keys}:
+                        shown = in_framework(keys[key], framework).code
+                        if "// Express" in shown or framework == "flask":
+                            continue
+                        with self.subTest(topic=topic, key=key, framework=framework):
+                            self.assertNotRegex(shown, words)
 
     def test_each_package_is_a_recommendation_of_its_own(self):
         rule = "known-vulnerable-dependency"
@@ -629,6 +712,34 @@ class PythonExampleTests(unittest.TestCase):
         ):
             self.assertEqual(SITE + "/", local(target), target)
 
+    def test_a_hook_calls_only_public_addresses(self):
+        text = code("limit-addresses-the-server-calls", "any-address")
+        self.assertIn("lookup: publicLookup", text)
+        text = TABLES["python"]["limit-addresses-the-server-calls"]["any-address"].code
+        call = run(text)["call_hook"]
+        for address in CLOSED:
+            answer = [(None, None, None, "", (address, 443))]
+            public = (None, None, None, "", ("8.8.8.8", 443))
+            for found in (answer, [public, *answer], []):
+                with (
+                    patch("socket.getaddrinfo", return_value=found),
+                    patch("socket.create_connection") as connected,
+                    self.assertRaises(ValueError, msg=address),
+                ):
+                    call("https://hooks.example.com/", {})
+                connected.assert_not_called()
+        with (
+            patch("socket.getaddrinfo", return_value=[public]),
+            patch("socket.create_connection", side_effect=TimeoutError) as connected,
+            self.assertRaises(TimeoutError),
+        ):
+            call("https://hooks.example.com/", {})
+        connected.assert_called_once_with(("8.8.8.8", 443), 5)
+        with patch("socket.getaddrinfo", side_effect=AssertionError):
+            for address in ("http://hooks.example.com/", "https://a.example.com:22/"):
+                with self.assertRaises(ValueError):
+                    call(address, {})
+
     def test_paths_stay_in_the_folder(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
@@ -713,6 +824,27 @@ class JavaScriptExampleTests(unittest.TestCase):
         )
         self.assertEqual(SITE + "/settings?a=1", shown[0])
         self.assertEqual({SITE}, {"/".join(url.split("/")[:3]) for url in shown})
+
+    def test_a_missing_target_leads_to_the_start(self):
+        shown = self.node(
+            code("limit-redirect-targets", "javascript")
+            + "\nconsole.log(JSON.stringify([undefined, null, ''].map(localTarget)));"
+        )
+        self.assertEqual({SITE + "/"}, set(shown))
+
+    def test_a_hook_calls_only_public_addresses(self):
+        public = ["8.8.8.8", "172.32.0.1", "2606:4700::1111"]
+        shown = self.node(
+            code("limit-addresses-the-server-calls", "any-address").replace(
+                "export ", ""
+            )
+            + f"\nconst tried = {json.dumps([*CLOSED, *public])}.filter(isPublic);"
+            + "\nconst urls = ['http://a.example.com', 'https://a.example.com:22',"
+            + " 'https://127.0.0.1', 'https://0x7f.1', 'https://[::1]', 'https://localhost'];"
+            + "\nfor (const url of urls) tried.push(await callHook(url, {}).catch((e) => e.message));"
+            + "\nconsole.log(JSON.stringify(tried));"
+        )
+        self.assertEqual(public + ["Not allowed"] * 6, shown)
 
     def test_paths_stay_in_the_folder(self):
         names = ["a.txt", "", "..", "../a", "../files-private/a", "/etc/passwd"]

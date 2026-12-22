@@ -20,8 +20,8 @@ from .weakness_java_rules import BODY, FIELD, QUERY
 
 NAME = "java-access"
 SECONDS = 25
-MAX_UNITS = 250
-MAX_DEEP = 9
+MAX_UNITS = 600
+MAX_DEEP = 20
 STORES = frozenset(
     "JpaRepository CrudRepository PagingAndSortingRepository ListCrudRepository "
     "ListPagingAndSortingRepository MongoRepository ReactiveMongoRepository "
@@ -70,7 +70,8 @@ FILTERS = frozenset(
 )
 
 ROLES = re.compile(
-    r"(?i)role|perm(?!it)|admin|owner|authorit|access(?!log)|privilege|\bscope|haspri"
+    r"(?i)role|perm(?!it)|admin|owner|(?<!copy)right|authorit|access(?!log)|"
+    r"privilege|\bscope|haspri"
 )
 SIGNS = re.compile(r"(?i)login|logon|sign_?in|signed|auth|token|secured|subject|user")
 MARKS_ROLE = frozenset(
@@ -83,6 +84,10 @@ MARKS_SIGNED = frozenset(
 MARKS_OPEN = re.compile(
     r"(?i)anon|permitall|ignore(?:auth|token|login|security|url)|passtoken|noauth|"
     r"no(?:t)?login|public|saignore|skipauth|nottoken|notoken|requiresguest"
+)
+# A setting that turns the check of an annotation off, as in @Limit(login = false).
+ASKING = re.compile(
+    r"(?i)limit|login|auth|sign|need|required?|check|valid|enable|value"
 )
 MARKS_ELSE = re.compile(r"(?i)api|operation|swagger|log$|syslog|json|table|entity")
 SELF = re.compile(
@@ -129,7 +134,8 @@ class Look:
 
     def __init__(self):
         self.operations, self.seen = {}, set()
-        self.identity = self.role = self.verified = False
+        self.identity = self.role = self.verified = self.cut = False
+        self.signed = False  # an annotation asks for a sign-in, and for no more
 
 
 class Finder:
@@ -204,6 +210,10 @@ class Finder:
                     if any(not u.open for u in own):
                         continue
                     model = self.store(kind[1:])
+                    if model is None and own and given and self.elsewhere(kind[1:]):
+                        # Reading is too common to say that it reaches stored records.
+                        if any(k in (DELETE, UPDATE) for k in self.does(name)):
+                            model = access.model(last(kind[2]))
                     if model is not None:
                         yield from self.record(name, model, site, given, method)
                 elif kind[0] == "name" and last(kind[1]) in MANAGERS and site.args:
@@ -224,12 +234,36 @@ class Finder:
                         place = Place(unit.id[0], site.line, site.column)
                         table = access.model(found[2].rpartition(".")[2])
                         yield Operation(kind, table, place, "id" in given)
-            if name == "transferTo":
+            if name == "transferTo" and self.uploads(unit, base, path[:-1], site):
                 place = Place(unit.id[0], site.line, site.column)
                 yield Operation(FILE, "", place)
 
+    @staticmethod
+    def does(name):
+        return (kind for kind, wanted in KINDS if wanted.match(name))
+
+    def elsewhere(self, kind):
+        """Whether an interface has nothing in the project that does its work."""
+        shape = self.space.shape(kind)
+        if shape is None or shape.kind != "interface" or self.space.subs(kind):
+            return False
+        return not any("Client" in name for name, _ in shape.marks)
+
+    def uploads(self, unit, base, path, site):
+        """Whether transferTo writes a file here. A stream has a method of that name."""
+        for value, _ in site.args:
+            for _, held, *_ in value:
+                if held[0] == "call" and "Stream" in self.called(
+                    self.calls.units[held[1]].sites[held[2]]
+                ):
+                    return False
+        kinds = [
+            last(k[1]) for k in self.calls.kinds(unit, base, path) if k[0] == "name"
+        ]
+        return not kinds or any(re.search("File|Part|upload", name) for name in kinds)
+
     def record(self, name, model, site, given, method):
-        kind = next((k for k, wanted in KINDS if wanted.match(name)), None)
+        kind = next(self.does(name), None)
         if kind is None or re.match(r"(?i)\w*count(?:$|By)|exist", name):
             return
         if kind == CREATE and method in ("PUT", "PATCH"):
@@ -312,7 +346,10 @@ class Finder:
 
     def look(self, unit, params, method, found, deep=0):
         key = unit.id, frozenset(params.items())
-        if key in found.seen or len(found.seen) > MAX_UNITS or deep > MAX_DEEP:
+        if key in found.seen:
+            return
+        if len(found.seen) > MAX_UNITS or deep > MAX_DEEP:
+            found.cut = True
             return
         found.seen.add(key)
         self.marks(unit.notes, found)
@@ -378,7 +415,7 @@ class Finder:
         """What annotations of a method behind the route say."""
         kind = marked(marks)
         found.role |= kind == ROLE
-        found.identity |= kind == SIGNED
+        found.signed |= kind == SIGNED
 
     def route(self, one):
         unit = one.unit
@@ -408,6 +445,8 @@ class Finder:
             elif ID.fullmatch(name) and one.framework != SERVLET:
                 params[number] = "id"
         self.look(unit, params, one.method, look)
+        if look.cut:
+            self.project.partial(unit.id[0], COMPLEX)
         known = False
         for number, name in enumerate(unit.params):
             kind = last(unit.types.get(number, ("",))[0])
@@ -417,7 +456,8 @@ class Finder:
                 look.identity = look.identity or self.uses(unit, number)
         facts.operations = [*look.operations.values()]
         facts.role = said == ROLE or gate == ROLE or look.role
-        facts.signed = facts.role or look.identity or known or SIGNED in (said, gate)
+        facts.signed = facts.role or look.identity or look.signed or known
+        facts.signed = facts.signed or SIGNED in (said, gate)
         facts.owner = look.identity
         facts.verified = look.verified
         facts.unsure = UNSURE in (said, gate)
@@ -443,7 +483,10 @@ def marked(marks):
             found = SIGNED
         elif MARKS_ELSE.search(name):
             continue
-        elif ROLES.search(name):
+        elif ROLES.search(name) or any(ROLES.search(key) for key in values):
+            flags = [some[0] for some in values.values() if len(some) == 1]
+            if flags and all(flag is False for flag in flags):
+                return OPEN if any(map(ASKING.search, values)) else SIGNED
             return ROLE
         elif SIGNS.search(name) and not name.endswith(("Mapping", "Param")):
             found = SIGNED

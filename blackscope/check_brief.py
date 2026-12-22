@@ -1,6 +1,6 @@
 """Join the fix briefs of both parts of a check. brief.txt is the whole plan."""
 
-from . import check_report, crypto_brief, crypto_report, weakness_brief
+from . import check_report, crypto_brief, weakness_brief
 from .guidance import many
 
 LINE = "=" * 72
@@ -11,13 +11,18 @@ MOST_FILES = 100
 
 def _head(report, steps):
     text = "FIX PLAN\n\n" + weakness_brief.LIMITS
-    text += f"\n{crypto_report.coverage(report)}\n"
+    text += f"\n{check_report.coverage(report)}\n"
     text += "".join(f"- {line}\n" for line in check_report.unread(report))
     if steps:
         text += "\nORDER OF THE WORK\nDo one step, report, and wait before the next.\n"
+        text += "Each step also has a file of its own, which is easier to hand over.\n"
+        names = [one["id"] for one in report["recommendations"]]
         text += "".join(
-            f"{number}. {title} ({severity})\n"
-            for number, (title, severity, _) in enumerate(steps, 1)
+            f"{number}. {title} ({severity})"
+            + (f", brief-{name}.txt\n" if number <= MOST_FILES else "\n")
+            for number, (name, (title, severity, _)) in enumerate(
+                zip(names, steps, strict=True), 1
+            )
         )
         text += "After these comes the cryptography, at the end of this text.\n"
     return text
@@ -33,11 +38,12 @@ def briefs(report):
         plan.append(weakness_brief.RULES)
     updates = 0
     for number, (title, severity, task) in enumerate(steps, 1):
-        name = report["recommendations"][number - 1]["id"]
-        if name.startswith(check_report.UPDATE):
+        one = report["recommendations"][number - 1]
+        if one["id"].startswith(check_report.UPDATE):
             updates += 1
             if updates > UPDATES:
-                task = "Work as in the steps for other packages. The places are in the report."
+                task = "Work as in the steps for other packages.\n\n"
+                task += weakness_brief.update(one, report)
         plan.append(f"===== STEP {number} ({severity}): {title} =====\n\n{task}\n")
     if steps:
         plan.append(weakness_brief.DONE)

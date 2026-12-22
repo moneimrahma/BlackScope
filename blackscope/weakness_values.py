@@ -713,7 +713,7 @@ class Lowering:
             name = self.key(target, state, outer) or "*"
             key = (
                 self.read(target.key, state, outer)
-                if name == "*" and target.key
+                if name == "*" and isinstance(target, Index)
                 else None
             )
             base = self.read(target.base, state, outer)
