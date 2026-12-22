@@ -7,7 +7,8 @@ this with 0.2.0.dev0 (`5dd6e10`).
 
 **Added**
 
-- [Findings from elsewhere](docs/findings.md): import SARIF or JSON, redact, find
+- [Findings from elsewhere](docs/findings.md): import SARIF or JSON, remove
+  listed secret formats, flag text that may still hold a secret, find
   duplicates, record decisions, fixes and closure by another reviewer, and export.
   Findings records made by earlier development builds that hold no import are refused.
   Delete them and start again.

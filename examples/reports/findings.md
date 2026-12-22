@@ -168,4 +168,4 @@ History:
 - Closure records a decision under a second name. It does not prove that a fix works or that two people were involved.
 - An item missing from a later file is not present in that file. It is not fixed.
 - The history detects accidental or partial changes. It is not tamper proof.
-- Redaction does not recognize personal names, postal addresses, free-form confidential facts, encoded secrets or secrets described in prose.
+- Redaction removes only the secret formats that docs/findings.md lists. It does not recognize personal names, postal addresses, confidential facts or encoded secrets. Other secrets can remain, also in items that are not marked.

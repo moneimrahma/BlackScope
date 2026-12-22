@@ -29,7 +29,7 @@ Each command starts, reads or writes files under `~/.blackscope`, and exits.
 | Second check of every observation before use | `reviewer` |
 | Report wording, advice and teaching draft | `guidance`, `reporting` |
 | `findings` commands | `findings_cli` |
-| Read SARIF or JSON, remove secrets | `findings_import`, `findings_redact` |
+| Read SARIF or JSON, remove secrets | `findings_import`, `findings_redact`, `findings_words` |
 | Duplicates, evidence checks, states | `findings_dedup`, `findings_checks`, `findings_state` |
 | Findings history and exports | `findings_store`, `findings_export` |
 | Suggestions by fixed rules, output | `findings_triage`, `findings_suggest` |
@@ -70,7 +70,8 @@ Each rule below was broken on purpose, one at a time. The named test then failed
 | Deletion matches the inspected inventory | `retention.delete` | `test_retention`: `test_confirmation_binds_one_current_inventory` |
 | `--unverified` covers only your own recognized files | `retention.unverified` | `test_cli`: `test_unverified_never_covers_the_wrong_record_or_unsafe_files` |
 | No file that names another record is deleted | `recovery.names_record` | `test_cli`: `test_unverified_refuses_when_any_file_names_another_record`; `test_recovery`: `test_recovery_never_removes_evidence_of_another_record` |
-| Imported text is redacted before it is stored | `findings_redact` | `test_findings`: `test_no_supported_class_survives_in_any_field` |
+| Imported text is redacted before it is stored | `findings_redact` | `test_findings`: `test_no_supported_class_survives_in_any_field`<br>`test_findings_redaction`: `test_every_listed_format_is_removed` |
+| Text that may still hold a secret is pointed out and never called clean | `findings_redact.possible_secret` | `test_findings_redaction`: `test_flag_is_shown_everywhere_and_changes_no_state` |
 | Only the documented state changes are possible | `findings_state.TRANSITIONS` | `test_findings`: `test_every_transition_and_every_refusal` |
 | Closing needs another name and new evidence | `findings_state` | `test_findings`: `test_example_from_import_to_independent_closure` |
 | Values that redaction made equal are never merged | `findings_dedup` | `test_findings_matching`: `test_redacted_matches_are_at_most_suspected` |

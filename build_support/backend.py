@@ -38,6 +38,7 @@ MODULES = {
         "findings_store",
         "findings_suggest",
         "findings_triage",
+        "findings_words",
         "guidance",
         "interpretation",
         "laboratory",

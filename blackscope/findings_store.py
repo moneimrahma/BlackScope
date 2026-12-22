@@ -8,6 +8,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from . import stopping, workflow
+from .findings_checks import may_hold_secret
 from .findings_dedup import Matcher
 from .findings_import import MAX_BYTES, read
 from .findings_state import INCONSISTENT, Record, attest
@@ -278,6 +279,9 @@ def summarize_import(record, entry):
         "exact_duplicates": len(items) - len(unique),
         "not_present_in_this_file": missing,
         "redactions": entry["redactions"],
+        "possible_secrets": sorted(
+            key for key in unique if may_hold_secret(record.items[key])
+        ),
         "ignored": entry["ignored"],
         "items": items,
     }
