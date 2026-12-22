@@ -42,6 +42,7 @@ class Express(Flow):
             head=head,
         )
 
+    @patch.object(weakness_flow, "ASKS_UNSEEN", True)
     def test_text_for_a_database_that_nobody_knows(self):
         self.handler(
             "db.sequelize.query(`SELECT * FROM a WHERE id = '${req.query.a}'`)\n"
@@ -405,13 +406,13 @@ class Express(Flow):
 
     def test_a_raw_answer_without_a_type_is_a_question(self):
         text = (
-            "require('http').createServer((req, res) => {\n"
-            "  const { a } = require('url').parse(req.url, true).query\n"
-            "  if (a) return res.end(a)\n"
-            "  res.end(`<p>${req.url}`)\n})\n"
+            "const http = require('http')\nhttp.createServer((req, res) => {\n"
+            "  const a = new URL(req.url, 'http://a.example').searchParams.get('a')\n"
+            "  if (req.headers.raw) return res.end(a)\n"
+            "  res.end(`<p>${a}`)\n})\n"
         )
         found_here = [(e["certainty"], e["line"]) for e in found({"a.js": text})]
-        self.assertEqual(sorted(found_here), [("check", 3), ("found", 4)])
+        self.assertEqual(sorted(found_here), [("check", 4), ("found", 5)])
 
     def test_a_hash_stays_on_the_page(self):
         self.check(

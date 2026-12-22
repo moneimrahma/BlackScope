@@ -1084,16 +1084,114 @@ class HeaderTests(unittest.TestCase):
             "    runAsNonRoot: %s\n  containers:\n    - image: shop/a:1\n"
         )
         data = "services:\n  a:\n    image: postgres:17\n    user: '1000'\n"
+        example = (
+            "apiVersion: v1\nkind: ConfigMap\ndata:\n  a: |\n    runAsNonRoot: true\n"
+        )
         for path, text, certainty in (
-            ("compose.yml", compose % "'1000:1000'", "check"),
+            ("compose.yml", compose % "'1000:1000'", None),
             ("compose.yml", data, "found"),
-            ("k8s/a.yaml", pod % "true", "check"),
+            ("a/compose.yml", compose.replace(".", "..") % "app", None),
+            ("compose.yml", compose.replace(".", "worker") % "app", "check"),
+            ("compose.yml", data.replace("postgres", "shop/a"), "check"),
+            ("compose.yml", compose % "root", "found"),
+            ("e2e/compose.yml", compose.replace(".", "..") % "app", "found"),
+            ("k8s/a.yaml", example, "found"),
+            ("chart/a.yaml", "{{ if .a }}\n  runAsNonRoot: true\n{{ end }}", "check"),
+            ("k8s/a.yaml", pod % "true", None),
             ("k8s/a.yaml", pod % "false", "found"),
+            ("chart/values.yaml", "securityContext:\n  runAsUser: 1001\n", None),
+            ("chart/values.yaml", "securityContext:\n  runAsUser: 0\n", "found"),
+            ("heroku.yml", "build:\n  docker:\n    web: Dockerfile\n", None),
+            ("aws/task-definition.json", '{"user": "1000:1000"}', None),
+            ("aws/task-definition.json", '{"user": "0"}', "found"),
         ):
             files = {"Dockerfile": image, path: text}
+            expected = {(1, "runs-as-root", certainty)} if certainty else set()
+            self.assertEqual(results(files), expected, (path, text))
+
+    def test_images_that_are_known_to_run_as_root(self):
+        run = '\nCMD ["node", "a.js"]\n'
+        for image in (
+            "mcr.microsoft.com/playwright:v1.56.0-noble",
+            "mcr.microsoft.com/playwright/python:v1.56.0",
+            "mcr.microsoft.com/dotnet/aspnet:10.0",
+            "public.ecr.aws/docker/library/python:3.13-slim",
+            "oven/bun:1-alpine",
+            "Node@sha256:" + "a" * 64,
+            "ubuntu",
+        ):
+            found = {(1, "runs-as-root", "found")}
+            self.assertEqual(results({"Dockerfile": f"FROM {image}{run}"}), found)
+            self.assertEqual(results({"Dockerfile": f"FROM {image}\n"}), set())
+        for image in (
+            "mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled",
+            "gcr.io/distroless/nodejs22",
+            "oven/bun:distroless",
+            "nginxinc/nginx-unprivileged:1",
+            "bitnami/node:22",
+            "dhi.io/node:22",
+            "shop.example/node:22",
+            "php:8.4-apache",
+            "node:$VERSION",
+        ):
+            self.assertEqual(results({"Dockerfile": f"FROM {image}{run}"}), set())
+        for command in ("nginx -g 'daemon off;'", "supervisord -n", "uwsgi --uid 5 a"):
             self.assertEqual(
-                results(files), {(1, "runs-as-root", certainty)}, (path, text)
+                results({"Dockerfile": f"FROM debian:13\nCMD {command}\n"}), set()
             )
+
+    def test_a_start_script_can_change_the_user(self):
+        image = 'FROM node:22\nENTRYPOINT ["/app/start.sh"]\n'
+        for script, certainty in (
+            ("#!/bin/sh\n# no gosu here\nexec node a.js\n", "found"),
+            ('exec gosu node "$@"\n', None),
+            ("su node -c 'node a.js'\n", None),
+            (". ./more.sh\nnode a.js\n", "check"),
+            ("exec env ./worker.sh\n", "check"),
+            ("chromium --user-data-dir=/tmp/a\n", "found"),
+            ("supervisord -n\n", "check"),
+        ):
+            files = {"Dockerfile": image, "docker/start.sh": script}
+            expected = {(1, "runs-as-root", certainty)} if certainty else set()
+            self.assertEqual(results(files), expected, script)
+
+        files = {
+            "Dockerfile": image,
+            "live/start.sh": "node a.js\n",
+            "tools/start.sh": "su node\n",
+        }
+        self.assertEqual(results(files), {(1, "runs-as-root", "check")})
+
+    def test_a_user_belongs_to_one_image(self):
+        image = 'FROM node:22\nCMD ["node", "a.js"]\n'
+        compose = (
+            "services:\n  a:\n    build: ./web\n  b:\n    user: '1000'\n"
+            "    build:\n      context: jobs\n      dockerfile: b.Dockerfile\n"
+        )
+        files = {
+            "web/Dockerfile": image,
+            "jobs/b.Dockerfile": image,
+            "compose.yml": compose,
+        }
+        (one,) = look(files)[0]
+        self.assertEqual(
+            (one.path, one.certainty, one.steps), ("web/Dockerfile", "found", ())
+        )
+
+        both = "services:\n  a:\n    build: .\n  b:\n    build: .\n    user: app\n"
+        self.assertEqual(
+            results({"Dockerfile": image, "compose.yml": both}),
+            {(1, "runs-as-root", "found")},
+        )
+
+    def test_root_is_said_once(self):
+        image = 'FROM node:22\nCMD ["node", "a.js"]\n'
+        other = 'FROM node:22\nENTRYPOINT ["/entrypoint.sh"]\n'
+        (one,) = look(
+            {"a/Dockerfile": image, "b/Dockerfile": image, "Dockerfile": other}
+        )[0]
+        self.assertEqual((one.path, one.certainty), ("a/Dockerfile", "found"))
+        self.assertEqual([step.path for step in one.steps], ["b/Dockerfile"])
 
     def test_apps_and_what_is_none(self):
         name = "no-frame-rule"

@@ -11,7 +11,6 @@ PLACES = {
 REASONS = {
     "hardening": "This alone gives nobody access. It makes another mistake worse.",
     "sign-in-maybe": "Some names look like a sign-in. Without accounts there is little to steal.",
-    "base-unknown": "The base image can set a user of its own.",
     "version-unknown": "New versions of actions/checkout refuse this. Which one runs here is not known.",
     "second-mistake": "A stranger first needs a way into the container.",
     "page-breaks-out": "A page first has to break the browser, and nothing else holds it then.",
@@ -69,7 +68,7 @@ KINDS = {
         250,
         "docker.user",
         "The program in the container runs as root.",
-        "Does the base image or the start script change to another user?",
+        "Does the start script change to another user?",
     ),
     "secret-in-image": Kind(
         "unsafe-container",
