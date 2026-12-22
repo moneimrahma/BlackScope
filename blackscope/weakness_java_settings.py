@@ -57,6 +57,7 @@ NUMBERS = re.compile(r"(?:^|\.)RandomUtils\.next\w*$")
 # What one of these is given is a password.
 HASHES = re.compile(r"(?i)pass\w*encoder|bcrypt|argon2|scrypt|pbkdf2")
 HASHING = frozenset("encode hashpw hash hashToString".split())
+DRAWS = re.compile(r"(?i)captcha|image|graphics|drawString")
 NEXT = re.compile(r"next[A-Z]\w*|ints|doubles|longs")
 TRUSTING = {
     "NoopHostnameVerifier": "hostname",
@@ -78,6 +79,7 @@ CERTIFICATE = (
 )
 HOSTNAME = "The name in the certificate is not compared with the server"
 OLD = "Does this version of Commons Lang use SecureRandom here? Older ones do not."
+USES = "Is this class used, and does no setting have to switch it on first?"
 SWITCH = "Is this only switched on for tests or for systems on the same machine?"
 PICTURE = "Is this only for a picture that keeps programs away, and not for a sign-in?"
 NAMED = (
@@ -162,9 +164,13 @@ class Random:
         for name, typed in method.parameters:
             self.kinds[name] = None  # the caller can hand over a secure one
         self.weak = {}  # {name: (api, question)}
-        self.seen = False
+        self.seen = self.pictures = False
 
     def run(self):
+        self.pictures = any(
+            isinstance(node, Call) and DRAWS.search(dotted(node.func) or "")
+            for node in walk(self.method.body)
+        )
         for _ in range(2):  # a loop can use what is set further down
             for node in walk(self.method.body):
                 self.look(node)
@@ -305,7 +311,8 @@ class Random:
             return
         self.seen = True
         api, question = source
-        if question in (None, NAMED) and "captcha" in (name + self.home).lower():
+        picture = self.pictures or "captcha" in (name + self.home).lower()
+        if question in (None, NAMED) and picture:
             question = PICTURE
         column = max(1, node.column or 1)
         row = "weak-random", self.line(node), column, api, question, RANDOM
@@ -331,13 +338,13 @@ def _trusting(kind, found):
         if checks and all(_empty(m) for m in checks):
             line = checks[0].line or line
             row = "unsafe-transport", line, column, "java.X509TrustManager"
-            found.spots.append((*row, None, CERTIFICATE))
+            found.spots.append((*row, USES, CERTIFICATE))
     if above & {"HostnameVerifier", "X509HostnameVerifier"}:
         checks = [m for m in methods if m.name == "verify"]
         if checks and all(_accepts(m) for m in checks):
             line = checks[0].line or line
             row = "unsafe-transport", line, column, "java.HostnameVerifier"
-            found.spots.append((*row, None, HOSTNAME))
+            found.spots.append((*row, USES, HOSTNAME))
 
 
 def _accepts(method):
