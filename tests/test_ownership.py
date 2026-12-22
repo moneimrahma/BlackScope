@@ -4,8 +4,10 @@ import io
 import json
 import re
 from contextlib import redirect_stderr
+from unittest.mock import patch
 
 from blackscope import cli, crypto_store, recovery
+from blackscope.policy import encode
 from tests.test_findings import EXAMPLES, native
 from tests.test_recovery import FLAGS, Store
 
@@ -184,6 +186,18 @@ class Ownership(Store):
                             with self.assertRaises(recovery.Foreign, msg=name):
                                 recovery.names_record(stream, name, UNKNOWN)
                             recovery.names_record(io.BytesIO(found), name, key)
+
+    def test_a_scan_of_0_4_may_name_the_record_with_results_of_opengrep(self):
+        own, other = "a" * 32, "b" * 32
+        text = {"general": {"record_id": other}, "record_id": own}
+        for padding in range(0, 600, 7):
+            data = encode(text | {"a": "x" * padding})
+            with patch.object(recovery, "CHUNK", 300):
+                stream = io.BytesIO(data)
+                self.assertTrue(recovery.names_record(stream, crypto_store.REPORT, own))
+                for name, key in ((crypto_store.REPORT, other), ("notes.json", own)):
+                    with self.assertRaises(recovery.Foreign):
+                        recovery.names_record(io.BytesIO(data), name, key)
 
     def test_review_file_under_another_name_is_never_deleted_or_replaced(self):
         review = self.files(self.review())

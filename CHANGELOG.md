@@ -24,6 +24,11 @@ the newest one with 0.2.0.dev0 (`5dd6e10`).
 - Running Opengrep, with `--general-rules`, `--scanner` and `--no-general`. Its results in
   records of 0.4 can still be read, exported and deleted.
 
+**Fixed**
+
+- A code scan of 0.4 that holds results of Opengrep can be inspected and deleted. Version 0.4
+  itself refused, because its report also names the findings record with those results.
+
 ## Unreleased · 0.4.0.dev0
 
 **Added**
