@@ -67,6 +67,8 @@ This page lists the important limits in one place. Each links to the detail.
 - Recovery covers stopped processes, not power loss or disk faults.
 - A receipt completed by recovery cannot show changes made before the recovery.
 - Files that BlackScope does not recognize block recovery and deletion.
+- `receipt.json` and `education.md` hold no record ID. If they come from another
+  record, `--unverified` cannot notice.
 
 ## Systems
 
