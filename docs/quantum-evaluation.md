@@ -2,7 +2,20 @@
 
 This measures how well a scan finds cryptography in source code, certificates and
 settings, and whether it recommends the right kind of replacement. It says
-nothing about other vulnerabilities. **No scan has been scored yet.**
+nothing about other vulnerabilities.
+
+## Results
+
+**No scan has been scored yet.** The first run on the held-out set will be reported
+here as the first scoring on it, **not** as proof that it was blind:
+
+- The held-out files were pushed to the shared repository before the scanner was
+  finished. A plain `git fetch` copied them into the Git store of at least two
+  threads that build the scanner, one of them twice. One of these copies was made
+  before there was a rule against it.
+- Both threads report that they opened and checked out nothing, and that they
+  removed the reference. That is their own statement. It was not checked here.
+- The set was protected by a rule, not by access control.
 
 The labels follow the scan contract, version 1.1 (its SHA-256 is in every label
 file). They were written without reading the scanner, its tests or its reports.
@@ -40,8 +53,8 @@ nesting, odd encodings and links that leave the folder.
 [`evaluation/quantum/held-out.sha256`](../evaluation/quantum/held-out.sha256) has the
 SHA-256 values of the held-out set. The scorer refuses other files. The labels do
 not change. A mistake is listed here as an erratum, with the score before and after.
-None so far. Whoever builds the scanner must not open the held-out folder. It is in
-the repository, so this is a rule and not a lock.
+None so far. Whoever builds the scanner must not open the held-out folder. Nothing
+but this rule prevents it, see [Results](#results).
 
 ## Files
 
