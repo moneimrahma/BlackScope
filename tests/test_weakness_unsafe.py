@@ -363,6 +363,8 @@ class Secrets(Case):
         ):
             one(inner | {".gitignore": rule}, "check")
         one(inner | {"shop/.gitignore": "/.env\n"}, "check")
+        many = {f"a{i}/.gitignore": "x\n" * 3000 for i in range(3)}
+        one(files | many | {".gitignore": ".env\n"}, "check")
         both = {".gitignore": ".env\n", "shop/.gitignore": "!.env\n"}
         one(inner | both, "found")
 
@@ -570,6 +572,10 @@ class Settings(Case):
         for path, text in (
             ("a.ts", "const sessionToken = () => Math.random().toString(36);"),
             ("a.ts", "function resetToken() { return `${Math.random()}`; }"),
+            (
+                "a.js",
+                'function apiKey() {\n  let key = "";\n  for (;;) key += "abc"[Math.floor(Math.random() * 3)];\n  return key;\n}',
+            ),
             (
                 "a.py",
                 "import random\ndef invite_token():\n    return str(random.random())",

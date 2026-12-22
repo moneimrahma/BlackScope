@@ -54,6 +54,7 @@ NAME = "unsafe"
 SECRET_RULES = frozenset(("secret-value", "secret-fallback", "signing-key-in-code"))
 MAX_FOLLOWED = 12
 MAX_DEPTH = 50
+MAX_RULES = 5_000  # in all .gitignore files. Without a rule a result stays certain.
 # These also make fingerprints, where the key is only a label.
 HASHERS = frozenset(("crypto.createHmac", "hmac.new", "hmac.digest"))
 CONNECTS = re.compile(
@@ -263,6 +264,7 @@ class Look:
     def collect(self):
         """Which values each name gets. A name with two values has none that counts."""
         self.called, self.fields = set(), {}
+        self.grown = {}  # what += and x = x + y add to each name
         nodes = [*walk(self.nodes)]
         for node in nodes:
             if isinstance(node, Import) and node.name:
@@ -271,6 +273,7 @@ class Look:
                 self.assigned(node.target, node.value)
             elif isinstance(node, Adjust) and isinstance(node.target, Name):
                 self.values.setdefault(node.target.name, []).append(None)
+                self.grown.setdefault(node.target.name, []).append(node.value)
             elif isinstance(node, Function):
                 for name, default in node.parameters:
                     self.values.setdefault(name, []).append(None)
@@ -290,6 +293,10 @@ class Look:
             while isinstance(value, Assign):
                 value = value.value
             self.values.setdefault(target.name, []).append(value)
+            if isinstance(value, Join) and any(
+                isinstance(i, Name) and i.name == target.name for i in value.items[:4]
+            ):
+                self.grown.setdefault(target.name, []).append(value)
         elif isinstance(target, Table):
             for key, item in target.pairs:
                 if not isinstance(key, Const) or not isinstance(key.value, str):
@@ -1765,6 +1772,7 @@ class Look:
             if isinstance(node, Name) and node.name not in names:
                 names.add(node.name)
                 waiting.append(self.single(node.name))
+                waiting += self.grown.get(node.name, ())[:4]
             elif isinstance(node, Call):
                 if WEAK_DRAW.fullmatch(self.dotted(node.func)):
                     found.append(node)
@@ -2055,7 +2063,11 @@ def connect(project):
                 if old is None or seen.certainty == FOUND:
                     results[key] = seen
                 steps.setdefault(key, []).append((path, line))
-    ignored, left = {p: f.ignored for p, f in facts.items() if f.ignored}, {}
+    ignored, left, rules = {}, {}, 0
+    for path, found in sorted(facts.items(), key=lambda item: len(item[1].ignored)):
+        if found.ignored and rules < MAX_RULES:
+            ignored[path] = found.ignored
+            rules += found.ignored.count("\n") + 1
     for key, seen in results.items():
         path = key[0]
         if path not in left and SETTINGS_FILE.fullmatch(path) and len(left) < 500:
