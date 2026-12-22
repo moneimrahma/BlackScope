@@ -1515,8 +1515,6 @@ class Hostile(Case):
             self.assertEqual((names, found), (["MD5"], problem), code)
 
     def test_work_grows_with_the_file_only(self):
-        fields = " ".join(f"int a{n};" for n in range(3000))
-        getters = " ".join(f"int g{n}() {{ return b; }}" for n in range(1000))
         for start, repeated in (
             (HEAD, "("),
             (HEAD, "a<"),
@@ -1533,15 +1531,24 @@ class Hostile(Case):
             ("", "class A { "),
             ("class A { ", "void m(int a) { m(1); } "),
             ('enum A { A("MD5")', ', B("MD5")'),
-            ("class B { ", "new A(1); } class A { } class B { "),
-            (f"class A {{ {fields} }} class B implements A", ", A"),
-            (f"enum A {{ {getters} A() {{ ", "x = y; "),
-            (f"enum A {{ {'a, ' * 9000}; A() {{ ", "x = y; "),
-            (f"enum A {{ {'a(1), ' * 9000}; int b; A(int c) {{ b = c; }} ", getters),
         ):
             started = time.process_time()
             scan(start + repeated * (100_000 // len(repeated)))
             self.assertLess(time.process_time() - started, 20, repeated)
+
+    def test_work_on_classes_grows_with_the_file_only(self):
+        fields = "".join(f"int a{n};" for n in range(12_000))
+        getters = "".join(f"int g{n}(){{return b;}}" for n in range(2000))
+        for code in (
+            "class A{}" * 20_000 + "class B{" + "new A(1);" * 20_000 + "}",
+            f"class A{{{fields}}}class B implements {'A,' * 100_000}A{{}}",
+            f"enum E{{{'a,' * 25_000};{getters}}}",
+            f"enum E{{{'a,' * 25_000};E(){{{'x=y;' * 12_000}}}}}",
+            f"enum E{{{'a(1),' * 10_000};int b;E(int c){{b=c;}}{getters}}}",
+        ):
+            started = time.process_time()
+            scan(code)
+            self.assertLess(time.process_time() - started, 20, code[:30])
 
 
 if __name__ == "__main__":
