@@ -14,4 +14,5 @@ result is the same every time. The tests compare these files with new output and
 fail if they differ.
 
 Real reports are private. Never put one in this folder or anywhere else in Git.
-`scripts/audit.py` refuses reports with any other record ID.
+`scripts/audit.py` refuses anything here except these exact files, so after an
+intended change it needs the new hashes that the command above prints.

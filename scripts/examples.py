@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -111,7 +112,11 @@ def main():
         REPORTS.mkdir(exist_ok=True)
         for name, data in files.items():
             (REPORTS / name).write_bytes(data)
-        print(f"Wrote {len(files)} files. Read the difference before you commit.")
+        print("Read the difference. If it is right, set this in scripts/audit.py:\n")
+        print("EXAMPLE_DIGESTS = {")
+        for name, data in sorted(files.items()):
+            print(f'    "{name}": "{sha256(data).hexdigest()}",')
+        print("}")
     elif lines:
         print("\n".join(lines))
         raise SystemExit(

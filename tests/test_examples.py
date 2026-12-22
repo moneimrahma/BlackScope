@@ -23,15 +23,18 @@ class Examples(unittest.TestCase):
             self.assertIn(name, ending)
         self.assertIn("docs/tutorial.md", ending)
 
-    def test_audit_accepts_only_generated_reports_in_the_examples_folder(self):
+    def test_audit_accepts_only_these_exact_reports_in_this_folder(self):
+        self.assertEqual(audit.EXAMPLE_DIGESTS.keys(), self.files.keys())
         for name, data in self.files.items():
             audit.check_file(audit.EXAMPLE_REPORTS / name, data)
-            with self.assertRaises(SystemExit):
-                audit.check_file(Path("docs") / name, data)
-            for key in audit.EXAMPLE_IDS:
-                data = data.replace(key, b"f" * 32)
-            with self.assertRaises(SystemExit):
-                audit.check_file(audit.EXAMPLE_REPORTS / name, data)
+            edited = data.replace(b"Example", b"Private").replace(b"5", b"6")
+            for path, content in (
+                (Path("docs") / name, data),
+                (audit.EXAMPLE_REPORTS / f"other-{name}", data),
+                (audit.EXAMPLE_REPORTS / name, edited),
+            ):
+                with self.assertRaises(SystemExit):
+                    audit.check_file(path, content)
 
 
 if __name__ == "__main__":
