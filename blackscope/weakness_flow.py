@@ -1439,6 +1439,7 @@ class Flow:
     def bind(self, callee, receiver, args, named):
         """{number of the parameter: value}"""
         found, position = defaultdict(dict), 0
+        sure = True  # whether no list of unknown length came before
         if receiver is not None:
             found[0].update(receiver)
             position = 1
@@ -1448,12 +1449,22 @@ class Flow:
                 for number in range(position, end):
                     if callee.params[number] in named:
                         continue
-                    for item, trail in self.inside(value).items():
+                    if sure and number == callee.rest == position:
+                        part = value  # one list becomes the other
+                    elif number == callee.rest:
+                        part = self.listed(self.inside(value), EVERY)
+                    elif sure:
+                        part = self.inside(value, str(number - position))
+                    else:
+                        part = self.inside(value)
+                    for item, trail in part.items():
                         add(found[number], item, trail)
+                sure = False
                 continue
             number = min(position, max(0, len(callee.params) - 1))
-            if callee.rest is not None:
-                number = min(number, callee.rest)
+            if callee.rest is not None and number >= callee.rest:
+                key = str(position - callee.rest) if sure else EVERY
+                number, value = callee.rest, self.listed(value, key)
             for item, trail in value.items() if callee.params else ():
                 add(found[number], item, trail)
             position += 1
@@ -1471,12 +1482,16 @@ class Flow:
         return {e: t for e, t in value.items() if not e[0] or e[0][0] not in parts}
 
     @classmethod
-    def inside(cls, value):
+    def inside(cls, value, key=EVERY):
         found = {}
         for item, trail in cls.whole(value).items():
-            for part in weakness_units.read(frozenset((item,)), EVERY):
+            for part in weakness_units.read(frozenset((item,)), key):
                 add(found, part, trail)
         return found
+
+    @staticmethod
+    def listed(value, key):
+        return {((key, *i[0])[:5], *i[1:]): trail for i, trail in value.items()}
 
     def enter(self, unit, site, target, receiver, args, named):
         """A call of a function of the project."""
