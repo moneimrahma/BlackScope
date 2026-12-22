@@ -643,7 +643,8 @@ class Reader:
                 self.value(end)
                 break
             self.at += 1
-        node = Function(*self.place(place), known, parameters, [], True)
+        returns = self.typed(None, start, place)
+        node = Function(*self.place(place), known, parameters, [], True, returns)
         if self.text() == "{" and self.at < end:
             close = self.closing(self.at, end)
             self.at += 1

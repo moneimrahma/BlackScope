@@ -761,6 +761,22 @@ class Rulings(Case):
             ],
         )
 
+    def test_15_a_written_return_type_is_enough(self):
+        self.assertEqual(
+            self.found(
+                """
+                import java.security.interfaces.*; import io.jsonwebtoken.Jwts;
+                abstract class A {
+                  abstract RSAPrivateKey key();
+                  abstract Object other();
+                  String a() { return Jwts.builder().signWith(key()).compact(); }
+                  String b() { return Jwts.builder().signWith(other()).compact(); }
+                }
+                """
+            ),
+            [(6, "RSA", "signature"), (7, "unknown", "signature")],
+        )
+
     def test_15_objects_that_a_context_hands_out(self):
         for statement, api in (
             ("c.createSSLEngine().setEnabledProtocols(old);", "SSLEngine"),
@@ -794,6 +810,28 @@ class Rulings(Case):
             head = "import java.util.*; import com.nimbusds.jose.JWSAlgorithm;\n"
             entries, _, problem = scan(inside(statement, head))
             self.assertEqual((entries, problem), ([], None), statement)
+
+    def test_17_a_key_that_signs_and_encrypts(self):
+        entries, _, _ = scan(
+            inside(
+                'KeyPair k = KeyPairGenerator.getInstance("RSA").generateKeyPair();\n'
+                "Signature s = Signature.getInstance(input); s.initSign(k.getPrivate());\n"
+                "Cipher c = Cipher.getInstance(input); c.init(1, k.getPublic());"
+            )
+        )
+        self.assertEqual((entries[0]["line"], entries[0]["purpose"]), (3, EXCHANGE))
+        self.assertIn("also signs", entries[0]["note"])
+
+    def test_9_wrappers_in_any_order(self):
+        wrappers = [
+            "Object first(String a) throws Exception { return second(a); }",
+            "Object second(String b) throws Exception { return third(b); }",
+            "Object third(String c) throws Exception { return MessageDigest.getInstance(c); }",
+        ]
+        for order in (wrappers, wrappers[::-1]):
+            code = "import java.security.*; class A {\n" + "\n".join(order)
+            code += '\nvoid run() throws Exception { first("SHA-1"); } }'
+            self.assertEqual(self.found(code), [(5, "SHA-1", "unknown")])
 
     def test_equal_names_do_not_change_a_use(self):
         self.assertEqual(

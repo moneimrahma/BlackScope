@@ -557,7 +557,7 @@ def _typed(asked):
             return option
         if isinstance(option, Ref) and option.name in OBJECTS:
             kind, algorithm = OBJECTS[option.name]
-            return Thing(kind, algorithm)
+            return Thing(kind, algorithm, typed=True)
     return None
 
 
