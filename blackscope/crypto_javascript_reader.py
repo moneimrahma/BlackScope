@@ -38,7 +38,7 @@ MAX_DEPTH = 120  # expressions and statements inside each other
 MAX_HEIGHT = 200  # nodes below a node, such as the calls of one long chain
 MAX_FUNCTIONS = 60  # functions inside each other
 MAX_CASES = 32  # cases of a switch that run into each other
-MAX_LAST = 3  # finally inside finally: each is read once for every way to it
+MAX_LAST = 3  # finally inside finally: each is read again for every way to it
 LEVELS = (
     ("**",),
     ("*", "/", "%"),
@@ -114,6 +114,7 @@ class Reader:
         self.unclear = self.nested = False
         self.inside, self.wide = 0, []  # inner blocks, and the var names in them
         self.cases = {}  # case and default by id: the node, whether it is default
+        self.labels = {}  # of several labels for one statement, the last stands for all
         self.last = 0  # finally blocks around this place
         self.heritage = 0, -1  # where the last class header was looked for
 
@@ -236,12 +237,30 @@ class Reader:
             if node is not NotImplemented:
                 return node
         if after == ":" and is_name(word):
-            self.i += 2
-            return None
+            return self.labelled(end)
         node = self.expression(end)
         if self.i < end and not self.fresh[self.i] and what[self.i] not in ENDS:
             self.unclear = True
         return self.maybe(node)
+
+    def labelled(self, end):
+        what, names = self.what, []
+        while self.i < end and what[self.i + 1] == ":" and is_name(what[self.i]):
+            names.append(what[self.i])
+            self.i += 2
+        if self.i >= end:
+            return None
+        self.labels.update(dict.fromkeys(names, names[-1]))
+        loops = what[self.i] in ("for", "while", "do")
+        node = self.statement(end)
+        if node is None:
+            return None
+        for block in (node, *node.body[-1:]) if loops and hasattr(node, "body") else ():
+            if isinstance(block, Block) and block.loop:
+                block.label = names[-1]
+                return node
+        node = Block(body=[node], always=True, label=names[-1])
+        return self.low(node, self.height + 1)
 
     @staticmethod
     def maybe(node):
@@ -623,6 +642,13 @@ class Reader:
         items = self.rest(close, items)
         return self.low(Other(items=items, quiet=True), self.height + 1)
 
+    def always(self, start, end):
+        """Whether the condition of a loop always holds."""
+        words = self.what[start:end]
+        if words == [DIGITS]:
+            return self.values[start] == 1
+        return words == ["true"]
+
     def body(self, end):
         """The one statement of an if or a loop."""
         self.inside += 1
@@ -676,7 +702,15 @@ class Reader:
         height = self.height
         # for (start; test; step) begins once. Otherwise each turn sets the variable.
         start = items if what[self.i] == ";" and self.i < close else []
-        items = [] if start is items else items
+        endless = start is items
+        items = [] if endless else items
+        if endless:
+            semicolon = self.i + 1
+            while semicolon < min(close, self.i + 3) and what[semicolon] != ";":
+                semicolon += 1
+            endless = what[semicolon] == ";" and (
+                semicolon == self.i + 1 or self.always(self.i + 1, semicolon)
+            )
         while what[self.i] == ";" and self.i < close:
             self.i += 1
             if self.i < close and what[self.i] != ";":
@@ -686,16 +720,17 @@ class Reader:
         self.rest(close, items)
         height = self.height
         items.append(self.body(end))
-        loop = Block(body=items, loop=True)
+        loop = Block(body=items, loop=True, endless=endless)
         node = Block(body=[*start, loop], scoped=True, always=True)
         return self.low(node, max(height, self.height) + 2)
 
     def _while(self, end):
         self.i += 1
+        endless = self.always(self.i + 1, self.skip() - 1)
         test = self.condition(end)
         height = self.height
         body = self.body(end)
-        node = Block(body=[test, body], loop=True)
+        node = Block(body=[test, body], loop=True, endless=endless)
         return self.low(node, max(height, self.height) + 1)
 
     def _do(self, end):
@@ -705,8 +740,9 @@ class Reader:
         if self.what[self.i] != "while":
             return body
         self.i += 1
+        endless = self.always(self.i + 1, self.skip() - 1)
         test = self.condition(end)
-        node = Block(body=[body, test], always=True, loop=True)
+        node = Block(body=[body, test], always=True, loop=True, endless=endless)
         return self.low(node, max(height, self.height) + 1)
 
     def _try(self, end):
@@ -740,10 +776,9 @@ class Reader:
         handlers = [parts["catch"]] if "catch" in parts else []
         node = Try(body=parts.get("try", []), handlers=handlers)
         last = parts.get("finally", [])
-        if last and self.last < MAX_LAST:
-            # It also runs when the rest is left early, and what follows does not.
-            node = Try(body=[node], handlers=[[*last, Exit()]])
-        return self.low(Block(body=[node, *last], always=True), height + 3)
+        if self.last < MAX_LAST:
+            node.last, last = last, []
+        return self.low(Block(body=[node, *last], always=True), height + 2)
 
     def _switch(self, end):
         self.i += 1
@@ -815,9 +850,11 @@ class Reader:
     def _jump(self, end):
         again = self.what[self.i] == "continue"
         self.i += 1
+        label = None
         if is_name(self.what[self.i]) and not self.fresh[self.i]:
+            label = self.labels.get(self.what[self.i])
             self.i += 1
-        return Exit(loop=True, again=again)
+        return Exit(loop=True, again=again, label=label)
 
     # Types
 
