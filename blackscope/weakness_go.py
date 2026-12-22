@@ -61,7 +61,18 @@ def routes(world):
     )
     names = {one.facts.place: one.facts.name for one in every}
     calls = {one.facts.place: one.through for one in every}
-    found = [*go_access.certain(every, found), *go_access.roles(every)]
+    checked = {
+        one.facts.place
+        for one in every
+        if one.facts.signed or one.facts.role or one.unsure or one.facts.unsure
+    }
+    found = [
+        one
+        for one in go_access.certain(every, found)
+        # One line can add a route to several groups, of which only some are for all.
+        if one.reason != "neighbours-need-sign-in" or one.steps[0][0] not in checked
+    ]
+    found += go_access.roles(every)
     for one in found[:MAX_RESULTS]:
         steps, inner = [], calls.get(one.steps[0][0], {}) if one.steps else {}
         for place, text in one.steps:

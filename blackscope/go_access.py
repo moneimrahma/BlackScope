@@ -307,7 +307,14 @@ class Reader:
                 found.role = False  # "at least an ordinary user" is only a sign-in
             if not (found.signed or found.role):
                 if not last or CHECKING.match(item[0].name.rpartition(".")[2]):
-                    self.doubt(found, tokens(item[0].name))
+                    said = tokens(item[0].name)
+                    for node in () if last else go_routes.walk(args):
+                        # bind(middlewares.TokenAuthorization(config))
+                        if isinstance(node.aim, tuple) and isinstance(
+                            node.aim[0], Func
+                        ):
+                            said |= tokens(node.aim[0].name.rpartition(".")[2])
+                    self.doubt(found, said)
             return found
         closure, function = item
         body = Body(self, function, 0)
@@ -765,7 +772,11 @@ class Body:
         if (
             called in KEEPERS
             and self.keeps(name)
-            and (IDENTITY.search(key or "") or key.lower() == "id")
+            and (
+                IDENTITY.search(key or "")
+                or IDENTITY.search(" ".join(words(key)))  # sessionContextKey
+                or key.lower() == "id"
+            )
         ):
             self.seen.named = True
             return frozenset((USER,))

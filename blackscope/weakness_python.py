@@ -2,7 +2,7 @@
 
 import re
 
-from .weakness_units import EVERY, NOTHING, entry
+from .weakness_units import EVERY, NOTHING, entry, more_than_dots, own_path
 
 EVERYTHING = frozenset(("*",))
 PLAIN = frozenset(
@@ -127,6 +127,15 @@ def strict(text):
     return "[^" not in body and "." not in outside and not RISKY.search(body)
 
 
+def paths(texts, begins):
+    """re.match("/[a-z]", x): x is a path of the same site."""
+    texts = [str(text) for text in texts]
+    if not texts or not begins and not all(t.startswith(("^", "\\A")) for t in texts):
+        return NOTHING
+    ways = [own_path(t.removeprefix("^").removeprefix("\\A")) for t in texts]
+    return frozenset.intersection(*ways)
+
+
 FIRST_DOT = re.compile(r"(?:\^|\\A|\(|\?:|\?P<\w+>)*\[[^\]]*\.")
 PARENTHESES = re.compile(r"\([^()]*\)|\[[^\]]*\]")
 
@@ -146,9 +155,13 @@ def matched(number, whole, begins=True):
         if not whole and any("|" in PARENTHESES.sub("", str(t)) for t in texts):
             return NOTHING  # each side has only one of the two ends
         if not texts or not ends or not all(map(strict, texts)):
-            return NOTHING
+            return paths(texts, begins)
         # ".." fits [a-z.]+, but not [a-z][a-z.]+.
-        dots = any(map(FIRST_DOT.match, map(str, texts)))
+        dots = any(
+            FIRST_DOT.match(text)
+            and not more_than_dots(re.sub(r"^\^|^\\A|\$$|\\Z$", "", text))
+            for text in map(str, texts)
+        )
         return PLAIN | {"code-injection"} if dots else EVERYTHING
 
     return prove

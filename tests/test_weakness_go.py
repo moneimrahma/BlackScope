@@ -657,6 +657,65 @@ class Checks(Go):
         """
         self.handler("serve(w, r)", more=textwrap.dedent(more))
 
+    def test_a_function_inside_sees_what_was_tested_before_it(self):
+        body = """
+            ask := Ask{To: r.FormValue("to"), State: r.FormValue("state")}
+            if !known(ask.To) {
+                return
+            }
+            leave := func(text string) {
+                http.Redirect(w, r, ask.To, 302)
+            }
+            leave("bye")
+        """
+        more = """
+            type Ask struct{ To, State string }
+
+            func known(to string) bool {
+            \tfor _, one := range []string{"/a", "/b"} {
+            \t\tif one == to {
+            \t\t\treturn true
+            \t\t}
+            \t}
+            \treturn false
+            }
+        """
+        more = textwrap.dedent(more)
+        self.handler(body, more=more)
+        self.handler(
+            body.replace("ask.To, 302", "ask.State, 302"),
+            ("open-redirect", "found", "ask.State, 302"),
+            more=more,
+        )
+
+    def test_a_page_that_a_handler_sends_by_hand(self):
+        files = {
+            "main.go": """
+                package main
+
+                import (
+                    "fmt"
+                    "html"
+
+                    "github.com/gin-gonic/gin"
+                )
+
+                func page(title string) string {
+                    return fmt.Sprintf("<h1>%s</h1>", title)
+                }
+
+                func main() {
+                    r := gin.Default()
+                    r.GET("/a", func(c *gin.Context) {
+                        c.Data(200, "text/html", []byte(page(c.Query("name"))))
+                        c.Data(200, "text/html", []byte(page(html.EscapeString(c.Query("name")))))
+                        c.Data(200, "text/plain", []byte(page(c.Query("name"))))
+                    })
+                }
+            """
+        }
+        self.check(files, ("xss", "found", "main.go", '"text/html", []byte(page(c.'))
+
 
 class Settings(Go):
     def test_cookies_and_origins(self):
@@ -1154,6 +1213,68 @@ class Access(Go):
             r.Get("/profiles/{id}", app.anyInvoice)
             """,
             ("missing-owner-check", "check", 'WHERE id = $1",'),
+        )
+
+    def test_a_line_that_adds_a_route_to_several_groups(self):
+        more = """
+            func add(r chi.Router, path string, handler http.HandlerFunc) {
+                r.Post(path, handler)
+            }
+
+            func empty(w http.ResponseWriter, r *http.Request) {}
+        """
+        groups = """
+            add(r, "/one", empty)
+            r.Group(func(r chi.Router) {
+                r.Use(auth.Required)
+                add(r, "/two", empty)
+                r.Post("/three", empty)
+                r.Post("/four", empty)
+                r.Post("/five", empty)
+            })
+        """
+        groups = textwrap.indent(textwrap.dedent(groups).strip("\n"), " " * 8).strip()
+        text = APP.replace("ROUTES", groups) + more.replace("\n    ", "\n")
+        self.check({"main.go": text, "auth/auth.go": AUTH})
+        text = text.replace('add(r, "/one", empty)', 'r.Post("/one", empty)')
+        self.check(
+            {"main.go": text, "auth/auth.go": AUTH},
+            ("missing-sign-in-check", "check", "main.go", '"/one"'),
+        )
+
+    def test_a_check_that_is_handed_to_a_wrapper(self):
+        more = """
+            func bind(check func(*http.Request)) func(http.Handler) http.Handler {
+                return func(next http.Handler) http.Handler {
+                    return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+                        check(r)
+                        next.ServeHTTP(w, r)
+                    })
+                }
+            }
+
+            func tokenAuthorization(r *http.Request) {}
+            func writesLog(r *http.Request) {}
+            func empty(w http.ResponseWriter, r *http.Request) {}
+        """
+        groups = """
+            r.With(bind(tokenAuthorization)).Post("/one", empty)
+            r.Group(func(r chi.Router) {
+                r.Use(auth.Required)
+                r.Post("/two", empty)
+                r.Post("/three", empty)
+                r.Post("/four", empty)
+            })
+        """
+        groups = textwrap.indent(textwrap.dedent(groups).strip("\n"), " " * 8).strip()
+        text = APP.replace("ROUTES", groups) + more.replace("\n    ", "\n")
+        self.check({"main.go": text, "auth/auth.go": AUTH})
+        self.check(
+            {
+                "main.go": text.replace("bind(tokenAuthorization)", "bind(writesLog)"),
+                "auth/auth.go": AUTH,
+            },
+            ("missing-sign-in-check", "check", "main.go", '"/one"'),
         )
 
 
