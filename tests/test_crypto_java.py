@@ -946,6 +946,383 @@ class Rulings(Case):
         entries, _, _ = scan(code)
         self.assertEqual([e["parameters"] for e in entries], [{"key_bits": 1024}])
 
+    def test_endless_loops(self):
+        for loop, bits in (
+            ("while (true) { s = 4096; break; }", 4096),
+            ("while (true) { if (b) { s = 4096; break; } }", 4096),
+            ("for (;;) { if (b) { s = 4096; break; } }", 4096),
+            ("for (int i = 0; true; i++) { if (b) { s = 4096; break; } }", 4096),
+            ("do { if (b) { s = 4096; break; } } while (true);", 4096),
+            ("while (true) { s = 2048; if (b) break; s = 4096; }", 2048),
+            ("while (b) { s = 4096; }", 1024),
+            ("for (int i = 0; i < 3; i++) { s = 4096; }", 1024),
+            ("for (int i : list) { s = 4096; }", 1024),
+            # A jump to a label leaves a loop at a place that is not followed.
+            ("o: while (true) { while (true) { s = 512; break o; } }", 512),
+            ("o: while (b) { while (true) { s = 512; continue o; } }", 512),
+        ):
+            use = 'KeyPairGenerator.getInstance("RSA").initialize(s);'
+            entry = self.one(f"int s = 1024; {loop} {use}")
+            self.assertEqual(entry["parameters"], {"key_bits": bits}, loop)
+
+    def test_finally_sees_every_way_out(self):
+        use = "MessageDigest.getInstance(n);"
+        for body, expected in (
+            (
+                'try { n = "MD5"; if (b) return; n = "SHA3-256"; } finally { %s }',
+                ["MD5", "SHA-2", "SHA-3"],
+            ),
+            (
+                'try { n = "MD5"; throw new Exception(); } finally { %s }',
+                ["MD5", "SHA-2"],
+            ),
+            (
+                'try { load(); } catch (Exception e) { n = "MD5"; return; } '
+                "finally { %s }",
+                ["MD5", "SHA-2"],
+            ),
+            ('try { if (b) return; } finally { n = "SHA3-256"; } %s', ["SHA-3"]),
+            (
+                'try { n = "MD5"; if (b) return; n = "SHA3-256"; } '
+                "finally { k = 1; } %s",
+                ["SHA-3"],
+            ),
+        ):
+            entries, _, problem = scan(
+                inside('String n = "SHA-256"; ' + body.replace("%s", use))
+            )
+            self.assertIsNone(problem, body)
+            self.assertEqual(sorted(e["algorithm"] for e in entries), expected, body)
+
+    def test_key_setting_on_a_path_that_returned(self):
+        made = 'KeyPairGenerator g = KeyPairGenerator.getInstance("RSA"); '
+        end = " g.initialize(4096); return g.generateKeyPair();"
+        for body, bits in (
+            (made + "if (b) { g.initialize(1024); return null; }", 4096),
+            (made + "if (b) { g.initialize(1024); throw new Error(); }", 4096),
+            (made + "if (b) { g.initialize(1024); return g; }", 1024),
+            (made + "if (b) { g.initialize(1024); x.use(g); return null; }", 1024),
+            (made + "this.h = g; if (b) { g.initialize(1024); return null; }", 1024),
+            ("if (b) { h.initialize(1024); return null; } var g = h;", 1024),
+            (
+                made + "while (b) { if (c) { g.initialize(1024); break; } "
+                "g.initialize(4096); } if (b) return g.generateKeyPair();",
+                1024,
+            ),
+        ):
+            code = (
+                "import java.security.*;\nclass A {\nKeyPairGenerator h"
+                + ("" if made in body else ' = KeyPairGenerator.getInstance("RSA")')
+                + f";\nObject f(boolean b, boolean c) {{ {body}{end} }}\n}}"
+            )
+            entries, _, problem = scan(code)
+            self.assertIsNone(problem, body)
+            self.assertEqual(
+                [e["parameters"] for e in entries], [{"key_bits": bits}], body
+            )
+
+    def test_record_made_after_its_accessors(self):
+        code = (
+            "import java.security.*;\nclass A {\n"
+            "record Plan(int bits, String hash) {}\nvoid f() throws Exception {\n"
+            'Plan p = new Plan(3072, "SHA-384");\n'
+            "MessageDigest.getInstance(p.hash());\n}\n}"
+        )
+        entries, _, _ = scan(code)
+        self.assertEqual([e["algorithm"] for e in entries], ["SHA-2"])
+
+    def test_objects_keep_their_own_fields(self):
+        two = "Plan old = new Plan(1024), now = new Plan(3072); "
+        make = 'KeyPairGenerator.getInstance("RSA").initialize(%s);'
+        plain = "int bits; Plan(int b) { bits = b; } int bits() { return bits; } "
+        base = "static class Base { int bits; Base(int b) { this.bits = b; } "
+        for members, body, size, bits in (
+            (f"class Plan {{ {plain} }}", two, "now.bits", 3072),
+            (f"class Plan {{ {plain} }}", two, "now.bits()", 3072),
+            (f"class Plan {{ {plain} }}", two, "old.bits()", 1024),
+            (f"class Plan {{ {plain} }}", two + "old.bits = 512;", "now.bits", 3072),
+            (
+                f"class Plan {{ {plain} void set(int n) {{ bits = n; }} }}",
+                two + "old.set(512); now.set(4096);",
+                "now.bits",
+                4096,
+            ),
+            # Either object is possible.
+            (
+                f"class Plan {{ {plain} }}",
+                "Plan now = b ? new Plan(1024) : new Plan(3072);",
+                "now.bits",
+                1024,
+            ),
+            (
+                f"class Plan {{ {plain} }} void use(Plan p) {{ {make % 'p.bits()'} }}",
+                two + "use(now);",
+                None,
+                3072,
+            ),
+            (
+                f"class Plan {{ {plain} }} void use(Plan p) {{ {make % 'p.bits()'} }}",
+                two + "use(now); use(old);",
+                None,
+                1024,
+            ),
+            (
+                f"class Plan {{ {plain} }} Plan of(int n) {{ return new Plan(n); }}",
+                "Plan old = of(1024), now = of(3072);",
+                "now.bits",
+                3072,
+            ),
+            ("record Plan(int bits) {}", two, "now.bits()", 3072),
+            (
+                "record Plan(int bits, String hash) "
+                '{ Plan(int bits) { this(bits, "SHA-384"); } }',
+                two,
+                "now.bits()",
+                3072,
+            ),
+            (
+                "class Plan { int bits; Plan() { this(1024); } "
+                "Plan(int b) { bits = b; } }",
+                "Plan old = new Plan(), now = new Plan(3072);",
+                "now.bits",
+                3072,
+            ),
+            # Two constructors with one argument each.
+            (
+                "class Plan { String name; int bits; Plan(String n) { name = n; } "
+                "Plan(int b) { if (b > 0) bits = b; else bits = 4096; } }",
+                two,
+                "now.bits",
+                3072,
+            ),
+            (
+                f"{base} int bits() {{ return bits; }} }} "
+                "static class Plan extends Base { Plan(int b) { super(b); } }",
+                two,
+                "now.bits()",
+                3072,
+            ),
+            (
+                "class Plan { int bits = 1024; }",
+                "Plan old = new Plan(), now = new Plan(); now.bits = 3072;",
+                "now.bits",
+                3072,
+            ),
+            (
+                f"class Plan {{ {plain} }} "
+                "Plan old = new Plan(1024), now = new Plan(3072);",
+                "",
+                "now.bits",
+                3072,
+            ),
+            (
+                "enum Plan { OLD(1024), NOW(3072); final int bits; "
+                "Plan(int b) { bits = b; } Plan(String s) { this(512); } }",
+                "",
+                "Plan.NOW.bits",
+                3072,
+            ),
+        ):
+            use = make % size if size else ""
+            code = (
+                f"import java.security.*;\nclass A {{\n{members}\n"
+                f"void f(boolean b) throws Exception {{ {body} {use} }}\n}}"
+            )
+            entries, _, problem = scan(code)
+            self.assertIsNone(problem, code)
+            self.assertEqual(
+                [e["parameters"] for e in entries], [{"key_bits": bits}], code
+            )
+
+    def test_constructor_with_any_number_of_arguments(self):
+        code = (
+            "import java.security.*;\nclass A {\n"
+            "class Plan { String[] names; Plan(String... n) { names = n; } }\n"
+            "void f() throws Exception {\n"
+            'Plan p = new Plan("SHA-384", "SHA-512");\n'
+            "MessageDigest.getInstance(p.names[0]);\n}\n}"
+        )
+        entries, _, _ = scan(code)
+        self.assertEqual([e["algorithm"] for e in entries], ["SHA-2"])
+
+    def test_growing_texts_come_to_an_end(self):
+        for body in (
+            'String a(String s) { while (b) { s = s + "_"; } return s; } '
+            "String b(String s) { return a(b(s)); }",
+            'void a(String s, String t) { a((s == null ? "" : s + ".") + t, t); }',
+            'void a(String s) { a(s + "    "); }',
+            "void a(int n) { a(n + 1); }",
+        ):
+            code = (
+                f"import java.security.*;\nclass A {{ {body}\n"
+                'void f() throws Exception { a(""); a(1); '
+                'MessageDigest.getInstance("SHA-" + "1"); } }'
+            )
+            entries, _, problem = scan(code)
+            self.assertIsNone(problem, body)
+            self.assertEqual([e["algorithm"] for e in entries], ["SHA-1"], body)
+
+    def test_builder_says_that_the_object_is_not_known(self):
+        code = (
+            "import java.security.*;\nimport java.security.spec.*;\n"
+            "import com.nimbusds.jose.jwk.gen.*;\nclass A {\n"
+            "static class Plan { int bits; Plan(Builder x) { bits = x.bits; }\n"
+            "static class Builder { int bits; "
+            "Builder bits(int b) { bits = b; return this; } "
+            "Plan build() { return new Plan(this); } } }\n"
+            "void f() throws Exception {\n"
+            "Plan old = new Plan.Builder().bits(%s).build();\n"
+            "Plan now = new Plan.Builder().bits(%s).build();\n"
+            'var g = KeyPairGenerator.getInstance("%s");\n%s}\n}'
+        )
+        rsa, use = (1024, 3072, "RSA"), "g.initialize(now.bits);"
+        rsa_spec = "g.initialize(new RSAKeyGenParameterSpec(now.bits, e));"
+        curves = '"secp256r1"', '"secp521r1"', "EC"
+        ec_spec = "g.initialize(new ECGenParameterSpec(now.bits));"
+        for values, body, expected, noted in (
+            (rsa, use, {"key_bits": 1024}, True),
+            (rsa, rsa_spec, {"key_bits": 1024}, True),
+            (rsa, "new RSAKeyGenerator(now.bits);", {"key_bits": 1024}, True),
+            (curves, ec_spec, {"curve": "P-256"}, True),
+            (rsa, use + "g.initialize(4096);", {"key_bits": 4096}, False),
+        ):
+            entry = scan(code % (*values, body))[0][-1]
+            self.assertEqual(entry["parameters"], expected, body)
+            note = "another object of the same class" in (entry["note"] or "")
+            self.assertEqual(note, noted, body)
+
+    def test_generator_in_a_list_that_is_returned(self):
+        for made in ("new KeyPairGenerator[] {g}", "List.of(g)", 'Map.of("a", g)'):
+            code = (
+                "import java.security.*;\nimport java.util.*;\nclass A {\n"
+                "Object f(boolean b) throws Exception {\n"
+                'var g = KeyPairGenerator.getInstance("RSA");\n'
+                f"if (b) {{ g.initialize(1024); return {made}; }}\n"
+                "g.initialize(4096);\nreturn g.generateKeyPair();\n}\n}"
+            )
+            entries, _, problem = scan(code)
+            self.assertIsNone(problem, made)
+            self.assertEqual([e["parameters"] for e in entries], [{"key_bits": 1024}])
+
+    def test_map_with_the_names_of_settings(self):
+        code = (
+            "import java.security.*;\nimport java.util.*;\nclass A {\n"
+            'Map<String, String> m = Map.of("now", "MD5", "settings", "MD5");\n'
+            'Map<String, String> all() { return Map.of("now", "x"); }\n'
+            "void f(String k) throws Exception {\n"
+            "MessageDigest.getInstance(m.get(k));\n}\n}"
+        )
+        entries, _, problem = scan(code)
+        self.assertIsNone(problem)
+        self.assertEqual([e["algorithm"] for e in entries], ["MD5"])
+
+    def test_constructors_with_the_same_names_in_another_order(self):
+        code = (
+            "import java.security.*;\nclass A {\nclass Plan { int bits;\n"
+            "Plan(int a, String b) { bits = a; }\n"
+            "Plan(String b, int a) { bits = a; } }\n"
+            "void f() throws Exception {\n"
+            'int n = new Plan("x", 3072).bits;\n'
+            'KeyPairGenerator.getInstance("RSA").initialize(n);\n}\n}'
+        )
+        entries, _, _ = scan(code)
+        self.assertEqual([e["parameters"] for e in entries], [{"key_bits": 3072}])
+
+    def test_equal_texts_from_two_calls_are_not_a_loop(self):
+        code = (
+            "import java.security.*;\nclass A {\n"
+            "String cat(String a, String b) { return a + b; }\n"
+            'void f() throws Exception {\nlog(cat("SHA", "-"));\n'
+            'MessageDigest.getInstance(cat("SHA-", "256"));\n}\n}'
+        )
+        entries, _, _ = scan(code)
+        self.assertIn("SHA-2", [e["algorithm"] for e in entries])
+        self.assertNotIn("unknown", [e["algorithm"] for e in entries])
+
+    def test_smallest_of_two_sizes(self):
+        for body in (
+            "new RSAKeyGenerator(b ? 3072 : 1024);",
+            "new RSAKeyGenerator(b ? 1024 : 3072);",
+            'KeyPairGenerator.getInstance("RSA")'
+            ".initialize(new RSAKeyGenParameterSpec(b ? 3072 : 1024, e));",
+        ):
+            code = (
+                "import java.security.*;\nimport java.security.spec.*;\n"
+                "import com.nimbusds.jose.jwk.gen.*;\n"
+                f"class A {{ void f(boolean b) throws Exception {{ {body} }} }}"
+            )
+            entries, _, _ = scan(code)
+            self.assertEqual([e["parameters"] for e in entries], [{"key_bits": 1024}])
+
+    def test_more_sizes_than_are_kept(self):
+        cases = "".join(f"case {n}: s = {3000 + n}; break; " for n in range(150))
+        for use in (
+            "new RSAKeyGenerator(s);",
+            "g.initialize(s);",
+            "g.initialize(new RSAKeyGenParameterSpec(s, e));",
+        ):
+            code = (
+                "import java.security.*;\nimport java.security.spec.*;\n"
+                "import com.nimbusds.jose.jwk.gen.*;\n"
+                "class A { void f(int k) throws Exception { int s = 4096;\n"
+                'var g = KeyPairGenerator.getInstance("RSA");\n'
+                f"switch (k) {{ {cases} default: s = 512; }}\n{use} }} }}"
+            )
+            self.assertEqual(scan(code)[2], "too-complex", use)
+
+    def test_list_that_becomes_an_array(self):
+        old = 'List.of("TLSv1", "TLSv1.2")'
+        empty = "new String[0]"
+        for body, expected in (
+            (f"s.setEnabledProtocols({old}.toArray({empty}));", ["TLS 1.0"]),
+            (f"s.setEnabledProtocols({old}.toArray(String[]::new));", ["TLS 1.0"]),
+            (
+                f"s.setEnabledProtocols({old}.stream().toArray(String[]::new));",
+                ["TLS 1.0"],
+            ),
+            (
+                'List<String> l = new ArrayList<>(); l.add("TLSv1"); '
+                "s.setEnabledProtocols(l.toArray(new String[l.size()]));",
+                ["TLS 1.0"],
+            ),
+            (
+                f"String[] a = {old}.toArray({empty}); s.setEnabledProtocols(a);",
+                ["TLS 1.0"],
+            ),
+            (
+                's.setEnabledCipherSuites(List.of("TLS_RSA_WITH_AES_128_CBC_SHA")'
+                f".toArray({empty}));",
+                ["RSA"],
+            ),
+            (f"log({old.replace('TLSv1', 'x', 1)}.toArray({empty}));", []),
+            (
+                f'List<String> l = List.of("TLSv1.3"); l.toArray({empty}); '
+                f"s.setEnabledProtocols(l.toArray({empty}));",
+                [],
+            ),
+            # The array stays as it was made.
+            (
+                'List<String> l = new ArrayList<>(); l.add("TLSv1.3"); '
+                f'String[] a = l.toArray({empty}); l.add("TLSv1"); '
+                "s.setEnabledProtocols(a);",
+                [],
+            ),
+            # A method of this file with the same name is followed as it is written.
+            ("s.setEnabledProtocols(new Own().toArray());", ["TLS 1.1"]),
+        ):
+            own = (
+                "static class Own { String[] toArray() "
+                '{ return new String[] {"TLSv1.1"}; } } '
+            )
+            code = (
+                "import java.util.*;\nimport javax.net.ssl.*;\n"
+                f"class A {{ {own if 'Own' in body else ''}\n"
+                f"void f(SSLSocket s) {{ {body} }} }}"
+            )
+            entries, _, problem = scan(code)
+            self.assertIsNone(problem, body)
+            self.assertEqual([e["algorithm"] for e in entries], expected, body)
+
     def test_too_many_key_settings(self):
         start = 'var g = KeyPairGenerator.getInstance("RSA"); '
         for body, partial in (

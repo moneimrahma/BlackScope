@@ -41,6 +41,8 @@ MAX_OVERLOADS = 300
 MAX_FALLS = 8
 # Helpers that crypto_java defines. A dollar sign and a dot cannot come from a file.
 TYPED, CONCAT, QUIET, HANDED = "$.typed", "$.concat", "$.quiet", "$.handed"
+# Methods of a list that give the same values, such as list.toArray(new String[0]).
+LISTED, SAME_LIST = "$.listed", ("toArray", "stream")
 
 TOKEN = re.compile(
     r"""
@@ -240,6 +242,12 @@ class Tokens:
         return line, offset - self.lines[line - 1] + 1
 
 
+class Getter(Return):
+    """The only statement of a method that is called in this file: return a field."""
+
+    __slots__ = ()
+
+
 class Frame:
     """What one class declares, needed to tell its own methods from others."""
 
@@ -275,6 +283,7 @@ class Reader:
         self.broken, self.nested, self.cut = tokens.broken, False, False
         self.frames, self.classes = [], defaultdict(list)
         self.qualified, self.returns, self.called = [], [], set()
+        self.made = []
         self.method = None
         self.side, self.chosen = [], []
         self.enums, self.words = set(), frozenset(self.texts)
@@ -505,7 +514,7 @@ class Reader:
         """One member of a class, or whatever else stands there."""
         if self.accept(";", end):
             return []
-        modifiers = self.modifiers(end)
+        self.modifiers(end)
         if self.at >= end:
             return []
         if self.is_class(self.at):
@@ -530,11 +539,10 @@ class Reader:
                     self.texts[after], start, after, after + 1, end, frame
                 )
             self.at = after
-            final = "final" in modifiers or frame.kind == "interface"
-            return self.declarators(start, after, end, None if final else frame)
+            return self.declarators(start, after, end)
         return self.statement(end)
 
-    def declarators(self, start, after, end, keep=None):
+    def declarators(self, start, after, end):
         """name = value, name = value;"""
         found = []
         field = self.frames[-1] if self.method is None else None
@@ -552,10 +560,6 @@ class Reader:
                 value = self.typed(value, start, after)
             if field is not None:
                 field.fields.append(name.name)
-            if keep is not None and keep.node is not None:
-                # What methods store in the field is known only later on.
-                own = Attr(base=Name(name="this"), name=name.name)
-                value = Either(items=[value, own]) if value else own
             found.append(Assign(*self.place(after), name, value, True))
             if not self.accept(",", end):
                 break
@@ -662,12 +666,30 @@ class Reader:
             self.cut = True
             return [node]
         first = frame.first[previous]
+        if name == "<init>":
+            # Which one runs is not known here, so each is a path of the first.
+            if frame.overloads[previous] == 1:
+                first.body = [Branch(paths=[first.body], complete=True)]
+            self.other_maker(first, node)
+            return []
         call = Call(
             func=Name(name=node.name),
             args=[Name(name=parameter) for parameter, _ in first.parameters],
         )
         first.body.append(Return(value=call))
         return [node]
+
+    def other_maker(self, first, other):
+        # The same names can stand for other parameters, so all are read before any is set.
+        given, named = [], []
+        for (name, _), (own, _) in zip(
+            first.parameters, other.parameters, strict=False
+        ):
+            if name != own:
+                kept = Name(name=f"$.given.{name}")
+                given.append(Assign(target=kept, value=Name(name=name), declares=True))
+                named.append(Assign(target=Name(name=own), value=kept, declares=True))
+        first.body[0].paths.append([*given, *named, *other.body])
 
     def class_(self, end):
         """A class, interface, enum, record or annotation type."""
@@ -695,18 +717,10 @@ class Reader:
             self.fail()
             self.at += 1
         node = Class(name.line, name.column, name.name, [])
+        node.bases = [Name(name=base) for base in frame.supers]
         if self.text() != "{" or self.at >= end:
             self.fail()
             return node
-        for field, _ in parameters:
-            frame.fields.append(field)
-            known = f"{field}()0"
-            frame.methods[field, 0] = known
-            own = Attr(base=Name(name="this"), name=field)
-            frame.first[known] = Function(
-                name=known, body=[Return(value=own)], method=True
-            )
-            node.body.append(frame.first[known])
         if parameters:
             frame.methods["<init>", len(parameters)] = known = (
                 f"<init>(){len(parameters)}"
@@ -717,6 +731,15 @@ class Reader:
             ]
             frame.first[known] = Function(
                 name=known, parameters=parameters, body=body, method=True
+            )
+            node.body.append(frame.first[known])
+        for field, _ in parameters:
+            frame.fields.append(field)
+            known = f"{field}()0"
+            frame.methods[field, 0] = known
+            own = Attr(base=Name(name="this"), name=field)
+            frame.first[known] = Function(
+                name=known, body=[Return(value=own)], method=True
             )
             node.body.append(frame.first[known])
         close = self.closing(self.at, end)
@@ -849,8 +872,11 @@ class Reader:
     def stored(self, maker, args):
         """Which field gets which argument, if the constructor only stores it."""
         places = {name: index for index, (name, _) in enumerate(maker.parameters)}
-        found = {}
-        for node in maker.body:
+        found, body = {}, maker.body
+        if len(body) == 1 and isinstance(body[0], Branch):
+            # The first of several constructors with as many parameters.
+            body = body[0].paths[0]
+        for node in body:
             if isinstance(node, Assign) and isinstance(node.value, Name):
                 field, index = self.field(node.target), places.get(node.value.name)
                 if field and index is not None:
@@ -859,9 +885,10 @@ class Reader:
 
     def finish(self):
         """Connect calls and classes once the whole file is known."""
-        known, varargs = {}, {}
+        known, varargs, fields = {}, {}, set()
         for frames in self.classes.values():
             for frame in frames:
+                fields.update(frame.fields)
                 known |= frame.methods
                 varargs |= frame.varargs
         if self.enums:
@@ -871,18 +898,29 @@ class Reader:
             full = known.get((name, count))
             if full is None and name in varargs and count >= varargs[name][0]:
                 full = varargs[name][1]
-            if full is None:
-                continue
             func = call.func
+            if full is None:
+                if name in SAME_LIST and isinstance(func, Attr):
+                    call.func = Name(func.line, func.column, LISTED)
+                    call.args = [func.base, *call.args]
+                continue
             if isinstance(func, Attr):
                 func.name = full
             else:
                 func = Either(items=[func, Name(name=full)])
             self.own_call(call, func, full)
+        for name, count, call in self.made:
+            for frame in self.classes[name]:
+                if full := frame.find("<init>", count):
+                    self.own_call(call, call.func, full)
+                    break
         for method, node in self.returns:
-            if method.name.partition("#")[0] in self.called and isinstance(
-                node.value, (Name, Attr, Either)
-            ):
+            if method.name.partition("#")[0] not in self.called:
+                continue
+            if method.body == [node] and self.field(node.value) in fields:
+                # The core follows this for each object, if it is a plain Return.
+                method.body = [Getter(value=node.value)]
+            elif isinstance(node.value, (Name, Attr, Either)):
                 node.value = Call(func=Name(name=QUIET), args=[node.value])
         self.count = 0
         for frames in [*self.classes.values()]:
@@ -967,8 +1005,7 @@ class Reader:
             self.semicolon(end)
             return [Assign(target=Name(name=self.chosen[-1]), value=value)]
         if self.word(self.at) and self.text(self.at + 1) == ":":
-            self.at += 2
-            return []
+            return self.labelled(end)
         if text in MODIFIERS and text != "default" or text == "@":
             self.modifiers(end)
             if self.at >= end:
@@ -992,6 +1029,19 @@ class Reader:
         node = self.expression(end)
         self.semicolon(end)
         return [node] if node else []
+
+    def labelled(self, end):
+        """name: statement. A break or continue further inside can give the name."""
+        name = self.text()
+        self.at += 2
+        loop = self.text()
+        body = self.body(end)
+        if loop in ("for", "while", "do") and body:
+            # What a for loop starts with is around the loop.
+            node = body[-1].body[-1] if loop == "for" else body[-1]
+            node.label = name
+            return body
+        return [Block(body=body, always=True, label=name)]
 
     def semicolon(self, end):
         """The end of a statement, or of the parentheses that hold it."""
@@ -1040,17 +1090,22 @@ class Reader:
 
     def _while(self, end):
         self.at += 1
+        endless = self.is_true(self.at + 1, ")")
         body = self.condition(end)
         body += self.body(end)
-        return [Block(body=body, scoped=True, loop=True)]
+        return [Block(body=body, scoped=True, loop=True, endless=endless)]
 
     def _do(self, end):
         self.at += 1
-        body = self.body(end)
+        body, endless = self.body(end), False
         if self.accept("while", end):
+            endless = self.is_true(self.at + 1, ")")
             body += self.condition(end)
         self.semicolon(end)
-        return [Block(body=body, scoped=True, always=True, loop=True)]
+        return [Block(body=body, scoped=True, always=True, loop=True, endless=endless)]
+
+    def is_true(self, index, last):
+        return self.text(index) == "true" and self.text(index + 1) == last
 
     def _for(self, end):
         self.at += 1
@@ -1063,6 +1118,7 @@ class Reader:
         start = self.at
         after = self.type_at(start, close)
         found, repeated = [], []
+        test = None
         if after is not None and self.word(after) and self.text(after + 1) == ":":
             self.at = after + 2
             each = Index(base=self.expression(close))
@@ -1081,16 +1137,24 @@ class Reader:
             ):
                 self.at = after
                 found += self.declarators(start, after, close)
+                test = self.at
             while self.at < close:
                 start = self.at
-                if self.accept(";", close) or self.accept(",", close):
+                if self.accept(";", close):
+                    test = test or self.at
+                    continue
+                if self.accept(",", close):
                     continue
                 node = self.expression(close)
                 repeated += [node] if node else []
                 self.at += self.at == start
         self.at = min(close + 1, end)
         repeated += self.body(end)
-        found.append(Block(body=repeated, scoped=True, loop=True))
+        node = Block(body=repeated, scoped=True, loop=True)
+        node.endless = test is not None and (
+            self.text(test) == ";" or self.is_true(test, ";")
+        )
+        found.append(node)
         return [Block(body=found, scoped=True, always=True)]
 
     def _try(self, end):
@@ -1108,7 +1172,6 @@ class Reader:
             self.at = min(close + 1, end)
         body = [*found, *self.braces(end)]
         node = Try(body=[Block(body=body, scoped=True, always=True)])
-        found = [node]
         while self.at < end and self.text() == "catch":
             self.at += 1
             if self.text() == "(":
@@ -1117,8 +1180,8 @@ class Reader:
                 self.fail()
             node.handlers.append(self.braces(end))
         if self.accept("finally", end):
-            found += self.braces(end)
-        return found
+            node.last = self.braces(end)
+        return [node]
 
     def braces(self, end):
         if self.at < end and self.text() == "{":
@@ -1150,7 +1213,9 @@ class Reader:
     def _jump(self, end):
         node = Exit(loop=True, again=self.text() == "continue")
         self.at += 1
-        self.at += self.word(self.at) and self.at < end
+        if self.word(self.at) and self.at < end:
+            node.label = self.text()
+            self.at += 1
         self.semicolon(end)
         return [node]
 
@@ -1488,10 +1553,11 @@ class Reader:
         if text in ("this", "super"):
             self.at += 1
             if self.text() == "(" and self.at < end:
-                base = self.name(index, "this")
-                if text == "super" and self.frames[-1].supers:
-                    base = self.name(index, self.frames[-1].supers[0])
-                return self.called_with(index, Attr(base=base, name="<init>"), end)
+                frame, func = self.frames[-1], self.name(index, text)
+                call = Call(*self.place(index), func, self.arguments(end))
+                for name in [frame.name] if text == "this" else frame.supers[:1]:
+                    self.made.append((name, len(call.args), call))
+                return call
             return self.name(index, "this")
         if self.word(index) or text in PRIMITIVES:
             # A type with [] or <> before .class or ::new, not a value.
@@ -1574,16 +1640,15 @@ class Reader:
         if self.text() != "(":
             self.fail()
             return Other()
+        call = Call(*self.place(start), node, self.arguments(end))
         if last in self.declared:
-            func = Attr(base=node, name="<init>")
-            call = Either(items=[self.called_with(start, func, end), node])
-        else:
-            call = Call(*self.place(start), node, self.arguments(end))
+            self.made.append((last, len(call.args), call))
         if self.text() == "{" and self.at < end:
             close = self.closing(self.at, end)
             inner = Class(*self.place(self.at), None, [])
             frame = Frame(None)
             frame.supers = [last] if last in self.declared else []
+            inner.bases = [Name(name=base) for base in frame.supers]
             self.at += 1
             self.class_body(inner, frame, close)
             self.classes[None].append(frame)

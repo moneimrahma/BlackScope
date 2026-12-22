@@ -3,6 +3,7 @@
 import gc
 import textwrap
 import time
+import tracemalloc
 import unittest
 
 from blackscope import (
@@ -1115,6 +1116,105 @@ class Objects(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(algorithms(code), (expected, None))
 
+    def test_an_object_is_seen_as_it_was_at_the_call(self):
+        head = "class P:\n def __init__(self): self.k='sha1'\n def set(self,k):\n  self.k=k\n  return self\n def run(self): return new(self.k)\nclass H:\n def __init__(self,t): self.t=t\n def go(self): new(self.t.k)\n"
+        for name, code, expected in (
+            ("set then use", "def f():\n p=P()\n p.set('sha256')\n p.run()", "SHA-2"),
+            ("fluent", "def f(): P().set('sha384').run()", "SHA-2"),
+            ("shared", "C=P()\nC.set('sha384')\ndef f(): new(C.k)\nC.run()", "SHA-2"),
+            (
+                "handed on",
+                "def a(p): b(p)\ndef b(p): new(p.k)\ndef f():\n p=P()\n p.set('sha256')\n p.run()\n a(p)",
+                "SHA-2",
+            ),
+            (
+                "each call",
+                "def b(p): new(p.k)\ndef f():\n p=P()\n p.set('md5')\n p.run()\n p.k='sha256'\n b(p)",
+                "MD5, SHA-2",
+            ),
+            (
+                "held by another object",
+                "def f():\n p=P()\n p.set('sha256')\n p.run()\n h=H(p)\n h.go()\n p.set('sha3_256')\n h.go()",
+                "SHA-2, SHA-3",
+            ),
+            (
+                "global between two calls",
+                "C=P()\ndef h(): new(C.k)\nC.k='md5'\nh()\nC.k='sha256'\nC.run()",
+                "MD5, SHA-2",
+            ),
+            (
+                "left in a branch",
+                "B=H(P())\nB.t.k='sha256'\nB.t.run()\ndef f(a):\n p=P().set('sha256')\n B.t=p\n if a:\n  p.k='md5'\n  return 1\n p.k='sha384'\ndef g(): B.go()",
+                "MD5, SHA-2",
+            ),
+            (
+                "changed in an endless loop",
+                "def f():\n p=P().set('sha256')\n p.run()\n h=H(p)\n while True:\n  p.k='md5'\n  h.go()\n  p.k='sha256'",
+                "MD5, SHA-2",
+            ),
+        ):
+            with self.subTest(name=name):
+                told = crypto_python.analyze("a.py", (OBJECTS + head + code).encode())
+                names = {use.algorithm for use in told.uses} - {"unknown"}
+                self.assertEqual(", ".join(sorted(names)), expected)
+                self.assertIsNone(told.problem)
+
+    def test_what_was_written_through_a_name_is_read_there(self):
+        head = "class P:\n def __init__(self,k): self.k=k\n def set(self,k): self.k=k\n def run(self): new(self.k)\ndef use(o): new(o['k'])\n"
+        either = "def f(x):\n p=P('md5') if x else P('sha1')\n p.run()\n"
+        for name, code, expected in (
+            (
+                "field",
+                "def f(x):\n p=P('md5') if x else P('sha1')\n p.k='sha256'\n new(p.k)\n p.run()",
+                "SHA-2",
+            ),
+            (
+                "setter",
+                "def f(x):\n p=P('md5') if x else P('sha1')\n p.set('sha256')\n p.run()",
+                "SHA-2",
+            ),
+            (
+                "one branch",
+                f"{either} if x: p.k='sha256'\n new(p.k)",
+                "MD5, SHA-1, SHA-2",
+            ),
+            (
+                "changed through another name",
+                "def f(x):\n q=P('md5')\n p=q if x else P('md5')\n p.k='sha256'\n q.k='sha3_256'\n new(p.k)\n P('sha256').run()",
+                "SHA-2, SHA-3",
+            ),
+            (
+                "the name stands for another one",
+                "def f(x):\n a=P('md5')\n b=P('sha1')\n p=a if x else b\n q=a if g() else b\n p.k='sha256'\n new(q.k)",
+                "MD5, SHA-1, SHA-2",
+            ),
+            (
+                "table",
+                "def f(o):\n o['k']='sha256'\n new(o['k'])\nf({'k':'md5'})",
+                "SHA-2",
+            ),
+            (
+                "table changed after it was passed",
+                "def f():\n o={'k':'md5'}\n use(o)\n o['k']='sha256'\n use(o)",
+                "MD5, SHA-2",
+            ),
+            (
+                "table changed by a function",
+                "def weaken(o): o['k']='md5'\ndef f():\n o={'k':'sha256'}\n weaken(o)\n new(o['k'])",
+                "MD5, SHA-2",
+            ),
+            (
+                "another table in the next round",
+                "def f(l):\n o={'k':'sha256'}\n for i in l:\n  use(o)\n  o={'k':'md5'}",
+                "MD5, SHA-2",
+            ),
+        ):
+            with self.subTest(name=name):
+                told = crypto_python.analyze("a.py", (OBJECTS + head + code).encode())
+                names = {use.algorithm for use in told.uses} - {"unknown"}
+                self.assertEqual(", ".join(sorted(names)), expected)
+                self.assertIsNone(told.problem)
+
     def test_a_value_of_an_unknown_object_says_so(self):
         head = "class P:\n def __init__(self,k): self.k=k\n"
         run = " def run(self): new(self.k)\n"
@@ -1125,12 +1225,27 @@ class Objects(unittest.TestCase):
             (f"{head}A=P('md5')\nB=P('sha256')\nnew(A.k)\nnew(B.k)", False),
             (f"{head}A=P('md5')\nif x: A.k='sha1'\nnew(A.k)", False),
             (f"{head}{build}A=B().w('md5').p()\nC=B().w('sha256').p()\nnew(C.k)", True),
+            (
+                f"{head}A=P('md5')\nB=P('md5')\nfor p in (A,B): p.k='sha256'\nnew(A.k)",
+                True,
+            ),
+            (f"{head}A=P('sha256')\ndef g(): new(A.k)\ng()\nA.k='md5'", True),
         ):
             with self.subTest(code=code):
                 uses = crypto_python.analyze("a.py", (OBJECTS + code).encode()).uses
                 told = [crypto_flow.ANY_OBJECT in (use.note or "") for use in uses]
                 self.assertTrue(uses)
                 self.assertEqual(told, [unsure] * len(uses))
+
+    def test_only_what_decides_the_result_gets_the_note(self):
+        code = "from hashlib import sha1\nfrom cryptography.hazmat.primitives.asymmetric import rsa\nclass P:\n def __init__(self,d,b):\n  self.d=d\n  self.b=b\n def r(self):\n  sha1(self.d)\n  rsa.generate_private_key(65537,self.b)\nP('a',1024)\nP('b',2048)"
+        uses = crypto_python.analyze("a.py", code.encode()).uses
+        told = {u.algorithm: crypto_flow.ANY_OBJECT in (u.note or "") for u in uses}
+        self.assertEqual(told, {"SHA-1": False, "RSA": True})
+        code = "import jwt\nclass P:\n def __init__(self,a): self.a=a\n def r(self): jwt.decode(t,k,algorithms=self.a)\nP(['HS256'])\nP(['RS256'])"
+        uses = crypto_python.analyze("a.py", code.encode()).uses
+        told = [crypto_flow.ANY_OBJECT in (u.note or "") for u in uses]
+        self.assertEqual(told, [True, True])
 
     def test_a_plain_name_gets_no_note_about_objects(self):
         code = "class P:\n def __init__(self,x): self.k='md5' if x else 'sha256'\n def run(self): new(self.k)\ndef f(x):\n k='sha256'\n if x: k='md5'\n new(k)"
@@ -1218,6 +1333,11 @@ class Objects(unittest.TestCase):
                 "last in last",
                 "k='md5'\ntry: go()\nfinally:\n try: go()\n finally:\n  try: go()\n  finally:\n   try: go()\n   finally:\n    try: k='sha1'\n    finally:\n     go()\n     k='sha384'\nnew(k)",
                 "18 SHA-2",
+            ),
+            (
+                "object changed after its return",
+                "class P:\n def __init__(self): self.k='sha256'\ndef mk(a,b):\n p=P()\n try:\n  if a: return p\n  go()\n finally:\n  if b: return None\n  p.k='md5'\n return None\nnew(mk(1,0).k)",
+                "16 MD5",
             ),
             (
                 "return in a deep last",
@@ -1404,6 +1524,53 @@ class Hostile(unittest.TestCase):
         ):
             scan("import hashlib\n" + text)
         self.assertLess(time.process_time() - start, 20)
+
+    def test_many_returns_take_bounded_time(self):
+        code = "import hashlib\ndef f(x):\n k='md5'\n" + " if x: return k\n" * 20_000
+        start = time.process_time()
+        found, _, _, problem = scan(f"{code} hashlib.new(k)\n")
+        self.assertLess(time.process_time() - start, 8)
+        self.assertEqual(([entry[1] for entry in found], problem), (["MD5"], None))
+
+    def test_a_list_that_grows_in_branches_is_read_once(self):
+        for step, problem in (
+            ("    if x: a = [*a, 's']\n", "too-complex"),
+            ("    a = [*a, 's']\n", None),
+        ):
+            for count in (40, 3_000):
+                code = f"import hashlib\ndef f(x):\n    a = ['md5']\n{step * count}"
+                start = time.process_time()
+                found, _, _, told = scan(f"{code}    hashlib.new(a)\n")
+                self.assertLess(time.process_time() - start, 5)
+                self.assertEqual([entry[1] for entry in found], ["MD5"])
+                self.assertEqual(told, problem if count > 40 else None)
+
+    def test_ways_out_of_nested_loops_take_bounded_memory(self):
+        java = "import java.security.*; class A { void f(int[] x) throws Exception { %s } }"
+        way = "for (int a : x) { try { if (a > 1) break; if (a > 2) continue; } finally { "
+        body = way * 12 + 'MessageDigest.getInstance("MD5");' + "} }" * 12
+        lines = ["import hashlib", "def f(x):"]
+        for depth in range(1, 25, 2):
+            for line in (
+                "for a in x:",
+                " try:",
+                "  if a > 1: break",
+                "  if a > 2: continue",
+                " finally:",
+            ):
+                lines.append(" " * depth + line)
+        lines.append(" " * 25 + "hashlib.new('md5')")
+        for path, code in (("A.java", java % body), ("a.py", "\n".join(lines))):
+            with self.subTest(path=path):
+                tracemalloc.start()
+                try:
+                    found, _, _, problem = scan(code, path)
+                    peak = tracemalloc.get_traced_memory()[1]
+                finally:
+                    tracemalloc.stop()
+                self.assertLess(peak, 10_000_000)
+                self.assertEqual([entry[1] for entry in found], ["MD5"])
+                self.assertIsNone(problem)
 
     def test_a_choice_that_is_cut_is_said(self):
         for count, expected in ((90, None), (400, "too-complex")):
