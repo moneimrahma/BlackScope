@@ -33,11 +33,13 @@ NAME = "names"
 SETTINGS = re.compile(r"(?:package|[jt]sconfig(?:\.[\w.-]+)?)\.json")
 ENDINGS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
 MAX_HOPS = 20
+MAX_NAME = 1000
 MAX_ALIASES = 200
+MAX_TOTAL = 1000  # aliases of all files, because an import looks at many of them
 MAX_BASES = 8  # tsconfig files that extend each other
 # Comments and commas at the end, which JSON does not have but tsconfig files do.
-COMMENTS = re.compile(r'("(?:[^"\\]|\\.)*+")|//[^\n]*|/\*(?:[^*]|\*(?!/))*+\*/')
-COMMAS = re.compile(r'("(?:[^"\\]|\\.)*+")|,(?=\s*[}\]])')
+COMMENTS = re.compile(r'("(?:[^"\\]|\\.)*+"?)|//[^\n]*|/\*(?:[^*]|\*(?!/))*+(?:\*/|\Z)')
+COMMAS = re.compile(r'("(?:[^"\\]|\\.)*+"?)|,(?=\s*[}\]])')
 
 
 @dataclass(slots=True, frozen=True)
@@ -320,10 +322,15 @@ class Names:
                 self.packages.setdefault(found.package, folder)
             self.offers[folder], self.inner[folder] = found.offers, found.inner
         # tsconfig.json comes first, then others next to it, such as tsconfig.app.json.
+        left = MAX_TOTAL
         for path in sorted(configs, key=lambda p: (len(p), p)):
             if configs[path].package is None:
                 known = self.settings.setdefault(posixpath.dirname(path), [])
-                known += self._extended(configs, path)
+                more = self._extended(configs, path)
+                left -= 1 + sum(len(found.aliases) for _, found in more)
+                if left < 0:
+                    break
+                known += more
         self.found = {}
 
     def resolve(self, path, name):
@@ -332,10 +339,22 @@ class Names:
         None means that the file neither defines nor imports it: a parameter, a local
         name of a function, or a name that the language has by itself.
         """
+        if len(name) > MAX_NAME:
+            return None
         key = path, name
         if key not in self.found:
+            self.asked = set()
             self.found[key] = self._resolve(path, name, 0)
         return self.found[key]
+
+    def _again(self, hops, *question):
+        """Whether this was asked before on the way of one name. Then it found nothing."""
+        if not hops:
+            self.asked = set()
+        if question in self.asked:
+            return True
+        self.asked.add(question)
+        return False
 
     def _resolve(self, path, name, hops):
         module = self.modules.get(path)
@@ -392,7 +411,9 @@ class Names:
 
     def member(self, path, source, name, hops=0):
         """A name of a module, as the file at path would import it."""
-        if hops > MAX_HOPS:
+        if hops > MAX_HOPS or len(source) + len(name) > MAX_NAME:
+            return None
+        if self._again(hops, path, source, name):
             return None
         module = self.modules.get(path)
         if module is not None and module.language == PYTHON:
@@ -450,6 +471,8 @@ class Names:
 
     def locate(self, path, source):
         """The file of a module as the file at path names it, or None."""
+        if len(source) > MAX_NAME:
+            return None
         key = path, source, None
         if key not in self.found:
             module = self.modules.get(path)
