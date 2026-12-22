@@ -46,6 +46,7 @@ class Facts:
     schemas: list | None = None
     sandbox: tuple | None = None  # where code starts a browser without it
     image: bool = False  # a Dockerfile
+    library: str | None = None  # if the file decides it and not the kind
 
     @property
     def facts(self):
@@ -113,11 +114,14 @@ def _read(facts, file, path, name):
     if name.endswith(".rules"):
         source = _text(file)
         if RULES.search(source):
+            storage = "firebase.storage" in source
+            facts.library = "firebase-storage" if storage else "firestore"
             facts.spots, whole = firebase.rules(source, date.today())
             return whole
     elif name.endswith(".rules.json") or name == "bolt.json":
         source = _text(file)
         if '"rules"' in source:
+            facts.library = "firebase-database"
             facts.spots, whole = firebase.realtime(source, date.today())
             return whole
     elif name.endswith(".sql"):
@@ -131,8 +135,10 @@ def _read(facts, file, path, name):
     elif headers.NEXT.fullmatch(path):
         facts.spots, _ = headers.next_config(_text(file), name.endswith("ts"))
     elif name == "package.json":
-        app, top = headers.package(_text(file))
-        facts.frame = headers.Headers(headers.frame_sign(file.content), app, top)
+        app, top, framework = headers.package(_text(file))
+        facts.frame = headers.Headers(
+            headers.frame_sign(file.content), app, top, framework
+        )
     elif name in headers.HOSTS:
         reader = headers.host_json if name.endswith(".json") else headers.host_lines
         facts.spots, whole = reader(_text(file))
@@ -143,6 +149,7 @@ def _read(facts, file, path, name):
         name.endswith((".conf", ".template", ".nginx"))
         and b"add_header" in file.content
     ):
+        facts.library = "nginx"
         facts.spots = platforms.nginx(_text(file))
     elif name == "procfile":
         facts.spots, _ = headers.procfile(_text(file))
@@ -247,14 +254,15 @@ def connect(project):
     workflows.connect(flows)
     for path, found in facts.items():
         for spot in found.spots:
-            yield _weakness(path, spot)
+            yield _weakness(path, spot, library=found.library)
     for path, spot, subject in _database(facts):
-        yield _weakness(path, spot, subject)
+        library = "supabase.storage" if subject == "storage.objects" else None
+        yield _weakness(path, spot, subject, library)
     yield from _browsers(project, facts)
     signs = {path: found.frame for path, found in facts.items() if found.frame}
     signs = {path: sign for path, sign in signs.items() if not project.is_test(path)}
     for path, spot in headers.missing(signs):
-        yield _weakness(path, spot)
+        yield _weakness(path, spot, framework=signs[path].framework)
 
 
 def _browsers(project, facts):
@@ -270,7 +278,7 @@ def _browsers(project, facts):
             yield _weakness(path, spot)
 
 
-def _weakness(path, spot, subject=None):
+def _weakness(path, spot, subject=None, library=None, framework=None):
     kind = KINDS[spot.kind]
     steps = tuple(
         Step(place or path, line, PLACES[what])
@@ -287,7 +295,8 @@ def _weakness(path, spot, subject=None):
         facts=FACTS.get(spot.reason, ()),
         steps=steps,
         question=kind.question if spot.certainty == CHECK else None,
-        api=spot.kind,
+        api=f"{library or kind.library}.{spot.kind}",
+        framework=framework,
         subject=subject[:120] if subject else None,
         cwe=kind.cwe,
         key=spot.kind,

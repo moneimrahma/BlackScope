@@ -89,6 +89,7 @@ class Headers:
     frame: bool = False
     app: tuple | None = None
     top: bool = False  # the package.json of a workspace, not of an app
+    framework: str | None = None
 
 
 def wants_sign(path):
@@ -126,10 +127,10 @@ def sandbox_off(path, content):
 
 
 def package(source):
-    """(place of a package that makes pages, whether this is a workspace)."""
+    """(place of a package that makes pages, whether this is a workspace, its name)."""
     node, _ = read_json(source)
     if not isinstance(node, Map):
-        return None, False
+        return None, False, None
     for name in PAGES:
         for group in ("dependencies", "devDependencies"):
             found = node.get(group)
@@ -139,8 +140,12 @@ def package(source):
                 or name in ("vite", "astro", "@sveltejs/kit", "nuxt")
             ):
                 if node.get(*LIBRARY) is None and node.get("exports") is None:
-                    return (key.line, key.column), node.get("workspaces") is not None
-    return None, node.get("workspaces") is not None
+                    return (
+                        (key.line, key.column),
+                        node.get("workspaces") is not None,
+                        name,
+                    )
+    return None, node.get("workspaces") is not None, None
 
 
 def _both(names):

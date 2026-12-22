@@ -504,6 +504,7 @@ def judged(database):
     """Yield (path, Spot) for the state at the end."""
     for name, table in database.tables.items():
         schema, _, short = name.partition(".")
+        short = name if schema == "storage" else short
         if table.dropped:
             continue
         if schema in database.exposed and not table.secured and table.place:
