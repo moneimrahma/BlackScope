@@ -666,7 +666,7 @@ SELECT id, title FROM notes WHERE id = ? AND owner_id = ?
     },
     "verify-token": {
         "go": fix(
-            "With golang-jwt, replace ParseUnverified with ParseWithClaims and name the algorithm.",
+            "With golang-jwt, replace ParseUnverified with ParseWithClaims and name the algorithm. Stop at the start of the program if the key is empty.",
             """\
 token, err := jwt.ParseWithClaims(text, &jwt.RegisteredClaims{},
 	func(*jwt.Token) (any, error) { return key, nil },
@@ -693,12 +693,19 @@ spring.security.oauth2.resourceserver.jwt.audiences=https://www.example.com
         "go": fix(
             "Read the raw body, calculate the signature with the shared secret and compare with hmac.Equal. This example is for GitHub. Other senders use another header and form, so read their page.",
             """\
+// At the start of the program
+secret := os.Getenv("WEBHOOK_SECRET")
+if secret == "" {
+	log.Fatal("WEBHOOK_SECRET is not set")
+}
+
+// In the handler
 body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 if err != nil {
 	http.Error(w, "too large", http.StatusRequestEntityTooLarge)
 	return
 }
-mac := hmac.New(sha256.New, []byte(os.Getenv("WEBHOOK_SECRET")))
+mac := hmac.New(sha256.New, []byte(secret))
 mac.Write(body)
 own := "sha256=" + hex.EncodeToString(mac.Sum(nil))
 if !hmac.Equal([]byte(own), []byte(r.Header.Get("X-Hub-Signature-256"))) {
@@ -707,9 +714,10 @@ if !hmac.Equal([]byte(own), []byte(r.Header.Get("X-Hub-Signature-256"))) {
 }
 """,
             "go-hmac",
+            "go-os",
         ),
         "java": fix(
-            "Take the body as byte[], calculate the signature with Mac and the shared secret, and compare with MessageDigest.isEqual.",
+            "Take the body as byte[], calculate the signature with Mac and the shared secret, which must not be empty, and compare with MessageDigest.isEqual.",
             """\
 Mac mac = Mac.getInstance("HmacSHA256");
 mac.init(new SecretKeySpec(key, "HmacSHA256"));

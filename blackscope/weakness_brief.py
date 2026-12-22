@@ -11,11 +11,10 @@ import re
 
 from .crypto_brief import BEGIN, END, MOST_IN_BRIEF, MOST_IN_PLAN, shown
 from .weakness import CHECK
+from .weakness_recommend import ordinary
 
 HIDDEN = "(unusual name, not shown here: look up this ID in the report)"
-SUBJECT = re.compile(
-    r"(?:@[a-z0-9._-]{1,60}/)?[A-Za-z0-9._:/-]{1,80}(?: [0-9][\w.+-]{0,40})?"
-)
+VERSION = re.compile(r"[0-9][\w.+-]{0,40}")
 
 RULES = """\
 RULES FOR THE WORK
@@ -66,8 +65,9 @@ def _named(path):
 
 def _place(entry):
     text = f"{entry['id']}  {_named(entry['path'])}  line {entry['line']}"
-    subject = entry.get("subject")
-    if subject and SUBJECT.fullmatch(subject):
+    subject = entry.get("subject") or ""
+    name, _, version = subject.partition(" ")
+    if ordinary(name) and (name == subject or VERSION.fullmatch(version)):
         text += f"  {json.dumps(subject)}"
     lines = [f"{text}  {entry['what']}"]
     lines += [

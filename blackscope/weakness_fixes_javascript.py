@@ -907,10 +907,12 @@ const event = new Webhook(process.env.WEBHOOK_SECRET).verify(body, {
             """\
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
+const secret = process.env.WEBHOOK_SECRET;
+if (!secret) throw new Error('WEBHOOK_SECRET is not set');
 const body = await request.text();
 const sent = Buffer.from(request.headers.get('x-hub-signature-256') ?? '');
 const own = Buffer.from(
-  'sha256=' + createHmac('sha256', process.env.WEBHOOK_SECRET).update(body).digest('hex'));
+  'sha256=' + createHmac('sha256', secret).update(body).digest('hex'));
 if (sent.length !== own.length || !timingSafeEqual(sent, own)) {
   return new Response('Bad signature', { status: 401 });
 }""",

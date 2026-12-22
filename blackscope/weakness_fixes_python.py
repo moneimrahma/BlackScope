@@ -661,6 +661,8 @@ import hashlib
 import hmac
 
 key = os.environ["WEBHOOK_SECRET"].encode()
+if not key:
+    raise RuntimeError("WEBHOOK_SECRET is not set")
 own = "sha256=" + hmac.new(key, payload, hashlib.sha256).hexdigest()
 if not hmac.compare_digest(own.encode(), signature.encode()):
     abort(401)

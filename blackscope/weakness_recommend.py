@@ -11,6 +11,7 @@ from hashlib import sha256
 from . import weakness_fixes_javascript as javascript
 from . import weakness_fixes_others as others
 from . import weakness_fixes_python as python
+from .crypto_brief import shown
 from .weakness import CHECK, FOUND, HIGH, LOW, MEDIUM, SEVERITIES
 from .weakness_advice import ADVICE, ANSWER, CHECKED, SOURCES
 
@@ -384,6 +385,12 @@ def _package(entry):
     return (entry["subject"] or "").rpartition(" ")[0]
 
 
+def ordinary(package):
+    """Whether a name reads like one of a package and not like a sentence or address."""
+    path = package.removeprefix("@").replace(":", "/")
+    return bool(PACKAGE.fullmatch(package) and shown(path))
+
+
 def _named(name, package):
     """Return (ID, title) of a recommendation, for a package with its name.
 
@@ -392,11 +399,12 @@ def _named(name, package):
     title = ADVICE[name].title
     if not package:
         return name, title
-    plain = re.sub(r"[^a-z0-9]+", "-", package.lower()).strip("-")[:50]
-    if plain != package:
+    plain = package.lower() if ordinary(package) else ""
+    plain = re.sub(r"[^a-z0-9]+", "-", plain).strip("-")[:50]
+    # A name that ends like a hash gets one too, so that no two packages share an ID.
+    if plain != package or re.search(r"-[0-9a-f]{8}$", plain):
         plain = f"{plain}-{sha256(package.encode()).hexdigest()[:8]}".strip("-")
-    shown = f": {package}" if PACKAGE.fullmatch(package) else ""
-    return f"{name}-{plain}", title + shown
+    return f"{name}-{plain}", f"{title}: {package}" if ordinary(package) else title
 
 
 def _one(name, package, entries):
