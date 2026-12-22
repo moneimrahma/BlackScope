@@ -74,6 +74,7 @@ def together(first, second):
         setattr(merged, name, dict(table))
     merged.drops = first.drops | second.drops
     merged.plain = first.plain | second.plain
+    merged.builders = first.builders + second.builders
     merged.starts = first.starts or second.starts
     return merged
 
@@ -242,7 +243,7 @@ class Flow:
                 source = rules.handlers.get(name)
                 if source is None:
                     continue
-                for number in range(len(unit.params)):
+                for number in range(1 if unit.owner else 0, len(unit.params)):
                     kinds = unit.types.get(number, ())
                     if number in unit.defaults and self.given(unit, number, rules):
                         continue
@@ -252,8 +253,10 @@ class Flow:
 
     def given(self, unit, number, rules):
         """Whether the default says that the framework makes the value itself."""
-        sites = [e[1] for e in unit.defaults[number] if e[1][0] == "call"]
-        for base in sites:
+        return self.made(unit.defaults[number], rules)
+
+    def made(self, value, rules):
+        for base in [e[1] for e in value if e[1][0] == "call"]:
             site = self.units[base[1]].sites[base[2]]
             for e in self.solve(self.units[base[1]], site.func):
                 if (
@@ -267,8 +270,24 @@ class Flow:
         target = self.project.resolve(unit.id[0], kind)
         if target is None:
             return kind in rules.plain
-        return target.path is None and (
-            target.name in rules.plain or target.name in rules.params
+        if target.path is None:
+            return target.name in rules.plain or target.name in rules.params
+        facts = self.files.get(target.path)
+        if facts is None:
+            return False
+        if target.name in facts.classes:
+            # One of a few fixed values.
+            bases = facts.classes[target.name].bases
+            return any(b.endswith(("Enum", "Request", "Session")) for b in bases)
+        value = facts.units[0].vars.get(target.name, NOTHING)
+        if self.made(value, rules):
+            return True
+        names = [n for e in value if e[1][0] == "name" for n in [e[1][1]]]
+        return bool(names) and all(
+            n.endswith("()")
+            and "." not in n
+            and self.plain(facts.units[0], n[:-2], rules)
+            for n in names
         )
 
     def maker(self, unit):
@@ -398,6 +417,9 @@ class Flow:
             return {}
         if target.path is None:
             return {entry(("name", target.name + "()")): ()}
+        facts = self.files.get(target.path)
+        if facts and target.name in facts.units[0].vars:
+            return self.behind(unit, ("name", kind), (), 1)
         return {entry(("new", target.path, target.name)): ()}
 
     def normal(self, unit, item, depth):
@@ -421,18 +443,29 @@ class Flow:
                 yield item
             return
         if base[0] == "new" and path and exact:
-            method = self.method(base[1:], path[0])
-            if method is None:
-                self.use("field", base[1], base[2], path[0])
-                some = self.fields.get((base[1], base[2], path[0]), {})
-                for inner in [*some]:
-                    outer = at, None, path[1:], exact, lead, clean
-                    for found in self.compose(outer, inner):
-                        if found[1][0] not in ("new", "name") or not found[2]:
-                            yield found
-                        elif depth < MAX_DEPTH:
-                            yield from self.normal(unit, found, depth + 4)
+            outer = at, None, (), exact, lead, clean
+            for inner in [*self.field(unit, base, path, depth)]:
+                yield from self.compose(outer, inner)
         yield item
+
+    def field(self, unit, base, path, depth):
+        """What methods of the class put into a field, looked up once for each unit."""
+        key = unit.id[0], base, path, "field"
+        if key in self.memo:
+            return self.memo[key]
+        self.memo[key] = found = {}  # a field can hold itself
+        if self.method(base[1:], path[0]) is not None:
+            return found
+        self.use("field", base[1], base[2], path[0])
+        outer = (), None, path[1:], True, "", NOTHING
+        for inner in [*self.fields.get((base[1], base[2], path[0]), {})]:
+            for item in self.compose(outer, inner):
+                if item[1][0] not in ("new", "name") or not item[2]:
+                    add(found, item, ())
+                elif depth < MAX_DEPTH:
+                    for last in self.normal(unit, item, depth + 4):
+                        add(found, last, ())
+        return found
 
     def name(self, unit, name, path, depth):
         """The entries that a written name with a path stands for."""
@@ -846,6 +879,8 @@ class Flow:
                         result.update(some)
                     elif item[1][0] == "class":
                         result[entry(("new", *item[1][1:]))] = ()
+        if name.startswith(rules.builders):
+            return result
         if sinks or not unknown and name in rules.drops or "*." + last in rules.drops:
             return result
         if cleaner is not None and "*" in cleaner.rules:
@@ -882,6 +917,30 @@ class Flow:
                     item = (), base, path, False, ahead + lead, clean | labels
                     add(result, item, trail)
         self.callbacks(unit, site, before, given, result)
+
+    def compiled(self, unit, site, depth):
+        """What re.compile got, for the pattern object that a method is called on."""
+        waiting, seen = [(unit, self.object(site))], set()
+        while waiting and len(seen) < 20:
+            owner, value = waiting.pop()
+            for _, base, path, *_ in value:
+                if (owner.id, base) in seen or path:
+                    continue
+                seen.add((owner.id, base))
+                if base[0] == "call":
+                    made = self.units[base[1]]
+                    known = made.sites[base[2]]
+                    if known.args:
+                        yield self.solve(made, known.args[0][0], depth + 1)
+                elif base[0] == "var":
+                    made = self.units[base[1]]
+                    waiting.append((made, made.vars.get(base[2], NOTHING)))
+                elif base[0] == "name":
+                    target = self.project.resolve(owner.id[0], base[1])
+                    facts = target and target.path and self.files.get(target.path)
+                    if facts and target.name in facts.units[0].vars:
+                        made = facts.units[0]
+                        waiting.append((made, made.vars[target.name]))
 
     @staticmethod
     def object(site):

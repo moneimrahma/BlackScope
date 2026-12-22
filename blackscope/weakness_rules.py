@@ -101,6 +101,8 @@ class Rules:
     kinds: dict = field(default_factory=dict)
     assigned: dict = field(default_factory=dict)
     drops: frozenset = frozenset()
+    # Beginnings of names whose results never hold input as text, such as query builders.
+    builders: tuple = ()
     # Decorators by full name. The arguments of the function below are input.
     handlers: dict = field(default_factory=dict)
     # {name of a parameter: (library that the file imports, what the parameter is)}

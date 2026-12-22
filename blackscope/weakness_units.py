@@ -74,6 +74,12 @@ NOTHING = frozenset()
 WRITTEN = ("const", "unit", "class", "pattern")
 # Fields of a parsed address, and what a test of them makes safe.
 HOSTS = frozenset(("netloc", "hostname", "host", "origin"))
+# Fields of an ipaddress object: whether a public address has it.
+ADDRESSES = {
+    "is_global": True,
+    **dict.fromkeys(("is_private", "is_loopback", "is_link_local"), False),
+    **dict.fromkeys(("is_reserved", "is_unspecified", "is_multicast"), False),
+}
 HOSTED = frozenset(("ssrf", "open-redirect"))
 
 
@@ -275,6 +281,7 @@ class Body:
         # Units around this one, from the inside, with the names they define.
         self.scopes = scopes
         self.derived = {}
+        self.thrown = 0
         self.outward = set()
         self.exits = []  # values of the parameters where the function returns
         self.results = {True: [], False: []}
@@ -455,7 +462,12 @@ class Body:
                 if kind:
                     unit.types[number] = kind
                 default = default.value
-            if default is not None:
+            if default is None and name in builder.marks.get(id(node), {}):
+                calls = [
+                    m for m in builder.marks[id(node)][name] if isinstance(m, Call)
+                ]
+                unit.defaults[number] = union(*(self.value(call) for call in calls))
+            elif default is not None:
                 unit.defaults[number] = self.value(default)
         scopes = ((self.unit, self.local), *self.scopes)
         builder.waiting.append((unit, node, scopes))
@@ -476,7 +488,7 @@ class Body:
         value = self.value(node.value) if node.value is not None else NOTHING
         self.unit.returns = union(self.unit.returns, value)
         if self.unit.returns and self.unit.id not in self.unit.lines:
-            self.unit.lines[self.unit.id] = node.line
+            self.unit.lines[self.unit.id] = node.line or self.unit.line
         if node.value is not None:
             fixed = constants(value)
             always = len(value) == 1 and next(iter(fixed), None)
@@ -495,6 +507,8 @@ class Body:
     def _exit(self, node):
         if node.loop or node.label:
             self.leaving.append(self.env)
+        else:
+            self.thrown += 1
         self.env = None
 
     def _block(self, node):
@@ -507,10 +521,20 @@ class Body:
                     self.env = self.met(self.env, *self.leaving[before:])
                     del self.leaving[before:]
                 return
-        before, left = self.env, len(self.leaving)
+        before, left, out = self.env, len(self.leaving), len(self.exits)
+        thrown = self.thrown
         for _ in range(2 if node.loop else 1):
             self.statements(node.body)
-            self.env = self.met(before, self.env, *self.leaving[left:])
+            if (
+                node.loop
+                and self.env
+                and (self.thrown, len(self.exits)) > (thrown, out)
+            ):
+                # The loop refuses something. A check of every entry counts as a check.
+                self.env = self.met(self.env, *self.leaving[left:])
+                self.env = {**before, **self.env}
+            else:
+                self.env = self.met(before, self.env, *self.leaving[left:])
             if self.env is None:
                 break
             before = self.env
@@ -647,6 +671,10 @@ class Body:
             self.compared(node, holds)
         elif isinstance(node, Call):
             number = self.sites.get(id(node))
+            if dotted(node.func) in ("any", "all") and len(node.args) == 1:
+                some = node.args[0]
+                if isinstance(some, Listing) and (holds or node.func.name == "any"):
+                    self.assume(some.items[-1], holds)
             if number is None:
                 return
             for index, item in (*enumerate(node.args), *node.named.items()):
@@ -655,6 +683,9 @@ class Body:
                 self.label(node.func.base, self.tested(number, -1, holds))
         elif isinstance(node, Attr) and node.name in HOSTS:
             if not holds:
+                self.hosted(node)
+        elif isinstance(node, Attr) and node.name in ADDRESSES:
+            if holds == ADDRESSES[node.name]:
                 self.hosted(node)
         elif self.key(node) and isinstance(node, Name):
             if not holds:
@@ -879,9 +910,19 @@ class Body:
         return EVERY
 
     def _index(self, node):
+        if (dotted(node.base) or "").rpartition(".")[2] == "Annotated":
+            return self.annotated(node)
         if node.key is not None:
             self.value(node.key)
         return read(self.value(node.base), self.index_key(node.key))
+
+    def annotated(self, node):
+        """Annotated[Kind, Depends(x)]: what makes the value, and its type."""
+        items = node.key.items if isinstance(node.key, Group) else [node.key]
+        names = self.types(items[0]) if items else []
+        found = [frozenset(entry(("name", name + "()")) for name in names)]
+        found += [self.value(item) for item in items[1:] if isinstance(item, Call)]
+        return union(*found)
 
     def _group(self, node):
         found, sure = set(), True

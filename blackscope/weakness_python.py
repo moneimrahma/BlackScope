@@ -1,0 +1,146 @@
+"""What the input-flow engine has to work out for Python: patterns, counters, clients."""
+
+import re
+
+from .weakness_units import EVERY, NOTHING, entry
+
+EVERYTHING = frozenset(("*",))
+PLAIN = frozenset(
+    ("ssrf", "open-redirect", "xss", "sql-injection", "command-injection")
+)
+# Characters that can do harm in a path, an address, a command or markup.
+RISKY = re.compile(r"\\[SDW]|[/<>'\"`;:@&|$(){}\\]|\s")
+SET = re.compile(r"\[\^((?:[^\]\\]|\\.)+)\][+*]?")
+
+
+def constants(value):
+    return [i[1][1] for i in value if i[1][0] == "const" and not i[0]]
+
+
+def replaced(number):
+    """re.sub("[^a-z]", "", x): only what the pattern lists stays."""
+
+    def give(flow, unit, site, receiver, args, named):
+        if number:
+            patterns = constants(args[0][0]) if args else []
+        else:
+            patterns = compiled(flow, unit, site, 0)
+        labels = NOTHING
+        listed = SET.fullmatch(patterns[0]) if len(patterns) == 1 else None
+        if listed and isinstance(patterns[0], str):
+            kept = re.sub(r"\\([-.\[\]_])", r"\1", listed[1].replace("\\w", "a"))
+            if not RISKY.search(kept):
+                labels = PLAIN if "." in kept else EVERYTHING
+        result = {}
+        flow.through(unit, site, "sub", None, args[number:], named, labels, result)
+        return result
+
+    return give
+
+
+def compiled(flow, unit, site, depth):
+    """The texts of the pattern object before the dot, made by re.compile."""
+    found = []
+    for one in flow.compiled(unit, site, depth):
+        found += constants(one)
+    return found
+
+
+def strict(text):
+    """Whether a pattern for a whole text lets only harmless characters through."""
+    if not isinstance(text, str):
+        return False
+    body = re.sub(r"\{\d+(?:,\d*)?\}|\(\?[:=!P][^)]*?>?|[()]", "", text)
+    body = body.replace("\\.", "").replace("\\-", "").replace("\\w", "a")
+    body = body.replace("\\d", "0").removeprefix("^").removeprefix("\\A")
+    body = body.removesuffix("$").removesuffix("\\Z")
+    outside = re.sub(r"\[[^\]]*\]", "", body)
+    return "[^" not in body and "." not in outside and not RISKY.search(body)
+
+
+def matched(number, whole):
+    """re.fullmatch("[a-z]+", x), and re.match if the pattern ends with $."""
+
+    def prove(flow, unit, site, argument, holds, depth):
+        if argument != number or not holds:
+            return NOTHING
+        if number:
+            texts = constants(flow.solve(unit, site.args[0][0], depth + 1))
+        else:
+            texts = compiled(flow, unit, site, depth + 1)
+        ends = whole or all(str(t).endswith(("$", "\\Z")) for t in texts)
+        return EVERYTHING if texts and ends and all(map(strict, texts)) else NOTHING
+
+    return prove
+
+
+def counted(flow, unit, site, receiver, args, named):
+    """enumerate(x) gives a number and an entry of x."""
+    found = {}
+    for item, trail in flow.inside(args[0][0] if args else {}).items():
+        found[((EVERY, "1", *item[0])[:5], *item[1:])] = trail
+    return found
+
+
+def paired(flow, unit, site, receiver, args, named):
+    """zip(x, y)"""
+    found = {}
+    for number, (value, _) in enumerate(args):
+        for item, trail in flow.inside(value).items():
+            found[((EVERY, str(number), *item[0])[:5], *item[1:])] = trail
+    return found
+
+
+def listed(flow, unit, site, receiver, args, named):
+    """list(x), sorted(x): the same entries."""
+    return dict(args[0][0]) if args else {}
+
+
+def client(name):
+    """A client with a transport of its own decides itself where it connects."""
+
+    def give(flow, unit, site, receiver, args, named):
+        own = {"transport", "mounts"} & named.keys()
+        return {entry(("name", "guarded client" if own else name)): ()}
+
+    return give
+
+
+def begins(flow, unit, site, argument, holds, depth):
+    """path.startswith(ROOT), url.startswith("https://a.example/") and "/"."""
+    if argument != -1 or not site.args:
+        return NOTHING
+    given = flow.solve(unit, site.args[0][0], depth + 1)
+    given = {**given, **flow.inside(given)}
+    texts = [i[1][1] for i in given if i[1][0] == "const" and isinstance(i[1][1], str)]
+    if not holds:
+        if {"..", "../", "/"} & {*texts}:
+            return frozenset(("path-traversal",))
+        return frozenset(("does not begin with //",)) if "//" in texts else NOTHING
+    if any(i[1][0] == "input" for i in given):
+        return NOTHING
+    if texts == ["/"]:
+        return frozenset(("begins with /",))
+    if any(re.fullmatch(r"https?:?/?/?", text) for text in texts):
+        return NOTHING
+    return frozenset(("path-traversal", "ssrf", "open-redirect"))
+
+
+SPECIAL = {
+    "re.sub": replaced(1),
+    "re.compile().sub": replaced(0),
+    "enumerate": counted,
+    "zip": paired,
+    **dict.fromkeys(("list", "tuple", "set", "sorted", "reversed", "iter"), listed),
+    "httpx.Client": client("httpx"),
+    "httpx.AsyncClient": client("httpx"),
+}
+PROOFS = {
+    "*.startswith": begins,
+    "re.fullmatch": matched(1, True),
+    "re.match": matched(1, False),
+    "re.search": matched(1, False),
+    "re.compile().fullmatch": matched(0, True),
+    "re.compile().match": matched(0, False),
+    "re.compile().search": matched(0, False),
+}

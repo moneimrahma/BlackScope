@@ -322,15 +322,16 @@ class Names:
                 self.packages.setdefault(found.package, folder)
             self.offers[folder], self.inner[folder] = found.offers, found.inner
         # tsconfig.json comes first, then others next to it, such as tsconfig.app.json.
-        left = MAX_TOTAL
+        left, self.left = MAX_TOTAL, []  # and settings that were not used
         for path in sorted(configs, key=lambda p: (len(p), p)):
             if configs[path].package is None:
                 known = self.settings.setdefault(posixpath.dirname(path), [])
                 more = self._extended(configs, path)
                 left -= 1 + sum(len(found.aliases) for _, found in more)
                 if left < 0:
-                    break
-                known += more
+                    self.left.append(path)
+                else:
+                    known += more
         self.found = {}
 
     def resolve(self, path, name):

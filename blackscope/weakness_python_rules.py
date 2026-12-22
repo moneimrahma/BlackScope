@@ -1,5 +1,6 @@
 """What the web frameworks and libraries of Python do with input."""
 
+from .weakness_python import PROOFS, SPECIAL
 from .weakness_rules import HOST, START, Clean, Guard, Rules, Sink, Source
 
 QUERY = Source("Input: part of the address of the request", "query")
@@ -93,12 +94,13 @@ SOURCES = {
     "starlette.request.form()": FIELD,
 }
 # Parts of a request that the visitor does not choose.
-SERVER = (
-    "flask.request.method",
-    "flask.request.environ",
-    "flask.request.remote_addr",
-    "flask.request.endpoint",
-    "flask.request.blueprint",
+SERVER = tuple(
+    "flask.request." + name
+    for name in (
+        "method environ remote_addr endpoint blueprint referrer host host_url url_root "
+        "base_url url path full_path script_root scheme is_json is_secure url_rule "
+        "content_type content_length mimetype user_agent"
+    ).split()
 )
 KINDS = {
     "django.http.HttpRequest()": "django.request",
@@ -139,8 +141,6 @@ KINDS = {
     "alchemy.text": "sqlalchemy.text",
     "requests.Session()": "requests",
     "requests.session()": "requests",
-    "httpx.Client()": "httpx",
-    "httpx.AsyncClient()": "httpx",
     "aiohttp.ClientSession()": "aiohttp",
     "jinja2.Environment()": "jinja",
 }
@@ -159,6 +159,8 @@ SINKS = {
     },
     "sqlalchemy.text": sql("sqlalchemy.text"),
     "sqlalchemy.sql.text": sql("sqlalchemy.text"),
+    "psycopg.sql.SQL": sql("psycopg.sql.SQL"),
+    "psycopg2.sql.SQL": sql("psycopg2.sql.SQL"),
     "alchemy.execute": sql("sqlalchemy.execute"),
     "alchemy.exec_driver_sql": sql("sqlalchemy.exec_driver_sql"),
     "django.db.models.expressions.RawSQL": sql("django.RawSQL"),
@@ -205,6 +207,7 @@ SINKS = {
     "fastapi.responses.FileResponse": path("fastapi.FileResponse", 0, "path"),
     "starlette.responses.FileResponse": path("fastapi.FileResponse", 0, "path"),
     "django.http.FileResponse": (),
+    "flask.send_from_directory": path("flask.send_from_directory", 0, "directory"),
     **{f"requests.{n}": fetch("requests." + n) for n in HTTP},
     "requests.request": fetch("requests.request", 1, "url"),
     **{f"httpx.{n}": fetch("httpx." + n) for n in HTTP},
@@ -276,6 +279,24 @@ SINKS = {
         ),
     ),
 }
+# Values that these get are bound, never text of the command.
+BUILDERS = (
+    *(
+        f"{module}.{name}"
+        for module in ("sqlalchemy", "sqlalchemy.sql", "sqlalchemy.future", "sqlmodel")
+        for name in (
+            *("select(", "insert(", "update(", "delete(", "func.", "and_", "or_"),
+            *("not_", "desc", "asc", "bindparam", "case", "literal(", "exists"),
+        )
+    ),
+    *(
+        "sqlalchemy.dialects.",
+        "alchemy.query",
+        "alchemy.select",
+        "alchemy.session.query",
+    ),
+    *("psycopg.sql.", "psycopg2.sql."),
+)
 FILES = frozenset(("path-traversal",))
 WEB = frozenset(("ssrf", "open-redirect"))
 CLEANERS = {
@@ -319,14 +340,11 @@ CLEANERS = {
     ),
 }
 GUARDS = {
-    **dict.fromkeys(("*.startswith", "*.is_relative_to"), Guard(FILES | WEB, -1)),
+    "*.is_relative_to": Guard(FILES, -1),
     **dict.fromkeys(
         ("*.isdigit", "*.isalnum", "*.isdecimal", "*.isnumeric", "*.isidentifier"),
         Guard(arg=-1),
     ),
-    "re.fullmatch": Guard(arg=1),
-    "re.match": Guard(arg=1),
-    "*.fullmatch": Guard(),
     "django.utils.http.url_has_allowed_host_and_scheme": Guard(WEB, name="url"),
 }
 RULES = Rules(
@@ -344,6 +362,19 @@ RULES = Rules(
     gives={"fastapi.Depends": 0, "fastapi.Security": 0},
     plain=frozenset(
         (
+            *(
+                f"pydantic.{n}"
+                for n in (
+                    "UUID1",
+                    "UUID3",
+                    "UUID4",
+                    "UUID5",
+                    "PositiveInt",
+                    "NonNegativeInt",
+                    "conint",
+                    "EmailStr",
+                )
+            ),
             "int",
             "float",
             "bool",
@@ -359,8 +390,21 @@ RULES = Rules(
             "sqlalchemy.ext.asyncio.AsyncSession",
         )
     ),
+    special=SPECIAL,
+    builders=BUILDERS,
+    proofs=PROOFS,
     drops=frozenset(
         (
+            *(
+                "*.in_",
+                "*.not_in",
+                "*.notin_",
+                "*.like",
+                "*.ilike",
+                "*.is_",
+                "*.filter_by",
+            ),
+            *("*.get_or_404", "*.first_or_404", "*.objects.filter"),
             "*.query",
             "*.commit",
             "print",
