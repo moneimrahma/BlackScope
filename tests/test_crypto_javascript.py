@@ -787,6 +787,7 @@ NOTHING = (
         switch (algorithm) { case "md5": case "RS256": stop(); }
         createHash(name === "md5" ? "sha256" : "sha512");
         if (md5) ready = typeof md5 === "function" && !md5 || chosen === md5;
+        md5 && stop();
         if (getHashes().includes("md5") || jwt.decode(token).header.alg !== "RS256") stop();
         """,
     ),
