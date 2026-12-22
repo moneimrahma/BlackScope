@@ -35,6 +35,7 @@ from .access_flow import (
     AUTH,
     CRED,
     EMPTY,
+    FEW_CALLS,
     FLAGS,
     LEFT,
     MAX_NAME,
@@ -111,7 +112,7 @@ SHORT = re.compile("_?(?:id|Id|ID)$")
 HANDLES = re.compile("(?i)(?:user|local|nick|screen|display)_?name|handle|slug|nick")
 SHOWN = re.compile(
     "(?i)(?:is_?)?(?:featured|published|public|visible|listed|approved)(?:_?at)?|"
-    "(?:[a-z_]+_)?code|[a-z]+Code|(?:share|access|view|invite|download)_?(?:token|key|id|hash)"
+    "(?:[a-z_]+_)?code|[a-z]+Code|(?:share|access|view|invite|download)_?(?:key|id|hash)|(?:[a-z]+_?)*token|secret"
 )
 PEOPLE = frozenset(("user", "account", "profile", "member", "person", "author"))
 KEPT_KINDS = (READ, CREATE, UPDATE, DELETE, FILE, PROGRAM, JOB)
@@ -210,6 +211,7 @@ MAX_ROUTES = 5000
 MAX_DEPTH = 40
 MAX_PARENTS = 3
 COLLECTING = 28  # of these for finding the routes
+SHARE = 20  # of these until calls are followed less deep
 SECONDS = 45  # of CPU time for the routes of one project
 
 
@@ -1903,6 +1905,12 @@ class App:
                 re.search("IsAuthenticated|IsAdmin|Permission", found)
             ) and ("OrReadOnly" not in found or entry.method not in ("GET", "ANY"))
             entry.role |= "IsAdmin" in found
+            # A class of the project, or of a library: nobody sees here what it asks.
+            entry.unsure |= any(
+                re.search("Permission|^Is|Has", word.rpartition(".")[2])
+                and not word.startswith("rest_framework.")
+                for word in found.split()
+            )
             return
         for item in getattr(node, "items", ()):
             # (IsMember | IsOwner) & HasToken: each of them can decide.
@@ -2436,6 +2444,13 @@ class App:
                     and any(HANDLES.fullmatch(k.split("__")[0]) for k in query.keys),
                     any(SHOWN.fullmatch(k.split("__")[0]) for k in query.keys),
                 )
+                operation.idle = (
+                    query.kind == READ
+                    and entry.method != "PAGE"
+                    and (not seen.vague or query.place in seen.absent)
+                    and query.place not in seen.given
+                    and all(query is not known for known in entry.extra)
+                )
                 noted.append((query, operation))
                 facts.operations.append(operation)
                 if query.marks & {USER, CRED}:
@@ -2477,8 +2492,8 @@ class App:
                 and not query.asked & likely
             )
         # Something on the way may check, and was not followed to its end.
-        facts.partial = bool(scoped) and not named or seen.maybe or seen.cut
-        facts.loose, facts.cut = entry.loose, seen.cut
+        facts.partial = bool(scoped) and not named or seen.maybe or seen.deep
+        facts.loose, facts.cut = entry.loose, seen.deep
         facts.handed, facts.matched = seen.handed, bool(seen.links)
         facts.signed |= seen.signed or entry.signed
         facts.role |= seen.role or entry.role
@@ -2567,8 +2582,14 @@ class App:
         self.collect()
         found = []
         for entry in self.entries:
+            if self.flow.most > FEW_CALLS and self.late(SHARE):
+                self.flow.most = FEW_CALLS
+            self.flow.deep = set()
             try:
                 facts = self.follow(entry)
+                if not (facts.unsure or facts.role or facts.secret):
+                    # Otherwise nothing down there changes what is said about it.
+                    self.partly |= self.flow.deep
             except Exception:
                 self.partly.add(entry.unit.path)
                 facts = Facts(

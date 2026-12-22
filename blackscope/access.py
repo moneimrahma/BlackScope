@@ -114,6 +114,7 @@ class Operation:
     asked: frozenset = frozenset()  # names under which the visitor sent the ids
     by_name: bool = False
     shown: bool = False
+    idle: bool = False  # it is only looked whether the record is there
 
 
 @dataclass(slots=True)
@@ -304,7 +305,7 @@ def _sign_in(facts, owned, has_sign_in, near=(), guarded=None):
         return None
     best = None
     for operation in facts.operations:
-        if operation.governed or operation.tied:
+        if operation.governed or operation.tied or operation.idle:
             continue
         if not operation.by_request and KEPT.intersection(operation.model.split("_")):
             continue  # part of signing in, or of keeping track
@@ -409,7 +410,7 @@ def _owner(facts, owned, many, near, kept, foreign):
             continue
         if operation.kind not in (READ, UPDATE, DELETE) or operation.model in seen:
             continue
-        if operation.model in foreign:
+        if operation.model in foreign or operation.shown or operation.idle:
             continue
         level = private(operation.model, owned)
         beside = _compared(operation, near)

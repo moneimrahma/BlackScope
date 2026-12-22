@@ -1997,7 +1997,7 @@ app.get("/orders", requireAuth, async (req, res) => {
   const where = req.user.role === "admin" ? {} : { userId: req.user.id };
   res.json(await Order.findAll({ where }));
 });
-##### the cart of a guest who has a cookie|S?
+##### the cart of a guest who has a cookie|
 === app.js
 const app = require("express")();
 const { requireAuth } = require("./auth");
@@ -2447,4 +2447,86 @@ from flask_principal import Permission
 class NotePermission(Permission):
     def __init__(self, key):
         super().__init__(Need("note", key))
+##### a helper that checks and then deletes, and the route only tells|
+=== app.py
+from flask import Flask
+from flask_login import login_required, current_user
+app = Flask(__name__)
+def may_edit(shelf):
+    if not shelf.is_public and not shelf.user_id == int(current_user.id):
+        log.error("no")
+        return False
+    if shelf.is_public and not current_user.role_edit_shelfs():
+        log.info("no")
+        return False
+    return True
+def drop(shelf):
+    if not shelf or not may_edit(shelf):
+        return False
+    ub.session.delete(shelf)
+    return True
+@app.post("/shelf/<int:key>")
+@login_required
+def one(key):
+    shelf = ub.session.query(ub.Invoice).filter(ub.Invoice.id == key).first()
+    try:
+        if not drop(shelf):
+            flash("Error", category="error")
+        else:
+            flash("ok", category="success")
+    except InvalidRequestError:
+        ub.session.rollback()
+    return redirect("/")
+@app.get("/shelf")
+@login_required
+def all():
+    return ub.session.query(ub.Invoice).filter(ub.Invoice.user_id == current_user.id).all()
+##### a record that must not be there yet, and one that is only looked for|
+=== app.py
+from flask import Flask, jsonify
+from flask_login import login_required, current_user
+app = Flask(__name__)
+@app.post("/devices")
+@login_required
+def add():
+    if Device.query.get(request.json["id"]):
+        return "", 409
+    db.session.add(Device(id=request.json["id"], user_id=current_user.id))
+    return jsonify([d.name for d in Device.query.filter_by(user_id=current_user.id)])
+@app.get("/devices/<int:key>")
+@login_required
+def one(key):
+    return Device.query.filter_by(id=key, user_id=current_user.id).first().name
+##### what may be done with a code out of a mail, and by staff|
+=== manage.py
+=== shop/models.py
+class Invoice(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+=== shop/views.py
+from django.contrib.auth.decorators import login_required, user_passes_test
+from .models import Invoice
+@user_passes_test(lambda u: u.is_superuser)
+def drop(request, key):
+    Invoice.objects.get(pk=key).delete()
+    return redirect("all")
+@login_required
+def stop(request, key, token):
+    invoice = Invoice.objects.get(pk=key, mail_token=token)
+    invoice.delete()
+    return redirect("all")
+@login_required
+def one(request, key):
+    return render(request, "one.html", {"one": Invoice.objects.get(pk=key, user=request.user)})
+def many(request):
+    return render(request, "x.html", {"address": reverse(drop, args=[1])})
+=== shop/urls.py
+from django.urls import path
+from . import views
+urlpatterns = [path("a/<int:key>", views.drop), path("b/<int:key>/<token>", views.stop), path("c/<int:key>", views.one), path("d", views.many)]
+##### only how many people there are|
+=== app.js
+import express from "express";
+const app = express();
+app.get("/first", (req, res) => { const row = db.prepare("SELECT COUNT(*) AS n FROM users WHERE owner = 1").get(); res.json(row.n > 0); });
+app.get("/users", requireAuth, (req, res) => { res.json(db.prepare("SELECT * FROM users").all()); });
 """
