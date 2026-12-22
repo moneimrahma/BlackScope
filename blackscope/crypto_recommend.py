@@ -73,12 +73,14 @@ SOURCES = {
         "NIST retires SHA-1. News, December 2022",
         "https://www.nist.gov/news-events/news/2022/12/nist-retires-sha-1-cryptographic-algorithm",
     ),
+    "rfc-2104": ("RFC 2104, HMAC. February 1997", RFC + "2104"),
     "rfc-6149": ("RFC 6149, MD2 to historic status. March 2011", RFC + "6149"),
     "rfc-6150": ("RFC 6150, MD4 to historic status. March 2011", RFC + "6150"),
     "rfc-6151": ("RFC 6151, security of MD5. March 2011", RFC + "6151"),
     "rfc-6176": ("RFC 6176, no SSL 2.0. March 2011", RFC + "6176"),
     "rfc-7914": ("RFC 7914, scrypt. August 2016", RFC + "7914"),
     "rfc-7465": ("RFC 7465, no RC4 in TLS. February 2015", RFC + "7465"),
+    "rfc-7518": ("RFC 7518, algorithms for JSON tokens. May 2015", RFC + "7518"),
     "rfc-7568": ("RFC 7568, no SSL 3.0. June 2015", RFC + "7568"),
     "rfc-8996": ("RFC 8996, no TLS 1.0 and 1.1. March 2021", RFC + "8996"),
     "rfc-9106": ("RFC 9106, Argon2. September 2021", RFC + "9106"),
@@ -156,6 +158,7 @@ SOURCES = {
         "Python, hashlib",
         "https://docs.python.org/3/library/hashlib.html",
     ),
+    "python-hmac": ("Python, hmac", "https://docs.python.org/3/library/hmac.html"),
     "pyca-changes": (
         "Python cryptography, changelog",
         "https://cryptography.io/en/latest/changelog/",
@@ -163,6 +166,14 @@ SOURCES = {
     "pyca-hpke": (
         "Python cryptography, HPKE",
         "https://cryptography.io/en/latest/hazmat/primitives/hpke/",
+    ),
+    "pyca-mlkem": (
+        "Python cryptography, ML-KEM",
+        "https://cryptography.io/en/latest/hazmat/primitives/asymmetric/mlkem/",
+    ),
+    "pyca-x25519": (
+        "Python cryptography, X25519",
+        "https://cryptography.io/en/latest/hazmat/primitives/asymmetric/x25519/",
     ),
     "pyca-rsa": (
         "Python cryptography, RSA",
@@ -178,6 +189,10 @@ SOURCES = {
     ),
     "node-crypto": ("Node.js, crypto", "https://nodejs.org/api/crypto.html"),
     "node-webcrypto": ("Node.js, Web Crypto", "https://nodejs.org/api/webcrypto.html"),
+    "node-24-webcrypto": (
+        "Node.js 24, Web Crypto",
+        "https://nodejs.org/docs/latest-v24.x/api/webcrypto.html",
+    ),
     "node-tls": ("Node.js, tls", "https://nodejs.org/api/tls.html"),
     "go-1.24": ("Go 1.24 release notes, February 2025", "https://go.dev/doc/go1.24"),
     "go-1.25": ("Go 1.25 release notes", "https://go.dev/doc/go1.25"),
@@ -188,6 +203,7 @@ SOURCES = {
     "go-rsa": ("Go, crypto/rsa", "https://pkg.go.dev/crypto/rsa"),
     "go-cipher": ("Go, crypto/cipher", "https://pkg.go.dev/crypto/cipher"),
     "go-sha256": ("Go, crypto/sha256", "https://pkg.go.dev/crypto/sha256"),
+    "go-hmac": ("Go, crypto/hmac", "https://pkg.go.dev/crypto/hmac"),
     "jep-496": ("JEP 496, ML-KEM in JDK 24", "https://openjdk.org/jeps/496"),
     "jep-497": ("JEP 497, ML-DSA in JDK 24", "https://openjdk.org/jeps/497"),
     "jep-527": ("JEP 527, hybrid TLS 1.3 in JDK 27", "https://openjdk.org/jeps/527"),
@@ -218,6 +234,7 @@ OWN = "Do not write your own version of an algorithm or of the step that joins t
 KEEP_CLASSICAL = "Do not drop the classical half of the hybrid without a reason. It still protects you if a flaw is found in the newer half."
 KEEP_AES = "Do not replace AES-256 or SHA-2 because of quantum computers. They need no replacement."
 KEYS = "Do not print, copy or commit private keys while you work."
+BEFORE = "Do the same before the change. If the connection was already refused then, this test shows nothing about your change, so also read the setting itself."
 
 
 class Rule(NamedTuple):
@@ -243,12 +260,13 @@ RULES = {
         "Turn off TLS versions below 1.2",
         "SSL 2.0, SSL 3.0, TLS 1.0 and TLS 1.1 must no longer be used, because attacks on them are known today.",
         "TLS 1.3, with TLS 1.2 as the lowest version for partners that cannot do 1.3 yet. The post-quantum hybrid groups exist for TLS 1.3 only.",
-        "List who still connects with an old version, for example from the server log. Then set the lowest version to TLS 1.2 in a test system.",
+        "Find out who still connects with an old version. If no log shows it, write the version of each connection to a log for a while. Then set the lowest version to TLS 1.2 in a test system.",
         (
             "Partners, devices and old clients that only speak the old version must be updated or will no longer connect.",
             "Look for the same setting in load balancers, proxies and hosting panels in front of this code.",
         ),
-        "Connect with TLS 1.2 and TLS 1.3 and confirm that both work. Connect with TLS 1.1 and confirm that it is refused.",
+        "Connect with TLS 1.2 and TLS 1.3 and confirm that both work. Then connect with TLS 1.1 and confirm that it is refused. For a server, with OpenSSL: openssl s_client -connect HOST:443 -tls1_1 -cipher 'DEFAULT:@SECLEVEL=0' must show Cipher is (NONE). For a client, use a test server of your own. "
+        + BEFORE,
         (
             "Do not lower the security level of the library to keep an old client working.",
             "Do not turn off certificate checks to make a connection work.",
@@ -256,11 +274,11 @@ RULES = {
         ("rfc-8996", "rfc-7568", "rfc-6176", "rfc-9325", "rfc-10024"),
         {
             "python": (
-                "Set context.minimum_version = ssl.TLSVersion.TLSv1_2 on a context from ssl.create_default_context().",
+                "Set context.minimum_version = ssl.TLSVersion.TLSv1_2 on the context that the code already has, and remove maximum_version if it names an old version. A context made for one version, such as ssl.PROTOCOL_TLSv1, does not allow this and needs a new one: ssl.create_default_context(ssl.Purpose.CLIENT_AUTH) in a server, then load_cert_chain as before, and ssl.create_default_context() in a client. With the wrong one of the two, every connection fails. The new client context also checks the certificate and the host name. For an authority of your own, give it the certificate with load_verify_locations. version() of the connected socket shows what is in use.",
                 ("python-ssl",),
             ),
             "javascript": (
-                "In Node.js, set minVersion to 'TLSv1.2' or remove the option, because that is the default. Remove secureProtocol.",
+                "In Node.js, set minVersion to 'TLSv1.2' or remove the option, because that is the default. Remove secureProtocol, which cannot stand next to minVersion, and maxVersion if it names an old version. This is the same in a server and a client. getProtocol() of the connected socket shows what is in use.",
                 ("node-tls",),
             ),
             "go": (
@@ -288,7 +306,8 @@ RULES = {
             "Partners and devices that know only this suite must be updated or will no longer connect.",
             "Look for the same setting in load balancers and proxies in front of this code.",
         ),
-        "Offer only suites without encryption and confirm that the connection is refused. With OpenSSL: openssl s_client -connect HOST:443 -tls1_2 -cipher 'eNULL:@SECLEVEL=0' must end with a handshake failure.",
+        "Offer only suites without encryption and confirm that the connection is refused. With OpenSSL: openssl s_client -connect HOST:443 -tls1_2 -cipher 'eNULL:@SECLEVEL=0' must end with a handshake failure. "
+        + BEFORE,
         (
             "Do not keep the suite in the settings of a running system to look at its traffic.",
             "Do not lower the security level of the library to keep an old client working.",
@@ -296,7 +315,7 @@ RULES = {
         ("rfc-9325", "tls-1.3"),
         {
             "python": (
-                "Take the names with NULL out of set_ciphers, or remove the call and use ssl.create_default_context().",
+                "Take the names with NULL out of set_ciphers, or remove the call. Keep the context that the code already has: its default list has no such names.",
                 ("python-ssl",),
             ),
             "javascript": (
@@ -324,12 +343,13 @@ RULES = {
         "Remove outdated algorithms from TLS and SSH settings",
         "A connection may still agree on an algorithm whose weaknesses matter today, without any quantum computer.",
         "The default list of a current library or server, without the outdated names. In TLS 1.3 all ciphers are AES-GCM, AES-CCM or ChaCha20-Poly1305.",
-        "List which clients still use the outdated names, for example from the server log. Then remove them in a test system.",
+        "Find out which clients still use the outdated names. If no log shows it, write the cipher of each connection to a log for a while. Then remove the names in a test system.",
         (
             "Old partners and devices that know only the outdated algorithm must be updated or will no longer connect.",
             "Look for the same setting in load balancers and proxies in front of this code.",
         ),
-        "Connect with a current client and confirm that it works. Offer only the outdated algorithm and confirm that the connection is refused.",
+        "Connect with a current client and confirm that it works. Offer only the outdated algorithm and confirm that the connection is refused. "
+        + BEFORE,
         (
             "Do not lower the security level of the library to keep an old client working.",
             "Do not write a longer list of your own if the default of the library is enough.",
@@ -337,7 +357,7 @@ RULES = {
         ("rfc-9325", "rfc-7465", "nist-sp-800-131a", "tls-1.3"),
         {
             "python": (
-                "Remove set_ciphers and set_ecdh_curve and use ssl.create_default_context(), or take the outdated names out of the list.",
+                "Remove set_ciphers and set_ecdh_curve to use the defaults, or take the outdated names out of the list. Keep the context that the code already has.",
                 ("python-ssl",),
             ),
             "javascript": (
@@ -396,7 +416,7 @@ RULES = {
                 ("pyca-aead",),
             ),
             "javascript": (
-                "In Node.js, crypto.createCipheriv('aes-256-gcm', key, nonce) with a new 12 byte nonce for each message, and store getAuthTag().",
+                "In Node.js, crypto.createCipheriv('aes-256-gcm', key, nonce) with a key from crypto.randomBytes(32) and a new crypto.randomBytes(12) for each message. Store getAuthTag() with it, and give it to setAuthTag() before you decrypt.",
                 ("node-crypto",),
             ),
             "go": (
@@ -414,18 +434,20 @@ RULES = {
         OUTDATED_TODAY,
         "Replace MD5, SHA-1 and older hashes",
         "Two different inputs with the same MD5 or SHA-1 value can be made today, so these hashes cannot show that data is unchanged.",
-        "SHA-256. For stored passwords a plain hash is the wrong tool: use a password hashing function such as scrypt or Argon2id.",
-        "For each place, write down what the hash is for: passwords, a check against tampering, a name for a cache entry, or something a protocol fixes. Change the first two first.",
+        "SHA-256. If a secret goes into the hash, for example to sign a link, use HMAC with SHA-256: with a plain hash of secret and text, somebody who does not know the secret can make a valid value for a longer text. For stored passwords a plain hash is the wrong tool: use a password hashing function such as scrypt or Argon2id.",
+        "For each place, write down what the hash is for: passwords, a signature with a secret, a check against tampering, a name for a cache entry, or something a protocol fixes. Change the first three first.",
         (
-            "Stored values must be calculated again from the original data. For passwords, replace the value at the next login.",
+            "Stored values must be calculated again from the original data.",
+            "Passwords: replace the value at the next login. Set a date after which the old values of everybody who did not log in are deleted, and those people choose a new password.",
             "The result is longer: 32 bytes instead of 16 for MD5 or 20 for SHA-1. Check database columns and file formats.",
             "Everybody who compares the value must change at the same time, or accept both for a while.",
+            "Values already sent out, such as signed links, cannot be calculated again. Set a date after which the old value is refused. Until then the scan still reports the place that checks it.",
             "If a protocol or file format fixes the hash, it changes only with that protocol.",
         ),
         "Run the tests that compare stored values. Search for places that still expect 32 or 40 hexadecimal characters.",
         (
             "Do not cut the new value to the old length.",
-            "Do not use SHA-256 alone for passwords.",
+            "Do not use SHA-256 alone for passwords, and do not use one salt for all of them.",
             "Do not mark a use as not for security just to silence a result.",
             KEEP_AES,
         ),
@@ -434,21 +456,28 @@ RULES = {
             "rfc-6151",
             "rfc-6150",
             "rfc-6149",
+            "rfc-2104",
             "nist-sp-800-63b",
             "rfc-7914",
             "rfc-9106",
         ),
         {
             "python": (
-                "hashlib.sha256, and hashlib.scrypt for passwords. If the value is truly not for security, usedforsecurity=False says so in the code.",
-                ("python-hashlib",),
+                "hashlib.sha256(data). With a secret: hmac.new(secret, data, hashlib.sha256), compared with hmac.compare_digest. Secret and data are bytes. For passwords: hashlib.scrypt(password.encode(), salt=os.urandom(16), n=2**14, r=8, p=1) with a new salt for each password. Store the salt, n, r and p with the value. Choose n as high as your server can bear. Above 2**14 it needs more memory: maxmem=2 * 128 * n * r. If the value is truly not for security, usedforsecurity=False says so in the code.",
+                ("python-hashlib", "python-hmac"),
             ),
             "javascript": (
-                "In Node.js, crypto.createHash('sha256'), and crypto.scrypt for passwords.",
+                "In Node.js, crypto.createHash('sha256'). With a secret: crypto.createHmac('sha256', secret), compared with crypto.timingSafeEqual, which needs two values of the same length. For passwords: crypto.scrypt(password, crypto.randomBytes(16), 32, { N: 2 ** 14, r: 8, p: 1 }, callback) with a new salt for each password. Store the salt, N, r and p with the value. Choose N as high as your server can bear. Above 2 ** 14 it needs more memory: maxmem: 2 * 128 * N * r.",
                 ("node-crypto",),
             ),
-            "go": ("crypto/sha256.", ("go-sha256",)),
-            "java": ('MessageDigest.getInstance("SHA-256").', ("java-names",)),
+            "go": (
+                "crypto/sha256. With a secret: hmac.New(sha256.New, secret) of crypto/hmac, compared with hmac.Equal.",
+                ("go-sha256", "go-hmac"),
+            ),
+            "java": (
+                'MessageDigest.getInstance("SHA-256"). With a secret: Mac.getInstance("HmacSHA256").',
+                ("java-names",),
+            ),
         },
         "Choose SHA-256 where this file or program chooses the hash.",
     ),
@@ -666,8 +695,8 @@ RULES = {
                 ("pyca-changes", "pyca-hpke"),
             ),
             "javascript": (
-                "Node.js 26.10.0 or later has 'MLKEM768-X25519' in Web Crypto, still marked as in development.",
-                ("node-webcrypto",),
+                "Node.js has 'MLKEM768-X25519' in Web Crypto from 24.22.0 and 26.10.0, still marked as in development.",
+                ("node-webcrypto", "node-24-webcrypto"),
             ),
             "go": (
                 "From Go 1.26, crypto/hpke with MLKEM768X25519(). It follows a draft.",
@@ -691,6 +720,7 @@ RULES = {
             "The protocol: ML-KEM is not a drop-in for RSA encryption or Diffie-Hellman. The receiver publishes a key, the sender gets a shared secret and a ciphertext, and sends the ciphertext along.",
             "Sizes: a public key of ML-KEM-768 has 1184 bytes and its ciphertext 1088. RSA with 2048 bits has 256. Check columns, headers and message limits.",
             "Everybody who sends to this key needs the new public key.",
+            "The real private key: its owner makes it outside the project and decides where it is kept and who has a copy. Whoever loses it loses the data.",
             "If the same key also signs, make a separate key for signatures and plan that change as its own step.",
         ),
         "Encrypt on one side and decrypt on the other. Change one byte and confirm that it fails. Confirm that nothing writes the old format any more and that old data can still be read until it is converted.",
@@ -711,12 +741,12 @@ RULES = {
         ),
         {
             "python": (
-                "cryptography 48.0.0 or later has ML-KEM in its ready packages. The hybrid is Suite(KEM.MLKEM768_X25519, KDF.HKDF_SHA256, AEAD.AES_256_GCM) in cryptography.hazmat.primitives.hpke.",
-                ("pyca-changes", "pyca-hpke"),
+                "cryptography 48.0.0 or later has ML-KEM in its ready packages. The hybrid is Suite(KEM.MLKEM768_X25519, KDF.HKDF_SHA256, AEAD.AES_256_GCM) in cryptography.hazmat.primitives.hpke. Its private key is MLKEM768X25519PrivateKey(mlkem_key, x25519_key) and cannot be saved as one. Save the two parts, each with private_bytes_raw(), and read them with MLKEM768PrivateKey.from_seed_bytes() and X25519PrivateKey.from_private_bytes().",
+                ("pyca-changes", "pyca-hpke", "pyca-mlkem", "pyca-x25519"),
             ),
             "javascript": (
-                "Node.js 24.7 or later with OpenSSL 3.5 has crypto.encapsulate and crypto.decapsulate for 'ml-kem-768'. The ready hybrid 'MLKEM768-X25519' in Web Crypto came with 26.10.0 and is still marked as in development.",
-                ("node-crypto", "node-webcrypto"),
+                "The ready hybrid is 'MLKEM768-X25519' in the Web Crypto of Node.js, from 24.22.0 and 26.10.0, still marked as in development. encapsulateBits gives a shared secret of 32 bytes for AES-256 and a ciphertext to send along. The functions are asynchronous, so the callers change too, and the TypeScript types may not know them yet. crypto.encapsulate with 'ml-kem-768' is ML-KEM alone, without the classical half, so it is not a replacement for the hybrid.",
+                ("node-crypto", "node-webcrypto", "node-24-webcrypto"),
             ),
             "go": (
                 "From Go 1.26, crypto/hpke with MLKEM768X25519(), HKDFSHA256() and AES256GCM().",
@@ -823,20 +853,21 @@ RULES = {
         OTHER_SIGNATURES,
         "Prepare signed tokens with ML-DSA",
         "A large quantum computer could forge signed tokens, but only from the day it exists, so short-lived tokens are less urgent.",
-        'ML-DSA-65, with the algorithm name "ML-DSA-65" of RFC 9964. If the same party signs and checks, HMAC with SHA-256 needs no public key and no change for quantum computers.',
+        'ML-DSA-65, with the algorithm name "ML-DSA-65" of RFC 9964. If the same party signs and checks, HMAC with SHA-256 needs no public key and no change for quantum computers. It needs its own random secret of at least 32 bytes in place of the key pair.',
         "Read in the documentation of your token library whether it supports RFC 9964. If it does not, plan the change and keep the library up to date.",
         (
             "Everybody who checks tokens must accept the new algorithm and have the new public key before the first token is signed with it.",
-            "Tokens already issued stay valid until they expire. Keep the old public key until then, and no longer.",
+            "Tokens already issued stay valid until they expire. Keep the old public key until then, and no longer. Meanwhile, check each kind with its own key and a list of exactly one algorithm.",
             "Size: the signature has 3309 bytes, more in the token. That is too large for many cookies and close to header limits. Test your proxies.",
         ),
-        "Check a new token with every party that reads tokens. Confirm that a changed token and a token with another algorithm are refused.",
+        "Make a real token with your library first. If it refuses the new name, the change is not possible yet. Then check a new token with every party that reads tokens. Confirm that a changed token and a token with another algorithm are refused.",
         (
             "Do not let the token choose its algorithm. Accept only the one you expect.",
-            "Do not use a public key as an HMAC key.",
+            "Do not change only the name of the algorithm. The key must fit it.",
+            "Do not use a public key or a password as an HMAC key.",
             OWN,
         ),
-        ("nist-fips-204", "rfc-9964", "nist-ir-8547"),
+        ("nist-fips-204", "rfc-9964", "rfc-7518", "nist-ir-8547"),
         {},
         "The algorithm name is set where the token is signed and in the list of accepted names where it is checked.",
     ),
@@ -910,13 +941,18 @@ RULES = {
             "Until you know, treat it as encryption. That is the careful choice.",
             "A key used for both purposes should become two keys.",
         ),
-        "Scan again after the code shows the use, or note the answer in the finding.",
+        "Scan again after the code shows the use. If the scan still cannot see it, keep the answer in your findings record: blackscope findings confirm FINDINGS_ID ITEM --by NAME --reason 'what the key is for' --evidence REFERENCE",
         (
             "Do not guess from the name of the key.",
             KEYS,
         ),
         ("nist-fips-203", "nist-fips-204", "nist-ir-8547"),
-        {},
+        {
+            "certificate": (
+                "A key file does not show its use. Search the code and the server settings for the name of the file, and see what the program that reads it does with the key.",
+                ("nist-ir-8547",),
+            ),
+        },
         "Look for calls that encrypt, decrypt, exchange, sign or verify with this key.",
     ),
     "find-out-algorithm": Rule(

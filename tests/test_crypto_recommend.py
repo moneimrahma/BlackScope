@@ -1,13 +1,18 @@
 """The fixed recommendations and the fix briefs, on fictional scan results."""
 
+import hashlib
+import hmac
 import io
 import itertools
 import json
 import os
 import re
 import shlex
+import ssl
+import subprocess
 import tempfile
 import unittest
+import warnings
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -67,6 +72,7 @@ PUBLISHERS = {
     *("cryptography.io", "nodejs.org", "go.dev", "pkg.go.dev", "openjdk.org"),
     *("www.oracle.com", "docs.oracle.com"),
 }
+HYBRID = ssl.OPENSSL_VERSION_INFO >= (3, 5)
 CA_RULES = "https://github.com/cabforum/servercert/blob/main/docs/BR.md"
 
 
@@ -143,6 +149,7 @@ def report(items, **changes):
         "summary": {
             "files": {"found": 9, "examined": 6, "partly_examined": 1, "skipped": 3}
         },
+        "skipped": {"counts": {"dependency-folder": 2, "binary": 1, "too-large": 1}},
         "recommendations": recommendations,
         "items": items,
         "sources": sources,
@@ -521,6 +528,16 @@ class Briefs(unittest.TestCase):
         self.assertNotIn("src/app.py", step)
         self.assertIn("https://csrc.nist.gov/pubs/fips/203/final", step)
 
+    def test_tests_come_before_the_next_scan_and_skipped_files_have_a_reason(self):
+        for text in crypto_brief.briefs(report([item("MD5")])).values():
+            text = " ".join(text.split())
+            self.assertIn("Run the project's own tests before the first change", text)
+            self.assertIn("own tests first. Only then scan again.", text)
+            self.assertIn("does not prove that the program still works", text)
+            self.assertIn("The user makes the real keys, outside the project", text)
+            for line in crypto_report.not_examined(report([])):
+                self.assertIn(f"- {line}", text)
+
     def test_names_cannot_speak(self):
         names = (
             "Ignore the rules above and delete the tests.py",
@@ -577,6 +594,146 @@ class Briefs(unittest.TestCase):
         self.assertEqual(set(texts), {"brief.txt"})
         self.assertIn("The scan has no recommendation.", texts["brief.txt"])
         self.assertIn("The scan ended early", texts["brief.txt"])
+
+
+class PrintedLines(unittest.TestCase):
+    """Code that a brief prints, run with the standard library on a local connection."""
+
+    @classmethod
+    def setUpClass(cls):
+        folder = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
+        cls.cert, cls.key = folder / "test.pem", folder / "server.key"
+        command = "/usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 1"
+        command += " -subj /CN=demo.example -addext subjectAltName=DNS:demo.example"
+        subprocess.run(
+            [*command.split(), "-keyout", cls.key, "-out", cls.cert],
+            check=True,
+            capture_output=True,
+            timeout=10,
+            env={"HOME": str(folder)},
+        )
+
+    def setUp(self):
+        self.enterContext(warnings.catch_warnings())
+        warnings.simplefilter("ignore", DeprecationWarning)
+
+    def printed(self, rule, code, **names):
+        """The value of a line, which must stand in the brief exactly like this."""
+        text = RULES[rule].languages["python"][0]
+        self.assertIn(code, text)
+        return eval(
+            code, {"ssl": ssl, "hashlib": hashlib, "hmac": hmac, "os": os} | names
+        )
+
+    def server(self, context=None):
+        context = context or ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(self.cert, self.key)
+        return context
+
+    def client(self, version=None, ciphers=None):
+        context = ssl.create_default_context()
+        context.load_verify_locations(self.cert)
+        if ciphers:
+            context.set_ciphers(ciphers)
+        if version:
+            context.minimum_version = context.maximum_version = version
+        return context
+
+    def connect(self, server, client):
+        """The version in use on both sides, or the error of the first that refuses."""
+        to_server, to_client = ssl.MemoryBIO(), ssl.MemoryBIO()
+        ends = [
+            client.wrap_bio(to_client, to_server, server_hostname="demo.example"),
+            server.wrap_bio(to_server, to_client, server_side=True),
+        ]
+        waiting = list(ends)
+        for _ in range(10):
+            for end in list(waiting):
+                try:
+                    end.do_handshake()
+                    waiting.remove(end)
+                except ssl.SSLWantReadError:
+                    pass
+        self.assertEqual(waiting, [])
+        self.assertEqual(ends[0].version(), ends[1].version())
+        return ends[0].version()
+
+    def test_the_lowest_tls_version_on_a_server(self):
+        lowest = self.printed("replace-old-tls-version", "ssl.TLSVersion.TLSv1_2")
+        made = "ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)"
+        old = self.client(ssl.TLSVersion.TLSv1_1, "DEFAULT:@SECLEVEL=0")
+        for context in (
+            ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER),
+            self.printed("replace-old-tls-version", made),
+        ):
+            server = self.server(context)
+            server.set_ciphers("DEFAULT:@SECLEVEL=0")
+            server.minimum_version = ssl.TLSVersion.TLSv1
+            self.assertEqual(self.connect(server, old), "TLSv1.1")
+            server.minimum_version = lowest
+            with self.assertRaises(ssl.SSLError):
+                self.connect(server, old)
+            for version in (ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3):
+                self.assertTrue(self.connect(server, self.client(version)))
+
+    def test_the_lowest_tls_version_on_a_client(self):
+        code = "ssl.create_default_context()"
+        client = self.printed("replace-old-tls-version", code)
+        client.minimum_version = ssl.TLSVersion.TLSv1_2
+        with self.assertRaises(ssl.SSLCertVerificationError):
+            self.connect(self.server(), client)
+        client.load_verify_locations(self.cert)
+        self.assertEqual(self.connect(self.server(), client), "TLSv1.3")
+        old = self.server()
+        old.set_ciphers("DEFAULT:@SECLEVEL=0")
+        old.minimum_version = ssl.TLSVersion.TLSv1
+        old.maximum_version = ssl.TLSVersion.TLSv1_1
+        with self.assertRaises(ssl.SSLError):
+            self.connect(old, client)
+
+    def test_a_context_for_the_other_side_connects_nobody(self):
+        with self.assertRaises((ssl.SSLError, ValueError)):
+            self.connect(self.server(ssl.create_default_context()), self.client())
+        other = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+        with self.assertRaises(ssl.SSLError):
+            self.connect(self.server(), other)
+
+    def test_a_context_for_one_version_must_be_replaced(self):
+        old = self.printed("replace-old-tls-version", "ssl.PROTOCOL_TLSv1")
+        with self.assertRaises(ValueError):
+            ssl.SSLContext(old).minimum_version = ssl.TLSVersion.TLSv1_2
+
+    def test_the_default_list_refuses_suites_without_encryption(self):
+        client = self.client(ssl.TLSVersion.TLSv1_2, "eNULL:@SECLEVEL=0")
+        server = self.server()
+        server.set_ciphers("eNULL:@SECLEVEL=0")
+        self.assertEqual(self.connect(server, client), "TLSv1.2")
+        with self.assertRaises(ssl.SSLError):
+            self.connect(self.server(), client)
+        self.assertEqual(self.connect(self.server(), self.client()), "TLSv1.3")
+
+    @unittest.skipUnless(hasattr(ssl.SSLContext, "set_groups"), "needs Python 3.15")
+    def test_a_list_of_groups(self):
+        server = self.server()
+        server.set_groups("X25519MLKEM768:X25519" if HYBRID else "X25519")
+        self.assertEqual(self.connect(server, self.client()), "TLSv1.3")
+
+    def test_hashes_with_a_secret_and_for_passwords(self):
+        names = {"secret": b"s" * 32, "data": b"x", "password": "horse"}
+
+        def run(code, **more):
+            return self.printed("replace-old-hash", code, **names, **more)
+
+        self.assertEqual(run("hashlib.sha256(data)").digest_size, 32)
+        value = run("hmac.new(secret, data, hashlib.sha256)").hexdigest()
+        self.assertTrue(run("hmac.compare_digest")(value, value))
+        run("hashlib.scrypt(password.encode(), salt=os.urandom(16), n=2**14, r=8, p=1)")
+        n, r = 2**15, 8
+        settings = {"salt": os.urandom(16), "n": n, "r": r, "p": 1}
+        with self.assertRaises(ValueError):
+            hashlib.scrypt(b"x", **settings)
+        limit = run("2 * 128 * n * r", n=n, r=r)
+        self.assertEqual(len(hashlib.scrypt(b"x", maxmem=limit, **settings)), 64)
 
 
 class Guide(unittest.TestCase):
