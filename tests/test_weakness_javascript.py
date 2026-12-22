@@ -41,6 +41,7 @@ class Express(Flow):
             head=head,
         )
 
+    @patch.object(weakness_flow, "ASKS_UNSEEN", True)
     def test_text_for_a_database_that_nobody_knows(self):
         self.handler(
             "db.sequelize.query(`SELECT * FROM a WHERE id = '${req.query.a}'`)\n"
@@ -146,6 +147,56 @@ class Express(Flow):
             ("xss", 1),
             ("open-redirect", 5),
             head="const escape = require('escape-html')\n",
+        )
+
+    def test_input_of_one_caller_is_not_that_of_another(self):
+        self.check(
+            {
+                "app.js": (
+                    "const Router = require('@koa/router')\n"
+                    "const fs = require('fs')\n"
+                    "const { fileOf } = require('./name')\n"
+                    "const router = new Router()\n"
+                    "const inner = (ctx) => fileOf(ctx.params.id)\n"
+                    "router.get('/a/:id', (ctx) => { ctx.body = inner(ctx) })\n"
+                    "router.get('/b', (ctx) => {\n"
+                    "  ctx.body = fs.readFileSync(fileOf('fixed'))\n})\n"
+                    "router.get('/c/:id', (ctx) => {\n"
+                    "  ctx.body = fs.readFileSync(fileOf(ctx.params.id))\n})\n"
+                ),
+                "name.js": (
+                    "exports.fileOf = (id) => {\n"
+                    "  const parts = id.split('-')\n  parts.shift()\n"
+                    "  return `/data/${parts.join('-')}`\n}\n"
+                ),
+            },
+            ("path-traversal", "app.js", 11),
+        )
+
+    def test_a_field_named_with_a_star(self):
+        result = scan({"app.js": "const a = {}\na.b['*'] = 1\na['*'].c = 2\n"})
+        self.assertEqual(result["files"]["partly_examined"], 0)
+
+    def test_every_part_of_a_new_function(self):
+        self.handler(
+            "const rule = new Function('price', `return ${req.body.rule}`)\n"
+            "const same = Function('a', 'b', req.body.rule)\n"
+            "const fixed = new Function('price', 'return price * 2')\n"
+            "const more = new Function(...['a', req.body.rule])\n"
+            "res.json(fixed(req.body.price))",
+            ("code-injection", 1),
+            ("code-injection", 2),
+            ("code-injection", 4),
+        )
+
+    def test_the_trace_of_an_error_is_no_question(self):
+        self.check(
+            {
+                "app.js": EXPRESS
+                + "app.use((err, req, res, next) => {\n"
+                + "  res.send(`<pre>${err.stack}</pre>`)\n})\n"
+            },
+            ("debug-in-production", "app.js", 4),
         )
 
     def test_code_and_loaders(self):
@@ -255,6 +306,55 @@ class Inside(Flow):
                 },
                 ("code-injection", "a.js", 2),
                 ("xss", "b.js", 2),
+            )
+
+    def test_what_input_can_get_to_comes_first(self):
+        first, settle = [], weakness_flow.Flow.settle
+
+        def watched(flow, units):
+            first.append([flow.units[key].name for key in units])
+            return settle(flow, units)
+
+        with (
+            patch.object(weakness_flow, "MANY", 0),
+            patch.object(weakness_flow.Flow, "settle", watched),
+        ):
+            self.check(
+                {
+                    "app.js": EXPRESS
+                    + "const { pages } = require('./pages')\n"
+                    + "app.get('/a', (req, res) => pages.show(req, res))\n",
+                    "pages.js": (
+                        "const { exec } = require('child_process')\n"
+                        "const show = (req, res) => list(req.query.a)\n"
+                        "const list = (name) => exec('ls ' + name)\n"
+                        "function nightly(name) { exec('rm ' + name + '.log') }\n"
+                        "exports.pages = { show }\n"
+                        "exports.nightly = () => nightly('a')\n"
+                    ),
+                },
+                ("command-injection", "pages.js", 3),
+            )
+        self.assertLessEqual({"show", "list"}, set(first[0]))
+        self.assertNotIn("nightly", first[0])
+        self.assertIn("nightly", first[1])
+
+    def test_a_method_that_many_classes_have(self):
+        classes = "".join(
+            f"class {name} {{ value(x) {{ return '{name}' }} }}\n" for name in "BCDEF"
+        )
+        with patch.object(weakness_flow, "MANY", 0):
+            self.check(
+                {
+                    "app.js": EXPRESS
+                    + "const fs = require('fs')\n"
+                    + "class A { value(x) { return x } }\n"
+                    + classes
+                    + "const worker = new A()\n"
+                    + "app.get('/a', (req, res) => {\n"
+                    + "  fs.readFileSync(worker.value(req.query.file))\n})\n"
+                },
+                ("path-traversal", "app.js", 12),
             )
 
     def test_files_that_are_read_to_the_end(self):

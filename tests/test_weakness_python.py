@@ -7,8 +7,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from blackscope import weakness_scan
+from blackscope import weakness_flow, weakness_scan
 from blackscope.weakness import FOUND, Weakness
 
 SHOP = r"""import os
@@ -398,8 +399,9 @@ def scan(files):
             Path(folder, name).parent.mkdir(exist_ok=True)
             Path(folder, name).write_text(text)
         result = weakness_scan.scan(folder)
-    # These small apps have no sign-in, which is for the tests of access.
+    # These small apps have no sign-in and no frame rule, which have their own tests.
     checks = "missing-sign-in-check", "missing-owner-check", "missing-role-check"
+    checks += ("missing-frame-or-content-rule",)
     result["entries"] = [e for e in result["entries"] if e["class"] not in checks]
     return result
 
@@ -823,7 +825,9 @@ def ends():
 
 class Unseen(unittest.TestCase):
     def test_a_value_whose_origin_is_not_visible_is_a_question(self):
-        entries = scan({"app.py": UNSEEN})["entries"]
+        self.assertEqual(scan({"app.py": UNSEEN})["entries"], [])  # it is switched off
+        with mock.patch.object(weakness_flow, "ASKS_UNSEEN", True):
+            entries = scan({"app.py": UNSEEN})["entries"]
         self.assertEqual({e["certainty"] for e in entries}, {"check"})
         self.assertEqual(
             sorted((e["class"], e["line"]) for e in entries),

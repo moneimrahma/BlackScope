@@ -6,10 +6,12 @@ from unittest import mock
 
 from blackscope import (
     weakness_code,
+    weakness_flow,
     weakness_names,
     weakness_registry,
     weakness_rules,
     weakness_scan,
+    weakness_units,
 )
 from blackscope.crypto_flow import Assign, Const, Function, Group, Name, Return
 from blackscope.weakness_code import Aimed, Code, Results
@@ -173,6 +175,131 @@ def x():
             ("sql-injection", "views.py", 4),
             ("open-redirect", "views.py", 5),
         )
+
+
+class Unsure(unittest.TestCase):
+    """What nobody followed to the end is a question and no result."""
+
+    def certainty(self, body, head="", **files):
+        text = (
+            FLASK
+            + f"{head}\n@app.route('/x')\ndef x():\n    u = request.args['u']\n"
+            + "".join(f"    {line}\n" for line in body.split("\n"))
+        )
+        files = {f"{name}.py": code for name, code in files.items()}
+        entries = found({"app.py": text, **files})
+        return [(entry["certainty"], bool(entry["question"])) for entry in entries]
+
+    def test_a_check_that_is_not_understood(self):
+        sure, asked = [("found", False)], [("check", True)]
+        get = "requests.get(u)"
+        for body, expected in (
+            (get, sure),
+            (f"if not address_ok(u): return ''\n{get}", asked),
+            (f"if not guard.is_public(u): return ''\n{get}", asked),
+            (f"assert_reachable(u)\n{get}", asked),
+            (f"if len(u) > 9: return ''\n{get}", sure),
+            (f"if not isinstance(u, str): return ''\n{get}", sure),
+            (f"print(u)\nremember(u)\n{get}", sure),
+            (f"if not Address(u): return ''\n{get}", sure),
+            (f"SafeAddress(u)\n{get}", asked),
+            (f"if request.args.get('safe'): address_ok('a')\n{get}", sure),
+        ):
+            with self.subTest(body):
+                head = "from lists import address_ok, assert_reachable, remember\nimport guard\nclass Address:\n    def __init__(self, u): self.u = u\nclass SafeAddress(Address): pass"
+                self.assertEqual(self.certainty(body, head), expected)
+
+    def test_what_a_library_makes(self):
+        head = "import json, somelib"
+        for call, expected in (
+            ("json.loads(u)['a']", "found"),
+            ("somelib.convert(u)", "check"),
+            ("somelib.Tool().convert(u)", "check"),
+            ("u.strip()", "found"),
+        ):
+            with self.subTest(call):
+                entries = self.certainty(f"return open({call}).read()", head)
+                self.assertEqual([kind for kind, _ in entries], [expected])
+
+    def test_labels_leave_room_for_other_input(self):
+        entry, known = weakness_units.entry, {}
+        body, query = ("input", "body", "", ""), ("input", "query", "", "")
+        weakness_flow.add(known, entry(body), ())
+        for number in range(weakness_flow.MAX_VALUE * 2):
+            checked = entry(body, clean=frozenset((f"unsure {number}",)))
+            weakness_flow.add(known, checked, ())
+        weakness_flow.add(known, entry(query), ())
+        self.assertEqual({key[1] for key in known}, {body, query})
+        self.assertEqual(len(known), 2)
+
+    def test_one_question_for_each_function(self):
+        body = "address_ok(u)\n" + "\n".join(
+            f"requests.get(u, timeout={n})" for n in range(3)
+        )
+        text = "from lists import address_ok\n@app.route('/x')\ndef x():\n    u = request.args['u']\n"
+        text += "".join(f"    {line}\n" for line in body.split("\n"))
+        (entry,) = found({"app.py": FLASK + text})
+        self.assertEqual(
+            (entry["certainty"], entry["subject"]), ("check", "address_ok")
+        )
+        self.assertIn("2 other places", entry["note"])
+
+    def test_a_decorator_that_checks(self):
+        head = (
+            "from webargs.flaskparser import use_args\nfrom lists import validate_with"
+        )
+        for mark, expected in (
+            ("@validate_with", "check"),
+            ("@validate_with(1)", "check"),
+            ("@use_args({'u': 1})", "check"),
+            ("@cached(1)", "found"),
+        ):
+            with self.subTest(mark):
+                text = f"{FLASK}{head}\n@app.route('/x')\n{mark}\ndef x():\n    return open(request.args['u'])\n"
+                entries = found({"app.py": text})
+                self.assertEqual([e["certainty"] for e in entries], [expected])
+
+    def test_what_a_javascript_library_makes(self):
+        for call, expected in (
+            ("lib.convert(req.query.p)", "check"),
+            ("convert(req.query.p)", "check"),
+            ("String(req.query.p).trim()", "found"),
+            ("JSON.parse(req.query.p).a", "found"),
+            ("path.join('/a', req.query.p)", "found"),
+            ("Object.values(req.query)[0]", "found"),
+        ):
+            with self.subTest(call):
+                text = (
+                    "const fs = require('fs'), path = require('path'), lib = require('somelib')\n"
+                    "const { convert } = require('somelib')\nconst app = require('express')()\n"
+                    f"app.get('/x', (req, res) => {{ fs.readFileSync({call}) }})\n"
+                )
+                entries = found({"app.js": text})
+                self.assertEqual([e["certainty"] for e in entries], [expected])
+
+    def test_a_file_that_breaks_off(self):
+        with tempfile.TemporaryDirectory() as folder:
+            text = "@app.route('/x')\ndef x(): return open(request.args['u'])\ndef (\n"
+            Path(folder, "app.py").write_text(FLASK + text)
+            result = weakness_scan.scan(folder)
+        self.assertFalse(result["complete"])
+        self.assertNotIn("found", [e["certainty"] for e in result["entries"]])
+
+    def test_a_file_that_was_not_finished(self):
+        flow = weakness_flow.Flow
+        with mock.patch.object(flow, "sorted", autospec=True) as order:
+
+            def cut(this):
+                this.partial("app.py", "too-complex")
+                return [*this.units]
+
+            order.side_effect = cut
+            with tempfile.TemporaryDirectory() as folder:
+                text = "@app.route('/x')\ndef x(): return requests.get(request.args['u']).text\n"
+                Path(folder, "app.py").write_text(FLASK + text)
+                entries = weakness_scan.scan(folder)["entries"]
+        kinds = {e["class"]: e["certainty"] for e in entries}
+        self.assertEqual(kinds["ssrf"], "check")
 
 
 class Linked(unittest.TestCase):

@@ -10,7 +10,7 @@ from .weakness_units import EVERY, entry
 
 SUFFIX = ".xml"
 MAX_HOLES = 400
-MAX_PARTS = 40  # that one command includes, also through others
+MAX_PARTS = 400  # that one command includes, also through others
 MARKS = frozenset(("Select", "Update", "Insert", "Delete"))
 MAPPER = re.compile(
     r"<mapper\b[^<>]{0,400}?\bnamespace\s*=\s*[\"']([\w.$]{1,300})[\"']"
@@ -87,7 +87,7 @@ def read(content):
         seen, waiting = {(name, frozenset())}, [(name, frozenset())]
         while waiting:
             part, known = waiting.pop()
-            for other, given in uses.get(part, ())[:20]:
+            for other, given in uses.get(part, ())[:MAX_PARTS]:
                 hidden = known | given
                 if (other, hidden) in seen or len(seen) > MAX_PARTS:
                     continue

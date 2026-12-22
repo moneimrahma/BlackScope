@@ -51,7 +51,9 @@ def calls(project):
 
 
 def connect(project):
-    from .weakness_java_flow import Flow  # which needs the registry of detectors
+    # These need the registry of detectors.
+    from .weakness_java_flow import Flow
+    from .weakness_java_sure import settle
 
     space = classes(project)
     if not space.files:
@@ -59,9 +61,11 @@ def connect(project):
     extra = {}
     for detector in weakness_registry.DETECTORS:
         extra |= getattr(detector, "EXTRA", {})
-    yield from fewer(space, Flow(project, space, handlers(space), extra).run())
+    flow = Flow(project, space, handlers(space), extra)
+    found = flow.run()
     for path in sorted(space.cut):
         project.partial(path, COMPLEX)
+    yield from settle(project, flow, fewer(space, found))
 
 
 def fewer(space, found):

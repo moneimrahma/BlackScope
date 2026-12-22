@@ -66,13 +66,15 @@ class Facts:
     installs: (class of an interceptor or filter, addresses, addresses left out).
     guards: {class: (it asks who the user is and refuses, its name is about users)}.
     elsewhere: a settings file decides this too. starter: Spring Security is there, and
-    without a chain of its own it asks for a sign-in everywhere.
+    without a chain of its own it asks for a sign-in everywhere. aspects: code that runs
+    around other methods is about users.
     """
 
     chains: list = field(default_factory=list)
     installs: list = field(default_factory=list)
     guards: dict = field(default_factory=dict)
     resolvers: bool = False
+    aspects: bool = False
     elsewhere: bool = False
     starter: bool = False
 
@@ -95,6 +97,7 @@ def read(body):
                 if isinstance(method, Method):
                     _method(method, values, found, node.name or "")
     some = found.chains or found.installs or found.guards or found.resolvers
+    some = some or found.aspects
     return found if some else None
 
 
@@ -295,10 +298,26 @@ def _shiro(method, values, found):
         found.chains.append((rules, []))
 
 
+def _about_users(kind):
+    return bool(ABOUT_USERS.search(kind.name or "")) or any(
+        isinstance(node, Const)
+        and isinstance(node.value, str)
+        and len(node.value) < 40
+        and ABOUT_USERS.search(node.value)
+        for node in walk(kind.body)
+    )
+
+
 def _guard(kind, found):
     above = {base.name.rpartition(".")[2] for base in kind.supers}
     if any("ArgumentResolver" in name for name in above):
         found.resolvers = True
+    if any(mark.name.rpartition(".")[2] == "Aspect" for mark in kind.marks):
+        found.aspects |= _about_users(kind) or any(
+            isinstance(node, Call)
+            and ABOUT_USERS.search(getattr(node.func, "name", "") or "")
+            for node in walk(kind.body)
+        )
     if not above & GUARDS and not any(
         name.endswith(("Filter", "Interceptor", "InterceptorAdapter")) for name in above
     ):
@@ -312,13 +331,7 @@ def _guard(kind, found):
         elif type(node).__name__ == "Return" and isinstance(node.value, Const):
             refuses = refuses or node.value.value is False
     asks = any(ASKS.fullmatch(name) for name in names)
-    users = bool(ABOUT_USERS.search(kind.name or "")) or any(
-        isinstance(node, Const)
-        and isinstance(node.value, str)
-        and len(node.value) < 40
-        and ABOUT_USERS.search(node.value)
-        for node in walk(kind.body)
-    )
+    users = _about_users(kind)
     if NOT_USERS.search(kind.name or ""):
         return
     sure = asks and users and bool(names & REFUSES or throws or refuses)
@@ -382,17 +395,25 @@ class Gates:
 
     def __init__(self, facts):
         self.chains, self.installs, self.guards = [], [], {}
-        self.elsewhere = starter = self.resolvers = False
+        self.elsewhere = starter = self.resolvers = aspects = False
         for one in facts:
             self.chains += one.chains
             self.installs += one.installs
             self.guards.update(one.guards)
             self.elsewhere |= one.elsewhere
             self.resolvers |= one.resolvers
+            aspects |= one.aspects
             starter |= one.starter
         self.default = starter and not self.chains
         # Classes that something in the project turns on for some addresses.
         self.known = {self.guard(name) for name, _, _ in self.installs} - {None}
+        # Something here is about users, and the code does not show what it does.
+        self.veiled = self.resolvers or self.elsewhere or aspects
+        self.veiled |= any(kind == UNSURE for kind, *_ in self.guards.values())
+        self.veiled |= any(
+            self.guard(name) is None and ABOUT_USERS.search(name) is not None
+            for name, _, _ in self.installs
+        )
 
     def guard(self, name):
         """A class by its name, or by the name of a variable or method for it."""

@@ -571,10 +571,9 @@ class Body(weakness_units.Body):
         for known in [k for k in self.env or () if k.startswith(front)]:
             del self.env[known]
 
-    @staticmethod
-    def met(*paths):
+    def met(self, *paths):
         paths = [path for path in paths if path is not None]
-        found = weakness_units.Body.met(*paths)
+        found = super().met(*paths)
         for name in [n for n in found or () if n[:1] == GETTER]:
             if not all(name in path for path in paths):
                 del found[name]
@@ -928,8 +927,10 @@ class Body(weakness_units.Body):
         before = frozenset((*e[:2], e[2][:-1], *e[3:]) for e in value if e[2])
         return self.site(node, value, args, {}, before)
 
-    def site(self, node, func, args, named, before=NOTHING):
+    def site(self, node, func, args, named, before=NOTHING, kind="call", name=None):
         """Note a call and return its result. The same call is noted once."""
+        if kind != "call":  # the answer of a view, which _return() notes for Java
+            return NOTHING
         unit, number = self.unit, self.sites.get(id(node))
         if number is None:
             if len(unit.sites) >= weakness_units.MAX_CALLS:

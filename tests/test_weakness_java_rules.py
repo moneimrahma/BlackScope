@@ -483,6 +483,18 @@ class A { String resetToken() {
         self.assertEqual([e["certainty"] for e in entries], ["check"])
         self.assertIn("picture", entries[0]["question"])
 
+    def test_a_code_in_a_picture(self):
+        code = """import java.util.Random; class LoginController {
+  Object ask(Codes codes) { String checkCode = "" + new Random().nextInt(9999);
+    codes.keep(checkCode); return CALL; } }
+"""
+        for call, certainty in (
+            ("Pictures.toImage(checkCode)", "check"),
+            ("null", "found"),
+        ):
+            entries = found({"A.java": code.replace("CALL", call)})
+            self.assertEqual([e["certainty"] for e in entries], [certainty])
+
     def test_certificates(self):
         code = """import javax.net.ssl.*; class A implements X509TrustManager {
   public void checkClientTrusted(X509Certificate[] c, String a) { }
@@ -491,7 +503,8 @@ class A { String resetToken() {
 """
         entries = found({"A.java": code.replace("BODY", "")})
         self.assertEqual(
-            [(e["class"], e["line"]) for e in entries], [("unsafe-transport", 3)]
+            [(e["class"], e["line"], e["certainty"]) for e in entries],
+            [("unsafe-transport", 3, "check")],  # a setting may have to switch it on
         )
         real = "own.checkServerTrusted(c, a);"
         self.assertEqual(found({"A.java": code.replace("BODY", real)}), [])
