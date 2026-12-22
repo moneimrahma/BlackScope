@@ -620,7 +620,7 @@ def _kept(value, free=False):
     """Copy without property bags and empty parts."""
     if isinstance(value, dict):
         found = {
-            name: _kept(part, name in MAPS)
+            name: _kept(part, not free and name in MAPS)
             for name, part in value.items()
             if free or name != "properties"
         }
@@ -677,13 +677,12 @@ def _detail(result, rule_id):
         return None, False
     text = json.dumps(left, sort_keys=True, default=lambda value: value.text)
     parts = re.findall(r'"(?:[^"\\]|\\.)*+"|[^"]+', text)
-    seen, changed = [], False
-    for part in parts:
+    known = {}
+    for part in set(parts):
         if part[0] == '"':
-            part, counts = sanitize(json.loads(part), multiline=True)
-            changed = changed or bool(counts)
-        seen.append(part)
-    changed = changed or bool(redact(text)[1])
+            known[part] = sanitize(json.loads(part), multiline=True)
+    seen = [known[part][0] if part in known else part for part in parts]
+    changed = any(counts for _, counts in known.values()) or bool(redact(text)[1])
     return digest(seen), changed
 
 
