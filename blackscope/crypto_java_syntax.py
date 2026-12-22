@@ -9,6 +9,7 @@ are paired once beforehand and nesting has a limit, so time grows with the file 
 import re
 from bisect import bisect_right
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 
 from .crypto_analysis import BROKEN, COMPLEX, NESTED
 from .crypto_flow import (
@@ -87,6 +88,11 @@ COMPARISONS = frozenset(
 # Tokens that can stand between the angle brackets of a type.
 IN_ANGLES = frozenset(", . ? & [ ] @".split())
 CLOSING = {")": "(", "]": "[", "}": "{"}
+
+
+@dataclass(slots=True, eq=False)
+class Braces(Block):
+    """Statements in braces that always run: only their names are their own."""
 
 
 def decode(content):
@@ -246,7 +252,8 @@ class Frame:
         self.first, self.pending = {}, []
         self.overloads = Counter()
         self.node = None
-        self.inherited = None
+        # Members taken over from other classes, and all that a class below takes over.
+        self.inherited = self.visible = None
 
     def find(self, name, count):
         """The name under which a method of this class is known, or None."""
@@ -902,16 +909,16 @@ class Reader:
 
     def inherit(self, frame, depth):
         """Names that a class takes over from another class of this file."""
-        if frame.inherited is not None:
-            return frame.inherited
-        frame.inherited = {}
+        if frame.visible is not None:
+            return frame.visible
+        frame.visible, frame.inherited = {}, {}
         own = {*frame.fields, *frame.methods.values()}
         own.update(known for _, known in frame.varargs.values())
         for base in frame.supers if depth < MAX_DEPTH else ():
             for other in self.classes[base][:1]:
-                for name in {**self.inherit(other, depth + 1), **other.inherited}:
+                for name, owner in self.inherit(other, depth + 1).items():
                     if name not in own and self.count < MAX_INHERITED:
-                        frame.inherited.setdefault(name, base)
+                        frame.inherited.setdefault(name, owner)
                         self.count += 1
         frame.node.body[:0] = [
             Assign(
@@ -921,7 +928,8 @@ class Reader:
             )
             for name, base in frame.inherited.items()
         ]
-        return dict.fromkeys(sorted(own)) | frame.inherited
+        frame.visible = dict.fromkeys(sorted(own), frame.name) | frame.inherited
+        return frame.visible
 
     # Statements
 
@@ -949,9 +957,7 @@ class Reader:
     def statement(self, end):
         text, kind = self.text(), self.kinds[self.at]
         if text == "{":
-            close = self.closing(self.at, end)
-            self.at += 1
-            return self.block(close)
+            return self.braces(end)
         if self.accept(";", end):
             return []
         if kind == "w" and text in STATEMENTS:
@@ -1094,7 +1100,7 @@ class Reader:
                     self.fail()
                     self.at += 1
             self.at = min(close + 1, end)
-        found += self.braces(end)
+        found = [Braces(body=[*found, *self.braces(end)])]
         while self.at < end and self.text() == "catch":
             self.at += 1
             if self.text() == "(":
@@ -1110,7 +1116,7 @@ class Reader:
         if self.at < end and self.text() == "{":
             close = self.closing(self.at, end)
             self.at += 1
-            return self.block(close)
+            return [Braces(body=self.block(close))]
         self.fail()
         return []
 

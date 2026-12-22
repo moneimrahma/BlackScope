@@ -222,6 +222,47 @@ class Reading(Case):
             found = [entry[:2] for entry in self.found(JCA + code)]
             self.assertEqual(found, expected, code)
 
+    def test_names_of_a_block_end_with_it(self):
+        for block in (
+            '{ String MessageDigest = "", ALG = "SHA-256"; }',
+            'try { String MessageDigest = "", ALG = "SHA-256"; } finally { }',
+            'try { } finally { String MessageDigest = "", ALG = "SHA-256"; }',
+            'synchronized (this) { String MessageDigest = "", ALG = "SHA-256"; }',
+        ):
+            code = (
+                'import java.security.*;\nclass A { static final String ALG = "MD5";\n'
+                f"void a() throws Exception {{ {block}\nMessageDigest.getInstance(ALG); }} }}"
+            )
+            self.assertEqual(self.found(code), [(4, "MD5", "unknown")], block)
+
+    def test_a_block_that_always_runs_replaces_a_value(self):
+        for block in ("{ %s }", "try { %s } finally { }", "try { { %s } } finally { }"):
+            change = 'name = "SHA-256"; String own = "MD5"; own = "SHA-512"; use(own);'
+            code = inside(
+                'String name = "MD5"; '
+                + block % change
+                + " MessageDigest.getInstance(name);"
+            )
+            entries, _, problem = scan(code)
+            self.assertIsNone(problem)
+            self.assertEqual([e["algorithm"] for e in entries], ["SHA-2"], block)
+        code = inside(
+            'String name = "MD5"; if (input == null) { name = "SHA-256"; }'
+            " MessageDigest.getInstance(name);"
+        )
+        self.assertEqual(self.found(code), [(3, "MD5", "unknown")])
+
+    def test_members_of_a_class_above(self):
+        base = 'class Base { static final String ALG = "MD5"; }\n'
+        middle = "class Middle extends Base { }\n"
+        own = (
+            "class Own extends Middle {\nObject a() throws Exception {"
+            " return MessageDigest.getInstance(ALG); } }\n"
+        )
+        for order in ((base, middle, own), (own, middle, base), (middle, own, base)):
+            found = self.found("import java.security.*;\n" + "".join(order))
+            self.assertEqual([e[1:] for e in found], [("MD5", "unknown")], order)
+
     def test_text_comments_and_annotations_are_no_calls(self):
         self.nothing(
             """
