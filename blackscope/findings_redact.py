@@ -939,12 +939,12 @@ class Scan:
 
     def columns(self, rows):
         """Yield the cells below a header that names a secret."""
-        header = None
+        header, size = None, 0
         for row in rows:
-            if header is None or len(row) != len(header):
-                header = self.header(row)
+            if len(row) != size:
+                header, size = self.header(row), len(row)
                 continue
-            for (start, end), strength in zip(row, header, strict=True):
+            for (start, end), strength in zip(row, header or (), strict=False):
                 if strength is not None and not self.plain_cell(start, end, strength):
                     yield start, end
 
