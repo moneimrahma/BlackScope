@@ -219,8 +219,12 @@ A weak value **can be missed**, or a stronger one named in its place, when:
 - a function gets the same object twice, under two names. It changes the object through one
   name and reads it through the other.
 - one entry of a list is replaced, as in `sizes[0] = 1024`.
-- a loop or another function changes a size in place, as in `bits -= 1024`. The size from
-  before can be named.
+- a loop counts through a list, as in `for (int i = 0; i < sizes.length; i++)`, and uses
+  `sizes[i]`. Often only the first entry is named. For a weak size further down there is no
+  sign at all, for a weak algorithm often only a hint.
+- a loop or another function changes a size in place, as in `bits -= 1024`, or the size
+  belongs to a class, as in `Settings.bits -= 1024`, or a Java enum or record changes it in
+  its constructor. The size from before can be named.
 - a loop replaces an object with a copy of itself, and the copy is then changed through a
   second name.
 - a variable of the whole file is weak at first, is used through a function, and is set to a
