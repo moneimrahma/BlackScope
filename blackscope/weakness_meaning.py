@@ -412,9 +412,10 @@ class Reader:
         self.project, self.values, self.models = project, values, known
         self.steps = self.depth = self.level = 0
         self.until, self.cut = MAX_EACH, False
-        self.end = time.monotonic() + EACH_SECONDS
+        self.end = time.process_time() + EACH_SECONDS
         self.results, self.stopped = {}, 0  # of functions, and how many were cut off
         self.modules, self.running = {}, set()
+        self.signs = {}  # {(id of a value, depth): (the value, its sign)}
         self.classes = {}
         self.declared, self.held = declared or {}, held or {}
         for path, found in values.items():
@@ -428,14 +429,15 @@ class Reader:
     def fresh(self):
         """Begin with a new function, which gets its own share of the steps."""
         self.entries.clear()
+        self.signs.clear()
         self.cut = self.steps >= MAX_STEPS
         self.until = min(self.steps + MAX_EACH, MAX_STEPS)
-        self.end = time.monotonic() + EACH_SECONDS
+        self.end = time.process_time() + EACH_SECONDS
 
     def spent(self):
         """Count one step. True if the function has used up its steps or its time."""
         self.steps += 1
-        if not self.steps % 64 and time.monotonic() > self.end:
+        if not self.steps % 64 and time.process_time() > self.end:
             self.until = self.steps  # Nothing more for this function.
         return self.steps > self.until
 
@@ -978,9 +980,9 @@ class Reader:
         same = (
             *key,
             id(function.frame),
-            sign(function.this),
-            *map(sign, args),
-            *((name, sign(value)) for name, value in named.items()),
+            sign(function.this, self.signs),
+            *(sign(value, self.signs) for value in args),
+            *((name, sign(value, self.signs)) for name, value in named.items()),
         )
         if same in self.results:
             return self.results[same][0]
@@ -2004,8 +2006,11 @@ def whole_of(sent):
     return sent
 
 
-def sign(meaning, level=0):
-    """The same for two values only if a function does the same with both."""
+def sign(meaning, seen, level=0):
+    """The same for two values only if a function does the same with both.
+
+    seen: what was found for a value before, with the value, so that its id stays its own.
+    """
     if meaning is None:
         return None
     if isinstance(meaning, Lit):
@@ -2022,34 +2027,42 @@ def sign(meaning, level=0):
         shape = id(meaning.allow) if isinstance(meaning.allow, dict) else meaning.allow
         place = meaning.kind, meaning.file, meaning.line, meaning.path, meaning.drop
         return In, *place, shape, meaning.loose, meaning.label, meaning.form
-    if level < 5:
-        deeper = level + 1
-        if isinstance(meaning, Of):
-            return Of, sign(meaning.base, deeper), meaning.name
-        if isinstance(meaning, FieldOf):
-            return FieldOf, sign(meaning.rec, deeper), meaning.name
-        if isinstance(meaning, Rec) and not meaning.joined:
-            place = id(meaning.model), meaning.file, meaning.line, meaning.only
-            return Rec, *place, meaning.drop, meaning.made, meaning.plain
-        if isinstance(meaning, Fun):
-            around = id(meaning.frame), sign(meaning.this, deeper)
-            return Fun, meaning.file, meaning.body.number, *around
-        if isinstance(meaning, (Many, Test)) and len(meaning.items) <= 8:
-            kind = meaning.kind if isinstance(meaning, Many) else meaning.operator
-            return type(meaning), kind, *(sign(i, deeper) for i in meaning.items)
-        if isinstance(meaning, Obj) and len(meaning.pairs) <= 16:
-            return Obj, *((k, sign(v, deeper)) for k, v in meaning.pairs)
-        if isinstance(meaning, Res) and len(meaning.args) + len(meaning.named) <= 8:
-            named = ((k, sign(v, deeper)) for k, v in meaning.named.items())
-            args = (sign(a, deeper) for a in meaning.args)
-            return (
-                Res,
-                meaning.file,
-                meaning.line,
-                sign(meaning.what, deeper),
-                *args,
-                *named,
-            )
+    if level >= 5:
+        return id(meaning)
+    key = id(meaning), level
+    if key not in seen:
+        seen[key] = meaning, signed(meaning, seen, level + 1)
+    return seen[key][1]
+
+
+def signed(meaning, seen, deeper):
+    """The same for two values that are made of others in the same way."""
+    if isinstance(meaning, Of):
+        return Of, sign(meaning.base, seen, deeper), meaning.name
+    if isinstance(meaning, FieldOf):
+        return FieldOf, sign(meaning.rec, seen, deeper), meaning.name
+    if isinstance(meaning, Rec) and not meaning.joined:
+        place = id(meaning.model), meaning.file, meaning.line, meaning.only
+        return Rec, *place, meaning.drop, meaning.made, meaning.plain
+    if isinstance(meaning, Fun):
+        around = id(meaning.frame), sign(meaning.this, seen, deeper)
+        return Fun, meaning.file, meaning.body.number, *around
+    if isinstance(meaning, (Many, Test)) and len(meaning.items) <= 8:
+        kind = meaning.kind if isinstance(meaning, Many) else meaning.operator
+        return type(meaning), kind, *(sign(i, seen, deeper) for i in meaning.items)
+    if isinstance(meaning, Obj) and len(meaning.pairs) <= 16:
+        return Obj, *((k, sign(v, seen, deeper)) for k, v in meaning.pairs)
+    if isinstance(meaning, Res) and len(meaning.args) + len(meaning.named) <= 8:
+        named = ((k, sign(v, seen, deeper)) for k, v in meaning.named.items())
+        args = (sign(a, seen, deeper) for a in meaning.args)
+        return (
+            Res,
+            meaning.file,
+            meaning.line,
+            sign(meaning.what, seen, deeper),
+            *args,
+            *named,
+        )
     return id(meaning)
 
 

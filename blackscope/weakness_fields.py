@@ -259,7 +259,7 @@ def connect(project):
 class Judge:
     def __init__(self, project):
         self.project = project
-        self.end = time.monotonic() + MAX_SECONDS
+        self.end = time.process_time() + MAX_SECONDS
         facts = project.facts(NAME)
         self.models = weakness_models.Models()
         tests = []
@@ -338,7 +338,7 @@ class Judge:
     def begin(self):
         """Every function gets its own share, so that one cannot use up everything."""
         self.reader.fresh()
-        if self.end is not None and time.monotonic() > self.end:
+        if self.end is not None and time.process_time() > self.end:
             self.reader.cut = True
         self.walks = 0
 
