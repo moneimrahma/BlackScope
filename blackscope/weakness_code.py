@@ -122,6 +122,14 @@ class Aimed(Call):
 
 
 @dataclass(slots=True, eq=False)
+class Results(Group):
+    """Several results of one function. The last one says whether it went well.
+
+    Only for a language in which that is so, such as Go. A tuple is a Group.
+    """
+
+
+@dataclass(slots=True, eq=False)
 class Element(Node):
     """Markup in JSX. pairs: (name of the attribute, or None for content, value).
 
@@ -192,6 +200,7 @@ CHILDREN = {
     Function: ("body",),
     Class: ("bases", "body"),
     Group: ("items",),
+    Results: ("items",),
     Join: ("items",),
     Other: ("items",),
     Assign: ("target", "value"),
@@ -483,6 +492,11 @@ class Markup(Tokens):
         return self.again(position)
 
 
+@dataclass(slots=True, eq=False)
+class Awaited(Call):
+    """await f(x). What an unknown f gives then is an answer from somewhere else."""
+
+
 class JavaScriptReader(crypto_javascript.Reader):
     def __init__(self, tokens):
         super().__init__(tokens)
@@ -539,6 +553,8 @@ class JavaScriptReader(crypto_javascript.Reader):
         while self.what[start + denied] == "!":
             denied += 1
         node = super().operand(end, keys)
+        if self.what[start] == "await" and type(node) is Call:
+            return Awaited(node.line, node.column, node.func, node.args, node.named)
         mark = MARKS.get(self.what[start])
         if mark and isinstance(node, Other) and len(node.items) == 1:
             place = self.at(start)
@@ -843,6 +859,7 @@ __all__ = [
     "Logic",
     "Not",
     "Pattern",
+    "Results",
     "Spread",
     "Tagged",
     "children",
