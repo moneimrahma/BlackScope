@@ -28,6 +28,20 @@ MOVED = (
 )
 
 
+def texts(facts):
+    """Keys that a file hands to put, also by the name of a constant."""
+    found = set()
+    for unit in facts.units:
+        for site in unit.sites:
+            if len(site.args) == 2 and any(e[2][-1:] == ("put",) for e in site.func):
+                found |= {e[1][1] for e in site.args[0][0] if e[1][0] == "const"}
+                names = {e[2][-1] for e in site.args[0][0] if e[2]}
+                for target, path, value in unit.effects + facts.units[0].effects:
+                    if path and path[-1] in names:
+                        found |= {e[1][1] for e in value if e[1][0] == "const"}
+    return {text for text in found if isinstance(text, str)}
+
+
 class Space:
     """files: {path: Facts of weakness_java_units}. known: full names of library types
     that rules mention, which decide what an import with a star can mean."""
@@ -35,6 +49,15 @@ class Space:
     def __init__(self, files, known=()):
         self.files, self.known = files, frozenset(known)
         self.index, self.lasts, self.found = {}, {}, {}
+        self.commands = {}  # see weakness_java_mappers.holes
+        self.filled = set()  # keys that an aspect puts into what a method is given
+        for facts in files.values():
+            if any(
+                name.endswith("Aspect")
+                for s in facts.classes.values()
+                for name, _ in s.marks
+            ):
+                self.filled |= texts(facts)
         for path, facts in files.items():
             front = facts.package + "." if facts.package else ""
             lasts = self.lasts[path] = {}
@@ -118,6 +141,12 @@ class Space:
                 return Target(path, own + name[len(known) :], 1)
             known = known.rpartition(".")[0]
         return Target(None, self.moved(name))
+
+    def kind_of(self, path, name):
+        """class, interface, enum, record or @, and None outside the project."""
+        target = self.resolve(path, name)
+        shape = self.shape((target.path, target.name)) if target else None
+        return shape and shape.kind
 
     # Classes
 

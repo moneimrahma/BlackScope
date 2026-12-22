@@ -78,7 +78,14 @@ def page(api, *args, **more):
 
 
 DATA = (
-    *("text/plain", "application/json", "text/csv", "application/pdf", "text/css"),
+    *(
+        "text",
+        "text/plain",
+        "application/json",
+        "text/csv",
+        "application/pdf",
+        "text/css",
+    ),
     *("application/xml", "text/xml", "application/octet-stream", "text/event-stream"),
     *("application/javascript", "text/javascript", "text/calendar", "application/zip"),
 )
@@ -458,6 +465,7 @@ RULES = Rules(
             for n in (*HTTP, "api_route")
         },
     },
+    validators=frozenset(("pydantic.field_validator", "pydantic.validator")),
     carries=TEXTS,
     texts=GIVERS,
     keeps=frozenset(("pathlib.Path()",)),
@@ -511,7 +519,7 @@ RULES = Rules(
             ),
             *("*.get_or_404", "*.first_or_404", "*.objects.filter"),
             "*.query",
-            *("*.connect", "*.cursor"),
+            *("*.connect", "*.cursor", "*.temporary_file_path"),
             "*.commit",
             "print",
             "flask.jsonify",

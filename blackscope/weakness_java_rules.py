@@ -66,6 +66,7 @@ YAML = (
         check="Is SnakeYAML older than 2.0? Then a text can create any object.",
     ),
 )
+ENTITIES = (Sink("unsafe-deserialization", ("*",), XML, "java.XmlParser", cwe=611),)
 SPRING = "org.springframework."
 SERVLET = "javax.servlet."
 KINDS = {
@@ -216,6 +217,30 @@ KINDS = {
     ),
     **objects("xstream", "com.thoughtworks.xstream.XStream"),
     **objects("yaml", "org.yaml.snakeyaml.Yaml"),
+    **objects(
+        "xml",
+        "javax.xml.parsers.DocumentBuilder",
+        "javax.xml.parsers.DocumentBuilderFactory().newDocumentBuilder",
+        "javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder",
+        "javax.xml.parsers.SAXParser",
+        "javax.xml.parsers.SAXParserFactory().newSAXParser",
+        "javax.xml.parsers.SAXParserFactory.newInstance().newSAXParser",
+        "org.xml.sax.XMLReader",
+        "org.xml.sax.helpers.XMLReaderFactory.createXMLReader",
+        "xml.getXMLReader",
+        "org.dom4j.io.SAXReader",
+        "org.jdom2.input.SAXBuilder",
+        "org.jdom.input.SAXBuilder",
+        "org.apache.commons.digester3.Digester",
+        "org.apache.commons.digester.Digester",
+        "nu.xom.Builder",
+    ),
+    **objects(
+        "xmlstream",
+        "javax.xml.stream.XMLInputFactory",
+        "javax.xml.stream.XMLInputFactory.newInstance",
+        "javax.xml.stream.XMLInputFactory.newFactory",
+    ),
     **objects(
         "objects",
         "java.io.ObjectInputStream",
@@ -535,6 +560,8 @@ SINKS = {
     ),
     "xstream.fromXML": loads("xstream.XStream"),
     **many("yaml", "load loadAs loadAll", YAML),
+    **many("xml", "parse read build", ENTITIES),
+    **many("xmlstream", "createXMLStreamReader createXMLEventReader", ENTITIES),
     "org.apache.commons.lang.SerializationUtils.deserialize": loads(
         "commons-lang.SerializationUtils"
     ),

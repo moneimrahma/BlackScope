@@ -366,6 +366,7 @@ def other():
 def scan(files):
     with tempfile.TemporaryDirectory() as folder:
         for name, text in files.items():
+            Path(folder, name).parent.mkdir(exist_ok=True)
             Path(folder, name).write_text(text)
         return weakness_scan.scan(folder)
 
@@ -390,8 +391,300 @@ class Marked(unittest.TestCase):
     def test_answers_and_models(self):
         self.check({"web.py": WEB})
 
+    def test_helpers_that_fill_and_checks_that_prove_too_little(self):
+        self.check({"app.py": ROUND})
+
+    def test_code_that_is_safe_in_another_way(self):
+        self.check({"app.py": SAFE, "shop/addresses.py": ADDRESSES})
+
     def test_django_with_checks_in_another_file(self):
         self.check({"shop.py": DJANGO, "util.py": CHECKS})
+
+
+SAFE = """import hashlib
+import subprocess
+import sys
+from collections import namedtuple
+from urllib.parse import urlparse
+
+from fastapi import FastAPI
+from flask import Flask, Response, current_app, redirect, request, url_for
+from pydantic import BaseModel, field_validator
+
+import places
+from shop import addresses
+
+app = Flask(__name__)
+api = FastAPI()
+Meta = namedtuple("Meta", "path, title")
+
+
+def known(name):
+    return name in {"en", "de"}
+
+
+class Signup(BaseModel):
+    name: str
+    language: str = "en"
+
+    @field_validator("language")
+    @classmethod
+    def valid_language(cls, value):
+        if not known(value):
+            raise ValueError("no")
+        return value
+
+
+@api.post("/signup")
+def signup(data: Signup):
+    open("/srv/shop/" + data.language)  # fine
+    open("/srv/shop/" + data.name)  # problem
+
+
+@app.post("/upload")
+def upload():
+    name = request.files["file"].filename
+    place = "/tmp/" + hashlib.md5(name.encode()).hexdigest()
+    meta = Meta(path=place, title=name)
+    meta = meta._replace(title=name.strip())
+    open(meta.path)  # fine
+    open(meta.title)  # problem
+
+
+@app.get("/run")
+def run():
+    command = [sys.executable]
+    command.extend(["-I", "shop.py"])
+    command.append(request.args["name"])
+    subprocess.run(command)  # fine
+    command = ["sh"]
+    command.append("-c")
+    command.append(request.args["name"])
+    subprocess.run(command)  # problem
+
+
+@app.get("/text")
+def text():
+    return Response(request.args["name"], content_type="text")  # fine
+
+
+@app.get("/back")
+def back():
+    targets = [request.args.get("next")]
+    targets += [request.referrer]
+    return redirect(addresses.first(*targets, fallback=url_for("text")))  # fine
+
+
+@app.get("/on")
+def on():
+    return redirect(places.safe_redirect_target(request.args.get("next")))  # fine
+
+
+@app.get("/same")
+def same():
+    target = request.args.get("next") or url_for("text")
+    adapter = current_app.url_map.bind(urlparse(request.host_url).netloc)
+    if not len(adapter.allowed_methods(target)):
+        target = url_for("text")
+    return redirect(target)  # fine
+"""
+ADDRESSES = """from urllib.parse import urlparse
+
+
+def _clean(url):
+    url = url.strip()
+    for c in ("\\t", "\\r"):
+        url = url.replace(c, "")
+    return url
+
+
+def _allowed(url, hosts):
+    url = _clean(url)
+    if not url:
+        return False
+    if url.startswith("///"):
+        return False
+    info = urlparse(url)
+    if not info.netloc and info.scheme:
+        return False
+    scheme = info.scheme
+    return (not info.netloc or info.netloc in hosts) and (
+        not scheme or scheme in ["http", "https"]
+    )
+
+
+def one(url, hosts, fallback=None):
+    if url is not None:
+        url = url.strip()
+    if not url:
+        return fallback
+    normal = _clean(url)
+    turned = _clean(url.replace("\\\\", "/"))
+    if _allowed(normal, hosts) and _allowed(turned, hosts):
+        return normal
+    return fallback
+
+
+def first(*candidates, hosts=(), fallback=""):
+    for candidate in candidates:
+        if not candidate:
+            continue
+        result = one(candidate, hosts)
+        if result is not None:
+            return result
+    return fallback
+"""
+
+
+UNSEEN = """import subprocess
+import sqlite3
+from markupsafe import Markup
+
+db = sqlite3.connect("x.db")
+
+
+def serve(model):
+    subprocess.run(["bash", "-c", f"serve start {model}"])
+
+
+def names(keys):
+    db.execute("SELECT a FROM t WHERE id IN ('" + "','".join(keys) + "')")
+
+
+def tree(plans):
+    text = ""
+    for plan in plans:
+        text += f"<li>{plan.name}</li>"
+    return Markup(text)
+
+
+def quiet(count: int, table):
+    db.execute(f"SELECT a FROM t LIMIT {count}")
+    subprocess.run(["serve", "start", table])
+
+
+def one(table):
+    db.execute(f"SELECT a FROM {table}")
+
+
+def both():
+    one("a")
+    one("b")
+"""
+
+
+ROUND = """import os
+import re
+from urllib.parse import urlparse
+
+import requests
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+def fill(box, value):
+    box["cmd"] = value
+
+
+def sent(text, box):
+    if box["name"] not in ("red", "blue"):
+        return False
+    return True
+
+
+@app.get("/s")
+def said():
+    name = request.args["name"]
+    if sent("x", box={"name": name}):
+        os.system("ls " + name)  # fine
+    os.system("ls " + name)  # problem
+
+
+def more(parts, value):
+    parts.append(value)
+
+
+class Job:
+    def __init__(self):
+        self.cmd = "date"
+
+
+def change(job, value):
+    job.cmd = value
+
+
+@app.get("/a")
+def filled():
+    box = {"cmd": "fixed", "dir": "/srv"}
+    fill(box, request.args["cmd"])
+    os.system(box["dir"])  # fine
+    os.system(box["cmd"])  # problem
+
+
+@app.get("/b")
+def listed():
+    parts = ["ls"]
+    more(parts, request.args["cmd"])
+    os.system(" ".join(parts))  # problem
+
+
+@app.get("/c")
+def changed():
+    job = Job()
+    change(job, request.args["cmd"])
+    os.system(job.cmd)  # problem
+
+
+@app.get("/d")
+def both():
+    url = request.args["url"]
+    if urlparse(url).netloc == request.args["host"]:
+        requests.get(url)  # problem
+    if urlparse(url).netloc == request.args.get("host"):
+        requests.get(url)  # problem
+    if urlparse(url).netloc == request.host:
+        requests.get(url)  # fine
+    if urlparse(url).netloc == "files.shop.example":
+        requests.get(url)  # fine
+
+
+@app.get("/e")
+def begins():
+    url = request.args["url"]
+    if url.startswith("https://files.shop.example"):
+        requests.get(url)  # problem
+    if url.startswith("https://files.shop.example/"):
+        requests.get(url)  # fine
+
+
+LAST = re.compile(r"[a-z]+$")
+
+
+@app.get("/f")
+def ends():
+    q = request.args["q"]
+    if re.search(r"[a-z]+$", q):
+        os.system(q)  # problem
+    if LAST.search(q):
+        os.system(q)  # problem
+    if re.search(r"^[a-z]+$", q):
+        os.system(q)  # fine
+    if re.match(r"[a-z]+|x$", q):
+        os.system(q)  # problem
+    if re.match(r"([a-z]+|x)$", q):
+        os.system(q)  # fine
+"""
+
+
+class Unseen(unittest.TestCase):
+    def test_a_value_whose_origin_is_not_visible_is_a_question(self):
+        entries = scan({"app.py": UNSEEN})["entries"]
+        self.assertEqual({e["certainty"] for e in entries}, {"check"})
+        self.assertEqual(
+            sorted((e["class"], e["line"]) for e in entries),
+            [("command-injection", 9), ("sql-injection", 13), ("xss", 20)],
+        )
 
 
 class Limits(unittest.TestCase):

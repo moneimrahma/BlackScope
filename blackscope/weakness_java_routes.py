@@ -120,7 +120,7 @@ def handlers(space):
 
 
 def _handler(space, kind, shape, above, unit):
-    marks = named(unit.marks)
+    marks = named(unit.notes)
     mapping = next((n for n in MAPPINGS if n in marks), None)
     verb = next((n for n in METHODS if n in marks), None)
     if mapping:
@@ -132,7 +132,7 @@ def _handler(space, kind, shape, above, unit):
             pattern = values(above, "WebServlet", "value", "urlPatterns")
             verb = SERVLETS[unit.name.rpartition(".")[2]]
             yield Handler(
-                *(unit, SERVLET, verb, " ".join(pattern), unit.marks, shape.marks)
+                *(unit, SERVLET, verb, " ".join(pattern), unit.notes, shape.marks)
             )
 
 
@@ -157,13 +157,13 @@ def _mapped(space, kind, shape, above, unit, marks, mapping, verb):
                     both = named([*shape.marks, *more.marks])
                     yield _filled(
                         *(space, other, unit, framework, method, pattern),
-                        *(both, [*unit.marks, *other.marks]),
+                        *(both, [*unit.notes, *other.notes]),
                         [*shape.marks, *more.marks],
                     )
         return
     yield _filled(
         *(space, unit, unit, framework, method, pattern),
-        *(above, unit.marks, shape.marks),
+        *(above, unit.notes, shape.marks),
     )
 
 

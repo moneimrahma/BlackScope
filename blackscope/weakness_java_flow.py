@@ -2,12 +2,13 @@
 
 import re
 from dataclasses import replace
+from types import SimpleNamespace
 
 from . import weakness_flow, weakness_units
 from .weakness import Step
 from .weakness_flow import HOST, PASSED, add, longer
-from .weakness_java_calls import Calls, between
-from .weakness_java_rules import KINDS, MARKUP, RULES, SENT
+from .weakness_java_calls import Calls, between, siblings
+from .weakness_java_rules import KINDS, MARKUP, RULES, SENT, SQL
 from .weakness_java_units import EQUAL, plain
 from .weakness_rules import Sink
 from .weakness_units import EVERY, NOTHING, UNKNOWN, entry
@@ -15,6 +16,7 @@ from .weakness_units import EVERY, NOTHING, UNKNOWN, entry
 FILES = frozenset(("path-traversal",))
 # Helpers that look at a value in a way that is not understood here.
 CHECKING = re.compile(
+    r"(?:[a-z]+(?=(?-i:Filter|Check|Valid)))?"
     r"(?:check|valid|verify|ensure|require|sanit|assert|guard|deny|reject|filter|"
     r"is(?:Safe|Valid|Illegal|Legal|Allow|Trust|Permit|Inner|Internal|Black|White|Http|"
     r"Contain|Sql|Not))",
@@ -93,6 +95,12 @@ STREAMS = (
 ADDRESS = ("getRequestURL()", "getRequestURI()", "getQueryString()")
 QUIET_PAGES = ("json", "plain", "csv", "octet", "image", "pdf", "zip", "excel", "xml")
 QUIET_PAGES += ("javascript", "css", "audio", "video", "download", "event-stream")
+LOCKS = frozenset(("setFeature", "setProperty", "setAttribute"))
+LOCKED = re.compile(
+    r"disallow-doctype|external-(?:general|parameter)|load-external|secure-processing|"
+    r"supportDTD|isSupportingExternal|accessExternalDTD|SUPPORT_DTD|SECURE_PROCESSING|"
+    r"IS_SUPPORTING_EXTERNAL|ACCESS_EXTERNAL|DISALLOW_DOCTYPE"
+)
 SHELLS = frozenset("sh bash zsh cmd cmd.exe powershell powershell.exe pwsh ksh".split())
 WORDS_QUESTION = "Can more words in this command make the program do harm?"
 PATH_QUESTION = "Can this part of the address contain a slash or two dots here?"
@@ -103,6 +111,7 @@ FRONT_QUESTION = (
 HEADER_QUESTION = "Can another site make a visitor send this header or cookie?"
 KIND_QUESTION = "Can the type of this answer be HTML?"
 VIEW = Sink("open-redirect", (0,), SENT, "spring.redirect", HOST)
+COMMAND = Sink("sql-injection", (0,), SQL, "mybatis.Mapper", cwe=89)
 ANSWER = Sink("xss", (0,), MARKUP, "spring.ResponseBody")
 
 
@@ -111,7 +120,7 @@ class Space:
 
     def __init__(self, project, space):
         self.project, self.space = project, space
-        self.routes, self.names = (), None
+        self.routes, self.names = (), SimpleNamespace(modules={})
 
     def facts(self, name):
         return self.space.files
@@ -134,6 +143,7 @@ class Flow(weakness_flow.Flow):
         self.space = space
         self.handlers = {one.unit.id: one for one in handlers}
         self.passing, self.receiver, self.typing = True, {}, {}
+        self.lower = {}  # what each method calls
         table = RULES
         if extra and "java" in extra:
             table = weakness_flow.together(RULES, extra["java"])
@@ -151,6 +161,39 @@ class Flow(weakness_flow.Flow):
                     self.beginnings.add(name + "()")
                     name = name.rpartition(".")[0]
         self.beginnings.update(table.kinds.values())
+        self.commands()
+
+    def commands(self):
+        """Database commands in files and annotations stand behind these methods."""
+        for unit, some in self.space.commands.items():
+            for item, path, line in some:
+                if item[2][-1:] and item[2][-1] in self.space.filled:
+                    if self.around(unit):
+                        continue
+                place = Step(path, line, COMMAND.what)
+                hit = weakness_flow.Hit(COMMAND, (place, 1), (place,))
+                self.sinks[unit][item, COMMAND, (place, 1)] = hit
+
+    def around(self, unit):
+        """Whether an annotation of the project stands above all who call this."""
+        callers = [key for key in self.calls.units if unit in self.below(key)]
+        return callers and all(
+            any(
+                self.space.kind_of(caller[0], name) == "@"
+                for name, _ in self.calls.units[caller].notes
+            )
+            for caller in callers
+        )
+
+    def below(self, key):
+        if not self.lower:
+            for one, unit in self.calls.units.items():
+                self.lower[one] = self.calls.below(unit)
+        return self.lower[key]
+
+    def forget(self):
+        super().forget()
+        self.commands()
 
     def entries(self):
         return {
@@ -161,6 +204,10 @@ class Flow(weakness_flow.Flow):
 
     def handler(self, unit, rules):
         pass
+
+    def unclear(self):
+        """Only methods that lie behind a known input are looked at here."""
+        return ()
 
     def language(self, unit):
         return self.table
@@ -611,13 +658,12 @@ class Flow(weakness_flow.Flow):
             return front == "?" or front.startswith(HANDS_ON) or "uilder" in made
         return front in ("file",) or "()" not in front
 
-    def through(
-        self, unit, site, last, receiver, args, named, labels, result, unknown=False
-    ):
+    def through(self, unit, site, name, receiver, args, named, labels, result):
         """What goes into a call of a library comes out of it, if hands_on says so.
 
         A field of an object stays a field of it, unless a text is made of the whole.
         """
+        last = name.rpartition(".")[2]
         before, whole = self.receiver, WHOLE_TEXT.search(last)
         for item, trail in before.items():
             at, base, path, exact, lead, clean = item
@@ -718,10 +764,29 @@ class Flow(weakness_flow.Flow):
                 return
             if quiet is None:
                 sinks = tuple(replace(sink, check=KIND_QUESTION) for sink in sinks)
+        if sinks and sinks[0].api == "java.XmlParser" and self.closed(unit):
+            return
         if sinks and sinks[0].rule == "command-injection":
             self.command(unit, site, sinks[0], args)
             return
         super().sink(unit, site, sinks, args, named, sure)
+
+    def closed(self, unit):
+        """Whether the class, or a method that this one calls, switches off what an XML
+        file can pull in from elsewhere."""
+        near = {unit.id, *self.calls.below(unit), *siblings(self.calls, unit)}
+        for key in near:
+            for site in self.units[key].sites:
+                names = {e[2][-1] for e in site.func if e[2]}
+                if "setEntityResolver" in names or "setXMLResolver" in names:
+                    return True
+                if not names & LOCKS:
+                    continue
+                for value, _ in site.args[:1]:
+                    for item in self.solve(self.units[key], value):
+                        if LOCKED.search(str(item[1][1])):
+                            return True
+        return False
 
     def command(self, unit, site, sink, args):
         """A program is started with a list of words, or one text that Java splits."""

@@ -85,7 +85,7 @@ class Facts:
 
 
 def wants(path, head):
-    return weakness_java.wants(path, head)
+    return weakness_java.is_code(path)
 
 
 def secret(name):

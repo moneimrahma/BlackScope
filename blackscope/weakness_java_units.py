@@ -5,6 +5,7 @@ type is written for it, methods are found by class and not by a variable, and a 
 without a dot can be a field. Texts that are put together piece by piece stay one text.
 """
 
+import re
 from dataclasses import dataclass, field
 
 from . import weakness_units
@@ -74,6 +75,10 @@ PUTS = frozenset(
 ADDS = frozenset("add addAll push offer addFirst addLast addElement".split())
 SAME = frozenset(("toString", "intern", "self"))
 EQUAL = frozenset(("equals", "equalsIgnoreCase", "contentEquals", "equalsAny"))
+NO_TEXT = frozenset(("isEmpty", "isBlank", "isNull", "isNullOrEmpty"))
+SOME_TEXT = frozenset(
+    ("isNotEmpty", "isNotBlank", "nonNull", "isNotNull", "hasText", "hasLength")
+)
 HOLDS = frozenset(("contains", "containsKey", "containsIgnoreCase", "anyMatch"))
 NUMBERS = frozenset(
     "parseInt parseLong parseDouble parseFloat parseShort parseBoolean fromString "
@@ -117,13 +122,13 @@ def textual(kind):
 class Task(weakness_units.Unit):
     """A method or a lambda. home: the class around it. result: the name of the type.
 
-    given: {name of a parameter: marks}. A mark is (name, {name: [texts]}).
+    notes: annotations. given: {name of a parameter: notes}. A note is (name, {name: [texts]}).
     """
 
     home: str = ""
     result: str = ""
     inner: tuple = ()
-    marks: list = field(default_factory=list)
+    notes: list = field(default_factory=list)
     given: dict = field(default_factory=dict)
     flags: frozenset = frozenset()
     many: bool = False
@@ -347,7 +352,7 @@ class Body(weakness_units.Body):
         unit.home = self.home
         if isinstance(node, Method):
             unit.flags, unit.many, unit.open = node.flags, node.many, node.open
-            unit.marks = marked(node.marks)
+            unit.notes = marked(node.marks)
             unit.given = {name: marked(marks) for name, marks in node.given.items()}
             if node.returns is not None:
                 unit.result = written(node.returns)
@@ -501,7 +506,7 @@ class Body(weakness_units.Body):
         env, self.returning = self.env, True
         super()._return(node)
         self.returning = False
-        if node.value is not None and self.unit.marks and env is not None:
+        if node.value is not None and self.unit.notes and env is not None:
             self.env = env
             value = self.value(node.value)
             self.env = None
@@ -618,6 +623,9 @@ class Body(weakness_units.Body):
                 if len(args) < 3:
                     self.compared(Compare(operators=["=="], items=pair), holds)
                     return
+            if holds == (name in NO_TEXT) and (holds or name in SOME_TEXT):
+                self.label(args[0] if args else base, ALL)  # nothing can be in it
+                return
             if name in HOLDS and args and self.contained(base, args, holds):
                 return
             if name in ("matches", "find", "lookingAt") and not args:
@@ -809,7 +817,15 @@ class Body(weakness_units.Body):
                 for item in node.args[1:]:
                     self.value(item)
                 return self.taken(self.value(func.base), str(node.args[0].value))
-        return self.asked(node, func)
+        result = self.asked(node, func)
+        if count == 1 and re.match("set[A-Z]", name) and key and not key[1]:
+            if self.env is not None and self.is_local(key[0]):
+                # What the object had in this field before is gone.
+                field = name[3].lower() + name[4:]
+                value = self.value(node.args[0])
+                self.fill(func.base, (field,), value, self.value(func.base))
+                self.env[f"{GETTER}{key[0]}.get{name[3:]}()"] = value
+        return result
 
     def after_last(self, node, depth=0, name="lastIndexOf"):
         """x.lastIndexOf("."), also with + 1: what follows holds no folder."""

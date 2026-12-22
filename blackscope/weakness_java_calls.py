@@ -279,7 +279,7 @@ def between(calls, table, handlers):
     sinks = {name for name, some in table.sinks.items() if some}
     lasts = {name.rpartition(".")[2] for name in sinks}
     asks = {name.rpartition(".")[2].removesuffix("()") for name in table.sources}
-    given, ends = set(), set()
+    given, ends = set(), {*calls.space.commands}
     for one in handlers:
         if one.inputs:
             given.add(one.unit.id)
