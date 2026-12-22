@@ -23,7 +23,8 @@ MAX_USES = 20_000
 class Settings(Analysis):
     """An analysis that keeps the directives, for files that include each other."""
 
-    nodes: list = field(default_factory=list)
+    # None if there are too many of them to keep.
+    nodes: list | None = field(default_factory=list)
 
 
 # A template keeps the name of the file it makes.
@@ -131,14 +132,16 @@ def analyze(path, content):
     uses, hints = _noted(_of(path, result.uses)), _of(path, result.hints)
     if kind == "openssh" and _main(path):
         hints += _exchange_default(nodes)
-    if not result.complete or len(uses) > MAX_USES:
+    kept = nodes if result.count < MAX_KEPT else None
+    unread = kept is None and servers.includes(nodes)
+    if unread or not result.complete or len(uses) > MAX_USES:
         problem = problem or COMPLEX
     return Settings(
         kind,
         uses[:MAX_USES],
         hints[:MAX_USES],
         problem,
-        nodes if result.count < MAX_KEPT else [],
+        kept,
     )
 
 
@@ -180,20 +183,30 @@ def connect(analyses):
 
 def _connect(evaluate, group):
     files = servers.Files({path: analysis.nodes for path, analysis in group.items()})
+    joined = _join(evaluate, group, files)
+    for path, analysis in group.items():
+        follows = path not in joined and servers.includes(analysis.nodes or [])
+        if path in files.cut or follows and any(map(files.paths, follows)):
+            # It was read alone, so what it includes is missing from the result.
+            analysis.problem = analysis.problem or COMPLEX
+
+
+def _join(evaluate, group, files):
+    """Replace the results of files that include each other. Return their paths."""
     included, work = {}, 0
     for path, analysis in group.items():
         inside = set()
-        for node in servers.includes(analysis.nodes):
+        for node in servers.includes(analysis.nodes or []):
             found = files.paths(node)
             work += len(found) + 1
             if work > MAX_WORK:
                 # Too much to join. What each file shows on its own stays.
-                return
+                return set()
             inside.update(found)
         if inside:
             included[path] = inside
     parts = {path for inside in included.values() for path in inside}
-    uses, hints, work = {}, {}, 0
+    uses, hints, joined, work = {}, {}, set(), 0
     for root in sorted(included.keys() - parts):
         if work > MAX_WORK:
             break
@@ -202,6 +215,9 @@ def _connect(evaluate, group):
         if not result.complete:
             # What each file shows on its own is more than a part of all of them.
             continue
+        joined |= result.reached
+        if result.cut:
+            files.cut.add(root)
         if group[root].language == "openssh" and _main(root):
             nodes = [n for p in result.reached | {root} for n in group[p].nodes]
             result.hints += [(root, hint) for hint in _exchange_default(nodes)]
@@ -215,3 +231,4 @@ def _connect(evaluate, group):
     for path, found in uses.items():
         group[path].uses = _noted(list(found.values()))
         group[path].hints = list(hints[path].values())
+    return joined
