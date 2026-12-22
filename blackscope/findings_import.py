@@ -112,7 +112,7 @@ def _repeated_path(document):
 def spoken(where):
     """A position for people, counted from one. Stored positions count from zero."""
     text = re.sub(
-        r"(finding|run|result|rule)s\[([0-9]+)\]",
+        r"(extension|finding|run|result|rule)s\[([0-9]+)\]",
         lambda match: f"{match[1]} {int(match[2]) + 1}",
         where,
     ).replace(".", ", ")

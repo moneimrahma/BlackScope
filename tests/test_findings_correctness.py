@@ -6,6 +6,7 @@ from unittest.mock import patch
 from blackscope import findings_store
 from blackscope.findings_dedup import suspected
 from blackscope.findings_import import remote
+from blackscope.policy import Denied
 from tests.test_findings import Findings
 from tests.test_findings_matching import Imported, native, result, sarif
 
@@ -198,6 +199,10 @@ class Rules(Imported):
         self.assertEqual(found, right)
         wrong = pack | {"rules": [self.rule("other", "error", "Not this one")]}
         self.assertEqual(self.found(point(index=0), extensions=[wrong]), default)
+
+    def test_a_refusal_names_the_extension_counted_from_one(self):
+        with self.assertRaisesRegex(Denied, "Run 1, extension 2, rule 1: "):
+            self.found({}, extensions=[{"name": "a"}, {"rules": [{"id": 5}]}])
 
     def test_the_rule_id_wins_over_a_wrong_index(self):
         rules = self.rule("rule-a", "note", "A"), self.rule("rule-b", "error", "B")
