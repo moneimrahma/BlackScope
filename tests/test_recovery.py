@@ -101,8 +101,6 @@ class Store(unittest.TestCase):
             self.assertEqual("approval.json" in after, "education.md" in after)
         return view
 
-
-class Killed(Store):
     def each_kill(self, prepare, *command):
         """Yield once per write boundary, after a real SIGKILL at that boundary."""
         stop = 0
@@ -116,6 +114,8 @@ class Killed(Store):
                 return
             yield key
 
+
+class Killed(Store):
     def demo(self):
         return self.call("init", "--demo")
 

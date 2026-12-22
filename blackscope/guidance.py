@@ -122,6 +122,11 @@ GUIDANCE = {
 }
 
 
+def many(count, one):
+    """A number with its noun, such as 1 item or 2 items."""
+    return f"{count} {one}{'' if count == 1 else 's'}"
+
+
 def detail(rule, *, live):
     verify, exception = GUIDANCE[rule]
     return {

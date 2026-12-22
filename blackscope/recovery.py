@@ -33,7 +33,7 @@ FILES = {
 }
 TEMPORARY = re.compile("tmp[a-z0-9_]{8}")
 # File names used by other command groups, as compiled patterns.
-OTHER_FILES = []
+OTHER_FILES = [re.compile(r"findings(-event-[0-9]{6}|-head)?\.(json|md|sarif|partial)")]
 BUSY = "Another BlackScope command is running"
 
 

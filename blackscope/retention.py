@@ -12,8 +12,10 @@ from .recovery import recognized
 from .reporting import markdown, outline
 from .storage import LIMIT, RETIRED, load, locked, regular, workspace
 
+SOURCES = ("synthetic", "lab", "operator", "https", "findings")
 
-def _check_draft(folder, context, result, end):
+
+def check_draft(folder, context, result, end):
     require(context["authorization"]["disclosure"] == "separate-approval")
     approval = load(folder / "approval.json")
     require(type(approval) is dict)
@@ -68,8 +70,7 @@ def _check_records(folder, key, names):
     context = workflow._stored_context(folder, key)
     source = context["source"]
     require(
-        source in ("synthetic", "lab", "operator", "https", "findings")
-        and "seal" in context,
+        source in SOURCES and "seal" in context,
         "Sealed assessments only",
     )
     opened = timestamp(context["opened"])
@@ -114,7 +115,7 @@ def _check_records(folder, key, names):
                 require(stream.read(LIMIT + 1) == markdown(result).encode())
             expected.update(("report.json", "report.md"))
             if "approval.json" in names:
-                _check_draft(folder, context, result, end)
+                check_draft(folder, context, result, end)
                 expected.update(("approval.json", "education.md"))
     require(names == expected, "Unexpected or incomplete inventory")
     return {
@@ -134,7 +135,7 @@ def unverified(folder, key, names):
     """
     require(names and all(map(recognized, names)), "Unrecognized file in record")
     for name in names:
-        with regular(folder / name, private=True):
+        with regular(folder / name, private=True, limit=findings_store.limit(name)):
             continue
     context = {}
     try:
@@ -145,7 +146,7 @@ def unverified(folder, key, names):
     require(stored == key, "Permission belongs to another record")
     source, expires = None, None
     try:
-        if context["source"] in ("synthetic", "lab", "operator", "https"):
+        if context["source"] in SOURCES:
             source = context["source"]
         deadline = timestamp(context["authorization"]["expires"])
         expires = context["authorization"]["expires"]
@@ -183,7 +184,7 @@ def _inventory(folder, fd, key, accept):
     summary = _summary(folder, key, names, accept)
     hashes = {}
     for name in summary["files"]:
-        limit = findings_store.limit(name) if summary["source"] == "findings" else LIMIT
+        limit = findings_store.limit(name)
         with regular(folder / name, private=True, limit=limit) as stream:
             hashes[name] = sha256(stream.read(limit + 1)).hexdigest()
     require(os.path.samestat(os.fstat(fd), folder.lstat()))
@@ -202,7 +203,7 @@ def inspect(key, *, accept_unverified=False):
 
 
 def delete(key, confirmation, fingerprint, *, accept_unverified=False):
-    require(confirmation == key, "Repeat the exact assessment ID")
+    require(confirmation == key, "Repeat the exact record ID")
     folder = workspace(key)
     with locked(folder, exclusive=True) as fd:
         summary, identities = _inventory(folder, fd, key, accept_unverified)

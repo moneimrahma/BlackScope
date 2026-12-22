@@ -1,104 +1,197 @@
-"""The findings command group: argument parsing and terminal output only."""
+"""The findings command group: arguments and text for people. JSON is unchanged."""
 
 import sys
 
-from . import findings_export, findings_store
+from . import console, findings_export, findings_store
 from .findings_checks import view
 from .findings_state import STATES, item_id
+from .guidance import many
 from .policy import encode, require
 
-HELP = {
-    "init": "open a private record under a permission to hold imported findings",
-    "import": "import one sanitized SARIF or BlackScope findings file, all or nothing",
-    "status": "count items by state, evidence gaps and pending decisions",
-    "list": "list items, optionally in one state",
-    "show": "show one item with its evidence, checks and history",
-    "duplicates": "list exact duplicates and pairs awaiting a decision",
-    "export": "write private JSON, Markdown and SARIF copies in the record folder",
+ACT = '--by NAME --reason "TEXT"'
+ORDER = f"""usual order:
+  1. blackscope findings init --authorization FILE   prints the record ID
+  2. blackscope findings import ID FILE
+  3. blackscope findings duplicates ID               settle with duplicate or distinct
+  4. blackscope findings confirm ID ITEM {ACT} --evidence REFERENCE
+  5. blackscope findings claim-fixed ID ITEM {ACT}
+  6. blackscope findings close ID ITEM --by ANOTHER_NAME --reason "TEXT" --evidence NEW_REFERENCE
+  7. blackscope findings export ID
+
+ID is the record ID that findings init prints. ITEM is an F- ID from findings list.
+Input files must be yours and private: install -m 600 SOURCE PRIVATE_COPY
+Fictional example and file formats: docs/findings.md in the source checkout.
+Everything is offline. revoke, retention, delete and recover work as for other records.
+"""
+PERMISSION = (
+    "The file needs: organization, owner, reference, activities, starts, expires, "
+    'disclosure, status. activities must be ["hold-imported-findings"]. '
+    "Example: examples/findings/permission.json in the source checkout."
+)
+TOGETHER = "Several items change together or not at all."
+# name: (one-line summary, arguments after the name, more help)
+COMMANDS = {
+    "init": (
+        "start a private record for imported findings and print its ID",
+        "--authorization FILE",
+        PERMISSION,
+    ),
+    "import": (
+        "import one sanitized SARIF or BlackScope findings file",
+        "ID FILE",
+        "All of the file or nothing. BlackScope does not test or contact anything.",
+    ),
+    "status": (
+        "count items by state, missing evidence and open decisions",
+        "ID",
+        "Changes nothing.",
+    ),
+    "list": (
+        "list items, the most severe open ones first",
+        "ID --state external-report",
+        "--json lists them by item ID.",
+    ),
+    "show": (
+        "show one item with its evidence, checks and history",
+        "ID ITEM",
+        "Changes nothing.",
+    ),
+    "duplicates": (
+        "list exact duplicates and pairs awaiting a decision",
+        "ID",
+        "Settle a pair with duplicate or distinct. BlackScope never merges a suspected pair itself.",
+    ),
+    "confirm": (
+        "confirm reported items as real issues",
+        f"ID ITEM {ACT} --evidence REFERENCE",
+        f"Name what you looked at. BlackScope does not open it. {TOGETHER}",
+    ),
+    "reject": (
+        "reject reported items as false positives",
+        f"ID ITEM {ACT}",
+        TOGETHER,
+    ),
+    "needs-evidence": (
+        "mark items that need more evidence",
+        f"ID ITEM {ACT}",
+        TOGETHER,
+    ),
+    "duplicate": (
+        "mark items as duplicates of another item",
+        f"ID ITEM --of ITEM {ACT}",
+        f"split takes it back. {TOGETHER}",
+    ),
+    "distinct": (
+        "record that suspected duplicates are separate items",
+        f"ID ITEM ITEM {ACT}",
+        "Changes no state. The pair is no longer listed.",
+    ),
+    "split": (
+        "turn a marked duplicate back into its own item",
+        f"ID ITEM {ACT}",
+        TOGETHER,
+    ),
+    "claim-fixed": (
+        "record a claim that confirmed issues were fixed",
+        f"ID ITEM {ACT}",
+        f"This never closes them. {TOGETHER}",
+    ),
+    "close": (
+        "close a claimed fix under a second name, with new evidence",
+        f"ID ITEM {ACT} --evidence NEW_REFERENCE",
+        f"Refused for a name that confirmed the item or claimed the fix, on this item or one marked as its duplicate. Names are not verified. {TOGETHER}",
+    ),
+    "reopen": (
+        "reopen a claimed, closed or rejected item",
+        f"ID ITEM {ACT}",
+        TOGETHER,
+    ),
+    "export": (
+        "write private JSON, Markdown and SARIF copies in the record folder",
+        "ID",
+        "Replaces earlier copies. They stay private and are deleted with the record.",
+    ),
 }
-ACTIONS = {
-    "confirm": "confirm reported items as real issues",
-    "reject": "reject reported items as false positives",
-    "needs-evidence": "mark items that need more evidence",
-    "duplicate": "mark items as duplicates of another item",
-    "distinct": "record that suspected duplicates are separate items",
-    "claim-fixed": "record a claim that confirmed issues were fixed; never closes them",
-    "close": "close a remediation claim as a different reviewer with new evidence",
-    "reopen": "reopen a claimed, closed or rejected item",
-    "split": "turn a marked duplicate back into its own item",
-}
+GROUPS = (
+    ("Start a record", ("init", "import")),
+    ("See where it stands", ("status", "list", "show", "duplicates")),
+    (
+        "Decide what each item is",
+        ("confirm", "reject", "needs-evidence", "duplicate", "distinct", "split"),
+    ),
+    ("Track the fix", ("claim-fixed", "close", "reopen")),
+    ("Take private copies", ("export",)),
+)
+ACTIONS = {name for _, names in GROUPS[2:4] for name in names}
 EVIDENCE = ("confirm", "reject", "claim-fixed", "close", "reopen")
+NO_HINT = ("list", "show", "duplicates", "export")
 
 
 def register(commands):
     group = commands.add_parser(
-        "findings",
-        help="review findings that somebody else prepared",
-        description="Import, review, track and export sanitized findings. Offline only.",
-        allow_abbrev=False,
+        "findings", help="review findings that somebody else prepared"
     )
-    group.set_defaults(run=run)
-    actions = group.add_subparsers(dest="findings_command", required=True)
-
-    def add(name, text):
-        command = actions.add_parser(
-            name, help=text, description=text, allow_abbrev=False
+    group.set_defaults(
+        run=run,
+        summary="import, review, track and export sanitized findings, offline",
+        example="blackscope findings --help",
+    )
+    actions = group.add_subparsers(dest="action", required=True)
+    for name, (summary, usage, details) in COMMANDS.items():
+        command = console.add_command(
+            actions, name, summary, f"blackscope findings {name} {usage}", details
         )
-        command.add_argument(
-            "--json", action="store_true", help="print one JSON document"
-        )
-        if name != "init":
-            command.add_argument("record", help="record ID from findings init")
-        return command
+        _arguments(name, command.add_argument)
+    group.overview = console.Overview(
+        "BlackScope findings: review findings that somebody else prepared",
+        GROUPS,
+        actions.choices,
+        ORDER,
+    )
 
-    for name, text in HELP.items():
-        command = add(name, text)
-        if name == "init":
-            command.add_argument(
+
+def _arguments(name, add):
+    add("--json", action="store_true", help="print JSON for scripts")
+    if name != "init":
+        add("id", help="record ID from findings init or status")
+    match name:
+        case "init":
+            add(
                 "--authorization",
                 metavar="FILE",
                 required=True,
-                help="private 0600 permission JSON",
+                help="private 0600 JSON permission to hold imported findings",
             )
-        elif name == "import":
-            command.add_argument("file", help="private 0600 input, up to 5 MiB")
-            command.add_argument(
-                "--format", choices=("auto", "sarif", "blackscope"), default="auto"
-            )
-        elif name == "list":
-            command.add_argument("--state", choices=STATES)
-        elif name == "show":
-            command.add_argument("item", help="item ID, F- and 16 characters")
-        elif name == "export":
-            command.add_argument("--format", choices=tuple(findings_store.EXPORTS))
-            command.add_argument(
+        case "import":
+            add("file", help="private 0600 input, up to 5 MiB")
+            add("--format", choices=("auto", "sarif", "blackscope"), default="auto")
+        case "list":
+            add("--state", choices=STATES, help="show only items in this state")
+        case "show":
+            add("item", help="item ID, F- and 16 characters")
+        case "export":
+            add("--format", choices=tuple(findings_store.EXPORTS))
+            add(
                 "--stdout",
                 action="store_true",
                 help="print one format instead of writing files",
             )
-    for name, text in ACTIONS.items():
-        command = add(name, text)
-        command.add_argument(
-            "items",
-            metavar="ITEM",
-            nargs="+",
-            help="item IDs; all change together or none do",
+    if name not in ACTIONS:
+        return
+    add("items", nargs="+", help="item IDs from findings list")
+    add("--by", required=True, metavar="NAME", help="your name; it is not verified")
+    add("--reason", required=True, metavar="TEXT", help="why, in your own words")
+    if name in EVIDENCE:
+        add(
+            "--evidence",
+            action="append",
+            default=[],
+            metavar="REFERENCE",
+            required=name in ("confirm", "close"),
+            help="where the evidence is kept; repeat for more. It is not opened",
         )
-        command.add_argument(
-            "--by", required=True, metavar="NAME", help="your name, a local attestation"
-        )
-        command.add_argument("--reason", required=True, metavar="TEXT")
-        if name in EVIDENCE:
-            command.add_argument(
-                "--evidence",
-                action="append",
-                default=[],
-                metavar="REFERENCE",
-                required=name in ("confirm", "close"),
-                help="where the evidence is kept; repeat for more",
-            )
-        if name == "duplicate":
-            command.add_argument("--of", required=True, metavar="ITEM")
+    if name == "duplicate":
+        add("--of", required=True, metavar="ITEM", help="the item that is repeated")
 
 
 def _counts(values):
@@ -106,46 +199,65 @@ def _counts(values):
     return ", ".join(shown) or "none"
 
 
+def _gaps(checks):
+    return {findings_export.GAPS[name]: count for name, count in checks.items()}
+
+
 def _import_text(result):
     if result["already_imported"]:
         return ["This exact file is already the latest import. Nothing was changed."]
     lines = [
-        f"Imported {result['findings']} findings: {result['new_items']} new items, "
+        f"Imported {many(result['findings'], 'finding')}: "
+        f"{many(result['new_items'], 'new item')}, "
         f"{result['existing_items']} already known, "
-        f"{result['exact_duplicates']} exact duplicates collapsed.",
+        f"{many(result['exact_duplicates'], 'exact duplicate')} collapsed.",
         f"Redacted before storage: {_counts(result['redactions'])}.",
         f"Ignored input: {_counts(result['ignored']).replace('_', ' ')}.",
     ]
     if result["not_present_in_this_file"]:
         lines.append(
-            f"Not present in this file: {result['not_present_in_this_file']} earlier items. "
-            "That does not mean they are fixed."
+            f"Not present in this file: {many(result['not_present_in_this_file'], 'earlier item')}. "
+            "That does not mean anything was fixed."
         )
-    return [*lines, f"Next: blackscope findings status {result['record_id']}"]
+    return lines
 
 
 def _status_text(result):
-    lines = [f"Record {result['record_id']}, permission ends {result['expires']}"]
+    lines = [
+        (f"{result['record_id']}  {many(result['items'], 'item')}", "bold"),
+        f"Permission ends {result['expires']}",
+    ]
     for state, label in findings_export.LABELS.items():
         lines.append(f"  {result['counts'][state]:>5}  {label}")
     more = "+" if result["suspected_truncated"] else ""
     return [
         *lines,
-        f"Evidence gaps: {_counts(result['checks'])}",
+        f"Missing information: {_counts(_gaps(result['checks']))}",
         f"Source claims, not verified: {_counts(result['source_claims'])}",
         f"Suspected duplicates awaiting a decision: {result['suspected_duplicates']}{more}",
-        "Names are local attestations. Imported findings were not tested by BlackScope.",
+        "Names were typed, not verified. BlackScope did not test the findings or open the evidence.",
     ]
 
 
+HEADER = f"{'Item':<18}  {'State':<19}  {'Severity':<13}  Title"
+
+
 def _row(item):
-    flags = f"  [{', '.join(item['checks'])}]" if item["checks"] else ""
+    gaps = [findings_export.GAPS[name] for name in item["checks"]]
+    flags = f"  [{', '.join(gaps)}]" if gaps else ""
     return f"{item['id']}  {item['state']:<19}  {item['severity']:<13}  {item['title']}{flags}"
 
 
 def _show_text(item):
-    lines = [
-        _row(item),
+    def block(text):
+        return [f"  {line}" for line in text.split("\n")] if text else ["  none given"]
+
+    lines = [(_row(item), "bold")]
+    if item["duplicate_of"]:
+        lines.append(f"Duplicate of: {item['duplicate_of']}")
+    if item["duplicates"]:
+        lines.append(f"Marked as its duplicates: {', '.join(item['duplicates'])}")
+    lines += [
         f"Component: {item['component'] or 'not stated'}",
         f"Location: {item['location'] or 'not stated'}",
         f"Severity reported: {', '.join(item['severities'])}",
@@ -153,11 +265,14 @@ def _show_text(item):
         f"Conflicts between reports: {', '.join(item['conflicts']) or 'none'}",
         f"Times reported: {len(item['occurrences'])}",
         "Description:",
-        *(f"  {line}" for line in item["description"].split("\n")),
+        *block(item["description"]),
         "Suggested fix:",
-        *(f"  {line}" for line in item["remediation"].split("\n")),
-        "Evidence listed by the source:",
-        *(f"  {p['reference'] or '(blank)'} ({p['kind']})" for p in item["evidence"]),
+        *block(item["remediation"]),
+        "Evidence listed by the source, not opened by BlackScope:",
+        *(
+            [f"  {p['reference'] or '(blank)'} ({p['kind']})" for p in item["evidence"]]
+            or ["  none given"]
+        ),
         "History:",
     ]
     for entry in item["history"]:
@@ -186,16 +301,16 @@ def _duplicates_text(result):
 
 
 def _execute(args):
-    command = args.findings_command
+    command = args.action
     if command == "init":
         key = findings_store.initialize(args.authorization)
         return {"record_id": key}, [key]
     if command == "import":
-        result = findings_store.import_file(args.record, args.file, args.format)
+        result = findings_store.import_file(args.id, args.file, args.format)
         return result, _import_text(result)
     if command in ACTIONS:
         result = findings_store.act(
-            args.record,
+            args.id,
             command,
             args.items,
             by=args.by,
@@ -211,14 +326,12 @@ def _execute(args):
         return result, lines
     if command == "export" and not args.stdout:
         formats = [args.format] if args.format else list(findings_store.EXPORTS)
-        result = findings_store.write_exports(
-            args.record, findings_export.render, formats
-        )
+        result = findings_store.write_exports(args.id, findings_export.render, formats)
         return result, [
             "Private files written. Delete them with the record.",
             *(f"  {entry['file']}" for entry in result["files"]),
         ]
-    with findings_store.opened(args.record) as (record, context):
+    with findings_store.opened(args.id) as (record, context):
         if command == "export":
             require(args.format is not None, "--stdout needs one --format")
             return findings_export.render(record, context, args.format), None
@@ -231,7 +344,7 @@ def _execute(args):
         if command == "show":
             require(
                 item_id(args.item) in record.items,
-                "That item is not in this record. See: list",
+                "That item is not in this record",
             )
             result = view(record, args.item)
             return result, _show_text(result)
@@ -240,15 +353,20 @@ def _execute(args):
             for item in findings_export.views(record)
             if args.state in (None, item["state"])
         ]
-        result = {"record_id": args.record, "items": items}
-        return result, [_row(item) for item in items] or ["No items."]
+        result = {"record_id": args.id, "items": items}
+        rows = [_row(item) for item in sorted(items, key=findings_export.urgency)]
+        if rows and console.terminal(sys.stdout):
+            rows.insert(0, (HEADER, "bold"))
+        return result, rows or ["No items."]
 
 
 def run(args):
     result, lines = _execute(args)
+    if args.action == "init":
+        args.created = result["record_id"]
     if lines is None:
-        sys.stdout.write(result)
+        console.result(result)
     elif args.json:
-        sys.stdout.write(encode(result).decode())
+        console.result(encode(result).decode())
     else:
-        print("\n".join(lines))
+        console.styled(lines)

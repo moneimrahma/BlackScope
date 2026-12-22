@@ -11,7 +11,7 @@ from .findings_redact import hidden, sanitize
 from .policy import Denied, exact, require, stamp, timestamp
 
 EVENT = "blackscope-findings-event/1"
-INCONSISTENT = "Findings history is inconsistent. Nothing was changed; keep the record private and arrange a manual check"
+INCONSISTENT = "Findings history is inconsistent"
 STATES = (
     "external-report",
     "needs-evidence",
@@ -219,9 +219,7 @@ class Record:
         keys = event["items"]
         require(type(keys) is list and 0 < len(keys) <= MAX_ITEMS, "Name an item")
         for key in keys:
-            require(
-                item_id(key) in self.items, f"{key} is not in this record. See: list"
-            )
+            require(item_id(key) in self.items, f"{key} is not in this record")
         require(len(keys) == len(set(keys)), "An item is named twice")
         texts = [event["by"], event["reason"], *event["evidence"]]
         require(all(isinstance(text, str) and text for text in texts), INCONSISTENT)
@@ -251,7 +249,7 @@ class Record:
             if item["state"] not in moves:
                 raise Denied(
                     f"{item['id']} is {item['state']}. "
-                    f"{action} needs {' or '.join(moves)}. Nothing was changed"
+                    f"{action} needs {' or '.join(moves)}"
                 )
         if action == "duplicate":
             self._check_target(items, target)
@@ -285,17 +283,17 @@ class Record:
     def _check_target(self, items, target):
         require(
             item_id(target) in self.items,
-            "The --of item is not in this record. See: list",
+            "The --of item is not in this record",
         )
         require(
             self.items[target]["state"] != "duplicate",
-            f"{target} is itself a duplicate. Point to the item it duplicates",
+            f"{target} is itself a duplicate",
         )
         for item in items:
             require(item["id"] != target, "An item cannot be a duplicate of itself")
             require(
                 not self.dependents.get(item["id"]),
-                f"Other items are marked as duplicates of {item['id']}. Split them first",
+                f"Other items are marked as duplicates of {item['id']}",
             )
 
     @staticmethod

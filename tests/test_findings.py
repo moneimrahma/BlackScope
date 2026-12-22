@@ -74,7 +74,10 @@ class Findings(unittest.TestCase):
     def denied(self, *args, reason=""):
         code, out, err = self.raw("findings", *args)
         self.assertEqual((code, out), (2, ""))
-        self.assertRegex(err, r"\ADenied: [^\n]+\n(  (Why|Next): [^\n]+\n)*\Z")
+        self.assertRegex(
+            err,
+            r"\ADenied: [^\n]+\n(  [A-Z][^\n:]+\n)?  Why:  [^\n]+\n  Next: [^\n]+\n\Z",
+        )
         self.assertIn(reason, err)
         return err
 
