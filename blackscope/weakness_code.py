@@ -262,6 +262,17 @@ def dotted(node):
     return ".".join([node.name, *reversed(parts)])
 
 
+def is_exports(node):
+    """Whether x in x = node becomes module.exports, as in x = module.exports = {}."""
+    for _ in range(4):
+        if not isinstance(node, Assign):
+            break
+        if is_exports(node.target):
+            return True
+        node = node.value
+    return dotted(node) == "module.exports" if isinstance(node, Attr) else False
+
+
 LISTS = {"list", "List", "set", "Set", "Sequence", "tuple", "Tuple", "frozenset"}
 # Calls that only run a function somewhere else: the position of that function.
 RELAYS = {

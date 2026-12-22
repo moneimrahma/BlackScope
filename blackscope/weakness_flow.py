@@ -681,7 +681,7 @@ class Flow:
         outer = (), None, path, True, "", NOTHING
         for inner, trail in self.based(unit, base, depth).items():
             for item in self.compose(outer, inner) if path else (inner,):
-                if item[1][0] in ("name", "new"):
+                if item[1][0] in ("name", "new", "module"):
                     for last in self.normal(unit, item, depth):
                         add(found, last, trail)
                 else:

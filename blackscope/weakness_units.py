@@ -59,6 +59,7 @@ from .weakness_code import (
     Tagged,
     children,
     dotted,
+    is_exports,
 )
 
 MAX_ENTRIES = 48
@@ -345,6 +346,11 @@ class Builder:
     def __init__(self, path, language, marks=None):
         self.path, self.language = path, language
         self.units, self.classes, self.names = [], {}, {}
+        self.itself = set()  # names of module.exports in its own file
+        # What a variable holds, and what tests say about it, where a function inside
+        # is made. The function sees that unless something else is put into it later.
+        self.seen = {}  # {(unit id, name, value, time): name in vars}
+        self.put, self.changed, self.time = set(), {}, 0
         self.marks = marks or {}
         self.waiting = []
         self.cut = False
@@ -358,10 +364,32 @@ class Builder:
                 name: frozenset((entry(("param", unit.id, number)),))
                 for number, name in enumerate(unit.params)
             }
+            unit.vars.update(env)
             self.run(unit, node.body, env, scopes)
+        for (unit, name, value, time), key in self.seen.items():
+            if self.changed.get((unit, name), 0) > time:
+                value = frozenset((entry(("var", unit, name)),))
+            self.units[unit[1]].vars[key] = value
         for unit in self.units:
             tidy(unit)
         return Units(self.language, self.units, self.classes, self.names, self.cut)
+
+    def note(self, unit, name, value):
+        """Something is put into a variable. In a loop the same comes twice."""
+        unit.vars[name] = union(unit.vars.get(name, NOTHING), value)
+        place = unit.id, name
+        if (*place, value) not in self.put:
+            self.put.add((*place, value))
+            self.time += 1
+            self.changed[place] = self.time
+
+    def outer(self, unit, name, seen):
+        """A variable of an outer function as a function inside sees it."""
+        env, time = seen
+        if name in env:
+            place = unit.id, name, known(env[name]), time
+            name = self.seen.setdefault(place, f"{name}@{len(self.seen)}")
+        return frozenset((entry(("var", unit.id, name)),))
 
     def unit(self, name, line):
         unit = Unit((self.path, len(self.units)), name, line or 1)
@@ -675,7 +703,8 @@ class Body:
                 unit.defaults[number] = union(*(self.value(call) for call in calls))
             elif default is not None:
                 unit.defaults[number] = self.value(default)
-        scopes = ((self.unit, self.local), *self.scopes)
+        env = dict(self.env or {}) if self.unit.id[1] else {}
+        scopes = ((self.unit, self.local, env, builder.time), *self.scopes)
         builder.waiting.append((unit, node, scopes))
         return unit
 
@@ -1113,9 +1142,9 @@ class Body:
     def look(self, name):
         if name in self.env:
             return self.env[name]
-        for unit, names in self.scopes:
+        for unit, names, *seen in self.scopes:
             if name in names and unit.id[1]:
-                return frozenset((entry(("var", unit.id, name)),))
+                return self.builder.outer(unit, name, seen)
         return frozenset((entry(("name", name)),))
 
     def hashes(self, node):
@@ -1144,14 +1173,16 @@ class Body:
         self.env[name] = value
         unit = self.unit
         if name in self.outward:
-            unit = next((u for u, names in self.scopes if name in names), unit)
-        unit.vars[name] = union(unit.vars.get(name, NOTHING), known(value))
+            unit = next((u for u, names, *_ in self.scopes if name in names), unit)
+        self.builder.note(unit, name, known(value))
 
     def store(self, target, value, node=None):
         if isinstance(target, Typed):
             target = target.value or target
         if isinstance(target, Name):
             name, old = target.name, None
+            if self.unit.id[1] == 0 and is_exports(node):
+                self.builder.itself.add(name)
             if self.env and name in self.unit.params:
                 old = self.env.get(name + FIRST, self.env.get(name))
             self.set_name(name, value)
@@ -1214,6 +1245,9 @@ class Body:
     def offer(self, target, value, node):
         """exports.x = y and module.exports = {...} make names for other files."""
         name = dotted(target) if isinstance(target, Attr) else None
+        first, dot, rest = (name or "").partition(".")
+        if dot and first in self.builder.itself:
+            name = f"exports.{rest}"
         if name == "module.exports":
             pairs = [("default", value)]
             if isinstance(node, Table):
@@ -1283,9 +1317,7 @@ class Body:
         if found is not None and self.env is not None:
             name, inner = found
             self.env[name] = put_path(self.look(name), (*inner, *path), value)
-            unit = self.unit
-            now = known(self.env[name])
-            unit.vars[name] = union(unit.vars.get(name, NOTHING), now)
+            self.builder.note(self.unit, name, known(self.env[name]))
         if value and any(e[1][0] != "const" for e in base):
             self.unit.effects.append((base, path, value))
 
@@ -1320,6 +1352,8 @@ class Body:
         if self.builder.language == "python":
             safe = frozenset(("path-traversal",)) if self.last_part(node) else NOTHING
             return cleaned(value, safe)
+        if dotted(node) == "module.exports":
+            return NOTHING  # an empty object until the file fills it
         if node.name == "length":
             return NOTHING
         if node.name in ENCODED:
@@ -1605,9 +1639,7 @@ class Body:
                 continue
             base = "put", self.unit.id, next(iter(result))[1][2], index
             self.env[item.name] = union(known, frozenset((entry(base),)))
-            unit = self.unit
-            now = union(unit.vars.get(item.name, NOTHING), self.env[item.name])
-            unit.vars[item.name] = now
+            self.builder.note(self.unit, item.name, self.env[item.name])
 
     def site(
         self, node, func, args, named, aims=(), kind="call", name=None, before=None

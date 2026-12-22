@@ -27,7 +27,7 @@ from .crypto_flow import (
     Typed,
 )
 from .crypto_javascript_reader import TypeImport
-from .weakness_code import LINK, PYTHON, Decorated, Export, names
+from .weakness_code import LINK, PYTHON, Decorated, Export, is_exports, names
 
 NAME = "names"
 SETTINGS = re.compile(r"(?:package|[jt]sconfig(?:\.[\w.-]+)?)\.json")
@@ -72,6 +72,7 @@ class Module:
     passed: list = field(default_factory=list)
     whole: bool = False  # module.exports is one value
     types: dict = field(default_factory=dict)  # imported as a type only
+    itself: set = field(default_factory=set)  # const x = module.exports
 
 
 @dataclass(slots=True)
@@ -277,6 +278,8 @@ def _assigned(found, node, prefix):
                         found.imported.setdefault(item.name, (module, path))
             if not isinstance(target, Attr):
                 return
+        if isinstance(target, Name) and not prefix and is_exports(value):
+            found.itself.add(target.name)
         if isinstance(target, Attr) and _common(found, target, value, module):
             return
     if isinstance(target, Attr) and isinstance(target.base, Name):
@@ -296,7 +299,7 @@ def _common(found, target, value, module):
     """module.exports = x, module.exports.x = y and exports.x = y."""
     base = target.base
     whole = isinstance(base, Name) and (base.name, target.name) == ("module", "exports")
-    part = isinstance(base, Name) and base.name == "exports"
+    part = isinstance(base, Name) and base.name in ("exports", *found.itself)
     part = part or (
         isinstance(base, Attr)
         and isinstance(base.base, Name)
@@ -461,7 +464,7 @@ class Names:
         module = self.modules.get(path)
         if module is None or hops > MAX_HOPS:
             return None
-        if hops and self._again(hops, path, name, "exported"):
+        if self._again(hops, path, name, "exported"):
             return None
         first, _, rest = name.partition(".")
         if not first:
