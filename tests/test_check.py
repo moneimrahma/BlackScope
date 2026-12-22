@@ -252,9 +252,11 @@ class Guide(Checked):
             self.assertTrue(name in saved or name == "brief-NAME.txt", name)
         for name in re.findall(r"`summary\.(\w+)`", page):
             self.assertIn(name, report["summary"])
-        help_text = self.call("check", "--help")
+        out = io.StringIO()
+        with redirect_stdout(out), self.assertRaises(SystemExit):
+            cli.parse(["check", "--help"])
         for option in re.findall(r"--[a-z][a-z-]+", page):
-            self.assertIn(option, help_text)
+            self.assertIn(option, out.getvalue())
         for text in ("20 seconds", "200,000 files", "32 MiB", "at most 8"):
             self.assertIn(text, page)
         limits = (
