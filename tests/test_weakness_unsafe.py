@@ -348,7 +348,7 @@ class Secrets(Case):
         self.assertEqual(len(found(files)), 1)
 
     def test_folders_of_a_course(self):
-        text = "jwt.sign(user, 'secret');"
+        text = "import jwt from 'jsonwebtoken';\njwt.sign(user, 'secret');"
         for folder in ("aula01", "aulas", "curso-js", "Assignment 1 Solution"):
             self.silent(text, f"{folder}/app.js")
         self.one(text, "secret.signing-key", path="cursor/app.js")
