@@ -1095,6 +1095,27 @@ class Objects(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(algorithms(code), (expected, None))
 
+    def test_a_value_of_an_unknown_object_says_so(self):
+        head = "class P:\n def __init__(self,k): self.k=k\n"
+        run = " def run(self): new(self.k)\n"
+        build = "class B:\n def w(self,k):\n  self.k=k\n  return self\n def p(self): return P(self.k)\n"
+        for code, unsure in (
+            (f"{head}{run}A=P('md5')\nB=P('sha256')", True),
+            (f"{head}{run}A=P('md5')\nB=P('sha256')\nB.run()", False),
+            (f"{head}A=P('md5')\nB=P('sha256')\nnew(A.k)\nnew(B.k)", False),
+            (f"{head}A=P('md5')\nif x: A.k='sha1'\nnew(A.k)", False),
+            (f"{head}{build}A=B().w('md5').p()\nC=B().w('sha256').p()\nnew(C.k)", True),
+        ):
+            with self.subTest(code=code):
+                uses = crypto_python.analyze("a.py", (OBJECTS + code).encode()).uses
+                told = [crypto_flow.ANY_OBJECT in (use.note or "") for use in uses]
+                self.assertTrue(uses)
+                self.assertEqual(told, [unsure] * len(uses))
+
+    def test_lists_that_were_passed_to_each_object(self):
+        code = "class P:\n def __init__(self,n): self.n=n\nA=P(['md5'])\nB=P(['sha256'])\nnew(B.n[0])"
+        self.assertEqual(algorithms(code), ("9 SHA-2", None))
+
     def test_what_follows_a_loop_or_runs_at_the_end(self):
         for name, code, expected in (
             (

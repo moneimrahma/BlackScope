@@ -37,6 +37,11 @@ MAX_NUMBER = 1 << 32
 MAX_STEPS = 3_000_000
 # After so many steps the objects of a class share their fields, for the whole file.
 MAX_APART = 1_000_000
+# Added to the note of a use.
+ANY_OBJECT = (
+    "This is a possible value. The file does not show which object is used, so it may "
+    "belong to another object of the same class."
+)
 # Kinds of facts, see Flow.facts.
 LOOSE, MADE, DOES = "loose", "made", "does"
 
@@ -286,7 +291,10 @@ class Rows:
 
 @dataclass(slots=True, eq=False)
 class Seq:
+    """places: the calls that passed it to a function of this file, by their id."""
+
     values: list
+    places: dict = field(default_factory=dict)
 
 
 @dataclass(slots=True, eq=False)
@@ -392,7 +400,7 @@ def certain(value):
 
 def origins(option):
     """The calls that an option came with."""
-    if isinstance(option, Rows):
+    if isinstance(option, (Rows, Seq)):
         return option.places.values()
     if not isinstance(option, (Lit, Ref)):
         return ()
@@ -660,7 +668,7 @@ class Flow:
         # set are under (LOOSE, class or object). known is from the pass before.
         self.facts, self.known, self.loosened = {}, {}, set()
         self.loosenings = 0
-        self.rounds = {}
+        self.rounds, self.mixed = {}, (set(), set())
         self.locals = {}
 
     def run(self, body):
@@ -690,6 +698,9 @@ class Flow:
             self.again = False
             self.earlier, self.uses, self.later = self.uses, {}, deque()
             self.told, self.mentioned, self.picking = {}, Mentions(), False
+            # mixed: what fields hold in some object of a class, in this pass and the one
+            # before. unsure: such a value is in the call that is looked at now.
+            self.mixed, self.unsure = (set(), self.mixed[0]), False
             self.loose, self.partials, self.made = {}, {}, {}
             self._start([self.module], None)
             self.current = None
@@ -756,6 +767,8 @@ class Flow:
         if key not in self.uses:
             use.purpose, use.parameters = named.purpose, dict(named.parameters)
             use.note = named.note or note(named.algorithm, named.purpose)
+            if self.unsure:
+                use.note = f"{use.note} {ANY_OBJECT}" if use.note else ANY_OBJECT
             use.api, use.algorithm, use.possible = api, named.algorithm, {}
         if picked:
             self._possible(use, api, named)
@@ -1307,6 +1320,12 @@ class Flow:
             if found is not KEPT:
                 return stripped(found)
         return joined([self._held(leaf, name) for leaf in item.of or (item,)])
+
+    def _shared(self, value):
+        """Remember what a field holds in an object that nobody knows."""
+        if isinstance(value, Many):
+            self.mixed[0].update(value.options)
+        return value
 
     def _held(self, item, name):
         """What a field can hold if only others have set it."""
@@ -1922,9 +1941,13 @@ class Flow:
         if isinstance(base, Rows):
             return self._from(base, base.values.get(name, (None,))[0])
         if isinstance(base, Type):
-            return self._held(base, name)
+            return self._shared(self._held(base, name))
         if isinstance(base, Object):
-            return self._read(base, name)
+            value = self._read(base, name)
+            known = len(base.of) == 1 and isinstance(base.of[0], Object)
+            if not base.of or known or (base, name) in self.fields:
+                return value
+            return self._shared(value)
         if isinstance(base, Lit) and isinstance(base.value, str):
             return Ref(f"text.{name}", base)
         return None
@@ -2113,7 +2136,9 @@ class Flow:
             owner = function.owner
             fluent = isinstance(owner, Thing) and owner.kind in self.rules.fluent
             return owner if fluent else None
-        results = []
+        results, outer = [], self.unsure
+        several = [v.options for v in (*args, *named.values()) if isinstance(v, Many)]
+        self.unsure = any(not m.isdisjoint(o) for o in several for m in self.mixed)
         for passed, chosen, rest in self._passed(args, named):
             asked = Asked(
                 self, node, function.name, function.owner, chosen, rest, places
@@ -2123,6 +2148,7 @@ class Flow:
             for option in options(results[-1]):
                 if isinstance(option, Thing) and option.made is None:
                     option.made = id(node), option.kind, option.algorithm
+        self.unsure = outer
         return merged(*results)
 
     def _passed(self, args, named):
@@ -2190,7 +2216,7 @@ class Flow:
             if isinstance(value, (Lit, Ref)) and value.place is None:
                 value = replace(value, place=node, default=None, through=None)
         for option in options(value):
-            if isinstance(option, Rows):
+            if isinstance(option, (Rows, Seq)):
                 option.places[id(node)] = node
         self._publish(value)
         self.steps += 2 + 2 * len(options(value))
