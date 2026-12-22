@@ -140,8 +140,6 @@ class Flow:
         self.unit = None
         self.memo = {}  # values that cannot change while one unit is worked on
         self.tests = {}  # what a label means, while one unit is worked on
-        # Names that a language has resolved itself.
-        self.linked = getattr(project, "linked", {})
         self.inputs = self.entries()
         for start in {r.starts for r in self.rules.values() if r.starts}:
             self.inputs |= start(self)
