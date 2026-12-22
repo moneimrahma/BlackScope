@@ -4,7 +4,7 @@ import shutil
 import textwrap
 import unicodedata
 
-from . import console, findings_export, findings_store
+from . import console, findings_export, findings_store, findings_suggest
 from .findings_checks import view
 from .findings_state import STATES, item_id
 from .guidance import many
@@ -63,6 +63,11 @@ COMMANDS = {
         "ID",
         "Settle a pair with duplicate or distinct. BlackScope never merges a suspected pair itself.",
     ),
+    "suggest": (
+        "suggest what to look at next, by fixed rules",
+        "ID order",
+        "Changes nothing. order lists items to review, duplicates compares suspected pairs, claims lists what lacks support. The local model option is experimental, off by default, and did worse than the fixed rules in the one test made.",
+    ),
     "confirm": (
         "confirm reported items as real issues",
         f"ID ITEM {ACT} --evidence REFERENCE",
@@ -116,7 +121,7 @@ COMMANDS = {
 }
 GROUPS = (
     ("Start a record", ("init", "import")),
-    ("See where it stands", ("status", "list", "show", "duplicates")),
+    ("See where it stands", ("status", "list", "show", "duplicates", "suggest")),
     (
         "Decide what each item is",
         ("confirm", "reject", "needs-evidence", "duplicate", "distinct", "split"),
@@ -126,7 +131,7 @@ GROUPS = (
 )
 ACTIONS = {name for _, names in GROUPS[2:4] for name in names}
 EVIDENCE = ("confirm", "reject", "claim-fixed", "close", "reopen")
-NO_HINT = ("list", "show", "duplicates", "export")
+NO_HINT = ("list", "show", "duplicates", "suggest", "export")
 
 
 def register(commands):
@@ -171,6 +176,8 @@ def _arguments(name, add):
             add("--state", choices=STATES, help="show only items in this state")
         case "show":
             add("item", help="item ID, F- and 16 characters")
+        case "suggest":
+            findings_suggest.arguments(add)
         case "export":
             add("--format", choices=tuple(findings_store.EXPORTS))
             add(
@@ -340,6 +347,8 @@ def _duplicates_text(result):
 
 def _execute(args):
     command = args.action
+    if command == "suggest":
+        return findings_suggest.run(args), None
     if command == "init":
         key = findings_store.initialize(args.authorization)
         return {"record_id": key}, [key]
