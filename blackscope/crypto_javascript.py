@@ -47,6 +47,7 @@ SUFFIXES = (".js", ".mjs", ".cjs", ".jsx", *TYPED)
 # What a promise or a list can do with its value.
 PROMISE = ("then", "catch", "finally")
 LIST = (*LOOPS, "join")
+BORROWED = ("apply", "bind", "call")  # what every function has
 MAX_JOINS = 20  # joins that one text is remembered for
 MAX_GROWTH = 3  # times that a text goes through the same join
 MAX_APART = 20  # possible option objects of one call that are looked at alone
@@ -87,6 +88,8 @@ class JavaScriptFlow(Flow):
         self.relevant = False  # whether a name or call has to do with known libraries
         self.whole = False  # whether a call takes several possible objects together
         self.others = {}  # places that write the same field of an object
+        self.exact = True  # whether every statement stands where the file has it
+        self.unreached = False  # after a statement that always goes somewhere else
 
     def run(self, body):
         """TLS settings count on any object, if no rule of a library took them."""
@@ -97,6 +100,33 @@ class JavaScriptFlow(Flow):
                     Asked(self, node, "tls", None, [value], {}, {}), node.name
                 )
         return [use for use in self.uses.values() if not use.absorbed]
+
+    def _start(self, scopes, owner):
+        super()._start(scopes, owner)
+        self.unreached = False
+
+    def statements(self, body):
+        """What follows a return or a break never runs, so it leads nowhere."""
+        before, ended = self.unreached, False
+        for node in body:
+            self.ended = False
+            self.value(node)
+            ended = ended or self.ended
+            self.unreached = before or ended and self.exact
+        self.ended, self.unreached = ended, before
+
+    def _exit(self, node):
+        if self.unreached:
+            self.ended = True
+        else:
+            super()._exit(node)
+
+    def _return(self, node):
+        if self.unreached:
+            self._loose_reference(self.value(node.value), node.value)
+            self.ended = True
+        else:
+            super()._return(node)
 
     def report(self, api, named, place, **more):
         """One call can get several option objects. The weakest size and hash count."""
@@ -233,6 +263,14 @@ class JavaScriptFlow(Flow):
             self.written[id(target)] = self.scopes[-1]
         super()._store(target, value, node)
 
+    def _unpack(self, value, name, item, node):
+        """{...rest} of a library or its object still has the functions of it."""
+        if name is not None:
+            super()._unpack(value, name, item, node)
+            return
+        found = [o for o in options(value) if isinstance(o, (Ref, Thing))]
+        self._store(item, merged(*found), node)
+
     def required(self, module, node):
         """Remember a module that a call loads, like an import."""
         found = Import(node.line, node.column, None, module, module)
@@ -337,6 +375,9 @@ class JavaScriptFlow(Flow):
     def _field(self, base, name, node):
         if name in PROMISE and isinstance(base, (Ref, Thing)):
             return Ref(f"promise.{name}", base)
+        if name in BORROWED and isinstance(base, Ref) and base.name in self.rules.calls:
+            borrowed = base.name.startswith("function.")
+            return None if borrowed else Ref(f"function.{name}", base)
         if isinstance(base, Seq):
             return Ref(f"list.{name}", base) if name in LIST else None
         if name in GLOBALS and isinstance(base, Ref) and base.name == "global":
@@ -399,6 +440,7 @@ def analyze(path, content):
     reader = Reader(Tokens(decode(content), typed=typed, elements=elements))
     nodes = reader.read()
     flow = JavaScriptFlow(RULES)
+    flow.exact = not (reader.problem() or reader.flat)
     uses = flow.run(nodes)
     return Analysis(
         "typescript" if typed else LANGUAGE,

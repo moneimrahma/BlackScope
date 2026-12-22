@@ -1221,6 +1221,65 @@ class Details(unittest.TestCase):
             with self.subTest(code):
                 self.assertEqual(self.sizes(start + code + end), [size])
 
+    def test_what_follows_a_return_leads_nowhere(self):
+        code = """
+        const c = require("crypto");
+        function pick(x, a) {
+          let bits = 2048;
+          %s
+          c.generateKeyPairSync("rsa", { modulusLength: bits });
+        }
+        """
+        for body, size in (
+            ("switch (x) { case 1: bits = 512; return; break; default: }", 2048),
+            ("switch (x) { case 1: { bits = 512; throw a; } break; }", 2048),
+            (
+                "switch (x) { case 1: bits = 512; if (a) return; else throw a; case 2: }",
+                2048,
+            ),
+            ("for (;;) { if (a) { bits = 512; return; if (x) break; } break; }", 2048),
+            ("switch (x) { case 1: bits = 512; if (a) return; break; }", 512),
+            ("switch (x) { case 1: bits = 512; break; return; }", 512),
+        ):
+            with self.subTest(body):
+                self.assertEqual(self.sizes(code % body), [size])
+        dead = (
+            'const f = () => { return 2048; return 512; }; const c = require("crypto");'
+        )
+        use = 'c.generateKeyPairSync("rsa", { modulusLength: f() });'
+        self.assertEqual(self.sizes(dead + use), [2048])
+
+    def test_borrowed_functions_and_the_rest_of_a_library(self):
+        for code, names in (
+            ('const { a, ...rest } = c; rest.createHash("md5");', ["MD5"]),
+            ('c.createHash.call(c, "md5").update(b);', ["MD5"]),
+            ('c.createHash.apply(c, ["md5"]);', ["MD5"]),
+            ("c.createHash.apply(c, list);", ["unknown"]),
+            ('const old = c.createHash.bind(c, "sha1"); old();', ["SHA-1"]),
+            ('export const old = c.createHash.bind(c, "sha1");', ["SHA-1"]),
+            ('const h = c.createHash.bind(c); h("md5"); h("sha1");', ["MD5", "SHA-1"]),
+            ('x.call(c, "md5"); c.createHash.call.call(c, c, "md5");', []),
+        ):
+            with self.subTest(code):
+                entries, _, problem = scan('const c = require("crypto");\n' + code)
+                self.assertIsNone(problem)
+                self.assertEqual([e["algorithm"] for e in entries], names)
+
+    def test_statements_that_the_reader_moves_hide_nothing(self):
+        start = 'const c = require("crypto"); function f(x) { '
+        use = ' } c.generateKeyPairSync("rsa", { modulusLength: f() });'
+        body = "try { return 2048; } finally { return 512; }"
+        for depth in (0, 2, 3, 5):
+            code = "try { g(); } finally { " * depth + body + " }" * depth
+            with self.subTest(depth):
+                self.assertEqual(self.sizes(start + code + use), [512])
+        deep = "if (x) { " * 58 + "return 2048; a" + ".b()" * 195 + " }" * 58
+        lost = "if (x) " * 121 + "{ return 2048; }"
+        for code in (deep, lost, "if (x) { return 2048; ) }"):
+            entries, _, problem = scan(start + code + " return 512;" + use)
+            self.assertIsNotNone(problem)
+            self.assertEqual([e["parameters"] for e in entries], [{"key_bits": 512}])
+
     def test_each_object_of_a_class_has_its_own_fields(self):
         plan = """
         const c = require("crypto");

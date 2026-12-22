@@ -1143,6 +1143,11 @@ class Objects(unittest.TestCase):
                 "MD5, SHA-2",
             ),
             (
+                "own object in a deeper call",
+                "def f(p,n):\n if n:\n  new(p.k)\n  p.run()\n  return\n q=P()\n q.k='md5'\n f(q,1)\n q.k='sha256'\nf(None,0)",
+                "MD5",
+            ),
+            (
                 "left in a branch",
                 "B=H(P())\nB.t.k='sha256'\nB.t.run()\ndef f(a):\n p=P().set('sha256')\n B.t=p\n if a:\n  p.k='md5'\n  return 1\n p.k='sha384'\ndef g(): B.go()",
                 "MD5, SHA-2",
@@ -1202,6 +1207,11 @@ class Objects(unittest.TestCase):
                 "table changed by a function",
                 "def weaken(o): o['k']='md5'\ndef f():\n o={'k':'sha256'}\n weaken(o)\n new(o['k'])",
                 "MD5, SHA-2",
+            ),
+            (
+                "table of its own under the name of a parameter",
+                "def g(o):\n o={}\n o['k']='md5'\ndef f():\n o={'k':'sha256'}\n g(o)\n new(o['k'])",
+                "SHA-2",
             ),
             (
                 "another table in the next round",
