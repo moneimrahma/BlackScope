@@ -668,12 +668,26 @@ class Redaction(unittest.TestCase):
                 self.assertEqual(result.replace("[redacted:assignment]", "#"), expected)
 
     def test_hostile_text_takes_bounded_time(self):
+        """Eight times the text takes about eight times as long. Quadratic takes 64.
+
+        A busy computer slows both sizes, so only their ratio counts. One of them can
+        still be unlucky, so a bad ratio must repeat with the best time of each size.
+        """
+
+        def cost(unit, size):
+            text = (unit * size)[:size]
+            started = time.process_time()
+            possible_secret(sanitize(text, multiline=True)[0])
+            return time.process_time() - started
+
         units = (
             "password: ",
             "password: the a of is ",
             "password=a & ",
             '"password": "',
             '\\"password\\":\\"',
+            "token''@=",
+            "passwordacookie''",
             "password: [",
             "password:\n",
             "password: ''",
@@ -707,11 +721,14 @@ class Redaction(unittest.TestCase):
             "{",
         )
         for unit in units:
-            text = (unit * 20000)[:20000]
-            started = time.process_time()
-            possible_secret(sanitize(text, multiline=True)[0])
+            short = long = float("inf")
+            for _ in range(5):
+                short = min(short, cost(unit, 2500))
+                long = min(long, cost(unit, 20000))
+                if long < 24 * short:
+                    break
             with self.subTest(unit=unit):
-                self.assertLess(time.process_time() - started, 2)
+                self.assertLess(long, 24 * short)
 
 
 class Addresses(unittest.TestCase):
