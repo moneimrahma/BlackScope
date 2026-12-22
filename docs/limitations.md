@@ -29,7 +29,8 @@ This page lists the important limits in one place. Each links to the detail.
 - BlackScope does not test them. It records what the source and your reviewers say.
 - Names are not authenticated. One person can use two names, and an evidence
   reference is text that is never opened. "Closed" means that another name was given.
-- Redaction removes [listed formats](findings.md#removed) only. A secret written another
+- Redaction removes [listed formats](findings.md#removed) only, with
+  [exceptions](findings.md#exceptions-in-these-formats). A secret written another
   way stays, even next to a `[redacted]` mark. Some of that text is flagged as
   `possible-secret`, but an item without the flag can still hold one. Names, postal
   addresses and facts in prose are neither removed nor flagged. Harmless text can be
@@ -40,6 +41,8 @@ This page lists the important limits in one place. Each links to the detail.
 - Duplicates are suggested by fixed rules that know no synonyms.
 - One file: 5 MiB, 5,000 findings, 32 levels. One record: 64 imports, 20,000 results,
   5,000 changes, 128 MiB. At most 10,000 suspected pairs are listed.
+- A file built to be slow can keep an import busy for over a minute.
+  [What waits meanwhile](findings.md#prepare-your-own-files).
 
 ## Local advice
 

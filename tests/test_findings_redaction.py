@@ -1,5 +1,7 @@
 import json
+import random
 import re
+import string
 import time
 import unicodedata
 import unittest
@@ -381,6 +383,46 @@ class Documentation(unittest.TestCase):
                         for start in range(len(value) - 5):
                             self.assertNotIn(value[start : start + 6], result)
                         self.assertTrue(counts)
+
+    def test_random_values_are_removed_from_every_listed_format(self):
+        """At most 1 in 1,000 may stay, and at most 1 of the 80 for one format."""
+        source = random.Random(48)
+        forms, kept = documented("Removed"), []
+        for form in forms:
+            for size in (12, 16):
+                for _ in range(40):
+                    value = "".join(
+                        source.choices(string.ascii_letters + string.digits, k=size)
+                    )
+                    text = re.sub("VALUE(?!S)", value, form)
+                    if value in sanitize(text, multiline=True)[0]:
+                        kept.append(form)
+        self.assertLessEqual(len(kept), len(forms) * 80 // 1000, kept)
+        self.assertLessEqual(max(map(kept.count, kept), default=0), 1, kept)
+
+    def test_the_listed_exceptions_are_exact(self):
+        loose = documented("Exceptions in these formats")
+        self.assertEqual(len(loose), 11)
+        self.assertLessEqual(set(loose), set(documented("Removed")))
+        for form in documented("Removed"):
+            for value in ("2019-04-17", "192.0.2.10", "10.0.19045", "access"):
+                with self.subTest(form=form, value=value):
+                    text = re.sub("VALUE(?!S)", value, form)
+                    result = sanitize(text, multiline=True)[0]
+                    if form in loose:
+                        self.assertIn(value, result)
+                        self.assertFalse(possible_secret(result))
+                    elif value not in re.sub("VALUE(?!S)", "", form):
+                        self.assertNotIn(value, result)
+        for form in loose:
+            for value in (
+                "admin123",
+                "3f2b8c1e-77aa-4c0d-9b1e-5d2f0a6c4e11",
+                "Summer$2024x",
+            ):
+                with self.subTest(form=form, value=value):
+                    text = form.replace("VALUE", value)
+                    self.assertNotIn(value, sanitize(text, multiline=True)[0])
 
     def test_a_key_word_inside_the_value_protects_nothing(self):
         for form in documented("Removed"):

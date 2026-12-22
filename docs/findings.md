@@ -101,6 +101,13 @@ second one.
 | One record | 64 imports, 20,000 occurrences, 5,000 changes, 128 MiB |
 | Suspected pairs | 10,000 listed. `status` and `duplicates` say when there are more |
 
+A file near 5 MiB that is built to be slow can keep an import busy for over a minute.
+You can still `revoke` and `delete` while it is read. Two things have to wait:
+
+- While a large import saves, the record is locked for about 3 seconds. If `revoke` is
+  refused because the record is in use, repeat it.
+- `recover` is refused while an import runs, also for another record.
+
 From SARIF, BlackScope reads the tool name and version, rules, and each result's
 rule, level, kind, message text, locations, fingerprints, suppressions and
 baseline state. Other properties are counted as ignored. Remote URIs, embedded
@@ -343,6 +350,54 @@ redis-cli -a VALUE
 
 When it is unclear where a value ends, the rest of the line is removed.
 
+### Exceptions in these formats
+
+Some values stay, because they read as ordinary text. **They are not flagged**, unless
+the list says so:
+
+- A file path such as `config/app.yml` or a phrase of common words such as `the access
+  is open`, in most of the formats. A host name such as `db.example.com`, in some.
+- A short number, a date, a network address, a version, or a common word or name such
+  as `access`, `access-control` or `accessToken`, in these formats:
+
+```text
+Password (never expires): VALUE
+
+https://a.example/x;jsessionid=VALUE
+
+<string name="api_key">VALUE</string>
+
+<key>APIToken</key><string>VALUE</string>
+
+<tr><td>Password</td><td>VALUE</td></tr>
+
+## API key
+VALUE
+
+ENV API_TOKEN VALUE
+
+machine api.example login bob password VALUE
+
+The password was set to VALUE
+
+Invalid token 'VALUE' for user bob
+
+tool --db-password VALUE
+```
+
+- A name such as `accessToken` also in `WITH PASSWORD '...'` and `setPassword("...")`.
+- A passphrase with spaces. All of it can stay on the line below a heading and after
+  `ENV`, `machine` and "was set to". Everything after the first word can stay in URLs,
+  command options and `IDENTIFIED BY '...'`.
+- A value with `|`, in whole or in part, in tables, SQL, calls, `ENV`, `machine`, "was
+  set to" and "Invalid token".
+- A value with `$`, `(`, `{` or `<`, sometimes, after `ENV`, `machine` and "was set to".
+- The rest of a value after a quote, `&`, `;`, `,`, `<` or a bracket inside it, where that
+  sign can end a value. This rest is often flagged, not always.
+
+Of 59,000 random values of 12 or 16 letters and digits, 2 stayed. The tests allow 1 in
+1,000.
+
 ### Only flagged
 
 An item gets the check `possible-secret` when its stored text still has a long value
@@ -365,6 +420,10 @@ INSERT INTO api_keys VALUES ('bob', 'Kp4vTelegraph8Rz');
 jwt.sign(payload, 'Kp4vTelegraph8Rz')
 ```
 
+The flag misses values too. With no key word beside them, 38% of random values of 16
+letters and digits were not flagged, 17% of 20 and 3% of 32. With signs such as `!` or
+`#` among 16 characters it was 72%.
+
 Read such an item. If it does hold a secret, clean the source file and import it into
 a new record, then `revoke` and `delete` the old one. The history of the old record
 keeps its text, so importing again into it is not enough.
@@ -381,6 +440,11 @@ vault_db_admin: marblefence
 echo marblefence | gcloud secrets create api-token
 ```
 
+- A user name and password written as a pair, or passed as two plain arguments in code,
+  without a word such as password beside them.
+- Rows of a database dump that do not name their columns, when the value does not look
+  random.
+- A value after an abbreviation of password that is not among the key words above.
 - A passphrase of plain words that reads like a sentence about security.
 - Encoded or split secrets, unless the result looks random, and labels in languages other
   than English.

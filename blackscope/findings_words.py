@@ -238,7 +238,11 @@ def _identifier(token):
     digits = sum(part.isdigit() for part in parts)
     if digits > 1 or digits and len(parts) < 2 or len(parts) < 2 and "(" not in token:
         return None
-    return KNOWN if any(map(_word, parts)) else None if digits else PLAIN
+    letters = [part for part in parts if not part.isdigit()]
+    explained = sum(len(part) for part in letters if len(part) > 1 and _word(part))
+    if 2 * explained >= sum(map(len, letters)) and explained:
+        return KNOWN
+    return None if digits or len(parts) > 5 else PLAIN
 
 
 def kind(token):
@@ -345,9 +349,25 @@ GUESSABLE = re.compile(
 )
 
 
+# Letters, digits and a sign such as $ or ( inside, but no call, type or template.
+SIGNED = re.compile(
+    r"(?=\D*[0-9])(?=[^A-Za-z]*[A-Za-z])(?!.*(?:\$\{|\(\)|\]\(|://))(?![\w.]*\([^()]*$)"
+    r"[\w!@#$%^&*~+.?-]+[$(){}<|][\w!@#$%^&*~+.?(){}<>|$-]*[\w!@#$%^&*~+?-]"
+)
+
+
 def guessable(value):
-    """A lone key word with digits, such as Password1, is what people type as a value."""
-    return bool(GUESSABLE.fullmatch(value.strip(" \"'`,;()")))
+    """A lone word that explains nothing where a value stands.
+
+    Password1 is what people type as one, and a UUID often is a key.
+    """
+    value = value.strip(" \"'`,;()")
+    return bool(
+        GUESSABLE.fullmatch(value)
+        or UUID.fullmatch(value)
+        or 8 <= len(value) <= 200
+        and SIGNED.fullmatch(value)
+    )
 
 
 def familiar(value):

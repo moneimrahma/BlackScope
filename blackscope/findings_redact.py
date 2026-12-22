@@ -1250,8 +1250,9 @@ class Scan:
                 rating = ODD if guessable(raw) else kind(bare(raw))
                 last = token.end() == _line(text, token.end()) or raw[-1:] in ".;"
                 if rating == ODD:
-                    hit = len(word) > 3 and not re.search(
-                        r"[(<{\[$]|://|^[<>=~v]*[0-9]+\.[0-9]", word
+                    hit = guessable(raw) or (
+                        len(word) > 3
+                        and not re.search(r"[(<{\[$]|://|^[<>=~v]*[0-9]+\.[0-9]", word)
                     )
                 elif rating == PLAIN:
                     hit = last and (led or setting) and not re.search(r"[(\[]", raw)
