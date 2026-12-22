@@ -933,14 +933,19 @@ def _maybe_model(bases, node):
 
 
 # Not emailProtected or emailSentAt, which other records have as well.
+SIGNS_IN = re.compile(
+    r"(?:.* )?(?:emails?|email address|user ?name|login|roles?|is admin|password(?: .*)?)"
+)
 ADDRESS = re.compile(r"emails?(?: (?:id|addr|address|login|normalized))?")
 
 
 def person(model):
     """Whether a record stands for somebody who signs in."""
-    if PEOPLE.fullmatch(words(model.name)):
-        return True
     names = {words(name) for name in model.fields}
+    if PEOPLE.fullmatch(words(model.name)):
+        # An account can be one at a bank, or the access to another service.
+        account = re.search(r"\baccounts?$", words(model.name)) and not model.open
+        return not account or not names or any(map(SIGNS_IN.fullmatch, names))
     names.discard(words(model.name) + " id")  # emailId of a table of mail servers
     return any(map(ADDRESS.fullmatch, names)) and any(
         "password" in n.split() for n in names
