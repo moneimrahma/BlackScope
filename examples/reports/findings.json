@@ -10,6 +10,7 @@
         "embedded_contents": 0,
         "external_property_files": 0,
         "remote_uris": 0,
+        "unresolved_rules": 0,
         "unsupported_properties": 0
       },
       "prepared": "2026-01-05",
@@ -29,6 +30,7 @@
         "embedded_contents": 0,
         "external_property_files": 0,
         "remote_uris": 0,
+        "unresolved_rules": 0,
         "unsupported_properties": 0
       },
       "prepared": null,

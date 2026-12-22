@@ -59,7 +59,9 @@
             ],
             "source/severities": [
               "low"
-            ]
+            ],
+            "source/title": "Debug mode is on",
+            "source/version": "3.1"
           },
           "ruleId": "debug-enabled"
         },
@@ -116,7 +118,9 @@
             ],
             "source/severities": [
               "high"
-            ]
+            ],
+            "source/title": "Missing owner check",
+            "source/version": "3.1"
           },
           "ruleId": "access-control"
         }
@@ -156,7 +160,7 @@
             }
           ],
           "message": {
-            "text": "The booking page does not check who owns the booking.\nSeen in the fictional Paper Workshop application."
+            "text": "Members can open another member's booking\n\nThe booking page does not check who owns the booking.\nSeen in the fictional Paper Workshop application."
           },
           "properties": {
             "blackscope/checks": [],
@@ -219,7 +223,9 @@
             "source/severities": [
               "high",
               "medium"
-            ]
+            ],
+            "source/title": "Members can open another member's booking",
+            "source/version": "1.0"
           },
           "ruleId": "Access Control"
         },
@@ -235,7 +241,7 @@
             }
           ],
           "message": {
-            "text": "No limit was described. Contact \\[redacted:email\\] for the notes."
+            "text": "Sign-in form accepts unlimited attempts\n\nNo limit was described. Contact \\[redacted:email\\] for the notes."
           },
           "properties": {
             "blackscope/checks": [
@@ -275,7 +281,9 @@
             "source/evidence": [],
             "source/severities": [
               "critical"
-            ]
+            ],
+            "source/title": "Sign-in form accepts unlimited attempts",
+            "source/version": "1.0"
           },
           "ruleId": "Rate Limiting"
         }
@@ -285,16 +293,10 @@
           "name": "Example Manual Review",
           "rules": [
             {
-              "id": "Access Control",
-              "shortDescription": {
-                "text": "Members can open another member's booking"
-              }
+              "id": "Access Control"
             },
             {
-              "id": "Rate Limiting",
-              "shortDescription": {
-                "text": "Sign-in form accepts unlimited attempts"
-              }
+              "id": "Rate Limiting"
             }
           ],
           "version": "1.0"
