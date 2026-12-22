@@ -1305,7 +1305,7 @@ def pay(request):
 from django.urls import path
 from . import views
 urlpatterns = [path("plugins/<str:name>/webhooks", views.plugin_webhook)]
-##### a class that is called as a dependency|S
+##### a class that is called as a dependency|S?
 === main.py
 from typing import Annotated
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -2045,7 +2045,7 @@ def me():
 def other(id):
     db.execute("UPDATE invoices SET editor = %s WHERE id = %s", (current_user.id, id))
     return ""
-##### koa-jwt in front of a route|S
+##### koa-jwt in front of a route|S?
 === app.js
 const app = require("express")();
 const koaJwt = require("koa-jwt");
@@ -2483,7 +2483,7 @@ def all():
     return ub.session.query(ub.Invoice).filter(ub.Invoice.user_id == current_user.id).all()
 ##### a record that must not be there yet, and one that is only looked for|
 === app.py
-from flask import Flask, jsonify
+from flask import Flask, jsonify, request
 from flask_login import login_required, current_user
 app = Flask(__name__)
 @app.post("/devices")
@@ -2535,4 +2535,36 @@ import express from "express";
 const app = express();
 app.get("/me", requireAuth, (req, res) => res.json(1));
 app.delete("/invoices/:id", async (req, res) => { await prisma.invoice.delete({ where: { id: req.params.id, abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz: 1 } }); });
+##### a helper that asks somebody else who sent the request|
+=== router.ts
+import express from "express";
+export async function createRouter(options) {
+  const router = express.Router();
+  const whoIs = async (req) => { const credentials = await options.httpAuth.credentials(req, { allow: ["user"] }); return credentials.principal.ref; };
+  router.put("/invoices/:id", async (req, res) => { const ref = await whoIs(req); await options.store.set({ ref, id: req.params.id }); res.json(await prisma.invoice.update({ where: { id: req.params.id }, data: { ref } })); });
+  return router;
+}
+=== app.js
+import express from "express";
+const app = express();
+app.delete("/invoices/:id", requireAuth, async (req, res) => res.json(await prisma.invoice.delete({ where: { id: req.params.id, userId: req.user.id } })));
+##### a list that everybody may see, and a record that a new one points to|O
+=== app.py
+from flask import Flask, render_template, request
+from flask_login import login_required, current_user
+app = Flask(__name__)
+@app.get("/invoices")
+@login_required
+def many():
+    return render_template("a.html", all=Invoice.query.filter_by(privacy="public", id=request.args["id"]).all())
+@app.post("/lines")
+@login_required
+def add():
+    invoice = Invoice.query.get(request.json["invoice"])
+    db.session.add(Line(invoice=invoice, user=current_user))
+    return "", 201
+@app.get("/invoices/<int:key>")
+@login_required
+def one(key):
+    return Invoice.query.filter_by(id=key, user_id=current_user.id).first().text
 """

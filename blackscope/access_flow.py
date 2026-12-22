@@ -109,6 +109,7 @@ DECIDES = re.compile(
 ADDRESSES = re.compile(
     "url_for|url_path_for|reverse|reverse_lazy|redirect|path|re_path"
 )
+SEEN_BY_ALL = re.compile("(?i)public|published|approved|active|open")
 MAY = frozenset(
     "can may allow allows allowed permit permits permitted permission permissions authorize "
     "authorized authorise authorised enforce owns".split()
@@ -428,6 +429,7 @@ class Seen:
         self.handed = False  # the whole request goes to something that is not shown
         self.reads = False  # something here looks at the request
         self.given = set()  # Places of records that are handed on or answered with
+        self.joined = set()  # and of those that only a new record points to
 
     def take(self, other):
         """Add what was seen somewhere in front of this route."""
@@ -445,6 +447,7 @@ class Seen:
         self.handed |= other.handed
         self.reads |= other.reads
         self.given |= other.given
+        self.joined |= other.joined
 
     def add(self, other, copies):
         """Add what was seen in a call. copies: None, or the queries copied so far."""
@@ -1293,12 +1296,13 @@ class Flow:
             if value.query is not None:
                 self.seen.decided.add(value.query.place)
 
-    def hands_on(self, *values):
+    def hands_on(self, *values, into=None):
         """These values go to a call or into the answer, and are not only looked at."""
+        into = self.seen.given if into is None else into
         for value in values:
             for _, one, _ in inside(value, 4):
                 if one.query is not None:
-                    self.seen.given.add(one.query.place)
+                    into.add(one.query.place)
 
     def signed(self, node):
         self.seen.signed = True
@@ -1474,6 +1478,7 @@ class Flow:
                     part = (value.table or {}).get(str(i)) if value.table else None
                     self.store(item, part or replace(value, table=None), names, node)
         elif isinstance(target, Attr):
+            self.hands_on(value)
             base = self.value(target.base, names)
             if base.kind in ON_REQUEST or REQ in base.marks and base.query is None:
                 if marks(value) - {REQ, CRED}:
@@ -1483,6 +1488,7 @@ class Flow:
             elif base.table is not None and len(base.table) < 200:
                 base.table[target.name] = value
         elif isinstance(target, Index):
+            self.hands_on(value)  # data["note"] = note
             base = self.value(target.base, names)
             key = self.value(target.key, names)
             if base.query is not None and base.query.kind is None:
@@ -1520,8 +1526,11 @@ class Flow:
         if logs:
             # What is only written down decides nothing.
             seen.links, seen.decided, seen.owner, seen.role = kept
-        self.hands_on(*args, *named.values())
         value = self.apply(target, base, name or "", args, named, node, names)
+        if value.query is not None and value.query.kind == CREATE:
+            self.hands_on(*args, *named.values(), into=self.seen.joined)
+        else:
+            self.hands_on(*args, *named.values())
         if value.query is not None and (
             INSISTS.fullmatch(name)
             or name == "get"
@@ -1696,6 +1705,8 @@ class Flow:
             self.seen.maybe = True
         if any(v.kind == "request" for v in everyone):
             self.seen.handed |= name not in STRINGS
+            if any(re.search("(?i)auth(?!or)", part) for part in target.path[:-1]):
+                self.seen.unsure = True  # options.httpAuth.credentials(req)
             # A library reads something from the request, such as a cookie.
             if re.search("(?i)cookie|token|header|bearer", name):
                 return Value(marks=frozenset((CRED,)), path=target.path)
@@ -2400,6 +2411,12 @@ class Flow:
             query.marks |= everything(value) | of_session(value)
             query.by_request |= by_request(value, key)
         query.keys |= frozenset(named)
+        if any(
+            one.text and SEEN_BY_ALL.fullmatch(one.text)
+            for value in (*args, *named.values())
+            for _, one, _ in inside(value, 3)
+        ):
+            query.keys |= {"public"}  # privacy="public"
         for name, value in named.items():
             query.asked |= asked(value)
             query.marks |= everything(value) | of_session(value)

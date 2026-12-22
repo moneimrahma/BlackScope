@@ -114,7 +114,7 @@ SHORT = re.compile("_?(?:id|Id|ID)$")
 HANDLES = re.compile("(?i)(?:user|local|nick|screen|display)_?name|handle|slug|nick")
 SHOWN = re.compile(
     "(?i)(?:is_?)?(?:featured|published|public|visible|listed|approved)(?:_?at)?|"
-    "(?:[a-z_]+_)?code|[a-z]+Code|(?:share|access|view|invite|download)_?(?:key|id|hash)|[a-z_]*token|secret"
+    "(?:[a-z_]+_)?code|[a-z]+Code|(?:share|invite|download)_?(?:key|id|hash)|(?:access|view)_?(?:key|hash)|[a-z_]*token|secret"
 )
 PEOPLE = frozenset(("user", "account", "profile", "member", "person", "author"))
 KEYS = frozenset(("token", "key", "secret"))
@@ -599,7 +599,9 @@ class App:
         """Addresses and names in middleware.ts, the same for every route."""
         opened, texts, calls = [], [], set()
         waiting = [(node, False) for node in unit.nodes]
-        for module in {n.module for n in unit.names.values() if isinstance(n, From)}:
+        for module in sorted(
+            {n.module for n in unit.names.values() if isinstance(n, From)}
+        ):
             if (other := self.find(unit, module)) and "/api/" not in other.path:
                 if re.search(b"nextUrl|pathname", self.text(other)):
                     waiting += [(node, False) for node in other.nodes]
@@ -2049,7 +2051,7 @@ class App:
             "list": "list",
         }
         places = {name: (method, methods[name]) for name, method in verbs.items()}
-        for kind in kinds:
+        for kind in sorted(kinds, key=[DELETE, UPDATE, CREATE, "list", READ].index):
             if made[kind] not in places:
                 places[made[kind]] = CLASS_METHODS[made[kind]], None
         if actions is not None:
@@ -2455,8 +2457,11 @@ class App:
                 operation.idle = (
                     query.kind == READ
                     and entry.method != "PAGE"
-                    and query.place not in seen.given
+                    and query.place not in seen.given | seen.joined
                     and all(query is not known for known in entry.extra)
+                )
+                operation.joined = query.place not in seen.given and (
+                    query.place in seen.joined
                 )
                 noted.append((query, operation))
                 facts.operations.append(operation)

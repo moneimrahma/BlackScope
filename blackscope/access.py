@@ -115,6 +115,7 @@ class Operation:
     by_name: bool = False
     shown: bool = False
     idle: bool = False  # it is only looked whether the record is there
+    joined: bool = False  # a new record points to it, and nobody gets to see it
 
 
 @dataclass(slots=True)
@@ -347,7 +348,12 @@ def _sign_in(facts, owned, has_sign_in, near=(), guarded=None):
                         for f in near
                     )
                 )
-            sure = sure and proof
+            if operation.kind in (PROGRAM, FILE):
+                checked = [f for f in near if f.signed or f.role or f.secret]
+                proof = len(checked) > 1 and 2 * len(checked) >= len(near)
+            else:
+                proof = proof and bool(level)
+            sure = sure and proof and not facts.handed
         sure = bool(sure and has_sign_in)
         rank = not sure, ORDER[operation.kind]
         if best is None or rank < best[0]:
@@ -436,7 +442,10 @@ def _owner(facts, owned, many, near, kept, foreign):
         proof = proof or kept.get((operation.model, "one"), set()) - {facts.place}
         yield _result(
             OWNER,
-            FOUND if proof and not (admin or facts.distant or facts.partial) else CHECK,
+            FOUND
+            if proof
+            and not (admin or facts.distant or facts.partial or operation.joined)
+            else CHECK,
             MEDIUM,
             facts,
             "reads-record-of-others" if not writes else "changes-record-of-others",
