@@ -127,6 +127,9 @@ HOLDS_VALUE = re.compile(r"\b(?:wallets?|credits?|subscriptions?|quotas?|license
 TOKEN_HASH = re.compile(
     r"(?:.* )?(?:token|key) hash(?:ed)?|hashed (?:.* )?(?:token|key)"
 )
+TENANT = re.compile(
+    r"(?:workspace|organi[sz]ation|org|tenant|team|company)(?: (?:id|uuid|uid))?"
+)
 SETTLED = re.compile(
     r"paid|payed|completed?|confirmed|succeeded|success|captured|settled"
 )
@@ -195,6 +198,7 @@ TYPED_QUESTION = (
 WHOLE_QUESTION = (
     "Which fields does this record have, and may a visitor set every one of them?"
 )
+TENANT_QUESTION = "Can somebody move a record into the workspace or team of others by sending this field?"
 OPEN_QUESTION = "Does the schema remove or refuse fields that it does not name?"
 PAYS = "The amount of a payment comes from the visitor"
 PAYS_QUESTION = (
@@ -1642,10 +1646,15 @@ class Judge:
         elif strong or reasons.get(OWNER) and not named:
             if whole.allow == UNKNOWN_SCHEMA or loose:
                 return
-            if not strong and op == "update":
-                return  # Who may change a record can give it away.
-            strong = strong or reasons[OWNER]
             certainty, what, question = CHECK, WHOLE, WHOLE_QUESTION
+            if not strong and op == "update":
+                # Who may change a record can give it away, but not to a workspace
+                # of others. Supabase often holds that back in the database.
+                strong = [n for n in reasons[OWNER] if TENANT.fullmatch(words(n))]
+                question = TENANT_QUESTION
+                if not strong or model.source in ("sql", "supabase"):
+                    return
+            strong = strong or reasons[OWNER]
             if any(one(fields.get(name), Session) for name in reasons.get(OWNER, ())):
                 # {ownerId: user.id, ...body}: the body wins over the server.
                 certainty, question = FOUND, None
