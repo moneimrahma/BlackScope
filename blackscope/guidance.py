@@ -143,6 +143,13 @@ def detail(rule, *, live):
 def totals(report):
     """The summary for people. The JSON field keeps its earlier wording."""
     gaps, count = len(report["findings"]), len(report["observations"])
+    said = report["executive_summary"]["what_matters"]
+    if count == 1 and "transport" not in report and _matters(report) in said:
+        return "The 1 supplied answer " + (
+            "needs a decision. It has not been confirmed as a security problem."
+            if gaps
+            else "needs no decision. This does not show that the service is secure."
+        )
     if "transport" in report:
         text = (
             f"{gaps} of the {many(count, 'setting')} we could read "
@@ -171,8 +178,6 @@ def urgency(item):
 
 def _listed_first(items):
     first = items[0]
-    if len(items) == 1:
-        return f"It is {first['title']}."
     if first["severity"] != items[1]["severity"]:
         why = "It has the highest severity here."
     elif _reason(first)[0] < _reason(items[1])[0]:
@@ -185,33 +190,53 @@ def _listed_first(items):
     )
 
 
+def _matters(result, *, earlier=False):
+    """What matters most. earlier gives the wording saved before one gap or one
+    recorded control had its own."""
+    items, recorded = result["findings"], len(result["observations"])
+    if not items:
+        return (
+            f"No gaps were recorded in the {recorded} controls that have a value. "
+            if recorded > 1 or earlier
+            else "No gap was recorded in the 1 control that has a value. "
+        ) + "This does not show that the service is secure."
+    first = items[0]
+    suspected = sum(item["severity"] == "low" for item in items)
+    text = (
+        f"{len(items)} of {recorded} recorded controls "
+        f"{'needs' if len(items) == 1 else 'need'} a decision. "
+    )
+    if len(items) == 1 and not earlier:
+        if recorded == 1:
+            text = "The 1 recorded control needs a decision. "
+        text += (
+            f"It may be a security issue if the conditions below apply: {first['title']}."
+            if suspected
+            else f"It is not a confirmed security issue. It is a possible improvement: {first['title']}."
+        )
+    else:
+        text += (
+            f"{suspected} may be a security issue if the conditions below apply. "
+            if suspected
+            else "None is a confirmed security issue. They are possible improvements. "
+        )
+        text += _listed_first(items) if len(items) > 1 else f"It is {first['title']}."
+    return f"{text} {first['risk_condition']}"
+
+
 def overview(result, source):
     live = source in ("https", "lab")
     items = result["findings"]
     recorded = len(result["observations"])
     total = recorded + len(result["unknown_controls"])
-    suspected = sum(item["severity"] == "low" for item in items)
+    matters = _matters(result)
     if items:
         first = items[0]
-        matters = (
-            f"{len(items)} of {recorded} recorded controls "
-            f"{'needs' if len(items) == 1 else 'need'} a decision. "
-        )
-        matters += (
-            f"{suspected} may be a security issue if the conditions below apply. "
-            if suspected
-            else "None is a confirmed security issue. They are possible improvements. "
-        )
-        matters += f"{_listed_first(items)} {first['risk_condition']}"
         action = (
             f"Decide whether this applies to you. It may not apply if: {first['may_not_apply']} "
             f"If it does apply: {first['remediation']}"
         )
     else:
-        matters = (
-            f"No gaps were recorded in the {recorded} controls that have a value. "
-            "This does not show that the service is secure."
-        )
         action = (
             "Read the list of controls with no recorded value and decide which ones "
             "matter enough to check."
@@ -267,11 +292,22 @@ def original(result):
     }
 
 
+def _earlier(result):
+    """The same report with the wording saved copies may have for one gap or control."""
+    summary = result["executive_summary"]
+    said = summary["what_matters"].replace(
+        _matters(result), _matters(result, earlier=True)
+    )
+    return result | {"executive_summary": summary | {"what_matters": said}}
+
+
 def recorded(result, stored):
     """Return the exact content a saved report must have. Never rewrite one."""
     require(type(stored) is dict, "Report does not match its evidence")
     form = stored.get("schema") if "schema" in stored else None
     require(form in (None, SCHEMA), "Report format not supported by this version")
     expected = original(result) if form is None else result
+    if form == SCHEMA and stored != expected:
+        expected = _earlier(result)
     require(stored == expected, "Report does not match its evidence")
     return expected

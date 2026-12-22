@@ -20,6 +20,7 @@ from blackscope import (
     cli,
     doctor,
     errors,
+    findings_cli,
     guidance,
     local_chat,
     policy,
@@ -29,6 +30,7 @@ from blackscope import (
 )
 from blackscope.assessment import RULES, report
 from blackscope.storage import workspace
+from tests.test_findings_matching import native
 
 ROOT = Path(__file__).resolve().parents[1]
 CANARY = "FAKE-CANARY"
@@ -114,6 +116,78 @@ class Reports(Home):
             self.assertEqual(policy.digest(old), record)
             self.assertEqual(sha256(reporting.markdown(old).encode()).hexdigest(), text)
 
+    def test_one_control_or_one_gap_is_worded_for_one(self):
+        """Digests were produced by commit 5a30124, whose saved reports must verify."""
+        base = {
+            "assessment_id": "a" * 32,
+            "asset": "demo.example",
+            "source": "operator",
+            "timestamp": "2026-01-01T00:00:00Z",
+        }
+        answer = "The 1 supplied answer needs a decision. It has not been confirmed as a security problem."
+        for controls, words, total, record, text in (
+            (
+                {"https": True},
+                "No gap was recorded in the 1 control that has a value. This does not",
+                "The 1 supplied answer needs no decision. This does not show that the service is secure.",
+                "e0b19fb338757674da6ee67ac5879933a4ca467cbf79a42ac3225db8ccb119a9",
+                "23545ee9717b0a6eb6813e797fe589e65f7a46f3fd67b209941431c384dacf0a",
+            ),
+            (
+                {"https": False},
+                "The 1 recorded control needs a decision. It may be a security issue if the conditions below apply: HTTPS availability. If",
+                answer,
+                "e7b383a277accfc0e598e03bc2660009661c64bec781c516c1132bb4156d6331",
+                "4c10242f1bf94adcdcb1bb003fdbc672ece26524e34b7cef448c9607ee760489",
+            ),
+            (
+                {"security_contact": False},
+                "The 1 recorded control needs a decision. It is not a confirmed security issue. It is a possible improvement: Security contact. If",
+                answer,
+                "dd96d365afd2dcb4ded3d10736b66181fd0b151998690f42a790843239bf4a68",
+                "eb760a6b1c043e9e04c4a665bf624be6d27a9f1347575016c3a6647413fc6cdb",
+            ),
+            (
+                {"https": True, "security_contact": False},
+                "1 of 2 recorded controls needs a decision. It is not a confirmed security issue. It is a possible improvement: Security contact. If",
+                "1 of the 2 supplied answers needs a decision. None has been confirmed as a security problem.",
+                "d586c72492327d28fe19c98757bffc8cea18c0b7e3d7549925408c1fc35325eb",
+                "cb5af1e7f59d49a6758dc3f28be3df459c4528b2911a9055607ba41497001dae",
+            ),
+        ):
+            with self.subTest(controls=controls):
+                new = report(base | {"controls": controls})
+                said = new["executive_summary"]["what_matters"]
+                self.assertTrue(said.startswith(words), said)
+                self.assertIn(total, reporting.markdown(new).splitlines())
+                old = guidance._earlier(new)
+                self.assertEqual(policy.digest(old), record)
+                written = reporting.markdown(old).encode()
+                self.assertEqual(sha256(written).hexdigest(), text)
+                self.assertEqual(guidance.recorded(new, old), old)
+                self.assertEqual(guidance.recorded(new, new), new)
+
+    def test_a_saved_report_with_earlier_wording_can_be_approved_and_deleted(self):
+        grant = workflow.demo(policy.now()) | {"assets": ["demo.example"]}
+        snapshot = {"asset": "demo.example", "controls": {"security_contact": False}}
+        paths = []
+        for name, value in (("grant", grant), ("snapshot", snapshot)):
+            paths.append(self.home / f"{name}.json")
+            paths[-1].write_bytes(policy.encode(value))
+            paths[-1].chmod(0o600)
+        key = workflow.initialize(paths[0])
+        workflow.assess(key, paths[1])
+        old = guidance._earlier(workflow.review(key)[2])
+        fingerprint = self.store(key, old)
+        saved = (workspace(key) / "report.json").read_bytes()
+        self.assertIn(fingerprint, self.call("status", key)[1])
+        (workspace(key) / "report.md").unlink()
+        code = self.call("recover", key)[1].split()[-1]
+        self.assertEqual(self.call("recover", key, "--confirm", code)[0], 0)
+        workflow.approve(key, "security_contact", fingerprint, **ATTEST)
+        self.assertIs(json.loads(self.call("retention", key)[1])["verified"], True)
+        self.assertEqual((workspace(key) / "report.json").read_bytes(), saved)
+
     def store(self, key, document):
         folder = workspace(key)
         for name, data in (
@@ -176,7 +250,7 @@ class Reports(Home):
                 self.assertIn("not a ranking by risk", said)
         record["controls"] = {"hsts": False}
         said = report(record)["executive_summary"]["what_matters"]
-        self.assertIn("It is Strict Transport Security.", said)
+        self.assertIn("It is a possible improvement: Strict Transport Security.", said)
         self.assertNotIn("Listed first", said)
 
     def test_supplied_answers_are_not_called_observed(self):
@@ -735,6 +809,38 @@ class Terminal(Home):
         self.assertTrue(text[0].startswith("Item  "), text)
         self.assertEqual(text[0].index("State"), text[2].index("external-report"))
         self.assertNotIn("Item  ", self.terminal(*listing)[1])
+
+    def test_findings_list_uses_the_whole_line_before_shortening(self):
+        grant = self.home / "permission.json"
+        grant.write_bytes((ROOT / "examples/findings/permission.json").read_bytes())
+        grant.chmod(0o600)
+        key = self.call("findings", "init", "--authorization", grant)[1].strip()
+        titles = [
+            f"Members of a shared workspace can open another member's {thing} "
+            "without being its owner"
+            for thing in ("booking", "invoice", "\u4e88\u7d04" * 20)
+        ]
+        source = self.home / "input.json"
+        findings = [
+            {"source_id": f"EX-{n}", "title": title} for n, title in enumerate(titles)
+        ]
+        source.write_text(json.dumps(native(*findings)))
+        source.chmod(0o600)
+        self.assertEqual(self.call("findings", "import", key, source)[0], 0)
+        listing = ("findings", "list", key)
+        piped = self.call(*listing)[1].splitlines()
+        marked = "".join(line[4:] for line in piped if line.startswith("  | "))
+        for title in titles:
+            self.assertIn(title.replace(" ", ""), marked.replace(" ", ""))
+        for columns, whole in ((80, False), (200, True)):
+            text = self.terminal(*listing, both=True, COLUMNS=str(columns))[2]
+            shown = [line for line in text.splitlines()[2:] if line.startswith("  | ")]
+            self.assertEqual(len(set(shown)), 3, shown)
+            for line in shown:
+                self.assertLess(findings_cli._wide(line), columns)
+                self.assertEqual(line.endswith("..."), not whole)
+                if not whole:
+                    self.assertGreater(findings_cli._wide(line), columns - 6)
 
     def test_help_that_cannot_be_delivered_is_a_lost_result(self):
         for args in (["--help"], ["--version"], ["findings", "list", "--help"]):
