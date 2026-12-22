@@ -6,7 +6,7 @@ sqlite3.connect() is the connection, and sqlite3.connect().cursor() its cursor. 
 gives such an object a short name, so that one rule covers all that behave the same:
 
     kinds = {"sqlite3.connect()": "sql", "sql.cursor()": "sql"}
-    sinks = {"sql.execute": (Sink("sql-injection", (0, "sql"), "..."),)}
+    sinks = {"sql.execute": (Sink("sql-injection", (0, "sql"), "...", "sqlite3.execute"),)}
 
 A name that starts with "*." is a method of an object that nobody knows. It is only
 tried if nothing else is known about the object, and its result can only be a check.
@@ -45,14 +45,13 @@ class Sink:
     when: {position or name: values}, which have to be written in the call, such as
     {"shell": (True,)}. unless: the same, and one of them makes the call safe.
     missing: names of which at least one has to be absent, such as "Loader".
-    severity and reason are what BLAC-70's rules say for this kind of place.
+    api: the fixed name for the result, such as pg.query, with the library first.
     """
 
     rule: str
     args: tuple
     what: str
-    severity: str
-    reason: str
+    api: str
     part: str = ANY
     when: dict = field(default_factory=dict, hash=False)
     unless: dict = field(default_factory=dict, hash=False)

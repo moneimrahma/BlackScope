@@ -86,6 +86,36 @@ class Script(unittest.TestCase):
         self.check(files, "main.js", "fs.readFile", (None, "fs.readFile"))
 
 
+class Reviewed(unittest.TestCase):
+    def check(self, files, path, name, expected):
+        self.assertEqual(target(project(files).resolve(path, name)), expected)
+
+    def test_a_star_export_gives_exported_names_only(self):
+        files = {
+            "a.js": "function run() {}\nexport const x = 1",
+            "b.js": "export function run() {}",
+            "all.js": "export * from './a'\nexport * from './b'",
+            "main.js": "import { run } from './all'",
+        }
+        self.check(files, "main.js", "run", ("b.js", "run"))
+
+    def test_a_common_module_can_pass_on_another(self):
+        files = {
+            "leaf.cjs": "module.exports = function check() {}",
+            "forward.cjs": "module.exports = require('./leaf.cjs')",
+            "main.cjs": "const f = require('./forward.cjs')",
+        }
+        self.check(files, "main.cjs", "f", ("leaf.cjs", "check"))
+
+    def test_a_comment_behind_the_last_comma(self):
+        files = {
+            "tsconfig.json": '{"compilerOptions": {"paths": {"@lib/*": ["src/lib/*"], /* x */ }}}',
+            "src/lib/db.ts": "export const db = 1",
+            "main.ts": "import { db } from '@lib/db'",
+        }
+        self.check(files, "main.ts", "db", ("src/lib/db.ts", "db"))
+
+
 class Scan(unittest.TestCase):
     def test_a_detector_gets_files_and_connects_them(self):
         import tempfile
@@ -94,16 +124,15 @@ class Scan(unittest.TestCase):
         from unittest import mock
 
         from blackscope import weakness_registry, weakness_scan
-        from blackscope.weakness import FOUND, HIGH, Weakness
+        from blackscope.weakness import FOUND, Weakness
 
         def connect(project):
             yield Weakness(
-                "ssrf", "a.py", project.resolve("a.py", "f").line, FOUND, HIGH, "x", "y"
+                "ssrf", "a.py", project.resolve("a.py", "f").line, FOUND, "x"
             )
 
         fake = SimpleNamespace(
             NAME="fake",
-            FIXES={},
             wants=lambda path, head: path == "Dockerfile",
             read=lambda file: len(file.content),
             connect=connect,

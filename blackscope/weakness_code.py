@@ -555,6 +555,11 @@ def names(target):
 
 # A language of its own thread: ending: (language, function that turns a File into Code).
 MORE = {}
+# language: function that gets ({path: Code or what MORE made}, {path: facts of others}) of
+# the whole project once, and yields (path, Code) with Aimed calls.
+LINK = {}
+# Endings of code that is read even if a program wrote it, because other code calls it.
+MADE = set()
 
 
 def language(path, head=b""):

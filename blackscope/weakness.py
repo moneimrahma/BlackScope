@@ -6,11 +6,11 @@ A detector is a module with a name in weakness_registry and these parts:
     wants(path, head)       -> bool       whether it reads this file
     read(file)              -> facts      what it learns from one file, or None
     connect(project)        -> Weaknesses, judged with the facts of all files
-    FIXES                   {(rule, framework or None): Fix}
 
 read sees one File and nothing else. Its facts are plain data that pickle can copy:
 strings, numbers, tuples, lists, dicts and dataclasses. connect sees the Project after
-every file was read. Neither opens a file, contacts anything or runs anything, and both
+every file was read. If a file was only partly understood, the facts have an attribute
+problem with one of PROBLEMS, or connect calls project.partial. Neither opens a file, contacts anything or runs anything, and both
 need time in proportion to what they get. All content is untrusted data.
 
 A Weakness says what BlackScope saw, in BlackScope's own words. Text from the scanned
@@ -23,6 +23,21 @@ FOUND, CHECK = "found", "check"
 CERTAINTIES = (FOUND, CHECK)
 HIGH, MEDIUM, LOW = "high", "medium", "low"
 SEVERITIES = (HIGH, MEDIUM, LOW)
+# What a detector knows that changes the severity. Missing means not known.
+FACTS = (
+    "needs-sign-in",
+    "needs-admin",
+    "read-only",
+    "development-only",
+    "browser-only",
+    "malicious",
+    "advisory-critical",
+    "advisory-high",
+    "advisory-moderate",
+    "advisory-low",
+)
+# Reasons for a file that was read in part, besides those of crypto_analysis.
+PROBLEMS = ("unsupported-lock-file", "no-lock-file")
 MAX_STEPS = 12
 MAX_SUBJECT = 120
 # rule: (title, CWE numbers)
@@ -86,10 +101,13 @@ class Step:
 class Weakness:
     """One result.
 
-    what: one sentence, what was seen. reason: why the severity is what it is.
+    what: one sentence, what was seen. A detector sets no severity: weakness_recommend
+    does, from the rule, the certainty and facts.
+    api: the dangerous call or setting as a fixed name, with the library first, such as
+    pg.query. It chooses the fix together with framework, the web framework or None.
     steps: where input enters, what it passes and where it ends, in this order.
     question: what a person has to find out. A check needs one, and only a check.
-    framework: chooses the fix. subject: a name such as a package, shown as data.
+    subject: a name such as a package, shown as data. note: more in our own words.
     cwe: one of the rule's numbers, if one fits better than the others.
     key: tells results with the same rule and path apart when lines move.
     """
@@ -98,14 +116,15 @@ class Weakness:
     path: str
     line: int
     certainty: str
-    severity: str
     what: str
-    reason: str
+    api: str | None = None
     column: int = 1
     steps: tuple = ()
     question: str | None = None
     framework: str | None = None
+    facts: tuple = ()
     subject: str | None = None
+    note: str | None = None
     cwe: int | None = None
     key: str = ""
 
@@ -113,9 +132,8 @@ class Weakness:
         ok = (
             self.rule in RULES
             and self.certainty in CERTAINTIES
-            and self.severity in SEVERITIES
             and self.what
-            and self.reason
+            and set(self.facts) <= set(FACTS)
             and bool(self.question) == (self.certainty == CHECK)
             and (self.cwe is None or self.cwe in RULES[self.rule][1])
             and len(self.subject or "") <= MAX_SUBJECT
@@ -125,23 +143,6 @@ class Weakness:
         )
         if not ok:
             raise ValueError("A weakness is not complete")
-
-
-@dataclass(slots=True, frozen=True)
-class Fix:
-    """The recommendation for one rule, for one framework or for all.
-
-    problem: what is wrong. harm: what a stranger could do, without steps to do it.
-    change: the fix with the framework's own function. also: what else to change.
-    test: how to see that it works. sources: (title, address, date checked).
-    """
-
-    problem: str
-    harm: str
-    change: str
-    also: tuple = ()
-    test: str = ""
-    sources: tuple = ()
 
 
 @dataclass(slots=True, frozen=True)
