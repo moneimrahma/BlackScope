@@ -66,7 +66,8 @@ class Package:
 class Graph:
     """Who needs whom, for a lock file that does not say what the project asks for.
 
-    answers: what is asked for, as (name, range), to the number of a block. needs: what
+    answers: what is asked for, as (name, range), to the numbers of the blocks that can be
+    meant. It is one if the file says which version was chosen. needs: what
     each block asks for. places: where each block stands in Lock.packages, or None.
     rated: whether the file itself says what development needs.
     """
@@ -416,6 +417,7 @@ def _yaml(text):
         above.append((depth, name))
 
 
+PNPM_PEERS = re.compile(r"/((?:@[^/@()]+/)?[^/@()]+)/([^/()]+)")
 KINDS = [(kind,) for kind in LIVE[:2]]
 PNPM_OLD = re.compile(r"/((?:@[^/@()]+/)?[^/@()]+)/([^/_()]+)(?:_.*)?")
 PNPM_KEY = re.compile(r"/?((?:@[^/@()]+/)?[^/@()]+)@([^()]+)(\(.*)?")
@@ -447,8 +449,18 @@ def _pnpm_plain(key):
     return f"{parts[0]}@{parts[1]}" if parts else key.partition("(")[0]
 
 
+def _pnpm_node(key, name=None):
+    """One name for a package with its peers, for a key or for what a name leads to."""
+    if match := PNPM_PEERS.fullmatch(key):
+        return f"{match[1]}@{match[2]}"
+    key = key.removeprefix("/")
+    whole = name is None or "@" in key.partition("(")[0][1:]
+    return key if whole else f"{name}@{key}"
+
+
 def pnpm_lock(text):
-    found, links, stands = _Found(NPM), {}, {}
+    found, links, stands, asks = _Found(NPM), {}, {}, ([], [])
+    plains = {}
     flags, places, needs, versions = {}, {}, {}, {}
     starts, development, direct, layout = set(), set(), set(), None
     for line, above, name, value in _yaml(text):
@@ -467,7 +479,9 @@ def pnpm_lock(text):
             needs.setdefault(name, set())
         elif section in ("snapshots", "packages") and above[2:] in KINDS:
             target = _pnpm_target(name, value)
-            links.setdefault(_pnpm_plain(above[1]), []).append(_pnpm_plain(target))
+            node, other = _pnpm_node(above[1]), _pnpm_node(value, name)
+            links.setdefault(node, []).append(other)
+            plains[node], plains[other] = _pnpm_plain(above[1]), _pnpm_plain(target)
             if section == "snapshots":
                 needs.setdefault(above[1], set()).add(target)
         else:
@@ -481,7 +495,9 @@ def pnpm_lock(text):
                 name, target = kinds[1], value
             else:
                 continue
-            target = _pnpm_target(name, target)
+            node, target = _pnpm_node(target, name), _pnpm_target(name, target)
+            asks[kinds[0] == "devDependencies"].append(node)
+            plains[node] = _pnpm_plain(target)
             direct.add(target)
             (development if kinds[0] == "devDependencies" else starts).add(target)
     if layout is None:
@@ -516,8 +532,8 @@ def pnpm_lock(text):
             direct=plain in named or None,
             patched=patched or plain in patches,
         )
-    groups = [{_pnpm_plain(key) for key in keys} for keys in (starts, development)]
-    _lead(found.lock.packages, stands, groups, lambda key: links.get(key, ()))
+    stands = {node: stands.get(plain) for node, plain in plains.items()}
+    _lead(found.lock.packages, stands, asks, lambda node: links.get(node, ()))
     return found.lock
 
 
@@ -567,7 +583,7 @@ def yarn_lock(text):
         raise Broken
     for index, (line, asked, fields, needed) in enumerate(blocks):
         for match in filter(None, map(YARN_NAME.fullmatch, asked)):
-            graph.answers[match[1], match[2].removeprefix("npm:")] = index
+            graph.answers[match[1], match[2].removeprefix("npm:")] = [index]
         graph.needs.append([(n, asks.removeprefix("npm:")) for n, asks in needed])
         graph.places.append(_yarn_package(found, line, asked[0], fields))
     found.lock.graph = graph
@@ -666,7 +682,7 @@ def bun_lock(text):
 
 # --- Python -------------------------------------------------------------------------
 
-NAMED = re.compile(r"\s*+([A-Za-z0-9][A-Za-z0-9._-]*+)")
+NAMED = re.compile(r"\s*+([A-Za-z0-9][A-Za-z0-9._-]*+)(?:\s*+\[([^\]]*+)\])?")
 TABLE = re.compile(r"^\[\[[ \t]*packages?[ \t]*\]\]", re.MULTILINE)
 
 
@@ -697,7 +713,7 @@ def poetry_lock(text):
     entries, found = _list(_toml(text).get("package")), _Found(PYPI)
     graph = found.lock.graph = Graph(rated=True)
     for index, (line, entry) in enumerate(_tables(text, entries)):
-        graph.answers[_normal(entry.get("name")), ""] = index
+        graph.answers.setdefault((_normal(entry.get("name")), ""), []).append(index)
         needed = _object(entry.get("dependencies"))
         graph.needs.append([(_normal(name), "") for name in needed])
         graph.places.append(None)
@@ -722,13 +738,22 @@ def poetry_lock(text):
     return found.lock
 
 
+def _extras(names):
+    return ",".join(
+        sorted(filter(None, (_normal(_text(name).strip()) for name in names)))
+    )
+
+
 def pdm_lock(text):
     entries, found = _list(_toml(text).get("package")), _Found(PYPI)
     graph = found.lock.graph = Graph(rated=True)
     for index, (line, entry) in enumerate(_tables(text, entries)):
-        graph.answers.setdefault((_normal(entry.get("name")), ""), index)
+        key = _normal(entry.get("name")), _extras(_list(entry.get("extras")))
+        graph.answers.setdefault(key, []).append(index)
         needed = map(NAMED.match, map(_text, _list(entry.get("dependencies"))))
-        graph.needs.append([(_normal(match[1]), "") for match in needed if match])
+        graph.needs.append(
+            [(_normal(m[1]), _extras((m[2] or "").split(","))) for m in needed if m]
+        )
         graph.places.append(None)
         packed = IS_PACKED.search(_text(entry.get("path")))
         if "path" in entry and not packed:
@@ -1275,22 +1300,28 @@ def settle(lock, manifests):
     if graph is None or not any(asked.live | asked.development for asked in manifests):
         return
 
-    def numbers(pairs):
-        return {graph.answers[pair] for pair in pairs if pair in graph.answers}
+    def numbers(pairs, sure=False):
+        chosen = (graph.answers.get(pair, ()) for pair in pairs)
+        return {
+            index for each in chosen if not sure or len(each) == 1 for index in each
+        }
 
     def reach(starts):
         return _reach(starts, lambda index: numbers(graph.needs[index]))
 
-    live = numbers(pair for asked in manifests for pair in asked.live)
-    tools = numbers(pair for asked in manifests for pair in asked.development)
+    asked = [
+        {pair for each in manifests for pair in each.live},
+        {pair for each in manifests for pair in each.development},
+    ]
     _lead(
         lock.packages,
         dict(enumerate(graph.places)),
-        (live, tools),
-        lambda index: sorted(numbers(graph.needs[index])),
+        [numbers(pairs, sure=True) for pairs in asked],
+        lambda index: sorted(numbers(graph.needs[index], sure=True)),
     )
     if graph.rated:
         return
+    live, tools = map(numbers, asked)
     goes_live = reach(live)
     known = goes_live | reach(tools)
     answers = {}
