@@ -34,10 +34,12 @@ from .weakness_rules import (
     Source,
 )
 from .weakness_units import (
+    DOUBT,
     EVERY,
     FIELDS,
     HOSTED,
     MADE,
+    MODEL,
     NOTHING,
     OAUTH,
     POSTED,
@@ -91,6 +93,8 @@ GIVEN = "The function hands it back"
 PARTNER = (
     "A signature or a secret is checked first. Can its holder be trusted with this?"
 )
+READER = "Can this model read text of other people, such as pages or messages?"
+BEFORE = "Does the check that runs before this let only safe values through?"
 CLIENT = "Is this compared with the addresses that the client registered?"
 LEADS = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#\\]+[/?#]")
 # Reads one entry of what it is called on.
@@ -1209,7 +1213,7 @@ class Flow:
     def arrival(self, rules, full, unit):
         base, clean = self.source(rules, full, unit), NOTHING
         if base[0] == "input" and rules.settles:
-            clean = rules.settles(self, unit).get(full, NOTHING)
+            clean = rules.settles(self, unit, full)
         return entry(base, clean=clean)
 
     def at_home(self, path, name):
@@ -1707,7 +1711,8 @@ class Flow:
         if base[0] == "name" and path:
             rules = self.language(self.units[self.unit])
             full = self.named(rules, base[1], path)
-            item = at, self.source(rules, full, None), (), exact, lead, clean
+            base, _, _, _, known = self.arrival(rules, full, self.units[self.unit])[1:]
+            item = at, base, (), exact, lead, clean | known
         elif base[0] == "new" and path and exact:
             for inner in [*self.fields.get((base[1], base[2], path[0]), {})]:
                 yield from self.compose((at, None, path[1:], exact, lead, clean), inner)
@@ -2070,6 +2075,12 @@ class Flow:
         if sink.rule == "open-redirect" and SIGNED in clean:
             return  # whoever has the secret may choose where the visitor goes
         asks = CLIENT if sink.rule == "open-redirect" and OAUTH in clean else None
+        if base[1] == MODEL:
+            if sink.rule != "xss":
+                return
+            asks = READER
+        if asks is None and DOUBT in clean:
+            asks = BEFORE
         self.report(base, sink, place, trail, steps, SIGNED in clean, asks)
 
     def report(self, base, sink, place, trail, steps, signed=False, asks=None):

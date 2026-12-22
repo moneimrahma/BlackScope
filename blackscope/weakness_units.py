@@ -95,6 +95,8 @@ ADDRESSES = {
 }
 WORKED_OUT = "no dots left"  # a label: path.join and the like took .. away
 OAUTH = "address of a client"  # a label for redirect_uri
+MODEL = "model"  # the kind of input that a language model wrote
+DOUBT = "checked before"  # something looked at it that is not understood
 HOSTED = frozenset(("ssrf", "open-redirect"))
 # Input that is safe for every rule once its origin was compared.
 POSTED = "Input: message of another window"

@@ -126,6 +126,7 @@ MODULES = {
         "weakness_headers",
         "weakness_components",
         "weakness_javascript",
+        "weakness_javascript_routes",
         "weakness_javascript_rules",
         "weakness_logic",
         "weakness_meaning",

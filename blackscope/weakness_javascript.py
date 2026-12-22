@@ -7,6 +7,7 @@ the calls that a plain table cannot describe, such as schemas and new URL.
 
 import re
 
+from .weakness_javascript_routes import Routes
 from .weakness_javascript_rules import (
     ARGUMENT,
     BODY,
@@ -22,6 +23,7 @@ from .weakness_javascript_rules import (
     TEXT,
 )
 from .weakness_javascript_rules import RULES as TABLES
+from .weakness_rules import Source
 from .weakness_units import (
     EVERY,
     NOTHING,
@@ -55,7 +57,9 @@ NEST = {
     "@nestjs/common.Query": QUERY,
     "@nestjs/common.Param": PATH_PART,
     "@nestjs/common.Headers": HEADER,
-    "@nestjs/common.UploadedFile": FILE,
+    "@nestjs/common.UploadedFile": Source(
+        FILE.what, FILE.kind, frozenset(("path-traversal",))
+    ),
     "@nestjs/graphql.Args": BODY,
     "type-graphql.Arg": BODY,
     "type-graphql.Args": BODY,
@@ -73,7 +77,7 @@ NO_TEXT = frozenset(("number", "boolean", "bigint", "Date"))
 def starts(flow):
     """{(unit, number of the parameter): Source, or the short name of an object}"""
     found = {}
-    flow.notes["routes"] = routed(flow)
+    flow.notes["routes"] = Routes(flow)
     for path, facts in flow.files.items():
         if facts.language not in ("javascript", "typescript"):
             continue
@@ -1003,7 +1007,40 @@ NARROW = frozenset(
 )
 
 
-def settles(flow, unit):
+def settles(flow, unit, name):
+    """The rules for which this part of the request is safe where a function reads it."""
+    own, before = _own_checks(flow, unit), flow.memo.get(("before", unit.id))
+    if before is None:
+        before = flow.notes["routes"].settled(unit, checks)
+        flow.memo["before", unit.id] = before
+    found = own.get(name, NOTHING)
+    if CUT.fullmatch(name) and not _with_folders(flow):
+        found |= frozenset(("path-traversal",))
+    while before and "." in name:
+        found |= before.get(name, NOTHING)
+        name = name.rpartition(".")[0]
+    return found
+
+
+# Libraries for uploads cut the folders from the name of a file.
+CUT = re.compile(r"~node\.request\.files?\b.*\.(?:originalname|name)")
+
+
+def _with_folders(flow):
+    """Whether { preservePath: true } is written somewhere."""
+    if "folders" not in flow.notes:
+        flow.notes["folders"] = any(
+            item[0] == ("preservePath",)
+            for facts in flow.files.values()
+            for unit in facts.units
+            for site in unit.sites
+            for value, _ in site.args
+            for item in value
+        )
+    return flow.notes["folders"]
+
+
+def _own_checks(flow, unit):
     """{full name of a field of the request: rules that a check made it safe for}"""
     found = flow.notes.get(("settled", unit.id))
     if found is not None:
@@ -1014,10 +1051,6 @@ def settles(flow, unit):
             for name in names if start in CHECKED else ():
                 field = f"{CHECKED[start]}.{name}"
                 found[field] = found.get(field, ANY_TEXT) | _narrow(site.name)
-    for start, name, method in flow.notes.get("routes", {}).get(unit.id, ()):
-        for place in PLACES[start]:
-            field = f"~node.request.{place}.{name}"
-            found[field] = found.get(field, NOTHING) | _narrow(method)
     return found
 
 
@@ -1043,47 +1076,18 @@ def _chain(flow, unit, site):
         site = unit.sites[inner[0][2]]
 
 
-def routed(flow):
-    """{unit: checks that stand before it, as in post("/x", body("a").isInt(), f)}"""
-    found = {}
-    for path, module in flow.project.names.modules.items():
-        facts = flow.files.get(path)
-        if facts is None or not any(
-            source.partition(".")[0] == "express-validator"
-            for source, _ in module.imported.values()
-        ):
-            continue
-        for unit in facts.units:
-            for site in unit.sites if any(s.name in ROUTED for s in unit.sites) else ():
-                if site.name not in ROUTED:
-                    continue
-                checks, targets = set(), set()
-                for value, _ in site.args:
-                    for one in value:
-                        base, reading = one[1], one[2]
-                        if base[0] == "unit":
-                            targets.add(base[1])
-                        elif base[0] == "name":
-                            name = ".".join((base[1], *reading))
-                            target = flow.project.resolve(path, name)
-                            facts_ = target and flow.files.get(target.path)
-                            if facts_ and target.name in facts_.names:
-                                targets.add((target.path, facts_.names[target.name]))
-                        while base[0] == "call" and base[1] == unit.id:
-                            step = unit.sites[base[2]]
-                            for start, names in _chain(flow, unit, step):
-                                checks |= {(start, name, step.name) for name in names}
-                            inner = [
-                                e[1] for e in flow.object(step) if e[1][0] == "call"
-                            ]
-                            if len(inner) != 1:
-                                break
-                            base = inner[0]
-                for target in targets if checks else ():
-                    found.setdefault(target, set()).update(
-                        c for c in checks if c[0] in PLACES
-                    )
-    return found
+def checks(flow, unit, base):
+    """(part, field, rules) for each check in body("a").trim().isInt()"""
+    while base[0] == "call" and base[1] == unit.id:
+        step = unit.sites[base[2]]
+        for start, names in _chain(flow, unit, step):
+            for name in names if start in PLACES else ():
+                for part in PLACES[start]:
+                    yield part, name, _narrow(step.name)
+        inner = [e[1] for e in flow.object(step) if e[1][0] == "call"]
+        if len(inner) != 1:
+            return
+        base = inner[0]
 
 
 # Answers. What is sent as JSON, as a stream of events or as an image is no page.
@@ -1140,6 +1144,11 @@ def _texts(values):
 def excused(flow, unit, site, sink):
     """Whether something beside the input makes a dangerous call harmless."""
     api = sink.api
+    if api == "express.send" and site.args:
+        value = flow.solve(unit, site.args[0][0])
+        plain = [i for i in value if i[1][0] in ("input", "param") and not i[0]]
+        if any(i[0] for i in value) and all(i[3] and not i[4] for i in plain):
+            return True  # an object, which express sends as JSON
     if api in ("express.send", "http.write", "http.end"):
         types, owner = answers(flow, unit), response(unit, site)
         while not types and unit.outer and unit.id != owner:

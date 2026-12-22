@@ -33,6 +33,7 @@ FILE = Source("Input: name of an uploaded file", "file")
 ARCHIVED = Source("Input: name of a file inside an archive", "file")
 ARGUMENT = Source("Input: argument of a server action", "body")
 MESSAGE = Source("Input: message of a visitor over a socket", "body")
+MODEL = Source("Input: text that a language model wrote", weakness_units.MODEL)
 # Text of an address that is still encoded, so without <, quotes or a slash of its own.
 SEGMENT = Source("Input: part of the path of the request", "segment")
 RAW = Source("Input: part of the address of the request", "raw")
@@ -108,7 +109,8 @@ def sent(api, *args, **more):
 
 
 def markup(api, *args, what=MARKUP, **more):
-    more.setdefault("kinds", (*MARKED, BROWSER))
+    written = (weakness_units.MODEL,) if what == MARKUP else ()
+    more.setdefault("kinds", (*MARKED, BROWSER, *written))
     return (Sink("xss", args or (0,), what, api, **more),)
 
 
@@ -260,6 +262,12 @@ SOURCES = {
     "document.referrer": ADDRESS,
     "window.name": ADDRESS,
     "next/navigation.useSearchParams()": ADDRESS,
+    **{
+        f"{library}.{name}": MODEL
+        for library in ("ai/react", "@ai-sdk/react", "@ai-sdk/vue", "@ai-sdk/svelte")
+        for name in ("useCompletion().completion", "useChat().messages")
+    },
+    "ai.generateText().text": MODEL,
     "next/router.useRouter().query": ADDRESS,
     "react-router-dom.useSearchParams()": ADDRESS,
     "react-router-dom.useParams()": ADDRESS,
