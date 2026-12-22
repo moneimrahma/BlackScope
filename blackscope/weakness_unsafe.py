@@ -8,7 +8,7 @@ the signing keys that one file takes from another. No part of a secret leaves re
 import posixpath
 import re
 from bisect import bisect_right
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from . import weakness_secrets as secrets
 from .crypto_flow import (
@@ -52,7 +52,9 @@ NAME = "unsafe"
 SECRET_RULES = frozenset(("secret-value", "secret-fallback", "signing-key-in-code"))
 MAX_FOLLOWED = 12
 EVERYWHERE = ("0.0.0.0", "::")  # noqa: S104
-STAR = "Browsers refuse this combination, so sign-in fails or is loosened later."
+STAR = "Browsers refuse this combination. Does a library send the visitor's own origin back instead?"
+OPTIONAL = "Is this choice off by default, and which servers get it?"
+SHOWN = "Does this code also run for real, or is it only a sample?"
 LIVE_SETTING = "Is the setting always there when the program runs for real?"
 SAMPLE = "Is this value used, or is it only a sample?"
 CROSS = "Does this branch also run on the live server?"
@@ -105,16 +107,30 @@ INTERFACE = re.compile(r"[\s{]*(?:#[^\n]*\n\s*)*[\"']?(?:openapi|swagger)[\"']?\
 DEVELOPMENT_ENV = re.compile(r"(?i)(?:.*/)?\.env\.(?:dev|development|local|test|ci)")
 DEVELOPMENT_FOLDER = re.compile(r"(?i)(?:^|/)(?:dev|development|local)/")
 TEST_FILE = re.compile(
-    r"(?i)(?:^|.*/)(?:tests?|__\w+__|testing|testing[-_]support|factories|[\w-]*fixtures?(?:__)?|integration|[\w-]*test[-_]?utils?|__tests__|__mocks__|spec|specs|testdata|fixtures|e2e|"
+    r"(?i)(?:^|.*/)(?:(?:[a-z0-9]+[-_])*tests?|__\w+__|testing|testing[-_]support|factories|[\w-]*fixtures?(?:__)?|integration|[\w-]*test[-_]?utils?|__tests__|__mocks__|spec|specs|testdata|fixtures|e2e|"
     r"cypress|playwright)/.*|(?:.*/)?(?:test_[^/]*|[^/]*_test\.py|tests?\.py|(?-i:test[A-Z])\w*\.[cm]?[jt]sx?|conftest\.py|"
-    r"[^/]*[.-][a-z]{0,10}(?:test|spec|stories|mock)\.[cm]?[jt]sx?|[\w-]*test[-_]utils?\.[^/]*|"
+    r"[^/]*[.-][a-z]{0,10}(?:test|spec|stories|mock)\.[cm]?[jt]sx?|[\w-]*test[-_]utils?\.[^/]*|[\w.-]*fixtures?\.[^/]*|"
     r"(?:vitest|jest|playwright|cypress)(?:[._-]?setup)?\.[^/]*)"
 )
 # Code that shows how something works, or fills an empty database.
 SHOWN_FILE = re.compile(
     r"(?i)(?:^|.*/)(?:[\w-]*examples?|samples?|demos?|docs?|tutorials?|seeds?|seeders?)/.*"
-    r"|(?:.*/)?[^/]*(?:seed|example|sample|swagger|openapi|postman)[^/]*|.*\.mdx?"
+    r"|(?:.*/)?[^/]*(?:seed|populate|example|sample|placeholders|swagger|openapi|postman)[^/]*|.*\.mdx?"
 )
+# A tool that a person starts, which has its own copy of a key for local use.
+BUILD_FILE = re.compile(
+    r"(?i)(?:.*/)?[^/]*(?:webpack|rollup|esbuild|codegen|gulpfile|gruntfile|vite\.config)[^/]*"
+)
+# A setting whose name says that it loosens a check.
+TRACES = re.compile(r"(?i)stack_?trace|traceback|debug")
+LOOSENS = frozenset(
+    "insecure unauthorized bypass skip ignore allow untrusted signed verify strict".split()
+)
+SHOWS = frozenset("sample samples example examples preview mock dummy fixture".split())
+ANSWERS = re.compile(
+    r"(?i)(?:\w*(?:res|resp|response|reply)|rep|ctx|c|h|context|event|this|self)(?:$|[.(])"
+)
+TOOL_FILE = re.compile(r"(?i)(?:.*/)?(?:scripts?|tools?)/.*")
 # Something in the pipeline is owned by the check of workflows.
 PIPELINE = re.compile(
     r"(?i)(?:.*/)?(?:\.github|\.circleci|\.gitlab)/.*|(?:.*/)?\.gitlab-ci\.yml"
@@ -211,6 +227,7 @@ class Look:
         self.inside = None  # the function that is looked at
         self.lines, self.accepted, self.sent = text.split("\n"), {}, {}
         self.around, self.guarded, self.main = [], False, False
+        self.loosened, self.held = False, {}
         self.collect()
 
     # Names
@@ -444,15 +461,23 @@ class Look:
             return
         if self.guarded and certainty == FOUND:
             certainty, text = CHECK, CROSS
+        if rule == "certificate-check-off":
+            if (rule, line - 1) in self.found:
+                return  # check_hostname and verify_mode belong together.
+            if self.loosened and certainty == FOUND:
+                certainty, text = CHECK, OPTIONAL
         if rule in SECRET_RULES and (
             SHOWN_FILE.fullmatch(self.path) or DEVELOPMENT_FILE.fullmatch(self.path)
         ):
             certainty, text = CHECK, SAMPLE
-        elif certainty == FOUND and SHOWN_FILE.fullmatch(self.path):
-            certainty, text = (
-                CHECK,
-                "Does this code also run for real, or is it only a sample?",
-            )
+        elif rule == "signing-key-in-code" and TOOL_FILE.fullmatch(self.path):
+            certainty, text = CHECK, SAMPLE
+        elif certainty == FOUND and (
+            SHOWN_FILE.fullmatch(self.path)
+            or rule not in SECRET_RULES
+            and (TOOL_FILE.fullmatch(self.path) or BUILD_FILE.fullmatch(self.path))
+        ):
+            certainty, text = CHECK, SHOWN
         key = rule, line
         old = self.found.get(key)
         if old is None or old.certainty == CHECK and certainty == FOUND:
@@ -470,6 +495,18 @@ class Look:
         for node in self.nodes:
             self.visit(node)
         self.settings()
+        for name, lines in self.held.items():
+            # The same field three times is a list. One result is enough, and without
+            # passwords it is mostly a list of samples.
+            known = [n for n in sorted(lines) if ("secret-value", n) in self.found]
+            if len(known) > 2:
+                for line in known[1:]:
+                    del self.found["secret-value", line]
+                key = "secret-value", known[0]
+                if secrets.meaning(name) != "login":
+                    self.found[key] = replace(
+                        self.found[key], certainty=CHECK, text=SAMPLE
+                    )
         return [*self.found.values()]
 
     def visit(self, node):
@@ -565,33 +602,47 @@ class Look:
         for node in walk(nodes):
             if isinstance(node, (Name, Attr)) and LIVE.fullmatch(node.name):
                 return True
-            if isinstance(node, Const) and node.value in ("production", "development"):
+            if isinstance(node, Const) and isinstance(node.value, str):
+                if node.value in ("production", "development") or TRACES.search(
+                    node.value
+                ):
+                    return True
+        return False
+
+    @staticmethod
+    def loosens(nodes):
+        """Whether a condition asks for a setting that says it loosens a check."""
+        for node in walk(nodes):
+            name = node.value if isinstance(node, Const) else name_of(node)
+            if isinstance(name, str) and LOOSENS & set(secrets.words(name)):
                 return True
         return False
 
     def branch(self, node):
         for item in node.first:
             self.visit(item)
-        guarded, main = self.guarded, self.main
+        guarded, main, loosened = self.guarded, self.main, self.loosened
         self.guarded = guarded or self.live(node.first)
+        self.loosened = loosened or self.loosens(node.first)
         self.main = main or any(
             isinstance(n, Name) and n.name == "__name__" for n in walk(node.first)
         )
         for path in node.paths:
             for item in path if isinstance(path, list) else [path]:
                 self.visit(item)
-        self.guarded, self.main = guarded, main
+        self.guarded, self.main, self.loosened = guarded, main, loosened
 
     def either(self, node):
-        guarded = self.guarded
+        guarded, loosened = self.guarded, self.loosened
         choice = isinstance(node, Choice)
         *first, last = (
             [node.test, Group(items=[node.yes, node.no])] if choice else node.items
         )
         self.guarded = guarded or self.live(first)
+        self.loosened = loosened or self.loosens(first)
         for item in (*first, last):
             self.visit(item)
-        self.guarded = guarded
+        self.guarded, self.loosened = guarded, loosened
 
     def decorated(self, node):
         for mark in node.decorators:
@@ -621,15 +672,22 @@ class Look:
             return  # It is looked at where the text stands.
         kind = secrets.meaning(name)
         text, stands_in = self.written(value)
-        if text is None:
+        if text is None or any(SHOWS & set(secrets.words(n)) for n in self.around):
             return
+        line = place(value)[0] or 0
+        if 0 < line <= len(self.lines) and len(self.lines[line - 1]) > 1500:
+            return  # Nobody writes such a line. It comes out of a build.
         if stands_in and kind != "signing":
             # Without a setting it is an option that the caller leaves out.
             kind = self.asked(value)
         if kind is None:
             return
         if fallback or stands_in:
-            if re.search(r"\s", text) or len(text) < 3:
+            if (
+                re.search(r"\s", text)
+                or len(text) < 3
+                or secrets.NOTHING.fullmatch(text)
+            ):
                 return
             self.add(
                 "secret-fallback",
@@ -638,10 +696,16 @@ class Look:
                 LIVE_SETTING,
             )
         elif secrets.real(text, kind if kind == "login" else "key"):
-            self.add("secret-value", value, FOUND)
+            self.held.setdefault(name, set()).add(line)
+            if secrets.COMMON.fullmatch(text):
+                self.add("secret-value", value, CHECK, SAMPLE)
+            else:
+                self.add("secret-value", value, FOUND)
         elif kind == "signing" and len(text) > 7 and not re.search(r"\s", text):
             if (
                 re.search(r"[-_0-9]", text)
+                and not re.search(r"[/:]", text)
+                and not secrets.FILLED.search(text)
                 and not text.isupper()
                 and not set(secrets.words(name)) == set(secrets.words(text))
             ):
@@ -888,6 +952,7 @@ class Look:
     def debug(self, node, detail=""):
         if (
             not self.guarded
+            and not SHOWN_FILE.fullmatch(self.path)
             and not self.test
             and not DEVELOPMENT_FILE.fullmatch(self.path)
         ):
@@ -926,7 +991,7 @@ class Look:
             or any(isinstance(a, Spread) for a in args)
             or value.get("max_age") == 0
             or content is None
-            or self.fixed(content) == ""
+            or isinstance(self.fixed(content), str)
         ):
             return
         lax = any(m.startswith(("fastapi", "starlette")) for m in self.modules.values())
@@ -953,12 +1018,14 @@ class Look:
                 self.add(
                     "star-with-credentials",
                     rows["credentials"],
-                    FOUND,
+                    CHECK,
                     STAR,
                 )
         self.plain_address(node, last, node.named)
         if last in ("json", "send", "end", "write", "render", "Response"):
-            self.trace(args)
+            # process.send() and other programs in the background are no visitors.
+            if last in ("render", "Response") or ANSWERS.match(name):
+                self.trace(args)
         if name == "errorhandler" and not self.guarded and not self.test:
             self.add(
                 "error-details-shown",
@@ -978,7 +1045,9 @@ class Look:
         if last == "cookie" and (not base or len(args) < 2):
             return
         if last == "setCookie" and not base:
-            args = args[1:]
+            # setCookie(context, name, value, options) or setCookie(name, value, options)
+            if len(args) != 3 or self.table(args[2])[0] is None:
+                args = args[1:]
         rows, more = None, True
         if len(args) == 1:
             rows, more = self.table(args[0])
@@ -995,16 +1064,21 @@ class Look:
         if (
             rows is None
             or content is None
-            or self.fixed(content) == ""
+            or isinstance(self.fixed(content), str)
             or self.fixed(rows.get("maxAge")) == 0
         ):
             return
+        if re.fullmatch(r"(?:this\.)?ctx\.cookies", base):
+            # Koa sets HttpOnly itself, and Secure on a secure connection.
+            rows = {"httpOnly": CHOSEN, "secure": CHOSEN, **rows}
         self.cookie(node, key, rows, more)
 
     def cookie(self, node, key, rows, more):
         text = self.fixed(key)
-        text = text if isinstance(text, str) else name_of(key) or ""
-        found = set(secrets.words(text))
+        known = isinstance(text, str)
+        found = set(secrets.words(text if known else name_of(key) or ""))
+        if not known and not found & {"cookie", "name", "key"}:
+            return
         if not found & SESSION or found & {"csrf", "xsrf", "theme"} or self.test:
             return
         rows = {
@@ -1066,7 +1140,7 @@ class Look:
                     self.add(
                         "star-with-credentials",
                         rows["origin"],
-                        FOUND,
+                        CHECK,
                         STAR,
                     )
         lower = {k.lower(): v for k, v in rows.items()}
@@ -1108,7 +1182,7 @@ class Look:
             self.add(
                 "star-with-credentials",
                 value,
-                FOUND,
+                CHECK,
                 STAR,
             )
         elif (
@@ -1460,8 +1534,12 @@ class Look:
                 "Secure is not set.",
                 COOKIE_API["Secure"],
             )
-        elif name in ("WTF_CSRF_ENABLED", "WTF_CSRF_CHECK_DEFAULT"):
+        elif name == "WTF_CSRF_ENABLED":
             self.add("no-cross-site-protection", target)
+        elif name == "WTF_CSRF_CHECK_DEFAULT":
+            # The program may choose itself which requests it checks.
+            if not any(c.endswith(".protect") for c in self.called):
+                self.add("no-cross-site-protection", target)
 
     def attribute(self, node):
         base = node.base
@@ -1575,6 +1653,8 @@ class Look:
             ):
                 found.pop()
             if tuple(found[-1:]) in DRAWN or tuple(found[-2:]) in DRAWN:
+                if self.once(("marker", name), lambda n=name: self.marker(n)):
+                    return
                 if found == ["session", "id"] or found[-1] in ("salt", "nonce", "pin"):
                     self.add(
                         "weak-random",
@@ -1585,6 +1665,29 @@ class Look:
                 else:
                     self.add("weak-random", node, FOUND)
                 return
+
+    def marker(self, name):
+        """Whether a name only tells the newest request of a page from older ones."""
+        uses = kept = compared = 0
+        for node in self.all:
+            if isinstance(node, Name) and node.name == name:
+                uses += 1
+            elif isinstance(node, Compare):
+                compared += sum(
+                    isinstance(i, Name) and i.name == name for i in node.items
+                )
+            elif isinstance(node, Assign):
+                target, value = node.target, node.value
+                kept += isinstance(target, Name) and target.name == name
+                if isinstance(value, Name) and value.name == name:
+                    base = getattr(target, "base", None)
+                    kept += (
+                        isinstance(base, Name)
+                        and base.name == "this"
+                        or isinstance(target, Attr)
+                        and target.name == "current"
+                    )
+        return compared > 0 and uses == kept + compared
 
     # Error details
 
@@ -1685,6 +1788,8 @@ def texts(text, path=""):
             continue  # The settings of a Firebase web app are meant to be public.
         if kind == "json-web-token" and shown:
             continue
+        if kind == "json-web-token" and test:
+            continue
         question = "Is this token or key real, and does it still work?"
         if kind == "google-api-key":
             question = "May this key be public, as in a browser app, and is it limited?"
@@ -1693,8 +1798,13 @@ def texts(text, path=""):
     if TEST_FILE.fullmatch(path) or PIPELINE.fullmatch(path):
         return
     unsure = (
-        shown or DEVELOPMENT_FILE.fullmatch(path) or DEVELOPMENT_ENV.fullmatch(path)
+        shown
+        or DEVELOPMENT_FILE.fullmatch(path)
+        or DEVELOPMENT_ENV.fullmatch(path)
+        or DEVELOPMENT_FOLDER.search(path)
     )
+    # A search key of Algolia is public, and its name does not say so.
+    unsure = unsure or "algolia" in text.lower()
     for offset, sure in secrets.pairs(path, text):
         if bisect_right(starts, offset) not in known:
             sure = sure and not unsure

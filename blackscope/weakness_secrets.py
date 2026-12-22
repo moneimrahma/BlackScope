@@ -77,6 +77,13 @@ SAMPLE = re.compile(
     r"\$\{|\{\{|%\(|%s|<[^>]*>|process\.env|environ|lorem|(?:^|[^a-z])(?:test|demo)(?:$|[^a-z])|"
     r"not.?(?:a.?)?(?:real|secret|secure)|(.)\1{6,}|0{6,}"
 )
+# A name for a text that a form shows in an empty field.
+SHOWN = re.compile(r"(?i)holder|example|sample|dummy|mock|testing|test_")
+# A text that says that nothing belongs here, or that a build fills in.
+NOTHING = re.compile(
+    r"(?i)true|false|none|null|un-?used|not[-_ ]?(?:used|needed|required)"
+)
+FILLED = re.compile(r"(?i)dummy|mock|fake|build|example|placeholder")
 # Keys that are meant for the browser, and test keys of a payment service.
 PUBLIC = re.compile(
     r"phc_|pk_|pk\.|pub_|sb_publishable_|sk_test_|rk_test_|price_|prod_|cus_"
@@ -89,6 +96,8 @@ LOCAL = re.compile(
     r"(?i)localhost|127\.[0-9.]+|0\.0\.0\.0|\[?::1\]?|host\.docker\.internal|"
     r"(?:.*\.)?(?:example|test|invalid|local|localhost)|(?:.*\.)?example\.(?:com|org|net)"
 )
+# The usual first choice, which is mostly a default that a person replaces.
+COMMON = re.compile(r"(?i)pass(?:word|w0rd)?[0-9]{0,6}[!.@#$*]{0,3}")
 # What the last words of a name say about its value.
 LOGIN = {("password",), ("passwd",), ("pwd",), ("passphrase",), ("passcode",)}
 KEYS = {
@@ -113,7 +122,12 @@ SIGNS = {
 ENDINGS = frozenset(
     "default fallback hmac value dev prod production local str string text raw plain".split()
 )
-OPEN = frozenset("website public publishable anon anonymous csrf xsrf site pub".split())
+OPEN = frozenset(
+    "website public publishable anon anonymous csrf xsrf site pub challenge version page "
+    "cursor redacted masked blank".split()
+)
+# rootPasswordSecretKey: the name of a field in a secret that is kept elsewhere.
+NAMED_ELSEWHERE = frozenset("existing password user username id key".split())
 SERVER_ONLY = frozenset(
     "openai anthropic gemini groq mistral cohere openrouter replicate resend sendgrid "
     "mailgun postmark twilio deepseek perplexity elevenlabs".split()
@@ -136,6 +150,8 @@ def meaning(name):
     if not found or OPEN & set(found):
         return None
     last, pair = tuple(found[-1:]), tuple(found[-2:])
+    if pair == ("secret", "key") and set(found[-3:-2]) & NAMED_ELSEWHERE:
+        return None
     if pair in SIGNS:
         return "signing"
     if last in LOGIN:
@@ -167,6 +183,10 @@ def real(text, kind):
         return False  # formats says more about it.
     digits, letters = re.search("[0-9]", text), re.search("[A-Za-z]", text)
     if kind == "login":
+        if re.fullmatch(
+            r"[\w.+-]+@[\w-]+\.[a-z]+|[0-9a-f]{8}(?:-[0-9a-f]{4,12}){4}", text
+        ):
+            return False
         if re.fullmatch(r"[a-z]+(?:[_.-][a-z0-9]+)*|[A-Za-z]+", text):
             return False
         return bool(letters and (digits or re.search(r"[!@#$%^&*?]", text)))
@@ -201,7 +221,9 @@ def formats(text):
     for match in PRIVATE.finditer(text):
         if BODY.match(text, match.end()):
             if not sample(text[match.end() : match.end() + 60]):
-                yield match.start(), "private-key", True
+                named = text[max(0, match.start() - 80) : match.start()]
+                named = re.split(r"\n(?=.*\w)", named)[-1]
+                yield match.start(), "private-key", not SHOWN.search(named)
 
 
 def _line(line):
@@ -214,7 +236,11 @@ def _line(line):
         sure = True
         if kind == "json-web-token":
             told = payload(value)
-            if told.get("iss") == "supabase-demo" or told.get("role") == "anon":
+            if (
+                told.get("iss") == "supabase-demo"
+                or told.get("role") == "anon"
+                or told.get("sub") == "1234567890"
+            ):
                 continue
             if told.get("role") == "service_role":
                 kind = "supabase-service-role-key"
@@ -234,6 +260,8 @@ def _line(line):
             and "[" not in host
         ):
             continue
+        if password.startswith("$"):
+            continue
         if not sample(password) and len(password) > 3 and password != match["user"]:
             yield match.start(), "address-with-password", True
 
@@ -244,7 +272,7 @@ def exposed(name):
     if not match:
         return False
     inner = words(match[1])
-    if OPEN & set(inner):
+    if (OPEN | {"demo"}) & set(inner):
         return False
     pairs = set(zip(inner, inner[1:], strict=False))
     return (
@@ -323,10 +351,11 @@ def _named(name, value):
     if kind is None or READS.search(value):
         return None
     if real(value, "login" if kind == "login" else "key"):
-        return True
+        return not COMMON.fullmatch(value)
     if kind == "signing" and len(value) > 11 and not re.search(r"\s", value):
         if (
             re.search("[-_][^-_]+[-_]", value)
+            and not FILLED.search(value)
             and not value.isupper()
             and not re.search(r"[/.:]|(?i:unused|not.?used)", value)
         ):

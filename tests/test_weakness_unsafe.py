@@ -24,6 +24,7 @@ VALUES = {
     "PASSWORD": PASSWORD,
     "AWS": AWS,
     "SAMPLE": "your-password" + "-here",
+    "LOGIN": "amy@" + "shop-host.net",
     "FIELD": "current-" + "password",
 }
 STRIPE = "sk_" + "live_" + "4fQ9sVb2Lk8Rz1Xw7Tn3"
@@ -112,9 +113,39 @@ class Secrets(Case):
             (".env.example", "JWT_SECRET=@RANDOM@"),
             ("package-lock.json", '{"token": "@RANDOM@"}'),
             ("tests/app.test.ts", 'const password = "@PASSWORD@";'),
+            ("e2e_tests/a.yml", "password: @PASSWORD@"),
+            ("app.ts", 'const PreviewProps = { apiKey: "@RANDOM@" };'),
+            ("app.ts", 'const REDACTED_TOKEN = "@RANDOM@";'),
+            ("app.ts", "x();" * 400 + 'const o = { token: "@RANDOM@" };'),
+            ("app.ts", 'const AUTH_PASSWORD = "@LOGIN@";'),
+            ("app.ts", 'f("git push https://bot:$KEY@code.shop-host.net/x");'),
+            ("tokenFixtures.ts", 'const token = "@RANDOM@";'),
+            ("values.yaml", "rootPasswordSecretKey: store-root-password"),
+            ("a.py", 'class Q(BaseSettings):\n    include_secret: str = "false"'),
+            ("app.ts", 'const APPS_CHALLENGE_TOKEN = "@RANDOM@";'),
+            (
+                "app.ts",
+                'const o = { "move-auth-secret": "scripts/move-auth-secret.ts" };',
+            ),
         ):
             with self.subTest(path=path, text=text):
                 self.silent(text, path)
+
+    def test_a_common_first_password_is_a_question(self):
+        self.one('const o = { password: "Password12!" };', "secret.value", "check")
+        self.one("password: Password12!", "secret.value", "check", "a.yml")
+
+    def test_a_list_of_samples_is_one_question(self):
+        rows = "".join(
+            f'  {{ code: {i}, secret: "{RANDOM[i:]}" }},\n' for i in range(1, 5)
+        )
+        self.one(f"const orders = [\n{rows}];", "secret.value", "check", line=2)
+
+    def test_a_list_of_accounts_is_one_result(self):
+        rows = "".join(
+            f'    "u{i}": {{"password": "{PASSWORD}{i}"}},\n' for i in range(4)
+        )
+        self.one(f"USERS = {{\n{rows}}}", "secret.value", path="a.py", line=2)
 
     def test_formats(self):
         for text, api in (
@@ -149,6 +180,15 @@ class Secrets(Case):
         begin, body = "-----BEGIN PRIVATE" + " KEY-----", "MIIEvQIBADANBgkqhkiG9w0" * 4
         self.one(f"{begin}\n{body}\n", "secret.private-key", path="deploy/server.pem")
         self.silent(f'x.startsWith("{begin}")')
+
+    def test_a_private_key_that_a_form_shows_is_a_question(self):
+        begin, body = "-----BEGIN PRIVATE" + " KEY-----", "MIIEvQIBADANBgkqhkiG9w0" * 4
+        text = f'const keyPlaceholder =\n  "{begin}\\n{body}";'
+        self.one(text, "secret.private-key", "check")
+
+    def test_a_key_in_a_tool_is_a_question(self):
+        text = 'import jwt from "jsonwebtoken";\njwt.sign(x, "abc");'
+        self.one(text, "secret.signing-key", "check", "scripts/record.ts")
 
     def test_a_key_that_signs_counts_whatever_it_says(self):
         for path, text in (
@@ -259,6 +299,20 @@ class Settings(Case):
             "check",
         )
 
+    def test_a_choice_that_says_that_it_loosens_the_check(self):
+        for path, text in (
+            ("a.ts", "f(o.allowSelfSigned ? { rejectUnauthorized: false } : {});"),
+            ("a.ts", "if (o.insecure) f({ rejectUnauthorized: false });"),
+            ("codegen.ts", 'process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";'),
+        ):
+            with self.subTest(text=text):
+                self.one(text, "tls.certificate-check", "check", path)
+        self.one(
+            "f(o.tls ? { rejectUnauthorized: false } : {});", "tls.certificate-check"
+        )
+        both = "import ssl\nc.check_hostname = False\nc.verify_mode = ssl.CERT_NONE"
+        self.one(both, "tls.certificate-check", path="a.py", line=2)
+
     def test_a_password_over_plain_http(self):
         call = 'fetch("http://{}/login", {{ headers: {{ Authorization: t }} }});'
         self.one(call.format("api.shop-host.net"), "http.credentials")
@@ -305,8 +359,24 @@ class Settings(Case):
         self.silent('res.cookie("session", t, { httpOnly: true, ...rest });')
         self.silent('res.cookie("session", t, options);')
         self.silent('res.cookie("theme", "dark");')
+        self.silent('res.cookie("token_state", "active");')
+        self.silent('ctx.cookies.set("session", t, { sameSite: "lax" });')
+        self.one(
+            'ctx.cookies.set("session", t, { sameSite: "lax", httpOnly: false });',
+            "cookie.httpOnly",
+        )
+        self.silent("r.set_cookie(token, value)", "a.py")
         self.silent('res.cookie("session", "", { maxAge: 0 });')
         self.silent('r.set_cookie("session", t, **options)', "a.py")
+        self.silent(f'setCookie("session", t, {{ {safe} }});')
+        self.silent(f'setCookie(c, "session", t, {{ {safe} }});')
+        self.one('setCookie("session", t, { secure: true });', "cookie.httpOnly")
+        self.one('setCookie(c, "session", t);', "cookie.httpOnly")
+
+    def test_a_program_that_chooses_which_requests_it_checks(self):
+        off = 'app.config["WTF_CSRF_CHECK_DEFAULT"] = False\n'
+        self.one(off, "csrf", path="a.py")
+        self.silent(off + "def check():\n    csrf.protect()", "a.py")
 
     def test_any_origin_with_cookies(self):
         self.one("cors({ origin: true, credentials: true });", "cors.any-origin")
@@ -314,7 +384,7 @@ class Settings(Case):
             "cors({ origin: (o, done) => done(null, true), credentials: true });",
             "cors.any-origin",
         )
-        self.one('cors({ origin: "*", credentials: true });', "cors.star")
+        self.one('cors({ origin: "*", credentials: true });', "cors.star", "check")
         self.one(
             'app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True)',
             "cors.any-origin",
@@ -328,6 +398,13 @@ class Settings(Case):
         self.silent(
             "cors({ origin: (o, done) => done(null, allowed.has(o)), credentials: true });"
         )
+
+    def test_a_random_number_that_only_marks_the_newest_request(self):
+        draw = "const loadToken = Math.random().toString(36);\n"
+        keep = "this.newest = loadToken;\n"
+        self.silent(draw + keep + "if (this.newest === loadToken) show();")
+        self.one(draw + keep + "send(loadToken);", "random")
+        self.one(draw + "user.reset = loadToken;", "random")
 
     def test_weak_random(self):
         for path, text in (
@@ -374,6 +451,7 @@ class Settings(Case):
     def test_stack_traces(self):
         self.one("res.status(500).json({ stack: err.stack });", "error.stack")
         self.silent("console.error(err.stack);")
+        self.silent("process.send({ stack: err.stack });")
         self.silent(
             'res.json({ stack: process.env.NODE_ENV === "production" ? null : err.stack });'
         )
