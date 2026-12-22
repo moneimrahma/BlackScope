@@ -188,7 +188,7 @@ unless that version breaks something. Reasons for caution:
 **The held-out set is now public.** Later runs on it are regression checks, not
 blind evaluation. A new claim about unseen findings needs a new set.
 
-**Regression check on the 0.3 candidate**, commit `f23c2821ee34f3b2309d93fc35dee4d8d17f608a`,
+**Regression check on the 0.3 candidate**, commit `e657db69c75ec63771095db7765cafbf216e5b78`,
 run on 2026-12-22 with scorer 2 and adapter 2. It is not blind. There were no misses in
 either set, and every score equals the scorer 2 result above. No process or connection
 was seen in 10/10 development and 13/13 held-out scenarios. An earlier candidate,
@@ -252,6 +252,8 @@ except in the row for permission and files, where the tests were not broken agai
 | Wrong evidence checks or source claim labels in Markdown | `test_saved_examples_are_what_the_command_writes_now` |
 | Suspected duplicates missing from Markdown | `test_markdown_lists_suspected_duplicates_until_decided` |
 | SARIF results without a location that differ only in other details. An earlier candidate merged some of them, and both sets still passed. | `test_results_without_a_location_need_equal_details` |
+| The same results when a position in a list, such as `index`, stands for another entry in the next scan. Scores were the same before this was compared. | `test_a_position_counts_as_what_its_run_lists_there` |
+| An item ID that lets someone check a guess about text no output shows. Scores were the same before this was fixed. | `test_an_item_id_does_not_confirm_a_guess` |
 | Ruling 12: items once listed apart stay apart | `test_native_separated_items_stay_separate`, for shared categories and moved results. `test_items_apart_stay_apart_despite_a_later_partial_fingerprint`, for a shared partial fingerprint. |
 | Ruling 13: one fingerprint at two places | `test_one_fingerprint_twice_in_a_run_is_suspected` |
 | Ruling 14: confirming must name evidence | `test_action_requirements_and_atomic_groups` |
