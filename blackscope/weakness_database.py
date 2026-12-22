@@ -153,15 +153,18 @@ def statements(parts):
 
 
 DISABLES = re.compile(r"(?i)\bdisable\b")
-VISITORS = frozenset(("anon", "authenticated"))
+# Rights of "public" hold for everyone and stay when anon or authenticated lose theirs.
+VISITORS = frozenset(("anon", "authenticated", "public"))
+# Supabase gives rights to anon and authenticated by name, and none to "public".
+USUAL = frozenset(("public",))
 
 
 @dataclass(slots=True)
 class Table:
     place: tuple
     secured: bool = False
-    unread: frozenset = frozenset()  # roles that may not read it
-    kept_from: frozenset = frozenset()  # roles that may do nothing with it
+    unread: frozenset = USUAL  # roles that may not read it
+    kept_from: frozenset = USUAL  # roles that may do nothing with it
     dropped: bool = False
     switched_off: tuple | None = None
     policies: dict = field(default_factory=dict)
@@ -185,8 +188,8 @@ class View:
     sources: set
     invoker: bool
     stored: bool = False
-    unread: frozenset = frozenset()  # roles that may not read it
-    kept_from: frozenset = frozenset()  # roles that may do nothing with it
+    unread: frozenset = USUAL  # roles that may not read it
+    kept_from: frozenset = USUAL  # roles that may do nothing with it
 
 
 class Database:
@@ -297,7 +300,7 @@ class Database:
             table = self.tables.get(name)
             if table is None or table.dropped:
                 if index < len(parts):
-                    closed = self.closed.get(name.partition(".")[0], frozenset())
+                    closed = self.closed.get(name.partition(".")[0], USUAL)
                     self.tables[name] = Table(
                         self.at(parts[0]),
                         secured=self.automatic,
@@ -427,10 +430,9 @@ class Database:
             return
         if not word or "for" in head and "postgres" not in head[head.index("for") :]:
             return
+        roles = VISITORS & set(parts[max(i for i, w in enumerate(parts) if w == end) :])
         if "schema" not in head:
             # Rights for all schemas add to those of one schema.
-            named = set(parts[max(i for i, w in enumerate(parts) if w == end) :])
-            roles = VISITORS if "public" in named else VISITORS & named
             both = self.opened | roles
             self.opened = both if word == "grant" else self.opened - roles
             return
@@ -438,7 +440,7 @@ class Database:
         if "for" in names:
             names = names[: names.index("for")]
         for name in set(names) - {","}:
-            old, roles = self.closed.get(name, frozenset()), VISITORS & set(parts)
+            old = self.closed.get(name, USUAL)
             self.closed[name] = old | roles if word == "revoke" else old - roles
 
     def _alter_table(self, parts, index):
@@ -498,8 +500,7 @@ class Database:
         if "on" not in parts or word not in parts:
             return
         named = {str(t) for t in parts[len(parts) - parts[::-1].index(word) :]}
-        # What anon was given by name stays when "public" loses its rights.
-        roles = VISITORS if "public" in named and not taken else VISITORS & named
+        roles = VISITORS & named
         on = parts.index("on") + 1
         some = "(" in parts[:on]  # rights to single columns
         if some and taken:
