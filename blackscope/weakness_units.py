@@ -140,6 +140,12 @@ REFUSES = re.compile(
 BEHIND_HOST = frozenset(("searchParams", "pathname", "search", "hash"))
 PAGE = frozenset(("window", "document", "location", "globalThis"))
 PLACES = HOSTED | {"path-traversal"}
+# Labels: a path had its .. worked out, and it begins with a folder. Only together they
+# say that it is in the folder, because /srv/files/../../etc begins with /srv/files.
+WORKED_OUT = "no dots left"
+BEGINS = "begins with a folder"
+# A label: this is no text, so it is no address and no path. What is in it can be one.
+LISTED = "no text"
 # What only writes the same thing in another way.
 SAME = frozenset(
     "lower upper strip casefold rstrip toLowerCase toUpperCase trim as_posix resolve "
@@ -267,6 +273,8 @@ def read(value, key):
             continue
         if not at and FIELDS in clean:
             clean -= {FIELDS}
+        if not at and LISTED in clean:
+            clean -= {LISTED, *PLACES}
         if not at and HANDLED in clean and key.isidentifier():
             continue  # nobody knows what a library keeps in a field of its object
         if at and at[0] == NAMES:
@@ -659,14 +667,22 @@ class Body:
         if isinstance(node, Call) and len(self.unit.sites) > before:
             self.checked(node)
 
+    def joined(self, node):
+        """The parts of four + six, which a function gets as one list."""
+        if self.builder.language == "python" and isinstance(node, Join):
+            return node.items
+        return (node,)
+
     def checked(self, node):
         """A call whose result nobody takes may refuse a bad argument itself."""
         number = self.sites.get(id(node))
         if number is None:
             return
         for index, item in (*enumerate(node.args), *node.named.items()):
-            if self.key(item):
-                self.label(item, frozenset((("done", self.unit.id, number, index),)))
+            for part in self.joined(item):
+                if self.key(part):
+                    label = "done", self.unit.id, number, index
+                    self.label(part, frozenset((label,)))
         if VERIFIES.search((dotted(node.func) or "").rpartition(".")[2]):
             self.vouched()
         if dotted(node.func) in ENDS.get(self.builder.language, ()):
@@ -1007,6 +1023,7 @@ class Body:
             if number < len(tests) and len(node.paths) - len(tests) in (0, 1):
                 self.env = dict(start)
                 self.assume(tests[number], True)
+                left = len(self.exits), self.thrown
                 self.statements(path)
                 signed = SIGNED + " "
                 if self.env and signed in self.env and signed not in start:
@@ -1015,6 +1032,9 @@ class Body:
                         inside, self.env = self.env, start
                         self.vouched()
                         start, self.env = self.env, inside
+                if (len(self.exits), self.thrown) > left:
+                    if self.settings(tests[number]):  # if not LOCAL: refuse(url)
+                        start = self.believed(start, self.env)
                 ends.append(self.env)
                 self.env = start
                 self.assume(tests[number], False)
@@ -1030,6 +1050,19 @@ class Body:
             if node.complete and len(node.paths) == len(tests):
                 self.env = None
         self.env = self.met(self.env, *ends)
+
+    @staticmethod
+    def believed(before, after):
+        """Whoever runs the server can switch a check off. It counts all the same."""
+
+        def bare(value):
+            return {entry[:5] for entry in value}
+
+        kept = dict(before)
+        for name, value in before.items() if after else ():
+            if name in after and bare(value) == bare(after[name]):
+                kept[name] = after[name]
+        return kept
 
     @staticmethod
     def test(node):
@@ -1180,7 +1213,8 @@ class Body:
             if holds and VERIFIES.search(name):
                 self.vouched()
             for index, item in (*enumerate(node.args), *node.named.items()):
-                self.label(item, self.tested(number, index, holds))
+                for part in self.joined(item):
+                    self.label(part, self.tested(number, index, holds))
                 for key, inner in self.fields(item):
                     self.label(inner, self.tested(number, (index, key), holds))
             if isinstance(node.func, Attr):
@@ -1256,7 +1290,7 @@ class Body:
                 if ".." in constants(known[0]):
                     self.label(right, frozenset(("path-traversal",)))
             elif holds and isinstance(right, Attr) and right.name == "parents":
-                self.label(right.base, frozenset(("path-traversal",)))
+                self.label(right.base, frozenset((BEGINS,)))
             elif holds and not constants(known[0]) and self.apart(*known):
                 self.label(left, frozenset(("*",)))
                 self.about_host(left)
@@ -1292,8 +1326,9 @@ class Body:
     def in_folder(self, node):
         """commonpath([folder, place]) == folder: the place is in the folder."""
         if (dotted(node.func) or "").rpartition(".")[2] == "commonpath" and node.args:
+            labels = self.tested(self.sites[id(node)], 0, True)
             for item in getattr(node.args[0], "items", ()):
-                self.label(item, frozenset(("path-traversal",)))
+                self.label(item, labels)
 
     def type_of(self, node, value, holds):
         """typeof x === "string": then it is no object, and a number is harmless."""

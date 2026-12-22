@@ -4,9 +4,14 @@ import re
 
 from .weakness_units import (
     AHEAD,
+    BEGINS,
     EVERY,
+    HOSTED,
+    LISTED,
     NAMES,
     NOTHING,
+    PLACES,
+    WORKED_OUT,
     entry,
     more_than_dots,
     own_path,
@@ -410,11 +415,15 @@ def looked(flow, unit, site, argument, holds, depth):
 
 def of_kind(flow, unit, site, argument, holds, depth):
     """isinstance(x, Link): what a visitor sends is only text, numbers, lists of them."""
-    if argument != 0 or not holds or len(site.args) < 2:
+    if argument != 0 or len(site.args) < 2:
         return NOTHING
     kinds = flow.solve(unit, site.args[1][0], depth + 1)
     names = {e[1][1].rpartition(".")[2] if e[1][0] == "name" else "" for e in kinds}
-    if not kinds or not names.isdisjoint(SENT) or any(e[2] for e in kinds):
+    if not kinds or any(e[2] for e in kinds):
+        return NOTHING
+    if holds != ("str" in names) and names <= SENT:
+        return PLACES | {LISTED}
+    if not holds or not names.isdisjoint(SENT):
         return NOTHING
     return EVERYTHING
 
@@ -461,7 +470,7 @@ def begins(flow, unit, site, argument, holds, depth):
     given = {**given, **flow.inside(given)}
     texts = [i[1][1] for i in given if i[1][0] == "const" and isinstance(i[1][1], str)]
     if not holds:
-        if {"..", "../", "/"} & {*texts}:
+        if {"..", "../"} & {*texts}:
             return frozenset(("path-traversal",))
         return frozenset(("does not begin with //",)) if "//" in texts else NOTHING
     if any(i[1][0] == "input" for i in given):
@@ -470,7 +479,22 @@ def begins(flow, unit, site, argument, holds, depth):
         return frozenset(("begins with /",))
     if any(re.match(r"(?:https?:?/?/?|//)[^/?#]*$", text) for text in texts):
         return NOTHING  # https://a.example.evil.example/ begins like that, too
-    return frozenset(("path-traversal", "ssrf", "open-redirect"))
+    return HOSTED | in_folder(flow, flow.solve(unit, flow.object(site), depth + 1))
+
+
+def in_folder(flow, value):
+    """/srv/files/../secret begins with /srv/files, so .. has to be worked out first."""
+    raw = any(e[1][0] in ("input", "param") and WORKED_OUT not in e[5] for e in value)
+    return frozenset((BEGINS,)) if raw else FILES
+
+
+def shared(flow, unit, site, argument, holds, depth):
+    """os.path.commonpath([FOLDER, path]) == FOLDER, path.is_relative_to(FOLDER)"""
+    if not holds or argument not in (0, -1):
+        return NOTHING
+    value = flow.object(site) if argument else site.args[0][0]
+    value = flow.solve(unit, value, depth + 1)
+    return in_folder(flow, value if argument else flow.inside(value))
 
 
 def routed(flow, unit, site, argument, holds, depth):
@@ -521,6 +545,8 @@ SPECIAL = {
 PROOFS = {
     "*.get": looked,
     "isinstance": of_kind,
+    **dict.fromkeys(("os.path.commonpath", "posixpath.commonpath"), shared),
+    "*.is_relative_to": shared,
     "*.allowed_methods": routed,
     "*.startswith": begins,
     "re.fullmatch": matched(1, True),

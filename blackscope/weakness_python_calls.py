@@ -13,6 +13,7 @@ from .weakness_rules import (
     Guard,
     Sink,
 )
+from .weakness_units import WORKED_OUT
 
 SQL = "Input becomes part of the text of an SQL command"
 QUERY = "Input chooses the operators of a database query"
@@ -507,6 +508,13 @@ CLEANERS = {
     **dict.fromkeys(
         ("werkzeug.utils.secure_filename", "os.path.basename"), Clean(FILES)
     ),
+    **dict.fromkeys(
+        (
+            *(f"os.path.{n}" for n in ("realpath", "abspath", "normpath")),
+            *("posixpath.normpath", "posixpath.realpath", "*.resolve"),
+        ),
+        Clean(frozenset((WORKED_OUT,))),
+    ),
     **dict.fromkeys(("flask.url_for", "django.urls.reverse"), Clean(WEB)),
     **dict.fromkeys(
         (
@@ -517,7 +525,6 @@ CLEANERS = {
     ),
 }
 GUARDS = {
-    "*.is_relative_to": Guard(FILES, -1),
     **dict.fromkeys(
         ("*.isdigit", "*.isalnum", "*.isdecimal", "*.isnumeric", "*.isidentifier"),
         Guard(arg=-1),

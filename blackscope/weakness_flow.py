@@ -36,6 +36,7 @@ from .weakness_rules import (
     Source,
 )
 from .weakness_units import (
+    BEGINS,
     EVERY,
     FIELDS,
     HANDLED,
@@ -47,6 +48,7 @@ from .weakness_units import (
     SIGNED,
     UNKNOWN,
     WITHIN,
+    WORKED_OUT,
     cleaned,
     entry,
 )
@@ -2156,6 +2158,8 @@ class Flow:
         if sink.rule in clean or "*" in clean:
             return
         if sink.part == WHOLE and "text" in clean:
+            return
+        if sink.rule == "path-traversal" and clean >= {BEGINS, WORKED_OUT}:
             return
         if sink.part in (TEXT, HOST) and HANDLED in clean:
             return
