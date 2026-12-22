@@ -1005,7 +1005,10 @@ func f(x bool) {
     def test_a_method_counts_where_something_can_call_it(self):
         for call, more in (
             ("", ""),
+            ("another := newPlan(4096); another.weaken()", ""),
             ("p.weaken()", "o"),
+            ("p.inside()", "o"),
+            ("once.Do(p.inside)", "o"),
             ("once.Do(p.weaken)", "o"),
             ("change := p.weaken; change()", "o"),
             ("other.weaken()", "o"),
@@ -1015,6 +1018,7 @@ func f(x bool) {
 type plan struct {{ bits int }}
 func newPlan(bits int) *plan {{ p := &plan{{}}; p.bits = bits; return p }}
 func (p *plan) weaken() {{ p.bits = 1024 }}
+func (p *plan) inside() {{ func() {{ p.bits = 1024 }}() }}
 func f() {{
 	p := newPlan(3072)
 	{call}
@@ -1136,9 +1140,13 @@ func f(x bool) {
 	sizes = append(sizes, 4096)
 	rsa.GenerateKey(rand.Reader, sizes[3]) //= RSA qo ?
 	sizes = []int{3072}
-	if x { sizes = []int{4096, 1024} }
-	sizes = append(sizes, 2048)
-	rsa.GenerateKey(rand.Reader, sizes[1]) //= RSA qo ?
+	if x { sizes = []int{1024} }
+	sizes = append(sizes, 4096)
+	rsa.GenerateKey(rand.Reader, sizes[0]) //= RSA qo ?
+	sizes = []int{1024}
+	if x { sizes = []int{3072} }
+	sizes = append(sizes, 4096)
+	rsa.GenerateKey(rand.Reader, sizes[0]) //= RSA qo ?
 	suites := []uint16{tls.TLS_AES_128_GCM_SHA256}
 	if x { suites = append(suites, other) }
 	server.TLSConfig.CipherSuites = append(suites, tls.TLS_AES_256_GCM_SHA384) //= unknown u exchange

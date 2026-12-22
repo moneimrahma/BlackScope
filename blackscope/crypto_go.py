@@ -112,7 +112,7 @@ class Following(Flow):
         self.handlers |= {Address: self._address, Followed: self._followed}
         self.reader = reader
         self.groups = set()
-        self.checking, self.inside, self.callee = set(), None, None
+        self.checking, self.inside = set(), None
         self.made_at, self.originals, self.escaping = {}, {}, set()
         self.pointers, self.addressed, self.shared = set(), set(), set()
 
@@ -125,10 +125,9 @@ class Following(Flow):
         return visible(super()._name(node))
 
     def _attribute(self, node):
-        called = node is self.callee
         value = visible(super()._attribute(node))
-        if not called and node.name not in self.blind:
-            # once.Do(p.setup) can call the method at any time.
+        if node.name not in self.blind:
+            # A call, or something like once.Do(p.setup), which can call it at any time.
             if any(id(o.node) in self.reader.methods for o in functions(value)):
                 self.blind.add(node.name)
                 self.again = True
@@ -241,9 +240,15 @@ class Following(Flow):
         if isinstance(item, Object) and item.of and item not in self.addressed:
             own = own and self.form(item) not in self.reader.layouts
             if item.name == item.maker.node.receiver:
-                method = self.reader.methods.get(id(item.maker.node))
-                own = own and (item.maker.outside or method in self.blind)
+                own = own and self.is_called(item.maker)
         super()._member(item, name, value, alone, own)
+
+    def _outside(self):
+        return self.is_called(self.current) or super()._outside()
+
+    def is_called(self, local):
+        """Whether something in the file can call this method."""
+        return local.outside or self.reader.methods.get(id(local.node)) in self.blind
 
     def _publish(self, value, depth=0):
         self.steps += len(options(value)) // 8
@@ -359,7 +364,6 @@ class Following(Flow):
                 waiting |= leaves(self._read(item, name))
 
     def _call(self, node):
-        self.callee = node.func
         return visible(super()._call(node))
 
     def _field(self, base, name, node):
