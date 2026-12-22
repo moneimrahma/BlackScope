@@ -2548,10 +2548,16 @@ export async function createRouter(options) {
 import express from "express";
 const app = express();
 app.delete("/invoices/:id", requireAuth, async (req, res) => res.json(await prisma.invoice.delete({ where: { id: req.params.id, userId: req.user.id } })));
-##### a list that everybody may see, and a record that a new one points to|O
+##### a list that everybody may see, and a record that a new one points to|O?
+=== models.py
+class Invoice(db.Model):
+    user_id = db.Column(db.ForeignKey("user.id"))
+class Line(db.Model):
+    invoice_id = db.Column(db.ForeignKey("invoice.id"))
 === app.py
 from flask import Flask, render_template, request
 from flask_login import login_required, current_user
+from .models import Invoice, Line
 app = Flask(__name__)
 @app.get("/invoices")
 @login_required
