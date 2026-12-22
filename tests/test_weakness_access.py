@@ -80,17 +80,20 @@ class Apps(unittest.TestCase):
             self.assertLess(time.process_time() - began, 5)
 
     def test_what_is_too_deep_is_said(self):
-        steps = "".join(
-            f"async function f{i}(a) {{ await f{i + 1}(a); }}\n" for i in range(12)
-        )
-        text = (
-            "const app = require('express')();\n" + steps + "async function f12(a) "
-            "{ await prisma.note.delete({ where: { id: a } }); }\n"
-            "app.delete('/n/:id', async (req, res) => { await f0(req.params.id); });\n"
-        )
-        app = project({"a.js": text})
-        self.assertEqual([*weakness_access.connect(app)], [])
-        self.assertEqual(app.access.partly, {"a.js"})
+        for count, results, partly in ((12, 1, set()), (30, 0, {"a.js"})):
+            steps = "".join(
+                f"async function f{i}(a) {{ await f{i + 1}(a); }}\n"
+                for i in range(count)
+            )
+            text = (
+                f"const app = require('express')();\n{steps}async function f{count}(a) "
+                "{ await prisma.note.delete({ where: { id: a } }); }\n"
+                "app.delete('/n/:id', async (req, res) => { await f0(req.params.id); });\n"
+            )
+            app = project({"a.js": text})
+            with self.subTest(count):
+                self.assertEqual(len([*weakness_access.connect(app)]), results)
+                self.assertEqual(app.access.partly, partly)
 
     def test_results_name_places_and_no_code(self):
         files = {

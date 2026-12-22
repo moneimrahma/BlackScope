@@ -2529,4 +2529,10 @@ import express from "express";
 const app = express();
 app.get("/first", (req, res) => { const row = db.prepare("SELECT COUNT(*) AS n FROM users WHERE owner = 1").get(); res.json(row.n > 0); });
 app.get("/users", requireAuth, (req, res) => { res.json(db.prepare("SELECT * FROM users").all()); });
+##### a field with a long name takes no time|S
+=== app.js
+import express from "express";
+const app = express();
+app.get("/me", requireAuth, (req, res) => res.json(1));
+app.delete("/invoices/:id", async (req, res) => { await prisma.invoice.delete({ where: { id: req.params.id, abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz: 1 } }); });
 """

@@ -428,8 +428,6 @@ class Seen:
         self.handed = False  # the whole request goes to something that is not shown
         self.reads = False  # something here looks at the request
         self.given = set()  # Places of records that are handed on or answered with
-        self.vague = False  # one was, and it is not known which
-        self.absent = set()  # Places of records that must not be there yet
 
     def take(self, other):
         """Add what was seen somewhere in front of this route."""
@@ -447,8 +445,6 @@ class Seen:
         self.handed |= other.handed
         self.reads |= other.reads
         self.given |= other.given
-        self.vague |= other.vague
-        self.absent |= other.absent
 
     def add(self, other, copies):
         """Add what was seen in a call. copies: None, or the queries copied so far."""
@@ -1169,6 +1165,7 @@ class Flow:
 
     def _join(self, node, names):
         values = self.many(node.items, names)
+        self.hands_on(*values)
         text = "".join(v.text if v.text is not None else " ? " for v in values)
         return Value(marks=frozenset().union(*map(marks, values)), text=text[:4000])
 
@@ -1209,6 +1206,8 @@ class Flow:
         known = frozenset().union(*map(marks, values)) if values else NOBODY
         if len(values) == 1:
             return values[0]
+        if not self.seen.testing:
+            self.hands_on(*values)
         return Value(marks=known)
 
     def _not(self, node, names):
@@ -1300,8 +1299,6 @@ class Flow:
             for _, one, _ in inside(value, 4):
                 if one.query is not None:
                     self.seen.given.add(one.query.place)
-                elif REC in one.marks:
-                    self.seen.vague = True
 
     def signed(self, node):
         self.seen.signed = True
@@ -1323,8 +1320,7 @@ class Flow:
             found = self.value(test, names)
             self.tested(found, test)
             self.decides(found)
-            if found.query is not None and leaves([path or []]):
-                seen.absent.add(found.query.place)
+
             seen.testing -= 1
             at, seen.touched = seen.touched, before
             # if not remove(note): flash("..."), and the check is inside remove().
@@ -2519,6 +2515,7 @@ class Flow:
         """notes.filter((note) => note.id === id): what is compared is looked for."""
         for given in args:
             if isinstance(given.made, Function):
+                self.hands_on(value)
                 row = Value(marks=frozenset((REC,)), kind="row")
                 found = self.enter(given, [row], {}, node, "")
                 if found.table is not None:

@@ -30,6 +30,7 @@ from .access import (
     judge,
     model,
     single,
+    words,
 )
 from .access_flow import (
     AUTH,
@@ -45,6 +46,7 @@ from .access_flow import (
     REC,
     REQ,
     USER,
+    USERS,
     Flow,
     Names,
     Query,
@@ -112,9 +114,10 @@ SHORT = re.compile("_?(?:id|Id|ID)$")
 HANDLES = re.compile("(?i)(?:user|local|nick|screen|display)_?name|handle|slug|nick")
 SHOWN = re.compile(
     "(?i)(?:is_?)?(?:featured|published|public|visible|listed|approved)(?:_?at)?|"
-    "(?:[a-z_]+_)?code|[a-z]+Code|(?:share|access|view|invite|download)_?(?:key|id|hash)|(?:[a-z]+_?)*token|secret"
+    "(?:[a-z_]+_)?code|[a-z]+Code|(?:share|access|view|invite|download)_?(?:key|id|hash)|[a-z_]*token|secret"
 )
 PEOPLE = frozenset(("user", "account", "profile", "member", "person", "author"))
+KEYS = frozenset(("token", "key", "secret"))
 KEPT_KINDS = (READ, CREATE, UPDATE, DELETE, FILE, PROGRAM, JOB)
 MAY_CHECK = re.compile(
     "(?i)with|guard|check|user|middleware|secure|private|only|auth|gate|protect|access|deny"
@@ -310,10 +313,10 @@ def belongs(listed):
     are in it.
     """
     known = {}
-    for name, words, person in listed:
+    for name, owned, person in listed:
         before = known.get(name, (set(), False))
-        known[name] = before[0] | {*words}, before[1] or person
-    joined = {w for words, _ in known.values() if words & DIRECT for w in words}
+        known[name] = before[0] | {*owned}, before[1] or person
+    joined = {w for owned, _ in known.values() if owned & DIRECT for w in owned}
 
     def counts(word, depth=0):
         word = "organization" if word in ("org", "organisation") else word
@@ -321,8 +324,8 @@ def belongs(listed):
             return True
         return depth < 3 and any(counts(w, depth + 1) for w in known[word][0])
 
-    mine = {name for name, (words, _) in known.items() if any(map(counts, words))}
-    return mine, {name for name, (words, _) in known.items() if words} - mine
+    mine = {name for name, (owned, _) in known.items() if any(map(counts, owned))}
+    return mine, {name for name, (owned, _) in known.items() if owned} - mine
 
 
 def last(node):
@@ -2258,10 +2261,15 @@ class App:
             except (TooLong, RecursionError):
                 flow.seen.unsure = True
             # A token out of a table, and nobody is told whose it is: a key for servers.
-            flow.seen.secret |= not flow.seen.placed and any(
+            people = any(map(names_a_person, flow.seen.placed))
+            flow.seen.secret |= not people and any(
                 query.kind == READ
                 and CRED in query.marks
-                and {"token", "key", "secret"} & {*query.model.split("_")}
+                and KEYS
+                & {
+                    *query.model.split("_"),
+                    *(w for k in query.keys if flow.seen.placed for w in words(k)),
+                }
                 for query in flow.seen.queries
             )
             # A look-up of the user together with an id decides who belongs there.
@@ -2447,7 +2455,6 @@ class App:
                 operation.idle = (
                     query.kind == READ
                     and entry.method != "PAGE"
-                    and (not seen.vague or query.place in seen.absent)
                     and query.place not in seen.given
                     and all(query is not known for known in entry.extra)
                 )
@@ -2779,6 +2786,11 @@ def wires(node):
     if verb == "route":
         return isinstance(first, Table)
     return text is None or not text or text[0] in "/*:"
+
+
+def names_a_person(name):
+    """Whether what a guard puts on the request under this name is who is signed in."""
+    return bool(USERS.fullmatch(name) or PEOPLE.intersection(words(name)))
 
 
 def names_a_decorator(value, above):
