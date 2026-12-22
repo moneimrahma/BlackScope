@@ -81,6 +81,8 @@ ADDRESSES = {
     **dict.fromkeys(("is_reserved", "is_unspecified", "is_multicast"), False),
 }
 HOSTED = frozenset(("ssrf", "open-redirect"))
+# Behind the name of a parameter: what the caller gave, before url = url.strip().
+FIRST = " at first"
 # Calls that never come back.
 ENDS = {
     "python": {"abort", "exit", "quit", "sys.exit", "os._exit", "flask.abort"},
@@ -293,6 +295,7 @@ class Body:
         self.scopes = scopes
         self.derived = {}
         self.answers = {}  # tests whose result a variable holds
+        self.repeats = set()  # what repeated() gave for calls that a test cleaned
         self.thrown = 0
         self.outward = set()
         self.exits = []  # values of the parameters where the function returns
@@ -315,13 +318,15 @@ class Body:
         unit = self.unit
         for number, name in enumerate(unit.params):
             base = "param", unit.id, number
-            unit.done[number] = self.common([e.get(name) for e in self.exits], base)
+            values = [e.get(name + FIRST, e.get(name)) for e in self.exits]
+            unit.done[number] = self.common(values, base)
         for result, found in self.results.items():
             if not found:
                 continue
             for number, name in enumerate(unit.params):
                 base = "param", unit.id, number
-                labels = self.common([e.get(name) for e in found], base)
+                values = [e.get(name + FIRST, e.get(name)) for e in found]
+                labels = self.common(values, base)
                 if labels:
                     unit.holds[number, result] = labels
 
@@ -627,6 +632,8 @@ class Body:
             return dict(paths[0]) if paths else None
         found = {}
         for name in dict.fromkeys(name for path in paths for name in path):
+            if "(" in name and not all(name in path for path in paths):
+                continue  # see repeated
             values = {id(p[name]): p[name] for p in paths if name in p}
             values = [*values.values()]
             found[name] = values[0] if len(values) == 1 else union(*values)
@@ -651,6 +658,12 @@ class Body:
 
     def label(self, node, labels, depth=0):
         """From here on this variable, and what it was made from, has these labels."""
+        same = self.repeated(node)
+        if same and self.env is not None and id(node) in self.sites:
+            result = entry(("call", self.unit.id, self.sites[id(node)]))
+            self.env[same] = cleaned(self.env.get(same, frozenset((result,))), labels)
+            self.repeats.add(same)
+            return
         found = self.key(node)
         if found is None or self.env is None:
             return
@@ -804,9 +817,22 @@ class Body:
                 return frozenset((entry(("var", unit.id, name)),))
         return frozenset((entry(("name", name)),))
 
+    def repeated(self, node):
+        """request.args.get("next") as text. It gives the same each time."""
+        if not isinstance(node, Call) or not isinstance(node.func, Attr):
+            return None
+        fixed = all(isinstance(item, Const) for item in node.args)
+        found = self.key(node.func.base) if node.func.name == "get" else None
+        if not found or not fixed or not node.args or node.named:
+            return None
+        return ".".join((found[0], *found[1], f"({node.args[0].value!r})"))
+
     def set_name(self, name, value):
         if self.env is None:
             return
+        for same in self.repeats if self.repeats else ():
+            if same.startswith(name + "."):
+                self.env.pop(same, None)
         self.local.add(name)
         self.env[name] = value
         unit = self.unit
@@ -818,8 +844,15 @@ class Body:
         if isinstance(target, Typed):
             target = target.value or target
         if isinstance(target, Name):
-            self.set_name(target.name, value)
-            self.derived[target.name] = self.origins(node, target.name)
+            name, old = target.name, None
+            if self.env and name in self.unit.params:
+                old = self.env.get(name + FIRST, self.env.get(name))
+            self.set_name(name, value)
+            self.derived[name] = self.origins(node, name)
+            if old and self.uses(node, name):
+                # url = url.strip(): what is learned about url counts for the old one.
+                self.env[name + FIRST] = old
+                self.derived[name].append(Name(name=name + FIRST))
             self.answers.pop(target.name, None)
             if isinstance(node, (Compare, Logic, Not)):
                 self.answers[target.name] = node
@@ -844,6 +877,17 @@ class Body:
                 self.store(item, read(value, name), node)
         elif isinstance(target, Assign):
             self.store(target.target, union(value, self.value(target.value)), node)
+
+    def uses(self, node, name):
+        """Whether a call like name.strip() or f(name) makes the value."""
+        while isinstance(node, Call):
+            func, args = node.func, node.args
+            if isinstance(func, Attr) and self.key(func.base) == (name, ()):
+                return True
+            if args and self.key(args[0]) == (name, ()):
+                return True
+            node = func.base if isinstance(func, Attr) else None
+        return False
 
     def offer(self, target, value, node):
         """exports.x = y and module.exports = {...} make names for other files."""
@@ -1139,6 +1183,8 @@ class Body:
         aims = node.targets if isinstance(node, Aimed) else ()
         before = self.value(node.func.base) if isinstance(node.func, Attr) else None
         result = self.site(node, func, args, named, aims, before=before)
+        if self.repeats and (same := self.repeated(node)) in self.env:
+            return self.env[same]
         if isinstance(node.func, Attr) and node.func.name in FILLS:
             values = [v for v, _ in args] + [*named.values()]
             if node.func.name in ("extend", "update"):

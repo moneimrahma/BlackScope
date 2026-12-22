@@ -388,9 +388,7 @@ class Flow:
         key = unit.id[0], base, path
         # The results of this unit can still grow. Everything else stays as it is.
         if base[0] == "call" and base[1] == self.unit:
-            found = {}
-            self.read_base(unit, base, path, depth, found)
-            return found
+            key = *key, len(self.results.get((base[1], base[2]), ()))
         return self.remember(
             key, lambda found: self.read_base(unit, base, path, depth, found)
         )
