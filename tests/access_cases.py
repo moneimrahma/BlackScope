@@ -2950,4 +2950,48 @@ export async function GET() {
   if (!session) return new Response("", { status: 401 });
   return Response.json(await prisma.invoice.findMany({ where: { userId: session.user.id } }));
 }
+##### js what the fields of a member hold in Mongoose, Drizzle and TypeORM|S? S? S?
+=== server.js
+const app = require("express")();
+const { Member, Profile } = require("./models");
+const signedIn = (req, res, next) => (req.session.userId ? next() : res.status(401).end());
+app.get("/invoices", signedIn, async (req, res) => res.json(await Invoice.find({ userId: req.session.userId })));
+app.get("/members/:id", async (req, res) => res.json(await Member.findById(req.params.id)));
+app.get("/profiles/:id", async (req, res) => res.json(await Profile.findById(req.params.id)));
+=== models.js
+const mongoose = require("mongoose");
+const memberSchema = new mongoose.Schema({ name: { type: String, required: true }, email: String }, { timestamps: true });
+exports.Member = mongoose.model("Member", memberSchema);
+exports.Profile = mongoose.model("Profile", new mongoose.Schema({ name: { type: String, phone: false }, picture: String }));
+=== drizzle/server.ts
+import express from "express";
+import { eq } from "drizzle-orm";
+import { db } from "./db";
+import { contactProfiles } from "./schema";
+const app = express();
+app.get("/contacts/:id", async (req, res) => {
+  const rows = await db.select().from(contactProfiles).where(eq(contactProfiles.id, req.params.id));
+  res.json(rows[0]);
+});
+=== drizzle/schema.ts
+import { pgTable, text } from "drizzle-orm/pg-core";
+export const contactProfiles = pgTable("contact_profiles", {
+  id: text("id").primaryKey(),
+  birthDate: text("birth_date"),
+});
+=== typeorm/server.ts
+import express from "express";
+import { source } from "./source";
+import { TeamMember } from "./member";
+const app = express();
+app.get("/team/:id", async (req, res) => {
+  res.json(await source.getRepository(TeamMember).findOne({ where: { id: req.params.id } }));
+});
+=== typeorm/member.ts
+import { Column, Entity, PrimaryGeneratedColumn } from "typeorm";
+@Entity({ name: "team_members" })
+export class TeamMember {
+  @PrimaryGeneratedColumn() id: string;
+  @Column({ nullable: true }) phoneNumber?: string;
+}
 """

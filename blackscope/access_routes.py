@@ -162,6 +162,24 @@ OWNED = re.compile(
     rb"(?im)^[ \t]*[\"`]?(user|owner|author|creator|created_?by|account|customer|member|tenant|org|organi[sz]ation|workspace|team|patient)_?(?:id)?[\"`]?(?:\s|$)"
 )
 FIELD_NAME = re.compile(rb"(?m)^[ \t]*[\"`]?([A-Za-z_]\w*)")
+# Mongoose, Drizzle and TypeORM: a name, and what stands in the braces behind it.
+OBJECTS = (
+    re.compile(
+        rb"\bmodel\s*(?:<[^>(]{0,200}>)?\(\s*['\"](\w+)['\"]\s*,\s*new\s+(?:\w+\.)?Schema\s*(?:<[^>(]{0,200}>)?\(\s*(?=\{)"
+    ),
+    re.compile(
+        rb"\b(\w+)\s*(?::[^=;]{0,200})?=\s*(?:new\s+(?:\w+\.)?Schema\s*(?:<[^>(]{0,200}>)?\(|"
+        rb"(?:pg|mysql|sqlite)Table\(\s*['\"]\w+['\"]\s*,)\s*(?=\{)"
+    ),
+    re.compile(
+        rb"@Entity\([^)]{0,200}\)[^{;]{0,200}?\bclass\s+(\w+)[^{;]{0,200}(?=\{)"
+    ),
+)
+SCHEMA_OF = re.compile(
+    rb"\bmodel\s*(?:<[^>(]{0,200}>)?\(\s*['\"](\w+)['\"]\s*,\s*(\w+)\s*[,)]"
+)
+IN_OBJECT = re.compile(rb"[{}]|\b([A-Za-z_]\w*)[?!]?\s*:")
+MAX_OBJECT = 4000
 DIRECT = frozenset("user owner author creator created_by createdby".split())
 PASSWORD = re.compile(rb"(?i)password|passwd|last_?login|email_?verified")
 PERSON = re.compile(rb"AbstractUser|AbstractBaseUser|UserMixin|UserTable")
@@ -235,6 +253,7 @@ class Source:
     trusts_all: bool = False
     signs_in: bool = False
     owned: tuple = ()
+    fields: tuple = ()
 
 
 @dataclass(slots=True, eq=False)
@@ -289,7 +308,38 @@ def pack(content):
         bool(TRUSTS_ALL.search(content)),
         bool(SIGNS_IN.search(content)),
         owners([*listed, *MADE.findall(content)]),
+        tuple(objects(content)),
     )
+
+
+def objects(content):
+    """(name, what its fields hold) for the tables that a JavaScript program describes."""
+    if (
+        b"Schema" not in content
+        and b"Table(" not in content
+        and b"@Entity" not in content
+    ):
+        return
+    known = {}
+    for shape in OBJECTS:
+        for start in shape.finditer(content):
+            names, depth = set(), 0
+            for part in IN_OBJECT.finditer(
+                content, start.end(), start.end() + MAX_OBJECT
+            ):
+                if part[1]:
+                    if depth == 1:
+                        names.add(part[1].decode("ascii", "replace"))
+                    continue
+                depth += 1 if part[0] == b"{" else -1
+                if depth == 0:
+                    break
+            known[start[1]] = held(names)
+    for name, schema in SCHEMA_OF.findall(content):
+        known[name] = known.get(schema, frozenset())
+    for name, fields in known.items():
+        if fields:
+            yield model(name.decode("ascii", "replace")), fields
 
 
 def tables(content):
@@ -376,7 +426,8 @@ class App:
         tables = [table for source in sources.values() for table in source.owned]
         listed = [table[:3] for table in tables]
         self.fields = {}
-        for name, _, _, fields in tables:
+        described = [table for source in sources.values() for table in source.fields]
+        for name, fields in [*((t[0], t[3]) for t in tables), *described]:
             self.fields[name] = self.fields.get(name, frozenset()) | fields
         mine, self.others = belongs(listed)
         self.flow.owned |= mine
