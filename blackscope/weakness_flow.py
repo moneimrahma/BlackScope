@@ -676,7 +676,7 @@ class Flow:
         The others are taken in when one of these depends on them.
         """
         words = {name: self.telling(rules) for name, rules in self.rules.items()}
-        found = {key[0] for key in self.inputs}
+        found = {key[0] for key in self.inputs} | {*self.inserted}
         self.named_by = defaultdict(set)
         for unit in self.units.values():
             if unit.outer:

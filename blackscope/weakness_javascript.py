@@ -539,7 +539,9 @@ def stricter(flow, unit, site, receiver, args, named):
     }
 
 
-PATTERN_ENDS = re.compile(r"/\^[^|]*\$/[a-z]*|/\^\((?:[^()]|\([^()]*\))*\)\$/[a-z]*")
+PATTERN_ENDS = re.compile(
+    r"/\^[^|]*\$/[a-ln-z]*|/\^\((?:[^()]|\([^()]*\))*\)\$/[a-ln-z]*"
+)
 # What a safe text may be made of: no slash, quote, space, angle bracket, colon or dot.
 DANGER = re.compile(r"\\[SDWs]|\.(?![\w\\-]*\])|[/<>'\"\`;:@&|\s]|\[\^")
 
@@ -848,7 +850,8 @@ FIRM = re.compile(
     r"/\^(?:https\??:|\(\?:https\??\)):?(?:\\/){2}"
     r"(?:\(\?:\[[\w-]+\][+*]\\\.\)[?*])?[\w\\.\0-]+(?:\\/|\$)"
 )
-SUBDOMAIN = re.compile(r"/\^[^|]*\\\.[a-z0-9-]+\\\.[a-z]+\$/[a-z]*")
+SIGNS = re.compile(r"\\.|\[(?:\\.|[^\]\\])*\]|.", re.S)
+SUBDOMAIN = re.compile(r"/\^[^|]*\\\.[a-z0-9-]+\\\.[a-z]+\$/[a-ln-z]*")
 
 
 NO_PATH = frozenset(
@@ -856,10 +859,24 @@ NO_PATH = frozenset(
 )
 
 
+def firm(text):
+    """Whether each way through a pattern begins with one host, and only at the start
+    of the text: not /^https:\\/\\/a\\.com\\/|x/, and with m each line is a start."""
+    body, _, flags = text.rpartition("/")
+    depth, starts = 0, [1]
+    for part in SIGNS.finditer(body, 1):
+        depth += (part[0] == "(") - (part[0] == ")")
+        if part[0] == "|" and not depth:
+            starts.append(part.end())
+    return "m" not in flags and all(
+        FIRM.match("/" + body[start : start + 300]) for start in starts
+    )
+
+
 def settled(text):
     """The rules for which a text is safe if this regular expression fits it."""
     if UNKNOWN in text:
-        return AWAY if FIRM.match(text) else NOTHING
+        return AWAY if firm(text) else NOTHING
     if strict_pattern(text):
         first = re.match(r"/\^\(*\[([^\]]*)\]", text)
         inner = text[text.index("^") + 1 : text.rindex("$")]
@@ -872,7 +889,7 @@ def settled(text):
         )
         if not re.search(r"\\[SDW]|\.|\[\^", body):
             found.add("path-traversal")
-    if FIRM.match(text) or SUBDOMAIN.fullmatch(text):
+    if firm(text) or SUBDOMAIN.fullmatch(text):
         found |= {"ssrf", "open-redirect"}
     body, _, flags = text.rpartition("/")
     if body.startswith("/^") and "m" not in flags:
@@ -907,7 +924,7 @@ LENGTH = re.compile(r"(?<=/\^)(?:\(\?=\.\{\d+(?:,\d*)?\}\$\))+")
 def _in_a_row(text):
     """The pattern without the | in its groups."""
     depth, found = 0, []
-    for part in re.findall(r"\\.|\[(?:\\.|[^\]\\])*\]|.", text, re.S):
+    for part in SIGNS.findall(text):
         depth += (part == "(") - (part == ")")
         if part != "|" or not depth:
             found.append(part)

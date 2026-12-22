@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from blackscope import weakness_scan
+from blackscope import weakness_flow, weakness_scan
 from blackscope.weakness_flow import ADMIN, Flow
 
 SAID = re.compile(r"(?:#|\{#) (found|check|problem|fine)\b")
@@ -1839,6 +1839,10 @@ class Checks(unittest.TestCase):
                 "templates/shop/leaf.html": PAGE_LEAF,
             }
         )
+
+    def test_templates_in_a_large_project(self):
+        with mock.patch.object(weakness_flow, "MANY", 0):
+            self.test_templates()
 
     def test_a_setting_allows_only_what_stands_behind_it(self):
         self.check({"app.py": ALLOW})

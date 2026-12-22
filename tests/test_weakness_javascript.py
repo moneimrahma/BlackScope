@@ -475,6 +475,27 @@ class Express(Flow):
             body = guard % host + "await fetch(req.body.url)"
             with self.subTest(host=host):
                 self.handler(body, *([line] if line else []))
+        for pattern, safe in (
+            (r"/^https:\/\/a\.com\//", True),
+            (r"/^https:\/\/a\.com\/|^https:\/\/b\.com\//", True),
+            (r"/^https:\/\/a\.com\/|x/", False),
+            (r"/^https:\/\/a\.com\//m", False),
+            ("new RegExp(`^https://${process.env.HOST}/|x`)", False),
+            ("new RegExp(`^https://${process.env.HOST}/`, 'm')", False),
+        ):
+            body = (
+                f"if (!{pattern}.test(req.body.url)) return\nawait fetch(req.body.url)"
+            )
+            with self.subTest(pattern=pattern):
+                self.handler(body, *([] if safe else [("ssrf", 2)]))
+        for flag in ("", "m"):
+            body = f"if (!/^[a-z]+$/{flag}.test(req.body.a)) return\nexec('ls ' + req.body.a)"
+            with self.subTest(flag=flag):
+                self.handler(
+                    body,
+                    *([("command-injection", 2)] if flag else []),
+                    head="const { exec } = require('child_process')\n",
+                )
         for signs, expected in (
             ("{ '<': '&lt;', '>': '&gt;' }", []),
             ("{ '<': '<', '>': '&gt;' }", ["found"]),
