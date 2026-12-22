@@ -118,7 +118,9 @@ class Exercise(unittest.TestCase):
                 self.assertEqual(len(withdrawn), 1)
                 self.assertEqual(code, 2)
                 self.assertEqual(out.getvalue(), "")
-                self.assertEqual(err.getvalue(), "Denied: Authorization revoked\n")
+                title, *advice = err.getvalue().splitlines()
+                self.assertEqual(title, "Denied: Authorization revoked")
+                self.assertNotRegex(" ".join(advice), "[0-9a-f]{32}|report.md")
 
     def test_certificate_must_outlast_recording_second(self):
         at = policy.now()

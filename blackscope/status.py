@@ -1,0 +1,352 @@
+"""Read-only view of where each private record stands and what can be done next."""
+
+import os
+import re
+import stat
+
+from . import recovery, workflow
+from .guidance import recorded
+from .policy import Denied, digest, now, require, stamp, timestamp
+from .reporting import markdown
+from .storage import LIMIT, RETIRED, load, regular, store, workspace
+
+SCHEMA = "blackscope-status/1"
+KINDS = {
+    "synthetic": "demo, fictional data",
+    "lab": "rehearsal, fictional data",
+    "operator": "offline snapshot",
+    "https": "single HTTPS resource",
+}
+UNREADABLE = (Denied, OSError, ValueError, RecursionError, KeyError, TypeError)
+
+
+def _blank(key):
+    return {
+        "assessment_id": key,
+        "source": None,
+        "opened": None,
+        "condition": "damaged",
+        "detail": None,
+        "permission": {"state": "unknown", "expires": None},
+        "attempt": "unknown",
+        "evidence": "unknown",
+        "report": "unknown",
+        "report_sha256": None,
+        "draft": "unknown",
+        "retention": {"delete_by": None, "due": None},
+        "next": [],
+    }
+
+
+def _step(command, why):
+    return {"command": command, "why": why}
+
+
+def _permission(context, names, at):
+    grant = context["authorization"]
+    state = "active"
+    if "revoked.json" in names:
+        state = "withdrawn"
+    elif at >= timestamp(grant["expires"]):
+        state = "ended"
+    elif at < timestamp(grant["starts"]):
+        state = "not started"
+    return {"state": state, "expires": grant["expires"]}
+
+
+def _pair_state(names, pair):
+    count = len(names & set(pair))
+    return ("none", "incomplete", "recorded")[count]
+
+
+def _verify(folder, context, record):
+    """Check stored evidence and report the same way review and approval do."""
+    if record["evidence"] != "recorded":
+        return None
+    result = workflow._checked_result(folder, context)
+    if record["report"] == "recorded":
+        document = recorded(result, load(folder / "report.json"))
+        with regular(folder / "report.md", private=True) as stream:
+            require(
+                stream.read(LIMIT + 1) == markdown(document).encode(), "Report changed"
+            )
+        record["report_sha256"] = digest(document)
+    return result
+
+
+def _next(record, context, result):
+    key, source = record["assessment_id"], record["source"]
+    housekeeping = (
+        _step(f"blackscope retention {key}", "check what is stored, then delete it")
+        if "seal" in context
+        else _step(
+            "Delete this older record by hand under your own retention rules",
+            "it has no seal, so BlackScope cannot check it for deletion",
+        )
+    )
+    if record["permission"]["state"] in ("withdrawn", "ended"):
+        return [housekeeping]
+    if record["permission"]["state"] == "not started":
+        return [_step("Check this computer's clock", "permission has not started yet")]
+    if record["evidence"] == "none":
+        if record["attempt"] == "spent":
+            again = (
+                _step("blackscope rehearse", "start a fresh exercise")
+                if source == "lab"
+                else _step(
+                    "Ask the owner for new written permission with a new reference",
+                    "the one permitted request is used and is never repeated",
+                )
+            )
+            return [again, housekeeping]
+        if source == "https":
+            return [
+                _step(
+                    f"blackscope collect {key} --confirm-https",
+                    "make the one permitted request, only if permission still stands",
+                )
+            ]
+        if source == "lab":
+            return [
+                _step(
+                    "blackscope rehearse",
+                    "this exercise stopped early and cannot be continued",
+                ),
+                housekeeping,
+            ]
+        flag = " --snapshot FILE" if source == "operator" else ""
+        return [_step(f"blackscope assess {key}{flag}", "record evidence once")]
+    if record["report"] == "none":
+        return [
+            _step(f"blackscope review {key}", "read the observations"),
+            _step(f"blackscope report {key}", "write the private report once"),
+        ]
+    read = _step(
+        f"Read ~/.blackscope/{key}/report.md", "the private report is complete"
+    )
+    if (
+        record["draft"] == "none"
+        and context["authorization"]["disclosure"] == "separate-approval"
+        and result["findings"]
+    ):
+        return [
+            read,
+            _step(
+                "blackscope approve --help",
+                "only with separate consent to share one lesson",
+            ),
+        ]
+    return [read]
+
+
+def describe(key, at=None):
+    """Never raises for a damaged record. A missing one raises FileNotFoundError."""
+    at = now() if at is None else at
+    record = _blank(key)
+    try:
+        folder = workspace(key)
+        names = set(os.listdir(folder))
+    except FileNotFoundError:
+        raise
+    except UNREADABLE as error:
+        return _damaged(record, error)
+    if names == {RETIRED}:
+        return record | {
+            "condition": "retired",
+            "detail": "Files were deleted. The empty folder reserves the ID.",
+            "permission": {"state": "retired", "expires": None},
+            **dict.fromkeys(("attempt", "evidence", "report", "draft"), "deleted"),
+            "retention": {"delete_by": None, "due": False},
+        }
+    record.update(
+        evidence=_pair_state(names, recovery.PAIRS[0]),
+        report=_pair_state(names, recovery.PAIRS[1]),
+        draft=_pair_state(names, recovery.PAIRS[2]),
+    )
+    try:
+        plan = recovery.plan(key)
+        if RETIRED not in names and "authorization.json" in names:
+            try:
+                context = workflow._stored_context(folder, key)
+            except UNREADABLE:
+                if plan is None:
+                    raise
+            else:
+                record["source"] = context["source"]
+                record["opened"] = context.get("opened")
+                record["permission"] = _permission(context, names, at)
+                record["attempt"] = (
+                    "not used"
+                    if context["source"] in ("synthetic", "operator")
+                    else "spent"
+                    if "attempt.json" in names
+                    else "available"
+                )
+                record["retention"] = {
+                    "delete_by": record["permission"]["expires"],
+                    "due": record["permission"]["state"] in ("withdrawn", "ended"),
+                }
+        if plan is not None:
+            return record | {
+                "condition": "interrupted",
+                "detail": plan.happened,
+                "next": [
+                    _step(
+                        f"blackscope recover {key}",
+                        "see what would be done, before anything changes",
+                    )
+                ],
+            }
+        result = _verify(folder, context, record)
+        return record | {
+            "condition": "normal",
+            "next": _next(record, context, result),
+        }
+    except UNREADABLE as error:
+        return _damaged(record, error)
+
+
+def _damaged(record, error):
+    reason = str(error) if isinstance(error, Denied) else "A file cannot be read"
+    return record | {
+        "condition": "damaged",
+        "detail": f"{reason}. BlackScope will not use or change this record.",
+        "next": [
+            _step(
+                "Keep the folder private and unchanged, and ask the person responsible for these records",
+                "it was changed outside BlackScope or written by another version",
+            )
+        ],
+    }
+
+
+def survey(key=None):
+    try:
+        root = store()
+        names = sorted(os.listdir(root))
+    except FileNotFoundError:
+        names = []
+    records, other = [], 0
+    if key is not None:
+        records.append(describe(key))
+    else:
+        for name in names:
+            if re.fullmatch("[0-9a-f]{32}", name) and stat.S_ISDIR(
+                (root / name).lstat().st_mode
+            ):
+                try:
+                    records.append(describe(name))
+                except FileNotFoundError:
+                    continue
+            else:
+                other += 1
+        records.sort(key=lambda r: r["opened"] or "", reverse=True)
+        records.sort(key=_order)
+    return {
+        "schema": SCHEMA,
+        "checked_at": stamp(now()),
+        "command_running": recovery.busy(),
+        "records": records,
+        "other_entries": other,
+    }
+
+
+def _order(record):
+    if record["condition"] in ("interrupted", "damaged"):
+        return 0
+    if record["condition"] == "retired":
+        return 3
+    return 1 if record["retention"]["due"] else 2
+
+
+def _clock(value):
+    return f"{value[:10]} {value[11:16]} UTC" if value else "unknown"
+
+
+def _span(value, at):
+    minutes = int(abs((timestamp(value) - at).total_seconds())) // 60
+    if minutes < 120:
+        text = f"{minutes} min"
+    elif minutes < 2880:
+        text = f"{minutes // 60} h"
+    else:
+        text = f"{minutes // 1440} days"
+    return f"{text} left" if timestamp(value) > at else f"{text} ago"
+
+
+def headline(record):
+    if record["condition"] == "interrupted":
+        return "NEEDS RECOVERY", "yellow"
+    if record["condition"] == "damaged":
+        return "DO NOT USE", "red"
+    if record["condition"] == "retired":
+        return "deleted", "dim"
+    if record["retention"]["due"]:
+        return "DELETE DUE", "yellow"
+    if record["evidence"] == "none":
+        if record["attempt"] == "spent":
+            return "no result, attempt spent", "yellow"
+        return "waiting for evidence", "bold"
+    if record["report"] == "none":
+        return "ready to report", "green"
+    return "report written", "green"
+
+
+def lines(record, at):
+    """Text for one record as (text, style) pairs."""
+    title, style = headline(record)
+    kind = KINDS.get(record["source"], "kind unknown")
+    yield f"{record['assessment_id']}  {title}", style
+    if record["condition"] == "retired":
+        return
+    if record["detail"]:
+        yield f"  Problem:    {record['detail']}", None
+    permission = record["permission"]
+    if permission["expires"]:
+        yield f"  Record:     {kind}, opened {_clock(record['opened'])}", None
+        until = f"{_clock(permission['expires'])} ({_span(permission['expires'], at)})"
+        yield f"  Permission: {permission['state']}, window ends {until}", None
+        if record["attempt"] != "not used":
+            yield f"  Request:    one attempt, {record['attempt']}", None
+        due = (
+            "now"
+            if record["retention"]["due"]
+            else f"by {_clock(permission['expires'])}"
+        )
+        yield f"  Delete:     {due}, by hand. Nothing is deleted automatically.", None
+    if record["evidence"] != "unknown":
+        yield (
+            f"  Files:      evidence {record['evidence']}, report {record['report']}, draft {record['draft']}",
+            None,
+        )
+    if record["report_sha256"]:
+        yield f"  Report ID:  {record['report_sha256']}", None
+    for index, step in enumerate(record["next"]):
+        label = "  Next:       " if not index else "  Then:       "
+        yield label + step["command"], "bold"
+        yield f"              ({step['why']})", None
+
+
+def render(view):
+    records, at = view["records"], timestamp(view["checked_at"])
+    count = len(records)
+    yield (
+        f"{count} private record{'' if count == 1 else 's'} in ~/.blackscope at {_clock(view['checked_at'])}",
+        "bold",
+    )
+    if view["command_running"]:
+        yield (
+            "Another BlackScope command is running. A record marked for recovery may just be in use. Wait, then check again.",
+            "yellow",
+        )
+    if not records:
+        yield "Start with: blackscope rehearse, or blackscope init --demo", None
+    for record in records:
+        yield "", None
+        yield from lines(record, at)
+    if view["other_entries"]:
+        yield "", None
+        yield (
+            f"{view['other_entries']} other item(s) in ~/.blackscope are not records and were left alone.",
+            None,
+        )
