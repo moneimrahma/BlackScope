@@ -51,6 +51,11 @@ from .weakness_code import (
 NAME = "unsafe"
 SECRET_RULES = frozenset(("secret-value", "secret-fallback", "signing-key-in-code"))
 MAX_FOLLOWED = 12
+# These also make fingerprints, where the key is only a label.
+HASHERS = frozenset(("crypto.createHmac", "hmac.new", "hmac.digest"))
+CONNECTS = re.compile(
+    r"(?i)(?:create)?(?:connect|connection|pool|pool_?cluster|login|sequelize|auth|authenticate)(?:_?async)?"
+)
 EVERYWHERE = ("0.0.0.0", "::")  # noqa: S104
 STAR = "Browsers refuse this combination. Does a library send the visitor's own origin back instead?"
 OPTIONAL = "Is this choice off by default, and which servers get it?"
@@ -111,14 +116,14 @@ DEVELOPMENT_ENV = re.compile(
 )
 DEVELOPMENT_FOLDER = re.compile(r"(?i)(?:^|/)(?:dev|development|local)/")
 TEST_FILE = re.compile(
-    r"(?i)(?:^|.*/)(?:(?:[a-z0-9]+[-_])*tests?|__\w+__|testing|testing[-_]support|factories|[\w-]*fixtures?(?:__)?|integration|[\w-]*test[-_]?utils?|__tests__|__mocks__|spec|specs|testdata|fixtures|(?:[a-z0-9]+[-_])*e2e(?:[-_][a-z0-9]+)*|"
+    r"(?i)(?:^|.*/)(?:(?:[a-z0-9]+[-_])*tests?(?:[-_][a-z0-9]+)*|__\w+__|testing|testing[-_]support|factories|[\w-]*fixtures?(?:__)?|integration|[\w-]*test[-_]?utils?|__tests__|__mocks__|spec|specs|testdata|fixtures|(?:[a-z0-9]+[-_])*e2e(?:[-_][a-z0-9]+)*|"
     r"cypress|playwright)/.*|(?:.*/)?(?:test[-_][^/]*|[^/]*_test\.py|tests?\.py|(?-i:test[A-Z])\w*\.[cm]?[jt]sx?|conftest\.py|"
-    r"[^/]*[.-][a-z]{0,10}(?:test|spec|stories|mock)\.[cm]?[jt]sx?|[\w-]*test[-_]utils?\.[^/]*|[\w.-]*fixtures?\.[^/]*|"
+    r"[^/]*[.-][a-z]{0,10}(?:test|spec|stories|mock|bench)\.[cm]?[jt]sx?|mocks?\.[^/]*|[\w-]*test[-_]utils?\.[^/]*|[\w.-]*fixtures?\.[^/]*|"
     r"(?:vitest|jest|playwright|cypress)(?:[._-]?setup)?\.[^/]*)"
 )
 # Code that shows how something works, or fills an empty database.
 SHOWN_FILE = re.compile(
-    r"(?i)(?:^|.*/)(?:[\w-]*examples?|samples?|demos?|docs?|tutorials?|seeds?|seeders?|playgrounds?)/.*"
+    r"(?i)(?:^|.*/)(?:[\w-]*examples?|samples?|demos?|docs?|tutorials?|seeds?|seeders?|playgrounds?|benchmarks?|\.devcontainer)/.*"
     r"|(?:.*/)?[^/]*(?:seed|populate|example|sample|placeholders|swagger|openapi|postman)[^/]*|.*\.mdx?"
 )
 # A tool that a person starts, which has its own copy of a key for local use.
@@ -144,6 +149,10 @@ PIPELINE = re.compile(
 CODE = frozenset("py pyw js mjs cjs jsx ts mts cts tsx java go".split())
 SESSION = frozenset(
     "session sess sid auth jwt token refresh access login remember".split()
+)
+# A cookie about signing in that opens nothing.
+NO_SESSION = frozenset(
+    "csrf xsrf theme redirect method last status state hint return visitor".split()
 )
 REQUESTS = frozenset(
     "get post put patch delete head options request stream client asyncclient session "
@@ -529,9 +538,11 @@ class Look:
             self.visit(node.func)
             for value in node.args:
                 self.named(name_of(node.func), value)
+            self.around.append(name_of(node.func) or "")
             for name, value in node.named.items():
                 self.hold(name, value)
                 self.named(name, value)
+            self.around.pop()
         elif isinstance(node, Table):
             self.options(node)
             public = self.rows(node)[0].keys() & {"authDomain", "indexName"}
@@ -703,8 +714,10 @@ class Look:
                 LIVE_SETTING,
             )
         elif secrets.real(text, kind if kind == "login" else "key"):
+            # The name alone does not show that a program uses the value.
+            used = any(CONNECTS.fullmatch(n) for n in self.around)
             self.held.setdefault(name, set()).add(line)
-            if secrets.sure(text, kind):
+            if used and secrets.sure(text, kind):
                 self.add("secret-value", value, FOUND)
             else:
                 self.add("secret-value", value, CHECK, SAMPLE)
@@ -749,13 +762,13 @@ class Look:
                     else:
                         self.add("secret-value", other, CHECK, SAMPLE)
 
-    def signer(self, value, node):
+    def signer(self, value, node, hasher=False):
         """A key that signs or encrypts. Any fixed text is a weakness here."""
         if self.test:
             return
         for value in value.items if isinstance(value, Group) else [value]:
             text, stands_in = self.written(value)
-            if text is None:
+            if text is None and not hasher:
                 self.want(value, node)
             if text is None or re.match(r"-----BEGIN (?:RSA )?PUBLIC", text):
                 continue
@@ -765,6 +778,13 @@ class Look:
                     self.source(value) or node,
                     CHECK,
                     LIVE_SETTING,
+                )
+            elif hasher:
+                self.add(
+                    "signing-key-in-code",
+                    self.source(value) or node,
+                    CHECK,
+                    "Does anything trust the result, or is it only a fingerprint?",
                 )
             else:
                 self.add("signing-key-in-code", self.source(value) or node, FOUND)
@@ -834,7 +854,7 @@ class Look:
                 else node.named.get("key", node.named.get("secret_key"))
             )
             if value is not None:
-                self.signer(value, node)
+                self.signer(value, node, name in HASHERS)
         self.signer_options(node, name)
         if self.python:
             self.python_call(node, name, last)
@@ -1095,7 +1115,7 @@ class Look:
         found = set(secrets.words(text if known else name_of(key) or ""))
         if not known and not found & {"cookie", "name", "key"}:
             return
-        if not found & SESSION or found & {"csrf", "xsrf", "theme"} or self.test:
+        if not found & SESSION or found & NO_SESSION or self.test:
             return
         rows = {
             "httpOnly" if k.lower() == "httponly" else k: v for k, v in rows.items()
@@ -1108,8 +1128,12 @@ class Look:
             self.add(
                 "session-cookie",
                 node,
-                FOUND,
-                "Not set: " + ", ".join(missing) + ".",
+                CHECK if self.scripted(node, found) else FOUND,
+                "Does this cookie open an account? If so, set "
+                + ", ".join(missing)
+                + "."
+                if self.scripted(node, found)
+                else "Not set: " + ", ".join(missing) + ".",
                 api=COOKIE_API[missing[0]],
             )
         elif self.fixed(rows.get("sameSite")) in ("none", "None"):
@@ -1123,6 +1147,11 @@ class Look:
                     CHECK,
                     "What keeps another site from sending requests with this cookie?",
                 )
+
+    def scripted(self, node, found):
+        """js-cookie writes it in the browser, and only its name speaks for a session."""
+        module = self.dotted(node.func).startswith(("js-cookie", "universal-cookie"))
+        return module and not found & {"token", "jwt", "auth"}
 
     # Cross-origin
 
@@ -1216,7 +1245,12 @@ class Look:
             and any(self.sent_origin(o) for o in self.possible(value))
             and not self.once("checked", self.origin_checked)
         ):
-            self.add("any-origin-with-credentials", value)
+            self.add(
+                "any-origin-with-credentials",
+                value,
+                CHECK,
+                "Does this answer hold anything that not everyone may read?",
+            )
 
     def sent_origin(self, node):
         if isinstance(node, Call):
@@ -1522,11 +1556,7 @@ class Look:
             if rest.strip().startswith(";"):
                 return  # The cookie is removed.
             found = set(secrets.words(text))
-            if (
-                found & SESSION
-                and not found & {"csrf", "xsrf", "theme"}
-                and not self.test
-            ):
+            if found & SESSION and not found & NO_SESSION and not self.test:
                 self.add(
                     "session-cookie",
                     target,
@@ -1672,6 +1702,8 @@ class Look:
             ]
 
     def drawn(self, node):
+        if any(SHOWS & set(secrets.words(name)) for name in self.around):
+            return
         for name in reversed(self.around):
             found = secrets.words(name)
             while found and (
@@ -1681,10 +1713,15 @@ class Look:
             if tuple(found[-1:]) in DRAWN or tuple(found[-2:]) in DRAWN:
                 if self.once(("marker", name), lambda n=name: self.marker(n)):
                     return
-                if found[-2:] == ["session", "id"] or found[-1] in (
-                    "salt",
-                    "nonce",
-                    "pin",
+                if (
+                    found == ["token"]
+                    or found[-2:] == ["session", "id"]
+                    or found[-1]
+                    in (
+                        "salt",
+                        "nonce",
+                        "pin",
+                    )
                 ):
                     self.add(
                         "weak-random",

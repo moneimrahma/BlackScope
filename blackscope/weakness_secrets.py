@@ -77,8 +77,6 @@ SAMPLE = re.compile(
     r"\$\{|\{\{|%\(|%s|<[^>]*>|process\.env|environ|lorem|(?:^|[^a-z])(?:test|demo)(?:$|[^a-z])|"
     r"not.?(?:a.?)?(?:real|secret|secure)|(.)\1{6,}|0{6,}"
 )
-# A name for a text that a form shows in an empty field.
-SHOWN = re.compile(r"(?i)holder|example|sample|dummy|mock|testing|test_")
 # A text that says that nothing belongs here, or that a build fills in.
 NOTHING = re.compile(
     r"(?i)true|false|none|null|un-?used|not[-_ ]?(?:used|needed|required)"
@@ -133,6 +131,9 @@ NAMED_ELSEWHERE = frozenset("existing password user username id key".split())
 SERVER_ONLY = frozenset(
     "openai anthropic gemini groq mistral cohere openrouter replicate resend sendgrid "
     "mailgun postmark twilio deepseek perplexity elevenlabs".split()
+)
+SWITCHES = frozenset(
+    "demo disable disabled enable enabled allow show with reset forgot min max length url".split()
 )
 BROWSER = re.compile(
     r"(?:NEXT_PUBLIC|VITE|REACT_APP|EXPO_PUBLIC|NUXT_PUBLIC|GATSBY|PUBLIC|VUE_APP)_"
@@ -244,9 +245,8 @@ def formats(text):
     for match in PRIVATE.finditer(text):
         if BODY.match(text, match.end()):
             if not sample(text[match.end() : match.end() + 60]):
-                named = text[max(0, match.start() - 80) : match.start()]
-                named = re.split(r"\n(?=.*\w)", named)[-1]
-                yield match.start(), "private-key", not SHOWN.search(named)
+                # The key of a test server looks the same as that of a real one.
+                yield match.start(), "private-key", False
 
 
 def _line(line):
@@ -286,7 +286,7 @@ def _line(line):
         if password.startswith("$") or SPOKEN.search(password):
             continue
         if not sample(password) and len(password) > 3 and password != match["user"]:
-            yield match.start(), "address-with-password", True
+            yield match.start(), "address-with-password", False
 
 
 def exposed(name):
@@ -295,7 +295,7 @@ def exposed(name):
     if not match:
         return False
     inner = words(match[1])
-    if (OPEN | {"demo"}) & set(inner):
+    if (OPEN | SWITCHES) & set(inner):
         return False
     pairs = set(zip(inner, inner[1:], strict=False))
     return (
@@ -329,6 +329,8 @@ SAMPLE_FILE = re.compile(
 PLAIN = re.compile(
     r"(?i)(?:.*/)?(?:\.env[^/]*|[^/]*\.env|[^/]*\.(?:properties|ini|cfg|conf|toml|tfvars))"
 )
+# The settings of a server that runs for real, put into the repository.
+LIVE_ENV = re.compile(r"(?i)(?:.*/)?\.env(?:\.(?:prod|production|live))?")
 YAML = re.compile(r"(?i).*\.ya?ml")
 # A type can stand before or after the name: String password = "x", password string = "x".
 QUOTED = re.compile(
@@ -341,6 +343,7 @@ BARE = re.compile(
     r"\s{0,40}(?:export\s{1,4}|-\s{1,4})?(?P<name>[A-Za-z_][A-Za-z0-9_.-]{1,80})\s{0,20}[=:]\s{0,20}"
     r"(?P<value>[^\s\"'#$][^\s\"']{5,4096})\s*(?:\s#.*)?"
 )
+RUST_TESTS = re.compile(r"\s*#\[(?:cfg\(test\)|test|tokio::test)")
 COMMENT = re.compile(r"\s*(?:#|//|\*|/\*|<!--|--|;)")
 READS = re.compile(
     r"\$[$({A-Za-z]|[$#%]\{|\{\{|!(?:Ref|Sub|vault|secret)|^(?:ENC|arn:|vault:|op://|ssm:)"
@@ -351,10 +354,16 @@ def pairs(path, text):
     """Yield (offset, sure) where a name for a secret gets a fixed value."""
     if path.lower().endswith(READ_ELSEWHERE) or SAMPLE_FILE.fullmatch(path):
         return
+    live = LIVE_ENV.fullmatch(path)
     plain = PLAIN.fullmatch(path) or YAML.fullmatch(path)
     offset = 0
+    remark = False
     for line in text.split("\n"):
-        if len(line) <= MAX_LINE and not COMMENT.match(line):
+        if RUST_TESTS.match(line) and path.endswith(".rs"):
+            return  # The tests of a Rust file stand at its end.
+        opened = not plain and line.rfind("/*") > line.rfind("*/")
+        remark, skipped = (remark or opened) and "*/" not in line or opened, remark
+        if len(line) <= MAX_LINE and not skipped and not COMMENT.match(line):
             found = [*QUOTED.finditer(line)]
             if plain and not found:
                 found = [m for m in (BARE.fullmatch(line.rstrip("\r")),) if m]
@@ -366,7 +375,8 @@ def pairs(path, text):
                 if sure is None and told.get("other"):
                     sure = _named(told["other"], told["value"])
                 if sure is not None:
-                    yield offset + match.start("value"), sure
+                    # Elsewhere the name alone does not show that the value is used.
+                    yield offset + match.start("value"), sure and bool(live)
         offset += len(line) + 1
 
 

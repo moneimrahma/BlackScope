@@ -83,18 +83,29 @@ class Secrets(Case):
     def test_values_with_a_credential_name(self):
         for path, text in (
             ("app.ts", 'const password = "@PASSWORD@";'),
-            ("app.ts", 'connect({ apiKey: "@RANDOM@" });'),
+            ("app.ts", 'load({ apiKey: "@RANDOM@" });'),
             ("app.tsx", 'export const A = () => <Map apiKey={"@RANDOM@"} />;'),
             ("app.py", 'DB_PASSWORD = "@PASSWORD@"'),
-            ("app.py", 'connect(password="@PASSWORD@")'),
-            ("app.py", 'if password == "@PASSWORD@":\n    pass'),
             ("app.go", 'const apiKey = "@RANDOM@"'),
             ("App.java", 'String password = "@PASSWORD@";'),
             ("app.php", "define('DB_PASSWORD', '@PASSWORD@');"),
             ("app.rb", "password: '@PASSWORD@'"),
             ("app.yml", "db:\n  password: @PASSWORD@"),
             ("application.properties", "spring.datasource.password=@PASSWORD@"),
+        ):
+            with self.subTest(path=path, text=text):
+                self.one(text, "secret.value", "check", path)
+
+    def test_a_value_that_is_used_to_sign_in(self):
+        for path, text in (
+            (
+                "app.ts",
+                'mysql.createConnection({ user: "u", password: "@PASSWORD@" });',
+            ),
+            ("app.py", 'db.connect(password="@PASSWORD@")'),
+            ("app.py", 'if password == "@PASSWORD@":\n    pass'),
             (".env.production", "JWT_SECRET=@RANDOM@"),
+            (".env", "JWT_SECRET=@RANDOM@"),
         ):
             with self.subTest(path=path, text=text):
                 self.one(text, "secret.value", path=path)
@@ -160,6 +171,12 @@ class Secrets(Case):
             with self.subTest(text=text):
                 self.one(text, "secret.value", "check", path)
 
+    def test_tests_and_remarks_in_other_languages(self):
+        secret = 'x := map[string]string{"token": "@RANDOM@"}'
+        self.silent(f"/*\n{secret}\n*/", "a.go")
+        self.one(f"/*\n*/\n{secret}", "secret.value", "check", "a.go", 3)
+        self.silent('#[cfg(test)]\nlet password = "@PASSWORD@";', "a.rs")
+
     def test_a_list_of_samples_is_one_question(self):
         rows = "".join(
             f'  {{ code: {i}, secret: "{RANDOM[i:]}" }},\n' for i in range(1, 5)
@@ -168,7 +185,7 @@ class Secrets(Case):
 
     def test_a_list_of_accounts_is_one_result(self):
         rows = "".join(f'    "u{i}": {{"password": "@PASSWORD@"}},\n' for i in range(4))
-        self.one(f"USERS = {{\n{rows}}}", "secret.value", path="a.py", line=2)
+        self.one(f"USERS = {{\n{rows}}}", "secret.value", "check", "a.py", 2)
 
     def test_formats(self):
         for text, api in (
@@ -178,14 +195,14 @@ class Secrets(Case):
                 token(role="service_role", iss="supabase"),
                 "secret.supabase-service-role-key",
             ),
-            (
-                "postgres://shop:" + "q8Zt3Lm9Xc@db.shop-host.net/x",
-                "secret.address-with-password",
-            ),
         ):
             for path in ("a.ts", "b.rb", "c.json"):
                 with self.subTest(api=api, path=path):
                     self.one(f'x("{text}")', api, path=path)
+
+    def test_a_password_in_an_address_is_a_question(self):
+        text = "postgres://shop:" + "q8Zt3Lm9Xc@db.shop-host.net/x"
+        self.one(f'x("{text}")', "secret.address-with-password", "check")
 
     def test_formats_that_are_public_or_samples(self):
         for text in (
@@ -201,7 +218,7 @@ class Secrets(Case):
 
     def test_private_key(self):
         begin, body = "-----BEGIN PRIVATE" + " KEY-----", "MIIEvQIBADANBgkqhkiG9w0" * 4
-        self.one(f"{begin}\n{body}\n", "secret.private-key", path="deploy/server.pem")
+        self.one(f"{begin}\n{body}\n", "secret.private-key", "check", "server.pem")
         self.silent(f'x.startsWith("{begin}")')
 
     def test_a_private_key_that_a_form_shows_is_a_question(self):
@@ -213,16 +230,16 @@ class Secrets(Case):
         text = 'import jwt from "jsonwebtoken";\njwt.sign(x, "abc");'
         self.one(text, "secret.signing-key", "check", "scripts/record.ts")
 
+    def test_a_label_of_a_fingerprint_is_a_question(self):
+        text = 'import { createHmac } from "node:crypto";\ncreateHmac("sha256", "abc");'
+        self.one(text, "secret.signing-key", "check")
+
     def test_a_key_that_signs_counts_whatever_it_says(self):
         for path, text in (
             ("a.ts", 'import jwt from "jsonwebtoken";\njwt.sign(x, "abc");'),
             (
                 "a.ts",
                 'const jwt = require("jsonwebtoken");\nconst c = { s: "abc" };\njwt.verify(t, c.s);',
-            ),
-            (
-                "a.ts",
-                'import { jwtVerify, SignJWT } from "jose";\nimport { createHmac } from "node:crypto";\ncreateHmac("sha256", "abc");',
             ),
             (
                 "a.py",
@@ -277,6 +294,7 @@ class Secrets(Case):
         self.silent("createClient(u, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);")
         self.silent("load(import.meta.env.VITE_GOOGLE_MAPS_API_KEY);")
         self.silent("ask(process.env.OPENAI_API_KEY);")
+        self.silent("show(import.meta.env.VITE_DISABLE_LOGIN_WITH_PASSWORD);")
 
     def test_a_settings_file_that_git_leaves_out(self):
         files = {".env": "JWT_SECRET=@RANDOM@"}
@@ -385,6 +403,10 @@ class Settings(Case):
         self.silent('res.cookie("session", t, options);')
         self.silent('res.cookie("theme", "dark");')
         self.silent('res.cookie("token_state", "active");')
+        self.silent('res.cookie("login_method", t);')
+        script = 'import Cookies from "js-cookie";\nCookies.set("{}", t);'
+        self.one(script.format("session_id"), "cookie.httpOnly", "check")
+        self.one(script.format("auth_token"), "cookie.httpOnly")
         self.silent('ctx.cookies.set("session", t, { sameSite: "lax" });')
         self.one(
             'ctx.cookies.set("session", t, { sameSite: "lax", httpOnly: false });',
@@ -421,7 +443,7 @@ class Settings(Case):
             path="a.py",
         )
         echo = 'res.setHeader("Access-Control-Allow-Credentials", "true");\nres.setHeader("Access-Control-Allow-Origin", req.headers.origin);'
-        self.one(echo, "cors.any-origin", line=2)
+        self.one(echo, "cors.any-origin", "check", line=2)
         self.silent("if (allowed.includes(req.headers.origin)) {\n" + echo + "\n}")
         self.silent('cors({ origin: "https://shop.example", credentials: true });')
         self.silent('cors({ origin: "*" });')
@@ -439,7 +461,7 @@ class Settings(Case):
     def test_weak_random(self):
         for path, text in (
             ("a.ts", "const resetToken = Math.random().toString(36);"),
-            ("a.ts", "const n = Math.random();\nconst token = n.toString(36);"),
+            ("a.ts", "const n = Math.random();\nconst sessionToken = n.toString(36);"),
             ("a.ts", "function generateOtp() { return Math.random() * 1e6; }"),
             ("a.py", "import random\npassword = ''.join(random.choices(A, k=9))"),
             (
@@ -449,6 +471,7 @@ class Settings(Case):
         ):
             with self.subTest(text=text):
                 self.one(text, "random", path=path)
+        self.one("const token = `t-${Math.random()}`;", "random", "check")
         self.silent("const colour = Math.random();")
         self.silent("const token = crypto.randomUUID();")
         self.silent("const tokenCount = Math.floor(Math.random() * 9);")
