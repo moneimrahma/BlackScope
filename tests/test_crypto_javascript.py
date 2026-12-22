@@ -1249,6 +1249,20 @@ class Details(unittest.TestCase):
         use = 'c.generateKeyPairSync("rsa", { modulusLength: f() });'
         self.assertEqual(self.sizes(dead + use), [2048])
 
+    def test_a_mask_or_key_derivation_without_a_known_hash(self):
+        start = 'const f = require("node-forge"); f.md.md5.create();\n'
+        for code in (
+            "function kdf(md) { return new f.kem.kdf1(md); }",
+            "new f.kem.kdf2(null);",
+            "f.mgf.mgf1.create();",
+            "f.mgf.mgf1.create(f.md[name].create());",
+            "f.mgf.mgf1.create(f.md.sha1.create());",
+        ):
+            with self.subTest(code):
+                entries, _, problem = scan(start + code)
+                self.assertIsNone(problem)
+                self.assertEqual([e["algorithm"] for e in entries], ["MD5"])
+
     def test_a_setting_that_a_called_function_replaces_is_kept_with_its_place(self):
         start = """
         const https = require("https");

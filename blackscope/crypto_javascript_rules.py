@@ -476,6 +476,11 @@ def nothing(asked):
     asked.flow.reached.add(asked.api)
 
 
+def built_in(asked):
+    """A hash function given to a mask or key derivation is no use of its own."""
+    asked.names(asked.value(0))
+
+
 def program(asked):
     """A started program. Only the openssl program matters."""
     value = asked.value(0)
@@ -1821,11 +1826,10 @@ CALLS = Calls(
             )
         },
         "node-forge.pkcs5.pbkdf2": mac("PBKDF2", 4),
-        "node-forge.mgf.mgf1.create": lambda asked: (
-            asked.names(asked.value(0)) and None
-        ),
-        "node-forge.kem.kdf1": lambda asked: asked.names(asked.value(0)) and None,
-        "node-forge.kem.kdf2": lambda asked: asked.names(asked.value(0)) and None,
+        **{
+            f"node-forge.{name}": built_in
+            for name in ("mgf.mgf1.create", "kem.kdf1", "kem.kdf2")
+        },
         "node-forge.kem.rsa.create": fixed("RSA", EXCHANGE),
         "node-forge.pkcs7.createEnvelopedData": fixed("RSA", EXCHANGE),
         "node-forge.pkcs7.createSignedData": fixed("RSA", SIGNATURE),
