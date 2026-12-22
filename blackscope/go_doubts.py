@@ -45,17 +45,6 @@ ENDS = frozenset(
 CALLED = frozenset("ServeHTTP ServeDNS Handle Handler Execute Run main init".split())
 MAX_ROUNDS = 40
 SENT, PAGE = "sent", "page"
-URLS = frozenset(("url", "uri", "u"))
-
-
-def moved(target):
-    """Whether r.URL.Path is set here, and not the path of a cookie."""
-    base = getattr(target, "base", None)
-    return (
-        target.name == "Path" and getattr(base, "name", "").lower() in URLS
-        if base
-        else False
-    )
 
 
 class Doubts:
@@ -80,9 +69,6 @@ class Doubts:
         if self.before(way[0][1], steps[0].line):
             return EARLY
         for node in walk(way[0][1].node.body or ()):
-            if isinstance(node, go.Assign) and node.line < steps[0].line:
-                if any(map(moved, node.targets)):
-                    return TESTED  # the address is replaced before it is read
             if node.line == steps[0].line:
                 said = getattr(node, "value", None) or getattr(node, "name", None)
                 if isinstance(said, str) and CLIENTS.search(said):

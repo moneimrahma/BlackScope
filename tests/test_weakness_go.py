@@ -1161,6 +1161,8 @@ class Doubts(Go):
             """
             c := &http.Cookie{Name: "color", Value: "red"}
             c.Path = "/"
+            seen := map[string]bool{}
+            seen["a"], *c = true, http.Cookie{}
             http.SetCookie(w, c)
             http.Redirect(w, r, r.FormValue("next"), 302)
             """,
