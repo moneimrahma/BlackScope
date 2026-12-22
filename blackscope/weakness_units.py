@@ -13,6 +13,7 @@ entries. An entry says where something sits in the value and where it comes from
     clean   rules for which it is safe, and tests whose meaning is decided later:
             ("test", unit, call, argument, result) and ("done", unit, call, argument).
             ("not", key): the entry of this name was replaced
+            ("item", test): it stands in a list, and the list was tested
 """
 
 import re
@@ -273,8 +274,10 @@ def read(value, key):
             continue
         if not at and FIELDS in clean:
             clean -= {FIELDS}
-        if not at and LISTED in clean:
-            clean -= {LISTED, *PLACES}
+        if not at and any(label[0] == "test" for label in clean):
+            clean = frozenset(
+                ("item", label) if label[0] == "test" else label for label in clean
+            )
         if not at and HANDLED in clean and key.isidentifier():
             continue  # nobody knows what a library keeps in a field of its object
         if at and at[0] == NAMES:

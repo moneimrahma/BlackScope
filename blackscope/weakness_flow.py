@@ -41,8 +41,10 @@ from .weakness_units import (
     FIELDS,
     HANDLED,
     HOSTED,
+    LISTED,
     MADE,
     NOTHING,
+    PLACES,
     POSTED,
     SERVER_MADE,
     SIGNED,
@@ -1305,6 +1307,9 @@ class Flow:
         for label in sorted(clean, key=repr) if len(clean) > 1 else clean:
             if isinstance(label, str) or label[0] == "not":
                 found.add(label)
+            elif label[0] == "item":  # of a list, which is itself no address
+                some = self.labels(unit, frozenset(label[1:]), depth)
+                found |= some - {LISTED, *PLACES} if LISTED in some else some
             elif label[0] == "both":
                 ways = [self.labels(unit, frozenset(way), depth) for way in label[1:]]
                 found |= frozenset.intersection(*map(frozenset, ways))
