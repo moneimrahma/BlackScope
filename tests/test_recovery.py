@@ -433,6 +433,23 @@ class Status(Store):
             before, (self.files(key), (self.root / key).stat().st_mtime_ns)
         )
 
+    def test_other_kinds_are_not_called_damaged(self):
+        key = self.call("init", "--demo")
+        path = self.root / key / "authorization.json"
+        record = json.loads(path.read_bytes()) | {"source": "CANARY"}
+        path.write_bytes(policy.encode(record))
+        (self.root / key / "other.json").touch(mode=0o600)
+        text = self.call("status")
+        self.assertIn("other kind of record", text)
+        self.assertNotIn("CANARY", text)
+        self.call("recover", key, code=2)
+
+        def known(folder, record):
+            return {"condition": "normal", "detail": folder.name, "evidence": "none"}
+
+        with patch.dict(status.OTHER_KINDS, CANARY=known):
+            self.assertEqual(status.describe(key)["detail"], key)
+
     def test_tampering_is_reported_without_content(self):
         key = self.call("init", "--demo")
         self.call("assess", key)

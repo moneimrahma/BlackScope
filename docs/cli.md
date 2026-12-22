@@ -30,6 +30,7 @@ and findings are left out. Record IDs are still private.
 | no result, attempt spent | The one permitted request was used and gave no evidence. |
 | NEEDS RECOVERY | A command was interrupted. Use `recover`. |
 | DELETE DUE | Permission ended or was withdrawn. Inspect, then delete by hand. |
+| other kind of record | Another command group or version keeps it. Not checked here. |
 | DO NOT USE | The files do not pass their checks. BlackScope leaves them alone. |
 | deleted | Only the reserved ID remains. |
 
@@ -107,4 +108,6 @@ Write a module with `register(commands)` that calls `commands.add_parser(...)`
 and `set_defaults(run=function)`. `function(args)` prints its result with
 `console.result`, and may return an exit code. Raise `Denied` with fixed text to
 refuse. Then add one line to `EXTENSIONS` in `cli.py`. To give a refusal its own
-explanation, add its text to `errors.REASONS`.
+explanation, add its text to `errors.REASONS`. If the group keeps its own kind of
+record, add a read-only function to `status.OTHER_KINDS`. Until then `status` lists
+such a record as another kind and `recover` refuses it.

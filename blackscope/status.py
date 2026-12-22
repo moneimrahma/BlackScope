@@ -17,6 +17,9 @@ KINDS = {
     "operator": "offline snapshot",
     "https": "single HTTPS resource",
 }
+# Records kept by other command groups, by source. Each function takes the
+# folder and a blank record, and returns the fields it knows, read-only.
+OTHER_KINDS = {}
 UNREADABLE = (Denied, OSError, ValueError, RecursionError, KeyError, TypeError)
 
 
@@ -52,6 +55,25 @@ def _permission(context, names, at):
     elif at < timestamp(grant["starts"]):
         state = "not started"
     return {"state": state, "expires": grant["expires"]}
+
+
+def _other_kind(folder, record):
+    """Describe a record that this module does not manage, or return None."""
+    try:
+        source = load(folder / "authorization.json")["source"]
+    except UNREADABLE:
+        return None
+    if type(source) is not str or source in KINDS:
+        return None
+    if source in OTHER_KINDS:
+        try:
+            return record | OTHER_KINDS[source](folder, record)
+        except UNREADABLE as error:
+            return _damaged(record, error)
+    return record | {
+        "condition": "other",
+        "detail": "Another command group or version keeps this record. It was not checked here.",
+    }
 
 
 def _pair_state(names, pair):
@@ -159,6 +181,8 @@ def describe(key, at=None):
             **dict.fromkeys(("attempt", "evidence", "report", "draft"), "deleted"),
             "retention": {"delete_by": None, "due": False},
         }
+    if RETIRED not in names and (other := _other_kind(folder, record)):
+        return other
     record.update(
         evidence=_pair_state(names, recovery.PAIRS[0]),
         report=_pair_state(names, recovery.PAIRS[1]),
@@ -282,6 +306,8 @@ def headline(record):
         return "DO NOT USE", "red"
     if record["condition"] == "retired":
         return "deleted", "dim"
+    if record["condition"] == "other":
+        return "other kind of record", None
     if record["retention"]["due"]:
         return "DELETE DUE", "yellow"
     if record["evidence"] == "none":
@@ -301,7 +327,8 @@ def lines(record, at):
     if record["condition"] == "retired":
         return
     if record["detail"]:
-        yield f"  Problem:    {record['detail']}", None
+        label = "Note:   " if record["condition"] == "other" else "Problem:"
+        yield f"  {label}    {record['detail']}", None
     permission = record["permission"]
     if permission["expires"]:
         yield f"  Record:     {kind}, opened {_clock(record['opened'])}", None

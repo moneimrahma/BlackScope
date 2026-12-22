@@ -146,7 +146,9 @@ def run_assess(args):
 
 
 def run_collect(args):
-    console.progress("Making the one permitted request, up to 10 seconds")
+    console.progress(
+        "Checking permission, then making the one permitted request (up to 10 seconds)"
+    )
     workflow.collect_once(args.id, confirmed=args.confirm_https)
     console.result("Private HTTPS metadata recorded.")
 
