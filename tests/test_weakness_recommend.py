@@ -275,6 +275,20 @@ class SelectionTests(unittest.TestCase):
                 self.key("path-traversal", api=api, path=path, framework=framework),
             )
 
+    def test_headers_are_set_by_the_framework_if_it_is_known(self):
+        for framework, key in (
+            ("next", "next"),
+            ("vite", "headers"),
+            (None, "headers"),
+        ):
+            more = {"path": "package.json", "framework": framework}
+            self.assertEqual(
+                ("forbid-foreign-frames", key),
+                self.key(
+                    "missing-frame-or-content-rule", api="headers.no-frame-rule", **more
+                ),
+            )
+
     def test_an_unknown_library_gets_the_words_for_its_language(self):
         self.assertEqual(
             ("use-query-parameters", "java"),

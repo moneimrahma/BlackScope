@@ -298,8 +298,9 @@ def advice(entry):
 
 def _candidates(entry):
     """Names under which a fix may stand, the most exact one first."""
-    names = _starts(entry["api"])
-    names.append((entry["framework"] or "").lower())
+    names, framework = _starts(entry["api"]), (entry["framework"] or "").lower()
+    # Headers are best set where the framework of the app sets them.
+    names.insert(0 if names[-1] == "headers" else len(names), framework)
     language = entry["language"]
     names.append("javascript" if language == "typescript" else language or "")
     for name in names:
