@@ -414,6 +414,8 @@ class Body:
         self.repeats = set()  # what repeated() gave for calls that a test cleaned
         self.thrown = 0
         self.outward = set()
+        self.around = {}  # what functions inside see: [variables, time]
+        self.ahead = {}  # the same for those above their first use
         self.exits = []  # values of the parameters where the function returns
         self.results = {True: [], False: []}
         self.leaving = []  # variables where a loop is left early
@@ -508,6 +510,10 @@ class Body:
                 self.outward.update(node.names)
             if isinstance(node, Function) and node.name:
                 self.define(node)
+                if id(node) in self.around:
+                    self.ahead.setdefault(node.name, self.around[id(node)])
+        for seen in self.around.values():
+            seen[:] = {}, 0
 
     # Statements
 
@@ -706,10 +712,15 @@ class Body:
                 unit.defaults[number] = union(*(self.value(call) for call in calls))
             elif default is not None:
                 unit.defaults[number] = self.value(default)
-        env = dict(self.env or {}) if self.unit.id[1] else {}
-        scopes = ((self.unit, self.local, env, builder.time), *self.scopes)
+        seen = self.around[id(node)] = [{}, 0]
+        self.sees(seen)
+        scopes = ((self.unit, self.local, seen), *self.scopes)
         builder.waiting.append((unit, node, scopes))
         return unit
+
+    def sees(self, seen):
+        if self.unit.id[1] and self.env is not None:
+            seen[:] = dict(self.env), self.builder.time
 
     @staticmethod
     def types(node):
@@ -1150,8 +1161,10 @@ class Body:
 
     def look(self, name):
         if name in self.env:
+            if name in self.ahead:
+                self.sees(self.ahead.pop(name))
             return self.env[name]
-        for unit, names, *seen in self.scopes:
+        for unit, names, seen in self.scopes:
             if name in names and unit.id[1]:
                 return self.builder.outer(unit, name, seen)
         return frozenset((entry(("name", name)),))
