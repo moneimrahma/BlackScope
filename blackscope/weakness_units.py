@@ -119,6 +119,7 @@ FOLDERS = frozenset(("relative_to", "is_relative_to"))
 # What a setting is called that is on while someone works on the program, and on the server.
 HOME = frozenset("debug dev develop development local localhost test testing".split())
 SERVED = frozenset("prod production live deployed".split())
+PARTS = re.compile("[A-Z]+(?![a-z])|[A-Z]?[a-z]+")  # debugMode: debug, Mode
 SAME_TEXT = frozenset(
     "toLowerCase toUpperCase trim toString String resolve normalize join relative "
     "decodeURIComponent decodeURI URL parse basename dirname realpath realpathSync "
@@ -817,7 +818,7 @@ class Body:
         while waiting:
             node = waiting.pop()
             word = node.value if isinstance(node, Const) else getattr(node, "name", "")
-            words |= {*str(word).lower().split("_")}
+            words |= {part.lower() for part in PARTS.findall(str(word))}
             waiting += [] if node is None else children(node)
         return not words.isdisjoint(HOME if holds else SERVED)
 
