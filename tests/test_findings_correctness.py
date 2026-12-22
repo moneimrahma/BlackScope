@@ -1,11 +1,12 @@
 import errno
 import json
+import os
 import subprocess
 import sys
 import unittest
 from unittest.mock import patch
 
-from blackscope import cli, findings_store
+from blackscope import cli, findings_store, storage
 from blackscope.findings_dedup import suspected
 from blackscope.findings_import import remote
 from blackscope.policy import Denied
@@ -163,6 +164,17 @@ class Matching(Imported):
                 (second,) = self.load(native(new, name="Two"))
                 self.assert_pair(first, second, "same-category-and-component")
                 self.assertFalse(suspected(self.record.items, self.record.distinct)[1])
+
+    def test_settled_items_of_two_sources_cost_no_work(self):
+        many = [{"source_id": f"A-{n}"} for n in range(500)]
+        for name in ("One", "Two"):
+            for key in self.load(native(*many, name=name)):
+                self.record.items[key]["state"] = "false-positive"
+        (new,) = self.load(native({}, name="Three"))
+        found, truncated = suspected(self.record.items, self.record.distinct)
+        self.assertFalse(truncated)
+        self.assertEqual(len(found), 1000)
+        self.assertTrue(all(new in pair["items"] for pair in found))
 
     def test_a_reopened_item_is_compared_again(self):
         proof = [{"reference": "shared", "kind": "document"}]
@@ -419,6 +431,56 @@ class Overlap(Findings):
         )
         self.assertEqual(code, 2)
         self.assertIn("No record was created.", err)
+
+    def test_a_refusal_does_not_claim_the_deletion_of_another_command(self):
+        (item,) = self.start(native({}))
+        code, _, err = self.after(
+            self.deletion(),
+            *("findings", "reject", self.key, item, "--by", "Bo", "--reason", "x"),
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("Nothing in the record was changed.", err)
+
+    def deletion(self):
+        found = json.loads(self.raw("retention", self.key)[1])["inventory_sha256"]
+        return (
+            *("delete", self.key, "--confirm-delete", self.key),
+            *("--inventory-sha256", found),
+        )
+
+    def test_a_stopped_deletion_names_what_it_removed(self):
+        self.start(native({}))
+        command, unlink, gone = self.deletion(), os.unlink, []
+
+        def second(name, **options):
+            if gone:
+                raise OSError(errno.EIO, "broken")
+            unlink(name, **options)
+            gone.append(name)
+
+        with patch("blackscope.retention.os.unlink", second):
+            code, _, err = self.raw(*command)
+        self.assertEqual(code, 2)
+        self.assertIn("Saved before it stopped: .retired.", err)
+        self.assertIn(f"Removed before it stopped: {gone[0]}.", err)
+
+    def test_a_stopped_recovery_names_what_it_removed(self):
+        key = self.raw("init", "--demo")[1].split()[0]
+        for command in ("assess", "report"):
+            self.assertEqual(self.raw(command, key)[0], 0)
+        (self.home / ".blackscope" / key / "report.json").unlink()
+        code = self.raw("recover", key)[1].rpartition("--confirm ")[2].split()[0]
+        with patch("blackscope.recovery.os.fsync", side_effect=OSError(errno.EIO, "x")):
+            status, _, err = self.raw("recover", key, "--confirm", code)
+        self.assertEqual(status, 2)
+        self.assertIn("Removed before it stopped: report.md.", err)
+
+    def test_a_file_that_was_already_there_is_not_noted(self):
+        self.start()
+        storage.WRITTEN.clear()
+        with self.assertRaises(FileExistsError):
+            storage.save(self.folder / "authorization.json", {})
+        self.assertEqual(storage.WRITTEN, set())
 
     def test_a_stopped_command_names_only_its_own_change(self):
         (item,) = self.start(native({}))
