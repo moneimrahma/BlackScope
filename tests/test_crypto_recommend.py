@@ -151,7 +151,8 @@ class Rules(unittest.TestCase):
             name
             for name, (classes, _) in ALGORITHMS.items()
             if classes == (POST_QUANTUM,)
-            and name not in (*crypto_catalog.DRAFTS, "sntrup761x25519")
+            and name not in crypto_catalog.DRAFTS
+            and not name.startswith("sntrup761x25519")
         }
         for entry in every_item():
             chosen = crypto_recommend.choose(entry)
@@ -388,6 +389,26 @@ class Order(unittest.TestCase):
         text = json.dumps(recommend([cases[0][0]])[0])
         self.assertNotIn("nonce", text)
         self.assertNotIn("AESGCM", text)
+
+    def test_a_suite_without_encryption_has_its_own_advice(self):
+        name = "NULL cipher"
+        with patch.dict(ALGORITHMS, {name: ((OUTDATED,), EXCHANGE)}):
+            for language, api in (
+                ("python", "ssl.SSLContext.set_ciphers"),
+                ("nginx", "ssl_ciphers"),
+            ):
+                entry = item(name, EXCHANGE, language=language, api=api)
+                self.assertEqual(
+                    self.chosen(entry), [("remove-suites-without-encryption", 1)]
+                )
+
+    def test_both_names_of_the_old_ssh_hybrid_get_the_same_advice(self):
+        for name in ("sntrup761x25519", "sntrup761x25519-sha512"):
+            with patch.dict(ALGORITHMS, {name: ((POST_QUANTUM,), EXCHANGE)}):
+                entry = item(name, EXCHANGE, language="openssh", api="KexAlgorithms")
+                self.assertEqual(
+                    self.chosen(entry), [("prefer-standard-ssh-hybrid", 5)]
+                )
 
     def test_a_purpose_that_cannot_be_is_a_question(self):
         for entry in (item("Ed25519", EXCHANGE), item("X25519", SIGNATURE)):
