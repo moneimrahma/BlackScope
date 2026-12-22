@@ -1148,6 +1148,16 @@ class Objects(unittest.TestCase):
                 "MD5",
             ),
             (
+                "builder with a weak default",
+                "class Q:\n def __init__(self,k): self.k=k\n def run(self): new(self.k)\nclass B:\n def __init__(self): self.k='md5'\n def w(self,k):\n  self.k=k\n  return self\n def build(self): return Q(self.k)\ndef f():\n b=B().w('sha256')\n b.build().run()\nP().set('sha256').run()",
+                "SHA-2",
+            ),
+            (
+                "builder that hands itself on",
+                "class Q:\n def __init__(self,b): self.k=b.k\nclass B:\n def __init__(self): self.k='md5'\n def w(self,k):\n  self.k=k\n  return self\n def build(self): return Q(self)\ndef f():\n b=B().w('sha256')\n new(b.build().k)\nP().set('sha256').run()",
+                "SHA-2",
+            ),
+            (
                 "left in a branch",
                 "B=H(P())\nB.t.k='sha256'\nB.t.run()\ndef f(a):\n p=P().set('sha256')\n B.t=p\n if a:\n  p.k='md5'\n  return 1\n p.k='sha384'\ndef g(): B.go()",
                 "MD5, SHA-2",
