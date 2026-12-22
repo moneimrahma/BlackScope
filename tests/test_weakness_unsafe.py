@@ -347,6 +347,16 @@ class Secrets(Case):
         files = {"certs/a.key": key, "certs/b.key": key}
         self.assertEqual(len(found(files)), 1)
 
+    def test_a_handler_for_development(self):
+        text = "const {} = (err, res) => {{ res.json({{ stack: err.stack }}); }};"
+        self.one(text.format("sendErrorDev"), "error.stack", "check")
+        self.one(text.format("sendError"), "error.stack")
+
+    def test_a_browser_checks_certificates_itself(self):
+        text = 'import io from "socket.io-client";\nio(url, { rejectUnauthorized: false });'
+        self.silent(text, "src/Chat.jsx")
+        self.one(text, "tls.certificate-check", path="src/chat.js")
+
     def test_an_address_that_shows_a_trick(self):
         self.silent("// as in http://localhost:8790@shop.org")
 
@@ -362,7 +372,7 @@ class Secrets(Case):
 
     def test_the_same_question_about_many_files(self):
         run = "if __name__ == '__main__':\n    app.run(debug=True)"
-        files = {f"part{n}/app.py": run for n in range(9)}
+        files = {f"shop{n}/app.py": run for n in range(9)}
         self.assertEqual(len(found(files)), 3)
 
     def test_a_key_that_signs_counts_whatever_it_says(self):
@@ -916,7 +926,7 @@ class Settings(Case):
         middle = (
             'MIDDLEWARE = ["django.contrib.sessions.middleware.SessionMiddleware"{}]'
         )
-        self.one(base + middle.format(""), "csrf", path="settings.py")
+        self.one(base + middle.format(""), "csrf", "check", "settings.py")
         both = ', "django.middleware.csrf.CsrfViewMiddleware"'
         self.silent(base + middle.format(both), "settings.py")
 

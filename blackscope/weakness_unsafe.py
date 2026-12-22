@@ -154,7 +154,7 @@ TEST_FILE = re.compile(
 )
 # Code that shows how something works, or fills an empty database.
 SHOWN_FILE = re.compile(
-    r"(?i)(?:^|.*/)(?:[\w-]*examples?(?:[-_]\w+)?|samples?|demos?|docs?|tutorials?|[^/]*(?:lecture|assignment|exercise|homework)[^/]*|(?:aulas?|cursos?)(?:[-_ ]?\d+|[-_ ]\w+)?|courses?|(?:lessons?|chapters?|week|day)[-_ ]?\d+[^/]*|[0-9]{1,2}[-_][^/]*/(?:.*/)?[0-9]{1,2}[-_][^/]*|lessons?|seeds?|seeders?|playgrounds?|benchmarks?|sandbox|\.devcontainer|\.ci|\.agents)/.*"
+    r"(?i)(?:^|.*/)(?:[\w-]*examples?(?:[-_]\w+)?|samples?|demos?|docs?|tutorials?|[^/]*(?:lecture|assignment|exercise|homework)[^/]*|(?:aulas?|cursos?)(?:[-_ ]?\d+|[-_ ]\w+)?|courses?|(?:lessons?|chapters?|week|day|part)[-_ ]?\d+[^/]*|[0-9]{1,2}[-_][^/]*/(?:.*/)?[0-9]{1,2}[-_][^/]*|lessons?|seeds?|seeders?|playgrounds?|benchmarks?|sandbox|\.devcontainer|\.ci|\.agents)/.*"
     r"|(?:.*/)?demo\.[^/]*|(?:.*/)?[^/]*(?:seed|populate|example|sample|placeholders|swagger|openapi|postman)[^/]*|.*\.mdx?"
 )
 # A tool that a person starts, which has its own copy of a key for local use.
@@ -1609,6 +1609,10 @@ class Look:
         return False
 
     def unsafe_option(self, rows):
+        if self.path.endswith(("sx", "vue")) and any(
+            module.startswith("socket.io-client") for module in self.modules.values()
+        ):
+            return  # A browser checks the certificate whatever this says.
         for name in ("rejectUnauthorized", "strictSSL"):
             if name in rows and self.fixed(rows[name]) is False:
                 if self.fixed(rows.get("requestCert")) is False:
@@ -2072,7 +2076,12 @@ class Look:
                     "SessionMiddleware" in t for t in texts
                 ):
                     if not any("csrf" in t.lower() for t in texts):
-                        self.add("no-cross-site-protection", names["MIDDLEWARE"].target)
+                        self.add(
+                            "no-cross-site-protection",
+                            names["MIDDLEWARE"].target,
+                            CHECK,
+                            "Do visitors sign in by a cookie, or only by a token in a header?",
+                        )
 
     # Random numbers
 
@@ -2294,7 +2303,19 @@ class Look:
                     name_of(node.base) or "",
                 )
             ):
-                self.add("error-details-shown", node, FOUND)
+                names = [
+                    getattr(f, "name", "") or "" for f in (self.inside, self.outermost)
+                ]
+                names += [self.inside_name or ""]
+                develops = any(
+                    {"dev", "development"} & set(secrets.words(n)) for n in names
+                )
+                self.add(
+                    "error-details-shown",
+                    node,
+                    CHECK if develops else FOUND,
+                    CROSS if develops else "",
+                )
             waiting += children(node)
 
     def web(self):
