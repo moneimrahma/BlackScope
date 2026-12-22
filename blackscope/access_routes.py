@@ -2731,24 +2731,28 @@ class App:
             if not controllers:
                 continue
             words = collections.Counter(WORD.findall(text))
+            several = {word for word, count in words.items() if count > 1}
             if made := MODULE.findall(text):
-                modules[path] = {*made}, words
+                modules[path] = {*made}, several
             else:
-                outside |= {word for word, count in words.items() if count > 1}
-        names = {name for made, _ in modules.values() for name in made}
+                outside |= several
+        files = {}
+        for path, (made, _) in modules.items():
+            for name in made:
+                files.setdefault(name, []).append(path)
+        names = {*files}
         waiting = [n for n in names if n in outside] or [
             n for n in names if n == b"AppModule"
         ]
         reached, listed = {*waiting}, outside
         while waiting:
             name = waiting.pop()
-            for made, words in modules.values():
-                if name in made:
-                    several = {word for word, count in words.items() if count > 1}
-                    listed |= several
-                    more = (names & several) - reached
-                    reached |= more
-                    waiting += more
+            for path in files.pop(name, ()):
+                several = modules.pop(path, ((), set()))[1]
+                listed |= several
+                more = names.intersection(several) - reached
+                reached |= more
+                waiting += more
         if reached:
             controllers = {
                 n: f for n, f in controllers.items() if n and n.encode() not in listed
