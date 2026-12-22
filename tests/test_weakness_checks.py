@@ -1245,6 +1245,57 @@ async def d(name: str):
     names.update({"b": name})
     os.system(names["b"])  # found
 """
+FILLED = r"""import os
+
+from flask import Flask, request
+from flask_caching import Cache
+from werkzeug.datastructures import MultiDict
+
+app = Flask(__name__)
+
+
+@app.get("/a")
+def a():
+    cache = Cache()
+    cache.set("k", request.args["q"], 60)
+    os.system(cache.get("k"))  # found
+
+
+@app.get("/b")
+def b():
+    names = MultiDict()
+    names.add("a", request.args["q"])
+    os.system(names["a"])  # found
+
+
+@app.get("/c")
+def c():
+    names = ["ls"]
+    names.insert(*(0, request.args["q"]))
+    os.system(" ".join(names))  # found
+
+
+@app.get("/d")
+def d():
+    names = {"ls"}
+    names.update(["other"], [request.args["q"]])
+    os.system(" ".join(names))  # found
+
+
+@app.get("/e")
+def e():
+    names = set()
+    names.update(request.args.getlist("a"), request.args.getlist("b"))
+    os.system(" ".join(names))  # found
+
+
+@app.get("/f")
+def f():
+    names = ["ls"]
+    for place in (0, "x"):
+        names.insert(place, request.args["q"])
+    os.system(" ".join(names))  # found
+"""
 NO_TABLE = r"""import os
 
 from fastapi import FastAPI, UploadFile
@@ -1986,7 +2037,7 @@ class Checks(unittest.TestCase):
         self.check({"app.py": OLD_KEY})
 
     def test_objects_that_took_no_input_over(self):
-        for text in (OWN_ADDRESS, NO_LIST, NO_TABLE, MARKED):
+        for text in (OWN_ADDRESS, NO_LIST, NO_TABLE, MARKED, FILLED):
             self.check({"app.py": text})
 
     def test_checks_before_a_value_is_decoded(self):

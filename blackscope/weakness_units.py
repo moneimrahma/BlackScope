@@ -2400,11 +2400,14 @@ class Body:
         """db.insert("rows", row) and db.update("rows", row) in Python: no list and no
         dictionary takes that, so the object stays as it was."""
         name = node.func.name
-        if name == "insert":
-            texts = constants(args[0][0]) if args else ()
-            return len(args) != 2 or any(isinstance(text, str) for text in texts)
-        most = 2 if name in ("set", "setdefault") else 1
-        return len(args) > most and not any(spread for _, spread in args)
+        if any(spread for _, spread in args) or name in ("add", "set", "setdefault"):
+            return False  # cache.set(key, value, 60) and headers.add(name, value) fill
+        if name == "insert" and len(args) != 2:
+            return True
+        if name in ("insert", "update") and len(args) > 1:  # names.update(some, others)
+            texts = constants(args[0][0])
+            return bool(texts) and all(isinstance(text, str) for text in texts)
+        return len(args) > 1
 
     def next(self, node, base):
         """The place that parts.append(x) fills, if the list was written here."""

@@ -42,6 +42,7 @@ VIEWS = "django.views.", "rest_framework.", "django.contrib."
 MANAGERS = re.compile(r"objects$|^(?:query|_default_manager|_base_manager)$")
 # Fields of forms, serializers and models by the last part of their names.
 IN_MEMORY = ("name", "io.BytesIO"), ("name", "io.StringIO")
+MAX_STREAMS = 200  # calls and names that are followed to find where a stream is made
 TEXTS = frozenset(
     "CharField TextField URLField RegexField JSONField DictField ListField HStoreField "
     "StringField TextAreaField HiddenField Field String Str Url Raw Dict List "
@@ -290,24 +291,37 @@ def apart(flow, kind):
     return flow.method(kind, "__init__") not in flow.dependencies
 
 
-def in_memory(flow, unit, value, depth=0):
+def in_memory(flow, unit, value):
     """Whether each thing that this can be is a stream, made here or by a function of
     the project."""
-    made = []
-    for at, base, path, *_ in value:
-        if base == ("const", None):
-            continue
-        if at or path or depth > 4 or base[0] not in ("call", "var"):
+    left, seen, found = [value], set(), False
+    while left:
+        value = left.pop()
+        if not value or len(seen) > MAX_STREAMS:
             return False
-        owner = flow.units[base[1]]
-        if base[0] == "var":
-            made.append(in_memory(flow, owner, owner.vars.get(base[2], ()), depth + 1))
-            continue
-        for target, _ in flow.targets(owner, owner.sites[base[2]]):
-            inner = target[0] == "unit" and flow.units[target[1]]
-            some = inner and in_memory(flow, inner, inner.returns, depth + 1)
-            made.append(some or target in IN_MEMORY)
-    return bool(made) and all(made)
+        for at, base, path, *_ in value:
+            if base == ("const", None):
+                continue
+            if at or path or base[0] not in ("call", "var"):
+                return False
+            if base in seen:
+                continue
+            seen.add(base)
+            owner = flow.units[base[1]]
+            if base[0] == "var":
+                left.append(owner.vars.get(base[2]))
+                continue
+            targets = flow.targets(owner, owner.sites[base[2]])
+            if not targets:
+                return False
+            for target, _ in targets:
+                if target[0] == "unit":
+                    left.append(flow.units[target[1]].returns)
+                elif target in IN_MEMORY:
+                    found = True
+                else:
+                    return False
+    return found
 
 
 def excused(flow, unit, site, sink):
