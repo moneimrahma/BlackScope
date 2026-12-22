@@ -46,6 +46,7 @@ Each command starts, reads or writes files under `~/.blackscope`, and exits.
 | `status`, `recover`, `retention` and `delete`, `doctor` | `status`, `recovery`, `retention`, `doctor` |
 | `explain`: manual exchange, local service | `advisory`; `interpretation`, `local_chat` |
 | Copy a GitHub repository for `check` | `repository` |
+| Run an installed Opengrep and reduce its results | `general_check` |
 | Start another program with limits, and end all of it | `programs` |
 | Rehearsal and its confined fictional application | `rehearsal`, `_workshop` |
 | Toy states for the [benchmark](benchmark.md). No command uses it | `laboratory` |
@@ -53,7 +54,8 @@ Each command starts, reads or writes files under `~/.blackscope`, and exits.
 Only `collection` contacts a public network itself, and only for `collect`. Only
 `repository` starts a program that does: git, for the one GitHub address confirmed
 with `--confirm-download`. Only `local_chat` connects to a local service, and only
-with `--confirm-local`. `rehearsal` and `doctor` start the system OpenSSL and an
+with `--confirm-local`. `general_check` starts an
+Opengrep that the user installed. `rehearsal` and `doctor` start the system OpenSSL and an
 isolated Python process. There is no plugin loading, shell or bundled model.
 
 `scripts/`, `build_support/`, `tests/` and `evaluation/` are development tools
@@ -78,6 +80,9 @@ Each rule below was broken on purpose, one at a time. The named test then failed
 | A GitHub address is confirmed first, and no setting sends it elsewhere | `repository.fetch` | `test_repository`: `test_nothing_is_contacted_without_the_same_address_twice`<br>`test_repository`: `test_settings_of_the_user_cannot_run_or_redirect` |
 | Nothing in a downloaded repository runs or leaves its folder | `repository` | `test_repository`: `test_nothing_in_the_repository_acts_or_leaves_the_folder` |
 | A stop ends other programs and all they started | `programs.started` | `test_repository`: `test_a_stop_ends_git_and_everything_it_started` |
+| The scanner gets fixed arguments and almost no environment, and never comes from the code | `general_check` | `test_general_check`: `test_it_is_started_with_fixed_arguments_and_little_else`<br>`test_general_check`: `test_wrong_paths_are_refused` |
+| A failed or partial scanner run is never "nothing found" | `general_check` | `test_general_check`: `test_a_failed_run_is_never_no_result`<br>`test_general_check`: `test_what_was_left_out_is_counted` |
+| Text of the scanned code is not taken over from the scanner | `general_check` | `test_general_check`: `test_results_keep_the_place_and_the_words_of_the_rule_only` |
 | Evidence matches its receipt and permission | `workflow._checked_result` | `test_workflow`: `test_missing_changed_or_swapped_evidence` |
 | Observations come only from recorded gaps and fixed wording | `reviewer.check_findings` | `test_review`: `test_independent_proposal_checks` |
 | Approval needs all four attestations and the current fingerprint | `workflow.approve` | `test_workflow`: `test_approval_requires_each_flag_and_current_report` |
