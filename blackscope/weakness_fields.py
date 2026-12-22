@@ -286,6 +286,7 @@ class Judge:
         self.filters = False  # something removes fields that a DTO does not name
         self.stripped = set()  # private fields that no answer of the app has
         self.logged = []
+        self.shared = {}  # {model: {place: (context, fields)}} of returned records
         self.uploads = weakness_uploads.Uploads(self)
         self.forms = weakness_forms.Forms(self)
         self.priced = any(
@@ -315,6 +316,7 @@ class Judge:
         self.finish_logs()
         self.uploads.finish()
         self.forms.finish(Context)
+        self.finish_shared()
         return [*self.found.values()]
 
     def share(self, path, work, *args):
@@ -1110,6 +1112,8 @@ class Judge:
                 step = root.name.rpartition(".")[2]
             if step in ("input", "schema", "inputSchema", "validator") and args:
                 shape = self.reader.shape(args[0]) or UNKNOWN_SCHEMA
+            if step == "use" and args and self.stops_strangers(args[0]):
+                context = context.but(signed=True)
         around = context.but(
             admin=context.admin or bool(ADMIN.search(label)),
             signed=context.signed or bool(SIGNED.search(label)),
@@ -1120,6 +1124,23 @@ class Judge:
         pairs = (("input", whole), ("parsedInput", whole), ("data", whole))
         first = Obj((*pairs, ("ctx", Lib("trpc.ctx")), ("context", Lib("trpc.ctx"))))
         return (first,) if shape is not None else (), around
+
+    @staticmethod
+    def stops_strangers(meaning):
+        """use(({ctx, next}) => { if (!ctx.user) throw ...; return next(...) })"""
+        if isinstance(meaning, Res) and meaning.args:
+            meaning = meaning.args[0]  # t.middleware(...)
+        if not isinstance(meaning, Fun):
+            return False
+        for does in meaning.body.does:
+            tested = strings([test for test, _ in does.guards])
+            if tested & {"user", "session", "userId", "auth"}:
+                return True
+            if does.kind == "call" and RIGHTS_CHECK.search(
+                words(" ".join(strings([does.value[1]])))
+            ):
+                return True
+        return False
 
     def matters(self, call):
         """Whether anything goes into a function that could end badly there."""
@@ -1178,7 +1199,7 @@ class Judge:
         return context.signed or context.entry in self.reader.signed
 
     def add(self, rule, path, line, certainty, what, api, context, **more):
-        origin = more.pop("origin", None)
+        origin, group = more.pop("origin", None), more.pop("group", None)
         steps = []
         if origin is not None:
             steps.append(
@@ -1192,6 +1213,7 @@ class Judge:
         end = more.pop("end", None)
         if end:
             steps.append(Step(path, max(1, line), end))
+        steps += more.pop("also", ())
         facts = [
             f
             for f, on in (
@@ -1215,7 +1237,7 @@ class Judge:
             key=(subject or "")[:120],
             **more,
         )
-        key = rule, path, line, what
+        key = rule, path, line, what, group
         old = self.found.get(key)
         if old is None or old.certainty == CHECK and certainty == FOUND:
             self.found[key] = found
@@ -1476,6 +1498,8 @@ class Judge:
             if context.schema is not None and name not in context.schema:
                 continue
             why = entry.protected
+            if why == ROLE and self.asked_of_others(model, name):
+                continue
             if why in (ROLE, PLAN, STATE, MONEY, OWNER) and not self.kept_out(
                 whole, name, guards
             ):
@@ -1535,6 +1559,13 @@ class Judge:
             cwe=915,
         )
 
+    @staticmethod
+    def asked_of_others(model, name):
+        """The scopes of an access to another service are no rights in this app."""
+        return bool(
+            re.fullmatch(r"(?:scope|permission|group)s?", words(name))
+        ) and not person(model)
+
     def shop(self, model):
         """Whether prices of this record can be looked up in another one."""
         return bool(SHOPS.fullmatch(words(model.name))) and self.priced
@@ -1590,9 +1621,7 @@ class Judge:
         ):
             first = self.limited(first, context.schema[first.path[-1]])
         if why == ROLE:
-            if re.fullmatch(r"(?:scope|permission|group)s?", text) and not person(
-                model
-            ):
+            if self.asked_of_others(model, name):
                 return
             allowed = self.allowed(first)
             if allowed is not None and not any(
@@ -1884,9 +1913,11 @@ class Judge:
             # A hash of a long random token is of little use to anybody.
             unclear = unclear or "*" in rec.drop
             unclear = unclear or all(TOKEN_HASH.fullmatch(words(n)) for n in strong)
-            certainty = FOUND if strong and not unclear else CHECK
             if not strong and (single or not person(rec.model)):
                 continue
+            # Who runs a database or a mail server may be shown its password.
+            unclear = unclear or not someone and (context.admin or self.signed(context))
+            certainty = FOUND if strong and not unclear else CHECK
             shown = ", ".join(sorted(strong or names)[:4])
             here = context.but(
                 steps=(
@@ -1894,6 +1925,12 @@ class Judge:
                     *context.steps,
                 )
             )
+            if certainty == CHECK:
+                place = path, line, RETURNS_ONE if single else RETURNS, api
+                same = self.shared.setdefault((rec.model.path, rec.model.name), {})
+                old = same.get(place, (here, frozenset()))
+                same[place] = old[0], old[1] | {*(strong or names)}
+                continue
             self.add(
                 "private-data-exposed",
                 path,
@@ -1903,8 +1940,41 @@ class Judge:
                 api,
                 here,
                 end="Returned to the visitor",
-                question=RETURNS_QUESTION if certainty == CHECK else None,
                 subject=f"{rec.model.name}: {shown}",
+                cwe=200,
+            )
+
+    def finish_shared(self):
+        """One question for each kind of record, however many routes return it."""
+        for (_, name), same in sorted(self.shared.items()):
+            places = sorted(same)
+            # One route can return several kinds. Another place says more, if there is one.
+            used = {(entry.path, entry.line) for entry in self.found.values()}
+            first = next((p for p in places if p[:2] not in used), places[0])
+            path, line, what, api = first
+            others = [
+                p for p in dict.fromkeys(p[:2] for p in places) if p != (path, line)
+            ]
+            fields = sorted(frozenset().union(*(names for _, names in same.values())))
+            more = "place" if len(others) == 1 else "places"
+            self.add(
+                "private-data-exposed",
+                path,
+                line,
+                CHECK,
+                what,
+                api,
+                same[first][0],
+                end="Returned to the visitor",
+                group=name,
+                also=[
+                    Step(p, max(1, at), "Returned here as well") for p, at in others[:6]
+                ],
+                question=RETURNS_QUESTION,
+                subject=f"{name}: {', '.join(fields[:4])}",
+                note=f"The same kind of record is returned in {len(others)} more {more}."
+                if others
+                else None,
                 cwe=200,
             )
 
@@ -2049,6 +2119,23 @@ def dotted_value(value):
 
 
 TESTED = "a private name"
+RIGHTS_CHECK = re.compile(
+    r"\b(?:permissions?|authori[sz]e|require (?:user|auth|role))\b"
+)
+
+
+def strings(values):
+    """All fixed texts and names in some expressions."""
+    waiting, found = [*values], set()
+    for _ in range(20_000):
+        if not waiting:
+            break
+        item = waiting.pop()
+        if isinstance(item, str):
+            found.add(item)
+        elif isinstance(item, tuple):
+            waiting += item
+    return found
 
 
 def fixed_texts(values):

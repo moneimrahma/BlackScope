@@ -937,6 +937,7 @@ def person(model):
     if PEOPLE.fullmatch(words(model.name)):
         return True
     names = {words(name) for name in model.fields}
+    names.discard(words(model.name) + " id")  # emailId of a table of mail servers
     return any(n.startswith("email") for n in names) and any(
         "password" in n.split() for n in names
     )

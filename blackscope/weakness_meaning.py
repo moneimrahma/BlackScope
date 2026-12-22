@@ -649,7 +649,8 @@ class Reader:
         if isinstance(meaning, In):
             return replace(meaning, drop=meaning.drop | names)
         if isinstance(meaning, Rec):
-            return replace(meaning, drop=meaning.drop | names)
+            left = {k: v for k, v in meaning.joined.items() if k not in names}
+            return replace(meaning, drop=meaning.drop | names, joined=left)
         if isinstance(meaning, Many) and meaning.kind != "mix":
             return several(meaning.kind, [self.less(i, names) for i in meaning.items])
         if isinstance(meaning, Obj):
@@ -1528,12 +1529,20 @@ class Reader:
                     and self.models.find(entry.relation, model.path, ("prisma",))
                 )
                 if other and not is_false(value):
-                    inner = (
-                        dict(p for p in value.pairs if p[0])
-                        if isinstance(value, Obj)
-                        else {}
+                    # user: id ? {select: {name: true}} : false
+                    some = value.items if isinstance(value, Many) else (value,)
+                    asked = [i for i in some if isinstance(i, Obj)]
+                    if not asked or any(is_true(i) for i in some):
+                        asked.append(Obj(()))
+                    record.joined[key] = several(
+                        "any",
+                        [
+                            self.chosen(
+                                other, dict(p for p in i.pairs if p[0]), file, line
+                            )
+                            for i in asked
+                        ],
                     )
-                    record.joined[key] = self.chosen(other, inner, file, line)
         return record
 
     def drizzle(self, root, parts, file, line):
@@ -1601,12 +1610,20 @@ class Reader:
 
     def columns(self, asked, model):
         """select({id: users.id, user: users}): the columns, or all if a table is in it."""
+        if isinstance(asked, Many) and asked.kind == "any":
+            some = [self.columns(item, model) for item in asked.items]
+            return None if None in some else frozenset().union(*some)
         if not isinstance(asked, Obj):
-            return None
+            return frozenset()
         found = set()
-        for _, value in asked.pairs:
+        for key, value in asked.pairs:
             if isinstance(value, Kept):
                 return None
+            if key is None:
+                inner = self.columns(value, model)
+                if inner is None:
+                    return None
+                found |= inner
             if (
                 isinstance(value, Of)
                 and isinstance(value.base, Kept)
@@ -2059,6 +2076,10 @@ def inside(item):
     if isinstance(item, (Of, Without)):
         return (item.base,)
     return ()
+
+
+def is_true(meaning):
+    return isinstance(meaning, Lit) and meaning.value is True
 
 
 def is_false(meaning):
