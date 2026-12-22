@@ -179,7 +179,8 @@ def _filled(space, unit, signed, framework, method, pattern, above, marks, all_a
         if source is PATH_PART:
             wanted = values(given, "PathVariable", "value", "name")
             wanted = wanted or values(given, "PathParam", "value") or [name]
-            if narrow(pattern, wanted[0]):
+            # Spring gives one part of the address, and no server lets a slash into it.
+            if framework == SPRING or narrow(pattern, wanted[0]):
                 continue
         if source is not None:
             one.inputs[number] = source

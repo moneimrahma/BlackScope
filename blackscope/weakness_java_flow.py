@@ -6,8 +6,9 @@ from dataclasses import replace
 from . import weakness_flow, weakness_units
 from .weakness import Step
 from .weakness_flow import HOST, PASSED, add, longer
+from .weakness_java_calls import Calls, between
 from .weakness_java_rules import MARKUP, RULES, SENT
-from .weakness_java_units import EQUAL, plain, textual
+from .weakness_java_units import EQUAL, plain
 from .weakness_rules import Sink
 from .weakness_units import EVERY, NOTHING, UNKNOWN, entry
 
@@ -22,6 +23,7 @@ CHECKING = re.compile(
 CHECKED = frozenset(("checked",))
 CHECKED_QUESTION = "A helper looks at this value first. Does it stop harmful input?"
 MAX_NESTED = 8
+MANY = 12
 # Results of library calls that say something about a text and do not contain it.
 ABOUT = (
     frozenset(
@@ -38,6 +40,12 @@ ASKING = (
     *("find", "select", "query", "get", "load", "list", "count", "exists", "is", "has"),
     *("save", "insert", "update", "delete", "remove", "contains", "search", "fetch"),
     *("read", "create", "execute", "send", "authenticate", "log", "info", "debug"),
+)
+# What they get does not stand at the beginning of the result.
+INSIDE = frozenset(
+    "replace replaceAll replaceFirst replaceEach queryParam queryParams path addParameter "
+    "pathSegment setParameter setPath expand buildAndExpand fragment query addQueryParameter "
+    "addPathSegment addPathSegments addEncodedQueryParameter".split()
 )
 HANDS_ON = ("java.lang.", "java.util.", "java.io.", "java.net.", "java.nio.")
 HANDS_ON += ("java.text.", "file.", "org.springframework.web.util.")
@@ -98,13 +106,23 @@ class Flow(weakness_flow.Flow):
         self.space = space
         self.handlers = {one.unit.id: one for one in handlers}
         self.passing, self.receiver, self.typing = True, {}, {}
-        super().__init__(Space(project, space))
-        more = extra or {}
         table = RULES
-        if "java" in more:
-            table = weakness_flow.together(RULES, more["java"])
+        if extra and "java" in extra:
+            table = weakness_flow.together(RULES, extra["java"])
+        self.calls = Calls(space, table)
+        self.wanted = between(self.calls, table, handlers)
+        self.wanted.update((path, 0) for path, _ in {*self.wanted})
+        super().__init__(Space(project, space))
         self.rules = {"java": table}
         self.table = table
+        self.beginnings = set()
+        for part in (table.sources, table.sinks, table.cleaners, table.kinds):
+            for name in part:
+                while name:
+                    self.beginnings.add(name)
+                    self.beginnings.add(name + "()")
+                    name = name.rpartition(".")[0]
+        self.beginnings.update(table.kinds.values())
 
     def entries(self):
         return {
@@ -120,34 +138,11 @@ class Flow(weakness_flow.Flow):
         return self.table
 
     def called(self, unit):
-        found = []
-        for site in unit.sites:
-            for _, base, path, *_ in site.func:
-                if not path:
-                    continue
-                if base[0] == "param" and base[2] == 0 and unit.owner:
-                    kind = unit.owner
-                elif base[0] in ("class", "new"):
-                    kind = base[1:]
-                elif base[0] == "name" and base[1].endswith("()"):
-                    target = self.space.resolve(unit.id[0], base[1][:-2])
-                    if target is None or target.path is None:
-                        continue
-                    kind = target.path, target.name
-                else:
-                    continue
-                if len(path) == 2:
-                    known = self.space.field(kind, path[0])
-                    if known is None:
-                        continue
-                    target = self.space.resolve(known[0][0], known[1][0])
-                    if target is None or target.path is None:
-                        continue
-                    kind = target.path, target.name
-                if len(path) < 3:
-                    units = self.space.methods(kind, path[-1], len(site.args))
-                    found += [one.id for one in units]
-        return found
+        return self.calls.below(unit)
+
+    def enqueue(self, key):
+        if key in self.wanted:
+            super().enqueue(key)
 
     # Values
 
@@ -174,20 +169,10 @@ class Flow(weakness_flow.Flow):
     def of_type(self, path, kind):
         """The entry for an object of a written type. Nothing for texts and arrays."""
         key = path, kind
-        if key in self.typing:
-            return self.typing[key]
-        found = {}
-        if kind and not kind.endswith("[]") and not plain(kind) and not textual(kind):
-            target = self.space.resolve(path, kind)
-            if target is None:
-                found = {entry(("name", kind + "()")): ()}
-            elif target.path is None:
-                name = self.named(self.table, target.name + "()", ())
-                found = {entry(("name", name)): ()}
-            elif self.space.shape((target.path, target.name)):
-                found = {entry(("new", target.path, target.name)): ()}
-        self.typing[key] = found
-        return found
+        if key not in self.typing:
+            one = self.calls.of_type(path, kind)
+            self.typing[key] = {entry(one): ()} if one else {}
+        return self.typing[key]
 
     def is_enum(self, path, kind):
         target = self.space.resolve(path, kind) if kind else None
@@ -230,29 +215,10 @@ class Flow(weakness_flow.Flow):
                     yield found
 
     def known(self, path, name, rest):
-        """What a written name with a path is: (base, path)."""
-        called, given = name.endswith("()"), rest
-        whole = name.removesuffix("()")
-        if not called:
-            size = 0
-            while size < len(rest) and rest[size].isidentifier():
-                size += 1
-            whole, rest = ".".join((name, *rest[:size])), rest[size:]
-        target = self.space.resolve(path, whole)
-        if target is None:
-            full = self.named(self.table, name, given)
-            yield self.source(self.table, full, None), ()
-        elif target.path is None:
-            full = self.named(self.table, target.name + "()" * called, rest)
-            yield self.source(self.table, full, None), ()
-        else:
-            classes = self.space.files[target.path].classes
-            own = target.name
-            while own and own not in classes:
-                own = own.rpartition(".")[0]
-            inner = target.name[len(own) + 1 :]
-            path2 = (*(inner.split(".") if inner else ()), *rest)
-            yield ("new" if called else "class", target.path, own), path2
+        base, path2 = self.calls.known(path, name, rest)
+        if base[0] == "name":
+            base = self.source(self.table, base[1], None)
+        yield base, path2
 
     # Calls
 
@@ -272,7 +238,7 @@ class Flow(weakness_flow.Flow):
             if base[0] == "class" and not path:
                 found[base] = None
             elif base[0] in ("new", "class", "super") and len(path) == 1:
-                some = [*self.reached(base, last, count)]
+                some = [*self.calls.reached(base, last, count)]
                 if len(some) > 1:
                     some = self.fitting(unit, site, some, depth)
                 for target in some:
@@ -313,43 +279,6 @@ class Flow(weakness_flow.Flow):
             targets = fits or targets
         return targets
 
-    def reached(self, base, name, count):
-        """What a method of an object of the project is."""
-        kind = base[1:]
-        if name == "<init>":
-            kinds = self.space.bases(kind)[:1] if base[0] == "super" else [kind]
-            for one in kinds:
-                if one[0] is not None:
-                    for unit in self.space.declared(one, name, count):
-                        yield "unit", unit.id
-            return
-        units = self.space.methods(kind, name, count, base[0] == "super")
-        if units:
-            for unit in units:
-                yield "unit", unit.id
-            return
-        some = self.accessor(kind, name, count)
-        if some is not None:
-            yield some
-            return
-        library = [b for b in self.space.bases(kind) if b[0] is None]
-        for _, other in library:
-            yield "name", self.named(self.table, other + "()", (name,))
-        if not library:
-            yield "name", "?." + name
-
-    def accessor(self, kind, name, count):
-        """getName and setName that a program writes, such as Lombok."""
-        for front, wanted in (("get", 0), ("is", 0), ("set", 1), ("", count)):
-            if not name.startswith(front) or count != wanted or count > 1:
-                continue
-            short = name[len(front) :]
-            for one in (short[:1].lower() + short[1:], short, name):
-                holder = self.space.field(kind, one) if one else None
-                if holder is not None:
-                    return ("set" if count else "get"), one, holder[0], holder[1][0]
-        return None
-
     def call(self, unit, number, site, rules):
         if site.kind == "return":
             self.answered(unit, site)
@@ -370,11 +299,43 @@ class Flow(weakness_flow.Flow):
                 some = before  # for builders and chains
             else:
                 self.receiver = before
-                some = self.library(unit, site, target[1], receiver, args, {}, rules)
+                some = self.library(unit, site, target[1], None, args, {}, rules)
             for item, trail in some.items():
                 add(result, item, trail)
         key = unit.id, number
-        self.grow(self.results, key, result, "call", *key)
+        self.grow(self.results, key, self.useful(result), "call", *key)
+
+    def useful(self, value):
+        """Without objects that no rule and no class of the project knows more about."""
+        found = {}
+        for item, trail in value.items():
+            at, base, path, *_ = item
+            if base[0] == "name":
+                if base[1] not in self.beginnings and not base[1].endswith(STREAMS):
+                    first, inner, rest = base[1].partition("()")
+                    if not rest and inner and first.startswith("java."):
+                        pass
+                    elif not inner or path:
+                        continue
+                    else:
+                        item = at, ("name", first + "()"), *item[2:]
+            elif base[0] in ("new", "class", "super") and path:
+                continue
+            elif base[0] == "const" and isinstance(base[1], str) and len(base[1]) > 60:
+                continue
+            found[item] = trail
+        if len(found) > MANY:
+            # The written type says enough, if it can be so many things.
+            taken = "input", "param"
+            found = {i: t for i, t in found.items() if i[1][0] in taken}
+            if len(found) > MANY:
+                found = {self.shorter(i): t for i, t in found.items()}
+        return found
+
+    @staticmethod
+    def shorter(item):
+        at, base, path, exact, *rest = item
+        return (at[:1], base, path[:1], exact and len(path) < 2, *rest)
 
     def got(self, before, target):
         """A field, read by a method that is not written in the file."""
@@ -410,7 +371,7 @@ class Flow(weakness_flow.Flow):
                 new = {
                     ((*place, *e[0])[: weakness_units.MAX_PATH], *e[1:]): t
                     for e, t in value.items()
-                    if e[1][0] != "const"
+                    if e[1][0] in ("input", "param", "unit")
                 }
                 if base[0] == "call":
                     key = base[1], base[2]
@@ -429,7 +390,7 @@ class Flow(weakness_flow.Flow):
         put = {
             ((*place[1:], *e[0]), *e[1:]): trail
             for e, trail in value.items()
-            if e[1][0] != "param"
+            if e[1][0] in ("input", "unit") or e[1][0] == "name" and not e[2]
         }
         self.grow(self.fields, key, put, "field", *key)
 
@@ -452,9 +413,20 @@ class Flow(weakness_flow.Flow):
 
     def enter(self, unit, site, target, receiver, args, named):
         callee = self.units[target]
-        result = super().enter(unit, site, target, receiver, args, named)
         bound = self.bind(callee, receiver, args, named)
         step = Step(unit.id[0], site.line, PASSED)
+        self.use("returns", target)
+        self.use("sinks", target)
+        self.use("effects", target)
+        for (outer, _, _), hit in [*self.sinks.get(target, {}).items()]:
+            for item, trail in self.replaced(target, outer, bound).items():
+                if item[1][0] in ("input", "param"):
+                    self.hit(item, hit.sink, hit.place, longer(trail, step), hit.steps)
+        result = {}
+        for item, trail in [*self.returns.get(target, {}).items()]:
+            for found, before in self.replaced(target, item, bound).items():
+                way = longer(before, step, *trail) if before else trail
+                add(result, found, way)
         first = callee.owner is not None
         for number in range(len(callee.params)):
             some = self.effects.get((target, number))
@@ -463,6 +435,8 @@ class Flow(weakness_flow.Flow):
             values = {}
             for item, trail in [*some.items()]:
                 for found, before in self.replaced(target, item, bound).items():
+                    if found[1][0] in ("name", "new", "class", "const"):
+                        continue
                     if found[1][0] != "param" or found[1][1] != target:
                         values[found] = longer(before, step) if before else trail
             if first and number == 0:
@@ -476,6 +450,7 @@ class Flow(weakness_flow.Flow):
             if values:
                 self.put(unit, places, {(): values})
         kind = callee.result
+        result = self.useful(result)
         if not kind or kind == "void":
             return result if not kind else {}
         if plain(kind) or self.is_enum(target[0], kind):
@@ -509,11 +484,13 @@ class Flow(weakness_flow.Flow):
         for maker in units:
             target = maker.id
             before = {entry(base): ()}
-            weakness_flow.Flow.enter(self, unit, site, target, before, args, named)
+            self.enter(unit, site, target, before, args, named)
             bound = self.bind(maker, {}, args, named)
             step = Step(unit.id[0], site.line, PASSED)
             for item, trail in [*self.effects.get((target, 0), {}).items()]:
                 for found, before in self.replaced(target, item, bound).items():
+                    if found[1][0] in ("name", "new", "class", "const"):
+                        continue
                     if found[1][0] != "param" or found[1][1] != target:
                         add(result, found, longer(before, step) if before else trail)
         if not units and args:
@@ -566,6 +543,11 @@ class Flow(weakness_flow.Flow):
                 ({i: t for i, t in v.items() if i[1][0] == "unit"}, s) for v, s in args
             ]
         )
+        if last in INSIDE:
+            given = [
+                ({(*i[:4], UNKNOWN + i[4], i[5]): t for i, t in v.items()}, s)
+                for v, s in given
+            ]
         super().through(unit, site, last, receiver, given, named, labels, result)
 
     # Tests
@@ -657,10 +639,14 @@ class Flow(weakness_flow.Flow):
         shell = bool((said | fronts) & SHELLS)
         place = Step(unit.id[0], site.line, sink.what)
         first = args[0][0] if args else {}
+        listed = any(
+            i[1][0] == "name" and i[1][1].startswith("java.util.") for i in first
+        )
         for item, trail in words:
             program = item in first and not item[4] and item[0] in ((), ("0",))
+            program = program and not (listed and not item[0])
             if not shell and not program:
-                if item[0]:
+                if item[0] or listed:
                     continue  # one word for a fixed program
                 if len(args) > 1 and sink.api != "java.Runtime.exec":
                     continue
@@ -716,7 +702,7 @@ class Flow(weakness_flow.Flow):
                 return
             if source.endswith(ADDRESS) and sink.rule in ("xss", "open-redirect"):
                 return
-            if sink.rule == "xss" and base[1] == "file":
+            if sink.rule == "xss" and base[1] in ("file", "body"):
                 return
             if "checked" in item[5]:
                 sink = replace(sink, check=CHECKED_QUESTION)

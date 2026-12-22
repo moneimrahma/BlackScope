@@ -96,6 +96,13 @@ PACKAGES = frozenset("java javax jakarta org com net io cn edu de dev me sun".sp
 MAX_MARK = 400
 
 
+def written(kind):
+    """The name of a type. A list of numbers is a number here: no text is in it."""
+    if kind.args and not kind.array and all(plain(a.name) for a in kind.args):
+        return "long"
+    return kind.name + "[]" * kind.array
+
+
 def plain(kind):
     return kind.rpartition(".")[2] in PLAIN
 
@@ -306,7 +313,7 @@ class Body(weakness_units.Body):
         shape.inner = [tuple(a.name for a in base.args) for base in node.supers]
         shape.marks, shape.flags = marked(node.marks), node.flags
         shape.fields = {
-            n: (t.name + "[]" * t.array, marked(m), f)
+            n: (written(t), marked(m), f)
             for n, (t, m, f) in node.fields.items()
         }
         outer, self.home = self.home, full
@@ -342,7 +349,7 @@ class Body(weakness_units.Body):
             unit.marks = marked(node.marks)
             unit.given = {name: marked(marks) for name, marks in node.given.items()}
             if node.returns is not None:
-                unit.result = node.returns.name + "[]" * node.returns.array
+                unit.result = written(node.returns)
                 unit.inner = tuple(a.name for a in node.returns.args)
             if "static" not in node.flags:
                 unit.owner = owner
@@ -350,7 +357,7 @@ class Body(weakness_units.Body):
         unit.params = names
         for name, typed in node.parameters:
             if isinstance(typed, Typed):
-                kind = typed.type.name + "[]" * typed.type.array
+                kind = written(typed.type)
                 unit.types[names.index(name)] = [kind]
         scopes = ((self.unit, self.local), *self.scopes)
         if isinstance(node, Method) and owner and self.unit.id[1] == 0:
@@ -450,7 +457,7 @@ class Body(weakness_units.Body):
         target, value = node.target, node.value
         if isinstance(value, Typed) and isinstance(target, Name):
             if node.declares or not self.is_local(target.name):
-                self.declared[target.name] = value.type.name + "[]" * value.type.array
+                self.declared[target.name] = written(value.type)
                 self.set_name(target.name, self.value(value))
                 self.derived[target.name] = self.origins(value.value, target.name)
                 if isinstance(value.value, Index) and value.value.key is None:
@@ -634,7 +641,7 @@ class Body(weakness_units.Body):
         value = self.value(node.value) if node.value is not None else NOTHING
         if node.type is None:
             return value
-        kind = node.type.name + "[]" * node.type.array
+        kind = written(node.type)
         if isinstance(node.value, Made) and not plain(node.type.name):
             return value
         return self.shaped(value, kind)

@@ -87,6 +87,7 @@ MODULES = {
         "weakness_code",
         "weakness_flow",
         "weakness_java",
+        "weakness_java_calls",
         "weakness_java_code",
         "weakness_java_flow",
         "weakness_java_names",
