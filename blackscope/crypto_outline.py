@@ -1,7 +1,8 @@
 """What other files of a project need to know about one file, without its statements.
 
 An outline says for each statement of the file, and for each method of a class, which
-names it sets and which it uses. crypto_project chooses with it what is followed together.
+names it sets and uses, and which modules it loads. crypto_project chooses with it what
+is followed together.
 """
 
 from dataclasses import dataclass, field, replace
@@ -41,78 +42,138 @@ MAX_WORD = 200
 
 @dataclass(slots=True)
 class Part:
-    """One statement. names: what it sets. words: every name that it uses.
+    """One statement, or one method of a class.
 
-    size: how many nodes it has. members: (name, words, size) of each method that can
-    be left out, if it is a class. The other values do not count them. plain: it is
-    neither a function nor a class.
+    names: what it sets, and for a method its name. words: every name that it uses.
+    size: how many nodes it has. first, last: its lines. loads: (name or None, module,
+    name in the module or None) for each import. None for the name means every name if
+    it is a statement of Python, and that the module has no name in anything else.
+    members: the methods that can be left out, if it is a class. They count for
+    themselves only. stores: it is a method that sets a field. offers: names of
+    functions in an object literal.
     """
 
     names: tuple = ()
     words: tuple = ()
     size: int = 0
+    first: int = 0
+    last: int = 0
+    loads: tuple = ()
     members: list = field(default_factory=list)
-    plain: bool = True
+    stores: bool = False
+    offers: tuple = ()
 
 
 @dataclass(slots=True)
 class Outline:
-    """imports: (name or None, target, full) as in the Import nodes. exports: (name,
-    name in the file or in target, target or None). package: of a Java or Go file."""
+    """exports: (name, name in the file or in target, target or None).
+
+    package: of a Java or Go file."""
 
     parts: list = field(default_factory=list)
-    imports: list = field(default_factory=list)
     exports: list = field(default_factory=list)
     package: str | None = None
 
 
-def outline(body, package=None, words=None):
+def outline(body, package=None, words=()):
     """words: names that a reader has seen and left out, for every statement."""
     found = Outline(package=package)
     for statement in body:
-        part = Part()
         whole = holder(statement)
         methods = {}
         for item in whole.body if whole else ():
             name = method(item)
             if name and not name.startswith("<init>") and name not in MAKERS:
                 methods[id(item)] = name
-        used, part.size = _words(found, statement, methods)
-        if words:
-            used.update(words)
+        part = _part(found, statement, methods, words)
+        part.names = tuple(set_by(statement))
         for item in whole.body if whole else ():
             if id(item) in methods:
-                inner, size = _words(found, item, {})
-                name = intern(methods[id(item)])
-                part.members.append((name, tuple(inner), size))
-        part.words, part.names = tuple(used), tuple(set_by(statement))
-        part.plain = whole is None and method(statement) is None
+                inner = _part(found, item, {}, ())
+                inner.names = (intern(methods[id(item)]),)
+                part.members.append(inner)
         found.parts.append(part)
     return found
 
 
-def _words(found, node, left_out):
-    """The names below a node, and how many nodes there are."""
-    words, size, waiting = {}, 0, [node]
+def _part(found, node, left_out, words):
+    """What stands below a node, without the methods in left_out."""
+    part, words, loads, offers = Part(), dict.fromkeys(words), {}, []
+    waiting, first, last, size = [node], 0, 0, 0
     while waiting:
         node = waiting.pop()
         if node is None or id(node) in left_out:
             continue
         size += 1
+        line = node.line
+        if line:
+            last = max(last, line)
+            first = min(first or line, line)
         kind = type(node)
         if kind is Name:
             words[intern(node.name)] = None
         elif kind is Attr:
             words[intern(node.name)] = None
             waiting.append(node.base)
-        elif kind is Import:
-            found.imports.append((node.name, node.target, node.full))
+        elif kind is Import or kind.__name__ == "TypeImport":
+            loads[_import(node)] = None
         elif kind is Export:
             found.exports.append((node.name, node.local, node.target))
+            if node.local and not node.target:
+                words[intern(node.local)] = None
             waiting.append(node.value)
         elif kind is not Const:
+            if kind is Assign:
+                part.stores = part.stores or isinstance(node.target, Attr)
+                loads.update(dict.fromkeys(_required(node)))
+            elif kind is Call and (module := required(node)):
+                loads[None, module, None] = None
+            elif kind is Table:
+                offers += [
+                    intern(key.value)
+                    for key, item in node.pairs
+                    if isinstance(item, Function)
+                    and isinstance(key, Const)
+                    and isinstance(key.value, str)
+                ]
             waiting += children(node)
-    return words, size
+    part.words, part.size, part.loads = tuple(words), size, tuple(loads)
+    part.offers = tuple(offers)
+    part.first, part.last = first, last
+    return part
+
+
+def _import(node):
+    """(name, module, name in it). Python has only one text for the last two."""
+    module, inner = node.full, node.target[len(node.full) :].removeprefix(".")
+    name = None if " " in (node.name or "") else node.name
+    return name, module, inner if name or not node.name else None
+
+
+def required(node):
+    """The module of require("x") or import("x"), or None."""
+    while isinstance(node, Typed) or isinstance(node, Attr):
+        node = node.value if isinstance(node, Typed) else node.base
+    if isinstance(node, Call) and isinstance(node.func, Name) and len(node.args) == 1:
+        if node.func.name in ("require", "import") and isinstance(node.args[0], Const):
+            value = node.args[0].value
+            return value if isinstance(value, str) else None
+    return None
+
+
+def _required(node):
+    """const x = require("y"), const {a: b} = require("y"), const x = require("y").a"""
+    module = required(node.value)
+    if module is None:
+        return
+    inner = node.value.name if isinstance(node.value, Attr) else ""
+    if isinstance(node.target, Name):
+        yield intern(node.target.name), module, inner
+    elif isinstance(node.target, Table) and not inner:
+        for key, item in node.target.pairs:
+            item = item.target if isinstance(item, Assign) else item
+            if isinstance(key, Const) and isinstance(item, Name):
+                yield intern(item.name), module, str(key.value)
 
 
 FIELDS = {

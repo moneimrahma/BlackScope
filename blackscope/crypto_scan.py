@@ -5,7 +5,7 @@ import os
 import re
 from hashlib import sha256
 
-from . import crypto_registry, stopping
+from . import crypto_project, crypto_registry, stopping, weakness_names
 from .crypto_analysis import BESIDE, FAILED
 from .crypto_catalog import (
     CLASSES,
@@ -19,6 +19,7 @@ from .crypto_recommend import recommend
 from .crypto_walk import MAX_PATH, Walk, shown
 from .doctor import version
 from .policy import stamp
+from .weakness import File
 
 SCHEMA = "blackscope-crypto/1"
 FOUND = "found-in-code"
@@ -148,18 +149,12 @@ class _Results:
     """What was found so far. A file that would make it too large is cut and said so."""
 
     def __init__(self, walk):
-        self.walk, self.entries, self.size = walk, [], 0
-        self.hints, self.told = [], 0
+        self.walk, self.size, self.count = walk, 0, 0
+        self.entries, self.hints = {}, {}
 
     def add(self, path, analysis):
         walk = self.walk
-        found, hints, problem = _written(path, analysis)
-        for count, entry in enumerate(found):
-            self.size += len(json.dumps(entry)) + 200
-            if len(self.entries) + count >= MAX_USES or self.size > MAX_SIZE:
-                found, problem = found[:count], "result-limit"
-                walk.limit(problem)
-                break
+        found, hints, problem = self._kept(*_written(path, analysis))
         if problem and not found:
             walk.skip(path, problem)
         elif problem:
@@ -167,9 +162,32 @@ class _Results:
         else:
             walk.found += 1
             walk.examined += 1
-        self.entries += found
-        self.hints += hints[: MAX_HINTS - len(self.hints)]
-        self.told += len(hints)
+        self.entries[path], self.hints[path] = found, hints
+
+    def _kept(self, found, hints, problem):
+        for count, entry in enumerate(found):
+            self.size += len(json.dumps(entry)) + 200
+            self.count += 1
+            if self.count > MAX_USES or self.size > MAX_SIZE:
+                self.walk.limit("result-limit")
+                return found[:count], hints, "result-limit"
+        return found, hints, problem
+
+    def change(self, path, analysis):
+        """Replace what a file showed alone by what it shows together with others."""
+        found, hints, problem = _written(path, analysis)
+        if problem == FAILED:
+            return
+        old = self.entries.get(path, ())
+        self.count -= len(old)
+        self.size -= sum(len(json.dumps(entry)) + 200 for entry in old)
+        self.entries[path], self.hints[path], _ = self._kept(found, hints, None)
+
+
+def _names(path, content):
+    """What package.json or tsconfig.json says about names, or None."""
+    file = File(path, content, None)
+    return crypto_registry.guarded(lambda: weakness_names.read(file))[0]
 
 
 def scan(directory, *, private=None, left_out=None, progress=lambda text: None):
@@ -178,6 +196,7 @@ def scan(directory, *, private=None, left_out=None, progress=lambda text: None):
     if left_out:
         walk.add(left_out)
     results, together, held = _Results(walk), {}, 0
+    files, settings, alone, size = [], {}, [], 0
     for count, (path, analyzer, content) in enumerate(walk.files(), 1):
         stopping.check()
         analysis = crypto_registry.analyze(analyzer, path, content)
@@ -189,6 +208,17 @@ def scan(directory, *, private=None, left_out=None, progress=lambda text: None):
                 walk.limit("result-limit")
         else:
             results.add(path, analysis)
+        if analysis.outline is not None:
+            file, problem = crypto_registry.guarded(
+                lambda p=path, a=analysis, c=content: crypto_project.File(p, a, c)
+            )
+            size += len(file.packed) if file else 0
+            if file and size < crypto_project.MAX_KEPT:
+                files.append(file)
+            else:
+                alone.append(path)
+        elif weakness_names.wants(path, b""):
+            settings[path] = _names(path, content)
         if count % 500 == 0:
             progress(f"Read {count} files of code and settings")
     for analyzer, analyses in together.items():
@@ -199,12 +229,20 @@ def scan(directory, *, private=None, left_out=None, progress=lambda text: None):
                 analysis.problem = analysis.problem or FAILED
         for path, analysis in analyses.items():
             results.add(path, analysis)
-    results.entries.sort(key=lambda e: (e["path"], e["line"], e["column"]))
+    changed, cut = crypto_project.connect(
+        files, settings, crypto_registry.guarded, stopping.check
+    )
+    for file in changed:
+        results.change(file.path, file.analysis)
+    entries = [entry for found in results.entries.values() for entry in found]
+    entries.sort(key=lambda e: (e["path"], e["line"], e["column"]))
+    hints = [hint for found in results.hints.values() for hint in found]
     return {
         "complete": walk.complete,
-        "entries": results.entries,
-        "hints": results.hints,
-        "hint_count": results.told,
+        "entries": entries,
+        "hints": hints[:MAX_HINTS],
+        "hint_count": len(hints),
+        "alone": sorted({*alone, *cut}),
         "files": {
             "found": walk.found,
             "examined": walk.examined,

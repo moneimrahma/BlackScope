@@ -91,6 +91,7 @@ class TypeImport(Node):
 
     name: str = ""
     target: str = ""
+    full: str = ""
 
 
 @dataclass(slots=True, eq=False)
@@ -422,7 +423,7 @@ class Reader:
         if module is None:
             return None
         # A type alone is no use of a library, but says what a value is.
-        items = [TypeImport(*place, name, module + t) for name, t in kinds]
+        items = [TypeImport(*place, name, module + t, module) for name, t in kinds]
         if not names and not braces and not types:
             return Import(*place, "import of " + module, module, module)
         items += [Import(*place, n, module + t, module) for n, t in names]

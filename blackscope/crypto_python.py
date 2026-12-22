@@ -1421,7 +1421,7 @@ class PythonFlow(Flow):
             self.linker.imported(self, node)
 
 
-def read(content, start=0):
+def read(path, content, start=0):
     """Return the statements of a file, and why part of it was left out, or None."""
     written, content = content, _repaired(content)
     tree, broken = parse(content)
@@ -1429,12 +1429,23 @@ def read(content, start=0):
     return Reader(content, start).many(tree.body), problem
 
 
+def follow(linker):
+    """A Flow through several files, see crypto_project."""
+    return PythonFlow(RULES, linker)
+
+
 def analyze(path, content):
-    body, problem = read(content)
+    body, problem = read(path, content)
     if _silent(content):
         return Analysis(LANGUAGE, problem=problem, outline=outline(body))
     flow = PythonFlow(RULES)
     uses = flow.run(body)
     return Analysis(
-        LANGUAGE, uses, flow.hints(), problem or flow.problem, outline(body)
+        LANGUAGE,
+        uses,
+        flow.hints(),
+        problem or flow.problem,
+        outline(body),
+        tuple(flow.wanting),
+        flow.carried(),
     )

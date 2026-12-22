@@ -118,3 +118,7 @@ class Analysis:
     problem: str | None = None
     # What other files need to know about this one, see crypto_project.
     outline: object = None
+    # The lines of calls that need a value which other files may decide.
+    wanting: tuple = ()
+    # The names of the module that hold something of a library, see Flow.carried.
+    carried: dict = field(default_factory=dict)

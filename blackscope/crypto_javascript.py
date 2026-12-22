@@ -19,6 +19,7 @@ from .crypto_flow import (
     Lit,
     Local,
     Many,
+    Module,
     Name,
     Object,
     Ref,
@@ -46,6 +47,7 @@ LANGUAGE = "javascript"
 TYPED = (".ts", ".mts", ".cts", ".tsx")
 SUFFIXES = (".js", ".mjs", ".cjs", ".jsx", *TYPED)
 # What a promise or a list can do with its value.
+MOVED = "moved"  # not every statement stands where the file has it
 PROMISE = ("then", "catch", "finally")
 LIST = (*LOOPS, "join")
 BORROWED = ("apply", "bind", "call")  # what every function has
@@ -164,6 +166,8 @@ class JavaScriptFlow(Flow):
                 self._put(self.scopes[-1], name, None)
 
     def _type_import(self, node):
+        if self.linker and self.linker.imported(self, node):
+            return
         self._put(self.scopes[-1], node.name, Ref(self.rules.proper(node.target)))
 
     def _assign(self, node):
@@ -393,7 +397,7 @@ class JavaScriptFlow(Flow):
         return super()._name(node)
 
     def _field(self, base, name, node):
-        if name in PROMISE and isinstance(base, (Ref, Thing)):
+        if name in PROMISE and isinstance(base, (Ref, Thing, Module)):
             return Ref(f"promise.{name}", base)
         if name in BORROWED and isinstance(base, Ref) and base.name in self.rules.calls:
             borrowed = base.name.startswith("function.")
@@ -453,7 +457,7 @@ def decode(content):
     return content.decode("utf-8-sig", "replace")
 
 
-def read(path, content, start=0):
+def _nodes(path, content, start=0):
     """Return the statements of a file and its Reader."""
     path = path.lower()
     typed = path.endswith(TYPED)
@@ -463,8 +467,21 @@ def read(path, content, start=0):
     return reader.read(), reader
 
 
+def read(path, content, start=0):
+    """Return the statements of a file, and why part of it was left out, or None."""
+    nodes, reader = _nodes(path, content, start)
+    return nodes, reader.problem() or (MOVED if reader.flat else None)
+
+
+def follow(linker):
+    """A Flow through several files, see crypto_project."""
+    flow = JavaScriptFlow(RULES, linker)
+    flow.exact = linker.exact
+    return flow
+
+
 def analyze(path, content):
-    nodes, reader = read(path, content)
+    nodes, reader = _nodes(path, content)
     flow = JavaScriptFlow(RULES)
     flow.exact = not (reader.problem() or reader.flat)
     uses = flow.run(nodes)
@@ -474,4 +491,6 @@ def analyze(path, content):
         flow.hints(),
         reader.problem() or flow.problem,
         outline(nodes),
+        tuple(flow.wanting),
+        flow.carried(),
     )

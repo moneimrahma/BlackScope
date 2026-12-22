@@ -1,0 +1,829 @@
+"""Follow names and values from file to file, for the cryptography scan.
+
+crypto_flow followed each file alone before. Here a file is followed once more together
+with statements of other files, if one of its calls needs a value that it does not show,
+or if it gets something of a library from another file. What its calls then show replaces
+what the file showed alone.
+
+Nothing is imported or run. An import is only looked up in the list of files that were
+read, so nothing outside the directory is ever reached.
+"""
+
+import heapq
+import time
+import zlib
+from collections import OrderedDict, defaultdict, deque
+from dataclasses import replace
+
+from . import crypto_javascript, crypto_python
+from .crypto_analysis import COMPLEX, UNUSED
+from .crypto_flow import (
+    LINES,
+    Module,
+    Unit,
+    joined,
+    merged,
+    options,
+    steady,
+)
+from .crypto_outline import holder, without
+from .weakness_names import Module as Listed
+from .weakness_names import Names
+
+LANGUAGES = {
+    "python": crypto_python,
+    "javascript": crypto_javascript,
+    "typescript": crypto_javascript,
+}
+MAX_NODES = 30_000  # of other files that are followed with one file
+MAX_FILES = 150  # that are followed with one file
+MAX_DEEP = 4  # how many functions lie between a call and what it uses at most
+MAX_FAR = 5  # how many files lie between a file and one that uses it at most
+MAX_ROUNDS = 4
+MAX_CALLERS = 300  # places that name one function
+MAX_KEPT = 64 * 1024 * 1024  # bytes of packed source
+MAX_READ = 400_000  # nodes that stay in memory
+MAX_HOPS = 10
+MAX_ORIGINS = 50
+ALL = "*"  # what a file gives as a whole, with module.exports
+SECONDS = 20  # for one file with what belongs to it
+MAX_SECONDS = 240  # for all of them
+
+
+class File:
+    """One file. number: its lines begin at number * LINES if several are followed."""
+
+    def __init__(self, path, analysis, content):
+        self.path, self.number, self.analysis = path, 0, analysis
+        self.outline, self.packed = analysis.outline, zlib.compress(content, 1)
+        self.sets, self.loads, self.exports = {}, {}, {}
+        self.stars, self.passed, self.whole = [], [], False
+        for index, part in enumerate(self.outline.parts):
+            for name in part.names:
+                self.sets.setdefault(name, []).append(index)
+                first = name.partition(".")[0]
+                self.whole = self.whole or first in ("module", "exports")
+            for name, module, inner in part.loads:
+                self.loads.setdefault(name, (module, inner, index))
+                if name is None and inner == "":
+                    self.stars.append(module)
+        for name, local, target in self.outline.exports:
+            if name == "*":
+                self.passed.append(target)
+            else:
+                self.exports.setdefault(name, (local, target))
+
+    def words(self):
+        """Every name that is used somewhere in the file."""
+        parts = self.outline.parts
+        found = {word for part in parts for word in part.words}
+        return found.union(*(m.words for part in parts for m in part.members))
+
+    def at(self, line):
+        """(number of the part, number of the method or None) for each part at a line."""
+        for index, part in enumerate(self.outline.parts):
+            if any(m.first <= line <= m.last for m in part.members):
+                for number, inner in enumerate(part.members):
+                    if inner.first <= line <= inner.last:
+                        yield index, number
+            elif part.first <= line <= part.last:
+                yield index, None
+
+
+class Project:
+    """All files of a family of languages that can import each other."""
+
+    def __init__(self, language, files, settings):
+        self.language, self.reader = language, LANGUAGES[language]
+        self.files = files
+        self.python = language == "python"
+        self.by_path = {file.path: file for file in files}
+        listed = {file.path: Listed(language) for file in files}
+        self.names = Names({**settings, **listed})
+        self.nodes, self.held = OrderedDict(), 0
+        self.importers = self._importers()
+        self.index = self._index()
+        self.takers = self._takers()
+
+    # Files
+
+    def read(self, file):
+        """The statements of a file. The ones that were used last stay in memory."""
+        found = self.nodes.get(file.number)
+        if found is None:
+            content = zlib.decompress(file.packed)
+            found = self.reader.read(file.path, content, file.number * LINES)
+            self.nodes[file.number] = found
+            self.held += sum(part.size for part in file.outline.parts)
+        self.nodes.move_to_end(file.number)
+        return found
+
+    def forget(self):
+        while self.held > MAX_READ and len(self.nodes) > 1:
+            number, _ = self.nodes.popitem(last=False)
+            self.held -= sum(part.size for part in self.files[number].outline.parts)
+
+    # Names
+
+    def locate(self, file, module):
+        """The file that a module name stands for in this file, or None."""
+        path = self.names.locate(file.path, module) if module else None
+        return self.by_path.get(path)
+
+    def split(self, file, target):
+        """(File or None, what is left) of a.b.c, which can be a module or a name."""
+        level = len(target) - len(target.lstrip("."))
+        parts = target[level:].split(".") if target[level:] else []
+        for size in range(len(parts), -1 if level else 0, -1):
+            found = self.locate(file, "." * level + ".".join(parts[:size]))
+            if found is not None:
+                return found, parts[size:]
+        return None, parts
+
+    def below(self, file, name):
+        """The module of a package of Python, or None."""
+        folder, _, last = file.path.rpartition("/")
+        if last not in ("__init__.py", "__init__.pyi"):
+            return None
+        return self.by_path.get(
+            self.names._python_at(f"{folder}/{name}" if folder else name)
+        )
+
+    def known(self, module):
+        """Whether this is a library with rules. It stays one, whatever a file says."""
+        rules = self.reader.RULES
+        return module[:1] != "." and rules.library(module) is not None
+
+    def loaded(self, file, module, inner):
+        """(File, name or "" for the module) that an import gives, or None."""
+        if self.known(module):
+            return None
+        if not self.python:
+            found = self.locate(file, module)
+            return (found, inner or "") if found else None
+        found, rest = self.split(file, module)
+        if found is None or len(rest) > 1:
+            return None
+        return found, rest[0] if rest else ""
+
+    def _importers(self):
+        """{number of a file: {number of a file that imports from it: None}}"""
+        result = defaultdict(dict)
+        for file in self.files:
+            targets = [
+                self.loaded(file, module, inner)
+                for part in file.outline.parts
+                for item in (part, *part.members)
+                for _, module, inner in item.loads
+            ]
+            targets += [
+                self.loaded(file, target, None)
+                for _, _, target in file.outline.exports
+                if target
+            ]
+            for found in targets:
+                if found and found[0] is not file:
+                    result[found[0].number][file.number] = None
+                    inner = found[1] and self.python and self.below(*found)
+                    if inner:
+                        result[inner.number][file.number] = None
+        return result
+
+    def origins(self, file, name):
+        """Every (File, name) that a name of a file can stand for, through others."""
+        found, waiting = {}, [(file, name)]
+        while waiting and len(found) < MAX_ORIGINS:
+            file, name = place = waiting.pop()
+            if place in found:
+                continue
+            found[place] = None
+            local, target = file.exports.get(name, (name, None))
+            if target:
+                other = self.locate(file, target)
+                waiting += [(other, local)] if other else []
+                continue
+            if local != name and local:
+                found[file, local] = None
+            if local in file.sets:
+                continue
+            if local in file.loads:
+                module, inner, _ = file.loads[local]
+                other = self.loaded(file, module, inner)
+                waiting += [other] if other else []
+                continue
+            if file.whole:
+                found[file, ALL] = None
+            for target in file.passed:
+                other = self.locate(file, target)
+                waiting += [(other, name)] if other else []
+            for module in file.stars:
+                other = self.loaded(file, module, None)
+                waiting += [(other[0], name)] if other else []
+            inner = self.below(file, name) if self.python else None
+            waiting += [(inner, "")] if inner else []
+        return found
+
+    def _takers(self):
+        """{(number of a file, name): {number of a file that gets it, also through
+        others: the names it has there}}"""
+        result = defaultdict(lambda: defaultdict(set))
+        for file in self.files:
+            wanted = defaultdict(set)
+            for part in file.outline.parts:
+                for item in (part, *part.members):
+                    for own, module, inner in item.loads:
+                        found = self.loaded(file, module, inner)
+                        if found:
+                            wanted[found].update((own,) if own else ())
+            for (other, name), names in wanted.items():
+                places = self.origins(other, name)
+                for one, inner in [*places]:
+                    if not inner:
+                        words = file.words()
+                        offered = {*one.sets, *one.exports, *one.loads}
+                        some = words if one.passed or one.stars else words & offered
+                        for word in sorted(some)[:MAX_CALLERS]:
+                            places.update(self.origins(one, word))
+                for one, inner in places:
+                    result[one.number, inner][file.number] |= names or {inner}
+        return result
+
+    def users(self, file):
+        """{number: distance} of files that import this one, also through others."""
+        found, waiting = {file.number: 0}, deque([file.number])
+        while waiting:
+            number = waiting.popleft()
+            if found[number] < MAX_FAR:
+                for other in self.importers.get(number, ()):
+                    if other not in found:
+                        found[other] = found[number] + 1
+                        waiting.append(other)
+        return found
+
+    def taking(self, file, names, wanted):
+        """The files that get one of these names, see Flow.carried.
+
+        The names that they have for them are added to wanted.
+        """
+        found = {}
+        for name, members in names.items():
+            keys = [(file.number, name)]
+            keys += [(file.number, ALL)] if file.whole else []
+            for key in keys:
+                for number, local in self.takers.get(key, {}).items():
+                    other = self.files[number]
+                    if members is None or not other.words().isdisjoint(members):
+                        found[number] = other
+                        wanted[number] |= local
+        return found.values()
+
+    def _index(self):
+        """Where each name is used that some file of the project sets."""
+        wanted = {
+            name.rpartition(".")[2] for file in self.files for name in file.sets
+        }
+        for file in self.files:
+            for part in file.outline.parts:
+                wanted.update(part.offers)
+                wanted.update(name for m in part.members for name in m.names)
+        found = defaultdict(list)
+        for file in self.files:
+            for index, part in enumerate(file.outline.parts):
+                for word in wanted.intersection(part.words):
+                    found[word].append((file.number, index, None))
+                for number, inner in enumerate(part.members):
+                    for word in wanted.intersection(inner.words):
+                        found[word].append((file.number, index, number))
+        return found
+
+
+class Group:
+    """The statements that are followed with one file, and what its names stand for.
+
+    A part of another file is known by its number and the number of a method, or None.
+    """
+
+    def __init__(self, project, core, names=frozenset()):
+        """names: imported names that matter although no call asks for a value."""
+        self.project, self.core, self.exact = project, core, True
+        self.parts = {core.number: None}  # None: all of it
+        self.size = self.count = 0
+        self.cut = False
+        self.waiting, self.seen, self.words = [], set(), set()
+        self.unused = defaultdict(list)  # methods that no name calls so far
+        self.called = set()
+        self.kept, self.passes, self.modules = None, None, {}
+        for index, part in enumerate(core.outline.parts):
+            for number, item in ((None, part), *enumerate(part.members)):
+                if not names.isdisjoint(item.words) or not names.isdisjoint(item.names):
+                    self.include((core.number, index, number), 0)
+
+    # What belongs together
+
+    def open(self, item, depth):
+        """Look for what this part uses, later."""
+        if item not in self.seen:
+            self.seen.add(item)
+            self.count += 1
+            heapq.heappush(self.waiting, (depth, self.count, item))
+
+    def part(self, item):
+        number, index, inner = item
+        part = self.project.files[number].outline.parts[index]
+        return part if inner is None else part.members[inner]
+
+    def include(self, item, depth):
+        """Follow this part as well, unless there is too much already."""
+        if item in self.seen:
+            return
+        number, index, inner = item
+        if self.parts.get(number, ()) is None:
+            self.seen_in(item, depth)
+            return
+        known = self.parts.setdefault(number, {})
+        size = self.part(item).size
+        if inner is not None and (number, index, None) not in self.seen:
+            size += self.part((number, index, None)).size
+        if self.size + size > MAX_NODES or len(self.parts) > MAX_FILES:
+            if not known:
+                del self.parts[number]
+            self.cut = True
+            return
+        self.size += size
+        methods = known.setdefault(index, set())
+        if inner is not None:
+            methods.add(inner)
+        self.seen_in(item, depth)
+
+    def seen_in(self, item, depth):
+        """Look for what a part uses. The methods of a class count if they are named."""
+        number, index, inner = item
+        if inner is not None:
+            self.open((number, index, None), depth)
+        else:
+            whole = self.project.files[number].outline.parts[index]
+            for place, member in enumerate(whole.members):
+                (name,) = member.names
+                if name in self.words:
+                    self.include((number, index, place), depth + 1)
+                else:
+                    self.unused[name].append((number, index, place))
+        self.open(item, depth)
+
+    def grow(self):
+        while self.waiting:
+            depth, _, item = heapq.heappop(self.waiting)
+            if depth <= MAX_DEEP:
+                self.uses(item, depth)
+
+    def uses(self, item, depth):
+        """Add what a part needs: names of its own file, and of those it imports."""
+        file, part = self.project.files[item[0]], self.part(item)
+        for word in part.words:
+            if word not in self.words:
+                self.words.add(word)
+                for method in self.unused.pop(word, ()):
+                    self.include(method, depth + 1)
+            for index in file.sets.get(word, ()):
+                self.include((file.number, index, None), depth + 1)
+            if word in file.loads:
+                module, inner, index = file.loads[word]
+                self.load(file, index, module, inner, part, depth)
+        for name, module, inner in part.loads:
+            if name is None:
+                self.load(file, None, module, inner, part, depth)
+        for word in part.words if self.project.python else ():
+            for module in file.stars:
+                found = self.project.loaded(file, module, None)
+                if found:
+                    self.want(found[0], word, part, depth + 1)
+
+    def load(self, file, index, module, inner, part, depth):
+        found = self.project.loaded(file, module, inner)
+        if found is None:
+            return
+        if index is not None:
+            self.include((file.number, index, None), depth)
+        self.want(*found, part, depth + 1)
+
+    def want(self, file, name, part, depth, hops=0):
+        """Add what a name of a file stands for. No name stands for the module."""
+        if hops > MAX_HOPS:
+            return
+        if not name:
+            if file.whole:
+                self.whole(file, depth)
+            for word in part.words:
+                if word in file.sets or word in file.exports or word in file.loads:
+                    self.want(file, word, part, depth, hops + 1)
+                elif self.project.python and (inner := self.project.below(file, word)):
+                    self.want(inner, "", part, depth, hops + 1)
+            for target in file.passed:
+                found = self.project.locate(file, target)
+                if found:
+                    self.want(found, "", part, depth, hops + 1)
+            return
+        if name in file.exports:
+            local, target = file.exports[name]
+            if target:
+                found = self.project.locate(file, target)
+                if found:
+                    self.want(found, local, part, depth, hops + 1)
+                return
+            if local is None:
+                self.values(file, name, depth)
+                return
+            name = local
+        for index in file.sets.get(name, ()):
+            self.include((file.number, index, None), depth)
+        if name in file.sets:
+            for whole, places in file.sets.items():
+                if whole.startswith(name + "."):
+                    for index in places:
+                        self.include((file.number, index, None), depth)
+            return
+        if name in file.loads:
+            module, inner, index = file.loads[name]
+            self.include((file.number, index, None), depth)
+            found = self.project.loaded(file, module, inner)
+            if found:
+                self.want(*found, part, depth, hops + 1)
+            return
+        if file.whole:
+            self.whole(file, depth)
+        for module in file.stars if self.project.python else ():
+            found = self.project.loaded(file, module, None)
+            if found:
+                index = file.loads[None][2]
+                self.include((file.number, index, None), depth)
+                self.want(found[0], name, part, depth, hops + 1)
+        for target in file.passed:
+            found = self.project.locate(file, target)
+            if found:
+                self.want(found, name, part, depth, hops + 1)
+        inner = self.project.below(file, name) if self.project.python else None
+        if inner:
+            self.want(inner, "", part, depth, hops + 1)
+
+    def whole(self, file, depth):
+        """module.exports = ... and exports.x = ..."""
+        for name, places in file.sets.items():
+            if name.partition(".")[0] in ("module", "exports"):
+                for index in places:
+                    self.include((file.number, index, None), depth)
+
+    def values(self, file, name, depth):
+        """export default of something without a name"""
+        for index, statement in enumerate(self.project.read(file)[0]):
+            if getattr(statement, "name", None) == name and hasattr(statement, "local"):
+                self.include((file.number, index, None), depth)
+
+    def callers(self, lines):
+        """Add what calls the functions around these lines, in every file."""
+        more, files = False, self.project.files
+        waiting = []
+        for line in lines:
+            number, line = divmod(line, LINES)
+            waiting += [(number, *place) for place in files[number].at(line)]
+        while waiting:
+            item = waiting.pop()
+            if item in self.called:
+                continue
+            self.called.add(item)
+            self.include(item, 1)
+            number, index, inner = item
+            file, part = files[number], files[number].outline.parts[index]
+            names = dict.fromkeys((*part.names, *part.offers))
+            if inner is not None:
+                names.update(dict.fromkeys(part.members[inner].names))
+                for method in part.members:
+                    if method.stores:
+                        names.update(dict.fromkeys(method.names))
+            near = self.project.users(file)
+            for name in names:
+                found = self.project.index.get(name.rpartition(".")[2], ())
+                found = [place for place in found if place[0] in near and place != item]
+                if len(found) > MAX_CALLERS:
+                    self.cut = True
+                found.sort(key=lambda p: (near[p[0]], *p[:2], -1 if p[2] is None else p[2]))
+                for place in found[:MAX_CALLERS]:
+                    if place[0] == number:
+                        waiting.append(place)
+                    if place not in self.seen:
+                        self.include(place, 2)
+                        more = more or place in self.seen and place[0] != self.core.number
+        self.grow()
+        return more
+
+    # What crypto_flow asks
+
+    def units(self, flow):
+        """The statements of each file. A file comes after those that it imports."""
+        if self.passes is not flow.module:
+            self.passes = flow.module  # a new one if the flow starts again
+            self.tops, self.values_, self.whole_ = {}, {}, {}
+            self.asked, self.stars_ = {}, {}
+            for number in self.parts:
+                self.tops[number] = {}
+                if not self.project.python:
+                    path = self.project.files[number].path
+                    for name in ("module", "exports"):
+                        self.tops[number][name] = self.module(path, name)
+        if self.kept is None:
+            self.kept = [(number, self.body(number)) for number in self.ordered()]
+        self.asked = {}
+        return [Unit("", body, [self.tops[number]]) for number, body in self.kept]
+
+    def body(self, number):
+        file, chosen = self.project.files[number], self.parts[number]
+        nodes, problem = self.project.read(file)
+        self.exact = self.exact and problem is None
+        if chosen is None:
+            return nodes
+        found = []
+        for index in sorted(chosen):
+            node, members = nodes[index], file.outline.parts[index].members
+            left_out = set(range(len(members))) - chosen[index]
+            if left_out and holder(node):
+                node = without(node, left_out)
+            found.append(node)
+        return found
+
+    def ordered(self):
+        result, seen = [], set()
+        stack = [(number, False) for number in [*sorted(self.parts), self.core.number]]
+        while stack:
+            number, done = stack.pop()
+            if done:
+                result.append(number)
+                continue
+            if number in seen:
+                continue
+            seen.add(number)
+            stack.append((number, True))
+            file = self.project.files[number]
+            for module, inner, _ in file.loads.values():
+                found = self.project.loaded(file, module, inner)
+                if found and found[0].number in self.parts:
+                    stack.append((found[0].number, False))
+        return result
+
+    def module(self, path, name=""):
+        """The same object each time, so that a pass can see that nothing changed."""
+        return self.modules.setdefault((path, name), Module(path, name))
+
+    def file(self, node):
+        return self.project.files[node.line // LINES]
+
+    def note(self, key, value):
+        """Remember what was read from a file, to see if it changes later."""
+        self.asked[key] = {o for o in options(value) if steady(o)}
+        return value
+
+    def settle(self, flow):
+        """Another pass is needed if a file got something else than there is now."""
+        for (number, name), before in self.asked.items():
+            value = self.look(flow, self.project.files[number], name)
+            now = {o for o in options(value) if steady(o)}
+            flow.again = flow.again or now != before
+
+    def imported(self, flow, node):
+        """Give the names of an import their values. Return whether that was done."""
+        file, inner = self.file(node), None
+        if not self.project.python:
+            inner = node.target[len(node.full) :].removeprefix(".")
+        if node.target[:1] != "." and self.project.known(node.full or node.target):
+            return False
+        if node.name is None or " " in node.name:
+            found = self.project.loaded(file, node.full, None)
+            if found and node.name is None:
+                self.every(flow, found[0])
+            return found is not None
+        found = self.project.loaded(file, node.full, inner)
+        if found is None:
+            return False
+        if self.project.python and node.target != node.full:
+            # import a.b makes a visible.
+            found = self.project.split(file, node.target)[0], ""
+            if found[0] is None:
+                # A folder without a file of its own. The name is seen from here.
+                value = self.module(file.path, node.target)
+                flow._put(flow.scopes[-1], node.name, value)
+                return True
+        value = self.get(flow, *found)
+        flow._put(flow.scopes[-1], node.name, value)
+        return True
+
+    def every(self, flow, file):
+        """from x import *"""
+        for name in [*self.tops.get(file.number, ())]:
+            if name[:1] != "_":
+                flow._put(flow.scopes[-1], name, self.get(flow, file, name))
+
+    def required(self, flow, module, node):
+        file = self.file(node)
+        found = self.project.loaded(file, module, None)
+        return self.get(flow, found[0], "") if found else None
+
+    def get(self, flow, file, name):
+        return self.note((file.number, name), self.look(flow, file, name))
+
+    def look(self, flow, file, name, hops=0):
+        """What a name of a file holds now. No name stands for the module."""
+        number = file.number
+        if hops > MAX_HOPS:
+            return None
+        top, whole = self.tops.get(number, {}), self.whole_.get(number)
+        if not name:
+            if whole is not None:
+                return whole
+            return self.module(file.path)
+        if self.project.python:
+            if name in top:
+                return top[name]
+            inner = self.project.below(file, name)
+            return self.look(flow, inner, "", hops + 1) if inner else None
+        if name in file.exports:
+            local, target = file.exports[name]
+            if target:
+                found = self.project.locate(file, target)
+                return found and self.look(flow, found, local, hops + 1)
+            return top.get(local) if local else self.values_.get((number, name))
+        if (number, name) in self.values_:
+            return self.values_[number, name]
+        if whole is not None:
+            if name == "default":
+                return whole
+            return merged(*(self.field(flow, o, name) for o in options(whole)))
+        for target in file.passed:
+            found = self.project.locate(file, target)
+            value = found and self.look(flow, found, name, hops + 1)
+            if value is not None:
+                return value
+        if name == "default" and file.whole:
+            return self.module(file.path)
+        return None
+
+    @staticmethod
+    def field(flow, option, name):
+        return None if isinstance(option, Module) else flow._field(option, name, None)
+
+    def member(self, flow, base, name):
+        file = self.project.by_path[base.path]
+        if self.project.python and base.name:
+            found, rest = self.project.split(file, f"{base.name}.{name}")
+            if found:
+                return None if rest else self.get(flow, found, "")
+            deep = base.name.count(".") > MAX_HOPS
+            return None if deep else self.module(base.path, f"{base.name}.{name}")
+        if base.name == "module":
+            return self.module(base.path, "exports") if name == "exports" else None
+        return self.get(flow, file, name)
+
+    def exported(self, flow, node, value):
+        if node.value is not None:
+            self.values_[self.file(node).number, node.name] = value
+
+    def store(self, flow, base, name, value):
+        file = self.project.by_path[base.path]
+        if self.project.python:
+            top = self.tops.get(file.number)
+            if top is not None:
+                flow._put(top, name, joined([top.get(name), value]))
+        elif base.name == "module" and name == "exports":
+            self.whole_[file.number] = value
+        else:
+            self.values_[file.number, name] = value
+
+
+def follow(project, file, names=frozenset()):
+    """Return (Group, flow, uses) for one file, or None if nothing belongs to it."""
+    group = Group(project, file, names)
+    start = [file.number * LINES + line for line in file.analysis.wanting]
+    group.callers(start)
+    result = None
+    for _ in range(MAX_ROUNDS):
+        if len(group.parts) < 2:
+            return result
+        flow = project.reader.follow(group)
+        uses = flow.run([])
+        result = group, flow, uses
+        if flow.problem or not group.callers(flow.wanting):
+            break
+        group.kept = None
+    return result
+
+
+def connect(files, settings, guarded, check=lambda: None):
+    """Follow the files of one family of languages together.
+
+    guarded: crypto_registry.guarded. Return the files whose analysis changed, and the
+    paths of those that belong to more than can be followed.
+    """
+    families = defaultdict(list)
+    for file in files:
+        name = "python" if file.analysis.language == "python" else "javascript"
+        families[name].append(file)
+    changed, cut, start = [], [], time.process_time()
+    for language, some in families.items():
+        for number, file in enumerate(some):
+            file.number = number
+        project, problem = guarded(lambda s=some, x=language: Project(x, s, settings))
+        if problem:
+            cut += [file.path for file in some]
+            continue
+        found, left = _together(project, guarded, check, start)
+        cut += left
+        changed += _replace(project, found)
+    return changed, cut
+
+
+def _together(project, guarded, check, start):
+    """Follow each file that needs others. What they carry can matter to more files."""
+    files, found, cut, seen = project.files, {}, set(), {}
+    waiting = deque(file for file in files if file.analysis.wanting)
+    names = defaultdict(set)  # what each file gets of a library through others
+    for file in files:
+        waiting += project.taking(file, file.analysis.carried, names)
+    while waiting:
+        file = waiting.popleft()
+        if seen.get(file.number, -1) >= len(names[file.number]):
+            continue
+        seen[file.number] = len(names[file.number])
+        check()
+        if time.process_time() - start > MAX_SECONDS:
+            cut.add(file.path)
+            continue
+        some = frozenset(names[file.number])
+        result, problem = guarded(lambda f=file: follow(project, f, some), SECONDS)
+        project.forget()
+        if problem or result and result[1].problem == COMPLEX:
+            cut.add(file.path)
+        elif result:
+            group, flow, uses = result
+            found[file.number] = Shown(group, flow, uses)
+            if group.cut:
+                cut.add(file.path)
+            carried = flow.carried(group.tops[file.number])
+            waiting += project.taking(file, carried, names)
+    return found, cut
+
+
+class Shown:
+    """What is kept of a file that was followed with others.
+
+    uses: those of calls in this file, wherever the algorithm is written. used: hints of
+    any file that say a name is not used, although it is.
+    """
+
+    def __init__(self, group, flow, uses):
+        number, files = group.core.number, group.project.files
+        hints = flow.hints()
+        self.cut = group.cut
+        self.uses = [use for use in uses if number in use.sites]
+        self.hints = [
+            replace(hint, line=hint.line % LINES)
+            for hint in hints
+            if hint.line // LINES == number
+        ]
+        left = {(hint.line, hint.name) for hint in hints if hint.kind == UNUSED}
+        self.used = set()
+        for other, chosen in group.parts.items():
+            for hint in files[other].analysis.hints if chosen else ():
+                line = other * LINES + hint.line
+                if hint.kind == UNUSED and (line, hint.name) not in left:
+                    if any(i in chosen for i, _ in files[other].at(hint.line)):
+                        self.used.add((other, hint))
+
+
+def _replace(project, found):
+    """Put what was found together in the place of what each file showed alone."""
+    uses, changed = defaultdict(dict), set(found)
+    for file in project.files:
+        shown = found.get(file.number)
+        for use in file.analysis.uses if shown is None or shown.cut else ():
+            uses[file.number][use.line, use.column, use.api, use.algorithm] = use
+    for shown in found.values():
+        for use in shown.uses:
+            other, use.line = divmod(use.line, LINES)
+            key = use.line, use.column, use.api, use.algorithm
+            uses[other][key] = _weaker(uses[other].get(key), use)
+            changed.add(other)
+    used = set().union(*(shown.used for shown in found.values()))
+    changed.update(number for number, _ in used)
+    for number in changed:
+        analysis = project.files[number].analysis
+        hints = found[number].hints if number in found else analysis.hints
+        analysis.uses = list(uses[number].values())
+        analysis.hints = [hint for hint in hints if (number, hint) not in used]
+    return [project.files[number] for number in sorted(changed)]
+
+
+def _weaker(known, use):
+    """The same use, seen from two files. The smaller key counts."""
+    if known is None:
+        return use
+    sizes = [u.parameters.get("key_bits") for u in (known, use)]
+    if None not in sizes and sizes[1] < sizes[0]:
+        return use
+    return known

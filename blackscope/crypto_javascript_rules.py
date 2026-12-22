@@ -1165,7 +1165,9 @@ def module(asked):
     if not texts:
         return None
     asked.flow.required(texts[0], asked.node)
-    return Ref(RULES.proper(texts[0]))
+    linker = asked.flow.linker
+    found = linker.required(asked.flow, texts[0], asked.node) if linker else None
+    return Ref(RULES.proper(texts[0])) if found is None else found
 
 
 def first(asked):
