@@ -195,10 +195,15 @@ class Starting(Scanner):
         empty.mkdir()
         inside = self.code / "opengrep"
         inside.symlink_to(self.program)
+        copy, outside = self.code / "copy", self.base / "outside"
+        copy.write_bytes(self.program.read_bytes())
+        copy.chmod(0o700)
+        outside.symlink_to(copy)
         for reason, options in (
             ("The scanner is not a program", {"scanner": str(plain)}),
             ("The scanner is not a program", {"scanner": str(self.tools)}),
             ("The scanner is inside the code to be checked", {"scanner": str(inside)}),
+            ("The scanner is inside the code to be checked", {"scanner": str(outside)}),
             ("The rules folder is not a folder", {"rules": str(plain)}),
             ("The rules folder holds no rules", {"rules": str(empty)}),
         ):
