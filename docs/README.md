@@ -9,6 +9,7 @@
 | Find cryptography in your code that is outdated or that a quantum computer would break | [Cryptography scan](crypto-scan.md) |
 | Make one permitted HTTPS request | [HTTPS metadata](https.md), then the [pilot checklist](pilot.md) |
 | Check a GitHub repository instead of a local directory | [GitHub](github.md) |
+| Know how packages with known advisories are found | [Packages](dependencies.md) |
 | Look for other weaknesses with an installed scanner | [Other weaknesses](general-check.md) |
 | Know what the fictional rehearsal does | [Rehearsal](rehearsal.md) |
 | Use the optional local model or file exchange, and see its limits | [Prompt injection defenses](prompt-injection-defenses.md) |
