@@ -40,6 +40,10 @@ ROOT_IMAGES = frozenset(
     "maven gradle dotnet aspnet runtime sdk playwright bookworm slim amazonlinux nixos "
     "uv swift gcc buildpack-deps composer oraclelinux".split()
 )
+OFFICIAL = re.compile(
+    r"(?:(?:docker\.io/|public\.ecr\.aws/docker/)?(?:library/)?|mcr\.microsoft\.com/.+/)"
+    r"[^/]+"
+)
 DATABASE_IMAGES = {
     "postgres": 5432, "postgis": 5432, "pgvector": 5432, "timescaledb": 5432,
     "mysql": 3306, "mariadb": 3306, "percona": 3306, "mongo": 27017, "mongodb": 27017,
@@ -301,7 +305,11 @@ def _user(path, chain, final):
     base, tag = base_name(chain[0].image)
     user = next((s for s in reversed(final) if s.name == "USER"), None)
     starts = [s for s in final if s.name in ("CMD", "ENTRYPOINT")]
-    if any(DROPS.search(s.text) for s in final):
+    script = starts and re.search(
+        r"\.sh\b|entrypoint|/init\b", _command(starts[-1]) + _command(starts[0])
+    )
+    # A script can use the tool that an earlier step installs.
+    if any(DROPS.search(s.text) for s in (final if script else starts)):
         return
     if user:
         who = user.text.strip().strip("\"'").partition(":")[0].lower()
@@ -316,11 +324,7 @@ def _user(path, chain, final):
         return
     place = chain[-1].step
     known = base in ROOT_IMAGES or base == "scratch"
-    owned = chain[0].image.count("/") > 1 or "." in chain[0].image.partition("/")[0]
-    known = known and (not owned or "mcr.microsoft.com" in chain[0].image)
-    script = starts and re.search(
-        r"\.sh\b|entrypoint", _command(starts[-1]) + _command(starts[0])
-    )
+    known = known and bool(OFFICIAL.fullmatch(chain[0].image))
     sure = known and starts and not script
     if known or starts:
         certainty = FOUND if sure else CHECK

@@ -9,6 +9,8 @@ PLACES = {
 }
 REASONS = {
     "hardening": "This alone gives nobody access. It makes another mistake worse.",
+    "no-sign-in-seen": "No sign-in was seen in this app. Without one there is little to steal.",
+    "version-unknown": "New versions of actions/checkout refuse this. Which one runs here is not known.",
     "second-mistake": "A stranger first needs a way into the container.",
     "page-breaks-out": "A page first has to break the browser, and nothing else holds it then.",
     "development-file": "The name of the file says that it is for development.",
@@ -387,6 +389,6 @@ KINDS = {
         1021,
         "headers",
         "No file of this app sets frame-ancestors or X-Frame-Options.",
-        "Does the host set the header?",
+        "Does the app have accounts, and does the host not set the header?",
     ),
 }

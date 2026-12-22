@@ -76,7 +76,10 @@ def read(file):
     path, name = file.path, _name(file.path)
     facts = Facts()
     if headers.wants_sign(path) and name != "package.json":
-        facts.frame = headers.Headers(headers.frame_sign(file.content))
+        facts.frame = headers.Headers(
+            headers.frame_sign(file.content),
+            signs_in=bool(headers.SIGN_IN.search(file.content)),
+        )
         if file.language:
             facts.sandbox = headers.sandbox_off(path, file.content)
     whole = _read(facts, file, path, name)
@@ -93,7 +96,10 @@ def read(file):
     if (
         empty
         and facts.schemas is None
-        and not (facts.frame and (facts.frame.frame or facts.frame.app))
+        and not (
+            facts.frame
+            and (facts.frame.frame or facts.frame.app or facts.frame.signs_in)
+        )
     ):
         return None
     return facts
@@ -137,7 +143,11 @@ def _read(facts, file, path, name):
     elif name == "package.json":
         app, top, framework = headers.package(_text(file))
         facts.frame = headers.Headers(
-            headers.frame_sign(file.content), app, top, framework
+            headers.frame_sign(file.content),
+            app,
+            top,
+            framework,
+            bool(headers.SIGN_IN.search(file.content)),
         )
     elif name in headers.HOSTS:
         reader = headers.host_json if name.endswith(".json") else headers.host_lines
@@ -196,6 +206,13 @@ def _sql(facts, file, path):
     parts, whole = database.tokens(source)
     starts = [0, *(m.end() for m in re.finditer("\n", source))]
     facts.script = _useful(parts), starts
+    if any(
+        part.kind == "body"
+        and "execute" in part.value.lower()
+        and database.DISABLES.search(part.value)
+        for part in parts
+    ):
+        facts.problem = COMPLEX  # Which tables it opens is only known when it runs.
     return whole
 
 

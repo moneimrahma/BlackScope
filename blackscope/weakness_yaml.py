@@ -41,9 +41,9 @@ class Broken(ValueError):
 class Scalar:
     __slots__ = ("text", "line", "column", "plain", "block", "_ends")
 
-    def __init__(self, text, line, column, plain=True, block=False):
+    def __init__(self, text, line, column, plain=True, block=False, ends=None):
         self.text, self.line, self.column = text, line, column
-        self.plain, self.block, self._ends = plain, block, None
+        self.plain, self.block, self._ends = plain, block, ends
 
     def at(self, offset):
         """Line and column of a position in the text. Only a block has several."""
@@ -315,7 +315,12 @@ class _Reader:
                     break
             lines.append(line[indent or 0 :] if line.strip() else "")
             self.row += 1
-        return Scalar("\n".join(lines), first + 1, (indent or 0) + 1, False, True)
+        whole, ends = "\n".join(lines), None
+        if header[1] == ">":
+            # A space takes the place of the line end, so all positions stay the same.
+            ends = [match.end() for match in re.finditer("\n", whole)]
+            whole = re.sub(r"(?m)(^[^\s][^\n]*)\n(?=\S)", r"\1 ", whole)
+        return Scalar(whole, first + 1, (indent or 0) + 1, False, True, ends)
 
     def plain(self, line, column, parent):
         row, parts = self.row, []

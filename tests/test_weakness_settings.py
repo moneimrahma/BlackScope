@@ -69,7 +69,7 @@ class YamlTests(unittest.TestCase):
                 "a": {"k": "it's", "l": inside},
                 "b": {"k": "over", "l": inside},
                 "c": "first\n  second\n\nthird",
-                "d": "x\ny",
+                "d": "x y",
                 "e": "http://h.example/#a",
                 "f": "one two",
                 "g": [["1", "2"]],
@@ -106,9 +106,17 @@ class DockerTests(unittest.TestCase):
         self.check("FROM node:22\nUSER 0:0\nRUN x\nUSER 1000\n" + run)
         self.check("FROM gcr.io/distroless/nodejs22:nonroot\n" + run)
         self.check("FROM nginx:1.29\n" + run)
+        self.check("FROM python:3.13.2-slim\n" + run, (1, *found))
+        self.check("FROM docker.io/library/alpine:3.2\n" + run, (1, *found))
+        self.check("FROM someone/node:22\n" + run, (1, *unsure))
         self.check("FROM registry.example/base/node:1\n" + run, (1, *unsure))
         script = 'ENTRYPOINT ["./docker-entrypoint.sh"]\n'
         self.check("FROM node:22\n" + script, (1, *unsure))
+        tool = "FROM node:22\nRUN apt-get install -y gosu\nUSER root\n"
+        self.check(tool + run, (3, *found))
+        self.check(tool + script)
+        self.check('FROM a/b:1\nRUN s6-setuidgid app x\nENTRYPOINT ["/init"]\n')
+        self.check(tool + 'CMD ["gosu", "node", "node", "a.js"]\n')
         self.check("FROM python:3.13\nUSER app\nCMD x\n", path="api.Dockerfile")
         self.check("FROM node:22\n" + run, path="Dockerfile.dev")
 
@@ -336,7 +344,7 @@ class PlatformTests(unittest.TestCase):
 class WorkflowTests(unittest.TestCase):
     PATH = ".github/workflows/a.yml"
     CHECKOUT = (
-        "      - uses: actions/checkout@v6\n        with:\n"
+        "      - uses: actions/checkout@v6.0.2\n        with:\n"
         "          ref: ${{ github.event.pull_request.head.sha }}\n"
     )
 
@@ -412,6 +420,57 @@ class WorkflowTests(unittest.TestCase):
             text.replace("    needs: gate\n", ""),
             (8, "workflow-injection", "found"),
         )
+
+    def test_comments_on_commits_and_folded_text(self):
+        step = "      - run: echo ${{ github.event.comment.body }}\n"
+        self.check(job(step, on="commit_comment"), (6, "workflow-injection", "found"))
+        fork = "    if: ${{ !github.event.pull_request.head.repo.fork }}\n"
+        title = "      - run: echo ${{ github.event.issue.title }}\n"
+        self.check(
+            job(title, on="[issues, pull_request]", more=fork),
+            (7, "workflow-injection", "found"),
+        )
+        head = "      - run: echo ${{ github.head_ref }}\n"
+        self.check(job(head, on="[issues, pull_request]", more=fork))
+        split = (
+            "      - run: {}\n          curl http://a.example/a.sh |\n          sh\n"
+        )
+        one = kinds(self.PATH, job(split.format(">"), on="push"))
+        self.assertEqual({entry[0] for entry in one}, {7})
+        late = "      - run: >-\n          echo a\n          ${{ github.head_ref }}\n"
+        self.check(job(late, on="pull_request"), (8, "workflow-injection", "found"))
+
+    def test_checkouts_that_refuse_strangers(self):
+        ran, target = "stranger-code-run", "pull_request_target"
+        run = self.CHECKOUT + "      - run: npm ci\n"
+        old, new = (
+            "11bd71901bbe5b1630ceea73d27597364c9af683",
+            "3d3c42e5aac5ba805825da76410c181273ba90b1",
+        )
+        for version, certainty in {
+            "v1": "found",
+            "v2.7.0": "found",
+            "v4.3.1": "found",
+            old: "found",
+            "v2": None,
+            "v4": None,
+            "v4.4.0": None,
+            "v7": None,
+            "v8.0.0": None,
+            "main": None,
+            new: None,
+            "0" * 40: "check",
+            "own-branch": "check",
+        }.items():
+            text = job(run.replace("v6.0.2", version), on=target)
+            self.check(text, *([(9, ran, certainty)] if certainty else []))
+        with_input = run.replace("v6.0.2", "v6").replace(
+            "with:\n", "with:\n          allow-unsafe-pr-checkout: VALUE\n"
+        )
+        for value, certainty in {"true": "found", "${{ inputs.x }}": "check"}.items():
+            text = job(with_input.replace("VALUE", value), on=target)
+            self.check(text, (10, ran, certainty))
+        self.check(job(with_input.replace("VALUE", "false"), on=target))
 
     def test_code_of_strangers(self):
         target = "pull_request_target"
@@ -556,6 +615,19 @@ class SupabaseTests(unittest.TestCase):
         self.check("create temp table notes (id int);")
         self.check(self.MAKE + "drop table if exists notes cascade;")
         self.check(self.MAKE + "revoke all on table notes from anon, authenticated;")
+        both = self.MAKE + "revoke all on notes, public.other from anon, authenticated;"
+        self.check(both + "grant select on public.notes to service_role;")
+        self.check(both + "grant select on public.notes to anon;", expected=[missing])
+        alone = "revoke all on public.notes from anon;"
+        self.check(self.MAKE + alone, expected=[missing])
+        self.check(self.MAKE + alone + "revoke all on notes from authenticated;")
+        reading = "revoke select on notes from anon, authenticated;"
+        self.check(self.MAKE + reading, expected=[missing])
+        turned = "do $$ begin execute format('alter table %I {} row level security', 'notes'); end $$;"
+        self.check(self.MAKE + turned.format("enable"))
+        off = {"supabase/migrations/1.sql": self.MAKE + turned.format("disable")}
+        self.assertEqual(results(off), {missing})
+        self.assertEqual([f.problem for f in look(off)[1].values()], ["too-complex"])
         self.check(
             "-- create table x (id int);\n/* create table /* y */ (id int); */ "
             "select 'create table z ()';"
@@ -733,7 +805,7 @@ class FirebaseTests(unittest.TestCase):
 
 
 class HeaderTests(unittest.TestCase):
-    APP = '{\n "dependencies": {\n  "next": "16.0.0"\n }\n}'
+    APP = '{\n "dependencies": {\n  "next": "16.0.0", "next-auth": "5"\n }\n}'
 
     def test_frames(self):
         bare = {(3, "no-frame-rule", "found")}
@@ -758,6 +830,16 @@ class HeaderTests(unittest.TestCase):
             "b/middleware.ts": 'h.set("Content-Security-Policy", "frame-ancestors")',
         }
         self.assertEqual(results(two), bare)
+
+    def test_frames_without_accounts(self):
+        app = {"web/package.json": self.APP.replace(', "next-auth": "5"', "")}
+        unsure = {(3, "no-frame-rule", "check")}
+        sure = {(3, "no-frame-rule", "found")}
+        self.assertEqual(results(app), unsure)
+        self.assertEqual(results(app | {"web/a.ts": "await signIn('x')"}), sure)
+        self.assertEqual(results(app | {"api/a.py": "login(request, user)"}), sure)
+        other = {"b/package.json": self.APP, "b/a.ts": "signOut()"}
+        self.assertEqual(results(app | other), unsure | sure)
 
     def test_apps_and_what_is_none(self):
         name = "no-frame-rule"

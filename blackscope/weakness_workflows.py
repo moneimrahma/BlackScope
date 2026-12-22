@@ -23,7 +23,7 @@ ACTION = re.compile(r"(?:.*/)?action\.ya?ml")
 # Anyone with an account can cause these, and they run with the rights of the project.
 STRONG = frozenset(
     "issues issue_comment discussion discussion_comment pull_request_target workflow_run "
-    "fork watch gollum".split()
+    "fork watch gollum commit_comment".split()
 )
 # Anyone can cause these too, but from a copy of the project without its secrets.
 WEAK_EVENTS = frozenset(
@@ -304,7 +304,7 @@ class Guards:
             return every
         if len(parts) == 1:
             if parts[0].endswith(".head.repo.fork") and negated:
-                return frozenset()
+                return every - PULLS
             return frozenset() if parts[0] == "false" and not negated else every
         if "author_association" in line and not negated:
             named = {
@@ -343,6 +343,46 @@ class Guards:
         ):
             return frozenset()
         return every
+
+
+# Since July 2026 actions/checkout refuses the code of a fork in these two events, unless
+# told otherwise. The tags v2 to v7 moved to such a version; exact older ones did not.
+REFUSED = frozenset(("pull_request_target", "workflow_run"))
+REFUSES_FROM = {2: 8, 3: 7, 4: 4, 5: 1, 6: 1}  # the second number of the version
+OLD_CHECKOUTS = frozenset(
+    (
+        "01aecccf73 08c6903cd8 08eba0b27e 0ad4b8fada 0b496e91ec 11bd71901b 1af3b93b68 "
+        "1d96c772d1 1e204e9a92 1e31de5234 2036a08e25 24cb908017 2541b1294d 28c7f3d2b5 "
+        "34e114876b 44c2b7a8a4 50fbc622fc 5a4ac9002d 692973e3d9 71cf2267d8 722adc63f1 "
+        "755da8c3cf 7884fcad6b 83b7061638 86f86b36ef 8ade135a41 8e5e7e5ab8 8e8c483db8 "
+        "8f4b7f8486 93cb6efe18 93ea575cb5 9bb56186c3 a12a3943b4 a5ac7e51b4 a6747255bd "
+        "a81bbbf829 aabbfeb2ce ac59398561 af513c7a01 b4483adec3 b4ffde65f4 c85c95e3d7 "
+        "d632683dd7 dc323e67f1 dcd71f6466 de0fac2e45 df4cb1c069 e2f20e631a ec3a7ce113 "
+        "ee0669bd1c eef61447b9 f25a3a9f25 f43a0e5ff2 "
+    ).split()
+)
+NEW_CHECKOUTS = frozenset(
+    (
+        "0717577d45 11d5960a32 3d3c42e5aa 9c091bb21b a37ce91208 d23441a48e fbc6f3992d "
+    ).split()
+)
+
+
+def refuses(version, given):
+    """Whether this checkout refuses the code of a fork. None: it cannot be known."""
+    allowed = text(given.get("allow-unsafe-pr-checkout")).strip().lower()
+    if allowed == "true":
+        return False
+    if "${{" in allowed:
+        return None
+    if number := re.fullmatch(r"v(\d{1,4})(?:\.(\d{1,4}))?(?:\.\d{1,4})?", version):
+        first = int(number[1])
+        if first < 2:
+            return False
+        return number[2] is None or int(number[2]) >= REFUSES_FROM.get(first, 0)
+    if version[:10] in OLD_CHECKOUTS or version == "master":
+        return False
+    return True if version[:10] in NEW_CHECKOUTS or version == "main" else None
 
 
 @dataclass(slots=True)
@@ -708,6 +748,10 @@ class Workflow:
                     for name in names(match[1])
                 )
             ):
+                version = text(step.get("uses")).partition("@")[2].strip()
+                refused = refuses(version, given)
+                if refused:
+                    events = events - REFUSED
                 risk = self.risk(
                     PULLS | {"workflow_run", "issue_comment"},
                     job,
@@ -715,6 +759,8 @@ class Workflow:
                     events,
                     rights,
                 )
+                if risk and refused is None and events & REFUSED:
+                    risk = Risk(CHECK, "version-unknown", risk.follows)
                 if risk and events & STRONG:
                     node = where if isinstance(where, Scalar) else other
                     return node, risk, text(given.get("path")).strip("./"), 0

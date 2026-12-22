@@ -36,6 +36,16 @@ FRAME = re.compile(
     rb"next-secure-headers|@next-safe/middleware|hono/secure-headers|flask-talisman|flask-security-headers)[\"']|"
     rb"\bflask_talisman\b|\bsecure_headers?\b|\bsecureHeaders\b"
 )
+# Without a sign-in, a click that another site steals does nothing.
+SIGN_IN = re.compile(
+    rb"\b(?:sign_?in\w*|sign_?out|log_?in|log_?out|get_?user|get_?session|getServerSession|"
+    rb"use_?session|use_?auth|use_?user|current_?user|on_?auth_?state_?changed?|"
+    rb"set_?cookie|authenticate)\s*\(|"
+    rb"[\"'](?:next-auth|better-auth|lucia|passport|iron-session|express-session|cookie-session|"
+    rb"@auth/[\w-]+|@clerk/[\w-]+|@auth0/[\w-]+|@supabase/(?:ssr|auth-[\w-]+)|"
+    rb"firebase/auth|@workos-inc/[\w-]+|@kinde-oss/[\w-]+)[\"']",
+    re.I,
+)
 COMMENTED = re.compile(rb"\s*(?://|#|\*|/\*|<!--|--)")
 REMOVED = re.compile(
     rb"(?i)remove_?header|hide_header|hidePoweredBy|proxy_hide|unset|delete\b"
@@ -90,6 +100,7 @@ class Headers:
     app: tuple | None = None
     top: bool = False  # the package.json of a workspace, not of an app
     framework: str | None = None
+    signs_in: bool = False
 
 
 def wants_sign(path):
@@ -271,6 +282,21 @@ def procfile(source):
     return spots, True
 
 
+def _marked(files, folders, name):
+    """The app folders whose files have this mark, or None if a shared file has it."""
+    marked = set()
+    for path, found in files.items():
+        if not getattr(found, name):
+            continue
+        folder = path.rpartition("/")[0]
+        while folder and folder not in folders:
+            folder = folder.rpartition("/")[0]
+        if folder not in folders:
+            return None
+        marked.add(folder)
+    return marked
+
+
 def missing(files):
     """The place of each web app without a rule for frames: files is {path: Headers}."""
     # Neither an example nor a browser extension is an app that visitors open.
@@ -284,20 +310,16 @@ def missing(files):
         folders = {
             path.rpartition("/")[0]: path for path, found in files.items() if found.app
         }
-    ruled = set()
-    for path, found in files.items():
-        if not found.frame:
-            continue
-        folder = path.rpartition("/")[0]
-        while folder and folder not in folders:
-            folder = folder.rpartition("/")[0]
-        if folder in folders:
-            ruled.add(folder)
-        else:
-            return  # A shared file or a server in front sets it for all.
+    ruled = _marked(files, folders, "frame")
+    if ruled is None:
+        return  # A shared file or a server in front sets it for all.
+    accounts = _marked(files, folders, "signs_in")
     for folder, path in sorted(folders.items()):
         start = f"{folder}/" if folder else ""
         if any(other != folder and other.startswith(start) for other in folders):
             continue  # Tools of a project whose apps lie in the folders below.
         if folder not in ruled:
-            yield path, Spot("no-frame-rule", *files[path].app, FOUND, "hardening")
+            sure = accounts is None or folder in accounts
+            reason = "hardening" if sure else "no-sign-in-seen"
+            place = files[path].app
+            yield path, Spot("no-frame-rule", *place, FOUND if sure else CHECK, reason)

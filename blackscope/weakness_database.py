@@ -100,11 +100,16 @@ def statements(parts):
         yield parts[start:]
 
 
+DISABLES = re.compile(r"(?i)disable\s+row\s+level\s+security")
+VISITORS = frozenset(("anon", "authenticated"))
+
+
 @dataclass(slots=True)
 class Table:
     place: tuple
     secured: bool = False
-    revoked: bool = False
+    unread: frozenset = frozenset()  # roles that may not read it
+    kept_from: frozenset = frozenset()  # roles that may do nothing with it
     dropped: bool = False
     switched_off: tuple | None = None
     policies: dict = field(default_factory=dict)
@@ -126,7 +131,8 @@ class View:
     sources: set
     invoker: bool
     stored: bool = False
-    revoked: bool = False
+    unread: frozenset = frozenset()  # roles that may not read it
+    kept_from: frozenset = frozenset()  # roles that may do nothing with it
 
 
 class Database:
@@ -192,7 +198,8 @@ class Database:
         if "row level security" not in text:
             return
         if "execute" in text and re.search(r"format\s*\(|\|\|", text):
-            self._all(secured=True)
+            if not DISABLES.search(text):
+                self._all(secured=True)
             return
         inner, _ = tokens(body.value, body.start)
         for part in statements(inner):
@@ -375,16 +382,35 @@ class Database:
 
     def _rights(self, parts, taken):
         line = " ".join(map(str, parts))
-        outside = ("anon", "authenticated", "public")
-        if "on" not in parts or not any(role in parts for role in outside):
+        word = "from" if taken else "to"
+        if "on" not in parts or word not in parts:
             return
+        named = {str(t) for t in parts[len(parts) - parts[::-1].index(word) :]}
+        # What anon was given by name stays when "public" loses its rights.
+        roles = VISITORS if "public" in named and not taken else VISITORS & named
         on = parts.index("on") + 1
-        everything = taken and ("all" in parts[:on] or "select" in parts[:on])
-        everyone = "anon" in parts and "authenticated" in parts
-        if taken and not (everything and everyone):
-            return
+        rights = {str(t) for t in parts[:on]}
+        reading = bool(rights & {"all", "select"})
+        everything = "all" in rights or rights >= {
+            "select",
+            "insert",
+            "update",
+            "delete",
+        }
+
+        def change(entry):
+            if taken:
+                entry.unread |= roles if reading else set()
+                entry.kept_from |= roles if everything else set()
+            else:
+                entry.unread -= roles if reading else set()
+                entry.kept_from -= roles
+
         if re.search(r" on all tables in schema (?:[\w ,]*\b)?public\b", line):
-            self._all(revoked=taken)
+            for known in (self.tables, self.views):
+                for name, entry in known.items():
+                    if name.startswith("public."):
+                        change(entry)
             return
         if parts[on] in ("function", "schema", "sequence", "all", "routine", "type"):
             return
@@ -393,7 +419,7 @@ class Database:
             name, index = self.name(parts, index)
             for known in (self.tables, self.views):
                 if name in known:
-                    known[name].revoked = taken
+                    change(known[name])
             if parts[index : index + 1] != [","]:
                 break
             index += 1
@@ -509,7 +535,7 @@ def judged(database):
             continue
         if schema in database.exposed and not table.secured and table.place:
             path, *place = table.place
-            if not table.revoked:
+            if table.kept_from != VISITORS:
                 kind = (
                     "policies-switched-off" if table.policies else "table-without-rules"
                 )
@@ -520,12 +546,15 @@ def judged(database):
         if schema in database.exposed or name == "storage.objects":
             if table.secured:
                 for policy in table.policies.values():
-                    spot = _policy_spot(name, policy, guarded or table.revoked)
+                    away = (
+                        table.unread if policy.command == "select" else table.kept_from
+                    )
+                    spot = _policy_spot(name, policy, guarded or away == VISITORS)
                     if spot:
                         yield policy.place[0], spot, short
     for name, view in database.views.items():
         schema, _, short = name.partition(".")
-        if schema not in database.exposed or view.invoker or view.revoked:
+        if schema not in database.exposed or view.invoker or view.unread == VISITORS:
             continue
         path, *place = view.place
         kind = "stored-view-open" if view.stored else "view-without-rules"
