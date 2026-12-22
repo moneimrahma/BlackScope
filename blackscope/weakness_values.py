@@ -232,6 +232,7 @@ class Lowering:
         self.assigned = {}  # id of an assignment inside an expression: its value
         self.line = 1
         self.exports = {}
+        self.own = None  # names that the file gets or makes, if they were needed
 
     # Building expressions with a limit on their size
 
@@ -243,11 +244,38 @@ class Lowering:
                 weight += w
                 depth = max(depth, d)
         if weight > MAX_WEIGHT or depth >= MAX_DEPTH:
-            self.values.cut = True
+            self.values.cut = self.values.cut or self.matters(parts)
             return None
         self.weights[id(value)] = weight, depth + 1
         self.kept.append(value)
         return value
+
+    def matters(self, parts):
+        """Whether parts have something in them that this file gets or makes."""
+        if self.own is None:
+            self.own, waiting = set(), [*self.tree.body]
+            while waiting:
+                node = waiting.pop()
+                if isinstance(node, (Import, Function, Class, Name)):
+                    self.own.add(node.name)
+                if isinstance(node, Assign):
+                    waiting.append(node.target)
+                elif not isinstance(node, Name):
+                    inner = code.children(node)
+                    waiting += [n for n in inner if not isinstance(n, Name)]
+        waiting = [*parts]
+        while waiting:
+            part = waiting.pop()
+            if type(part) is not tuple or not part:
+                continue
+            if part[0] == "name" and isinstance(part[-1], int):
+                if part[1] in self.own or None in self.own:
+                    return True
+            elif part[0] in ("param", "this", "func"):
+                return True
+            else:
+                waiting += part
+        return False
 
     def attr(self, base, name, line):
         if base is None:
