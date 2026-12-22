@@ -44,6 +44,8 @@ class Sink:
     goes into an object that is written in the call: "0.data.role" is the entry role of
     the entry data of the first argument.
 
+    (0, "a.b") is the same with its parts apart, for names that hold a dot.
+
     kinds: only input of these kinds counts, such as ("body",). Empty means all.
 
     when: {position or name: values}, which have to be written in the call, such as
@@ -148,6 +150,9 @@ class Rules:
     # excused(flow, unit, site, sink): whether something else at this place makes the
     # call harmless, such as a content type that is no page.
     excused: object = None
+    # weighed(sink, args): the sinks that stand for this one, where it depends on what is
+    # written in the call how much input can do there.
+    weighed: object = None
     # Decorators of a method that checks the fields of a model which they name.
     validators: frozenset = frozenset()
 

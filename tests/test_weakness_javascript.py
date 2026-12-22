@@ -1,5 +1,6 @@
 """Input flow through fictional JavaScript and TypeScript projects."""
 
+import json
 import unittest
 from unittest.mock import patch
 
@@ -207,7 +208,7 @@ class Express(Flow):
                     "const { User } = require('./user')\n"
                     "const find = async (req, res) => {\n"
                     "  const { a } = req.body\n"
-                    "  res.json(await User.findOne({ a }))\n}\n"
+                    "  res.json(await User.findOne({ token: a }))\n}\n"
                     "module.exports = { find }\n"
                 )
             },
@@ -230,12 +231,12 @@ class Express(Flow):
         self.routes(
             "const { texts, signedIn, same } = require('./tools')\n"
             "app.post('/a', texts, async (req, res) => {\n"
-            "  res.json(await User.findOne({ a: req.body.a }))\n})\n"
+            "  res.json(await User.findOne({ token: req.body.a }))\n})\n"
             "app.post('/b', signedIn, async (req, res) => {\n"
-            "  await User.findOne({ a: req.body.id })\n"
-            "  res.json(await User.findOne({ a: req.body.a }))\n})\n"
+            "  await User.findOne({ token: req.body.id })\n"
+            "  res.json(await User.findOne({ token: req.body.a }))\n})\n"
             "app.post('/c', same, async (req, res) => {\n"
-            "  res.json(await User.findOne({ a: req.body.a }))\n})\n",
+            "  res.json(await User.findOne({ token: req.body.a }))\n})\n",
             ("found", "app.js", 7),
             ("found", "app.js", 10),
             **tools,
@@ -255,8 +256,8 @@ class Express(Flow):
                 "const router = require('express').Router()\n"
                 "const { User } = require('./user')\n"
                 "router.post('/a', async (req, res) => {\n"
-                "  await User.findOne({ a: req.body.a })\n"
-                "  res.json(await User.findOne({ b: req.body.b }))\n})\n"
+                "  await User.findOne({ token: req.body.a })\n"
+                "  res.json(await User.findOne({ code: req.body.b }))\n})\n"
                 "module.exports = router\n"
             ),
         }
@@ -264,14 +265,14 @@ class Express(Flow):
             "const { celebrate } = require('celebrate')\n"
             "const { validate, logged, clean } = require('./tools')\n"
             "app.post('/a', validate(schema), async (req, res) => {\n"
-            "  res.json(await User.findOne({ a: req.body.a }))\n})\n"
+            "  res.json(await User.findOne({ token: req.body.a }))\n})\n"
             "app.post('/b', celebrate({ body: schema }), async (req, res) => {\n"
-            "  res.json(await User.findOne({ a: req.body.a }))\n})\n"
+            "  res.json(await User.findOne({ token: req.body.a }))\n})\n"
             "app.post('/c', logged, async (req, res) => {\n"
-            "  res.json(await User.findOne({ a: req.body.a }))\n})\n"
+            "  res.json(await User.findOne({ token: req.body.a }))\n})\n"
             "app.use('/more', clean, require('./more'))\n"
             "app.post('/d', async (req, res) => {\n"
-            "  res.json(await User.findOne({ a: req.body.a }))\n})\n",
+            "  res.json(await User.findOne({ token: req.body.a }))\n})\n",
             ("check", "app.js", 4),
             ("check", "app.js", 7),
             ("found", "app.js", 10),
@@ -287,8 +288,8 @@ class Express(Flow):
             "const { validate } = require('./validate')\n"
             "const schema = z.object({ a: z.string(), n: z.number() })\n"
             "app.post('/a', validate(schema), async (req, res) => {\n"
-            "  await User.findOne({ a: req.body.a })\n"
-            "  await User.findOne({ a: req.body.other })\n"
+            "  await User.findOne({ token: req.body.a })\n"
+            "  await User.findOne({ token: req.body.other })\n"
             "  exec('ls ' + req.body.n)\n"
             "  exec('ls ' + req.body.a)\n"
             "  res.json(1)\n})\n",
@@ -302,6 +303,93 @@ class Express(Flow):
                     "  } catch (error) { next(error) }\n}\n"
                 )
             },
+        )
+
+    def test_what_an_operator_can_do(self):
+        self.routes(
+            "app.post('/a', async (req, res) => {\n"
+            "  const { email, id, code, zipCode, name } = req.body\n"
+            "  await User.findOne({ email })\n"
+            "  await User.findOne({ _id: id })\n"
+            "  await User.findOne({ 'reset.code': code })\n"
+            "  await User.findOne({ $or: [{ zipCode }, { password: code }] })\n"
+            "  await User.find({ owner_id: id })\n"
+            "  await User.find({ zipCode })\n"
+            "  await User.deleteMany({ post: id })\n"
+            "  await User.deleteMany({ post: id, by: req.user.id })\n"
+            "  await User.findOne(req.body)\n"
+            "  if (!/^\\S+@\\S+$/.test(email)) return\n"
+            "  await User.findOne({ email })\n"
+            "  if (NAMES.includes(name.toLowerCase())) return\n"
+            "  res.json(await User.findOne({ name, userName: name }))\n})\n",
+            ("check", "app.js", 3),
+            ("found", "app.js", 5),
+            ("found", "app.js", 6),
+            ("check", "app.js", 7),
+            ("found", "app.js", 9),
+            ("found", "app.js", 11),
+        )
+
+    def test_the_query_of_a_request_by_version(self):
+        text = (
+            "app.get('/a', async (req, res) => {\n"
+            "  res.json(await User.findOne({ token: req.query.token }))\n})\n"
+        )
+        user = "exports.User = require('mongoose').model('User', {})\n"
+        for version, expected in (("^4.18.2", [5]), ("^5.1.0", []), ("latest", [5])):
+            files = {
+                "package.json": json.dumps({"dependencies": {"express": version}}),
+                "user.js": user,
+                "app.js": f"{EXPRESS}const {{ User }} = require('./user')\n{text}",
+            }
+            entries = scan(files)["entries"]
+            lines = [e["line"] for e in entries if e["class"] == "sql-injection"]
+            self.assertEqual(lines, expected, version)
+
+    def test_calls_that_never_come_back(self):
+        for name in ("a.js", "a.ts"):
+            self.check(
+                {
+                    name: (
+                        "import { notFound, redirect } from 'next/navigation'\n"
+                        "import { exec } from 'child_process'\n"
+                        "import express from 'express'\nconst app = express()\n"
+                        "app.get('/a', (req, res) => {\n  const id = req.query.id\n"
+                        "  if (!/^[a-z]+$/.test(id)) notFound()\n  exec(`a ${id}`)\n})\n"
+                        "app.get('/b', (req, res) => {\n  const id = req.query.id\n"
+                        "  if (!/^[a-z]+$/.test(id)) console.log('no')\n  exec(`a ${id}`)\n})\n"
+                    )
+                },
+                ("command-injection", name, 13),
+            )
+
+    def test_values_that_are_known(self):
+        self.routes(
+            "const { exec } = require('child_process')\n"
+            "app.post('/a', async (req, res) => {\n"
+            "  const { name, id, other } = req.body\n"
+            "  const known = (await stored()).find((one) => one.name === name)\n"
+            "  if (!known) return\n"
+            "  exec(`rm ${name}`)\n"
+            "  const row = await prisma.user.findUnique({ where: { id } })\n"
+            "  if (!row) return\n"
+            "  exec(`rm ${id}`)\n"
+            "  exec(`rm ${other}`)\n})\n",
+            ("check", "app.js", 9),
+            ("found", "app.js", 10),
+        )
+
+    def test_patterns_with_a_choice_or_a_length(self):
+        self.handler(
+            "const { host, disk, any } = req.body\n"
+            "if (!/^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$/.test(host)) return\n"
+            "if (!/^\\/dev\\/(?:sd[a-z]+|nvme\\d+n\\d+)$/.test(disk)) return\n"
+            "if (!/^[a-z]+$|b/.test(any)) return\n"
+            "exec(`a ${host} ${disk}`)\n"
+            "fs.readdirSync(`/sys/${disk}/${host}`)\n"
+            "exec(`a ${any}`)",
+            ("command-injection", 7),
+            head="const { exec } = require('child_process')\nconst fs = require('fs')",
         )
 
     def test_checks_with_what_no_visitor_chooses(self):
@@ -896,7 +984,7 @@ class Quiet(Flow):
         head = (
             "const mongoose = require('mongoose')\n"
             "const User = mongoose.model('User', new mongoose.Schema({}))\n"
-            "const find = (id) => User.findOne({ 'plan.id': id })\n"
+            "const find = (id) => User.findOne({ 'plan.token': id })\n"
             "const page = (res, data) => res.render('users', data)"
         )
         self.handler(
@@ -914,7 +1002,7 @@ class Quiet(Flow):
             "const OFF = process.env.OFF === 'true'\n"
             "async function handle(body) {\n"
             "  if (!OFF) { await verifyWebhook(body) }\n"
-            "  const { id } = body\n  await User.findOne({ id })\n}\n"
+            "  const { token } = body\n  await User.findOne({ token })\n}\n"
             "app.post('/hook', async (req, res) => handle(req.body))\n"
         )
         (entry,) = scan({"app.js": text})["entries"]

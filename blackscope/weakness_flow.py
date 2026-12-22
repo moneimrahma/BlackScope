@@ -116,6 +116,7 @@ WRITTEN = ("const", "unit", "class", "new", "name", "schema", "pattern", "module
 CARRIES = frozenset(("input", "param", "unit"))
 CLEAN = Clean()
 # x.startsWith("/") && !x.startsWith("//")
+PARTNERS = ("redirect_uri",), ("redirectUri",)  # what OAuth calls it
 SLASHED = frozenset(("raw", "query", "body", "field", "input"))
 # A label for what some library made of the input. It may be markup or not.
 HANDLED = "handled"
@@ -193,6 +194,7 @@ def together(first, second):
     merged.says = first.says or second.says
     merged.settles = first.settles or second.settles
     merged.excused = first.excused or second.excused
+    merged.weighed = first.weighed or second.weighed
     merged.builders = first.builders + second.builders
     merged.starts = first.starts or second.starts
     merged.validators = first.validators | second.validators
@@ -2016,6 +2018,8 @@ class Flow:
     # Dangerous calls
 
     def sink(self, unit, site, sinks, args, named, sure=False):
+        if sinks and (weighed := self.language(unit).weighed):
+            sinks = [one for sink in sinks for one in weighed(sink, args)]
         for sink in sinks or ():
             if "this" in sink.args:
                 named = {**named, "this": self.solve(unit, self.object(site))}
@@ -2078,7 +2082,8 @@ class Flow:
             values += named.values()
             path = ()
         else:
-            first, *path = spec.split(".") if isinstance(spec, str) else [spec]
+            parts = spec.split(".") if isinstance(spec, str) else spec
+            first, *path = parts if isinstance(parts, (list, tuple)) else [spec]
             if isinstance(first, int) or first.isdigit():
                 number, values = int(first), []
                 position = 0
@@ -2152,7 +2157,8 @@ class Flow:
             return  # a part of a path holds no slash of its own
         if sink.rule == "open-redirect" and SIGNED in clean:
             return  # whoever has the secret may choose where the visitor goes
-        asks = CLIENT if sink.rule == "open-redirect" and OAUTH in clean else None
+        partner = OAUTH in clean or path[-1:] in PARTNERS
+        asks = CLIENT if sink.rule == "open-redirect" and partner else None
         if base[1] == MODEL:
             if sink.rule != "xss":
                 return

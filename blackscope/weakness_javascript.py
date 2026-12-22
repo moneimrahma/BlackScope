@@ -5,7 +5,9 @@ type, by the place of the file (Next.js, SvelteKit, Remix) or by "use server". S
 the calls that a plain table cannot describe, such as schemas and new URL.
 """
 
+import posixpath
 import re
+from dataclasses import replace
 
 from .weakness_javascript_routes import KNOWN, Routes
 from .weakness_javascript_rules import (
@@ -17,6 +19,7 @@ from .weakness_javascript_rules import (
     FILE,
     HEADER,
     MESSAGE,
+    OPERATOR,
     PATH_PART,
     QUERY,
     ROUTED,
@@ -878,9 +881,48 @@ def _settled(texts):
 
 
 def _harmless(text):
-    """A space alone starts no second command and no markup."""
+    """A space alone starts no second command and no markup. Which signs can stand in
+    a text does not depend on the order of (a|b), and not on a test of its length."""
     spaced = "command-injection", "xss"
-    return settled(text).union(spaced if strict_pattern(text.replace(" ", "")) else ())
+    found = settled(text).union(spaced if strict_pattern(text.replace(" ", "")) else ())
+    signs = _in_a_row(LENGTH.sub("", text))
+    if UNKNOWN not in text and strict_pattern(signs.replace("\\/", "")):
+        found |= NO_PATH - AWAY
+    if signs != text and UNKNOWN not in text and PATTERN_ENDS.fullmatch(signs):
+        if strict_pattern(signs):
+            found |= settled(signs)
+        elif not re.search(r"\\[SDW]|\.|\[\^", re.sub(r"\\\.(?!\\\.)", "", signs)):
+            found |= {"path-traversal"}
+    return found
+
+
+LENGTH = re.compile(r"(?<=/\^)(?:\(\?=\.\{\d+(?:,\d*)?\}\$\))+")
+
+
+def _in_a_row(text):
+    """The pattern without the | in its groups."""
+    depth, found = 0, []
+    for part in re.findall(r"\\.|\[(?:\\.|[^\]\\])*\]|.", text, re.S):
+        depth += (part == "(") - (part == ")")
+        if part != "|" or not depth:
+            found.append(part)
+    return "".join(found)
+
+
+REFUSES = re.compile(r"/\^(?:\[(?!\^|[^\]]*(?:\[|\\[SDW]))[^\]]+\]|[^|]*@(?![?*{]))")
+
+
+def refuses(text):
+    """Whether a regular expression does not fit "[object Object]", the text that a
+    test makes of an object: it begins with other letters, or it wants an @."""
+    for ahead in (r"\(\?<?[=!][^()]*\)", r"(?<=\^)\((?:\?:)?(?=\[[^\]]*\]\+?\)?\$)"):
+        text = re.sub(ahead, "", text)
+    if REFUSES.match(text) and "|" not in text:
+        return True
+    text, size = re.sub(r"\\.|\[(?:\\.|[^\]\\])*\]", "", text), -1
+    while size != len(text):
+        size, text = len(text), re.sub(r"\([^()]*\)", "", text)
+    return bool(re.match(r"/\^[^|]*@(?![?*{])[^|]*$", text))
 
 
 def matched(flow, unit, site, argument, holds, depth):
@@ -890,7 +932,9 @@ def matched(flow, unit, site, argument, holds, depth):
     texts = [
         e[1][1] for e in flow.solve(unit, site.func, depth + 1) if e[1][0] == "pattern"
     ]
-    return _settled(texts)
+    # An object is tested as the text "[object Object]".
+    plain = ANY_TEXT if texts and all(map(refuses, texts)) else NOTHING
+    return _settled(texts) | plain
 
 
 def matches(flow, unit, site, argument, holds, depth):
@@ -922,6 +966,18 @@ LOOKS_UP = frozenset(
 AWAY = frozenset(("ssrf", "open-redirect"))
 
 
+# What is looked up by a value is there, so the value is one that somebody stored.
+FINDS = re.compile(
+    r"(?i)(?:find|get|load|fetch|look_?up|select|query)"
+    r"(?!.*(?:file|path|ur[il]|page|content|html|template|image|asset|doc))."
+)
+
+
+def known_record(flow, unit, site, argument, holds, depth):
+    """const user = await db.user.findUnique({ where: { id } }); if (!user) return"""
+    return frozenset((DOUBT,)) if holds else NOTHING
+
+
 SAYS = re.compile(r"(?:is|has|allows?|can)(?=[A-Z_])")
 REFUSED = re.compile(
     r"(?i)private|internal|loopback|local|blocked|denied|forbidden|reserved|unsafe|"
@@ -947,6 +1003,8 @@ def proves(flow, unit, kind, holds=None):
             return NOTHING
     if not kind:
         return says(name)
+    if holds and FINDS.match(name):
+        return frozenset((DOUBT,))
     if ADDRESSED.match(name):
         return NOTHING if anywhere(flow, unit) else AWAY
     if PLACED.match(name):
@@ -1029,6 +1087,8 @@ def settles(flow, unit, name):
     found = own.get(name, NOTHING)
     if CUT.fullmatch(name) and not _with_folders(flow):
         found |= frozenset(("path-traversal",))
+    if name.startswith("~node.request.query") and _flat(flow, unit.id[0]):
+        found |= ANY_TEXT
     while before and "." in name:
         found |= before.get(name, NOTHING)
         name = name.rpartition(".")[0]
@@ -1051,6 +1111,29 @@ def _with_folders(flow):
             for item in value
         )
     return flow.notes["folders"]
+
+
+# From these versions on, ?a[$ne]=1 is a field "a[$ne]" and no object.
+FLAT = {"express": 5, "@nestjs/platform-express": 11}
+
+
+def _flat(flow, path):
+    """Whether the query of a request holds texts only, by the versions that the app
+    asks for."""
+    known = flow.notes.setdefault("flat", {})
+    needs, folder = flow.project.names.needs, posixpath.dirname(path)
+    if folder not in known:
+        found = [needs[folder]] if folder in needs else []
+        while folder:
+            folder = posixpath.dirname(folder)
+            found += [needs[folder]] if folder in needs else []
+        nested = "qs" in {name for one in found for name in one}
+        for one in found:
+            for name in FLAT.keys() & one.keys():
+                number = re.search(r"\d+", one[name])
+                nested |= not number or int(number[0]) < FLAT[name]
+        known[posixpath.dirname(path)] = any(found) and not nested
+    return known[posixpath.dirname(path)]
 
 
 def _own_checks(flow, unit):
@@ -1183,6 +1266,49 @@ def excused(flow, unit, site, sink):
     return False
 
 
+# Fields of which nobody can guess the value. { $ne: null } fits without knowing it.
+SECRET = re.compile(
+    r"(?i)(?:pass(?:word|wd|code|phrase)?|pwd|secret|otp|pin|signature)$|token|"
+    r"(?:reset|verif|activat|confirm|invit|recover|magic|api|access|auth|session|licen[sc]e)"
+    r"\w*(?:key|code|hash|id|link|string)$|(?<![a-z])(?:code|key)$"
+)
+# Fields that say who somebody is
+PERSON = re.compile(
+    r"(?i)(?:mail|user_?name|login|phone|mobile|nick(?:name)?|handle|user)$"
+)
+OWNED = re.compile(
+    r"(?i)(?:^|[a-z_])_?id$|author|owner|creator|customer|member|sender|receiver"
+)
+MANY = frozenset("find updateMany deleteMany remove distinct".split())
+CHANGES = frozenset(("updateMany", "deleteMany", "remove"))
+EXPECTED = "Does the app refuse an object where this query expects a text?"
+
+
+def weighed(sink, args):
+    """What { $ne: null } instead of a text can do in a query depends on the field. It
+    stands in for a secret, and it fits all records at once. For one record by its id
+    it is worth no more than the id of another record."""
+    method = sink.api.rpartition(".")[2]
+    if sink.what != OPERATOR or method == "aggregate" or not args:
+        return (sink,)
+    fields = {}
+    for item in args[0][0]:
+        at, size = item[0], 1
+        while at[size - 1 : size] and at[size - 1][:1] == "$" and len(at) > size:
+            size += 2
+        if len(at) == size:
+            fields[at] = at[-1].rpartition(".")[2]
+    found = [replace(sink, args=(0,))]
+    for at, name in sorted(fields.items()):
+        one = replace(sink, args=((0, *at),))
+        if SECRET.search(name) or method in CHANGES and len(fields) == 1:
+            found.append(one)
+        elif PERSON.search(name) or method in MANY and OWNED.search(name):
+            if method not in ("count", "countDocuments", "exists"):
+                found.append(replace(one, check=EXPECTED))
+    return found
+
+
 def _ordinary(flow, base):
     """new Agent() of undici without options connects to every address."""
     if base[0] != "call":
@@ -1250,6 +1376,10 @@ def of_all(wanted):
 
 
 PROOFS = {
+    **dict.fromkeys(
+        ("*.findUnique", "*.findFirst", "*.findOne", "*.findById", "*.findByPk"),
+        known_record,
+    ),
     "*.every": of_all(True),
     "*.some": of_all(False),
     "*.includes": in_list,
@@ -1358,6 +1488,7 @@ RULES.proves = proves
 RULES.settles = settles
 RULES.says = says
 RULES.excused = excused
+RULES.weighed = weighed
 RULES.passes = frozenset(
     "replace replaceAll concat join parse stringify format trim padStart padEnd render "
     "from decode encode append add push unshift splice toString assign text wrap compile "

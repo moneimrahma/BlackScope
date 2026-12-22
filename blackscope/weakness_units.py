@@ -141,12 +141,23 @@ SAME = frozenset(
     "absolute".split()
 )
 WRAPS = frozenset("str Path PurePath realpath abspath normpath String".split())
+# Methods that only a text has in JavaScript. Behind such a call, x is no object.
+TEXTUAL = frozenset(
+    "toLowerCase toUpperCase trim trimStart trimEnd split startsWith endsWith replace "
+    "replaceAll padStart padEnd localeCompare charAt charCodeAt substring normalize".split()
+)
 # Behind the name of a parameter: what the caller gave, before url = url.strip().
 FIRST = " at first"
+SCRIPTS = ("javascript", "typescript")
 # Calls that never come back.
 ENDS = {
-    "python": {"abort", "exit", "quit", "sys.exit", "os._exit", "flask.abort"},
-    "javascript": {"process.exit", "notFound", "redirect", "permanentRedirect"},
+    "python": frozenset("abort exit quit sys.exit os._exit flask.abort".split()),
+    **dict.fromkeys(
+        SCRIPTS,
+        frozenset(
+            "process.exit notFound redirect permanentRedirect unauthorized forbidden".split()
+        ),
+    ),
 }
 
 
@@ -1171,7 +1182,11 @@ class Body:
                 some = node.args[0]
                 if isinstance(some, Listing) and (holds or node.func.name == "any"):
                     self.assume(some.items[-1], holds)
-            if isinstance(node.func, Attr) and node.func.name in ("some", "every"):
+            if isinstance(node.func, Attr) and node.func.name in (
+                "some",
+                "every",
+                "find",
+            ):
                 self.each(node, holds)
             if dotted(node.func) == "len" and len(node.args) == 1:
                 inner = node.args[0]
@@ -1238,8 +1253,12 @@ class Body:
     def fields(self, node):
         """(name, value) of the variables in an object that is written in a call."""
         for key, item in node.pairs if isinstance(node, Table) else ():
-            if isinstance(key, Const) and self.key(item):
+            if not isinstance(key, Const):
+                continue
+            if self.key(item):
                 yield str(key.value), item
+            for _, inner in self.fields(item):
+                yield str(key.value), inner
 
     def hosted(self, node):
         """The host in an address is empty, or one that is known."""
@@ -1832,6 +1851,8 @@ class Body:
             # Only once, or a long a().b().c() would take twice the time at each dot.
             before = self.value(node.func.base)
             func = self.part(node.func, before)
+            if node.func.name in TEXTUAL and self.builder.language in SCRIPTS:
+                self.label(node.func.base, frozenset(("text",)))
         else:
             func = self.value(node.func)
         if isinstance(node.func, Name) and node.func.name == "RegExp":
