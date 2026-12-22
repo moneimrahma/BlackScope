@@ -861,7 +861,8 @@ func f(x bool, any *plan) {
 type plan struct { bits int }
 var chosen *plan
 func init() { chosen = &plan{bits: 3072} }
-func f() { other := plan{bits: 1024}; keep(other) }
+func (p *plan) weaken() { p.bits = 1024; log(p) }
+func f() { other := plan{bits: 3072}; other.weaken() }
 func g() { rsa.GenerateKey(rand.Reader, chosen.bits) } //= RSA q ?
 """)
 
