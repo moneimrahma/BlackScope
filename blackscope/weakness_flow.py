@@ -43,11 +43,13 @@ from .weakness_units import (
     HOSTED,
     LISTED,
     MADE,
+    NO_DOTS,
     NOTHING,
     PLACES,
     POSTED,
     SERVER_MADE,
     SIGNED,
+    SUPPOSED,
     UNKNOWN,
     WITHIN,
     WORKED_OUT,
@@ -90,6 +92,10 @@ PASSED = "It is handed to a function of the project"
 GIVEN = "The function hands it back"
 PARTNER = (
     "A signature or a secret is checked first. Can its holder be trusted with this?"
+)
+KEPT = (
+    "A library made this object of the input. Is this field still what was sent? Then "
+    "it has to be checked."
 )
 STORED = "Who can write this record? If it is not only you, check or escape the value."
 SQL = re.compile(
@@ -940,7 +946,7 @@ class Flow:
                     path2,
                     exact2,
                     (lead + lead2)[: weakness_units.MAX_LEAD] if lead else lead2,
-                    clean | clean2 if clean else clean2,
+                    weakness_units.joined(clean2, clean) if clean else clean2,
                 )
                 return
         values = (inner,)
@@ -956,7 +962,7 @@ class Flow:
                 path2,
                 exact and exact2,
                 (lead + lead2)[: weakness_units.MAX_LEAD],
-                clean | clean2,
+                weakness_units.joined(clean2, clean),
             )
 
     def based(self, unit, base, depth):
@@ -1634,7 +1640,9 @@ class Flow:
         for value, spread in args:
             if spread:
                 end = len(callee.params) if callee.rest is None else callee.rest + 1
-                for number in range(position, end):
+                for number in range(min(position, max(0, end - 1)), end):
+                    if number < position and number != callee.rest:
+                        continue
                     if callee.params[number] in named:
                         continue
                     if number == callee.rest:
@@ -1957,7 +1965,8 @@ class Flow:
             clean -= {FIELDS}
             keeps = exact and last in READS
             place = at[1:] if keeps else ()
-            item = place, base, path, keeps, lead, clean | labels
+            clean = weakness_units.joined(clean, labels)
+            item = place, base, path, keeps, lead, clean
             add(result, item, trail)
         front = ""
         if last == "format" and len(texts) == 1 and isinstance(texts[0], str):
@@ -1985,7 +1994,8 @@ class Flow:
                 if base[0] in ("input", "param"):
                     clean -= {FIELDS}
                     ahead = front + (UNKNOWN if front and number else "")
-                    item = (), base, path, False, ahead + lead, clean | labels
+                    clean = weakness_units.joined(clean, labels)
+                    item = (), base, path, False, ahead + lead, clean
                     add(result, item, trail)
         self.callbacks(unit, site, before, given, result, not kept)
 
@@ -2177,6 +2187,10 @@ class Flow:
             return
         if sink.rule == "path-traversal" and clean >= {BEGINS, WORKED_OUT}:
             return
+        if sink.rule == "path-traversal" and NO_DOTS in clean and lead[-1:] == ".":
+            return  # photo.png, and png can be no other folder
+        if sink.rule == "sql-injection" and f"no {lead[-1:]}" in clean:
+            return  # it stands between quotes that were taken out of it
         if sink.part in (TEXT, HOST) and HANDLED in clean:
             return
         if sink.rule == "path-traversal" and sink.part != FOLDER and SEGMENT in clean:
@@ -2218,9 +2232,10 @@ class Flow:
             return  # the own address, or its path, which begins with a slash
         if sink.part == HOST and lead == "/" and base[1] not in SLASHED:
             return  # a part of a path holds no slash of its own
-        self.report(base, sink, place, trail, steps, SIGNED in clean)
+        question = PARTNER if SIGNED in clean else KEPT if SUPPOSED in clean else None
+        self.report(base, sink, place, trail, steps, question)
 
-    def report(self, base, sink, place, trail, steps, signed=False):
+    def report(self, base, sink, place, trail, steps, question=None):
         end, column = place
         first = trail[:1]
         if not first or first[0].what in (PASSED, GIVEN):
@@ -2235,7 +2250,7 @@ class Flow:
         subject = base[4] if len(base) > 4 else None
         if subject is None and base[1] == "stored":
             subject = f"{way[0].path}:{way[0].line}"
-        question = PARTNER if signed and not sink.check else sink.check
+        question = sink.check or question
         if base[1] == "stored" and not question:
             if OWN.search(end.path):
                 return  # such as a change of the database

@@ -9,6 +9,7 @@ from .weakness_units import (
     HOSTED,
     LISTED,
     NAMES,
+    NO_DOTS,
     NOTHING,
     PLACES,
     WORKED_OUT,
@@ -25,6 +26,7 @@ SENT = frozenset(
     "str bytes bytearray list dict tuple set object Mapping MutableMapping Sequence "
     "Iterable Iterator Any AnyStr Collection Container Hashable IOBase".split()
 )
+BOXES = frozenset("list dict tuple set Mapping MutableMapping".split())
 # What answers to get(x) in another way than a table of the project.
 OUTSIDE = re.compile(
     r"(?i)^(?:requests|httpx|aiohttp|urllib3)\b|session|client|cache|redis"
@@ -37,7 +39,7 @@ PLAIN = frozenset(
 RISKY = re.compile(r"\\[SDW]|[/<>'\"`;:@&|$(){}\\]|\s")
 SET = re.compile(r"\[\^((?:[^\]\\]|\\.)+)\][+*]?")
 SLASHED = re.compile(r"\[(?!\^)[^\]]*/[^\]]*\][+*]?")
-QUOTES = re.compile(r"\[(?!\^)(?:[^\]\\]|\\.)*[\"'`](?:[^\]\\]|\\.)*\][+*]?")
+CHOICE = re.compile(r"\[(?!\^)(?:[^\]\\]|\\.)*\][+*]?")
 SEGMENT = frozenset(("segment",))  # no slash, but it can be two dots
 
 
@@ -60,9 +62,10 @@ def replaced(number):
             kept = re.sub(r"\\([-.\[\]_])", r"\1", listed[1].replace("\\w", "a"))
             if not RISKY.search(kept):
                 labels = PLAIN if "." in kept else EVERYTHING
-        if len(patterns) == 1 and QUOTES.fullmatch(patterns[0]):
-            labels = labels | {"sql-injection"}  # it stands between quotes later
         new = constants(args[number][0]) if len(args) > number else []
+        if len(patterns) == 1 and new and CHOICE.fullmatch(patterns[0]):
+            texts = "".join(map(str, new))
+            labels |= {f"no {q}" for q in "\"'`" if q in patterns[0] and q not in texts}
         if len(patterns) == 1 and SLASHED.fullmatch(str(patterns[0])):
             if new and not any("/" in str(text) for text in new):
                 labels = SEGMENT
@@ -379,7 +382,12 @@ def parts(flow, unit, site, receiver, args, named):
             return None
         if limited:
             found[(("0",), *rest, clean | {AHEAD})] = trail
-        found[((last if limited else EVERY,), *rest, clean | FILES)] = trail
+        if not limited:
+            found[((EVERY,), *rest, clean)] = trail
+        elif site.name != "split":  # the last dot, so none stands behind it
+            found[((last,), *rest, clean | {NO_DOTS})] = trail
+        else:
+            found[((last,), *rest, clean)] = trail
     return found
 
 
@@ -408,7 +416,9 @@ def looked(flow, unit, site, argument, holds, depth):
     if argument != 0 or not holds:
         return NOTHING
     for e in flow.solve(unit, flow.object(site), depth + 1):
-        if e[1][0] == "input" or e[1][0] == "name" and OUTSIDE.search(e[1][1]):
+        if e[1][0] in ("input", "param"):
+            return NOTHING
+        if e[1][0] == "name" and OUTSIDE.search(e[1][1]):
             return NOTHING
     return EVERYTHING
 
@@ -421,7 +431,9 @@ def of_kind(flow, unit, site, argument, holds, depth):
     names = {e[1][1].rpartition(".")[2] if e[1][0] == "name" else "" for e in kinds}
     if not kinds or any(e[2] for e in kinds):
         return NOTHING
-    if holds != ("str" in names) and names <= SENT:
+    if not holds and "str" in names and names <= SENT:
+        return HOSTED | {LISTED}
+    if holds and names <= BOXES:
         return PLACES | {LISTED}
     if not holds or not names.isdisjoint(SENT):
         return NOTHING
@@ -484,8 +496,10 @@ def begins(flow, unit, site, argument, holds, depth):
 
 def in_folder(flow, value):
     """/srv/files/../secret begins with /srv/files, so .. has to be worked out first."""
-    raw = any(e[1][0] in ("input", "param") and WORKED_OUT not in e[5] for e in value)
-    return frozenset((BEGINS,)) if raw else FILES
+    raw = {e[1][0] for e in value if WORKED_OUT not in e[5]}
+    if "input" in raw:
+        return NOTHING
+    return frozenset((BEGINS,)) if "param" in raw else FILES
 
 
 def shared(flow, unit, site, argument, holds, depth):
