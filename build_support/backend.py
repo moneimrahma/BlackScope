@@ -34,6 +34,8 @@ MODULES = {
         "crypto_flow",
         "crypto_go",
         "crypto_java",
+        "crypto_java_rules",
+        "crypto_java_syntax",
         "crypto_javascript",
         "crypto_python",
         "crypto_recommend",

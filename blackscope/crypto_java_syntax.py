@@ -1,0 +1,1642 @@
+"""Turn Java source into the nodes that crypto_flow follows.
+
+First a tokenizer, so that comments, strings, text blocks and character escapes cannot be
+taken for code. Then a tolerant parser: it knows where declarations, statements and
+expressions begin and end, and goes on after a mistake. Each step moves forward, brackets
+are paired once beforehand and nesting has a limit, so time grows with the file only.
+"""
+
+import re
+from bisect import bisect_right
+from collections import Counter, defaultdict
+
+from .crypto_analysis import BROKEN, COMPLEX, NESTED
+from .crypto_flow import (
+    Assign,
+    Attr,
+    Block,
+    Call,
+    Class,
+    Const,
+    Either,
+    Function,
+    Group,
+    Import,
+    Index,
+    Join,
+    Name,
+    Other,
+    Return,
+    Table,
+)
+
+MAX_DEPTH = 60
+MAX_CHAIN = 60
+MAX_NAME = 4096
+MAX_INHERITED = 2000
+MAX_OVERLOADS = 300
+# Helpers that crypto_java defines. A dollar sign and a dot cannot come from a file.
+TYPED, CONCAT, QUIET, HANDED = "$.typed", "$.concat", "$.quiet", "$.handed"
+
+TOKEN = re.compile(
+    r"""
+    (?P<space>[ \t\f\r\n]+ | //[^\r\n]* | /\*(?>.*?\*/))
+    | (?P<w>(?:[^\W\d]|[$\u00a2-\u00a5\u20a0-\u20c0])[\w$\u00a2-\u00a5\u20a0-\u20c0]*)
+    | (?P<block>\"\"\"[ \t\f]*(?:\r\n|\r|\n)(?:[^"\\]++|\\.|"(?!""))*+\"\"\")
+    | (?P<open>/\*|\"\"\"[ \t\f]*[\r\n])
+    | (?P<s>"(?:[^"\\\r\n]++|\\[^\r\n])*+")
+    | (?P<c>'(?:[^'\\\r\n]|\\[^\r\n][0-7]{0,2})')
+    | (?P<cut>["'][^\r\n]*)
+    | (?P<n>0[xX][0-9a-fA-F_]*(?:\.[0-9a-fA-F_]*)?(?:[pP][+-]?\w*|[lL])?
+        | \.?[0-9](?:[eE][+-]|[\w.])*)
+    | (?P<o>->|::|\.\.\.|\+\+|--|&&|\|\||<<=|<<|[=!<>+\-*/&|^%]=
+        | [(){}\[\];,.@=<>!~?:+\-*/&|^%])
+    | (?P<bad>.)
+    """,
+    re.VERBOSE | re.DOTALL,
+)
+UNICODE = re.compile(r"\\(?:u+([0-9a-fA-F]{4})|(.))", re.DOTALL)
+LINE = re.compile(r"\r\n|\r|\n")
+ESCAPE = re.compile(r"\\(?:([0-3]?[0-7]{1,2})|(\r\n|.))", re.DOTALL)
+ESCAPED = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "s": " "}
+INTEGER = re.compile(r"(0[xX][0-9a-fA-F]+|0[bB][01]+|0[0-7]*|[1-9][0-9]*)[lL]?")
+UNDECODED = re.compile("[\udc80-\udcff]")
+
+PRIMITIVES = frozenset("boolean byte char double float int long short void".split())
+KEYWORDS = PRIMITIVES | frozenset(
+    "abstract assert break case catch class const continue default do else enum "
+    "extends final finally for goto if implements import instanceof interface native "
+    "new package private protected public return static strictfp super switch "
+    "synchronized this throw throws transient try volatile while true false null "
+    "_".split()
+)
+MODIFIERS = frozenset(
+    "public protected private static abstract final native synchronized transient "
+    "volatile strictfp default".split()
+)
+TYPES = ("class", "interface", "enum")
+ASSIGNMENTS = frozenset("+= -= *= /= &= |= ^= %= <<= >>= >>>=".split())
+BINARY = frozenset("+ - * / % << >> >>> < > <= >= == != & | ^ && || instanceof".split())
+# Methods that only compare their argument with something.
+COMPARISONS = frozenset(
+    "equals equalsIgnoreCase contentEquals compareTo compareToIgnoreCase startsWith "
+    "endsWith contains containsKey containsValue indexOf remove assertEquals "
+    "assertNotEquals assertSame assertNotSame assertThat isEqualTo isNotEqualTo "
+    "isSameAs equalTo is not".split()
+)
+# Tokens that can stand between the angle brackets of a type.
+IN_ANGLES = frozenset(", . ? & [ ] @".split())
+CLOSING = {")": "(", "]": "[", "}": "{"}
+
+
+def decode(content):
+    """Return the text. Bytes that are not UTF-8 become single surrogates."""
+    if content[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return content.decode("utf-16", "replace")
+    return content.decode("utf-8", "surrogateescape").removeprefix("\ufeff")
+
+
+def unescape(text):
+    if "\\" not in text:
+        return text
+
+    def one(match):
+        if match[1]:
+            return chr(int(match[1], 8))
+        if match[2] in ("\r\n", "\r", "\n"):
+            return ""
+        return ESCAPED.get(match[2], match[2])
+
+    return ESCAPE.sub(one, text)
+
+
+def text_block(raw):
+    """The value of a text block, without its common indentation."""
+    lines = LINE.split(raw[3:-3])[1:]
+    counted = [line for line in lines[:-1] if line.strip()] + lines[-1:]
+    indent = min(len(line) - len(line.lstrip()) for line in counted)
+    return unescape(
+        "\n".join(
+            [*(line[indent:].rstrip() for line in lines[:-1]), lines[-1][indent:]]
+        )
+    )
+
+
+class Tokens:
+    """The words, literals and signs of one file, with their places."""
+
+    def __init__(self, source):
+        self.broken = False
+        self.lines = [0, *(match.end() for match in LINE.finditer(source))]
+        self.new, self.old = [0], [0]
+        self.undecoded = UNDECODED.search(source) is not None
+        text = self._unicode(source) if "\\u" in source else source
+        self.kinds, self.texts, self.starts, self.values = [], [], [], {}
+        self._split(text)
+        self._pair()
+
+    def _unicode(self, source):
+        """Java replaces \\uXXXX before anything else, even in comments."""
+        parts, last, length = [], 0, 0
+        for match in UNICODE.finditer(source):
+            if match[1] is None:
+                self.broken = self.broken or match[2] == "u"
+                continue
+            parts += (source[last : match.start()], chr(int(match[1], 16)))
+            length += match.start() - last + 1
+            last = match.end()
+            self.new.append(length)
+            self.old.append(last)
+        return "".join([*parts, source[last:]])
+
+    def _split(self, text):
+        for match in TOKEN.finditer(text):
+            kind = match.lastgroup
+            if kind == "space":
+                continue
+            raw = match[0]
+            if kind == "open":
+                self.broken = True
+                return
+            if kind in ("bad", "cut"):
+                # Editors on old systems end a file with this sign.
+                self.broken = self.broken or raw != "\x1a"
+                continue
+            if kind in ("s", "c", "block"):
+                self.values[len(self.kinds)] = self._literal(kind, raw)
+                kind, raw = "s", '"'
+            elif kind == "n":
+                self.values[len(self.kinds)] = self._number(raw)
+                raw = "0"
+            self.kinds.append(kind)
+            self.texts.append(raw)
+            self.starts.append(match.start())
+
+    def _literal(self, kind, raw):
+        if self.undecoded and UNDECODED.search(raw):
+            self.broken = True
+            return None
+        if len(raw) > MAX_NAME:
+            return None
+        return text_block(raw) if kind == "block" else unescape(raw[1:-1])
+
+    @staticmethod
+    def _number(raw):
+        match = INTEGER.fullmatch(raw.replace("_", "")) if len(raw) < 80 else None
+        if match is None:
+            return None
+        digits = match[1]
+        return int(digits, 8 if digits[0] == "0" and digits.isdigit() else 0)
+
+    def _pair(self):
+        """Find the partner of each bracket, and of < and > where a type can stand."""
+        self.close, self.angle = {}, {}
+        stack, angles, braces = [], [], 0
+        for index, (kind, text) in enumerate(zip(self.kinds, self.texts, strict=True)):
+            if kind == "o":
+                if text in "([{":
+                    stack.append(index)
+                    braces += text == "{"
+                elif text in CLOSING:
+                    braces -= self._closed(stack, index, text, braces)
+                elif text == "<":
+                    angles.append(index)
+                    continue
+                elif text == ">":
+                    if angles:
+                        self.angle[angles.pop()] = index
+                    continue
+                if text not in IN_ANGLES:
+                    angles.clear()
+            elif kind != "w" or text in KEYWORDS - PRIMITIVES - {"extends", "super"}:
+                angles.clear()
+        for index in stack:
+            self.close[index] = len(self.kinds)
+            self.broken = True
+
+    def _closed(self, stack, index, text, braces):
+        """Pair one closing bracket. Return how many braces that closes."""
+        if stack and self.texts[stack[-1]] == CLOSING[text]:
+            self.close[stack.pop()] = index
+            return text == "}"
+        self.broken = True
+        if text != "}" or not braces:
+            return 0
+        while self.texts[stack[-1]] != "{":
+            self.close[stack.pop()] = index
+        self.close[stack.pop()] = index
+        return 1
+
+    def place(self, index):
+        """Line and column of a token, from 1, in the file as it is stored."""
+        offset = self.starts[index]
+        step = bisect_right(self.new, offset) - 1
+        offset += self.old[step] - self.new[step]
+        line = bisect_right(self.lines, offset)
+        return line, offset - self.lines[line - 1] + 1
+
+
+class Frame:
+    """What one class declares, needed to tell its own methods from others."""
+
+    def __init__(self, name, kind="class"):
+        self.name, self.kind = name, kind
+        self.methods, self.varargs = {}, {}
+        self.fields, self.supers = [], []
+        self.first, self.pending = {}, []
+        self.overloads = Counter()
+        self.node = None
+        self.inherited = None
+
+    def find(self, name, count):
+        """The name under which a method of this class is known, or None."""
+        found = self.methods.get((name, count))
+        if found is None and name in self.varargs:
+            least, known = self.varargs[name]
+            found = known if count >= least else None
+        return found
+
+
+class Reader:
+    """A parser that keeps going. self.at is the next token."""
+
+    def __init__(self, tokens, packages, known):
+        self.tokens = tokens
+        self.kinds, self.texts = tokens.kinds, tokens.texts
+        self.close, self.angle = tokens.close, tokens.angle
+        self.packages, self.known = packages, known
+        self.size = len(self.texts)
+        self.at = self.depth = self.count = 0
+        self.broken, self.nested, self.cut = tokens.broken, False, False
+        self.frames, self.classes = [], defaultdict(list)
+        self.qualified, self.returns, self.called = [], [], set()
+        self.method = None
+        self.side, self.chosen = [], []
+        self.enums, self.words = set(), frozenset(self.texts)
+        self.declared = {
+            self.texts[i + 1]
+            for i in range(self.size - 1)
+            if self.kinds[i + 1] == "w"
+            and self.kinds[i] == "w"
+            and (self.texts[i] in TYPES or self.texts[i] == "record")
+        }
+
+    # Small helpers
+
+    def text(self, index=None):
+        index = self.at if index is None else index
+        return self.texts[index] if index < self.size else ""
+
+    def word(self, index):
+        """Is this a name that the code gives, not a keyword?"""
+        return (
+            index < self.size
+            and self.kinds[index] == "w"
+            and self.texts[index] not in KEYWORDS
+        )
+
+    def place(self, index):
+        return self.tokens.place(min(index, self.size - 1))
+
+    def name(self, index, text=None):
+        return Name(*self.place(index), self.texts[index] if text is None else text)
+
+    def fail(self):
+        self.broken = True
+
+    def accept(self, text, end):
+        if self.at < end and self.texts[self.at] == text:
+            self.at += 1
+            return True
+        return False
+
+    def expect(self, text, end):
+        if not self.accept(text, end):
+            self.fail()
+
+    def closing(self, index, end):
+        return min(self.close.get(index, end), end)
+
+    def quiet(self, node):
+        """Look into an expression whose value is only compared or tested."""
+        return Block(body=[node])
+
+    # Types and names
+
+    def type_at(self, index, end):
+        """The place after a type that starts here, or None. Nothing is consumed."""
+        index = self.skip_annotations(index, end)
+        if index >= end or self.kinds[index] != "w":
+            return None
+        if self.texts[index] in PRIMITIVES:
+            index += 1
+        else:
+            while True:
+                if index >= end or not self.word(index):
+                    return None
+                index += 1
+                if self.text(index) == "<" and index < end:
+                    if index not in self.angle or self.angle[index] >= end:
+                        return None
+                    index = self.angle[index] + 1
+                if index + 1 >= end or self.texts[index] != ".":
+                    break
+                index = self.skip_annotations(index + 1, end)
+        while index < end:
+            after = self.skip_annotations(index, end)
+            if self.text(after) == "[" and self.text(after + 1) == "]":
+                index = after + 2
+            else:
+                break
+        return index
+
+    def skip_annotations(self, index, end):
+        while (
+            index + 1 < end
+            and self.texts[index] == "@"
+            and self.kinds[index + 1] == "w"
+        ):
+            if self.texts[index + 1] == "interface":
+                break
+            index += 2
+            while index + 1 < end and self.texts[index] == ".":
+                index += 2
+            if self.text(index) == "(" and index < end:
+                index = self.closing(index, end) + 1
+        return min(index, end)
+
+    def type_name(self, start, end):
+        """The names of a type without arguments, or None for arrays and basic types."""
+        index = self.skip_annotations(start, end)
+        node, last = None, None
+        while index < end:
+            if self.texts[index] == "<":
+                index = self.angle.get(index, end)
+            elif self.texts[index] == "[":
+                return None, None
+            elif self.word(index):
+                last = self.texts[index]
+                node = (
+                    Attr(*self.place(index), node, last) if node else self.name(index)
+                )
+            elif self.texts[index] != ".":
+                return None, None
+            index += 1
+        return node, last
+
+    def typed(self, value, start, end):
+        """A value whose declared type may say more than the code that made it."""
+        node, last = self.type_name(start, end)
+        if last is None or last not in self.known and last not in self.declared:
+            return value
+        return Call(func=Name(name=TYPED), args=[value or Const(), node])
+
+    # The file, classes and their members
+
+    def unit(self):
+        """The nodes of the whole file."""
+        if (
+            self.text() == "module"
+            or self.text() == "open"
+            and self.text(1) == "module"
+        ):
+            return []
+        body, stars = [], []
+        frame = Frame(None)
+        self.frames.append(frame)
+        while self.at < self.size:
+            start = self.at
+            self.at = self.skip_annotations(self.at, self.size)
+            if self.text() == "package":
+                self.skip_to_semicolon()
+            elif self.text() == "import":
+                self.imported(stars, body)
+            else:
+                body += self.member(self.size, frame)
+            if self.at == start:
+                self.at += 1
+                self.fail()
+        if frame.methods:
+            # A file with methods outside of classes sees all of java.base.
+            for name in sorted(self.packages):
+                if name.startswith(("java.", "javax.")):
+                    self.star(stars, name, (1, 1))
+        self.frames.pop()
+        self.settle(frame)
+        return [*stars, *body]
+
+    def skip_to_semicolon(self):
+        while self.at < self.size and self.texts[self.at] not in ";{":
+            self.at += 1
+        self.expect(";", self.size)
+
+    def imported(self, stars, body):
+        place = self.place(self.at)
+        self.at += 1
+        module = self.text() == "module" and self.word(self.at + 1)
+        if module or self.text() == "static":
+            self.at += 1
+        start = self.at
+        while self.at < self.size and (
+            self.kinds[self.at] == "w"
+            and self.text() != "import"
+            or self.text() in ".*"
+        ):
+            self.at += 1
+        names = self.texts[start : self.at]
+        self.expect(";", self.size)
+        full = "".join(names)
+        if len(full) > MAX_NAME or not names:
+            return
+        if module:
+            for name in sorted(self.packages):
+                if name.startswith(("java.", "javax.")):
+                    self.star(stars, name, place)
+        elif names[-1] == "*":
+            self.star(stars, full[:-2], place)
+        else:
+            body.append(Import(*place, names[-1], full, full))
+
+    def star(self, stars, package, place):
+        for name in self.packages.get(package, ()):
+            if name in self.words and name not in self.declared:
+                full = f"{package}.{name}"
+                stars.append(Import(*place, name, full, full))
+        # Each package is opened once. The name cannot be used by the file.
+        self.packages = self.packages | {package: ()}
+        stars.append(Import(*place, "*", package, package))
+
+    def modifiers(self, end):
+        found = set()
+        while self.at < end:
+            self.at = self.skip_annotations(self.at, end)
+            text = self.text()
+            if text == "non" and self.text(self.at + 1) == "-":
+                self.at += 3
+            elif self.kinds[min(self.at, self.size - 1)] == "w" and (
+                text in MODIFIERS
+                or text == "sealed"
+                and self.kinds[min(self.at + 1, self.size - 1)] == "w"
+            ):
+                found.add(text)
+                self.at += 1
+            else:
+                break
+        return found
+
+    def is_class(self, index):
+        text = self.text(index)
+        if text in TYPES:
+            return self.word(index + 1)
+        if text == "@":
+            return self.text(index + 1) == "interface"
+        return (
+            text == "record"
+            and self.word(index + 1)
+            and self.text(index + 2) in ("(", "<")
+        )
+
+    def member(self, end, frame):
+        """One member of a class, or whatever else stands there."""
+        if self.accept(";", end):
+            return []
+        modifiers = self.modifiers(end)
+        if self.at >= end:
+            return []
+        if self.is_class(self.at):
+            return [self.class_(end)]
+        if self.text() == "{":
+            close = self.closing(self.at, end)
+            self.at += 1
+            return [Function(body=self.block(close))]
+        if self.text() == "<":
+            self.at = self.angle.get(self.at, self.at) + 1
+        start = self.at
+        if self.word(start) and self.text(start) == frame.name:
+            if self.text(start + 1) == "(":
+                return self.function("<init>", start, start, start + 1, end, frame)
+            if self.text(start + 1) == "{" and frame.kind == "record":
+                self.at += 2
+                return [Function(body=self.block(self.closing(start + 1, end)))]
+        after = self.type_at(start, end)
+        if after is not None and self.word(after):
+            if self.text(after + 1) == "(":
+                return self.function(
+                    self.texts[after], start, after, after + 1, end, frame
+                )
+            self.at = after
+            final = "final" in modifiers or frame.kind == "interface"
+            return self.declarators(start, after, end, None if final else frame)
+        return self.statement(end)
+
+    def declarators(self, start, after, end, keep=None):
+        """name = value, name = value;"""
+        found = []
+        field = self.frames[-1] if self.method is None else None
+        while self.at < end and self.word(self.at):
+            name = self.name(self.at)
+            self.at += 1
+            array = False
+            while self.text() == "[" and self.at < end:
+                self.at = self.closing(self.at, end) + 1
+                array = True
+            value = None
+            if self.accept("=", end):
+                value = self.value(end)
+            if not array:
+                value = self.typed(value, start, after)
+            if field is not None:
+                field.fields.append(name.name)
+            if keep is not None and keep.node is not None:
+                # What methods store in the field is known only later on.
+                own = Attr(base=Name(name="this"), name=name.name)
+                value = Either(items=[value, own]) if value else own
+            found.append(Assign(*self.place(after), name, value, True))
+            if not self.accept(",", end):
+                break
+        self.semicolon(end)
+        return found
+
+    def value(self, end):
+        """The first value of a variable, which can be a plain list in braces."""
+        return self.group(end) if self.text() == "{" else self.expression(end)
+
+    def group(self, end):
+        place, close = self.place(self.at), self.closing(self.at, end)
+        self.at += 1
+        items = []
+        if self.enter(close):
+            while self.at < close:
+                start = self.at
+                items.append(self.value(close))
+                if not self.accept(",", close) and self.at < close:
+                    self.fail()
+                    self.at += self.at == start
+        self.depth -= 1
+        self.at = min(close + 1, end)
+        return Group(*place, [item for item in items if item])
+
+    def enter(self, end):
+        self.depth += 1
+        if self.depth > MAX_DEPTH:
+            self.nested = True
+            self.at = end
+        return self.depth <= MAX_DEPTH
+
+    def parameters(self, opening, end):
+        """(name, node) of each parameter. The last can take any number of values."""
+        close = self.closing(opening, end)
+        found, many = [], False
+        self.at = opening + 1
+        while self.at < close:
+            start = self.at
+            self.modifiers(close)
+            first = self.at
+            after = self.type_at(first, close)
+            dots = close if after is None else self.skip_annotations(after, close)
+            if self.text(dots) == "...":
+                many = True
+                after = dots + 1
+            if after is not None and after < close and self.word(after):
+                array = many or self.text(after + 1) == "["
+                node = None if array else self.typed(None, first, after)
+                found.append((self.texts[after], node))
+                self.at = after + 1
+                while self.text() == "[" and self.at < close:
+                    self.at = self.closing(self.at, close) + 1
+            elif after is not None and self.text(after) == "this":
+                self.at = after + 1
+            else:
+                self.fail()
+                while self.at < close and self.text() != ",":
+                    self.at = self.closing(self.at, close) + 1
+            if self.at < close:
+                self.expect(",", close)
+            self.at += self.at == start
+        self.at = min(close + 1, end)
+        return found, many
+
+    def function(self, name, start, place, opening, end, frame):
+        parameters, many = self.parameters(opening, end)
+        count = len(parameters)
+        known = f"{name}(){count}"
+        previous = frame.methods.get((name, count))
+        if many:
+            known = f"{name}()*{count}"
+            previous = frame.varargs.get(name, (0, None))[1]
+            if previous is None:
+                frame.varargs[name] = count - 1, known
+        elif previous is None:
+            frame.methods[name, count] = known
+        while self.at < end and self.text() not in ("{", ";"):
+            if self.kinds[self.at] != "w" and self.text() not in ".,[]@":
+                break
+            if self.text() == "default":
+                self.at += 1
+                self.value(end)
+                break
+            self.at += 1
+        node = Function(*self.place(place), known, parameters, [], True)
+        if self.text() == "{" and self.at < end:
+            close = self.closing(self.at, end)
+            self.at += 1
+            outer, self.method = self.method, node
+            node.body = self.block(close)
+            self.method = outer
+        else:
+            self.expect(";", end)
+        if previous is None:
+            frame.first[known] = node
+            return [node]
+        # Methods with equally many parameters share one name. The first passes on.
+        self.count += 1
+        node.name = f"{known}#{self.count}"
+        frame.overloads[previous] += 1
+        if frame.overloads[previous] > MAX_OVERLOADS:
+            self.cut = True
+            return [node]
+        first = frame.first[previous]
+        call = Call(
+            func=Name(name=node.name),
+            args=[Name(name=parameter) for parameter, _ in first.parameters],
+        )
+        first.body.append(Return(value=call))
+        return [node]
+
+    def class_(self, end):
+        """A class, interface, enum, record or annotation type."""
+        kind = self.text()
+        self.at += 2 if kind == "@" else 1
+        name = self.name(self.at)
+        self.at += 1
+        frame = Frame(name.name, kind)
+        if self.text() == "<":
+            self.at = self.angle.get(self.at, self.at) + 1
+        parameters = []
+        if kind == "record" and self.text() == "(":
+            parameters, _ = self.parameters(self.at, end)
+        while self.at < end and self.text() not in ("{", ";", "}"):
+            if self.text() in ("extends", "implements", "permits", ","):
+                wanted = self.text() != "permits"
+                self.at += 1
+                after = self.type_at(self.at, end)
+                if after is not None:
+                    _, base = self.type_name(self.at, after)
+                    if wanted and base in self.declared:
+                        frame.supers.append(base)
+                    self.at = after
+                    continue
+            self.fail()
+            self.at += 1
+        node = Class(name.line, name.column, name.name, [])
+        if self.text() != "{" or self.at >= end:
+            self.fail()
+            return node
+        for field, _ in parameters:
+            frame.fields.append(field)
+            known = f"{field}()0"
+            frame.methods[field, 0] = known
+            own = Attr(base=Name(name="this"), name=field)
+            frame.first[known] = Function(
+                name=known, body=[Return(value=own)], method=True
+            )
+            node.body.append(frame.first[known])
+        if parameters:
+            frame.methods["<init>", len(parameters)] = known = (
+                f"<init>(){len(parameters)}"
+            )
+            body = [
+                Assign(target=Attr(base=Name(name="this"), name=n), value=Name(name=n))
+                for n, _ in parameters
+            ]
+            frame.first[known] = Function(
+                name=known, parameters=parameters, body=body, method=True
+            )
+            node.body.append(frame.first[known])
+        close = self.closing(self.at, end)
+        self.at += 1
+        self.class_body(node, frame, close)
+        self.at = min(close + 1, end)
+        return node
+
+    def class_body(self, node, frame, close):
+        frame.node = node
+        method, self.method = self.method, None
+        self.frames.append(frame)
+        if self.enter(close):
+            constants = self.constants(close, frame) if frame.kind == "enum" else []
+            while self.at < close:
+                start = self.at
+                found = self.member(close, frame)
+                node.body += [*self.aside(), *found]
+                if self.at == start:
+                    self.at += 1
+                    self.fail()
+            if frame.kind == "enum":
+                node.body += self.enum(frame, constants)
+        self.depth -= 1
+        self.frames.pop()
+        self.method = method
+        if frame.name:
+            self.classes[frame.name].append(frame)
+        self.settle(frame)
+
+    def settle(self, frame):
+        """Calls without an object reach a method of this class or one around it."""
+        for call, name, count in frame.pending:
+            known = frame.find(name, count)
+            if known:
+                self.own_call(call, Name(call.line, call.column, known), known)
+            elif self.frames:
+                self.frames[-1].pending.append((call, name, count))
+            else:
+                self.qualified.append((call, name, count))
+        frame.pending = []
+
+    def own_call(self, call, func, known):
+        """A call of a method in this file."""
+        self.called.add(known)
+        call.func = func
+        if "*" in known:
+            least = int(known.rpartition("*")[2]) - 1
+            call.args[least:] = [Group(items=call.args[least:])]
+
+    def constants(self, close, frame):
+        """The constants of an enum: (name, arguments, frame of its own body)."""
+        found = []
+        while self.at < close:
+            self.at = self.skip_annotations(self.at, close)
+            if not self.word(self.at) or self.at >= close:
+                break
+            name = self.name(self.at)
+            self.at += 1
+            args, body = [], None
+            if self.text() == "(" and self.at < close:
+                args = self.arguments(close)
+            if self.text() == "{" and self.at < close:
+                body = Class(*self.place(self.at), None, [])
+                inner = Frame(None)
+                last = self.closing(self.at, close)
+                self.at += 1
+                self.class_body(body, inner, last)
+                self.at = min(last + 1, close)
+            found.append((name, args, body))
+            if not self.accept(",", close):
+                break
+        if self.at < close:
+            self.expect(";", close)
+        return found
+
+    def enum(self, frame, constants):
+        """Give each constant its own fields, and the class the values of all."""
+        nodes, values = [], defaultdict(list)
+        getters = [
+            (known, field)
+            for (_, count), known in frame.methods.items()
+            if count == 0 and (field := self.getter(frame.first[known]))
+        ]
+        for name, args, body in constants:
+            pairs = []
+            maker = frame.first.get(f"<init>(){len(args)}")
+            given = self.stored(maker, args) if maker else {}
+            for field, arg in given.items():
+                values[field].append(arg)
+                pairs.append((Const(value=field), arg))
+            text = Const(value=name.name)
+            returned = [("name()0", text), ("toString()0", text)]
+            returned += [(k, given[field]) for k, field in getters if field in given]
+            functions = [
+                (key, Function(body=[Return(value=value)])) for key, value in returned
+            ]
+            for item in body.body if body else ():
+                if isinstance(item, Function) and item.name:
+                    functions.append((item.name, item))
+            pairs += [(Const(value=key), function) for key, function in functions]
+            if not given:
+                nodes.append(Other(items=args))
+            nodes.append(Assign(target=name, value=Table(pairs=pairs), declares=True))
+        for field, items in values.items():
+            # Without knowing the constant it is one of these, chosen at run time.
+            one = Index(base=Group(items=items), key=Other())
+            nodes.append(Assign(target=Name(name=field), value=one, declares=True))
+        everything = [Name(name=name.name) for name, _, _ in constants]
+        nodes += [
+            Function(name="values", body=[Return(value=Group(items=everything))]),
+            Function(name="valueOf", body=[Return(value=Name(name=frame.name))]),
+        ]
+        self.enums.add(frame.name)
+        return nodes
+
+    @staticmethod
+    def field(node):
+        """The field that a node names, as x or this.x."""
+        if isinstance(node, Attr) and isinstance(node.base, Name):
+            return node.name if node.base.name == "this" else None
+        return node.name if isinstance(node, Name) else None
+
+    def getter(self, function):
+        body = function.body
+        if len(body) == 1 and isinstance(body[0], Return):
+            return self.field(body[0].value)
+        return None
+
+    def stored(self, maker, args):
+        """Which field gets which argument, if the constructor only stores it."""
+        places = {name: index for index, (name, _) in enumerate(maker.parameters)}
+        found = {}
+        for node in maker.body:
+            if isinstance(node, Assign) and isinstance(node.value, Name):
+                field, index = self.field(node.target), places.get(node.value.name)
+                if field and index is not None:
+                    found[field] = Call(func=Name(name=QUIET), args=[args[index]])
+        return found
+
+    def finish(self):
+        """Connect calls and classes once the whole file is known."""
+        known, varargs = {}, {}
+        for frames in self.classes.values():
+            for frame in frames:
+                known |= frame.methods
+                varargs |= frame.varargs
+        if self.enums:
+            known.setdefault(("name", 0), "name()0")
+            known.setdefault(("toString", 0), "toString()0")
+        for call, name, count in self.qualified:
+            full = known.get((name, count))
+            if full is None and name in varargs and count >= varargs[name][0]:
+                full = varargs[name][1]
+            if full is None:
+                continue
+            func = call.func
+            if isinstance(func, Attr):
+                func.name = full
+            else:
+                func = Either(items=[func, Name(name=full)])
+            self.own_call(call, func, full)
+        for method, node in self.returns:
+            if method.name.partition("#")[0] in self.called and isinstance(
+                node.value, (Name, Attr, Either)
+            ):
+                node.value = Call(func=Name(name=QUIET), args=[node.value])
+        self.count = 0
+        for frames in [*self.classes.values()]:
+            for frame in frames:
+                self.choices(frame)
+                self.inherit(frame, 0)
+
+    def choices(self, frame):
+        """A constant that a call in this file gives says more than its type."""
+        for function in frame.first.values():
+            if function.name in self.called:
+                function.parameters = [
+                    (name, None if self.is_enum(node) else node)
+                    for name, node in function.parameters
+                ]
+
+    def is_enum(self, node):
+        return isinstance(node, Call) and self.enum_name(node.args[1]) in self.enums
+
+    @staticmethod
+    def enum_name(node):
+        return node.name if isinstance(node, (Name, Attr)) else None
+
+    def inherit(self, frame, depth):
+        """Names that a class takes over from another class of this file."""
+        if frame.inherited is not None:
+            return frame.inherited
+        frame.inherited = {}
+        own = {*frame.fields, *frame.methods.values()}
+        own.update(known for _, known in frame.varargs.values())
+        for base in frame.supers if depth < MAX_DEPTH else ():
+            for other in self.classes[base][:1]:
+                for name in {**self.inherit(other, depth + 1), **other.inherited}:
+                    if name not in own and self.count < MAX_INHERITED:
+                        frame.inherited.setdefault(name, base)
+                        self.count += 1
+        frame.node.body[:0] = [
+            Assign(
+                target=Name(name=name),
+                value=Attr(base=Name(name=base), name=name),
+                declares=True,
+            )
+            for name, base in frame.inherited.items()
+        ]
+        return dict.fromkeys(sorted(own)) | frame.inherited
+
+    # Statements
+
+    def aside(self):
+        """Parts of long expressions, which are looked at before the statement."""
+        found, self.side = self.side, []
+        return found
+
+    def block(self, close):
+        """Statements up to a closing brace, which is consumed."""
+        body = []
+        if self.enter(close):
+            while self.at < close:
+                start = self.at
+                found = self.statement(close)
+                body += self.aside()
+                body += found
+                if self.at == start:
+                    self.at += 1
+                    self.fail()
+        self.depth -= 1
+        self.at = min(close + 1, self.size)
+        return body
+
+    def statement(self, end):
+        text, kind = self.text(), self.kinds[self.at]
+        if text == "{":
+            close = self.closing(self.at, end)
+            self.at += 1
+            return self.block(close)
+        if self.accept(";", end):
+            return []
+        if kind == "w" and text in STATEMENTS:
+            return STATEMENTS[text](self, end)
+        if text == "yield" and self.chosen and self.text(self.at + 1) not in YIELDED:
+            self.at += 1
+            value = self.expression(end)
+            self.semicolon(end)
+            return [Assign(target=Name(name=self.chosen[-1]), value=value)]
+        if self.word(self.at) and self.text(self.at + 1) == ":":
+            self.at += 2
+            return []
+        if text in MODIFIERS and text != "default" or text == "@":
+            self.modifiers(end)
+            if self.at >= end:
+                return []
+        if self.is_class(self.at):
+            return [self.class_(end)]
+        start = self.at
+        after = self.type_at(start, end)
+        if after is not None and after < end and self.word(after):
+            following = self.text(after + 1)
+            if following == "(":
+                # A method inside a method: a closing brace is missing before it.
+                self.fail()
+                frame = self.frames[-1]
+                return self.function(
+                    self.texts[after], start, after, after + 1, end, frame
+                )
+            if following in ("=", ";", ",", "["):
+                self.at = after
+                return self.declarators(start, after, end)
+        node = self.expression(end)
+        self.semicolon(end)
+        return [node] if node else []
+
+    def semicolon(self, end):
+        """The end of a statement, or of the parentheses that hold it."""
+        if self.at < end or self.text(end) in ("}", ""):
+            self.expect(";", end)
+
+    def body(self, end):
+        """The statement below an if or a loop, which may not run."""
+        if self.at >= end:
+            self.fail()
+            return Block(scoped=True)
+        found = []
+        if self.enter(end):
+            found = self.statement(end)
+            found = [*self.aside(), *found]
+        self.depth -= 1
+        return Block(body=found, scoped=True)
+
+    def condition(self, end):
+        """An expression in parentheses that is only looked at."""
+        if self.text() != "(" or self.at >= end:
+            self.fail()
+            return []
+        close = self.closing(self.at, end)
+        self.at += 1
+        node = self.expression(close)
+        if self.at < close:
+            self.fail()
+        self.at = min(close + 1, end)
+        return [self.quiet(node)] if node else []
+
+    def _if(self, end):
+        found = []
+        while True:
+            self.at += 1
+            found += self.condition(end)
+            found.append(self.body(end))
+            if not self.accept("else", end):
+                return found
+            if self.text() != "if" or self.at >= end:
+                return [*found, self.body(end)]
+
+    def _while(self, end):
+        self.at += 1
+        return [*self.condition(end), self.body(end)]
+
+    def _do(self, end):
+        self.at += 1
+        found = [self.body(end)]
+        if self.accept("while", end):
+            found += self.condition(end)
+        self.semicolon(end)
+        return found
+
+    def _for(self, end):
+        self.at += 1
+        if self.text() != "(" or self.at >= end:
+            self.fail()
+            return []
+        close = self.closing(self.at, end)
+        self.at += 1
+        self.modifiers(close)
+        start = self.at
+        after = self.type_at(start, close)
+        found = []
+        if after is not None and self.word(after) and self.text(after + 1) == ":":
+            self.at = after + 2
+            each = Index(base=self.expression(close))
+            found.append(
+                Assign(
+                    target=self.name(after),
+                    value=self.typed(each, start, after),
+                    declares=True,
+                )
+            )
+        else:
+            if (
+                after is not None
+                and self.word(after)
+                and self.text(after + 1) in ("=", ";", ",", "[")
+            ):
+                self.at = after
+                found += self.declarators(start, after, close)
+            while self.at < close:
+                start = self.at
+                if self.accept(";", close) or self.accept(",", close):
+                    continue
+                node = self.expression(close)
+                found += [node] if node else []
+                self.at += self.at == start
+        self.at = min(close + 1, end)
+        found.append(self.body(end))
+        return [Block(body=found, scoped=True)]
+
+    def _try(self, end):
+        self.at += 1
+        found = []
+        if self.text() == "(" and self.at < end:
+            close = self.closing(self.at, end)
+            self.at += 1
+            while self.at < close:
+                start = self.at
+                found += self.statement(close)
+                if self.at == start:
+                    self.fail()
+                    self.at += 1
+            self.at = min(close + 1, end)
+        found += self.braces(end)
+        while self.at < end and self.text() == "catch":
+            self.at += 1
+            if self.text() == "(":
+                self.at = self.closing(self.at, end) + 1
+            else:
+                self.fail()
+            found.append(Block(body=self.braces(end), scoped=True))
+        if self.accept("finally", end):
+            found += self.braces(end)
+        return found
+
+    def braces(self, end):
+        if self.at < end and self.text() == "{":
+            close = self.closing(self.at, end)
+            self.at += 1
+            return self.block(close)
+        self.fail()
+        return []
+
+    def _synchronized(self, end):
+        self.at += 1
+        return [*self.condition(end), *self.braces(end)]
+
+    def _return(self, end):
+        self.at += 1
+        value = None if self.text() == ";" else self.expression(end)
+        self.semicolon(end)
+        node = Return(value=value)
+        if self.method is not None:
+            self.returns.append((self.method, node))
+        return [node]
+
+    def _throw(self, end):
+        self.at += 1
+        node = self.expression(end)
+        self.semicolon(end)
+        return [Other(items=[node])] if node else []
+
+    def _jump(self, end):
+        self.at += 1
+        self.at += self.word(self.at) and self.at < end
+        self.semicolon(end)
+        return []
+
+    def _assert(self, end):
+        self.at += 1
+        found = []
+        while self.at < end:
+            node = self.expression(end)
+            found += [self.quiet(node)] if node else []
+            if not self.accept(":", end):
+                break
+        self.semicolon(end)
+        return found
+
+    def _switch(self, end):
+        """A switch as a statement. A result of its cases is not used."""
+        node = self.postfix(end)
+        self.accept(";", end)
+        return [node.items[0]] if isinstance(node, Either) else [node]
+
+    def switch(self, end):
+        self.at += 1
+        self.count += 1
+        name = f"$.chosen{self.count}"
+        found = [Assign(target=Name(name=name), declares=True), *self.condition(end)]
+        if self.text() != "{" or self.at >= end:
+            self.fail()
+            return Either(items=[Block(body=found), Name(name=name)])
+        close = self.closing(self.at, end)
+        self.at += 1
+        self.chosen.append(name)
+        if self.enter(close):
+            body = []
+            while self.at < close:
+                start = self.at
+                if self.text() in ("case", "default"):
+                    body = []
+                    found.append(Block(body=body, scoped=True))
+                    if self.label(close, body) and self.text() not in ("{", "throw"):
+                        value = self.expression(close)
+                        self.semicolon(close)
+                        body.append(Assign(target=Name(name=name), value=value))
+                else:
+                    more = self.statement(close)
+                    body += [*self.aside(), *more]
+                if self.at == start:
+                    self.fail()
+                    self.at += 1
+        self.depth -= 1
+        self.chosen.pop()
+        self.at = min(close + 1, end)
+        return Either(items=[Block(body=found), Name(name=name)])
+
+    def label(self, end, body):
+        """Skip "case x, y ->". Return whether an arrow follows, not a colon."""
+        self.at += 1
+        start = self.at
+        after = self.type_at(start, end)
+        if after is not None and self.word(after) and self.text(after) != "when":
+            node = self.typed(None, start, after)
+            body.append(Assign(target=self.name(after), value=node, declares=True))
+        while self.at < end:
+            text = self.text()
+            self.at += 1
+            if text in ("->", ":"):
+                return text == "->"
+            if text in ("(", "[", "{"):
+                self.at = self.closing(self.at - 1, end) + 1
+        self.fail()
+        return False
+
+    # Expressions
+
+    def expression(self, end):
+        """Read one expression. None if there is none, and then nothing is consumed."""
+        if self.at >= end:
+            self.fail()
+            return None
+        node = self.choice(end) if self.enter(end) else None
+        self.depth -= 1
+        return node
+
+    def is_lambda(self, index, end):
+        if self.text(index) == "(" and index < end:
+            return self.text(self.close.get(index, end) + 1) == "->"
+        return (
+            self.text(index + 1) == "->"
+            and self.kinds[index] == "w"
+            and (self.word(index) or self.texts[index] == "_")
+        )
+
+    def choice(self, end):
+        """Assignments, conditional expressions and functions."""
+        found = []
+        while True:
+            node = self.function_value(end) or self.binary(end)
+            if node is None or self.at >= end or self.text() != "?":
+                break
+            self.at += 1
+            found.append(self.quiet(node))
+            chosen = self.expression(end)
+            found += [chosen] if chosen else []
+            self.expect(":", end)
+            if self.at >= end:
+                node = None
+                break
+        if found:
+            return Either(items=[*found, node] if node else found)
+        if node is None or self.at >= end:
+            return node
+        place, text = self.at, self.text()
+        if text == "=":
+            self.at += 1
+            return Assign(*self.place(place), node, self.value(end))
+        sign, size = self.operator(end)
+        if sign in ASSIGNMENTS:
+            self.at += size
+            value = self.expression(end)
+            if sign == "+=" and isinstance(node, Name) and value:
+                value = Call(func=Name(name=CONCAT), args=[node, value])
+                return Assign(*self.place(place), node, value)
+            return Other(items=[item for item in (node, value) if item])
+        return node
+
+    def operator(self, end):
+        """The operator that starts here and how many tokens it has."""
+        text = self.text()
+        if text != ">" or self.at >= end:
+            return text, 1
+        starts, size = self.tokens.starts, 1
+        while (
+            size < 4
+            and self.at + size < end
+            and starts[self.at + size] == starts[self.at] + size
+            and self.texts[self.at + size] in (">", ">=")
+        ):
+            text += self.texts[self.at + size]
+            size += 1
+            if text[-1] == "=":
+                break
+        return text, size
+
+    def function_value(self, end):
+        """x -> value, or (x, y) -> { statements }"""
+        if not self.is_lambda(self.at, end):
+            return None
+        place = self.place(self.at)
+        if self.text() == "(":
+            close = self.closing(self.at, end)
+            if self.text(self.at + 2) in (",", ")") and self.at + 1 < close:
+                names = self.texts[self.at + 1 : close : 2]
+                parameters = [(name, None) for name in names]
+                self.at = close + 1
+            else:
+                parameters, _ = self.parameters(self.at, end)
+        else:
+            parameters = [(self.text(), None)]
+            self.at += 1
+        self.at += 1
+        method, self.method = self.method, None
+        if self.text() == "{" and self.at < end:
+            close = self.closing(self.at, end)
+            self.at += 1
+            body = self.block(close)
+        else:
+            body = [Return(value=self.expression(end))]
+        self.method = method
+        return Function(*place, None, parameters, body)
+
+    def binary(self, end):
+        """Values between operators, all at one level first."""
+        start = self.at
+        node = self.unary(end)
+        if node is None:
+            return None
+        items, signs = [node], []
+        while self.at < end:
+            sign, size = self.operator(end)
+            if sign not in BINARY:
+                break
+            self.at += size
+            if sign == "instanceof":
+                self.modifiers(end)
+                first = self.at
+                after = self.type_at(first, end)
+                if after is None:
+                    self.fail()
+                    break
+                self.at = after
+                if self.text() == "(" and after < end:
+                    self.at = self.closing(after, end) + 1
+                elif after < end and self.word(after):
+                    value = self.typed(items[-1], first, after)
+                    items[-1] = Assign(
+                        target=self.name(after), value=value, declares=True
+                    )
+                    self.at += 1
+                signs.append(sign)
+                continue
+            node = self.unary(end)
+            if node is None:
+                break
+            items.append(node)
+            signs.append(sign)
+        return self.combined(start, items, signs) if signs else items[0]
+
+    def combined(self, start, items, signs):
+        """Text and small numbers are put together. The rest is only looked at."""
+        place = self.place(start)
+        kinds = set(signs)
+        if kinds == {"+"}:
+            return Call(func=Name(name=CONCAT), args=items)
+        if kinds in ({"<<"}, {"*"}, {"-"}):
+            return Join(*place, signs[0], items)
+        if kinds == {"+", "*"}:
+            parts = [[items[0]]]
+            for sign, item in zip(signs, items[1:], strict=True):
+                if sign == "*":
+                    parts[-1].append(item)
+                else:
+                    parts.append([item])
+            terms = [
+                Join(operator="*", items=part) if len(part) > 1 else part[0]
+                for part in parts
+            ]
+            return Call(func=Name(name=CONCAT), args=terms)
+        return Other(items=[self.quiet(item) for item in items])
+
+    def cast(self, end):
+        """The type in parentheses before a value: its first and last place."""
+        close = self.close.get(self.at, end)
+        if close + 1 >= end:
+            return None
+        after = self.type_at(self.at + 1, close)
+        first = after
+        while after is not None and after < close and self.texts[after] == "&":
+            after = self.type_at(after + 1, close)
+        if after != close:
+            return None
+        following, kind = self.text(close + 1), self.kinds[close + 1]
+        basic = self.texts[first - 1] in PRIMITIVES
+        if (
+            kind in "sn"
+            or kind == "w"
+            and following != "instanceof"
+            or following in ("(", "!", "~")
+            or basic
+            and following in ("+", "-", "++", "--")
+        ):
+            return self.at + 1, first
+        return None
+
+    def unary(self, end):
+        casts, signs = [], False
+        node = None
+        while self.at < end:
+            text = self.text()
+            if self.kinds[self.at] == "o" and text in ("+", "-", "!", "~", "++", "--"):
+                signs = True
+                self.at += 1
+            elif text == "(" and not self.is_lambda(self.at, end):
+                cast = self.cast(end)
+                if cast is None:
+                    break
+                casts.append(cast)
+                self.at = self.close[self.at] + 1
+            else:
+                break
+        if self.at < end:
+            node = self.function_value(end) if casts else None
+            node = node or self.postfix(end)
+        if node is None:
+            self.fail()
+            return None
+        if signs:
+            return Other(items=[self.quiet(node)])
+        return self.typed(node, *casts[0]) if casts else node
+
+    def primary(self, end):
+        """The start of an expression, or None."""
+        index, text = self.at, self.text()
+        kind = self.kinds[index]
+        if kind in "sn":
+            self.at += 1
+            return Const(*self.place(index), self.tokens.values[index])
+        if text == "(":
+            close = self.closing(index, end)
+            self.at += 1
+            node = self.expression(close)
+            if self.at < close:
+                self.fail()
+            self.at = min(close + 1, end)
+            return node or Other()
+        if text == "{":
+            return self.group(end)
+        if kind != "w":
+            return None
+        if text == "new":
+            return self.creation(end)
+        if text == "switch":
+            return self.switch(end)
+        if text in ("true", "false", "null"):
+            self.at += 1
+            value = None if text == "null" else text == "true"
+            return Const(*self.place(index), value)
+        if text in ("this", "super"):
+            self.at += 1
+            if self.text() == "(" and self.at < end:
+                base = self.name(index, "this")
+                if text == "super" and self.frames[-1].supers:
+                    base = self.name(index, self.frames[-1].supers[0])
+                return self.called_with(index, Attr(base=base, name="<init>"), end)
+            return self.name(index, "this")
+        if self.word(index) or text in PRIMITIVES:
+            # A type with [] or <> before .class or ::new, not a value.
+            if self.text(index + 1) in ("[", "<") or text in PRIMITIVES:
+                after = self.type_at(index, end)
+                if after is not None and self.text(after) in ("::", "."):
+                    self.at = after
+                    if text in PRIMITIVES or self.texts[after - 1] == "]":
+                        self.at = min(after + 2, end)
+                        return Other()
+                    return self.type_name(index, after)[0]
+        if not self.word(index):
+            return None
+        self.at += 1
+        if self.text() == "(" and self.at < end:
+            return self.called_with(index, self.name(index), end)
+        return self.name(index)
+
+    def called_with(self, start, func, end, index=None):
+        """A call. Its place is the start, or its name behind a call on a line above."""
+        place = self.place(start)
+        chained = isinstance(func, Attr) and not isinstance(func.base, (Name, Attr))
+        if chained and index is not None and self.place(index)[0] != place[0]:
+            place = self.place(index)
+        args = self.arguments(end)
+        if func.name in COMPARISONS:
+            args = [self.quiet(arg) for arg in args]
+        call = Call(*place, func, args)
+        entry = call, func.name, len(call.args)
+        if isinstance(func, Name):
+            self.frames[-1].pending.append(entry)
+        else:
+            self.qualified.append(entry)
+        return call
+
+    def arguments(self, end):
+        close = self.closing(self.at, end)
+        self.at += 1
+        found = []
+        while self.at < close:
+            start = self.at
+            node = self.expression(close)
+            found.append(node or Other())
+            if self.at < close:
+                if not self.accept(",", close):
+                    self.fail()
+                    self.at += self.at == start
+                elif self.at == close:
+                    self.fail()
+        self.at = min(close + 1, end)
+        return found
+
+    def creation(self, end):
+        """new T(...), new T(...) { members } or new T[] { values }"""
+        start = self.at
+        self.at = self.skip_annotations(self.at + 1, end)
+        if self.text() == "<":
+            self.at = self.angle.get(self.at, self.at) + 1
+        first = index = self.at
+        while index < end and (self.word(index) or self.texts[index] in PRIMITIVES):
+            index += 1
+            if self.text(index) == "<" and index < end:
+                index = self.angle.get(index, index) + 1
+            if self.text(index) != "." or index >= end:
+                break
+            index = self.skip_annotations(index + 1, end)
+        node, last = self.type_name(first, index)
+        self.at = index
+        if self.at >= end or index == first:
+            self.fail()
+            return Other()
+        if self.text() in ("[", "@"):
+            sizes = []
+            self.at = self.skip_annotations(self.at, end)
+            while self.text() == "[" and self.at < end:
+                close = self.closing(self.at, end)
+                self.at += 1
+                if self.at < close:
+                    sizes.append(self.expression(close) or Other())
+                self.at = min(close + 1, end)
+            if self.text() == "{" and self.at < end:
+                return self.group(end)
+            return Other(items=[self.quiet(size) for size in sizes])
+        if self.text() != "(":
+            self.fail()
+            return Other()
+        if last in self.declared:
+            func = Attr(base=node, name="<init>")
+            call = Either(items=[self.called_with(start, func, end), node])
+        else:
+            call = Call(*self.place(start), node, self.arguments(end))
+        if self.text() == "{" and self.at < end:
+            close = self.closing(self.at, end)
+            inner = Class(*self.place(self.at), None, [])
+            frame = Frame(None)
+            frame.supers = [last] if last in self.declared else []
+            self.at += 1
+            self.class_body(inner, frame, close)
+            self.classes[None].append(frame)
+            self.at = min(close + 1, end)
+            return Either(items=[call, Block(body=[inner])])
+        return call
+
+    def postfix(self, end):
+        """A value followed by names, calls, places in arrays and ++."""
+        start, links = self.at, 0
+        node = self.primary(end)
+        while node is not None and self.at < end:
+            text = self.text()
+            links += 1
+            if links > MAX_CHAIN:
+                self.side.append(self.quiet(node))
+                node, links = Other(), 0
+            if text == ".":
+                self.at += 1
+                if self.text() == "<":
+                    self.at = self.angle.get(self.at, self.at) + 1
+                index, name = self.at, self.text()
+                if index >= end or self.kinds[index] != "w":
+                    self.fail()
+                    break
+                if name == "new":
+                    node = Either(items=[self.quiet(node), self.creation(end)])
+                    continue
+                self.at += 1
+                if name == "class":
+                    node = Other()
+                elif name in ("this", "super"):
+                    continue
+                elif name in KEYWORDS:
+                    self.fail()
+                elif self.text() == "(" and self.at < end:
+                    func = Attr(*self.place(start), node, name)
+                    node = self.called_with(start, func, end, index)
+                else:
+                    node = Attr(*self.place(start), node, name)
+            elif text == "[":
+                close = self.closing(self.at, end)
+                self.at += 1
+                key = self.expression(close) or Other()
+                self.at = min(close + 1, end)
+                node = Index(*self.place(start), node, key)
+            elif text == "::":
+                self.at += 1
+                if self.text() == "<":
+                    self.at = self.angle.get(self.at, self.at) + 1
+                if self.text() != "new":
+                    if not self.word(self.at):
+                        self.fail()
+                        break
+                    node = Attr(*self.place(start), node, self.text())
+                    node = Call(*self.place(start), Name(name=HANDED), [node])
+                self.at += 1
+            elif text == "<" and self.text(self.angle.get(self.at, end) + 1) == "::":
+                self.at = self.angle[self.at] + 1
+            elif text in ("++", "--"):
+                self.at += 1
+                node = Other(items=[self.quiet(node)])
+            else:
+                break
+        return node
+
+
+STATEMENTS = {
+    "if": Reader._if,
+    "while": Reader._while,
+    "do": Reader._do,
+    "for": Reader._for,
+    "try": Reader._try,
+    "synchronized": Reader._synchronized,
+    "return": Reader._return,
+    "throw": Reader._throw,
+    "break": Reader._jump,
+    "continue": Reader._jump,
+    "assert": Reader._assert,
+    "switch": Reader._switch,
+}
+YIELDED = ASSIGNMENTS | {"=", "++", "--", ".", "[", ")", ";", ",", "?", "->"}
+
+
+def read(content, packages, known):
+    """Return the nodes of one file, and why part of it was left out, or None.
+
+    packages says which names of a library stand below which other name, so that an
+    import with a star can be resolved. known holds the types whose objects matter.
+    """
+    tokens = Tokens(decode(content))
+    reader = Reader(tokens, packages, known)
+    nodes = reader.unit()
+    reader.finish()
+    problem = NESTED if reader.nested else BROKEN if reader.broken else None
+    return nodes, problem or (COMPLEX if reader.cut else None)
