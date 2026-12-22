@@ -1166,6 +1166,22 @@ class Body:
         for source in self.derived.get(name, ()) if depth < 3 else ():
             self.label(source, labels, depth + 1)
 
+    def empty(self, items, number, holds):
+        """if x and not good(x): raise. Without x there is nothing to look at."""
+        one = self.test(items[number])
+        if holds or len(items) < 2 or not isinstance(one, Name):
+            return False
+        waiting, names = [n for i, n in enumerate(items) if i != number], set()
+        while waiting:
+            node = waiting.pop()
+            if isinstance(node, Name):
+                names.add(node.name)
+            elif isinstance(node, Call) and isinstance(node.func, Name):
+                waiting += [*node.args, *node.named.values()]
+            elif node is not None:
+                waiting += children(node)
+        return names == {one.name}
+
     def assume(self, node, holds):
         """Learn from a test that it is true or false."""
         node = self.test(node)
@@ -1183,6 +1199,8 @@ class Body:
                 # One of them decides, and those before it did not.
                 before, ends = self.env, []
                 for number in range(len(node.items)):
+                    if self.empty(node.items, number, holds):
+                        continue
                     self.env = dict(before)
                     for item in node.items[:number]:
                         self.assume(item, not holds)
