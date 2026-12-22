@@ -83,14 +83,15 @@ def read(content):
             found.setdefault(now, [])
     own = {name: tuple(some) for name, some in found.items()}
     for name in [*uses]:
-        seen, waiting = {name}, [(name, frozenset())]
+        # The same part can be included again with other values for its places.
+        seen, waiting = {(name, frozenset())}, [(name, frozenset())]
         while waiting:
             part, known = waiting.pop()
             for other, given in uses.get(part, ())[:20]:
-                if other in seen or len(seen) > MAX_PARTS:
-                    continue
-                seen.add(other)
                 hidden = known | given
+                if (other, hidden) in seen or len(seen) > MAX_PARTS:
+                    continue
+                seen.add((other, hidden))
                 waiting.append((other, hidden))
                 found[name] += [
                     hole

@@ -55,6 +55,11 @@ ENDING = re.compile(
     r"getWriter|getOutputStream|write|print|println|get\w*|is\w*|equals\w*|remove|clear)"
 )
 
+COMMON = re.compile(
+    r"|req|request|res|resp|response|equals\w*|contains\w*|startsWith|\w*(?:Empty|Blank)|"
+    r"get(?:Header|Parameter|Attribute|Session|Method)?|null|String\w*|Objects?"
+)
+
 
 @dataclass(slots=True)
 class Facts:
@@ -198,15 +203,25 @@ def _goes_on(method, found):
             if refusal is None:
                 continue
             call, rule, sure = refusal
-            follows = [*list_[number + 1 :], *after]
-            if not _does(follows, call):
+            asked = _names(node.first) | {
+                part.target.name
+                for part in walk(node.paths[0])
+                if isinstance(part, Assign) and isinstance(part.target, Name)
+            }
+            certainty = _does([*list_[number + 1 :], *after], asked)
+            if certainty is None:
                 continue
-            row = rule, call.line or 1, max(1, call.column or 1)
-            question = None if sure else GOES_ON
-            certainty = FOUND if sure else CHECK
-            found.spots.append(
-                (*row, certainty, "servlet.sendError", question, REFUSED, None)
-            )
+            certainty = certainty if sure else CHECK
+            row = rule, call.line or 1, max(1, call.column or 1), certainty
+            question = GOES_ON if certainty == CHECK else None
+            found.spots.append((*row, "servlet.sendError", question, REFUSED, None))
+
+
+def _names(nodes):
+    """What a condition asks, by the names in it."""
+    nodes = [*walk(nodes)]
+    found = {n.name for n in nodes if isinstance(n, Name)} | {*map(_called, nodes)}
+    return {name for name in found if not COMMON.fullmatch(name)}
 
 
 def _lists(body, after):
@@ -260,19 +275,29 @@ def _text(node):
     return dotted(node) or ""
 
 
-def _does(follows, refusal):
-    """Whether something is still done that is not part of the answer."""
-    for node in follows:
-        if isinstance(node, (Return, Exit)):
-            return any(map(_acts, walk([node])))
-        for call in walk([node], functions=False):
-            if _acts(call):
-                return True
-        if isinstance(node, Block) and any(
-            isinstance(n, (Return, Exit)) for n in node.body
-        ):
-            return False
-    return False
+def _does(follows, asked):
+    """FOUND if something is surely done that is not part of the answer, CHECK if that
+    hangs on another condition, or None. asked: names in the condition of the refusal.
+    What stands behind the same condition again is not reached after a refusal."""
+    waiting, doubt = [*reversed(follows)], None
+    while waiting:
+        node = waiting.pop()
+        if type(node).__name__ == "Try":
+            waiting += [*reversed([*node.body, *node.last])]
+        elif isinstance(node, Block) and not node.loop:
+            waiting += reversed(node.body)
+        elif isinstance(node, (Return, Exit)):
+            return FOUND if any(map(_acts, walk([node]))) else doubt
+        elif isinstance(node, (Block, Branch)):
+            tests = _names(node.first) if isinstance(node, Branch) else set()
+            if tests & asked or "isCommitted" in tests:
+                if any(isinstance(n, (Return, Exit)) for n in walk([node])):
+                    return doubt
+            elif any(map(_acts, walk([node], functions=False))):
+                doubt = CHECK
+        elif node is not None and any(map(_acts, walk([node], functions=False))):
+            return FOUND
+    return doubt
 
 
 def _acts(node):

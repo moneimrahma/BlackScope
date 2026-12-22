@@ -70,6 +70,21 @@ class JavaShapes(unittest.TestCase):
         self.refused("response.sendError(401);", "response.flushBuffer();")
         self.refused(f"response.sendError(401); }} else {{ {work}", 'log.info("done");')
 
+    def test_what_hangs_on_another_condition(self):
+        refuse = "response.sendError(401);"
+        work = 'new Store().save(request.getParameter("rows"));'
+        asked = "missing-sign-in-check", 7, "check"
+        for rest, *expected in (
+            (f'if (TOKEN.equals(request.getHeader("X-Token"))) {{ {work} }}',),
+            (f"if (response.isCommitted()) {{ return; }} {work}",),
+            (f"if (!TOKEN.equals(given)) return; {work}",),
+            (f"if (full) {{ {work} }}", asked),
+            (f"if (full) {{ log.info(rows); }} {work}", SIGN_IN),
+            (f"try {{ {work} }} catch (Exception e) {{ }}", SIGN_IN),
+        ):
+            self.refused(refuse, rest, *expected)
+        self.refused(f"ok = false; {refuse}", f"if (ok) {{ {work} }}")
+
     def objects(self, name, body=""):
         return f"""package shop; import java.io.*;
 class Main {{

@@ -230,6 +230,7 @@ class Rights implements HandlerInterceptor, WebMvcConfigurer {
             ("", role),
             ("@Needs(admin = false)", role),
             ("@Needs(admin = true)",),
+            ('@Needs(admin = @Right("ADMIN"))',),
         ):
             files = {
                 "shop/GroupController.java": text.replace("MARK", mark),

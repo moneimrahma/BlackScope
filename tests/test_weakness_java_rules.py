@@ -79,13 +79,14 @@ class Query { private String sort; private java.util.List<String> filter; }
 interface NoteMapper { Object list(Query q); }
 """
 
-    def lines(self, text):
+    def lines(self, text, more=""):
         file = (
             '<mapper namespace="NoteMapper">\n<sql id="part">\n'
             + text
             + '\n</sql>\n<select id="list">select * from notes\n'
             '<include refid="part"><property name="filter" value="filter"/></include>\n'
-            "</select></mapper>"
+            + more
+            + "</select></mapper>"
         )
         entries = found({"A.java": self.CODE, "NoteMapper.xml": file})
         return [e["line"] for e in entries if e["class"] == "sql-injection"]
@@ -96,6 +97,10 @@ interface NoteMapper { Object list(Query q); }
 
     def test_what_the_file_itself_fills_in(self):
         self.assertEqual(self.lines("order by ${filter}"), [])
+
+    def test_the_same_part_again_without_a_value(self):
+        more = '<include refid="part"/>'
+        self.assertEqual(self.lines("order by ${filter}", more), [3])
 
 
 class JavaPromises(unittest.TestCase):

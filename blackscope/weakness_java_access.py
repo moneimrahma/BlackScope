@@ -484,8 +484,8 @@ def marked(marks):
         elif MARKS_ELSE.search(name):
             continue
         elif ROLES.search(name) or any(ROLES.search(key) for key in values):
-            flags = {some[0] for some in values.values() if len(some) == 1}
-            if False in flags and True not in flags and flags <= {False}:
+            flags = [some[0] for some in values.values() if len(some) == 1]
+            if flags and all(flag is False for flag in flags):
                 return OPEN if any(map(ASKING.search, values)) else SIGNED
             return ROLE
         elif SIGNS.search(name) and not name.endswith(("Mapping", "Param")):
