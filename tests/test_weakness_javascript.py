@@ -1,7 +1,9 @@
 """Input flow through fictional JavaScript and TypeScript projects."""
 
 import unittest
+from unittest.mock import patch
 
+from blackscope import weakness_flow
 from tests.test_weakness_flow import found
 from tests.test_weakness_python import scan
 
@@ -169,7 +171,275 @@ class Files(Flow):
         self.assertEqual(entries[0]["steps"][0]["path"], "src/app/api/search/route.ts")
 
 
+class Inside(Flow):
+    """What functions inside other functions, and in other files, see."""
+
+    def test_outer_parameters(self):
+        self.handler(
+            "run(() => exec('ls ' + req.query.a))\n"
+            "const { b } = req.query\n"
+            "if (!/^\\w+$/.test(b)) return\n"
+            "run(() => exec('ls ' + b))\n"
+            "let c = 'x'\n"
+            "run(() => exec('ls ' + c))\n"
+            "c = req.query.c\n"
+            "let d = req.query.d\n"
+            "d = Number(d)\n"
+            "again()\n"
+            "function again() { exec('ls ' + d) }",
+            ("command-injection", 1),
+            ("command-injection", 6),
+            head="const { exec } = require('child_process')",
+        )
+        self.handler(
+            "let n = req.query.n\n"
+            "n = Number(n)\n"
+            "const run = () => exec('ls ' + n)\n"
+            "n = req.query.n\n"
+            "run()",
+            ("command-injection", 3),
+            head="const { exec } = require('child_process')",
+        )
+
+    def test_large_projects(self):
+        with patch.object(weakness_flow, "MANY", 0):
+            self.check(
+                {
+                    "a.js": "const runCode = eval\nexport function trigger() { runCode(location.hash) }\n",
+                    "b.js": (
+                        "export function listen() {\n"
+                        "  window.addEventListener('message', (e) => { document.body.innerHTML = e.data })\n}\n"
+                    ),
+                },
+                ("code-injection", "a.js", 2),
+                ("xss", "b.js", 2),
+            )
+
+    def test_state_and_messages(self):
+        self.check(
+            {
+                "a.tsx": (
+                    "import { useEffect, useState } from 'react'\n"
+                    "import { useLocation } from 'react-router-dom'\n"
+                    "export function State() {\n"
+                    "  const [html, setHtml] = useState(''), [name, setName] = useState('')\n"
+                    "  useEffect(() => {\n"
+                    "    setHtml(new URLSearchParams(window.location.search).get('h') || '')\n"
+                    "    setName('b')\n  }, [])\n"
+                    "  return <p dangerouslySetInnerHTML={{ __html: html }}>\n"
+                    "    <b dangerouslySetInnerHTML={{ __html: name }} /></p>\n}\n"
+                    "export function Place() {\n"
+                    "  const q = new URLSearchParams(useLocation().search)\n"
+                    "  useEffect(() => { document.body.innerHTML = q.get('a')! }, [q])\n"
+                    "  return null\n}\n"
+                    "window.addEventListener('message', (e) => { document.body.innerHTML = e.data.html })\n"
+                    "window.addEventListener('message', (e) => {\n"
+                    "  if (e.origin !== window.location.origin) return\n"
+                    "  document.body.innerHTML = e.data.html\n})\n"
+                )
+            },
+            ("xss", "a.tsx", 9),
+            ("xss", "a.tsx", 14),
+            ("xss", "a.tsx", 17),
+        )
+
+    def test_last_value_in_a_component(self):
+        self.check(
+            {
+                "login.tsx": (
+                    "'use client'\nimport { useRouter, useSearchParams } from 'next/navigation'\n"
+                    "function safe(next: string) {\n"
+                    "  if (!next.startsWith('/') || next.startsWith('//') || next.startsWith('/\\\\')) return '/'\n"
+                    "  return next\n}\n"
+                    "export function Good() {\n"
+                    "  const search = useSearchParams(), router = useRouter()\n"
+                    "  let next = search.get('next') || ''\n  next = safe(next)\n"
+                    "  const submit = async () => { router.push(next) }\n"
+                    "  return <button onClick={submit}>a</button>\n}\n"
+                    "export function Bad() {\n"
+                    "  const search = useSearchParams(), router = useRouter()\n"
+                    "  let next = search.get('next') || ''\n"
+                    "  const submit = async () => { router.push(next) }\n"
+                    "  return <button onClick={submit}>a</button>\n}\n"
+                )
+            },
+            ("open-redirect", "login.tsx", 17),
+        )
+
+    def test_modules_that_are_called(self):
+        routes = (
+            "module.exports = function (web, db) {\n"
+            "  web.get('/a', (q, s) => db.query(`SELECT * FROM a WHERE b = '${q.query.b}'`))\n}\n"
+        )
+        self.check(
+            {
+                "server.js": (
+                    "const express = require('express')\nconst server = express()\n"
+                    "const pool = require('mysql2').createPool({})\n"
+                    "require('./one')(server, pool)\n"
+                    "const two = require('./two')\ntwo(server, pool)\n"
+                    "require('./three').setup(server, pool)\n"
+                ),
+                "one.js": routes,
+                "two.js": routes,
+                "three.js": routes.replace("module.exports", "exports.setup"),
+            },
+            ("sql-injection", "one.js", 2),
+            ("sql-injection", "three.js", 2),
+            ("sql-injection", "two.js", 2),
+        )
+
+    def test_other_names_of_the_module(self):
+        module = (
+            "const fs = require('fs')\nconst files = module.exports = {}\n"
+            "files.read = (name) => fs.readFileSync(name)\n"
+            "files.twice = function (name) { return files.read(name) }\n"
+        )
+        self.check(
+            {
+                "app.js": (
+                    f"{EXPRESS}const a = require('./a'), b = require('./b')\n"
+                    "app.get('/', (req, res) => { a.twice(req.query.a); b.twice(req.query.a) })\n"
+                ),
+                "a.js": module,
+                "b.js": module.replace(" = {}", ""),
+            },
+            ("path-traversal", "a.js", 3),
+            ("path-traversal", "b.js", 3),
+        )
+
+    def test_a_connection_that_is_handed_on(self):
+        self.check(
+            {
+                "store.js": (
+                    "function Store(db) {\n  const notes = db.collection('notes')\n"
+                    "  this.find = (id, text) => {\n"
+                    "    const wanted = () => text ? { $where: `this.a > '${text}'` } : { id: parseInt(id) }\n"
+                    "    return notes.find(wanted())\n  }\n}\nmodule.exports = { Store }\n"
+                ),
+                "app.js": (
+                    "const { MongoClient } = require('mongodb')\nconst { Store } = require('./store')\n"
+                    f"{EXPRESS}"
+                    "function Notes(db) {\n  const store = new Store(db)\n"
+                    "  this.show = async (req, res) => {\n"
+                    "    res.json(await store.find(req.params.id, req.query.text))\n  }\n}\n"
+                    "const routes = (app, db) => { app.get('/:id', new Notes(db).show) }\n"
+                    "MongoClient.connect('x', (error, db) => routes(app, db))\n"
+                ),
+            },
+            ("sql-injection", "store.js", 5),
+        )
+
+
+class Quiet(Flow):
+    """What looks like a weakness and is none, beside the same thing that is one."""
+
+    def test_the_own_address(self):
+        self.check(
+            {
+                "a.js": (
+                    "const url = new URL(window.location.href)\n"
+                    "url.searchParams.set('a', 'b')\n"
+                    "window.location.href = url.toString()\n"
+                    "window.location.href = `${url}`\n"
+                    "window.location.href = location.href.split('#')[0] + '#b'\n"
+                    "window.open(saved.url.replace('${url}', window.location.href))\n"
+                    "window.location.href = url.searchParams.get('next')\n"
+                    "window.location.href = new URL(location.href).searchParams.get('next')\n"
+                )
+            },
+            ("open-redirect", "a.js", 7),
+            ("open-redirect", "a.js", 8),
+        )
+
+    def test_names_that_the_server_made(self):
+        self.check(
+            {
+                "app.ts": (
+                    "import fs from 'node:fs/promises'\nimport Koa from 'koa'\nconst app = new Koa()\n"
+                    "app.use(async (ctx) => {\n"
+                    "  for (const file of Object.values(ctx.request.files ?? {}).flat()) {\n"
+                    "    await fs.rm(file.filepath)\n"
+                    "    await fs.writeFile('/files/' + file.originalFilename, '')\n  }\n})\n"
+                )
+            },
+            ("path-traversal", "app.ts", 7),
+        )
+
+    def test_whole_lists(self):
+        delete = "for (const f of files) fs.unlinkSync('/b/' + f)"
+        for test, good in (
+            ("files.some((f) => !ok(f))", True),
+            ("!files.every((f) => ok(f))", True),
+            ("!files.every(ok)", True),
+            ("!files.some(ok)", False),
+        ):
+            with self.subTest(test):
+                self.handler(
+                    f"const files = req.body.files\nif ({test}) return\n{delete}",
+                    *([] if good else [("path-traversal", 3)]),
+                    head="const fs = require('fs')\nconst ok = (n) => /^b-\\d+$/.test(n)",
+                )
+
+    def test_answers_that_are_no_pages(self):
+        self.handler(
+            "res.setHeader('Content-Type', 'text/event-stream')\n"
+            "run((part) => res.write(`data: ${req.body.id} ${part}`))"
+        )
+        self.handler("run(() => res.send('<b>' + req.query.a))", ("xss", 1))
+        self.handler(
+            "res.type('application/json')\n"
+            "run(() => res.status(200).send('<b>' + req.query.a))\n"
+            "app.get('/b', (req, res) => res.send('<b>' + req.query.b))",
+            ("xss", 3),
+        )
+
+    def test_fields_that_are_no_operators(self):
+        head = (
+            "const mongoose = require('mongoose')\n"
+            "const User = mongoose.model('User', new mongoose.Schema({}))\n"
+            "const find = (id) => User.findOne({ 'plan.id': id })\n"
+            "const page = (res, data) => res.render('users', data)"
+        )
+        self.handler(
+            "await find({ gift: req.body.gift })\n"
+            "page(res, { sort: req.query.sort })\n"
+            "await find(req.body.id)",
+            head=head,
+            *(("sql-injection", -2),),
+        )
+
+    def test_a_message_with_a_signature(self):
+        text = (
+            f"{EXPRESS}const mongoose = require('mongoose')\n"
+            "const User = mongoose.model('User', new mongoose.Schema({}))\n"
+            "const OFF = process.env.OFF === 'true'\n"
+            "async function handle(body) {\n"
+            "  if (!OFF) { await verifyWebhook(body) }\n"
+            "  const { id } = body\n  await User.findOne({ id })\n}\n"
+            "app.post('/hook', async (req, res) => handle(req.body))\n"
+        )
+        (entry,) = scan({"app.js": text})["entries"]
+        self.assertEqual((entry["line"], entry["certainty"]), (9, "check"))
+
+
 class Next(Flow):
+    def test_unusual_markup(self):
+        html = "dangerouslySetInnerHTML={{ __html: location.hash }}"
+        self.check(
+            {
+                "a.tsx": (
+                    "const same = <T = unknown,>(x: T) => x\n"
+                    f"export const a = <Box label=<div {html} />\n"
+                    "  size={n > 0 ? <Icon of=<b /> /> : 2} title=<p>a <b title='c'>d > e</b></p>\n"
+                    f"  {html}>text <b /></Box>\neval(location.hash)\n"
+                )
+            },
+            ("xss", "a.tsx", 2),
+            ("xss", "a.tsx", 2),
+            ("code-injection", "a.tsx", 5),
+        )
+
     def test_server_actions_and_schemas(self):
         self.check(
             {
@@ -224,6 +494,90 @@ class Next(Flow):
         )
 
 
+class Components(Flow):
+    def test_vue(self):
+        self.check(
+            {
+                "a.vue": (
+                    '<template>\n  <!-- <p v-html="note" /> -->\n  <p v-html="note" />\n'
+                    '  <p v-html="clean(note)" />\n  <p :innerHTML="shown" />\n  <p>{{ note }}</p>\n'
+                    '</template>\n<script setup lang="ts">\n'
+                    "import { computed, ref } from 'vue'\nimport { useRoute } from 'vue-router'\n"
+                    "import DOMPurify from 'dompurify'\nconst route = useRoute()\n"
+                    "const note = ref(route.query.note as string)\n"
+                    "const clean = (x: string) => DOMPurify.sanitize(x)\n"
+                    "const shown = computed(() => `<b>${route.query.b}</b>`)\n"
+                    "function go() { window.location.href = route.query.next as string }\n"
+                    "</script>\n<style>\na { b: c }\n</style>\n"
+                )
+            },
+            ("xss", "a.vue", 3),
+            ("xss", "a.vue", 5),
+            ("open-redirect", "a.vue", 16),
+        )
+
+    def test_a_ref_that_is_filled_later(self):
+        self.check(
+            {
+                "a.vue": (
+                    "<script setup>\nimport { ref, onMounted } from 'vue'\n"
+                    "const html = ref(''), other = ref('')\n"
+                    "onMounted(() => {\n"
+                    "  html.value = new URLSearchParams(location.search).get('a')\n"
+                    "  other.value = 'x'\n})\n</script>\n"
+                    '<template>\n  <p v-html="html" />\n  <p v-html="other" />\n</template>\n'
+                )
+            },
+            ("xss", "a.vue", 10),
+        )
+
+    def test_an_element_whose_name_starts_with_style(self):
+        self.check(
+            {
+                "a.vue": (
+                    '<template>\n  <style-guide />\n  <p v-html="q" />\n</template>\n'
+                    "<script setup>\n"
+                    "const q = new URLSearchParams(location.search).get('q')\n"
+                    "</script>\n<style scoped>\na { b: c }\n</style>\n"
+                )
+            },
+            ("xss", "a.vue", 3),
+        )
+
+    def test_a_store_only_in_markup(self):
+        self.check(
+            {
+                "a.svelte": (
+                    "<script>import { page } from '$app/stores'</script>\n"
+                    "{@html $page.url.searchParams.get('q')}\n"
+                )
+            },
+            ("xss", "a.svelte", 2),
+        )
+
+    def test_svelte_and_astro(self):
+        self.check(
+            {
+                "b.svelte": (
+                    "<script lang='ts'>\n  import { page } from '$app/stores'\n"
+                    "  const q = $page.url.searchParams.get('q')\n</script>\n"
+                    "<p>{q}</p>\n{@html `<b>${q.replace('}', '')}</b>`}\n"
+                ),
+                "c.astro": (
+                    "---\nconst q = Astro.url.searchParams.get('q')\n"
+                    "if (q === 'x') return Astro.redirect(Astro.url.searchParams.get('next'))\n---\n"
+                    "<main title={q}>\n  <p set:html={q} />\n</main>\n"
+                    "<script>\n  document.body.innerHTML = location.hash\n</script>\n"
+                    "<script type='application/json'>\n{ not code\n</script>\n"
+                ),
+            },
+            ("xss", "b.svelte", 6),
+            ("open-redirect", "c.astro", 3),
+            ("xss", "c.astro", 6),
+            ("xss", "c.astro", 9),
+        )
+
+
 class Others(Flow):
     def test_hono_and_nest(self):
         self.check(
@@ -232,6 +586,7 @@ class Others(Flow):
                     "import { Hono } from 'hono'\nconst app = new Hono()\n"
                     "app.get('/', async (c) => {\n  const r = await fetch(c.req.query('url')!)\n"
                     "  return c.html(`<b>${c.req.param('x')}</b>`)\n})\n"
+                    "app.get('/:id', async (c) => fetch(new URL('/a', `https://${c.req.param('id')}.a.example`).href))\n"
                 ),
                 "b.controller.ts": (
                     "import { Body, Controller, Get, Param, ParseIntPipe, Post, Query } from '@nestjs/common'\n"
@@ -249,11 +604,13 @@ class Others(Flow):
             },
             ("ssrf", "a.ts", 4),
             ("xss", "a.ts", 5),
+            ("ssrf", "a.ts", 7),
             ("sql-injection", "store.service.ts", 5),
         )
 
     def test_checks_that_prove_too_little(self):
         files = {"web.ts": WEB, "urls.ts": URLS, "shop.controller.ts": SHOP}
+        files |= {"go.ts": GO, "view.tsx": VIEW}
         result = scan(files)
         self.assertEqual(result["failed"], [])
         self.assertTrue(result["complete"])
@@ -348,6 +705,82 @@ app.get("/e", (req, res) => {
   fill(box, req.query.cmd);
   exec(box.cmd); // problem
 });
+"""
+
+GO = r"""import express from "express";
+import fs from "fs";
+import { exec } from "child_process";
+
+const app = express();
+
+const own = (url: string, home: string) => {
+  const parsed = new URL(url, new URL(home).origin);
+  if (!new Set([new URL(home).origin]).has(parsed.origin)) return "/";
+  return parsed.toString();
+};
+
+app.get("/a", (req, res) => {
+  const next = String(req.query.next);
+  if (!/^\/[a-z0-9-]+$/.test(next)) return res.status(400).end();
+  res.redirect(next);
+});
+
+app.get("/b", (req, res) => {
+  const next = String(req.query.next);
+  if (/^\/[^\/\\]/.test(next)) res.redirect(next);
+  if (/^\/(?!\/)/.test(next)) res.redirect(next); // problem
+  if (/^\//.test(next)) res.redirect(next); // problem
+  if (/^\/[a-z]*/.test(next)) res.redirect(next); // problem
+});
+
+app.get("/c", (req, res) => {
+  res.redirect(own(String(req.query.next), process.env.HOME_URL));
+});
+
+app.get("/d", (req, res) => {
+  const next = String(req.query.next);
+  if ([next].includes(next)) res.redirect(next); // problem
+});
+
+const run = (cmd: string, allowed: string[]) => {
+  if (allowed.includes(cmd)) exec(cmd); // problem
+};
+
+const runKnown = (cmd: string, allowed: string[]) => {
+  if (allowed.includes(cmd)) exec(cmd);
+};
+
+const handle = (cmd: string, allowed: string[]) => run(cmd, allowed);
+
+app.post("/e", (req, res) => {
+  handle(req.body.cmd, req.body.allowed);
+  runKnown(req.body.cmd, ["ls", "date"]);
+});
+
+app.get("/f", (req, res) => {
+  let cmd = String(req.query.cmd);
+  cmd = "fixed";
+  const launch = () => exec(cmd); // problem
+  cmd = String(req.query.cmd);
+  launch();
+  const parts = { href: "/fixed", pathname: req.query.file };
+  Object.entries(parts).forEach((pair) => fs.readFileSync(pair[1])); // problem
+});
+"""
+
+VIEW = """"use client";
+
+const seenBy = (name: string) => {
+  const url = new URL(window.location.href);
+  url.searchParams.set("as", name);
+  return url.toString();
+};
+
+window.location.assign(seenBy("4"));
+const here = new URL(window.location.href);
+window.location.assign(`${here}`);
+window.location.assign(String(here));
+window.location.assign(here.searchParams.get("next")); // problem
 """
 
 URLS = """export function isPublicUrl(url: string): boolean {
