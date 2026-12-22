@@ -271,7 +271,7 @@ class Reader:
         self.close, self.angle = tokens.close, tokens.angle
         self.packages, self.known = packages, known
         self.size = len(self.texts)
-        self.at = self.depth = self.count = self.far = 0
+        self.at = self.depth = self.count = 0
         self.broken, self.nested, self.cut = tokens.broken, False, False
         self.frames, self.classes = [], defaultdict(list)
         self.qualified, self.returns, self.called = [], [], set()
@@ -967,8 +967,7 @@ class Reader:
             self.semicolon(end)
             return [Assign(target=Name(name=self.chosen[-1]), value=value)]
         if self.word(self.at) and self.text(self.at + 1) == ":":
-            self.at += 2
-            return []
+            return self.labelled(end)
         if text in MODIFIERS and text != "default" or text == "@":
             self.modifiers(end)
             if self.at >= end:
@@ -992,6 +991,19 @@ class Reader:
         node = self.expression(end)
         self.semicolon(end)
         return [node] if node else []
+
+    def labelled(self, end):
+        """name: statement. A break or continue further inside can give the name."""
+        name = self.text()
+        self.at += 2
+        loop = self.text()
+        body = self.body(end)
+        if loop in ("for", "while", "do") and body:
+            # What a for loop starts with is around the loop.
+            node = body[-1].body[-1] if loop == "for" else body[-1]
+            node.label = name
+            return body
+        return [Block(body=body, always=True, label=name)]
 
     def semicolon(self, end):
         """The end of a statement, or of the parentheses that hold it."""
@@ -1040,29 +1052,22 @@ class Reader:
 
     def _while(self, end):
         self.at += 1
-        far, endless = self.far, self.is_true(self.at + 1, ")")
+        endless = self.is_true(self.at + 1, ")")
         body = self.condition(end)
         body += self.body(end)
-        return [self.loop(body, far, endless)]
+        return [Block(body=body, scoped=True, loop=True, endless=endless)]
 
     def _do(self, end):
         self.at += 1
-        far, endless = self.far, False
-        body = self.body(end)
+        body, endless = self.body(end), False
         if self.accept("while", end):
             endless = self.is_true(self.at + 1, ")")
             body += self.condition(end)
         self.semicolon(end)
-        return [self.loop(body, far, endless, always=True)]
+        return [Block(body=body, scoped=True, always=True, loop=True, endless=endless)]
 
     def is_true(self, index, last):
         return self.text(index) == "true" and self.text(index + 1) == last
-
-    def loop(self, body, far, endless, always=False):
-        """far: how many jumps to a label came before. One in this loop can leave it at
-        a place that its own breaks do not show."""
-        endless = endless and far == self.far
-        return Block(body=body, scoped=True, always=always, loop=True, endless=endless)
 
     def _for(self, end):
         self.at += 1
@@ -1075,7 +1080,7 @@ class Reader:
         start = self.at
         after = self.type_at(start, close)
         found, repeated = [], []
-        far, test = self.far, None
+        test = None
         if after is not None and self.word(after) and self.text(after + 1) == ":":
             self.at = after + 2
             each = Index(base=self.expression(close))
@@ -1107,8 +1112,11 @@ class Reader:
                 self.at += self.at == start
         self.at = min(close + 1, end)
         repeated += self.body(end)
-        endless = test and (self.text(test) == ";" or self.is_true(test, ";"))
-        found.append(self.loop(repeated, far, bool(endless)))
+        node = Block(body=repeated, scoped=True, loop=True)
+        node.endless = test is not None and (
+            self.text(test) == ";" or self.is_true(test, ";")
+        )
+        found.append(node)
         return [Block(body=found, scoped=True, always=True)]
 
     def _try(self, end):
@@ -1134,10 +1142,7 @@ class Reader:
                 self.fail()
             node.handlers.append(self.braces(end))
         if self.accept("finally", end):
-            # It also runs when the rest is left early, and then nothing follows it.
-            last = self.braces(end)
-            whole = Try(body=[node], handlers=[[*last, Exit()]])
-            return [Block(body=[whole, *last], always=True)]
+            node.last = self.braces(end)
         return [node]
 
     def braces(self, end):
@@ -1171,8 +1176,8 @@ class Reader:
         node = Exit(loop=True, again=self.text() == "continue")
         self.at += 1
         if self.word(self.at) and self.at < end:
+            node.label = self.text()
             self.at += 1
-            self.far += 1
         self.semicolon(end)
         return [node]
 
