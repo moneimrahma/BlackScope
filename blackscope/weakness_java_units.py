@@ -666,6 +666,10 @@ class Body(weakness_units.Body):
         operator, (left, right) = node.operators[0], node.items
         same = holds == (operator == "==")
         for one, other in ((left, right), (right, left)):
+            one = self.test(one)
+            if isinstance(one, Call) and isinstance(other, Const):
+                if other.value is None and self.looked_up(one, same):
+                    return
             if isinstance(other, Const) and other.value == ".." and not same:
                 self.no_folder(one)
             if isinstance(one, Name) and holds == (operator == "=="):
@@ -684,6 +688,16 @@ class Body(weakness_units.Body):
                     ):
                         self.no_folder(one.func.base)
         super().compared(node, holds)
+
+    def looked_up(self, node, missing):
+        """look(x) == null: that nothing was found does not make x harmless."""
+        if isinstance(node.func, Attr) and node.func.name == "get" and node.args:
+            if self.type_named(node.func.base) in MAPS:
+                self.contained(node.func.base, node.args, not missing)
+                return True
+        if missing:
+            self.assume(node, False)
+        return missing
 
     @staticmethod
     def is_number(node):
@@ -817,7 +831,7 @@ class Body(weakness_units.Body):
                 self.value(node.args[0])
                 self.label(node.args[0], ALL)
                 return NOTHING
-        if name == "substring" and count == 1 and self.after_last(node.args[0]):
+        if name == "substring" and count and self.after_last(node.args[0]):
             value = self.asked(node, func)
             self.last_part = self.last_part or self.returning
             return weakness_units.cleaned(value, FILES)
@@ -944,6 +958,16 @@ class Body(weakness_units.Body):
     def written(self, node):
         return node.name.rpartition(".")[2] if isinstance(node, Name) else None
 
+    def type_named(self, node):
+        """The short name of the type of a variable or a field of the class."""
+        name = getattr(node, "name", "")
+        if isinstance(node, Attr) and getattr(node.base, "name", None) != "this":
+            return ""
+        kind = self.declared.get(name) if isinstance(node, Name) else None
+        if kind is None and (home := self.around(name, "fields")):
+            kind = self.builder.classes[home].fields[name][0]
+        return (kind or "").rpartition(".")[2]
+
     def is_text(self, node):
         """Whether this is a text that is put together, as far as this file shows."""
         while isinstance(node, Call) and isinstance(node.func, Attr):
@@ -953,10 +977,7 @@ class Body(weakness_units.Body):
         if isinstance(node, Made):
             return node.func.name.rpartition(".")[2] in BUILDERS
         if isinstance(node, Name):
-            kind = self.declared.get(node.name)
-            if kind is None and (home := self.around(node.name, "fields")):
-                kind = self.builder.classes[home].fields[node.name][0]
-            return (kind or "").rpartition(".")[2] in BUILDERS | {"String"}
+            return self.type_named(node) in BUILDERS | {"String"}
         return isinstance(node, (Const, Join))
 
     def appended(self, node, func):
