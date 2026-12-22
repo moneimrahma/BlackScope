@@ -175,12 +175,21 @@ def known(value):
     )
 
 
+LEFT_OUT = set()  # says whether a value of the file that is read lost a part
+
+
 def union(*values):
     found = frozenset().union(*values)
     if len(found) <= MAX_ENTRIES:
         return found
-    # Constants go first. The order does not depend on the run.
-    kept = sorted(found, key=place)
+    # What was tested in some ways only is as if it was not tested.
+    merged = {}
+    for e in found:
+        merged[e[:5]] = merged.get(e[:5], e[5]) & e[5]
+    # Constants are left out first. The order does not depend on the run.
+    kept = sorted(((*e, clean) for e, clean in merged.items()), key=place)
+    if any(entry[1][0] != "const" for entry in kept[MAX_ENTRIES:]):
+        LEFT_OUT.add(True)
     return frozenset(kept[:MAX_ENTRIES])
 
 
@@ -1743,4 +1752,7 @@ VALUES = {
 
 def build(path, code):
     """The Units of one file. Everything in them can be copied by pickle."""
-    return Builder(path, code.language, code.marks).build(code.body)
+    LEFT_OUT.clear()
+    found = Builder(path, code.language, code.marks).build(code.body)
+    found.cut = found.cut or bool(LEFT_OUT)
+    return found

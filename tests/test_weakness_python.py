@@ -764,6 +764,20 @@ class Unseen(unittest.TestCase):
 
 
 class Limits(unittest.TestCase):
+    def test_a_file_with_the_name_of_a_library_hides_nothing(self):
+        app = (
+            "import os\nfrom flask import Flask, request\napp = Flask(__name__)\n"
+            "@app.get('/')\ndef a():\n    os.system(request.args['x'])\n"
+        )
+        for name in ("os.py", "flask.py", "src/os.py"):
+            entries = scan({"app.py": app, name: ""})["entries"]
+            self.assertEqual([e["line"] for e in entries], [6], name)
+
+    def test_what_is_left_out_makes_the_file_partial(self):
+        calls = " or ".join(f"a{n}()" for n in range(60))
+        text = f"def a(x):\n    return {calls} or x\n"
+        self.assertFalse(scan({"app.py": text})["complete"])
+
     def test_values_settle(self):
         result = scan({"store.py": CIRCLE})
         self.assertTrue(result["complete"], result["skipped"])
