@@ -511,7 +511,8 @@ def initialize(asked):
     owner, flow = asked.owner, asked.flow
     if isinstance(owner, Thing) and asked.args:
         paths = [flow.scopes[flow.base], *flow.changes]
-        new = Setting(spec(asked, asked.args[0]), paths, flow.unsure)
+        data = spec(asked, asked.args[0])
+        new = Setting(data, paths, asked.unsure or data.get("unsure", False))
         now, kept, dropped = options(owner.data.get("now")), [], []
         for old in owner.data.get("settings", ()):
             gone = not old.used and old.before(paths)
@@ -570,14 +571,16 @@ def generates(asked):
 def named_spec(asked):
     for text in names(asked, asked.value(0)):
         if data := describe(text):
-            return Thing(SPEC, data=data)
+            return Thing(SPEC, data=data | {"unsure": asked.unsure})
     return Thing(SPEC)
 
 
 def sized_spec(index):
     def rule(asked):
         size = whole(asked.value(index))
-        return Thing(SPEC, data={"key_bits": size} if size else {})
+        asked.read(asked.value(index))
+        data = {"key_bits": size, "unsure": asked.unsure}
+        return Thing(SPEC, data=data if size else {})
 
     return rule
 

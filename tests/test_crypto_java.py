@@ -1164,27 +1164,30 @@ class Rulings(Case):
 
     def test_builder_says_that_the_object_is_not_known(self):
         code = (
-            "import java.security.*;\nclass A {\nstatic class Plan { int bits;\n"
-            "Plan(Builder x) { bits = x.bits; }\nstatic class Builder { int bits; "
+            "import java.security.*;\nimport java.security.spec.*;\nclass A {\n"
+            "static class Plan { int bits; Plan(Builder x) { bits = x.bits; }\n"
+            "static class Builder { int bits; "
             "Builder bits(int b) { bits = b; return this; } "
             "Plan build() { return new Plan(this); } } }\n"
             "void f() throws Exception {\n"
-            "Plan old = new Plan.Builder().bits(1024).build();\n"
-            "Plan now = new Plan.Builder().bits(3072).build();\n"
-            'KeyPairGenerator.getInstance("RSA").initialize(now.bits);\n%s}\n}'
+            "Plan old = new Plan.Builder().bits(%s).build();\n"
+            "Plan now = new Plan.Builder().bits(%s).build();\n"
+            'var g = KeyPairGenerator.getInstance("%s");\n%s}\n}'
         )
-        entry = scan(code % "")[0][0]
-        self.assertEqual(entry["parameters"], {"key_bits": 1024})
-        self.assertIn("another object of the same class", entry["note"])
-        entry = scan(
-            code.replace(
-                "KeyPairGenerator.get", "var g = KeyPairGenerator.get"
-            ).replace('("RSA").', '("RSA"); g.')
-            % "g.initialize(4096);"
-        )[0][0]
-        self.assertEqual(
-            (entry["parameters"], entry["note"]), ({"key_bits": 4096}, None)
-        )
+        rsa, use = (1024, 3072, "RSA"), "g.initialize(now.bits);"
+        rsa_spec = "g.initialize(new RSAKeyGenParameterSpec(now.bits, e));"
+        curves = '"secp256r1"', '"secp521r1"', "EC"
+        ec_spec = "g.initialize(new ECGenParameterSpec(now.bits));"
+        for values, body, expected, noted in (
+            (rsa, use, {"key_bits": 1024}, True),
+            (rsa, rsa_spec, {"key_bits": 1024}, True),
+            (curves, ec_spec, {"curve": "P-256"}, True),
+            (rsa, use + "g.initialize(4096);", {"key_bits": 4096}, False),
+        ):
+            entry = scan(code % (*values, body))[0][0]
+            self.assertEqual(entry["parameters"], expected, body)
+            note = "another object of the same class" in (entry["note"] or "")
+            self.assertEqual(note, noted, body)
 
     def test_too_many_key_settings(self):
         start = 'var g = KeyPairGenerator.getInstance("RSA"); '
