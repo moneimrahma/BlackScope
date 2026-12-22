@@ -9,7 +9,7 @@ json.Unmarshal(data, &x) the tree says x = json.Unmarshal(data).
 import posixpath
 import re
 
-from . import go_patterns, go_routes, go_types
+from . import go_patterns, go_routes, go_signs, go_types
 from . import go_syntax as go
 from .crypto_analysis import BROKEN
 from .crypto_flow import (
@@ -93,7 +93,7 @@ FILLS = {
     **{
         f"{kind}.{name}": -1
         for kind in ("strings.Builder", "bytes.Buffer")
-        for name in ("Write", "WriteString", "ReadFrom")
+        for name in ("Write", "WriteString", "WriteRune", "WriteByte", "ReadFrom")
     },
     "net/url.Values.Set": -1,
     "net/url.Values.Add": -1,
@@ -146,6 +146,9 @@ SEGMENTS = {
 }
 # In these routes a parameter can hold a slash: /files/*path and /{path:.*}
 WIDE = re.compile(r"/[*](\w+)|[{](\w+):[^{}]*(?:[./]|\[\^|\\[SDW])")
+ESCAPED = re.compile(r"\\[^SDW]")
+# Maps whose keys a visitor writes as well.
+SENT_MAPS = ("net/url.Values", "net/http.Header", "mime/multipart.Form")
 # With these a slash can come in as %2F.
 DECODES = frozenset(
     ("UseRawPath", "UseEncodedPath", "UnescapePath", "PathUnescape", "QueryUnescape")
@@ -237,7 +240,8 @@ def wide(known):
             if isinstance(node, (go.Select, go.Ident)) and node.name in DECODES:
                 return None
             if isinstance(node, go.Text) and "/" in (node.value or ""):
-                found |= {a or b for a, b in WIDE.findall(node.value)}
+                text = ESCAPED.sub("x", node.value)
+                found |= {a or b for a, b in WIDE.findall(text)}
     return found
 
 
@@ -515,9 +519,11 @@ class Lower:
         if kind and kind[0] == "chan" and targets:
             first.append(Assign(*place, targets[0], entry, declares=node.declares))
         elif targets:
-            key = (
-                Other(*place, [base]) if kind and kind[0] == "map" else Const(*place, 0)
-            )
+            key = Const(*place, 0)
+            if kind and kind[0] == "map":
+                key = Other(*place, [base])
+                if full(node.base.type) not in SENT_MAPS:
+                    key = self.doubted(place, key)  # keys and values are not told apart
             if not (kind and kind[0] in ("map", "list", "basic")):
                 key = Index(*place, base)
             first.append(Assign(*place, targets[0], key, declares=node.declares))
@@ -862,6 +868,8 @@ class Lower:
             return self.made(node, place)
         if aim[0] == "builtin.append":
             args = [self.expression(arg) for arg in node.args]
+            if strip(node.type) in go_signs.TEXT:
+                return Join(*place, "text", args)  # a text that grows
             return Group(*place, args)
         if aim[0] == "builtin.copy" and len(node.args) == 2:
             target, value = (self.expression(arg) for arg in node.args)
@@ -905,6 +913,12 @@ class Lower:
                     return text
                 if full_name == "fmt.Appendf":
                     return Join(*place, "text", [args[0], text])
+                args = [*args[:position], text]
+            elif isinstance(args[position], (Name, Attr)):
+                # The words around the values come from somewhere else.
+                text = Join(*place, "text", args[position:])
+                if full_name == "fmt.Sprintf":
+                    return text
                 args = [*args[:position], text]
         name = func.name if isinstance(func, (go.Select, go.Ident)) else ""
         called = Name(*place, full_name)
@@ -1129,6 +1143,8 @@ class Lower:
             if text == "//":
                 return None
             if last is node and not text.startswith(("/", "./")) or len(text) < 2:
+                if re.fullmatch(r"\w[\w.-]*/(?:\w[\w.-]*/)*", text):
+                    return "folder"  # "web/build/", which only a clean path stays in
                 return "folder" if last is not node and text == "/" else None
             return "folder" if text.endswith("/") else "open"
         return "bare"
@@ -1165,7 +1181,16 @@ class Lower:
         found = self.expression(node.base, plain=False)
         if node.base.type == go_types.ERROR:
             return self.harmless(node, found)
+        kind = self.world.under(strip(node.type))
+        if kind and kind[0] == "struct":
+            # It comes from a place where values of all kinds are kept.
+            return self.doubted((node.line, 1), found)
         return found
+
+    @staticmethod
+    def doubted(place, value):
+        target = (Target(None, "builtin.vague"),)
+        return Aimed(*place, Name(*place, "vague"), [value], {}, target)
 
     def x_Unary(self, node):
         value = self.expression(node.value, plain=False)

@@ -12,6 +12,7 @@ from .weakness_rules import FOLDER, HOST, START, Clean, Guard, Rules, Sink, Sour
 
 QUERY = Source("Input: query of the request", "query")
 ROUTE = Source("Input: part of the address of the request", "path")
+ADDRESS = Source("Input: address of the request", "path")
 FIELD = Source("Input: field of the request", "field")
 BODY = Source("Input: body of the request", "body")
 HEADER = Source("Input: header of the request", "header")
@@ -26,6 +27,7 @@ FILTER = "Input chooses the operator of a database query"
 SHELL = "Input becomes part of a shell command"
 PROGRAM = "Input chooses the program that is started"
 TEMPLATE = "Input is used as the source of a template"
+AUTHOR = "May everybody who can send this write templates that the server runs?"
 CODE = "Input is run as code"
 PATH = "Input chooses the path of a file"
 FETCH = "Input chooses the address of a request that the server makes"
@@ -53,7 +55,9 @@ SOURCES = {
     **calls(HTTP, HEADER, "Header Referer UserAgent Host BasicAuth"),
     **calls(HTTP, COOKIE, "Cookie Cookies CookiesNamed"),
     **calls(HTTP, ROUTE, "PathValue RequestURI URL.Path URL.RawPath URL.EscapedPath"),
-    **calls(HTTP, QUERY, "URL URL.Query URL.RawQuery URL.String URL.RequestURI"),
+    **calls(HTTP, QUERY, "URL.Query URL.RawQuery"),
+    # The address as a whole has no host of its own on a server.
+    **calls(HTTP, ADDRESS, "URL URL.String URL.RequestURI"),
     **calls(GIN, ROUTE, "Param Params"),
     **calls(
         GIN, QUERY, "Query DefaultQuery GetQuery QueryArray GetQueryArray QueryMap"
@@ -270,6 +274,7 @@ def tables():
             ("html/template.Template", "Parse", (0,)),
             ("text/template.Template", "Parse", (0,)),
             cwe=1336,
+            check=AUTHOR,
         ),
         sinks(
             "code-injection",
@@ -411,6 +416,7 @@ CLEANERS = {
     **dict.fromkeys(("path/filepath.Join", "path/filepath.Abs"), TIDY),
     "path/filepath.EvalSymlinks": TIDY,
     "builtin.number": NOT_INPUT,
+    "builtin.vague": Clean(frozenset(("vague",))),
     "path.Base": ANY_PATH,
     "path/filepath.Base": ANY_PATH,
     "path.Ext": ANY_PATH,
@@ -453,6 +459,8 @@ CLEANERS = {
     "github.com/jackc/pgx.Identifier.Sanitize": Clean(frozenset(("sql-injection",))),
 }
 FOR_PATHS = frozenset(("path-traversal",))
+DOUBT = frozenset(("vague",))
+VALIDATES = "Validate ValidateStruct Struct StructCtx StructPartial ValidateCtx"
 FOR_HOSTS = frozenset(("open-redirect", "ssrf"))
 GUARDS = {
     "strings.HasPrefix>folder": Guard(frozenset(("path-traversal", "ssrf")), 0, True),
@@ -482,6 +490,8 @@ GUARDS = {
         for holds in (True, False)
         for code, rules in go_patterns.named().items()
     },
+    # What a library of rules says about a whole record is not looked at.
+    **{f"*.{name}": Guard(DOUBT, 0, False) for name in VALIDATES.split()},
     # The pattern comes from somewhere else.
     "regexp.Regexp.MatchString>unknown": Guard(frozenset(("vague",)), 0, True),
     "regexp.MatchString>unknown": Guard(frozenset(("vague",)), 1, True),

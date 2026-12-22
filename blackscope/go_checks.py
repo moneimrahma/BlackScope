@@ -26,6 +26,9 @@ JUDGES = re.compile(
     r"legal|legit|internal|private|blocked|forbidden|risky|"
     r"(?:own|same|current).*(?:site|host|url|address|origin|domain)"
 )
+# Such a function also looks at a whole record, not only at a text.
+VERIFIES = re.compile(r"(?i)verif|valid|signature|sanit")
+SIMPLE = re.compile(r"(?:strings|bytes|builtin|unicode|strconv|errors|fmt)\b")
 PRIVATE = frozenset(
     "IsPrivate IsLoopback IsLinkLocalUnicast IsGlobalUnicast IsUnspecified".split()
 )
@@ -89,13 +92,80 @@ class Checks:
         fits = good is None or holds is None or holds is good
         if fits:
             found |= self.once("addresses", function, self.addresses)
-        if found or not self.takes_text(function):
+            if kind and holds is not False and last == ("basic", "bool"):
+                if self.once("listed", function, self.listed):
+                    return frozenset(("*",))
+        if found:
             return found
+        name_says = JUDGES if kind else GIVES
+        if not self.takes_text(function):
+            whole = function.signature and function.signature[1]
+            return VAGUE if kind and whole and VERIFIES.search(name) else NOTHING
+        if kind and go_signs.several(function):
+            # Which of the texts it looks at is not known here.
+            if self.once("trial", function, self.tried):
+                return VAGUE
         if not fits and not LOCAL.search(name):
             return NOTHING
         if kind and any(map(open_folder, walk(function.node.body or ()))):
             return NOTHING  # what the engine sees of this test is all there is
-        return VAGUE if (JUDGES if kind else GIVES).search(name) else NOTHING
+        if (
+            kind
+            and last == ("basic", "bool")
+            and self.once("deep", function, self.deep)
+        ):
+            return VAGUE
+        return VAGUE if name_says.search(name) else NOTHING
+
+    @staticmethod
+    def tried(function):
+        return go_signs.trial(function, alone=False) is not None
+
+    @staticmethod
+    def deep(function):
+        """Whether an answer comes from more than the words and signs of a text."""
+        if go_signs.trial(function) is not None:
+            return False
+        return any(
+            isinstance(node, go.Call)
+            and node.aim != "convert"
+            and not (
+                isinstance(node.aim, tuple)
+                and node.aim
+                and isinstance(node.aim[0], str)
+                and SIMPLE.match(node.aim[0])
+            )
+            for node in walk(function.node.body or ())
+        )
+
+    @staticmethod
+    def listed(function):
+        """for _, one := range list { if one == text { return true } } return false"""
+        body = [node for node in function.node.body or ()]
+        if len(body) != 2 or not isinstance(body[0], go.Range):
+            return False
+        loop, end = body
+        if not isinstance(end, go.Return) or len(loop.body) != 1:
+            return False
+        test = loop.body[0]
+        if not isinstance(test, go.If) or test.orelse or len(loop.targets) != 2:
+            return False
+        one, two = test.body[-1:], end.values
+        if not one or not isinstance(one[0], go.Return) or len(one[0].values) != 1:
+            return False
+        if [getattr(v, "name", "") for v in (*one[0].values, *two)] != [
+            "true",
+            "false",
+        ]:
+            return False
+        compare = test.test
+        if not isinstance(compare, go.Binary) or compare.operator != "==":
+            return False
+        aims = {getattr(item, "aim", None) for item in compare.items}
+        names = [name for name, _ in function.node.shape.parameters]
+        given = {go_signs.number(function.node.body, name) for name in names}
+        own = loop.targets[1].aim
+        return own in aims and loop.base.aim in given and bool((aims - {own}) & given)
 
     def takes_text(self, function):
         kinds = function.signature[1] if function.signature else ()

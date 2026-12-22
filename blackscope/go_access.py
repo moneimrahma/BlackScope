@@ -1091,9 +1091,23 @@ def facts(world, found=None):
     return result
 
 
-def certain(every, results):
+def checks_tokens(world):
+    """Whether an app also reads tokens in a way that looks at their signature."""
+    return any(
+        isinstance(node, go.Call)
+        and isinstance(node.aim, tuple)
+        and node.aim
+        and isinstance(node.aim[0], str)
+        and (PARSES.search(node.aim[0]) or node.aim[0].endswith(".Verify"))
+        for function in world.functions
+        for node in go_routes.walk(function.node.body or ())
+    )
+
+
+def certain(every, results, checked=False):
     """Many routes are open on purpose. A missing sign-in is only certain if others on the
-    same server ask for one, and the app touches such records elsewhere behind it."""
+    same server ask for one, and the app touches such records elsewhere behind it.
+    checked: whether the app checks the signature of tokens somewhere."""
     places = {one.facts.place: one for one in every}
     signed = {top(one.group) for one in every if one.facts.signed or one.facts.role}
     guarded = {
@@ -1105,6 +1119,9 @@ def certain(every, results):
     }
     for result in results:
         one = places.get(result.steps[0][0]) if result.steps else None
+        if result.reason == "token-not-verified" and checked:
+            question = "Is this token checked before something believes it?"
+            result = replace(result, certainty=CHECK, question=question)
         if result.rule == SIGN_IN and one is not None and one.facts.verified:
             continue  # a message of another server with a signature
         if result.rule == OWNER and result.certainty == FOUND and one is not None:

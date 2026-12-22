@@ -69,7 +69,7 @@ def routes(world):
     }
     found = [
         one
-        for one in go_access.certain(every, found)
+        for one in go_access.certain(every, found, go_access.checks_tokens(world))
         # One line can add a route to several groups, of which only some are for all.
         if one.reason != "neighbours-need-sign-in" or one.steps[0][0] not in checked
     ]
@@ -124,6 +124,13 @@ SESSION = re.compile(r"(?i)sess|token|auth|jwt|sid$|login")
 READABLE = "Scripts in the page can read the cookie of the sign-in"
 REFLECTED = "Every site may ask in the name of a visitor who is signed in"
 ANY_ORIGIN = "Pages of other sites can open this connection"
+KEPT = re.compile(r"(?i)^(?:key|value|code|hash|id|string|text|data)$")
+# What cannot be worked out, also if something from math/rand stands beside it.
+STRONG = re.compile(r"crypto/rand\.|github\.com/(?:google/|gofrs/|satori/go\.)uuid")
+# Folders and files with data that is only for show.
+SHOWN = re.compile(
+    r"(?i)(?:^|[/_])(?:demo|samples?|seeds?|seeder|mocks?|fakes?|examples?)"
+)
 TIMES = re.compile(r"time\.")
 MADE = "A predictable random number is made here"
 USED = "It becomes a secret value here"
@@ -164,7 +171,15 @@ class Places:
 
     def find(self):
         functions = [f for f in self.world.functions if f.path not in self.world.tests]
-        inside = [(f, *self.inside(f)) for f in functions]
+        inside = [(f, *self.inside(f)) for f in functions if not SHOWN.search(f.path)]
+        strong = {f for f, _, calls in inside if self.strong(f)}
+        strong |= {
+            f for f, _, calls in inside if any(c.aim[0] in strong for c in calls)
+        }
+        inside = [
+            (f, () if f in strong and self.gives(f) else numbers, calls)
+            for f, numbers, calls in inside
+        ]
         for function, numbers, _ in inside:
             if numbers and self.gives(function):
                 self.random[function] = numbers[0].line, function.path
@@ -207,6 +222,17 @@ class Places:
             waiting += children(node)
         numbers.sort(key=lambda n: n.line)
         return numbers, calls
+
+    @staticmethod
+    def strong(function):
+        return any(
+            isinstance(node, go.Call)
+            and isinstance(node.aim, tuple)
+            and node.aim
+            and isinstance(node.aim[0], str)
+            and STRONG.match(node.aim[0])
+            for node in walk(function.node.body or ())
+        )
 
     @staticmethod
     def gives(function):
@@ -275,6 +301,16 @@ class Places:
                 return given[id(node)]
             if isinstance(node, (go.Closure, go.Index)):
                 continue  # a random entry of a list is not the secret itself
+            if isinstance(node, go.Composite):
+                # ApiKey{Key: random(), Owner: rand.Intn(4)}: only the first is secret.
+                waiting += [
+                    value
+                    for key, value in node.rows
+                    if not (said := getattr(key, "name", ""))
+                    or secret(said)
+                    or KEPT.search(said)
+                ]
+                continue
             waiting += children(node)
         return None
 
@@ -312,14 +348,12 @@ class Places:
                 and named(node.type) == "crypto/tls.Config"
             ):
                 rows = {getattr(key, "name", ""): value for key, value in node.rows}
-                own = {"VerifyConnection", "VerifyPeerCertificate"} & rows.keys()
-                if yes(rows.get("InsecureSkipVerify")) and not own:
+                if yes(rows.get("InsecureSkipVerify")) and not self.verifies(inside):
                     line = rows["InsecureSkipVerify"].line
             elif isinstance(node, go.Assign):
                 for target, value in zip(node.targets, node.values, strict=False):
-                    if getattr(target, "name", "") == "InsecureSkipVerify" and yes(
-                        value
-                    ):
+                    named_so = getattr(target, "name", "") == "InsecureSkipVerify"
+                    if named_so and yes(value) and not self.verifies(inside):
                         line = node.line
             elif isinstance(node, go.Call) and isinstance(node.aim, tuple) and node.aim:
                 if node.aim[0] == "golang.org/x/crypto/ssh.InsecureIgnoreHostKey":
@@ -331,6 +365,18 @@ class Places:
                 self.open(place, line, "crypto/tls.Config.InsecureSkipVerify", asked)
             inner = asked or isinstance(node, (go.If, go.Switch))
             self.connections(place, children(node), inner, inside)
+
+    @staticmethod
+    def verifies(inside):
+        """Whether a function has a look of its own at the certificate of the other."""
+        return any(
+            getattr(item, "name", "") in ("VerifyConnection", "VerifyPeerCertificate")
+            for node in walk([inside] if inside else [])
+            for item in (
+                *getattr(node, "targets", ()),
+                *(key for key, _ in getattr(node, "rows", ())),
+            )
+        )
 
     def browser(self, place, node, inside):
         """Cookies that scripts can read, and connections open to pages of others."""

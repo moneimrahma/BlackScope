@@ -368,8 +368,43 @@ def written_over(body, given):
     )
 
 
-def trial(function):
+def several(function):
+    """Whether a function is given more than one text. Which one it looks at is not
+    told to those who ask what it settles."""
+    kinds = function.signature[1] if function.signature else ()
+    return sum(strip(kind) in TEXT for kind in kinds) > 1
+
+
+def empty(test):
+    """Whether a test is about a text without any sign: s == "" or len(s) == 0"""
+    if not isinstance(test, go.Binary) or test.operator not in ("==", "<="):
+        return False
+    return any(getattr(fixed(item), "value", None) in ("", 0) for item in test.items)
+
+
+def leaves_early(function, answer):
+    """Whether a function says that all is well before it has looked at the signs."""
+    given, parts = holders(function)
+    line = loop(function, given - parts)[3].line
+    waiting = [*(function.node.body or ())]
+    while waiting:
+        node = waiting.pop()
+        if node.line >= line:
+            continue
+        if isinstance(node, go.Return):
+            if Trial("a").answer(node.values, {}) is not answer:
+                return True
+        elif isinstance(node, go.If):
+            waiting += [*node.orelse, *(() if empty(node.test) else node.body)]
+        elif not isinstance(node, (go.Assign, go.Declare, go.Call)):
+            waiting += [n for n in walk([node]) if isinstance(n, go.Return)]
+    return False
+
+
+def trial(function, alone=True):
     """{sign: ways} for each sign, or None if the function does something else."""
+    if alone and several(function):
+        return None
     given, parts = holders(function)
     found = loop(function, given - parts)
     if found is None:
@@ -421,6 +456,8 @@ def refused(function):
         return None
     answer = ends.pop()
     if answer is not True and answer is not False:
+        return None
+    if leaves_early(function, answer):
         return None
     return {
         s for s, some in ways.items() if all(w[0] == "returns" for w in some)
