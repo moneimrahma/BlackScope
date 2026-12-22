@@ -398,8 +398,9 @@ def scan(files):
             Path(folder, name).parent.mkdir(exist_ok=True)
             Path(folder, name).write_text(text)
         result = weakness_scan.scan(folder)
-    # These small apps have no sign-in, which is for the tests of access.
+    # These small apps have no sign-in and no frame rule, which have their own tests.
     checks = "missing-sign-in-check", "missing-owner-check", "missing-role-check"
+    checks += ("missing-frame-or-content-rule",)
     result["entries"] = [e for e in result["entries"] if e["class"] not in checks]
     return result
 
