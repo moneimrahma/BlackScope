@@ -665,14 +665,13 @@ def issued(template, key):
             )
         if schemes:
             return
-        known = next((item for item in keys if item.algorithm), None)
-        algorithm = known.algorithm if known else UNKNOWN
-        asked.report(
-            "ECDSA" if algorithm == "EC" else algorithm,
-            CERTIFICATE,
-            curve=known.data.get("curve") if known else None,
-            long_lived=lasting,
-        )
+        curves = {}
+        for item in keys:
+            algorithm = "ECDSA" if item.algorithm == "EC" else item.algorithm
+            curves.setdefault(algorithm or UNKNOWN, set()).add(item.data.get("curve"))
+        for algorithm, names in (curves or {UNKNOWN: {None}}).items():
+            name = names.pop() if len(names) == 1 else None
+            asked.report(algorithm, CERTIFICATE, curve=name, long_lived=lasting)
 
     return rule
 
@@ -742,8 +741,8 @@ def classical_kem(asked):
     """hpke.DHKEM(ecdh.X25519())"""
     curves = things(asked.value(0), CURVE)
     name = curve_of(asked, asked.value(0))
-    use = asked.report(curves[0].algorithm if curves else "ECDH", EXCHANGE, curve=name)
-    return Thing("go.kem", use.algorithm, (use,))
+    for algorithm in dict.fromkeys(item.algorithm for item in curves) or ("ECDH",):
+        asked.report(algorithm, EXCHANGE, curve=name)
 
 
 HPKE_NUMBERS = {
@@ -786,7 +785,7 @@ def mldsa_key(asked):
         for text in spelled(asked, asked.value(0))
         if (named := catalog.post_quantum(text))
     ]
-    use = asked.found(known[0] if known else Named("ML-DSA", SIGNATURE))
+    use = asked.found(known[0] if len(known) == 1 else Named("ML-DSA", SIGNATURE))
     return pair(Thing(KEY, "ML-DSA", (use,)))
 
 

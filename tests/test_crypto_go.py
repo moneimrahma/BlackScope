@@ -225,6 +225,25 @@ func issue() {
 """)
         self.assertTrue(entries[1]["parameters"]["long_lived"])
 
+    def test_one_of_two_kinds_of_keys(self):
+        self.check("""
+func issue(old bool) {
+	var key crypto.Signer
+	curve := ecdh.P256()
+	if old {
+		key, _ = rsa.GenerateKey(rand.Reader, 2048) //= RSA q cert
+	} else {
+		key, _ = ecdsa.GenerateKey(elliptic.P256(), rand.Reader) //= ECDSA q sign
+		curve = ecdh.X25519()
+	}
+	x509.CreateCertificate(rand.Reader, leaf, root, key.Public(), key) //= ECDSA q cert | RSA q cert
+	hpke.DHKEM(curve) //= ECDH q exchange | X25519 q exchange
+	size := mldsa.MLDSA44()
+	if old { size = mldsa.MLDSA65() }
+	mldsa.GenerateKey(size) //= ML-DSA p sign
+}
+""")
+
     def test_already_migrated(self):
         entries = self.check("""
 func modern() {
