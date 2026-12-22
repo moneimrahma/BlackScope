@@ -14,6 +14,7 @@ from contextlib import closing
 from pathlib import Path
 
 from . import programs, stopping
+from .crypto_walk import shown
 from .policy import Denied, require
 
 HOST = "https://github.com/"
@@ -30,6 +31,7 @@ FILE = 1024 * 1024
 DOWNLOAD = 512 * 1024 * 1024
 UNPACKED = 1024 * 1024 * 1024
 FILES = 100_000
+BLOCK = 4096
 LISTING = 64 * 1024 * 1024
 SPARE = 256 * 1024 * 1024
 FETCH_SECONDS = 600
@@ -139,6 +141,11 @@ def _reference(branch, commit):
     return f"refs/heads/{branch}"
 
 
+def _room(folder, needed=0):
+    if shutil.disk_usage(folder).free < needed + SPARE:
+        raise programs.Failed("space")
+
+
 class _Git:
     def __init__(self, folder):
         self.program = programs.find("git")
@@ -196,8 +203,9 @@ class _Git:
                     used += os.lstat(os.path.join(path, name)).st_size
                 except FileNotFoundError:
                     continue
-        if used > DOWNLOAD or shutil.disk_usage(self.folder).free < SPARE:
+        if used > DOWNLOAD:
             raise programs.Failed("space")
+        _room(self.folder)
 
     def fetch(self, address, reference):
         """The only step that uses the network."""
@@ -307,15 +315,6 @@ class _Git:
             require(not held and not list(stream), "The downloaded copy cannot be read")
 
 
-def _shown(path):
-    """The path in the report's form: no control, invisible or undecodable characters."""
-    text = path.decode("utf-8", "surrogateescape")
-    return "".join(
-        c if c != "\\" and c.isprintable() else c.encode("unicode_escape").decode()
-        for c in text
-    )
-
-
 def _usable(path):
     parts = path.split(b"/")
     return (
@@ -333,7 +332,8 @@ class _LeftOut:
     def add(self, path, reason):
         self.counts[reason] += 1
         if len(self.entries) < LISTED:
-            self.entries.append({"path": _shown(path), "reason": reason, "files": 1})
+            name = shown(path.decode("utf-8", "surrogateescape"))
+            self.entries.append({"path": name, "reason": reason, "files": 1})
         else:
             self.not_listed += 1
 
@@ -375,14 +375,15 @@ def _unpack(git, commit, folder):
             kept.append((name, path))
     total = sum(sizes[name] for name, _ in kept)
     require(total <= UNPACKED, "The repository is too big")
-    if shutil.disk_usage(folder).free < total + SPARE:
-        raise programs.Failed("space")
+    _room(folder, total + BLOCK * len(kept))
     with closing(git.contents([name for name, _ in kept], sizes)) as contents:
         for (_, path), content in zip(kept, contents, strict=True):
             stopping.check()
             if content.startswith(POINTER):
                 left.add(path, LFS)
                 continue
+            # Folders and small files take more room than their content.
+            _room(folder)
             try:
                 _write(folder, path, content)
             except (FileExistsError, NotADirectoryError, IsADirectoryError):
