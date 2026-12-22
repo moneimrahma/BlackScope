@@ -41,11 +41,17 @@ This page lists the important limits in one place. Each links to the detail.
 
 ## Local advice
 
-- No model is included or tested. Tests use a scripted stand-in for the
-  [service](prompt-injection-defenses.md#optional-local-selection).
+- No model is included. For `explain`, tests use a scripted stand-in for the
+  [service](prompt-injection-defenses.md#optional-local-selection), not a model.
 - BlackScope cannot check that the service is offline or forgets what it was sent.
-
-<!-- GAP: limits of local interpretation of imported findings. Waiting for the BLAC-38 report. -->
+- [Suggestions for findings](findings.md#decide-what-to-look-at-next) use fixed rules
+  and trust the severity a source reported. "Nothing flagged" does not make a claim true.
+- Asking a local model about findings is experimental and off by default. It has not been
+  shown to help. In one [small check](prompt-injection-defenses.md#optional-suggestions-for-imported-findings),
+  labeled by the author of the rules, one small model given the text ordered findings no better
+  than chance, called every pair a duplicate and missed most unsupported claims.
+- Text in a finding can steer a model. The result is a wrong label beside the fixed rules.
+- Common model servers do not work without an adapter.
 
 ## Private data
 

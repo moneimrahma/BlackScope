@@ -32,6 +32,7 @@ Each command starts, reads or writes files under `~/.blackscope`, and exits.
 | Read SARIF or JSON, remove secrets | `findings_import`, `findings_redact` |
 | Duplicates, evidence checks, states | `findings_dedup`, `findings_checks`, `findings_state` |
 | Findings history and exports | `findings_store`, `findings_export` |
+| Suggestions: fixed rules, optional model request, output | `findings_triage`, `findings_advice`, `findings_suggest` |
 | `status`, `recover`, `retention` and `delete`, `doctor` | `status`, `recovery`, `retention`, `doctor` |
 | `explain`: manual exchange, local service | `advisory`; `interpretation`, `local_chat` |
 | Rehearsal and its confined fictional application | `rehearsal`, `_workshop` |
@@ -73,6 +74,8 @@ Each rule below was broken on purpose, one at a time. The named test then failed
 | Values that redaction made equal are never merged | `findings_dedup` | `test_findings_matching`: `test_redacted_matches_are_at_most_suspected` |
 | An edited or missing findings event blocks use | `findings_store._events` | `test_findings`: `test_changed_removed_or_reordered_history_blocks_use` |
 | Imported text cannot format an export | `findings_export.escape` | `test_findings`: `test_hostile_text_is_inert` |
+| Text from findings goes to a model only after you confirm that exact request | `findings_suggest` | `test_findings_suggest`: `test_nothing_is_sent_before_the_exact_request_was_shown`<br>`test_findings_suggest`: `test_changed_record_needs_a_new_look` |
+| A model answer is only a fixed choice for the items asked about | `findings_advice` | `test_findings_suggest`: `test_unknown_choices_are_refused`<br>`test_findings_suggest`: `test_answers_must_name_exactly_the_aliases_sent` |
 | Refusals and faults do not repeat input | `cli`, `errors` | `test_cli`: `test_bad_arguments_are_explained_without_repeating_them`<br>`test_cli`: `test_faults_hide_details_and_use_their_own_exit_code` |
 
 [CONTRIBUTING.md](../CONTRIBUTING.md#check-a-change) says how to run the tests.

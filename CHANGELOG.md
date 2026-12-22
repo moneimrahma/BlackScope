@@ -12,6 +12,9 @@ this with 0.2.0.dev0 (`5dd6e10`).
 - [`status`, `recover` and `doctor`](docs/cli.md), `status` and `doctor` with `--json`.
 - `retention` and `delete`, also after permission ended. `--unverified` covers
   your own records that this version cannot check.
+- `findings suggest`: what to review next, likely repeats and unsupported claims, by fixed
+  rules. An experimental, off by default option adds a local model's unverified choices. It
+  has not been shown to help.
 - `explain --provider local`: an optional choice by a local service you run. Sends one
   observation, only with `--confirm-local`. No model is included.
 - Reports start with what matters, the first action and what was not checked. Each

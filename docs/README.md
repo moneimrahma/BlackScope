@@ -8,7 +8,7 @@
 | Review findings that somebody else prepared | [Findings](findings.md) |
 | Make one permitted HTTPS request | [HTTPS metadata](https.md), then the [pilot checklist](pilot.md) |
 | Know what the fictional rehearsal does | [Rehearsal](rehearsal.md) |
-| Use the optional explanation choices | [Prompt injection defenses](prompt-injection-defenses.md) |
+| Use the optional local model or file exchange, and see its limits | [Prompt injection defenses](prompt-injection-defenses.md) |
 | Decide whether it fits your need | [Limitations](limitations.md), [Capabilities](capabilities.md) |
 | Judge the security design | [Threat model](threat-model.md) |
 | Find the code, rule or test behind a behavior | [Architecture](architecture.md) |

@@ -5,8 +5,6 @@
 was used in real life. Evaluation figures are from the
 [one blind run](evaluation.md#results) on commit `da5d5ef`; read its cautions first.
 
-<!-- GAP: local interpretation of imported findings. Waiting for the BLAC-38 report. -->
-
 | Capability | Before | After | Evidence | Status |
 | --- | --- | --- | --- | --- |
 | **Reviews** | | | | |
@@ -26,7 +24,8 @@ was used in real life. Evaluation figures are from the
 | **Optional advice** | | | | |
 | Fixed explanation by file exchange | Yes | Yes | [test_review](../tests/test_review.py) | Works |
 | Choice by a local service | No | Yes, with separate consent | [test_local_chat](../tests/test_local_chat.py), scripted stand-in | Works in tests. No real model measured |
-| Local interpretation of imported findings | No | Pending | None yet | Pending |
+| Suggest which finding to look at next, likely repeats and unsupported claims | No | `findings suggest`, with fixed rules | [test_findings_suggest](../tests/test_findings_suggest.py) | Works. Relies on what sources reported |
+| Add a local model's opinion to those suggestions | No | Experimental, off by default | [test_findings_suggest](../tests/test_findings_suggest.py), one [small check](prompt-injection-defenses.md#optional-suggestions-for-imported-findings) with labels by its author | Not shown to help. Ordering with text was no better than chance |
 | **Care of records** | | | | |
 | Show where each record stands | No | `status`, also as JSON | [test_recovery](../tests/test_recovery.py) | Works |
 | Continue after an interruption | No, half-written records stayed | `recover` shows its plan first | [test_recovery](../tests/test_recovery.py), processes stopped at each write | Works. Power loss not tested |
