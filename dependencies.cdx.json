@@ -1,0 +1,186 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "application",
+      "bom-ref": "blackscope",
+      "name": "blackscope",
+      "version": "0.3.0.dev0",
+      "description": "Authorized configuration review and single-resource HTTPS metadata",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/flit-core@4.2.0",
+      "name": "flit_core",
+      "version": "4.2.0",
+      "description": "Builds the package. Not shipped with or used by BlackScope at runtime.",
+      "scope": "excluded",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "purl": "pkg:pypi/flit-core@4.2.0",
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/pypa/flit"
+        },
+        {
+          "type": "distribution",
+          "url": "https://pypi.org/project/flit_core/4.2.0/#files",
+          "comment": "SHA-256 of the one pinned Linux x86-64 or pure Python file",
+          "hashes": [
+            {
+              "alg": "SHA-256",
+              "content": "2bee22dc8ba89c2e35b4e1ad575e596aac945c85672dd8f3cad21b629036e044"
+            }
+          ]
+        }
+      ],
+      "components": [
+        {
+          "type": "library",
+          "bom-ref": "pkg:pypi/tomli@1.2.3",
+          "name": "tomli",
+          "version": "1.2.3",
+          "description": "Copy bundled inside flit_core",
+          "scope": "excluded",
+          "licenses": [
+            {
+              "license": {
+                "id": "MIT"
+              }
+            }
+          ],
+          "purl": "pkg:pypi/tomli@1.2.3"
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "bom-ref": "pkg:pypi/ruff@0.17.8",
+      "name": "ruff",
+      "version": "0.17.8",
+      "description": "Formats and lints. Not shipped with or used by BlackScope at runtime.",
+      "scope": "excluded",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:pypi/ruff@0.17.8",
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/astral-sh/ruff"
+        },
+        {
+          "type": "distribution",
+          "url": "https://pypi.org/project/ruff/0.17.8/#files",
+          "comment": "SHA-256 of the one pinned Linux x86-64 or pure Python file",
+          "hashes": [
+            {
+              "alg": "SHA-256",
+              "content": "c7bd5ecaa7d7546b337e0219be60a935b1bb9ef390fa337c7879b691bc022824"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "bom-ref": "pkg:github/gitleaks/gitleaks@v8.30.1",
+      "name": "gitleaks",
+      "version": "8.30.1",
+      "description": "Scans committed files for secrets. Not shipped with or used by BlackScope at runtime.",
+      "scope": "excluded",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:github/gitleaks/gitleaks@v8.30.1",
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/gitleaks/gitleaks"
+        },
+        {
+          "type": "distribution",
+          "url": "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz",
+          "comment": "SHA-256 of the one pinned Linux x86-64 or pure Python file",
+          "hashes": [
+            {
+              "alg": "SHA-256",
+              "content": "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "bom-ref": "pkg:github/zizmorcore/zizmor@v1.33.1",
+      "name": "zizmor",
+      "version": "1.33.1",
+      "description": "Scans the CI workflow. Not shipped with or used by BlackScope at runtime.",
+      "scope": "excluded",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:github/zizmorcore/zizmor@v1.33.1",
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/zizmorcore/zizmor"
+        },
+        {
+          "type": "distribution",
+          "url": "https://github.com/zizmorcore/zizmor/releases/download/v1.33.1/zizmor-x86_64-unknown-linux-gnu.tar.gz",
+          "comment": "SHA-256 of the one pinned Linux x86-64 or pure Python file",
+          "hashes": [
+            {
+              "alg": "SHA-256",
+              "content": "3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "blackscope",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:pypi/flit-core@4.2.0",
+      "dependsOn": [
+        "pkg:pypi/tomli@1.2.3"
+      ]
+    }
+  ]
+}

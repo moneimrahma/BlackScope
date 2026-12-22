@@ -68,7 +68,20 @@ def snapshot(target):
     print(f"Scanning {commit}: {len(entries)} tracked blobs")
 
 
+def check_isolation():
+    probe = subprocess.run(
+        ["/usr/bin/unshare", "-Urn", "/usr/bin/true"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=10,
+    )
+    if probe.returncode:
+        raise SystemExit("This system does not allow unprivileged network namespaces")
+
+
 def main(archives):
+    check_isolation()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         install(archives, root)

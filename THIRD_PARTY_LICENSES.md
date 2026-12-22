@@ -14,13 +14,18 @@ PSF License Agreement and included licenses; retain applicable notices if redist
 | [zizmor 1.33.1](https://github.com/zizmorcore/zizmor) | MIT | Optional offline workflow audit, pinned archive and binary | Retain copyright and license in substantial copies. |
 | [OpenSSL 3](https://github.com/openssl/openssl) | Apache-2.0 | OS-managed TLS via Python `ssl`; fixture tests and isolated rehearsals use `/usr/bin/openssl req` | Not distributed here. Retain license and relevant notices and mark changes when redistributing. |
 
+[dependencies.cdx.json](dependencies.cdx.json) lists the pinned tools with
+versions, hashes and licenses in CycloneDX 1.6 form. It records no runtime
+packages because there are none.
+
 See [development audits](docs/audits.md) for source reviews, optional tool
 pins and limitations. Use a security-maintained system Python/OpenSSL and CA
 bundle; OS patch releases are not locked by BlackScope. Semgrep and Trivy
 were evaluated only; neither is bundled, integrated or required.
 
-CI pins the two direct tools and their Linux x86-64 wheel hashes in
-`requirements-ci.txt`. Both wheels declare no required Python dependencies.
+CI pins the two direct tools and their wheel hashes in `requirements-build.txt`
+and `requirements-ci.txt`. Both wheels declare no required Python dependencies.
 Review upstream source, package provenance, maintenance, security advisories
-and license files before changing pins. The PyPI check covers direct package
-versions, not embedded components, system packages or unknown vulnerabilities.
+and license files before changing pins. `scripts/advisories.py` matches these
+tools and the bundled tomli against a dated OSV database. It does not cover
+Gitleaks, system packages or unknown vulnerabilities.

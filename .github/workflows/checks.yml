@@ -7,7 +7,8 @@ on:
 permissions: {}
 
 jobs:
-  verify:
+  source:
+    name: Source review and lint
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -17,22 +18,126 @@ jobs:
           git fetch --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
           git checkout --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - name: Review workflow, tracked files and package advisories
-        run: python3 -I scripts/audit.py --pypi
-      - name: Install pinned Linux tools and check source
+      - name: Review tracked files, workflow and inventory
+        run: |
+          python3 -I scripts/audit.py
+          python3 -I scripts/inventory.py --check
+      - name: Lint with pinned tools
         run: |
           python3.12 -m venv .venv
           source .venv/bin/activate
           python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.txt
           ruff format --check .
           ruff check .
+
+  scan:
+    name: Secret and workflow scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fetch public commit without credentials
+        run: |
+          git init -q
+          git fetch --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Download pinned scanners
+        run: |
+          mkdir "$RUNNER_TEMP/scanners"
+          cd "$RUNNER_TEMP/scanners"
+          curl -fsSL --proto '=https' --proto-redir '=https' --max-time 90 --remote-name-all \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
+            https://github.com/zizmorcore/zizmor/releases/download/v1.33.1/zizmor-x86_64-unknown-linux-gnu.tar.gz
+      - name: Verify hashes and scan without network
+        run: |
+          # Ubuntu blocks unprivileged namespaces, which the helper uses to cut the network.
+          sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0
+          python3.12 -I scripts/offline_checks.py "$RUNNER_TEMP/scanners"
+
+  tests:
+    name: Tests on Python ${{ matrix.python }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13", "3.14", "3.15"]
+    env:
+      PYTHON: ${{ matrix.python }}
+    steps:
+      - name: Fetch public commit without credentials
+        run: |
+          git init -q
+          git fetch --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Run the test suite and benchmark
+        run: |
+          "$(ls -d "$RUNNER_TOOL_CACHE/Python/$PYTHON".*/x64/bin/python3)" -m venv .venv
+          source .venv/bin/activate
+          python -c 'import os, sys; assert "%d.%d" % sys.version_info[:2] == os.environ["PYTHON"]; print(sys.version)'
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.txt
           python -m unittest discover -s tests -v
           python -m tests.benchmark
-          python -I scripts/audit.py --build "$GITHUB_SHA" "$RUNNER_TEMP/packages"
-          python -m pip install --no-index "$RUNNER_TEMP"/packages/*.whl
-          python -m pip check
+
+  openssl:
+    name: Tests on Ubuntu 26.04 with OpenSSL 3.5
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Fetch public commit without credentials
+        run: |
+          git init -q
+          git fetch --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Run the test suite with the system Python and OpenSSL
+        run: |
+          /usr/bin/python3 -m venv .venv
+          source .venv/bin/activate
+          python -c 'import ssl, sys; print(sys.version, ssl.OPENSSL_VERSION); assert ssl.OPENSSL_VERSION_INFO >= (3, 5)'
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.txt
+          python -m unittest discover -s tests -v
+          python -m tests.benchmark
+
+  package:
+    name: Reproducible build and documented install
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fetch public commit without credentials
+        run: |
+          git init -q
+          git fetch --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Build twice in different places, times and settings
+        run: |
+          python3.12 -m venv .venv
+          source .venv/bin/activate
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.txt
+          python -I scripts/audit.py --build "$GITHUB_SHA" "$RUNNER_TEMP/first"
+          sleep 3
+          git clone -q . "$RUNNER_TEMP/another/much/deeper/checkout"
+          cd "$RUNNER_TEMP/another/much/deeper/checkout"
+          (umask 077; TZ=Asia/Tokyo LC_ALL=C python -I scripts/audit.py --build "$GITHUB_SHA" "$RUNNER_TEMP/second")
+          cd "$RUNNER_TEMP/second"
+          sha256sum --check "$RUNNER_TEMP/first/SHA256SUMS"
+          cat SHA256SUMS
+          python -m pip wheel --no-index --no-deps --no-build-isolation -w "$RUNNER_TEMP/third" ./*.tar.gz
+          cmp ./*.whl "$RUNNER_TEMP"/third/*.whl
+      - name: Follow docs/install.md word for word
+        run: |
+          git switch -q -C main
+          git config --global "url.$PWD.insteadOf" https://github.com/moneimrahma/BlackScope.git
+          awk '/^```sh$/ {on=1; next} /^```$/ {on=0} on' docs/install.md > "$RUNNER_TEMP/steps.sh"
+          cd "$(mktemp -d)"
+          bash -eux "$RUNNER_TEMP/steps.sh"
+      - name: Exercise the installed command
+        run: |
+          python3 -I scripts/install.py
           cd "$RUNNER_TEMP"
-          export HOME="$(mktemp -d)"
+          export PATH="$HOME/.local/bin:$PATH"
           key="$(blackscope init --demo)"
           blackscope validate "$key"
           blackscope assess "$key"
@@ -50,7 +155,45 @@ jobs:
           cp original.json "$folder/report.json"
           approve
           grep -q 'Synthetic exercise' "$folder/education.md"
-          python -c 'import json,sys; a=json.load(open(sys.argv[1])); assert a["source"]=="synthetic" and a["simulated"] is True' "$folder/approval.json"
+          python3 -c 'import json,sys; a=json.load(open(sys.argv[1])); assert a["source"]=="synthetic" and a["simulated"] is True' "$folder/approval.json"
           blackscope revoke "$key"
           if blackscope review "$key"; then exit 1; else test "$?" = 2; fi
-          blackscope retention "$key" | python -c 'import json,sys; r=json.load(sys.stdin); assert r["due"] and r["revoked"]'
+          blackscope retention "$key" | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["due"] and r["revoked"]'
+
+  upgrade:
+    name: Upgrade and downgrade with old records
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fetch public commit without credentials
+        run: |
+          git init -q
+          git fetch --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Compare this build with earlier ones
+        run: |
+          git fetch --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" \
+            0ddf85238d3571c7bb97f39bbadabf22ab9deca6 \
+            5dd6e10408e3007e7558044d78091535ce276659 \
+            284694d667dde62eee7d67bce7503a94a9e1a160
+          python3.12 -m venv .venv
+          source .venv/bin/activate
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.txt
+          python -I scripts/upgrade_check.py
+
+  advisories:
+    name: Known advisories for pinned tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fetch public commit without credentials
+        run: |
+          git init -q
+          git fetch --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Check PyPI records and a dated OSV database
+        run: |
+          python3 -I scripts/audit.py --pypi
+          python3 -I scripts/advisories.py

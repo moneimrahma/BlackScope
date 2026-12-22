@@ -28,7 +28,9 @@ class WorkshopTests(unittest.TestCase):
     def workshop(self):
         with (
             rehearsal._channel(True, lifecycle=True) as (client, trust),
-            trust.wrap_socket(client, server_hostname="demo.example") as stream,
+            trust.wrap_socket(
+                client, server_hostname="demo.example", suppress_ragged_eofs=False
+            ) as stream,
         ):
             self.assertEqual(stream.family, socket.AF_UNIX)
             self.assertEqual(stream.getpeername(), "")
