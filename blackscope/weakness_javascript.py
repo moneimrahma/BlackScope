@@ -224,6 +224,14 @@ def looped(collects):
     return give
 
 
+def picked(flow, unit, site, receiver, args, named):
+    """list.find(f) is one entry of the list. client.find(filter) is something else."""
+    if any(i[1][0] == "unit" for i in (args[0][0] if args else ())):
+        looped(False)(flow, unit, site, receiver, args, named)
+        return flow.inside(flow.solve(unit, flow.object(site)))
+    return None
+
+
 def wrapped(flow, unit, site, receiver, args, named):
     """cache(f), memo(f), useCallback(f) and asyncHandler(f) are f."""
     found = {i: t for i, t in args[0][0].items() if i[1][0] == "unit"} if args else {}
@@ -504,6 +512,7 @@ SPECIAL = {
     "*.flatMap": looped(True),
     "*.forEach": looped(False),
     "*.filter": looped(False),
+    "*.find": picked,
     "react.cache": wrapped,
     "react.memo": wrapped,
     "react.forwardRef": wrapped,
@@ -582,6 +591,26 @@ def matches(flow, unit, site, argument, holds, depth):
     return EVERYTHING if texts and all(map(strict_pattern, texts)) else NOTHING
 
 
+# Functions that say in their name that they check an address or a path. What they do
+# is often out of sight, such as a look-up of the name.
+ADDRESSED = re.compile(
+    r"(?i)(?:is|has|assert|validate|check|ensure|verify|must|guard|allow|block|deny).*"
+    r"(?:url|uri|host|ssrf|domain|origin|redirect|private|internal|public|callback)"
+)
+PLACED = re.compile(
+    r"(?i)(?:is|assert|validate|check|ensure|verify|guard).*(?:path|file|inside|within|traversal)"
+)
+
+
+def proves(name, kind, holds):
+    """isSafeUrl(x) and assertPublicUrl(x). Whether true or false is the good answer is
+    not known, so both are taken."""
+    name = name.rpartition(".")[2]
+    if ADDRESSED.match(name):
+        return frozenset(("ssrf", "open-redirect"))
+    return frozenset(("path-traversal",)) if PLACED.match(name) else NOTHING
+
+
 PROOFS = {
     "*.includes": in_list,
     "*.has": in_list,
@@ -615,7 +644,7 @@ def replaced(flow, unit, site, receiver, args, named):
         elif "<" in str(patterns[0]) and "&lt;" in texts[0]:
             labels = frozenset(("xss",))
     result = {}
-    flow.through(unit, site, "replace", receiver, args[1:], named, labels, result)
+    flow.through(unit, site, "?.replace", receiver, args[1:], named, labels, result)
     return result
 
 
@@ -652,6 +681,8 @@ HANDS = {
     "http.createServer": APP,
     "https.createServer": APP,
     "*.$transaction": ("~prisma",),
+    "mongodb.MongoClient.connect": (None, "~mongodatabase"),
+    "~mongoclient.connect": (None, "~mongodatabase"),
     "~knex.transaction": ("~knex",),
     "~sequelizedb.transaction": ("~sequelizedb.transaction()",),
     "~typeormdb.transaction": ("~typeormdb",),
@@ -665,3 +696,9 @@ RULES.starts = starts
 RULES.special = SPECIAL
 RULES.proofs = PROOFS
 RULES.hands = HANDS
+RULES.proves = proves
+RULES.passes = frozenset(
+    "replace replaceAll concat join parse stringify format trim padStart padEnd render "
+    "from decode encode append add push unshift splice toString assign text wrap compile "
+    "markdown parseInline renderInline renderSync resolve with fill".split()
+)

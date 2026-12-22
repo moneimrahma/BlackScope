@@ -31,6 +31,7 @@ LEADS = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#\\]+[/?#]")
 READS = frozenset(("get", "pop", "getlist", "get_all", "getAll"))
 WRITTEN = ("const", "unit", "class", "new", "name", "schema", "pattern", "module")
 # x.startsWith("/") && !x.startsWith("//")
+SLASHED = frozenset(("query", "body", "field", "input"))
 SLASHES = frozenset(("begins with /", "does not begin with //"))
 
 
@@ -74,6 +75,8 @@ def together(first, second):
         setattr(merged, name, dict(table))
     merged.drops = first.drops | second.drops
     merged.plain = first.plain | second.plain
+    merged.passes = first.passes | second.passes
+    merged.proves = first.proves or second.proves
     merged.starts = first.starts or second.starts
     return merged
 
@@ -531,7 +534,11 @@ class Flow:
         for target, receiver in self.targets(unit, site, depth):
             if target[0] == "unit":
                 callee = self.units[target[1]]
-                if isinstance(argument, str):
+                if rules.proves:
+                    found |= rules.proves(callee.name, kind, holds)
+                if isinstance(argument, tuple):
+                    index = argument[0] + (receiver is not None), argument[1]
+                elif isinstance(argument, str):
                     if argument not in callee.params:
                         continue
                     index = callee.params.index(argument)
@@ -851,11 +858,13 @@ class Flow:
         if cleaner is not None and "*" in cleaner.rules:
             return result
         labels = cleaner.rules if cleaner else NOTHING
-        self.through(unit, site, last, receiver, args, named, labels, result)
+        self.through(unit, site, name, receiver, args, named, labels, result)
         return result
 
-    def through(self, unit, site, last, receiver, args, named, labels, result):
+    def through(self, unit, site, name, receiver, args, named, labels, result):
         """Input that goes into an unknown call comes out of it."""
+        last, passes = name.rpartition(".")[2], self.language(unit).passes
+        kept = passes and last not in passes and ("()" in name or name[:1] in "~?")
         before = {}
         if receiver is not None:
             before[receiver] = ()
@@ -874,14 +883,14 @@ class Flow:
         if last == "format" and len(texts) == 1 and isinstance(texts[0], str):
             front = texts[0].partition("{")[0]
         given = [value for value, _ in args] + [*named.values()]
-        for number, value in enumerate(given):
+        for number, value in enumerate(given if not kept else ()):
             for item, trail in value.items():
                 _, base, path, _, lead, clean = item
                 if base[0] in ("input", "param"):
                     ahead = front + (UNKNOWN if front and number else "")
                     item = (), base, path, False, ahead + lead, clean | labels
                     add(result, item, trail)
-        self.callbacks(unit, site, before, given, result)
+        self.callbacks(unit, site, before, given, result, not kept)
 
     @staticmethod
     def object(site):
@@ -894,7 +903,7 @@ class Flow:
             if path
         )
 
-    def callbacks(self, unit, site, before, given, result):
+    def callbacks(self, unit, site, before, given, result, passes=True):
         """A function that a library calls gets what the library got."""
         units = {
             item[1][1]
@@ -905,7 +914,7 @@ class Flow:
         if not units:
             return
         value = self.inside(before)
-        for some in given:
+        for some in given if passes else ():
             for item, trail in self.inside(some).items():
                 if item[1][0] in ("input", "param"):
                     add(value, item, trail)
@@ -1012,7 +1021,7 @@ class Flow:
             for item, trail in value.items():
                 outer = (), None, tuple(path), True, "", NOTHING
                 for one in self.compose(outer, item):
-                    if not one[0] or sink.part == WHOLE:
+                    if not one[0]:
                         add(found, one, trail)
         return found
 
@@ -1038,6 +1047,10 @@ class Flow:
             return
         if not reaches(sink.part, exact, lead):
             return
+        if sink.part == HOST and base[1] == "place":
+            return  # the path of the own address, which begins with a slash
+        if sink.part == HOST and lead == "/" and base[1] not in SLASHED:
+            return  # a part of a path holds no slash of its own
         self.report(base, sink, place, trail, steps)
 
     def report(self, base, sink, place, trail, steps):

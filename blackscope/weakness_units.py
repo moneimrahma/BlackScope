@@ -75,6 +75,7 @@ WRITTEN = ("const", "unit", "class", "pattern")
 # Fields of a parsed address, and what a test of them makes safe.
 HOSTS = frozenset(("netloc", "hostname", "host", "origin"))
 HOSTED = frozenset(("ssrf", "open-redirect"))
+BEHIND_HOST = frozenset(("searchParams", "pathname", "search", "hash"))
 
 
 def entry(base, path=(), *, at=(), exact=True, lead="", clean=NOTHING):
@@ -297,14 +298,47 @@ class Body:
         for number, name in enumerate(unit.params):
             base = "param", unit.id, number
             unit.done[number] = self.common([e.get(name) for e in self.exits], base)
+        self.parts(unit.done, self.exits)
         for result, found in self.results.items():
             if not found:
                 continue
+            self.parts(unit.holds, found, result)
             for number, name in enumerate(unit.params):
                 base = "param", unit.id, number
                 labels = self.common([e.get(name) for e in found], base)
                 if labels:
                     unit.holds[number, result] = labels
+
+    def parts(self, table, exits, *result):
+        """The same for the names of a parameter such as { url, base }."""
+        if None in exits or not any(
+            n.startswith("parameter ") for n in self.unit.params
+        ):
+            return
+        found = {}
+        for number, env in enumerate(exits):
+            here = {}
+            for value in env.values():
+                for at, base, path, _, _, clean in value if len(value) == 1 else ():
+                    if (
+                        base[:2] == ("param", self.unit.id)
+                        and len(path) == 1
+                        and not at
+                    ):
+                        place = base[2], path[0]
+                        here[place] = here.get(place, NOTHING) | clean
+            found = (
+                here
+                if not number
+                else {
+                    place: labels & here[place]
+                    for place, labels in found.items()
+                    if place in here
+                }
+            )
+        for place, labels in found.items():
+            if labels:
+                table[(place, *result) if result else place] = labels
 
     @staticmethod
     def common(values, base):
@@ -651,6 +685,8 @@ class Body:
                 return
             for index, item in (*enumerate(node.args), *node.named.items()):
                 self.label(item, self.tested(number, index, holds))
+                for key, inner in self.fields(item):
+                    self.label(inner, self.tested(number, (index, key), holds))
             if isinstance(node.func, Attr):
                 self.label(node.func.base, self.tested(number, -1, holds))
         elif isinstance(node, Attr) and node.name in HOSTS:
@@ -662,6 +698,12 @@ class Body:
             for source in self.derived.get(node.name, ()):
                 if isinstance(source, Call):
                     self.assume(source, holds)
+
+    def fields(self, node):
+        """(name, value) of the variables in an object that is written in a call."""
+        for key, item in node.pairs if isinstance(node, Table) else ():
+            if isinstance(key, Const) and self.key(item):
+                yield str(key.value), item
 
     def hosted(self, node):
         """The host in an address is empty, or one that is known."""
@@ -834,6 +876,10 @@ class Body:
 
     def fill(self, node, path, value, base):
         """Something was put into an object."""
+        if self.builder.language != "python":
+            names = {path[0], node.name if isinstance(node, Attr) else ""}
+            if names & BEHIND_HOST:
+                return  # it does not change where an address leads
         found = self.key(node)
         if found is not None and self.env is not None:
             name, inner = found

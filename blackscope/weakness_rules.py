@@ -116,6 +116,13 @@ class Rules:
     proofs: dict = field(default_factory=dict)
     # {name of a call: what the function gets that it is given, by position}
     hands: dict = field(default_factory=dict)
+    # Methods whose result can hold their arguments. If it is empty, all can. Functions
+    # of a library always can, but a method of an object that a call made, such as
+    # client.get(x), or of an unknown one, only if it is listed here.
+    passes: frozenset = frozenset()
+    # proves(name of a function of the project, "test" or "done", results): the rules
+    # that a check settles by its name alone, such as isPrivateAddress.
+    proves: object = None
 
 
 # A detector can add to the rules of the engine without a flow of its own. It has a dict

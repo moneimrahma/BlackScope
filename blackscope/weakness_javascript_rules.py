@@ -13,6 +13,7 @@ from .weakness_rules import HOST, START, WHOLE, Clean, Guard, Rules, Sink, Sourc
 
 QUERY = Source("Input: part of the address of the request", "query")
 PATH_PART = Source("Input: part of the path of the request", "path")
+PLACE = Source("Input: path of the address of the request", "place")
 BODY = Source("Input: body of the request", "body")
 FIELD = Source("Input: field of a form", "field")
 HEADER = Source("Input: header of the request", "header")
@@ -25,7 +26,7 @@ MESSAGE = Source("Input: message of a visitor over a socket", "body")
 BROWSER = "browser"
 ADDRESS = Source("Input: part of the address of the page", BROWSER)
 POSTED = Source("Input: message of another window", BROWSER)
-SERVER = ("body", "field", "query", "path", "header", "cookie", "file", "input")
+SERVER = tuple("body field query path place header cookie file input".split())
 # Query texts and bodies can hold objects such as {"$ne": null}. A path part cannot.
 OBJECTS = ("body", "query", "input")
 
@@ -154,7 +155,7 @@ SOURCES = {
     "node.request.signedCookies": COOKIE,
     "node.request.url": QUERY,
     "node.request.originalUrl": QUERY,
-    "node.request.path": PATH_PART,
+    "node.request.path": PLACE,
     "node.request.file.originalname": FILE,
     "node.request.files": FILE,
     "node.request.file()": FILE,
@@ -168,7 +169,7 @@ SOURCES = {
     "fetch.url.searchParams": QUERY,
     "fetch.url.search": QUERY,
     "fetch.url.query": QUERY,
-    "fetch.url.pathname": PATH_PART,
+    "fetch.url.pathname": PLACE,
     "fetch.url.hash": QUERY,
     "next.props.params": PATH_PART,
     "next.props.searchParams": QUERY,
@@ -186,7 +187,7 @@ SOURCES = {
     "hono.request.formData()": FIELD,
     "hono.request.valid()": BODY,
     "hono.request.url": QUERY,
-    "hono.request.path": PATH_PART,
+    "hono.request.path": PLACE,
     "hono/cookie.getCookie()": COOKIE,
     "koa.context.query": QUERY,
     "koa.context.querystring": QUERY,
@@ -194,7 +195,7 @@ SOURCES = {
     "koa.context.headers": HEADER,
     "koa.context.get()": HEADER,
     "koa.context.url": QUERY,
-    "koa.context.path": PATH_PART,
+    "koa.context.path": PLACE,
     "koa.request.body": BODY,
     "koa.request.query": QUERY,
     "koa.request.headers": HEADER,
@@ -395,6 +396,7 @@ KINDS = {
     "mongoclient.db()": "mongodatabase",
     "mongodb.Db()": "mongodatabase",
     "mongodatabase.collection()": "mongo",
+    "mongodatabase.db()": "mongodatabase",
     "mongoose.connection.collection()": "mongo",
     "mongoose.connection.db": "mongodatabase",
     # Supabase
@@ -535,9 +537,13 @@ SINKS = {
     ),
     # Document databases
     **{
-        f"mongo.{name}": operators(f"mongodb.{name}", 0, "0.*", "0.$or.*", "0.$and.*")
+        f"mongo.{name}": (
+            *operators(f"mongodb.{name}", 0, "0.*", "0.$or.*", "0.$and.*"),
+            *code(f"mongodb.{name}", "0.$where"),
+        )
         for name in MONGO
     },
+    "mongo.aggregate": operators("mongodb.aggregate", 0),
     # Shell
     "child_process.exec": shell("child_process.exec"),
     "child_process.execSync": shell("child_process.execSync"),
@@ -567,6 +573,7 @@ SINKS = {
     "vm.Script": code("vm.Script"),
     "vm.compileFunction": code("vm.compileFunction"),
     "vm2box.run": code("vm2.run"),
+    "mathjs.eval": code("mathjs.eval"),
     "ejs.render": code("ejs.render", what=TEMPLATE),
     "ejs.compile": code("ejs.compile", what=TEMPLATE),
     "pug.render": code("pug.render", what=TEMPLATE),
@@ -699,7 +706,6 @@ SINKS = {
     "next.router.replace": sent("next.router.replace", framework="nextjs"),
     "location.assign": sent("location.assign"),
     "location.replace": sent("location.replace"),
-    "window.open": sent("window.open"),
     # Loaders
     "node-serialize.unserialize": (
         Sink("unsafe-deserialization", (0,), LOADED, "node-serialize.unserialize"),
