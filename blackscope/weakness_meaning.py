@@ -123,6 +123,7 @@ class In(Meaning):
     drop: frozenset = frozenset()
     label: str = ""
     form: bool = False
+    base: object = None
 
     @property
     def last(self):
@@ -631,14 +632,13 @@ class Reader:
         return several("any", found)
 
     def sent(self, base, name, line, frame):
-        if name in ("length", "size") or not base.allows(name):
+        if name == "length" or not base.allows(name):
             return None
         if models.protects(name) == models.SECRET:
             self.touched.add((base.file, base.line))
-        if name in METHODS and frame is not None:
-            return Of(base, name, line)
         return replace(
             base,
+            base=base,
             path=(*base.path, name),
             allow=None,
             drop=frozenset(),
@@ -759,6 +759,13 @@ class Reader:
             some = [self.call(i, args, named, file, line) for i in what.items[:6]]
             return several("any", some)
         plain = Res(what, args, named, file, line)
+        if isinstance(what, In):
+            # What looked like an entry is a method: body.items() or body.get("role")
+            if what.base is None:
+                return None
+            what = Of(what.base, what.path[-1], what.line)
+            found = self.method(what, plain, file, line)
+            return found if found is not None else plain
         if isinstance(what, Fun):
             return self.returned(what, args, named)
         if isinstance(what, Cls):
@@ -938,9 +945,7 @@ class Reader:
             if name in SAME or name in ("dict", "model_dump", "to_dict", "items", "entries",
                                         "values", "replace", "split", "concat", "format"):
                 return self.dumped(base, plain) if "du" in name or name == "dict" else base
-            if name in ONE_OF:
-                return self.item(base)
-            return None
+            return self.item(base) if name in ONE_OF else None
         if isinstance(base, Inst) and name in ("dict", "model_dump", "to_dict"):
             return base.given
         if isinstance(base, Many) and base.kind == "list":
@@ -1527,13 +1532,3 @@ def split(text):
 def replace_class(model, cls):
     model.cls = cls
     return model
-
-
-# Names on a value of the request that are methods and not entries.
-METHODS = frozenset(
-    "get getAll getlist map filter forEach reduce find some every includes push pop slice "
-    "split trim toString toLowerCase toUpperCase replace join concat keys values items "
-    "entries has dict model_dump copy strip lower upper then catch save read arrayBuffer "
-    "stream text json parse sort flat flatMap startswith endswith startsWith endsWith "
-    "update to_dict indexOf match test toFixed format encode decode at reverse".split()
-)

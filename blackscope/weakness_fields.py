@@ -10,7 +10,7 @@ nothing. What this cannot see is not reported.
 """
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, replace
 
 from . import weakness_code, weakness_models, weakness_uploads, weakness_values
 from .weakness import CHECK, FOUND, Step, Weakness
@@ -156,7 +156,8 @@ class Context:
     framework: str | None = None
     path: str = ""
     steps: tuple = ()
-    schema: object = None
+    schema: object = None  # names that a schema in front of the handler allows
+    shown: object = None  # names that a response model lets out, or UNKNOWN_SCHEMA
     label: str = ""
 
     def but(self, **changes):
@@ -226,11 +227,19 @@ class Judge:
                 frame = Frame(path)
                 for does in body.does:
                     if does.kind == "set":
-                        self.sets_body(does, body)
+                        self.sets_body(does, frame)
                     elif does.kind == "call":
+                        self.sets_body(does, frame)
                         self.registers(path, does, frame, body)
 
-    def sets_body(self, does, body):
+    def sets_body(self, does, frame):
+        if does.kind == "call":
+            # formData.set("userId", session.user.id)
+            what, args = does.value[1], does.value[2]
+            if what and what[0] == "attr" and what[2] == "set" and len(args) == 2:
+                if args[0] and args[0][0] == "lit" and one(self.reader.read(what[1], frame), In):
+                    self.set_before.add(str(args[0][1]))
+            return
         value = does.value
         while value and value[0] == "obj" and value[1] and value[1][0][0] is None:
             value = value[1][0][1]
@@ -279,10 +288,52 @@ class Judge:
             return
         if not isinstance(pattern, str):
             return
-        for item in flat[-1:]:
-            function = self.function(item)
+        context.schema = self.schema_of(args, frame)
+        for item in args[-1:]:
+            function = self.handler(item, path, frame)
             if function is not None:
                 self.merge(self.handlers, (function.file, function.body.number), context, path)
+
+    def schema_of(self, args, frame):
+        """The names that validate(schema) in front of a handler lets through."""
+        found = None
+        for arg in args[1:-1]:
+            if not arg or arg[0] != "call" or not VALIDATES.search(self.called(self.reader.read(arg[1], frame))):
+                continue
+            for inner in arg[2]:
+                shape = self.reader.shape(self.reader.read(inner, frame))
+                if shape:
+                    found = {**(found or {}), **shape}
+        if found and set(found) <= {"body", "query", "params", "headers"}:
+            return None
+        return found
+
+    def handler(self, value, path, frame, level=0):
+        """The function behind the last argument of a route.
+
+        A wrapper such as asyncHandler(async (req, res) => ...) is looked through, also
+        where the handler was made in another file.
+        """
+        if value is None or level > 6:
+            return None
+        if value[0] == "func":
+            return Fun(path, self.values[path].bodies[value[1]], frame)
+        if value[0] == "call":
+            inner = [self.handler(a, path, frame, level + 1) for a in value[2]]
+            return next((f for f in reversed(inner) if f is not None), None)
+        if value[0] == "list" and value[1]:
+            return self.handler(value[1][-1], path, frame, level + 1)
+        if value[0] in ("name", "attr"):
+            names = []
+            while value and value[0] == "attr":
+                names.append(value[2])
+                value = value[1]
+            if value and value[0] == "name":
+                target = self.project.resolve(path, ".".join([value[1], *reversed(names)]))
+                here = target and target.path and self.values.get(target.path)
+                if here and (raw := here.names.get(target.name)) and raw[0] in ("func", "call"):
+                    return self.handler(raw, target.path, self.reader.module(target.path), level + 1)
+        return self.function(self.reader.read(value, frame)) if not value or value[0] != "attr" else None
 
     def function(self, meaning):
         """The function behind a handler, also when a wrapper such as asyncHandler holds it."""
@@ -303,6 +354,7 @@ class Judge:
             context.admin = context.admin and old.admin
             context.signed = context.signed and old.signed
             context.checked = context.checked and old.checked
+            context.schema = context.schema or old.schema
         if path is not None:
             context.steps = (path,)
         where[key] = context
@@ -383,6 +435,7 @@ class Judge:
                 self.marked(path, frame, key, name, kind, body, line, owner)
         if python and routed:
             context.framework = self.python_framework(path)
+            context.shown = self.response_model(path, body, marks)
             for default in body.defaults.values():
                 text = self.called(reader.read(default, Frame(path)))
                 context.admin = context.admin or bool(ADMIN.search(text))
@@ -394,6 +447,29 @@ class Judge:
             if module is not None and name in repr(getattr(module, "imported", ""))[:20000]:
                 return "django" if name == "rest_framework" else name
         return None
+
+    def response_model(self, path, body, marks):
+        """The names that response_model=... or the return type lets out in FastAPI."""
+        given = [m.named["response_model"] for m in marks if isinstance(m, Res) and "response_model" in m.named]
+        if given:
+            if given[0] is None or not isinstance(given[0], Lit):
+                found = [i for i in leaves(given[0]) if hasattr(i, "kind") or isinstance(i, Kept)]
+                found = found or [None]
+            else:
+                return None
+        elif body.returns and body.returns.rpartition(".")[2] not in PLAIN_RETURNS:
+            found = [self.reader.class_named(body.returns, path)]
+            if found[0] is None:
+                return None
+        else:
+            return None
+        shown = {}
+        for item in found:
+            if item is None:
+                return UNKNOWN_SCHEMA
+            shape = item.model.fields if isinstance(item, Kept) else self.reader.class_shape(item)
+            shown.update(dict.fromkeys(shape))
+        return shown
 
     def typed(self, path, frame, key, name, kind, body, line):
         """A FastAPI parameter. A class with fields is a schema for the body."""
@@ -547,9 +623,8 @@ class Judge:
                 given = (base,)
             elif name in ("mutation", "query", "action", "handler", "subscription"):
                 given, around = self.procedure(base, name, call, context)
-            elif name in ROUTE_CALLS and len(call.args) > 1:
-                key = function.file, function.body.number
-                registered = self.handlers.get(key)
+            else:
+                registered = self.handlers.get((function.file, function.body.number))
                 if registered is not None:
                     outer = self.files.get(call.file, Context())
                     around = registered.but(
@@ -813,13 +888,14 @@ class Judge:
             return
         last = whole.path[-1] if whole.path else ""
         if last and last not in ("[]", "data", "body", "formData", "values", "payload", "input"):
-            named = weakness_models.simple(last)
-            if named or protects(last):
+            if weakness_models.simple(last) or protects(last) not in (None, OWNER):
                 return
         reasons = {}
         for entry in model.fields.values():
             name = entry.name
             if name in taken or not whole.allows(name) or name in self.set_before:
+                continue
+            if context.schema is not None and name not in context.schema:
                 continue
             why = entry.protected
             if why in (ROLE, PLAN, STATE, MONEY, OWNER) and not self.kept_out(whole, name, guards):
@@ -832,15 +908,16 @@ class Judge:
         if MONEY in reasons and SHOPS.fullmatch(words(model.name)):
             strong += reasons[MONEY]
         strong += [n for n in reasons.get(STATE, ()) if n != "status"]
-        named = isinstance(whole.allow, dict)
-        if strong and not named and whole.allow != UNKNOWN_SCHEMA and not context.checked:
+        named = isinstance(whole.allow, dict) or context.schema is not None
+        loose = context.checked and context.schema is None
+        if strong and whole.allow != UNKNOWN_SCHEMA and not loose:
             certainty, what, question = FOUND, WHOLE, None
         elif strong or reasons.get(OWNER) and op == "create" and not named:
             if named and not strong:
                 return
             certainty, what, question = CHECK, WHOLE, WHOLE_QUESTION
             strong = strong or reasons[OWNER]
-            if whole.allow == UNKNOWN_SCHEMA or context.checked:
+            if whole.allow == UNKNOWN_SCHEMA or loose:
                 return
         elif not model.fields and not named and whole.allow is None and not context.checked:
             certainty, what, question, strong = CHECK, WHOLE_OPEN, WHOLE_QUESTION, []
@@ -894,7 +971,11 @@ class Judge:
         first = sent[0]
         text = words(name)
         certainty = FOUND
+        if context.schema is not None and first.path[-1:] and first.path[-1] in context.schema:
+            first = self.limited(first, context.schema[first.path[-1]])
         if why == ROLE:
+            if re.fullmatch(r"(?:scope|permission|group)s?", text) and not PEOPLE_MODELS.fullmatch(words(model.name)):
+                return
             allowed = self.allowed(first)
             if allowed is not None and not any(ADMIN_VALUE.fullmatch(v) for v in allowed):
                 return
@@ -934,6 +1015,10 @@ class Judge:
             subject=f"{model.name}.{name}",
             cwe=602 if why == MONEY else 915,
         )
+
+    @staticmethod
+    def limited(sent, values):
+        return replace(sent, allow=values) if isinstance(values, tuple) else sent
 
     @staticmethod
     def from_payment(fields):
@@ -1082,6 +1167,12 @@ class Judge:
     def returned(self, value, path, line, context, api):
         """An answer to a visitor."""
         for rec, names, single in self.secrets(value):
+            if context.shown == UNKNOWN_SCHEMA:
+                continue
+            if context.shown is not None and not single:
+                names = [n for n in names if n in context.shown]
+                if not names:
+                    continue
             strong = [n for n in names if NEVER_SHOWN.fullmatch(words(n))]
             certainty = FOUND if strong and not (rec.made and rec.model.source == "django") else CHECK
             if not strong and (single or not PEOPLE_MODELS.fullmatch(words(rec.model.name))):
@@ -1170,6 +1261,7 @@ def whole_schema(sent):
     return sent.allow == UNKNOWN_SCHEMA
 
 
+PLAIN_RETURNS = frozenset(("dict", "Any", "Response", "None", "list", "str", "Dict", "JSONResponse"))
 GATES = frozenset(
     "require requires ensure assert check verify must only is has can authorize restrict "
     "protect enforce validate guard permission permissions".split()

@@ -1,12 +1,326 @@
-"""Find uploads that keep their own name or type in a served folder, or have no limit."""
+"""Find uploads that keep their own name in a served folder, or that have no size limit.
+
+A visitor chooses the name of a file, and with it what a browser does with it later: a
+file that ends in .html runs its scripts on the site that serves it. A declared type such
+as image/png is chosen by the visitor as well. weakness_fields calls look() for each call
+of the project and finish() at the end.
+"""
+
+import re
+
+from .weakness import CHECK, FOUND
+from .weakness_meaning import (
+    Fun,
+    In,
+    Kept,
+    Lit,
+    Many,
+    Obj,
+    Of,
+    Res,
+    Test,
+    Without,
+    dotted,
+)
+
+KEEPS = "An uploaded file keeps the name that the visitor gave it, in a folder that is served"
+KEEPS_CHECK = "An uploaded file keeps the name or the ending that the visitor gave it"
+TYPE_ONLY = (
+    "Only the declared type of an upload is checked, but its name decides how it is served"
+)
+UNLIMITED = "An upload has no size limit"
+KEEPS_QUESTION = "Can a visitor open this file in a browser, and which endings are allowed?"
+LIMIT_QUESTION = "Does something in front of the app limit the size of this upload?"
+NAMES = frozenset(("name", "filename", "originalname", "originalFilename", "newFilename"))
+TYPES = frozenset(("type", "mimetype", "content_type", "contentType", "mime_type"))
+SIZES = frozenset(("size", "file_size", "tell", "content_length"))
+SERVED = re.compile(r"(?i)(?:^|[/\\ ])(?:public|static|www|wwwroot|htdocs|media)(?:$|[/\\ ])")
+WRITES = {
+    # last names of the call: (position of the path, api)
+    "writeFile": (0, "fs.writeFile"),
+    "writeFileSync": (0, "fs.writeFile"),
+    "createWriteStream": (0, "fs.createWriteStream"),
+    "copyFile": (1, "fs.copyFile"),
+    "copyFileSync": (1, "fs.copyFile"),
+    "rename": (1, "fs.rename"),
+    "renameSync": (1, "fs.rename"),
+    "mv": (0, "express-fileupload.mv"),
+    "save": (0, "file.save"),
+    "open": (0, "open"),
+    "write_bytes": (0, "pathlib.write_bytes"),
+}
+MAX_PARTS = 300
+
+
+def inside(meaning):
+    """Everything in a value, also what went through calls and tests."""
+    waiting, found = [meaning], []
+    while waiting and len(found) < MAX_PARTS:
+        item = waiting.pop()
+        if item is None:
+            continue
+        found.append(item)
+        if isinstance(item, (Many, Test)):
+            waiting += item.items
+        elif isinstance(item, Obj):
+            waiting += [value for _, value in item.pairs]
+        elif isinstance(item, Res):
+            waiting += [item.what, *item.args, *item.named.values()]
+        elif isinstance(item, (Of, Without)):
+            waiting.append(item.base)
+    return found
+
+
+def is_file(sent):
+    return isinstance(sent, In) and (sent.kind == "file" or sent.kind == "body")
+
+
+def named(meaning):
+    """The input that is the name of an uploaded file, if the value is made from it."""
+    for item in inside(meaning):
+        if is_file(item) and item.path and item.path[-1] in NAMES:
+            if item.kind == "file" or len(item.path) > 1:
+                return item
+    return None
 
 
 class Uploads:
     def __init__(self, judge):
         self.judge = judge
+        self.folders = set()  # served, as the last part of their path
+        self.limited = self.any_limit = False
+        self.waiting, self.seen = [], set()
+        self.no_files = set()  # places of multer() that is used for text fields only
+        for path, values in judge.values.items():
+            if judge.project.is_test(path):
+                continue
+            for name in ("MAX_CONTENT_LENGTH", "DATA_UPLOAD_MAX_MEMORY_SIZE"):
+                if name in values.names or any(name in c.fields for c in values.classes.values()):
+                    self.limited = True
+            for body in values.bodies:
+                for does in body.does:
+                    if does.kind == "set" and does.name in ("MAX_CONTENT_LENGTH", "max_content_length"):
+                        self.limited = True
+
+    # One call
 
     def look(self, call, what, text, guards, context):
-        pass
+        last = what.name if isinstance(what, Of) else text.rpartition(".")[2]
+        if isinstance(what, In) and what.path:
+            last = what.path[-1]  # file.save(...) and file.mv(...)
+        if last == "static" and call.args and "express" in text or last in ("serveStatic", "StaticFiles"):
+            self.serves(call)
+        elif last == "none" and isinstance(what, Of) and isinstance(what.base, Res):
+            self.no_files.add((what.base.file, what.base.line))
+        elif text == "multer" or text.endswith("multer.default"):
+            options = call.args[0] if call.args else Obj(())
+            self.waiting.append((self.multer, call, options, context))
+        elif last in ("FileInterceptor", "FilesInterceptor", "FileFieldsInterceptor", "AnyFilesInterceptor"):
+            options = next((a for a in call.args if isinstance(a, Obj)), None)
+            if options is not None:
+                self.waiting.append((self.multer, call, options, context))
+        elif text in ("express-fileupload", "fileUpload"):
+            options = call.args[0] if call.args else Obj(())
+            if isinstance(options, Obj) and not self.has_limit(options):
+                self.waiting.append((self.unlimited, call, "express-fileupload", context))
+        elif last in WRITES:
+            self.writes(call, what, last, guards, context)
+
+    def serves(self, call):
+        for item in inside(Many("list", (*call.args, *call.named.values()))):
+            if isinstance(item, Lit) and isinstance(item.value, str):
+                name = item.value.rstrip("/").rpartition("/")[2]
+                if name and name not in (".", ".."):
+                    self.folders.add(name.lower())
+
+    def is_served(self, meaning):
+        for item in inside(meaning):
+            if isinstance(item, Lit) and isinstance(item.value, str):
+                parts = {p.lower() for p in re.split(r"[/\\]", item.value) if p}
+                if parts & self.folders or SERVED.search(item.value):
+                    return True
+        return False
+
+    # Multer
+
+    @staticmethod
+    def has_limit(options):
+        """Whether a size is limited, or the options cannot be seen in full."""
+        for key, value in options.pairs:
+            if key is None or key == "*":
+                return True
+            if key == "limits":
+                return not isinstance(value, Obj) or any(k in (None, "fileSize") for k, _ in value.pairs)
+        return False
+
+    def multer(self, call, options, context):
+        if (call.file, call.line) in self.no_files:
+            return
+        entries = dict(p for p in options.pairs if p[0]) if isinstance(options, Obj) else None
+        if entries is None:
+            return
+        storage = entries.get("storage")
+        text = dotted(storage) or ""
+        disk = text.endswith("diskStorage")
+        if storage is not None and not disk and not text.endswith("memoryStorage"):
+            return  # Such a storage has limits of its own.
+        kept = served = False
+        if disk and isinstance(storage, Res) and storage.args and isinstance(storage.args[0], Obj):
+            made = dict(p for p in storage.args[0].pairs if p[0])
+            kept = self.keeps(made.get("filename"))
+            served = self.is_served(self.answers(made.get("destination")))
+            if "destination" not in made:
+                kept = False  # The folder for temporary files
+        filtered = "fileFilter" in entries or any(k is None for k, _ in options.pairs)
+        limited = self.has_limit(options)
+        if kept and not filtered:
+            certainty = FOUND if served else CHECK
+            what = KEEPS if served else KEEPS_CHECK
+            self.add(call, certainty, what, KEEPS_QUESTION, "multer", context, 434, not limited)
+        elif kept and served and self.type_only(entries.get("fileFilter")):
+            self.add(call, CHECK, TYPE_ONLY, KEEPS_QUESTION, "multer", context, 434, not limited)
+        elif not limited:
+            self.unlimited(call, "multer", context)
+
+    def called_back(self, function):
+        """What a callback such as filename(req, file, cb) gives to cb or returns."""
+        if not isinstance(function, Fun):
+            return function
+        reader = self.judge.reader
+        sent = In("file", function.file, function.body.line)
+        frame = reader.enter(function, (None, sent), {})
+        found = []
+        for does in function.body.does:
+            if does.kind == "return":
+                found.append(reader.read(does.value, frame))
+            elif does.kind == "call" and does.value[1] and does.value[1][0] == "param":
+                found += [reader.read(a, frame) for a in does.value[2]]
+        return Many("list", tuple(found))
+
+    def answers(self, value):
+        return self.called_back(value)
+
+    def keeps(self, function):
+        """Whether the name of the stored file is made from the name that was sent."""
+        return named(self.called_back(function)) is not None
+
+    def type_only(self, function):
+        """Whether a filter looks at the declared type and never at the name."""
+        if not isinstance(function, Fun):
+            return False
+        reader = self.judge.reader
+        sent = In("file", function.file, function.body.line)
+        frame = reader.enter(function, (None, sent), {})
+        seen = set()
+        for does in function.body.does:
+            values = [t for t, _ in does.guards] + [does.value]
+            for value in values:
+                for item in inside(reader.read(value, frame)):
+                    if isinstance(item, In):
+                        seen.update(item.path)
+                    elif isinstance(item, Of) and isinstance(item.base, In) and item.base.path:
+                        seen.add(item.base.path[-1])
+        return bool(seen & TYPES) and not seen & NAMES
+
+    def unlimited(self, call, api, context):
+        self.add(call, FOUND, UNLIMITED, None, f"{api}.limits" if "." not in api else api, context, 400)
+
+    # Files that the code writes itself
+
+    def writes(self, call, what, last, guards, context):
+        position, api = WRITES[last]
+        if len(call.args) <= position:
+            return
+        target = call.args[position]
+        sent = named(target)
+        if sent is None:
+            return
+        if last == "open":
+            mode = call.args[1] if len(call.args) > 1 else call.named.get("mode")
+            if not isinstance(mode, Lit) or not isinstance(mode.value, str) or "r" in mode.value:
+                return
+        if last == "save" and isinstance(what, Of) and isinstance(what.base, Kept):
+            return
+        root = sent.path[:-1]
+        checked = self.checks(guards, root)
+        if "all" in checked or "name" in checked:
+            return
+        served = self.is_served(target)
+        no_limit = not self.limited and "size" not in checked
+        if "type" in checked:
+            if served:
+                self.add(call, CHECK, TYPE_ONLY, KEEPS_QUESTION, api, context, 434, no_limit, sent)
+        elif served:
+            self.add(call, FOUND, KEEPS, None, api, context, 434, no_limit, sent)
+        else:
+            self.add(call, CHECK, KEEPS_CHECK, KEEPS_QUESTION, api, context, 434, no_limit, sent)
+
+    def checks(self, guards, root):
+        """Which properties of the file were tested before: name, type, size or all."""
+        found = set()
+        for test, _ in guards:
+            waiting = [test]
+            while waiting:
+                item = waiting.pop()
+                if isinstance(item, Many):
+                    waiting += item.items
+                elif isinstance(item, Test):
+                    if item.operator in ("not", "and", "or", "??"):
+                        waiting += [i for i in item.items if not isinstance(i, In)]
+                        continue
+                    left, right = (*item.items, None)[:2]
+                    if isinstance(right, Lit) and right.value in ("", None):
+                        continue
+                    if isinstance(left, Lit) and (left.value == "." or isinstance(right, In)):
+                        continue
+                    found |= self.mentions(item, root)
+                elif isinstance(item, Res):
+                    some = self.mentions(item, root)
+                    whole = any(isinstance(a, In) and a.path == root for a in item.args)
+                    found |= {"all"} if whole else some
+                elif isinstance(item, In) and item.path[: len(root)] == root and item.path[-1:]:
+                    if item.path[-1] in SIZES:
+                        found.add("size")
+        return found
+
+    @staticmethod
+    def mentions(meaning, root):
+        found = set()
+        for item in inside(meaning):
+            if isinstance(item, In) and item.path[: len(root)] == root and len(item.path) > len(root):
+                name = item.path[len(root)]
+                if name in NAMES:
+                    found.add("name")
+                elif name in TYPES:
+                    found.add("type")
+                elif name in SIZES:
+                    found.add("size")
+        return found
+
+    # Results
+
+    def add(self, call, certainty, what, question, api, context, cwe, no_limit=False, sent=None):
+        key = call.file, call.line
+        if key in self.seen:
+            return
+        self.seen.add(key)
+        self.judge.add(
+            "unsafe-upload",
+            call.file,
+            call.line,
+            certainty,
+            what,
+            api,
+            context,
+            origin=sent,
+            end="Stored on the server",
+            question=question if certainty == CHECK else None,
+            note="No size limit was seen either." if no_limit else None,
+            cwe=cwe,
+        )
 
     def finish(self):
-        pass
+        for job, call, given, context in self.waiting:
+            job(call, given, context)
+
+

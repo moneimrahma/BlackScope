@@ -234,7 +234,7 @@ def prisma(path, text):
         for entry in model.fields.values():
             if entry.relation not in known:
                 entry.relation = None  # An enum
-            elif entry.protected != SECRET:
+            else:
                 entry.protected = None  # Another record, set by its own field
     return result
 

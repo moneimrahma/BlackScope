@@ -235,7 +235,7 @@ class Lowering:
         for position, (parameter, default) in enumerate(node.parameters):
             kind = None
             if isinstance(default, Typed):
-                kind, default = self.type(default.type), default.value
+                kind, default = self.annotated(default.type, default.value)
             body.parameters.append((parameter, kind))
             if default is not None:
                 body.defaults[position] = self.read(default, state, outer)
@@ -253,6 +253,16 @@ class Lowering:
                 body.server = True
         self.block(node.body, inside, body)
         return ("func", body.number)
+
+    def annotated(self, node, default):
+        """Annotated[User, Depends(current_user)] says what a default says elsewhere."""
+        while isinstance(node, Either) and len(node.items) == 1:
+            node = node.items[0]
+        if isinstance(node, Index) and (code.dotted(node.base) or "").endswith("Annotated"):
+            parts = node.key.items if isinstance(node.key, Group) else [node.key]
+            calls = [p for p in parts[1:] if isinstance(p, Call)]
+            return self.type(parts[0]), default if default is not None or not calls else calls[0]
+        return self.type(node), default
 
     def type(self, node):
         """The name of a type: Optional[User], User | None and list[User] are User."""
