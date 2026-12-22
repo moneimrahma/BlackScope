@@ -622,7 +622,7 @@ class Lowering:
                 part = self.item(value)
                 if value and value[0] == "list" and position < len(value[1]):
                     part = value[1][position]
-                elif value and value[0] == "item":
+                elif value and value[0] in ("item", "call"):
                     part = self.made(
                         ("attr", value, str(position), self.line), (value,)
                     )

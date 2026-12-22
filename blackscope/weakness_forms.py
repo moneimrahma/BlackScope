@@ -108,11 +108,14 @@ class Forms:
             self.written.setdefault(key, []).append(around)
 
     def judge_class(self, path, kind, meta, context):
-        model = (
-            self.judge.reader.named(path, meta.fields["model"][1])
-            if meta.fields["model"]
-            else None
-        )
+        name = meta.fields["model"]
+        names = []
+        while name and name[0] == "attr":
+            names.append(name[2])
+            name = name[1]
+        if not name or name[0] != "name":
+            return  # get_user_model() and the like
+        model = self.judge.reader.named(path, ".".join([name[1], *reversed(names)]))
         if not isinstance(model, Kept):
             return
         model = model.model
@@ -123,7 +126,7 @@ class Forms:
         extra = dict(p for p in (meta.fields.get("extra_kwargs") or (0, ()))[1] if p[0])
         fixed = set(texts(meta.fields.get("read_only_fields")))
         key = path, kind.name
-        form = any(b.endswith("ModelForm") for b in kind.bases)
+        form = any(b.endswith("Form") for b in kind.bases)
         secret, roles, owners = [], [], []
         for name in names:
             entry = model.find(name)

@@ -23,7 +23,10 @@ from .weakness_meaning import (
     within,
 )
 
-KEEPS = "An uploaded file keeps the name that the visitor gave it, in a folder that is served"
+KEEPS = (
+    "An uploaded file keeps the name or the ending that the visitor gave it, "
+    "in a folder that is served"
+)
 KEEPS_CHECK = "An uploaded file keeps the name or the ending that the visitor gave it"
 TYPE_ONLY = "Only the declared type of an upload is checked, but its name decides how it is served"
 UNLIMITED = "An upload has no size limit"

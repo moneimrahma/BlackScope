@@ -129,7 +129,8 @@ class In(Meaning):
 
     @property
     def last(self):
-        return next((p for p in reversed(self.path) if p != "[]"), self.label)
+        named = (p for p in reversed(self.path) if p != "[]" and not p.isdigit())
+        return next(named, self.label)
 
     def allows(self, name):
         if name in self.drop:
@@ -1232,6 +1233,12 @@ class Reader:
 
     def on_record(self, base, name, plain):
         args = plain.args
+        if (own := self.own_method(base, name)) is not None:
+            found = self.returned(own, args, plain.named)
+            for item in within(found):
+                if isinstance(item, Of) and item.name in ("__table__", "__mapper__"):
+                    return replace(base, plain=True)  # Goes over all columns
+            return found
         if name in ("lean", "toObject", "to_dict", "toJSON"):
             return replace(
                 base,
@@ -1248,6 +1255,19 @@ class Reader:
         if name == "validate_password":
             return None
         return None
+
+    def own_method(self, base, name):
+        """A method such as to_dict() that the class of a record in Python has itself."""
+        here = self.values.get(base.model.path)
+        kind = here.classes.get(base.model.name) if here else None
+        if (
+            kind is None
+            or name not in kind.methods
+            or not base.model.path.endswith(".py")
+        ):
+            return None
+        body = here.bodies[kind.methods[name]]
+        return Fun(base.model.path, body, self.module(base.model.path), base)
 
     def mongoose_select(self, base, args):
         text = " ".join(

@@ -1613,6 +1613,8 @@ class Judge:
         for value in (*call.args, *(v for k, v in call.named.items() if k)):
             plain = []
             for rec, names, single in self.secrets(value):
+                if path.endswith(".py") and not single and not rec.plain:
+                    continue  # print(user) shows what __str__ gives, not the fields.
                 strong = [n for n in names if NEVER_SHOWN.fullmatch(words(n))]
                 if strong or single:
                     shown = ", ".join(sorted(strong or names)[:4])

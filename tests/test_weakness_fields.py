@@ -699,6 +699,61 @@ class Flask(Case):
             (EXPOSED, "found", 29),
         )
 
+    def test_parts_of_a_returned_tuple(self):
+        self.found(
+            self.BASE,
+            "app.py",
+            """
+            from flask import Flask, jsonify
+            from models import User
+            app = Flask(__name__)
+
+            def both(key):
+                return User.query.get(key), "ready"
+
+            @app.get("/state/<int:key>")
+            def state(key):
+                user, text = both(key)
+                return jsonify(text)
+
+            @app.get("/users/<int:key>")
+            def show(key):
+                user, text = both(key)
+                return jsonify(user.hashed_password)
+            """,
+            (EXPOSED, "found", 16),
+        )
+
+    def test_own_methods_of_a_model(self):
+        for body, expected in (
+            ('return {"id": self.id, "email": self.email}', ()),
+            (
+                'return {"id": self.id, "hash": self.hashed_password}',
+                ((EXPOSED, "found", 8),),
+            ),
+            (
+                "return {c.name: getattr(self, c.name) for c in self.__table__.columns}",
+                ((EXPOSED, "found", 8),),
+            ),
+        ):
+            with self.subTest(body):
+                method = f"\n    def to_dict(self):\n        {body}\n"
+                self.found(
+                    {"models.py": SQLALCHEMY + method},
+                    "app.py",
+                    """
+                    from flask import Flask, jsonify
+                    from models import User
+                    app = Flask(__name__)
+                    @app.get("/users/<int:key>")
+                    def show(key):
+                        user = User.query.get(key)
+                        print(user)
+                        return jsonify(user.to_dict())
+                    """,
+                    *expected,
+                )
+
     def test_named_fields_are_silent(self):
         self.found(
             self.BASE,
@@ -1026,6 +1081,21 @@ class Django(Case):
             (DECIDES, "check", 25),
         )
 
+    def test_forms_show_nothing(self):
+        self.found(
+            self.BASE,
+            "shop/forms.py",
+            """
+            from django.contrib.auth.forms import UserChangeForm
+            from .models import Member
+
+            class ChangeMember(UserChangeForm):
+                class Meta(UserChangeForm.Meta):
+                    model = Member
+                    fields = ("nickname", "password", "is_staff")
+            """,
+        )
+
     def test_views_of_administrators_are_silent(self):
         base = {
             **self.BASE,
@@ -1276,6 +1346,30 @@ class Nest(Case):
 
     def test_body_without_a_role_is_silent(self):
         self.found(self.BASE, "src/users.controller.ts", self.controller("Closed"))
+
+    def test_excluded_fields_are_silent(self):
+        entity = self.BASE["src/user.entity.ts"].replace(
+            "@Column() passwordHash", "@Column() @Exclude() passwordHash"
+        )
+        service = self.BASE["src/users.service.ts"].replace(
+            "findAll()",
+            "add() { return this.userRepository.save(this.userRepository.create({})); }\n findAll()",
+        )
+        self.assertIn("@Exclude()", entity)
+        self.found(
+            {"src/user.entity.ts": entity, "src/users.service.ts": service},
+            "src/users.controller.ts",
+            """
+            import { Controller, Get, Post } from "@nestjs/common";
+            import { UsersService } from "./users.service";
+            @Controller("users")
+            export class UsersController {
+              constructor(private readonly usersService: UsersService) {}
+              @Get() all() { return this.usersService.findAll(); }
+              @Post() add() { return this.usersService.add(); }
+            }
+            """,
+        )
 
     def test_answer(self):
         self.found(

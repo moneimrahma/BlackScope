@@ -647,7 +647,7 @@ class _Script:
             k += 1
         model = Model(name, "typeorm", self.path, self.line(i), {name, *names})
         end, j = min(self.match.get(k, self.size), self.size), k + 1
-        hidden = column = False
+        hidden = sealed = column = False
         while j < end:
             what = self.what[j]
             if what == "@":
@@ -658,7 +658,7 @@ class _Script:
                     inner = self.what[j : self.after(j)]
                     j = self.after(j)
                 column = column or label.endswith(("Column", "ToOne", "ToMany"))
-                hidden = hidden or label in ("Exclude", "HideField")
+                sealed = sealed or label in ("Exclude", "HideField")
                 for n, w in enumerate(inner[:-2]):
                     hidden = (
                         hidden
@@ -669,10 +669,16 @@ class _Script:
             if _name(what) and self.at(j + 1) in (":", "?", "!") and column:
                 k = j + 1 + (self.at(j + 1) in ("?", "!"))
                 kind = self.at(k + 1) if self.at(k) == ":" else ""
-                model.add(what, kind=simple(kind), line=self.line(j), hidden=hidden)
-                hidden = column = False
+                model.add(
+                    what,
+                    kind=simple(kind),
+                    line=self.line(j),
+                    hidden=hidden,
+                    sealed=sealed,
+                )
+                hidden = sealed = column = False
             if what == ";" or what == "{":
-                hidden = column = False
+                hidden = sealed = column = False
             j = max(self.after(j), j + 1)
         if model.fields:
             self.result.append(model)
