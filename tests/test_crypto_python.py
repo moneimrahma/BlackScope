@@ -4,7 +4,7 @@ import textwrap
 import time
 import unittest
 
-from blackscope import crypto_catalog, crypto_scan
+from blackscope import crypto_catalog, crypto_flow, crypto_python, crypto_scan
 
 
 def scan(code, path="src/app.py"):
@@ -264,7 +264,7 @@ curve.exchange(ec.ECDH(), peer)
         )
         for order in (lines, lines[::-1]):
             found = self.found(start + "\n".join(order))
-            self.assertEqual([a for a, _, _ in found], ["X25519", "ML-KEM hybrid"])
+            self.assertEqual([a for a, _, _ in found], ["X25519", "MLKEM768-X25519"])
 
     def test_other_spellings_of_a_name_are_read(self):
         wide = "".join(chr(ord(c) + 0xFEE0) for c in "hashlib")
@@ -308,7 +308,7 @@ hpke.MLKEM768X25519PrivateKey(mlkem.MLKEM768PrivateKey.generate(), part)
 hpke.Suite(hpke.KEM.MLKEM768_X25519, hpke.KDF.HKDF_SHA256, hpke.AEAD.AES_256_GCM)
 """
             ),
-            [("ML-KEM hybrid", ["post-quantum"], "key-exchange-or-encryption")] * 2,
+            [("MLKEM768-X25519", ["post-quantum"], "key-exchange-or-encryption")] * 2,
         )
 
     def test_a_certificate_is_its_own_item(self):
@@ -559,6 +559,41 @@ use(rsa.generate_private_key(65537, 2048))
                 [(6, "RSA", ["quantum-vulnerable"], "key-exchange-or-encryption")],
             )
 
+    def test_every_written_type_counts(self):
+        self.assertEqual(
+            self.told(
+                """
+                from typing import Union
+                from cryptography.hazmat.primitives.asymmetric import dsa, ec
+                def one(key: Union[ec.EllipticCurvePrivateKey, dsa.DSAPrivateKey, None]):
+                    return key.sign(*a)
+                def two(key: dsa.DSAPrivateKey | ec.EllipticCurvePrivateKey | None):
+                    return key.sign(*a)
+                """
+            )[0],
+            [(5, "DSA"), (5, "ECDSA"), (7, "DSA"), (7, "ECDSA")],
+        )
+
+    def test_a_lowest_version_says_that_newer_ones_are_allowed(self):
+        code = "import ssl\nc.{}_version = ssl.TLSVersion.{}\n"
+        for place, version, expected in (
+            ("minimum", "TLSv1", crypto_catalog.NEWER_TOO),
+            ("minimum", "TLSv1_1", None),
+            ("maximum", "TLSv1", None),
+        ):
+            entries = scan(code.format(place, version))[1]
+            self.assertEqual([e["note"] for e in entries], [expected])
+
+    def test_a_suite_without_encryption_is_outdated(self):
+        found = scan("import ssl\nc.set_ciphers('ECDHE-RSA-NULL-SHA:NULL-SHA256')\n")[0]
+        self.assertIn(
+            (2, "NULL cipher", ["outdated"], "key-exchange-or-encryption"), found
+        )
+        self.assertEqual({entry[1] for entry in found}, {"NULL cipher", "ECDH", "RSA"})
+        self.assertEqual(
+            scan("import ssl\nc.set_ciphers('HIGH:!NULL:!eNULL')\n")[0], []
+        )
+
     def test_a_key_for_two_purposes_says_so(self):
         for body in ("key.sign(*a)\nkey.decrypt(*b)", "key.decrypt(*b)\nkey.sign(*a)"):
             for start in ("key = rsa.generate_private_key(65537, 2048)", "import key"):
@@ -621,7 +656,135 @@ use(rsa.generate_private_key(65537, 2048))
         )
 
 
+class Paths(unittest.TestCase):
+    """Ruling 20: only what some path can use is reported, and all of it."""
+
+    def test_each_place_gets_what_can_reach_it(self):
+        for name, code, expected in (
+            ("both", "if a: k='sha1'\nelse: k='sha256'\nnew(k)", "6 SHA-1, 6 SHA-2"),
+            ("one", "if a: k='sha1'\nnew(k)", "5 MD5, 5 SHA-1"),
+            ("other", "if a: k='sha1'\nelse: new(k)", "5 MD5"),
+            ("raise", "if a:\n k='sha1'\n raise E(k)\nnew(k)", "7 MD5"),
+            ("again", "for x in y:\n new(k)\n k='sha1'", "5 MD5, 5 SHA-1"),
+            (
+                "break",
+                "while a:\n new(k)\n if x:\n  k='sha1'\n  break\nnew(k)",
+                "5 MD5, 9 MD5, 9 SHA-1",
+            ),
+            (
+                "continue",
+                "while a:\n new(k)\n if x:\n  k='sha1'\n  continue\n k='sha256'",
+                "5 MD5, 5 SHA-1, 5 SHA-2",
+            ),
+            (
+                "nested",
+                "while a:\n while b:\n  new(k)\n  k='sha1'",
+                "6 MD5, 6 SHA-1",
+            ),
+            ("try", "try: k='sha256'\nexcept E: raise\nnew(k)", "6 SHA-2"),
+            (
+                "handler",
+                "try:\n k='sha1'\n go()\n k='sha256'\nexcept E: new(k)",
+                "8 MD5, 8 SHA-1, 8 SHA-2",
+            ),
+            (
+                "raise in try",
+                "try:\n if a:\n  k='sha1'\n  raise E\nexcept E: new(k)",
+                "8 MD5, 8 SHA-1",
+            ),
+            ("finally", "try: go()\nfinally: k='sha256'\nnew(k)", "6 SHA-2"),
+            (
+                "match",
+                "match a:\n case 1: k='sha1'\n case _: k='sha256'\nnew(k)",
+                "7 SHA-1, 7 SHA-2",
+            ),
+            ("open", "match a:\n case 1: k='sha1'\nnew(k)", "6 MD5, 6 SHA-1"),
+            ("with", "with a: k='sha256'\nnew(k)", "5 SHA-2"),
+            (
+                "field",
+                "o = {'k': k}\nif a: o['k'] = 'sha1'\nnew(o['k'])",
+                "6 MD5, 6 SHA-1",
+            ),
+            ("replaced field", "o = {'k': k}\no['k'] = 'sha1'\nnew(o['k'])", "6 SHA-1"),
+        ):
+            for inside in (False, True):
+                body = f"k='md5'\n{code}"
+                shift = 0
+                if inside:
+                    body = "def f():\n" + textwrap.indent(body, " ")
+                    shift = 1
+                with self.subTest(name, inside=inside):
+                    code = f"\nfrom hashlib import new\n{body}\n"
+                    _, entries, _, problem = scan(code)
+                    self.assertIsNone(problem)
+                    found = sorted((e["line"] - shift, e["algorithm"]) for e in entries)
+                    text = ", ".join(f"{line} {name}" for line, name in found)
+                    self.assertEqual(text, expected)
+
+    def test_a_function_keeps_what_its_path_has_set(self):
+        code = """
+from hashlib import new
+def f(a):
+    kind = "md5"
+    if a:
+        kind = "sha1"
+        return lambda body: new(kind, body)
+    kind = "sha256"
+    return lambda body: new(kind, body)
+"""
+        entries = scan(code)[1]
+        self.assertEqual(
+            [(e["line"], e["algorithm"]) for e in entries], [(7, "SHA-1"), (9, "SHA-2")]
+        )
+
+    def test_an_outer_name_changes_for_the_rest_of_the_function(self):
+        rules = crypto_flow.Rules(
+            calls={"lib.new": crypto_python._new_hash(0)},
+            names={},
+            bare={},
+            libraries=("lib",),
+            assigns_outward=True,
+        )
+        kind = crypto_flow.Name(name="kind")
+
+        def use(line):
+            function = crypto_flow.Name(name="new")
+            return crypto_flow.Call(line, 1, func=function, args=[kind])
+
+        def put(text, declares=False):
+            return crypto_flow.Assign(
+                target=kind, value=crypto_flow.Const(value=text), declares=declares
+            )
+
+        body = [
+            crypto_flow.Import(name="new", target="lib.new"),
+            put("md5", declares=True),
+            crypto_flow.Function(name="change", body=[put("sha256"), use(1)]),
+            crypto_flow.Function(name="other", body=[use(2)]),
+        ]
+        found = crypto_flow.Flow(rules).run(body)
+        self.assertEqual(
+            sorted((use.line, use.algorithm) for use in found),
+            [(1, "SHA-2"), (2, "MD5"), (2, "SHA-2")],
+        )
+
+
 class Hostile(unittest.TestCase):
+    def test_many_paths_take_bounded_time(self):
+        start = time.process_time()
+        for text in (
+            "k = 'md5'\n" + "if a: k = 'sha1'\nelse: k = 'sha256'\n" * 10_000,
+            "while a:\n" + " if b:\n  k = 'md5'\n  break\n" * 10_000,
+            "\n".join(" " * n + "while a:" for n in range(90))
+            + "\n"
+            + " " * 90
+            + "k=1",
+            "while a:\n"
+            + "".join(f" k{n} = 'n'\n if b: break\n" for n in range(5_000)),
+        ):
+            scan("import hashlib\n" + text)
+        self.assertLess(time.process_time() - start, 20)
+
     def test_a_choice_that_is_cut_is_said(self):
         for count, expected in ((90, None), (400, "too-complex")):
             names = ", ".join(f"'n{i}': 'x{i}'" for i in range(count))

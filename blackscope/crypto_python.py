@@ -13,10 +13,12 @@ from .crypto_flow import (
     Assign,
     Attr,
     Block,
+    Branch,
     Call,
     Class,
     Const,
     Either,
+    Exit,
     Flow,
     Function,
     Group,
@@ -34,6 +36,7 @@ from .crypto_flow import (
     Seq,
     Table,
     Thing,
+    Try,
     Typed,
     bound,
     fixed,
@@ -48,15 +51,6 @@ MAX_TYPE = 200
 SUFFIXES = (".py", ".pyw", ".pyi")
 SHEBANG = re.compile(rb"#![^\n]{0,80}python")
 OPERATORS = {ast.Add: "+", ast.Mult: "*", ast.LShift: "<<", ast.Sub: "-"}
-BRANCHES = (
-    ast.If,
-    ast.For,
-    ast.AsyncFor,
-    ast.While,
-    ast.Try,
-    ast.TryStar,
-    ast.Match,
-)
 
 
 class Reader:
@@ -93,17 +87,50 @@ class Reader:
         method = getattr(self, f"_{type(node).__name__}", None)
         if method:
             return method(node)
-        if isinstance(node, BRANCHES):
-            return Block(body=self._branch(node))
         return Other(items=self.parts(node))
 
-    def _branch(self, node):
-        body = []
-        if isinstance(node, (ast.For, ast.AsyncFor)):
-            each = Index(base=self.read(node.iter))
-            body.append(Assign(target=self.read(node.target), value=each))
-            return body + self.many([*node.body, *node.orelse])
-        return self.parts(node)
+    def _If(self, node):
+        paths = [self.many(node.body), self.many(node.orelse)]
+        return Branch(first=[self.read(node.test)], paths=paths, complete=True)
+
+    def _For(self, node):
+        each = Index(base=self.read(node.iter))
+        target = Assign(target=self.read(node.target), value=each)
+        loop = Block(body=[target, *self.many(node.body)], loop=True)
+        return Block(body=[loop, *self.many(node.orelse)], always=True)
+
+    _AsyncFor = _For
+
+    def _While(self, node):
+        loop = Block(body=self.many([node.test, *node.body]), loop=True)
+        return Block(body=[loop, *self.many(node.orelse)], always=True)
+
+    def _Try(self, node):
+        found = Try(
+            body=self.many(node.body),
+            handlers=[self.many([h.type, *h.body]) for h in node.handlers],
+            orelse=self.many(node.orelse),
+        )
+        return Block(body=[found, *self.many(node.finalbody)], always=True)
+
+    _TryStar = _Try
+
+    def _Match(self, node):
+        paths = [self.many([c.pattern, c.guard, *c.body]) for c in node.cases]
+        last = node.cases[-1]
+        every = isinstance(last.pattern, ast.MatchAs) and last.pattern.pattern is None
+        complete = every and last.guard is None
+        return Branch(first=[self.read(node.subject)], paths=paths, complete=complete)
+
+    def _Raise(self, node):
+        items = Other(items=self.many([node.exc, node.cause]))
+        return Block(body=[items, Exit()], always=True)
+
+    def _Break(self, node):
+        return Exit(loop=True)
+
+    def _Continue(self, node):
+        return Exit(loop=True, again=True)
 
     def _Expr(self, node):
         return self.read(node.value)
@@ -207,9 +234,7 @@ class Reader:
                     waiting += node.slice.elts[::-1]
             elif isinstance(node, (ast.Name, ast.Attribute)):
                 names.append(self.read(node))
-        for name in names:
-            value = Typed(type=name, value=value)
-        return value
+        return Typed(type=Either(items=names), value=value) if names else value
 
     def _Compare(self, node):
         return Other(items=self.many([node.left, *node.comparators]), quiet=True)
@@ -242,7 +267,7 @@ class Reader:
             if item.optional_vars is not None:
                 value = Assign(target=self.read(item.optional_vars), value=value)
             body.append(value)
-        return Other(items=body + self.many(node.body))
+        return Block(body=body + self.many(node.body), always=True)
 
     _AsyncWith = _With
 
@@ -384,13 +409,14 @@ def takes_hash(algorithm, *places):
     return rule
 
 
-def _tls(asked, values):
+def _tls(asked, values, lowest=False):
     """Protocol versions that a call or setting names."""
     for name in asked.names(values):
         if not name.startswith(("TLS", "SSL")):
             continue
         if catalog.ALGORITHMS[name][0]:
-            asked.report(name)
+            more = lowest and name != "TLS 1.1"
+            asked.report(name, note=catalog.NEWER_TOO if more else None)
         else:
             _default(asked)
 
@@ -418,7 +444,7 @@ def _wrap_socket(asked):
 
 def _setting(asked):
     asked.api = f"ssl.SSLContext.{asked.api.rpartition('.')[2]}"
-    _tls(asked, asked.value(0))
+    _tls(asked, asked.value(0), asked.api.endswith(".minimum_version"))
 
 
 def _ciphers(asked):
@@ -760,7 +786,8 @@ def _program(asked):
 
 def _hybrid_key(asked):
     """A named hybrid made of two keys. A key is a result only if it is used alone too."""
-    use = asked.found(Named("ML-KEM hybrid", EXCHANGE))
+    name = re.sub("(?:Private|Public)Key$", "", asked.api.rpartition(".")[2])
+    use = asked.found(catalog.post_quantum(name))
     for part in [o for value in asked.args for o in options(value)]:
         for inner in part.uses if isinstance(part, Thing) else ():
             inner.absorbed = not inner.purposes
@@ -857,7 +884,8 @@ PYCRYPTODOME = {
     "Crypto.Protocol.KDF.bcrypt": "bcrypt",
 }
 HPKE = {
-    **dict.fromkeys(("MLKEM768_X25519", "MLKEM1024_P384"), "ML-KEM hybrid"),
+    "MLKEM768_X25519": "MLKEM768-X25519",
+    "MLKEM1024_P384": "MLKEM1024-P384",
     **dict.fromkeys(("MLKEM768", "MLKEM1024"), "ML-KEM"),
     **{f"P{n}": f"P-{n}" for n in (256, 384, 521)},
     "X25519": "X25519",
