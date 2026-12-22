@@ -1,5 +1,6 @@
 """Look for weaknesses in one directory: read each file, then judge all together."""
 
+from collections import Counter
 from hashlib import sha256
 
 from . import crypto_registry, stopping, weakness_code, weakness_flow, weakness_names
@@ -11,6 +12,7 @@ from .weakness import FOUND, PROBLEMS, RULES, File, Weakness
 
 CONNECT_SECONDS = 60
 MAX_RESULTS = 10_000
+MAX_SAME = 200  # of one class in one file
 
 
 class Project:
@@ -111,7 +113,20 @@ def judge(project, detectors=None):
             failed.append(detector.NAME)
         else:
             found += some
-    return found, failed
+    return fewer(project, found), failed
+
+
+def fewer(project, found):
+    """One file with thousands of results must not push out those of the others."""
+    kept, count = [], Counter()
+    for entry in sorted(found, key=order):
+        place = entry.path, entry.rule
+        count[place] += 1
+        if count[place] <= MAX_SAME:
+            kept.append(entry)
+        elif count[place] == MAX_SAME + 1:
+            project.partial(entry.path, "too-complex")
+    return kept
 
 
 def order(entry):

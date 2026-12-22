@@ -34,6 +34,8 @@ FETCH = "Input chooses the address of a request that the server makes"
 MARKUP = "Input is marked as safe markup"
 SENT = "Input chooses where the visitor is sent"
 PAGE = "Input is sent as a page without escaping"
+# A stranger does not choose these for a visitor.
+OFFERED = "query", "field", "body", "input"
 LOADED = "Input is loaded with a loader that can run code"
 
 
@@ -292,22 +294,43 @@ SINKS = {
     },
     "flask.make_response": (page("flask.make_response", 0, "0.0"),),
     "flask.redirect": (
-        Sink("open-redirect", (0, "location"), SENT, "flask.redirect", HOST),
+        Sink(
+            "open-redirect",
+            (0, "location"),
+            SENT,
+            "flask.redirect",
+            HOST,
+            kinds=OFFERED,
+        ),
     ),
     "werkzeug.utils.redirect": (
-        Sink("open-redirect", (0,), SENT, "flask.redirect", HOST),
+        Sink("open-redirect", (0,), SENT, "flask.redirect", HOST, kinds=OFFERED),
     ),
     "django.shortcuts.redirect": (
-        Sink("open-redirect", (0,), SENT, "django.redirect", HOST),
+        Sink("open-redirect", (0,), SENT, "django.redirect", HOST, kinds=OFFERED),
     ),
     "django.http.HttpResponseRedirect": (
-        Sink("open-redirect", (0,), SENT, "django.redirect", HOST),
+        Sink("open-redirect", (0,), SENT, "django.redirect", HOST, kinds=OFFERED),
     ),
     "fastapi.responses.RedirectResponse": (
-        Sink("open-redirect", (0, "url"), SENT, "fastapi.RedirectResponse", HOST),
+        Sink(
+            "open-redirect",
+            (0, "url"),
+            SENT,
+            "fastapi.RedirectResponse",
+            HOST,
+            kinds=OFFERED,
+        ),
     ),
     "starlette.responses.RedirectResponse": (
-        Sink("open-redirect", (0, "url"), SENT, "fastapi.RedirectResponse", HOST),
+        Sink(
+            "open-redirect",
+            (0, "url"),
+            SENT,
+            "fastapi.RedirectResponse",
+            HOST,
+            kinds=OFFERED,
+        ),
     ),
     **{
         f"{m}.{n}": loads(f"{m}.{n}")
@@ -360,6 +383,8 @@ CLEANERS = {
             "float",
             "bool",
             "len",
+            "*.hexdigest",
+            "*.digest",
             "uuid.UUID",
             "hash",
             "ord",
@@ -401,12 +426,17 @@ GUARDS = {
     ),
     "django.utils.http.url_has_allowed_host_and_scheme": Guard(WEB, name="url"),
 }
+GIVERS = (
+    *("urllib.parse.", "os.path.", "posixpath.", "base64.", "html.", "textwrap."),
+    *("string.", "unicodedata.", "pathlib.", "re.", "copy.", "itertools.", "next"),
+)
 PAGES = ("fastapi.responses.HTMLResponse", "starlette.responses.HTMLResponse")
 # Methods of texts. What another method makes of its arguments is not known.
 TEXTS = frozenset(
     "format format_map join replace encode decode strip lstrip rstrip lower upper title "
     "capitalize split rsplit splitlines partition rpartition removeprefix removesuffix "
-    "expandtabs zfill ljust rjust center translate get pop getlist".split()
+    "expandtabs zfill ljust rjust center translate get pop getlist read getvalue json "
+    "dict model_dump items keys values group groups geturl as_posix joinpath".split()
 )
 RULES = Rules(
     "python",
@@ -429,6 +459,7 @@ RULES = Rules(
         },
     },
     carries=TEXTS,
+    texts=GIVERS,
     keeps=frozenset(("pathlib.Path()",)),
     params={"request": ("django", "django.request")},
     gives={"fastapi.Depends": 0, "fastapi.Security": 0},
@@ -480,6 +511,7 @@ RULES = Rules(
             ),
             *("*.get_or_404", "*.first_or_404", "*.objects.filter"),
             "*.query",
+            *("*.connect", "*.cursor"),
             "*.commit",
             "print",
             "flask.jsonify",
