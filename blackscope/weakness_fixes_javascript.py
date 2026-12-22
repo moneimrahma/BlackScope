@@ -88,6 +88,9 @@ SOURCES = {
     "node-vm": ("Node.js, vm", NODE + "vm.html"),
     "node-crypto": ("Node.js, crypto", NODE + "crypto.html"),
     "node-tls": ("Node.js, tls", NODE + "tls.html"),
+    "node-https": ("Node.js, https", NODE + "https.html"),
+    "node-net": ("Node.js, net", NODE + "net.html"),
+    "node-dns": ("Node.js, dns", NODE + "dns.html"),
     "node-cli": ("Node.js, command line and environment", NODE + "cli.html"),
     "mdn-fetch": ("MDN, options of fetch", MDN_API + "RequestInit"),
     "mdn-text-content": ("MDN, textContent", MDN_API + "Node/textContent"),
@@ -163,6 +166,10 @@ SOURCES = {
         "Next.js 16, environment variables",
         NEXT + "guides/environment-variables",
     ),
+    "next-instrumentation": (
+        "Next.js 16, instrumentation",
+        NEXT + "api-reference/file-conventions/instrumentation",
+    ),
     "vercel-headers": (
         "Vercel, request headers",
         "https://vercel.com/docs/headers/request-headers",
@@ -177,6 +184,11 @@ SOURCES = {
     ),
     "express-proxies": ("Express, behind proxies", EXPRESS + "guide/behind-proxies/"),
     "express-errors": ("Express, error handling", EXPRESS + "guide/error-handling/"),
+    "express-api": ("Express 5, express", EXPRESS + "5x/api/express/"),
+    "express-templates": (
+        "Express, template engines",
+        EXPRESS + "guide/using-template-engines/",
+    ),
     "express-response": ("Express 5, response", EXPRESS + "5x/api/response/"),
     "express-session": (
         "express-session",
@@ -195,6 +207,10 @@ SOURCES = {
     "fastify-validation": (
         "Fastify 5, validation",
         FASTIFY_DOCS + "Validation-and-Serialization/",
+    ),
+    "fastify-parser": (
+        "Fastify 5, content type parser",
+        FASTIFY_DOCS + "ContentTypeParser/",
     ),
     "fastify-static": ("@fastify/static", FASTIFY + "fastify-static"),
     "fastify-cookie": ("@fastify/cookie", FASTIFY + "fastify-cookie"),
@@ -220,6 +236,7 @@ SOURCES = {
     "nest-csrf": ("NestJS 12, CSRF protection", NEST + "security/csrf"),
     "nest-cors": ("NestJS 12, CORS", NEST + "security/cors"),
     "nest-limit": ("NestJS 12, rate limiting", NEST + "security/rate-limiting"),
+    "nest-raw-body": ("NestJS 12, raw body", NEST + "faq/raw-body"),
     "nest-upload": ("NestJS 12, file upload", NEST + "http/file-upload"),
     "jose": (
         "jose, jwtVerify",
@@ -263,7 +280,8 @@ SOURCES = {
 LOCAL_TARGET = """\
 const site = 'https://www.example.com';
 function localTarget(input) {
-  const target = URL.canParse(String(input), site) ? new URL(String(input), site) : null;
+  const text = String(input ?? '/');
+  const target = URL.canParse(text, site) ? new URL(text, site) : null;
   return target?.origin === site ? target.href : site + '/';
 }"""
 TARGET = "Work out the full address against your own, compare the origin, and use the full address, not only its path. A path such as //other.example would lead away again."
@@ -460,6 +478,62 @@ const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeo
             "axios",
             "got",
         ),
+        "any-address": fix(
+            "Only for places where visitors must be able to name any address, for example for webhooks. The lookup checks what the name leads to, and the connection then goes to exactly that address. request follows no redirects. Block internal addresses for this program in the network as well.",
+            """\
+import { lookup } from 'node:dns';
+import { request } from 'node:https';
+import { BlockList, isIP } from 'node:net';
+
+const closed = new BlockList();
+for (const [start, bits] of [
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],
+  ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.88.99.0', 24], ['192.168.0.0', 16],
+  ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 3],
+]) closed.addSubnet(start, bits, 'ipv4');
+for (const [start, bits] of [['2001::', 23], ['2001:db8::', 32], ['2002::', 16], ['3fff::', 20]])
+  closed.addSubnet(start, bits, 'ipv6');
+const open = new BlockList();
+open.addSubnet('2000::', 3, 'ipv6');
+
+function isPublic(address) {
+  if (isIP(address) === 4) return !closed.check(address, 'ipv4');
+  return isIP(address) === 6 && open.check(address, 'ipv6') && !closed.check(address, 'ipv6');
+}
+
+function publicLookup(host, options, done) {
+  lookup(host, { ...options, all: true }, (error, found) => {
+    if (error) return done(error);
+    if (!found.length || !found.every((one) => isPublic(one.address))) return done(new Error('Not allowed'));
+    if (options.all) return done(null, found);
+    done(null, found[0].address, found[0].family);
+  });
+}
+
+export async function callHook(input, content) {
+  const url = new URL(input);
+  const host = url.hostname.replace(/^\\[|\\]$/g, '');
+  // An address in place of a name is never looked up, so check it here.
+  if (url.protocol !== 'https:' || url.port || (isIP(host) && !isPublic(host))) throw new Error('Not allowed');
+  return new Promise((done, failed) => {
+    const call = request(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      lookup: publicLookup,
+      agent: false,
+      signal: AbortSignal.timeout(5000),
+    }, (answer) => {
+      answer.resume();
+      done(answer.statusCode);
+    });
+    call.on('error', failed);
+    call.end(JSON.stringify(content));
+  });
+}""",
+            "node-https",
+            "node-net",
+            "node-dns",
+        ),
     },
     "show-input-as-text": {
         "react": fix(
@@ -479,12 +553,18 @@ const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeo
             "dompurify",
         ),
         "express": fix(
-            "Do not put input into a text that you give to send. Render a template that escapes. In EJS that is <%= %> and not <%- %>, in Handlebars {{ }} and not {{{ }}}.",
+            "Do not put input into a text that you give to send, because Express sends text as HTML. For a short answer, send plain text or JSON, which needs no new package. For a page, render a template that escapes. In EJS that is <%= %> and not <%- %>, in Handlebars {{ }} and not {{{ }}}. If the app has no templates yet, install EJS and name it once with app.set, or res.render fails.",
             """\
-res.render('hello', { name: String(req.query.name ?? '') });
+res.type('text/plain').send('Hello ' + String(req.query.name ?? ''));
+
+// Or as a page. Once: npm install ejs
+app.set('view engine', 'ejs');
 // views/hello.ejs
-// <p>Hello <%= name %></p>""",
+// <p>Hello <%= name %></p>
+res.render('hello', { name: String(req.query.name ?? '') });""",
             "ejs",
+            "express-response",
+            "express-templates",
         ),
         "hono": fix(
             "Use the html helper or JSX, which escape values. Do not use raw with input.",
@@ -539,7 +619,8 @@ app.get('/hello', (c) => c.html(html`<p>Hello ${c.req.query('name') ?? ''}</p>`)
             """\
 function localTarget(input) {
   const site = window.location.origin;
-  const target = URL.canParse(String(input), site) ? new URL(String(input), site) : null;
+  const text = String(input ?? '/');
+  const target = URL.canParse(text, site) ? new URL(text, site) : null;
   return target?.origin === site ? target.href : '/';
 }
 
@@ -672,18 +753,20 @@ if (open) return true;""",
     },
     "check-role": {
         "next": fix(
-            "Check the role inside every route handler and every server action. A check on the page does not protect the action on it. auth stands for the function of your sign-in library, and the role must come from your database or the checked session.",
+            "Check the role inside every route handler and every server action. A check on the page does not protect the action on it. A route handler answers with 403. An error thrown there would become 500. auth stands for the function of your sign-in library, and the role must come from your database or the checked session.",
             """\
-export async function requireAdmin() {
+export async function DELETE(request, { params }) {
   const session = await auth();
-  if (!session?.user) throw new Error('Sign in first');
-  if (session.user.role !== 'admin') throw new Error('Not allowed');
-  return session.user;
+  if (session?.user?.role !== 'admin') return Response.json({ error: 'Not allowed' }, { status: 403 });
+  const { id } = await params;
+  await removeUser(id);
+  return new Response(null, { status: 204 });
 }
 
 export async function deleteUser(formData) {
   'use server';
-  await requireAdmin();
+  const session = await auth();
+  if (session?.user?.role !== 'admin') throw new Error('Not allowed');
   await removeUser(String(formData.get('id')));
 }""",
             "next-data",
@@ -796,7 +879,7 @@ const { rows } = await pool.query(
   'SELECT id, title FROM notes WHERE id = $1 AND owner_id = $2',
   [id, user.id],
 );
-if (rows.length === 0) return res.status(404).json({ error: 'Not found' });""",
+if (rows.length === 0) return Response.json({ error: 'Not found' }, { status: 404 });""",
             "node-postgres",
             "next-data",
         ),
@@ -908,11 +991,16 @@ const event = await verifyWebhook(request);""",
 import { Webhook } from 'svix';
 
 const body = await request.text();
-const event = new Webhook(process.env.WEBHOOK_SECRET).verify(body, {
-  'svix-id': request.headers.get('svix-id'),
-  'svix-timestamp': request.headers.get('svix-timestamp'),
-  'svix-signature': request.headers.get('svix-signature'),
-});""",
+let event;
+try {
+  event = new Webhook(process.env.WEBHOOK_SECRET).verify(body, {
+    'svix-id': request.headers.get('svix-id'),
+    'svix-timestamp': request.headers.get('svix-timestamp'),
+    'svix-signature': request.headers.get('svix-signature'),
+  });
+} catch {
+  return new Response('Bad signature', { status: 400 });
+}""",
             "svix",
         ),
         "javascript": fix(
@@ -934,6 +1022,27 @@ if (sent.length !== own.length || !timingSafeEqual(sent, own)) {
         ),
     },
     "remove-secret-from-code": {
+        "next": fix(
+            "Read the value inside a function and not at the top of a file. next build loads the files of all routes, often without the secrets, and a check at the top then stops the build. register in instrumentation.js runs when the server starts, not in the build. If the setting is missing, the server then answers nothing but errors, and its log names the setting.",
+            """\
+// lib/mail-key.js
+import 'server-only';
+
+export function mailKey() {
+  const key = process.env.MAIL_API_KEY;
+  if (!key) throw new Error('MAIL_API_KEY is not set');
+  return key;
+}
+
+// instrumentation.js, next to the folder app
+export async function register() {
+  if (process.env.NEXT_RUNTIME !== 'nodejs') return;
+  const { mailKey } = await import('./lib/mail-key');
+  mailKey();
+}""",
+            "next-instrumentation",
+            "next-env",
+        ),
         "javascript": fix(
             "Read the value from the environment, and stop at the start if it is missing. In the browser there is no secret environment, so such code belongs on the server.",
             """\
@@ -1022,7 +1131,7 @@ store.set('session', value, {
             "next-auth-guide",
         ),
         "express-session": fix(
-            "secure and sameSite are not set by default. Behind a proxy that ends https, Express must trust exactly this proxy. Without that the cookie is not sent at all.",
+            "Give the marks to session under cookie. secure and sameSite are not set by default. With secure, express-session sends no cookie at all over http, also not on localhost, so switch it by the environment. Behind a proxy that ends https, Express must trust exactly this proxy, or nobody can sign in. Without a proxy leave trust proxy out.",
             """\
 app.set('trust proxy', 1); // one proxy in front of the app
 app.use(session({
@@ -1035,7 +1144,7 @@ app.use(session({
             "express-proxies",
         ),
         "express": fix(
-            "Give the marks to res.cookie. maxAge is in milliseconds.",
+            "For cookies of your own, give the marks to res.cookie. maxAge is in milliseconds.",
             """\
 res.cookie('session', value, {
   httpOnly: true,
