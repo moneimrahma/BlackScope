@@ -26,7 +26,7 @@ from .crypto_flow import (
     options,
     result,
 )
-from .crypto_java_syntax import CONCAT, HANDED, QUIET, TYPED
+from .crypto_java_syntax import CONCAT, HANDED, LISTED, QUIET, TYPED
 
 HIDDEN = "The algorithm name is not visible in this file."
 UNFAMILIAR = "The algorithm name is not one that this scan knows."
@@ -841,6 +841,12 @@ def _mentioned(asked, first=0, step=1):
 def _list(asked):
     _mentioned(asked)
     return Seq(list(asked.args))
+
+
+def _listed(asked):
+    """A copy of the list that a method was called on, if it is a known one."""
+    lists = [o for o in options(asked.value(0)) if isinstance(o, Seq)]
+    return merged(*[Seq(list(o.values), dict(o.places)) for o in lists])
 
 
 def _new_list(asked):
@@ -1823,6 +1829,7 @@ CALLS = Calls(
         TYPED: _typed,
         CONCAT: _concat,
         QUIET: _quiet,
+        LISTED: _listed,
         HANDED: _handed,
         # Text
         **{f"text.{name}": _on_text(change) for name, change in TEXT.items()},
@@ -2244,7 +2251,7 @@ RULES = Rules(
         "pem converter",
     ),
     builtins={
-        **{name: name for name in (TYPED, CONCAT, QUIET, HANDED)},
+        **{name: name for name in (TYPED, CONCAT, QUIET, HANDED, LISTED)},
         **{name: name for name in ("java", "javax", "org", "com", "io")},
         "String": "java.lang.String",
         "System": "java.lang.System",
