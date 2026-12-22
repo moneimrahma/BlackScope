@@ -337,7 +337,7 @@ class Flow:
     def unseen(self, unit, number, path):
         if (unit.id, number) in self.inputs or (unit.id, number) in self.harmless:
             return False
-        if unit.owner and number == 0:
+        if unit.owner and not unit.static and number == 0:
             return False
         rules, kinds = self.language(unit), unit.types.get(number, ())
         if kinds and all(self.plain(unit, kind, rules) for kind in kinds):
@@ -620,7 +620,9 @@ class Flow:
 
     def fed(self, unit, source, args, rules):
         """The parameters of this function are what a visitor sends."""
-        for number in range(1 if unit.owner else 0, len(unit.params)):
+        for number in range(
+            unit.owner is not None and not unit.static, len(unit.params)
+        ):
             part = address(args, unit.params[number])
             self.harmless.add((unit.id, number))
             if part in NUMBERS:
@@ -846,7 +848,7 @@ class Flow:
             for item, trail in value.items():
                 if item[1][0] in WRITTEN or item[1][0] in ("input", "new"):
                     add(found, item, trail)
-        if owner.owner and number == 0:
+        if owner.owner and not owner.static and number == 0:
             add(found, entry(("new", *owner.owner)), ())
         named = self.language(owner).params.get(owner.params[number])
         if named and self.imports(owner.id[0], named[0]):
@@ -1291,6 +1293,9 @@ class Flow:
                 found["name", "~pattern." + path[-1]] = before
         if not found and site.name:
             found["name", "?." + site.name] = None
+        for target in found:
+            if target[0] == "unit" and self.units[target[1]].static:
+                found[target] = None
         known = [t for t in found if t[0] != "name" or not t[1].startswith("?")]
         if known:
             found = {t: found[t] for t in known}
@@ -1307,7 +1312,13 @@ class Flow:
         self.use("facts", base[1], base[2])
         unit = self.units[base[1]]
         rules = self.language(unit)
+        itself = unit.owner and not unit.static and base[2] == 0
+        name = unit.name.rpartition(".")[2]
         for item in [*self.facts.get((base[1], base[2]), {})]:
+            if itself and (
+                item[1][0] != "new" or self.method(item[1][1:], name) != unit.id
+            ):
+                continue  # not an object that has this method
             for found in self.compose(((), None, path, True, "", NOTHING), item):
                 at, own, inner, exact, *_ = found
                 if at or not exact:
@@ -1382,7 +1393,7 @@ class Flow:
                 self.callers[target[1]].add((unit.id, number))
                 before = None
                 if receiver is not None:
-                    before = self.solve(unit, self.object(site)) or {receiver: ()}
+                    before = self.same(unit, site, target[1]) or {receiver: ()}
                 some = self.enter(unit, site, target[1], before, args, named)
                 self.filled(unit, number, site, target[1], before, args, named)
                 proven = rules.proves and rules.proves(self, self.units[target[1]], "")
@@ -1396,6 +1407,16 @@ class Flow:
                 add(result, item, trail)
         key = unit.id, number
         self.grow(self.results, key, result, "call", *key)
+
+    def same(self, unit, site, target):
+        """The object of a call, without those that have another method of that name."""
+        found, name = {}, self.last(site)
+        for item, trail in self.solve(unit, self.object(site)).items():
+            if item[1][0] in ("new", "class") and not item[0] and not item[2]:
+                if target not in self.methods(item[1][1:], name):
+                    continue
+            found[item] = trail
+        return found
 
     def bind(self, callee, receiver, args, named):
         """{number of the parameter: value}"""
@@ -1846,6 +1867,8 @@ class Flow:
             for item, trail in value.items():
                 if path and path[0][:1] == "$" and item[0][:1] != (path[0],):
                     continue  # only an operator that is written there
+                if path and sink.part == START and item[0][:1] == (EVERY,):
+                    continue  # it stands behind something, or nobody knows where
                 outer = (), None, tuple(path), True, "", NOTHING
                 for one in self.compose(outer, item):
                     if not one[0]:

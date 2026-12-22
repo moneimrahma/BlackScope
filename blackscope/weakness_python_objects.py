@@ -48,6 +48,7 @@ FILES = frozenset(("FileField", "ImageField", "FilePathField", "MultipleFileFiel
 # str is a type, and the others make a column whose type stands elsewhere.
 MAKES = frozenset(("Column", "mapped_column", "relationship", "ForeignKey"))
 RELATED = frozenset(("ForeignKey", "OneToOneField", "ParentalKey", "relationship"))
+CLIENTS = "requests.", "httpx.", "aiohttp."
 FORMS = "django.forms.", "rest_framework.", "wtforms.", "flask_wtf."
 RECORDS = re.compile(
     r"^django\.db\.models\.|^django\.contrib\.auth\.models\.|^~alchemy\.Model$|"
@@ -416,7 +417,10 @@ def member(flow, unit, kind, path):
     if path[0] == "object" and (model := held(flow, kind, "model")):
         return [entry(("new", *one), path[1:]) for one in model]
     rules, found = flow.language(unit), []
+    own = flow.files[kind[0]].classes[kind[1]].methods
     for base in bases:
+        if own and base.startswith(CLIENTS):
+            continue  # a client of the project can check addresses itself
         full = flow.named(rules, base + "()", path)
         if not full.startswith(base + "()") or known(rules, full):
             found.append(flow.arrival(rules, full, unit))

@@ -500,7 +500,10 @@ CLEANERS = {
     ),
     **dict.fromkeys(("flask.url_for", "django.urls.reverse"), Clean(WEB)),
     **dict.fromkeys(
-        ("urllib.parse.quote", "urllib.parse.quote_plus", "urllib.parse.urlencode"),
+        (
+            *("urllib.parse.quote", "urllib.parse.quote_plus", "*.urlencode"),
+            "urllib.parse.urlencode",
+        ),
         Clean(WEB | FILES | {"xss"}),
     ),
 }
