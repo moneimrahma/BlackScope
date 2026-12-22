@@ -7,7 +7,8 @@ this with 0.2.0.dev0 (`5dd6e10`).
 
 **Added**
 
-- [Findings from elsewhere](docs/findings.md): import SARIF or JSON, redact, find
+- [Findings from elsewhere](docs/findings.md): import SARIF or JSON, remove
+  listed secret formats, flag text that may still hold a secret, find
   duplicates, record decisions, fixes and closure by another reviewer, and export.
 - [`status`, `recover` and `doctor`](docs/cli.md), `status` and `doctor` with `--json`.
 - `retention` and `delete`, also after permission ended. `--unverified` covers

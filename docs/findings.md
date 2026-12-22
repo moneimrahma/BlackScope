@@ -5,8 +5,9 @@ scanner, and want one private place to check what supports them, remove
 duplicates, track fixes and record who verified them. Everything is offline.
 Import never discovers, tests, opens or contacts anything.
 
-Sanitize the file yourself first. Import removes some
-[secret formats](#what-redaction-covers) as a second safeguard, not the first.
+Sanitize the file yourself first. Import removes [listed secret
+formats](#what-redaction-covers) as a safety net and flags some text that may still
+hold a secret. It cannot tell you that a file is clean.
 
 ## Walk through the fictional example
 
@@ -123,28 +124,253 @@ first.
 
 ## What redaction covers
 
+Redaction is a safety net, not a cleaner. Sanitize the file first. BlackScope removes
+the formats below, marks some other text as doubtful, and cannot see the rest. No
+import or export is known to be free of secrets.
+
 Every string from the file, and every name, reason and reference you type, is
 checked before it is written. Characters that control a terminal or draw nothing
-are removed. These are then replaced by a marker such as `[redacted:header]`:
+are removed.
 
-- private key blocks, common prefixed API keys and JWTs
-- the whole value of `Authorization` and `Cookie` headers, to the end of the
-  header, and `Bearer` or `Basic` values on their own
-- the value of any key whose name contains password, passphrase, secret, token,
-  credential, API key, access key or private key, in the usual spellings, in
-  text, JSON, YAML, XML, table, environment, query string and command line form
-- credentials in URLs, email addresses, phone numbers and payment card numbers
+### Removed
 
-When it is unclear where a value ends, the rest of the line is removed. Plain
-sentences such as "Token: the session token is not rotated after login" and
-topics such as "password policy: 12 characters" stay readable.
+A removed value becomes a marker such as `[redacted:assignment]`. Without a key word,
+BlackScope removes private key blocks, JWTs, API keys with a known prefix, `Bearer` and
+`Basic` values with a digit, credentials in URLs, email addresses, phone numbers and
+payment card numbers.
 
-Not covered: personal names, postal addresses, confidential facts in prose,
-encoded or split secrets, secrets under an unrelated name, passwords without a
-label, and phone numbers in local formats without a label. A passphrase of four
-or more plain words that includes common words such as "the" and "in" is read as a
-sentence. Ordinary text can also be removed by mistake. Read the result before
-sharing it.
+Other values are found by the name beside them. A key word is `password`, `passphrase`,
+`passcode`, `passwd`, `pwd`, `secret`, `token`, `credential`, `creds`, `psk`, or `key`
+after `api`, `access`, `private`, `account`, `shared`, `master`, `storage`, `signing`,
+`encryption`, `auth`, `service`, `session`, `client` or `subscription`. It can be part
+of a longer name, such as `DB_PASSWORD_PROD`. `pass` counts in quotes, before `=`, or
+near a user name. `Authorization` and `Cookie` count as headers.
+
+These are the exact formats. Each line or group is a test, with `VALUE` replaced by
+several kinds of secret.
+
+Name and value together:
+
+```text
+password=VALUE
+
+password: VALUE
+
+Password (never expires): VALUE
+
+Password for the staging admin account: VALUE
+
+password -> VALUE
+
+Password - VALUE
+
+Password:: VALUE
+
+API_KEY ?= VALUE
+
+{"password": "VALUE"}
+
+{\"password\":\"VALUE\"}
+
+{&quot;password&quot;:&quot;VALUE&quot;}
+
+{"user": "bob", "pass": "VALUE"}
+
+https://a.example/login?token=VALUE&page=2
+
+https://a.example/x;jsessionid=VALUE
+
+Server=db;User Id=bob;Password=VALUE;Encrypt=true
+```
+
+Name and value in separate fields:
+
+```text
+- name: DB_PASSWORD
+  value: VALUE
+
+{"key": "token", "type": "string", "value": "VALUE"}
+
+ParameterKey=DbPassword,ParameterValue=VALUE
+
+Setting: api_key
+Value: VALUE
+
+variable "db_password" {
+  default = "VALUE"
+}
+
+aws ssm put-parameter --name /prod/db/password --value VALUE
+```
+
+Tables and separated values, by column header or by the cell before:
+
+```text
+| User | Password |
+| --- | --- |
+| bob | VALUE |
+
+| Setting | Value |
+| --- | --- |
+| API key | VALUE |
+
+username,password,role
+bob,VALUE,admin
+
+USERNAME   PASSWORD
+bob        VALUE
+```
+
+XML, property lists and HTML, by element, attribute or the element before:
+
+```text
+<password>VALUE</password>
+
+<user name="bob" password="VALUE"/>
+
+<property name="db.password" value="VALUE"/>
+
+<string name="api_key">VALUE</string>
+
+<key>APIToken</key><string>VALUE</string>
+
+<tr><td>Password</td><td>VALUE</td></tr>
+
+<tr><th>User</th><th>Password</th></tr><tr><td>bob</td><td>VALUE</td></tr>
+```
+
+Several values, or values on the next lines:
+
+```text
+password:
+  VALUE
+
+password: | # production
+  VALUE
+
+api_keys:
+  - first1x
+  - VALUE
+
+## API key
+VALUE
+
+token = <<EOF
+VALUE
+EOF
+
+password = """
+VALUE
+"""
+
+password = "first1x" -> "VALUE"
+
+tokens: ["first1x", "VALUE"]
+```
+
+Statements and code:
+
+```text
+ALTER USER bob WITH PASSWORD 'VALUE';
+
+CREATE USER bob IDENTIFIED BY 'VALUE';
+
+INSERT INTO users (name, password) VALUES ('bob', 'VALUE');
+
+config.setPassword("VALUE");
+
+os.getenv("DB_PASSWORD", "VALUE")
+
+if (password == "VALUE")
+
+ENV API_TOKEN VALUE
+
+machine api.example login bob password VALUE
+
+The password was set to VALUE
+
+Invalid token 'VALUE' for user bob
+```
+
+Headers, to the end of the header:
+
+```text
+Authorization: Digest username="bob", response="VALUE"
+
+Cookie: theme=dark; session=VALUE
+
+curl -H "Authorization: Bearer VALUE" https://a.example
+```
+
+Command options:
+
+```text
+tool --db-password VALUE
+
+curl -u bob:VALUE https://a.example
+
+mysql -u root -pVALUE
+
+sshpass -p VALUE ssh bob@host
+
+docker login -u bob -p VALUE
+
+redis-cli -a VALUE
+```
+
+When it is unclear where a value ends, the rest of the line is removed.
+
+### Only flagged
+
+An item gets the check `possible-secret` when its stored text still has a long value
+that looks random, or an unexplained value just after a key word or a word such as PIN,
+seed or session id. The check changes no state. The number of these items and their IDs
+appear after an import, in `status` and `show`, and at the top of every export. These
+are left in place and flagged:
+
+```text
+We could sign in with Kp4vTelegraph8Rz on the first try.
+
+Recovery code: Kp4vTelegraph8Rz
+
+5f4dcc3b5aa765d61d8327deb882cf99:Kp4vTelegraph8Rz
+
+https://a.example/reset/Kp4vTelegraph8Rz
+
+INSERT INTO api_keys VALUES ('bob', 'Kp4vTelegraph8Rz');
+
+jwt.sign(payload, 'Kp4vTelegraph8Rz')
+```
+
+Read such an item. If it does hold a secret, clean the source file and import it into
+a new record, then `revoke` and `delete` the old one. The history of the old record
+keeps its text, so importing again into it is not enough.
+
+### Neither removed nor flagged
+
+- A short or word-like secret without a key word beside it:
+
+```text
+We could sign in with marblefence on the first try.
+
+vault_db_admin: marblefence
+
+echo marblefence | gcloud secrets create api-token
+```
+
+- A passphrase of plain words that reads like a sentence about security.
+- Encoded or split secrets, unless the result looks random, and labels in languages other
+  than English.
+- Personal names, postal addresses and confidential facts.
+- Phone numbers in local formats without a label.
+- Fingerprints from SARIF, commit IDs, UUIDs and labeled digests. They look random by
+  nature, so they are not checked.
+
+### Ordinary text
+
+Sentences such as "Token: the session token is not rotated after login", routes, file
+names with line numbers, CWE and RFC numbers and algorithm names normally stay. Some
+ordinary text is still removed, most often one unfamiliar word directly after a key word.
 
 From SARIF, only file paths that stay on the reporting machine are kept. Any
 other address, such as a web, network share or `javascript:` address, is left out

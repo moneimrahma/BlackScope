@@ -214,12 +214,18 @@ def _gaps(checks):
     return {gaps[name]: count for name, count in checks.items() if name in gaps}
 
 
+def _attention(keys):
+    """The one warning that must not be missed, in lines that fit the terminal."""
+    columns = max(40, min(shutil.get_terminal_size().columns, 100)) - 1
+    return textwrap.wrap(findings_export.attention(keys), columns)
+
+
 def _import_text(result):
-    attention = findings_export.attention(result["possible_secrets"])
+    attention = _attention(result["possible_secrets"])
     if result["already_imported"]:
         return [
             "This exact file is already the latest import. Nothing was changed.",
-            attention,
+            *attention,
         ]
     lines = [
         f"Imported {many(result['findings'], 'finding')}: "
@@ -227,7 +233,7 @@ def _import_text(result):
         f"{result['existing_items']} already known, "
         f"{many(result['exact_duplicates'], 'exact duplicate')} collapsed.",
         f"Redacted before storage: {_counts(result['redactions'])}.",
-        attention,
+        *attention,
         f"Ignored input: {_counts(result['ignored']).replace('_', ' ')}.",
     ]
     if result["not_present_in_this_file"]:
@@ -248,7 +254,7 @@ def _status_text(result):
     more = "+" if result["suspected_truncated"] else ""
     return [
         *lines,
-        findings_export.attention(result["possible_secrets"]),
+        *_attention(result["possible_secrets"]),
         f"Missing information: {_counts(_gaps(result['checks']))}",
         f"Source claims, not verified: {_counts(result['source_claims'])}",
         f"Suspected duplicates awaiting a decision: {result['suspected_duplicates']}{more}",
@@ -310,7 +316,7 @@ def _list_text(item):
 def _show_text(item):
     lines = [_heading(item)]
     if "possible-secret" in item["checks"]:
-        lines.append(findings_export.attention([item["id"]]))
+        lines += _attention([item["id"]])
     if item["duplicate_of"]:
         lines.append(f"Duplicate of: {item['duplicate_of']}")
     if item["duplicates"]:

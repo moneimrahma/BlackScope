@@ -166,6 +166,10 @@ LONGEST = 400
 
 def bare(token):
     """Drop the punctuation around a word, and brackets that wrap or dangle."""
+    return _bare(token) if len(token) > 200 else _short(token)
+
+
+def _bare(token):
     token = token.strip(".,;:!?\"'`*\\")
     for first, last in WRAPS:
         if token[:1] == first and (token[-1:] == last or last not in token):
@@ -173,6 +177,9 @@ def bare(token):
         if token[-1:] == last and first not in token:
             token = token[:-1]
     return token.strip(".,;:!?\"'`*\\").lstrip("-")
+
+
+_short = lru_cache(maxsize=20000)(_bare)
 
 
 def _word(word):

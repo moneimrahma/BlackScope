@@ -16,7 +16,7 @@ was used in real life. Evaluation figures are from the
 | One lesson with four attestations | Yes | Yes. Simulated consent is labeled | [test_workflow](../tests/test_workflow.py), [test_retention](../tests/test_retention.py) | Works |
 | **Findings from elsewhere** | | | | |
 | Import SARIF 2.1.0 or JSON | No | Yes, a [documented part](findings.md#prepare-your-own-files) of SARIF | [test_findings](../tests/test_findings.py), [evaluation](evaluation.md#results) | Works |
-| Remove secrets before storage | No | Nine classes | [test_findings](../tests/test_findings.py), evaluation 45/45 | Partial. A later review found common header and password forms that it misses. Names and prose not supported |
+| Remove secrets before storage | No | Nine classes in [listed formats](findings.md#removed). Some other text is [flagged](findings.md#only-flagged) | [test_findings_redaction](../tests/test_findings_redaction.py), evaluation 45/45 | Partial. A safety net: other formats, names and prose stay. The evaluation does not contain the harder formats that reviews found |
 | Find duplicates | No | Exact ones joined, likely ones suggested | [test_findings_matching](../tests/test_findings_matching.py), evaluation 12/12 exact, 20/20 suspected | Works. No synonyms |
 | Point out missing or conflicting evidence | No | Seven checks | [test_findings_matching](../tests/test_findings_matching.py), evaluation 52/52 | Works. References are never opened |
 | Track decisions, fixes and closure | No | Yes. Closing needs another name | [test_findings](../tests/test_findings.py), evaluation 73/73 steps | Works. Names not authenticated |

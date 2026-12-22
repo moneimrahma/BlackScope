@@ -1,11 +1,14 @@
 import json
+import re
 import time
 import unicodedata
 import unittest
+from pathlib import Path
 
 from blackscope.findings_import import read, remote
-from blackscope.findings_redact import sanitize
-from tests.test_findings_matching import result, sarif
+from blackscope.findings_redact import possible_secret, sanitize
+from tests import test_findings
+from tests.test_findings_matching import native, result, sarif
 
 CANARY = "Zq7Canary9Xk"
 # Each form hides one secret, written here as a currency sign.
@@ -205,6 +208,14 @@ SECRET = (
     "aws_secret_access_key = \xa4",
     "passwd \xa4",
 )
+# One value per kind of secret: mixed, base64, punctuated, hexadecimal, one long word.
+VALUES = (
+    "Kp4vTelegraph8Rz",
+    "hR7/kLm2+Qw9sTvX4b==",
+    "gr4n1te!w@ve7%q",
+    "b7e2d94c1fa8063e5d20b7c94a1f6e38",
+    "marblefencelow",
+)
 KEY_ID = "AKIA" + "ABCD" * 4
 BUILT = (
     f"aws_credentials: {KEY_ID}:\xa4",
@@ -264,6 +275,35 @@ READABLE = (
     "Compare the token in constant time",
     "sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
     "v1.2.3 on 2026-01-05T10:00:00Z at 10.0.0.1:8080",
+    "Authorization: `GET /api/invoices/{id}` does not check the owner",
+    "Cookie: `session` is missing the Secure and HttpOnly flags",
+    "Token: JWT accepts alg=none (CWE-347)",
+    "Hard-coded secret: AWS key in config/prod.env line 12",
+    "Hard-coded password: app/settings.py:31",
+    "Weak password: 8 characters are accepted, 12 recommended",
+    "The password is MD5-hashed without a salt",
+    "Credential stuffing: no rate limit on POST /login",
+    "Private key: world-readable (mode 0644) at /etc/ssl/app.key",
+    "Client secret: visible in the mobile app, see RFC 6749 section 10.2",
+    "The token bucket refills at max_tokens: 4096 per minute in release 10.0.19045.3803.",
+    "Evidence for the token problem:\n- the token stays valid after logout\n- it is in the URL",
+    "| Weak password | High | 2 |",
+    "| Cookie | Secure | HttpOnly |\n| session | no | yes |",
+    "| Finding | Severity |\n| --- | --- |\n| Hard-coded password | High |",
+    "rule,severity,file\nhardcoded-password,high,src/a.py\nweak-token,low,src/b.py",
+    'password = os.environ["DB_PASSWORD"]',
+    'const token = localStorage.getItem("token");',
+    "if (password == null) return false;",
+    "SELECT password FROM users WHERE id = ?",
+    '<input type="password" name="password" autocomplete="off">',
+    "password: ${{ secrets.DB_PASSWORD }}",
+    "Authorization: Bearer <token>",
+    "https://a.example/error?code=404 leaks a stack trace",
+    "docker run -u 1000:1000 app",
+    "Image app@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    "Fixed in commit 9fceb02d0ae598e95dc970b74767f19372d61af8",
+    "Order 7f3e9c2a-5b1d-4e8f-a6c7-2d9b0e4f8a31 belongs to another customer",
+    "GHSA-jfh8-c2jp-5v3q and CVE-2021-44228 describe the password flaw",
     "\uff46\uff55\uff4c\uff4c width and caf\xe9 \xbd stay",
 )
 CONTACTS = {
@@ -314,6 +354,109 @@ LOCAL = (
     "src//a.py",
     "100%/a.py",
 )
+
+
+def documented(heading):
+    """Return the examples that docs/findings.md gives under one heading."""
+    page = Path(__file__).parents[1] / "docs/findings.md"
+    section = page.read_text().split(f"\n### {heading}\n")[1].split("\n### ")[0]
+    blocks = re.findall(r"```text\n(.*?)```", section, re.S)
+    return [form.strip("\n") for block in blocks for form in block.split("\n\n")]
+
+
+class Documentation(unittest.TestCase):
+    """The page makes exact promises, so its own examples are the test."""
+
+    def test_every_listed_format_is_removed(self):
+        forms = documented("Removed")
+        self.assertGreater(len(forms), 50)
+        for form in forms:
+            self.assertIn("VALUE", form)
+            for value in VALUES:
+                for text in (form, f"Seen in the log:\n\n{form}\n\nRotate it."):
+                    with self.subTest(form=form, value=value):
+                        result, counts = sanitize(
+                            re.sub("VALUE(?!S)", lambda _: value, text), multiline=True
+                        )
+                        for start in range(len(value) - 5):
+                            self.assertNotIn(value[start : start + 6], result)
+                        self.assertTrue(counts)
+
+    def test_flagged_examples_stay_and_are_flagged(self):
+        forms = documented("Only flagged")
+        self.assertGreater(len(forms), 5)
+        for form in forms:
+            with self.subTest(form=form):
+                self.assertEqual(sanitize(form, multiline=True)[0], form)
+                self.assertTrue(possible_secret(form))
+
+    def test_the_examples_of_what_is_missed_are_honest(self):
+        forms = documented("Neither removed nor flagged")
+        self.assertEqual(len(forms), 3)
+        for form in forms:
+            with self.subTest(form=form):
+                self.assertEqual(sanitize(form, multiline=True)[0], form)
+                self.assertFalse(possible_secret(form))
+
+
+class Doubt(test_findings.Findings):
+    LEAK = "We could sign in with Kp4vTelegraph8Rz on the first try."
+
+    def test_ordinary_text_is_not_flagged(self):
+        for text in READABLE:
+            with self.subTest(text=text):
+                self.assertFalse(possible_secret(text))
+
+    def test_a_marker_alone_is_not_a_reason_but_a_leftover_is(self):
+        self.assertFalse(possible_secret("password=[redacted:assignment] in app.py"))
+        self.assertTrue(possible_secret("token: [redacted:assignment] / x9Kq27Lw"))
+
+    def test_flag_is_shown_everywhere_and_changes_no_state(self):
+        self.start()
+        document = native(
+            {"source_id": "A", "component": "one", "description": self.LEAK},
+            {"source_id": "B", "component": "two", "description": "Nothing here."},
+        )
+        imported = self.ok("import", self.key, self.private(document))
+        doubtful, plain = imported["items"]
+        self.assertEqual(imported["possible_secrets"], [doubtful])
+        status = self.ok("status", self.key)
+        self.assertEqual(status["possible_secrets"], [doubtful])
+        self.assertEqual(status["checks"]["possible-secret"], 1)
+        self.assertEqual(status["counts"]["external-report"], 2)
+        self.assertIn("possible-secret", self.ok("show", self.key, doubtful)["checks"])
+        self.assertNotIn("possible-secret", self.ok("show", self.key, plain)["checks"])
+        for args in (
+            ("import", self.key, self.private(document)),
+            ("status", self.key),
+            ("show", self.key, doubtful),
+        ):
+            with self.subTest(command=args[0]):
+                code, text, _ = self.raw("findings", *args)
+                self.assertEqual(code, 0)
+                self.assertIn(f"may still contain a secret: {doubtful}", text)
+                self.assertIn("import it into a new record", " ".join(text.split()))
+        for form, lines in (("json", 3), ("markdown", 4), ("sarif", 6)):
+            with self.subTest(form=form):
+                code, text, _ = self.raw(
+                    "findings", "export", self.key, "--stdout", "--format", form
+                )
+                top = "\n".join(text.split("\n")[:lines])
+                self.assertIn(f"may still contain a secret: {doubtful}", top)
+
+    def test_nothing_flagged_is_not_called_clean(self):
+        self.start(native({}))
+        for args in (
+            ("status", self.key),
+            ("import", self.key, self.private(native({}))),
+        ):
+            text = " ".join(self.raw("findings", *args)[1].split())
+            self.assertIn("does not mean the text is free of secrets", text)
+
+    def test_a_typed_reason_is_checked_too(self):
+        (item,) = self.start(native({}))
+        self.ok("reject", self.key, item, "--by", "Ann", "--reason", self.LEAK)
+        self.assertEqual(self.ok("status", self.key)["possible_secrets"], [item])
 
 
 class Redaction(unittest.TestCase):
@@ -454,11 +597,25 @@ class Redaction(unittest.TestCase):
             "1 ",
             "a@",
             "p\u0430ssword=\u00e9 ",
+            "password - ",
+            "- password\n",
+            "password | x\n",
+            "password,user\nx1y2z3,bob\n",
+            "<td>password</td><td>x</td>",
+            "<a password=",
+            '{"name":"token",',
+            "name=token value=",
+            "token <<EOF\n",
+            "insert into a (password) values ('x'),",
+            'password "a" or ',
+            "a1B2c3D4",
+            "password a.b.c.d.e",
+            "{",
         )
         for unit in units:
             text = (unit * 20000)[:20000]
             started = time.process_time()
-            sanitize(text, multiline=True)
+            possible_secret(sanitize(text, multiline=True)[0])
             with self.subTest(unit=unit):
                 self.assertLess(time.process_time() - started, 2)
 
