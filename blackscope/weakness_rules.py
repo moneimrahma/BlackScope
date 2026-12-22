@@ -151,7 +151,7 @@ class Rules:
     # settles(flow, unit, full name of a source): rules for which it is safe there
     settles: object = None
     # excused(flow, unit, site, sink): whether something else at this place makes the
-    # call harmless, such as a content type that is no page.
+    # call harmless, such as a content type that is no page. A text is a question.
     excused: object = None
     # weighed(sink, args): the sinks that stand for this one, where it depends on what is
     # written in the call how much input can do there.

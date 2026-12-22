@@ -1191,6 +1191,7 @@ def checks(flow, unit, base):
 SAYS_TYPE = frozenset(
     ("setHeader", "header", "set", "type", "contentType", "writeHead")
 )
+TYPED = "Does this answer say a content type that is no page, such as text/plain?"
 PAGES = re.compile(r"(?i)html|svg")
 
 
@@ -1251,7 +1252,11 @@ def excused(flow, unit, site, sink):
         while not types and unit.outer and unit.id != owner:
             unit = flow.units[unit.outer]
             types = answers(flow, unit)
-        return bool(types) and not any(map(PAGES.search, types))
+        if types or api == "express.send":  # express says text/html by itself
+            return bool(types) and not any(map(PAGES.search, types))
+        value = flow.solve(unit, site.args[0][0]) if site.args else {}
+        written = {i[4] for i in value} | {i[1][1] for i in value if i[1][0] == "const"}
+        return False if any("<" in str(text) for text in written) else TYPED
     if api in ("express.sendFile", "express.sendfile") and len(site.args) > 1:
         # Fastify, and express with { root }: the folder is given apart.
         value = flow.solve(unit, site.args[1][0])

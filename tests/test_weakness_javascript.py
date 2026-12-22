@@ -403,6 +403,16 @@ class Express(Flow):
             ("path-traversal", "a.ts", 14),
         )
 
+    def test_a_raw_answer_without_a_type_is_a_question(self):
+        text = (
+            "require('http').createServer((req, res) => {\n"
+            "  const { a } = require('url').parse(req.url, true).query\n"
+            "  if (a) return res.end(a)\n"
+            "  res.end(`<p>${req.url}`)\n})\n"
+        )
+        found_here = [(e["certainty"], e["line"]) for e in found({"a.js": text})]
+        self.assertEqual(sorted(found_here), [("check", 3), ("found", 4)])
+
     def test_a_hash_stays_on_the_page(self):
         self.check(
             {

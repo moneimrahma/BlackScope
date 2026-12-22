@@ -2306,7 +2306,10 @@ class Flow:
             if not sure and not self.applies(sink, args, named):
                 continue
             excused = self.language(unit).excused
-            if excused and excused(self, unit, site, sink):
+            said = excused and excused(self, unit, site, sink)
+            if isinstance(said, str):
+                sink = replace(sink, check=said)
+            elif said:
                 continue
             place = Step(unit.id[0], site.line, sink.what)
             for spec in sink.args:
