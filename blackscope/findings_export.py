@@ -4,7 +4,7 @@ import json
 import re
 from collections import Counter
 
-from .findings_checks import CHECKS, view
+from .findings_checks import CHECKS, shown_occurrence, view
 from .findings_dedup import suspected
 from .findings_redact import UNSUPPORTED
 from .findings_state import STATES
@@ -335,6 +335,6 @@ def render(record, context, form):
         return markdown(report)
     if form == "sarif":
         for item in report["items"]:
-            item["_places"] = record.items[item["id"]]["occurrences"][-1]["location"]
+            item["_places"] = shown_occurrence(record.items[item["id"]])["location"]
         report = sarif(report)
     return json.dumps(report, sort_keys=True, indent=2, allow_nan=False) + "\n"

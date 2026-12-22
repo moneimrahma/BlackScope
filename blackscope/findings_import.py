@@ -534,7 +534,9 @@ def _result(item, result, rules, order, ignored):
         claims["suppressed"] = True
     message = item.known(result.get("message", {}), "message")
     _extra(message, {"text"}, ignored)
+    before = item.counts.total()
     description = _message(item, message, "message")
+    unsure_message = item.counts.total() > before
     logical, place, evidence = None, None, []
     omitted = unsure = False
     for entry in item.sequence(result.get("locations", []), "locations"):
@@ -563,7 +565,9 @@ def _result(item, result, rules, order, ignored):
         "partial_fingerprints": _fingerprints(item, result, "partialFingerprints"),
         "rule_uncertain": unsure_rule,
         "place_uncertain": bool(
-            unsure or (logical and logical[1]) or (omitted and place is None)
+            unsure
+            or (logical and logical[1])
+            or (place is None and (omitted or unsure_message))
         ),
         "source_kind": kind,
         "source_baseline": baseline,

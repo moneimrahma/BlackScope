@@ -228,6 +228,16 @@ class Matching(Imported):
         first, second = self.load(sarif([one, two]))
         self.assert_pair(first, second, "redacted-match")
 
+    def test_redacted_messages_without_a_location_never_collapse(self):
+        def exposed(name):
+            message = {"text": f"Account {name}@mail.example exposed"}
+            return result(uri=None) | {"message": message}
+
+        first, second = self.load(sarif([exposed("a"), exposed("b")]))
+        self.assert_pair(first, second, "redacted-match")
+        located = [result(message=exposed(name)["message"]) for name in ("a", "b")]
+        self.assertEqual(len(set(self.load(sarif(located)))), 1)
+
     def test_remote_locations_are_dropped_and_never_matched(self):
         first, second = self.load(
             sarif(

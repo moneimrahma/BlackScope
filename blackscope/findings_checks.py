@@ -63,6 +63,15 @@ def place(location):
     )
 
 
+def shown_occurrence(item):
+    """The most severe report in the latest import supplies every shown field."""
+    latest = max(finding["sequence"] for finding in item["occurrences"])
+    return min(
+        (f for f in item["occurrences"] if f["sequence"] == latest),
+        key=lambda finding: SEVERITIES.index(finding["severity"]),
+    )
+
+
 def view(record, key):
     """The one representation used by every command and export."""
     item = record.items[key]
@@ -78,11 +87,8 @@ def view(record, key):
         for entry in record.imports
         if any((entry["format"], source) in origins for source in entry["sources"])
     ]
-    latest = max(finding["sequence"] for finding in occurrences)
-    shown = min(
-        (finding for finding in occurrences if finding["sequence"] == latest),
-        key=lambda finding: SEVERITIES.index(finding["severity"]),
-    )
+    shown = shown_occurrence(item)
+    latest = shown["sequence"]
     closed = max(
         (e["sequence"] for e in item["history"] if e["action"] == "close"), default=0
     )

@@ -471,6 +471,23 @@ class Privacy(Findings):
             self.assertNotIn(digest, text)
             self.assertNotRegex(text, "[0-9a-f]{64}")
 
+    def test_exports_describe_one_occurrence(self):
+        prints = {"fingerprints": {"v1": "abc"}}
+        severe = result(uri="src/severe.py", level="error", **prints)
+        minor = result(uri="src/minor.py", level="note", **prints)
+        for runs in (([severe], [minor]), ([minor], [severe])):
+            (item, same) = self.start(sarif(*runs))
+            self.assertEqual(item, same)
+            shown = self.ok("show", self.key, item)
+            self.assertEqual(
+                (shown["severity"], shown["location"]), ("high", "src/severe.py:1")
+            )
+            self.ok("export", self.key)
+            exported = json.loads((self.folder / "findings.sarif").read_bytes())
+            (found,) = exported["runs"][0]["results"]
+            place = found["locations"][0]["physicalLocation"]["artifactLocation"]
+            self.assertEqual((found["level"], place["uri"]), ("error", "src/severe.py"))
+
     def test_export_can_be_imported_again_without_losing_the_warning(self):
         self.start(sarif([result(), result("rule-b")]))
         self.ok("export", self.key)
