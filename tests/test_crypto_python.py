@@ -1528,9 +1528,9 @@ class Hostile(unittest.TestCase):
         for helper, old, new in (
             ("return k", "'md5'", "'sha256'"),
             ("return k", "['md5']", "['sha256']"),
-            ("return again(k)\ndef again(k): return k", "'md5'", "'sha256'"),
+            ("if k == 'none': return None\n j = k\n return j", "'md5'", "'sha256'"),
         ):
-            head = f"import hashlib\ndef plain(k): {helper}\nx = plain({old})\n"
+            head = f"import hashlib\ndef plain(k):\n {helper}\nx = plain({old})\n"
             for use, expected in (
                 (f"hashlib.new(plain({new}))", ["SHA-2"]),
                 (f"y = plain({new})\nhashlib.new(y)", ["SHA-2"]),
@@ -1549,6 +1549,9 @@ class Hostile(unittest.TestCase):
             "def pick(k):\n global saved\n if k: saved = k\n return saved\npick('md5')",
             "T = {}\ndef pick(k):\n if k: T['k'] = k\n return T['k']\npick('md5')",
             "class P: pass\nP.k = ''\ndef pick(k):\n if k: P.k = k\n return P.k\npick('md5')",
+            "T = {}\ndef pick(k):\n old = T.get('k')\n T['k'] = k\n return old or k\npick('md5')",
+            "T = {}\ndef pick(k):\n T.setdefault('k', k)\n return T.get('k') or k\npick('md5')",
+            "def pick(k, seen=[]):\n seen.append(k)\n for one in seen: return one\n return k\npick('md5')",
             "def last(k): return k if k else saved\ndef pick(k): return last(k)\nsaved = pick('md5')",
         ):
             with self.subTest(code=code):
