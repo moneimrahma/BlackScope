@@ -161,7 +161,7 @@ RETURNS_QUESTION = (
 )
 LOGGED = "A stored record is written to the log with private fields in it"
 LOGGED_SENT = "A password or token that a visitor sent is written to the log"
-LOGGED_TOKEN = "A new sign-in token is written to the log"  # noqa: S105
+LOGGED_NEW = "A new sign-in token is written to the log"
 LOGGED_KEY = "A secret from the settings of the server is written to the log"
 
 
@@ -1640,7 +1640,7 @@ class Judge:
                         path,
                         line,
                         FOUND,
-                        LOGGED_TOKEN,
+                        LOGGED_NEW,
                         api,
                         context,
                         end="Written to the log",
