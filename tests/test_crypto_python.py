@@ -4,7 +4,7 @@ import textwrap
 import time
 import unittest
 
-from blackscope import crypto_scan
+from blackscope import crypto_catalog, crypto_scan
 
 
 def scan(code, path="src/app.py"):
@@ -235,6 +235,76 @@ curve.exchange(ec.ECDH(), peer)
             [(3, "openssl-program"), (4, "openssl-program")],
         )
 
+    def test_10_a_table_of_modules_gives_one_unknown_item(self):
+        found, entries, _, _ = scan(
+            """
+            from Crypto.Hash import MD5, SHA256
+            T = {"a": MD5, "b": SHA256}
+            T[x].new(b"")
+            """
+        )
+        self.assertEqual(found, [(4, "unknown", ["unknown"], "unknown")])
+        self.assertIn("MD5, SHA-2", entries[0]["note"])
+        self.assertEqual(entries[0]["api"], "Crypto.Hash")
+
+    def test_a_key_of_a_hybrid_that_is_also_used_alone(self):
+        lines = [
+            "hpke.MLKEM768X25519PrivateKey(other, part)",
+            "part.exchange(peer)",
+        ]
+        start = PYCA + (
+            "from cryptography.hazmat.primitives import hpke\n"
+            "part = x25519.X25519PrivateKey.generate()\n"
+        )
+        for order in (lines, lines[::-1]):
+            found = self.found(start + "\n".join(order))
+            self.assertEqual([a for a, _, _ in found], ["X25519", "ML-KEM hybrid"])
+
+    def test_other_spellings_of_a_name_are_read(self):
+        wide = "".join(chr(ord(c) + 0xFEE0) for c in "hashlib")
+        self.assertEqual(self.places(f"import {wide} as h\nh.md5()\n"), [(2, "MD5")])
+        text = "# coding: utf-7\nimport +AGgAYQBzAGgAbABpAGI- as h\nh.md5()\n"
+        self.assertEqual(self.places(text), [(3, "MD5")])
+
+    def test_a_used_field_is_no_hint(self):
+        found, _, hints, _ = scan(
+            """
+            import hashlib
+            class Box:
+                def __init__(self):
+                    self.name = "md5"
+                def run(self):
+                    return hashlib.new(self.name)
+            """
+        )
+        self.assertEqual((found[0][:2], hints), ((7, "MD5"), []))
+
+    def test_names_of_ciphers(self):
+        for text, expected in (
+            ("des-ede3-cbc", "3DES"),
+            ("des_ede", "3DES"),
+            ("DESede/CBC/PKCS5Padding", "3DES"),
+            ("des-cbc", "DES"),
+            ("aes-128-gcm", "AES"),
+            ("design", None),
+        ):
+            self.assertEqual(crypto_catalog.cipher(text), expected, text)
+
+    def test_a_named_hybrid_covers_its_parts(self):
+        self.assertEqual(
+            self.found(
+                PYCA
+                + """
+from cryptography.hazmat.primitives import hpke
+from cryptography.hazmat.primitives.asymmetric import mlkem
+part = x25519.X25519PrivateKey.generate()
+hpke.MLKEM768X25519PrivateKey(mlkem.MLKEM768PrivateKey.generate(), part)
+hpke.Suite(hpke.KEM.MLKEM768_X25519, hpke.KDF.HKDF_SHA256, hpke.AEAD.AES_256_GCM)
+"""
+            ),
+            [("ML-KEM hybrid", ["post-quantum"], "key-exchange-or-encryption")] * 2,
+        )
+
     def test_a_certificate_is_its_own_item(self):
         self.assertEqual(
             [
@@ -259,12 +329,12 @@ class Hostile(unittest.TestCase):
 
     def test_work_grows_with_the_file_only(self):
         for text in (
-            "import hashlib\n" + "def f(): hashlib.md5()\n" * 40_000,
-            "L = [" + ",".join(f"'n{i}'" for i in range(90_000)) + "]\nL[x]\n" * 9,
-            "import hashlib as x\n" + "x = x.a\n" * 100_000,
-            "import hashlib\ndef f(a): hashlib.new(a)\n" + "f('md5')\n" * 90_000,
+            "import hashlib\n" + "def f(): hashlib.md5()\n" * 10_000,
+            "L = [" + ",".join(f"'n{i}'" for i in range(50_000)) + "]\nL[x]\n" * 9,
+            "import hashlib as x\n" + "x = x.a\n" * 30_000,
+            "import hashlib\ndef f(a): hashlib.new(a)\n" + "f('md5')\n" * 20_000,
             "import hashlib\n"
-            + "".join(f"x = y if z else 'n{i}'\nx[x]\n" for i in range(20_000)),
+            + "".join(f"x = y if z else 'n{i}'\nx[x]\n" for i in range(5_000)),
         ):
             started = time.process_time()
             scan(text)

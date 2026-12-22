@@ -9,6 +9,24 @@ blackscope doctor
 blackscope rehearse
 ```
 
+## Check your own code
+
+```sh
+blackscope check DIRECTORY --confirm-permission
+blackscope crypto show ID
+```
+
+`check` reads the code in one directory and says which cryptography a large quantum
+computer could break or that is weak today, what to use instead and in which order.
+`--confirm-permission` states that you own the code or may review it. Nothing in the
+directory is run or changed, and no network is used. `check` ends with what was found,
+what to do first, what was not examined and where the private report is. `--json`
+prints the whole report instead. `--delete-by TIME` sets when your use ends, 30 days
+from now if you leave it out.
+
+`crypto scan` is the cryptography part of `check` alone. `crypto show` prints a saved
+summary again. The exit code is 0 for a finished scan, whatever it found.
+
 ## Find your place
 
 ```sh
@@ -30,6 +48,7 @@ and findings are left out. Record IDs are still private.
 | no result, attempt spent | The one permitted request was used and gave no evidence. |
 | NEEDS RECOVERY | A command was interrupted. Use `recover`. |
 | DELETE DUE | Permission ended or was withdrawn. Inspect, then delete by hand. |
+| places to change, places to look at, scan saved | A record of [your code](#check-your-own-code). |
 | open findings, no open findings | A record of [imported findings](findings.md), counted by state. |
 | other kind of record | Another version keeps it. Not checked here. |
 | report cannot be checked | The evidence is sound. The saved report was changed or written by another version. |
@@ -75,6 +94,7 @@ changes. If recovery is itself interrupted, run it again.
 | `approve` | An approval without a draft | Removes the approval. Approve again only if consent still stands. |
 | `revoke` | A withdrawal that was not put in place | Records the withdrawal if it was fully written. Otherwise the record is still active: run `revoke` again. |
 | `delete` | Some files behind the deletion marker | Removes the rest. The ID stays reserved. |
+| `check`, `crypto scan` | A report whose record was not completed | Removes the unfinished report. Run the scan again. |
 | `rehearse` | One or two records in any state above | Each record is settled alone. Start a new rehearsal. |
 
 Any interrupted save can also leave a temporary file. Recovery names it, removes it
