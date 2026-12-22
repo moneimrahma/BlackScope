@@ -1536,6 +1536,17 @@ class Hostile(Case):
             scan(start + repeated * (100_000 // len(repeated)))
             self.assertLess(time.process_time() - started, 20, repeated)
 
+    def test_an_enum_keeps_5000_fields_and_getters(self):
+        getters = "".join(f"int g{n}() {{ return b; }} " for n in range(4))
+        for count, problem in ((1000, None), (1001, "too-complex")):
+            constants = ", ".join(f"C{n}({n})" for n in range(count))
+            entries, _, found = scan(
+                f"enum E {{ {constants}; int b; E(int c) {{ b = c; }} {getters}}} "
+                + inside('MessageDigest.getInstance("MD5");')
+            )
+            names = [entry["algorithm"] for entry in entries]
+            self.assertEqual((names, found), (["MD5"], problem))
+
     def test_work_on_classes_grows_with_the_file_only(self):
         fields = "".join(f"int a{n};" for n in range(12_000))
         getters = "".join(f"int g{n}(){{return b;}}" for n in range(2000))
