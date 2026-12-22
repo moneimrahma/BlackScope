@@ -8,7 +8,9 @@ the signing keys that one file takes from another. No part of a secret leaves re
 import posixpath
 import re
 from bisect import bisect_right
+from collections import Counter
 from dataclasses import dataclass, field, replace
+from itertools import islice
 
 from . import weakness_secrets as secrets
 from .crypto_flow import (
@@ -51,6 +53,7 @@ from .weakness_code import (
 NAME = "unsafe"
 SECRET_RULES = frozenset(("secret-value", "secret-fallback", "signing-key-in-code"))
 MAX_FOLLOWED = 12
+MAX_DEPTH = 50
 # These also make fingerprints, where the key is only a label.
 HASHERS = frozenset(("crypto.createHmac", "hmac.new", "hmac.digest"))
 CONNECTS = re.compile(
@@ -58,6 +61,9 @@ CONNECTS = re.compile(
 )
 EVERYWHERE = ("0.0.0.0", "::")  # noqa: S104
 STAR = "Browsers refuse this combination. Does a library send the visitor's own origin back instead?"
+LEFT_OUT = (
+    "Git leaves this file out by its .gitignore. Was it ever committed or shared?"
+)
 OPTIONAL = "Is this choice off by default, and which servers get it?"
 OPTIONAL_ORIGIN = "Who chooses this setting, and is it off by default?"
 SHOWN = "Does this code also run for real, or is it only a sample?"
@@ -248,7 +254,8 @@ class Look:
         self.lines, self.accepted, self.sent = text.split("\n"), {}, {}
         self.around, self.guarded = [], False
         self.loosened, self.optional, self.held = False, False, {}
-        self.upgraded = set()  # (connection, function) after starttls
+        self.upgraded = {}  # (connection, function): the branches around starttls
+        self.path_of_branches = ()
         self.collect()
 
     # Names
@@ -665,9 +672,12 @@ class Look:
         guarded, loosened = self.guarded, self.loosened
         self.guarded = guarded or self.live(node.first)
         self.loosened = loosened or self.loosens(node.first)
-        for path in node.paths:
+        around = self.path_of_branches
+        for number, path in enumerate(node.paths):
+            self.path_of_branches = (*around[-MAX_DEPTH:], (id(node), number))
             for item in path if isinstance(path, list) else [path]:
                 self.visit(item)
+        self.path_of_branches = around
         self.guarded, self.loosened = guarded, loosened
 
     def either(self, node):
@@ -679,8 +689,12 @@ class Look:
         self.guarded = guarded or self.live(first)
         self.optional = optional or choice
         self.loosened = loosened or self.loosens(first)
-        for item in (*first, last):
+        for item in first:
             self.visit(item)
+        around = self.path_of_branches
+        self.path_of_branches = (*around[-MAX_DEPTH:], (id(node), 0))
+        self.visit(last)
+        self.path_of_branches = around
         self.guarded, self.loosened, self.optional = guarded, loosened, optional
 
     def decorated(self, node):
@@ -964,7 +978,8 @@ class Look:
             if re.search(r"AutoAddPolicy|WarningPolicy", self.dotted(node.args[0])):
                 self.add("host-key-check-off", node)
         if last == "login" and re.match(r"smtplib\.SMTP\(\)", name):
-            if (dotted(node.func.base), id(self.inside)) in self.upgraded:
+            path = self.upgraded.get((dotted(node.func.base), id(self.inside)))
+            if path is not None and path == self.path_of_branches[: len(path)]:
                 pass
             elif self.once(
                 "starttls", lambda: any(c.endswith(".starttls") for c in self.called)
@@ -976,7 +991,8 @@ class Look:
             else:
                 self.add("password-over-plain-connection", node)
         elif last == "starttls" and isinstance(node.func, Attr):
-            self.upgraded.add((dotted(node.func.base), id(self.inside)))
+            key = dotted(node.func.base), id(self.inside)
+            self.upgraded.setdefault(key, self.path_of_branches)
         self.plain_address(node, last, named)
         if last == "set_cookie":
             self.python_cookie(node, value)
@@ -1390,7 +1406,7 @@ class Look:
         for name in ("baseURL", "base_url", "prefixUrl", "url"):
             if name in given:
                 parts = [Const(value=key) for key in given if key != name]
-                parts += given.values()
+                parts += [value for key, value in given.items() if key != name]
                 self.sends(given[name], node, parts)
                 if self.plain(given[name]) and ("auth" in given or self.carries(parts)):
                     self.add("password-over-plain-connection", node)
@@ -1757,7 +1773,7 @@ class Look:
                 if name_of(node.func) in CONVERTS:
                     waiting += node.args
             elif node is not None and not isinstance(node, (Name, Table, Function)):
-                waiting += children(node)
+                waiting += islice(children(node), left)
         return found
 
     def given_back(self, node):
@@ -1805,26 +1821,30 @@ class Look:
 
     def marker(self, name):
         """Whether a name only tells the newest request of a page from older ones."""
-        uses = kept = compared = 0
+        uses, kept, compared = self.once("uses", self.uses)
+        return compared[name] > 0 and uses[name] == kept[name] + compared[name]
+
+    def uses(self):
+        """How often each name is there at all, only stored, and only compared."""
+        uses, kept, compared = Counter(), Counter(), Counter()
         for node in self.all:
-            if isinstance(node, Name) and node.name == name:
-                uses += 1
+            if isinstance(node, Name):
+                uses[node.name] += 1
             elif isinstance(node, Compare):
-                compared += sum(
-                    isinstance(i, Name) and i.name == name for i in node.items
-                )
+                compared.update(i.name for i in node.items if isinstance(i, Name))
             elif isinstance(node, Assign):
                 target, value = node.target, node.value
-                kept += isinstance(target, Name) and target.name == name
-                if isinstance(value, Name) and value.name == name:
-                    base = getattr(target, "base", None)
-                    kept += (
-                        isinstance(base, Name)
-                        and base.name == "this"
-                        or isinstance(target, Attr)
-                        and target.name == "current"
-                    )
-        return compared > 0 and uses == kept + compared
+                if isinstance(target, Name):
+                    kept[target.name] += 1
+                base = getattr(target, "base", None)
+                if isinstance(value, Name) and (
+                    isinstance(base, Name)
+                    and base.name == "this"
+                    or isinstance(target, Attr)
+                    and target.name == "current"
+                ):
+                    kept[value.name] += 1
+        return uses, kept, compared
 
     # Error details
 
@@ -1989,7 +2009,7 @@ def wants(path, head):
 
 def read(file):
     if file.path.rpartition("/")[2] == ".gitignore":
-        return Facts(ignored=file.text()[:100_000])
+        return Facts(ignored=file.text()[:20_000])
     if b"\0" in file.content:
         return None
     facts, known = Facts(), [*texts(file.text(), file.path)]
@@ -2035,11 +2055,14 @@ def connect(project):
                 if old is None or seen.certainty == FOUND:
                     results[key] = seen
                 steps.setdefault(key, []).append((path, line))
-    ignored = {p: f.ignored for p, f in facts.items() if f.ignored}
+    ignored, left = {p: f.ignored for p, f in facts.items() if f.ignored}, {}
     for key, seen in results.items():
         path = key[0]
-        if SETTINGS_FILE.fullmatch(path) and _kept_out(path, ignored):
-            continue
+        if path not in left and SETTINGS_FILE.fullmatch(path) and len(left) < 500:
+            left[path] = _kept_out(path, ignored)
+        if left.get(path):
+            # The rule can be younger than the file, or the folder a copy without Git.
+            seen = replace(seen, certainty=CHECK, text=LEFT_OUT)
         yield _weakness(path, seen, steps.get(key, ()))
     yield from _plain(facts)
 

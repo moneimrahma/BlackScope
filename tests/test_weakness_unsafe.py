@@ -187,7 +187,27 @@ class Secrets(Case):
         secret = 'x := map[string]string{"token": "@RANDOM@"}'
         self.silent(f"/*\n{secret}\n*/", "a.go")
         self.one(f"/*\n*/\n{secret}", "secret.value", "check", "a.go", 3)
-        self.silent('#[cfg(test)]\nlet password = "@PASSWORD@";', "a.rs")
+        secret = '    let password = "@PASSWORD@";'
+        test = "#[cfg(test)]\nmod tests {\n" + secret + "\n}\n"
+        self.silent(test, "a.rs")
+        self.one(
+            test + "fn f() {\n" + secret + "\n}", "secret.value", "check", "a.rs", 6
+        )
+
+    def test_marks_of_a_remark_in_a_text(self):
+        for path, line in (
+            ("a.go", 'var accept = "image/*"'),
+            ("a.go", "var accept = `image/*`"),
+            ("A.java", 'http.antMatchers("/api/**");'),
+            ("a.php", "$accept = 'image/*';"),
+            ("a.go", "x() // every image/*"),
+            ("a.go", "/* one */ x() /* two */"),
+        ):
+            with self.subTest(line=line):
+                text = line + '\npassword = "@PASSWORD@"'
+                self.one(text, "secret.value", "check", path, 2)
+        text = '{"include": "src/*",\n"password": "@PASSWORD@"}'
+        self.one(text, "secret.value", "check", "a.json", 2)
 
     def test_a_list_of_samples_is_one_question(self):
         rows = "".join(
@@ -324,18 +344,27 @@ class Secrets(Case):
         self.silent("show(import.meta.env.VITE_DISABLE_LOGIN_WITH_PASSWORD);")
 
     def test_a_settings_file_that_git_leaves_out(self):
+        def one(files, certainty):
+            self.assertEqual([entry[3] for entry in found(files)], [certainty], files)
+
         files = {".env": "JWT_SECRET=@RANDOM@"}
-        self.assertEqual(len(found(files)), 1)
-        self.silent(files | {".gitignore": "node_modules\n.env*\n"})
-        self.assertEqual(len(found(files | {".gitignore": ".env*\n!.env\n"})), 1)
-        self.silent(files | {".gitignore": "/.env\n"})
+        one(files, "found")
+        one(files | {".gitignore": "node_modules\n.env*\n"}, "check")
+        one(files | {".gitignore": ".env*\n!.env\n"}, "found")
+        one(files | {".gitignore": "/.env\n"}, "check")
         inner = {"shop/.env": "JWT_SECRET=@RANDOM@"}
-        self.assertEqual(len(found(inner | {".gitignore": "/.env\n"})), 1)
-        self.silent(inner | {".gitignore": "**/.env\n"})
-        self.silent(inner | {".gitignore": "shop/.env\n"})
-        self.silent(inner | {"shop/.gitignore": "/.env\n"})
+        one(inner | {".gitignore": "/.env\n"}, "found")
+        for rule in (
+            "**/.env",
+            "shop/.env",
+            "**/shop/.env",
+            "shop/**/.env",
+            "/**/.env",
+        ):
+            one(inner | {".gitignore": rule}, "check")
+        one(inner | {"shop/.gitignore": "/.env\n"}, "check")
         both = {".gitignore": ".env\n", "shop/.gitignore": "!.env\n"}
-        self.assertEqual(len(found(inner | both)), 1)
+        one(inner | both, "found")
 
     def test_nothing_of_a_secret_leaves_the_module(self):
         files = {
@@ -411,6 +440,7 @@ class Settings(Case):
         self.one(client, "http.credentials")
         self.silent(client.replace("http:", "https:"))
         self.silent('axios.create({ baseURL: "http://203.0.113.7" });')
+        self.silent('axios.create({ baseURL: "http://203.0.113.7/api/password" });')
         python = 'import httpx\nc = httpx.Client(base_url="http://203.0.113.7", auth=a)'
         self.one(python, "http.credentials", path="a.py")
 
@@ -418,8 +448,11 @@ class Settings(Case):
         start = "import smtplib\none = smtplib.SMTP(h)\n"
         self.one(start + "one.login(u, p)", "http.credentials", path="a.py")
         self.silent(start + "one.starttls()\none.login(u, p)", "a.py")
+        self.silent(start + "one.starttls()\nif u:\n    one.login(u, p)", "a.py")
         for text in (
             start + "one.login(u, p)\none.starttls()",
+            start + "if tls:\n    one.starttls()\none.login(u, p)",
+            start + "tls and one.starttls()\none.login(u, p)",
             start + "two = smtplib.SMTP(h)\ntwo.starttls()\none.login(u, p)",
         ):
             with self.subTest(text=text):

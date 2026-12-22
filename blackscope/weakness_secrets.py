@@ -350,7 +350,13 @@ BARE = re.compile(
     r"\s{0,40}(?:export\s{1,4}|-\s{1,4})?(?P<name>[A-Za-z_][A-Za-z0-9_.-]{1,80})\s{0,20}[=:]\s{0,20}"
     r"(?P<value>[^\s\"'#$][^\s\"']{5,4096})\s*(?:\s#.*)?"
 )
-RUST_TESTS = re.compile(r"\s*#\[(?:cfg\(test\)|test|tokio::test)")
+RUST_TESTS = re.compile(r"(\s*)#\[(?:cfg\(test\)|test|tokio::test)")
+WITH_REMARKS = tuple(
+    ".go .java .rs .php .c .cc .cpp .h .hpp .cs .kt .kts .swift .scala .gradle".split()
+)
+MARK = re.compile(
+    r"\"(?:\\.|[^\"\\]){0,200}\"|'(?:\\.|[^'\\]){0,200}'|`[^`]{0,200}`|//.*|/\*"
+)
 COMMENT = re.compile(r"\s*(?:#|//|\*|/\*|<!--|--|;)")
 READS = re.compile(
     r"\$[$({A-Za-z]|[$#%]\{|\{\{|!(?:Ref|Sub|vault|secret)|^\[%|^(?:ENC|arn:|vault:|op://|ssm:)"
@@ -364,13 +370,26 @@ def pairs(path, text):
     live = LIVE_ENV.fullmatch(path)
     plain = PLAIN.fullmatch(path) or YAML.fullmatch(path)
     offset = 0
-    remark = False
+    remark, test, marks = False, None, path.lower().endswith(WITH_REMARKS)
     for line in text.split("\n"):
-        if RUST_TESTS.match(line) and path.endswith(".rs"):
-            return  # The tests of a Rust file stand at its end.
-        opened = not plain and line.rfind("/*") > line.rfind("*/")
-        remark, skipped = (remark or opened) and "*/" not in line or opened, remark
-        if len(line) <= MAX_LINE and not skipped and not COMMENT.match(line):
+        opened = remark
+        if marks and len(line) <= MAX_LINE:
+            remark = _remark(line, remark)
+        if path.endswith(".rs"):
+            mark = RUST_TESTS.match(line)
+            if mark and not line.rstrip().endswith("}"):
+                test = mark[1]
+        if test is not None:
+            # A test ends with a bracket that stands as far in as its mark.
+            if line.startswith(test + "}") or re.match(
+                re.escape(test) + r"\w.*[;}]$", line
+            ):
+                test = None
+        elif (
+            len(line) <= MAX_LINE
+            and not (opened and remark)
+            and not COMMENT.match(line)
+        ):
             found = [*QUOTED.finditer(line)]
             if plain and not found:
                 found = [m for m in (BARE.fullmatch(line.rstrip("\r")),) if m]
@@ -417,16 +436,43 @@ def kept_out(path, rules):
     parts, result = path.split("/"), None
     for rule in rules.splitlines():
         rule = rule.strip()
-        wanted = rule.removeprefix("!")
+        wanted = rule.removeprefix("!").removeprefix("/")
         if not wanted or rule.startswith("#"):
             continue
-        if wanted.startswith("**/") and "/" not in wanted[3:]:
-            wanted = wanted[3:]
-        if "/" in wanted:
-            places = wanted.removeprefix("/").split("/")
-            hit = len(places) == len(parts) and all(map(fnmatchcase, parts, places))
-        else:
-            hit = fnmatchcase(parts[-1], wanted)
-        if hit:
+        places = wanted.split("/")
+        if "/" not in rule:
+            places = ["**", *places]
+        if len(places) <= 9 and _reaches(places, parts):
             result = not rule.startswith("!")
     return result
+
+
+def _reaches(places, parts):
+    """Whether a rule is about a path. ** stands for any number of folders."""
+    ends = {0}
+    for place in places:
+        if place == "**":
+            ends = set(range(min(ends), len(parts) + 1)) if ends else ends
+        else:
+            ends = {
+                end + 1
+                for end in ends
+                if end < len(parts) and fnmatchcase(parts[end], place)
+            }
+    return len(parts) in ends
+
+
+def _remark(line, inside):
+    """Whether a comment with /* is open at the end of a line. Marks in texts such as
+    "image/*" do not count."""
+    at = 0
+    while True:
+        if inside:
+            at = line.find("*/", at) + 2
+            if at == 1:
+                return True
+            inside = False
+        match = MARK.search(line, at)
+        if match is None:
+            return False
+        at, inside = match.end(), match[0] == "/*"
