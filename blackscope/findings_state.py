@@ -1,4 +1,8 @@
-"""Replay an append-only history. The same checks guard new and stored events."""
+"""Replay an append-only history. The same checks guard new and stored events.
+
+Rules added after records may exist apply to new events only. Checking them on
+replay would lock every older record that a stricter rule would now refuse.
+"""
 
 import re
 import unicodedata
@@ -121,6 +125,7 @@ class Record:
         self.imports = []
         self.distinct = []
         self.dependents = {}
+        self.ever_duplicates = {}
 
     def header(self, action, at):
         return {
@@ -132,7 +137,7 @@ class Record:
             "action": action,
         }
 
-    def apply(self, event, fingerprint):
+    def apply(self, event, fingerprint, *, new=False):
         """Validate everything first, then change state."""
         common = ("schema", "record_id", "sequence", "previous", "at", "action")
         require(type(event) is dict, INCONSISTENT)
@@ -160,7 +165,7 @@ class Record:
         elif action == "distinct":
             self._distinct(event)
         else:
-            self._act(event)
+            self._act(event, new)
         self.sequence, self.previous, self.at = event["sequence"], fingerprint, at
 
     def _import(self, event):
@@ -239,7 +244,7 @@ class Record:
                 )
             )
 
-    def _act(self, event):
+    def _act(self, event, new):
         items, action, target = self._selected(event), event["action"], event["target"]
         moves = TRANSITIONS[action]
         for item in items:
@@ -256,7 +261,7 @@ class Record:
             require(event["evidence"], "confirm needs at least one evidence reference")
         if action == "close":
             for item in items:
-                self._check_closure(item, event)
+                self._check_closure(item, event, new)
         for item in items:
             before, after = item["state"], moves[item["state"]]
             item["history"].append(
@@ -275,6 +280,7 @@ class Record:
             item["state"], item["duplicate_of"] = after, target
             if target:
                 self.dependents.setdefault(target, set()).add(item["id"])
+                self.ever_duplicates.setdefault(target, set()).add(item["id"])
 
     def _check_target(self, items, target):
         require(
@@ -292,19 +298,30 @@ class Record:
                 f"Other items are marked as duplicates of {item['id']}. Split them first",
             )
 
-    def _check_closure(self, item, event):
-        barred = {
+    @staticmethod
+    def _involved(item):
+        """Names that confirmed the item, reopened it to confirmed or claimed a fix."""
+        return {
             person(entry["by"])
             for entry in item["history"]
             if entry["action"] in ("confirm", "claim-fixed")
             or entry["action"] == "reopen"
             and entry["to"] == "confirmed"
         }
+
+    def _check_closure(self, item, event, new):
+        name = person(event["by"])
         require(
-            person(event["by"]) not in barred,
+            name not in self._involved(item),
             f"{item['id']} needs a different reviewer. This name confirmed, reopened "
-            "or claimed the fix. Nothing was changed",
+            "or claimed the fix",
         )
+        for key in sorted(self.ever_duplicates.get(item["id"], ())) if new else ():
+            require(
+                name not in self._involved(self.items[key]),
+                f"{item['id']} needs a different reviewer. This name confirmed, "
+                f"reopened or claimed the fix of {key}, which was marked as its duplicate",
+            )
         known = {
             proof["reference"]
             for finding in item["occurrences"]
@@ -312,6 +329,5 @@ class Record:
         } | {value for entry in item["history"] for value in entry["evidence"]}
         require(
             set(event["evidence"]) - known,
-            f"{item['id']} needs an evidence reference not already recorded on it. "
-            "Nothing was changed",
+            f"{item['id']} needs an evidence reference not already recorded on it",
         )

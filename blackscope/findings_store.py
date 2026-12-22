@@ -194,7 +194,7 @@ def _append(folder, context, record, event):
         "This record has reached its history limit. Start a new record",
     )
     before = record.sequence, record.previous
-    record.apply(event, sha256(data).hexdigest())
+    record.apply(event, sha256(data).hexdigest(), new=True)
     require(_valid(record.key)[1] == context, "Authorization changed")
     if record.head != before[0]:
         _head(folder, record.key, *before)
