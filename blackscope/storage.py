@@ -68,8 +68,7 @@ def workspace(key, *, create=False):
     require(re.fullmatch("[0-9a-f]{32}", key), "Invalid record ID")
     folder = store(create=create) / key
     if create:
-        with writing(folder, ""):
-            folder.mkdir(mode=0o700)
+        folder.mkdir(mode=0o700)
     trusted(folder)
     return folder
 
