@@ -438,16 +438,22 @@ def _skip(text, start):
     return start
 
 
-def _quoted(text, start, quote):
-    """Return where a quoted value ends. The same escaping must close it."""
+def _quoted(text, start, quote, most=None):
+    """Return where a quoted value ends. The same escaping must close it.
+
+    A value longer than most counts as not closed.
+    """
     slashes, char = quote[1], quote[2]
-    position = start
+    position = checked = start
+    last = len(text) if most is None else start + most + len(slashes)
     while True:
-        position = text.find(char, position)
+        position = text.find(char, position, last + 1)
+        # A quote that spans an empty line was never closed. Look at each part once.
         if position < 0 or (
-            char != "`" and slashes == "" and _blank(text, start, position)
+            char != "`" and slashes == "" and text.find("\n\n", checked, position) >= 0
         ):
             return _line(text, start), False
+        checked = position
         before = position
         while before > start and text[before - 1] == "\\":
             before -= 1
@@ -462,11 +468,6 @@ def _quoted(text, start, quote):
         if closes:
             return position - (len(slashes) and count), True
         position += 1
-
-
-def _blank(text, start, end):
-    """A quote that spans an empty line was never closed."""
-    return text.find("\n\n", start, end) >= 0
 
 
 def _bracketed(text, start):
@@ -556,9 +557,8 @@ def _cells(line, start, mark_):
     return spans
 
 
-BRACE = re.compile(
-    r"\"(?:[^\"\\\n]|\\.)*\"|(?<=[:,{\[=(\s])'(?:[^'\\\n]|\\.)*'(?=\s*[:,}\])])|[{}]"
-)
+BRACE = re.compile(r"\"|(?<=[:,{\[=(\s])'(?:[^'\\\n]|\\.)*'(?=\s*[:,}\])])|[{}]")
+STRING = re.compile(r"\"(?:[^\"\\\n]|\\.)*+(\")?")
 
 
 class Scan:
@@ -864,17 +864,27 @@ class Scan:
     # A name in one field and its value in another
 
     def braces(self):
-        """Return (opening, closing, index of the enclosing one) for each brace."""
+        """Return (opening, closing, index of the enclosing one) for each brace.
+
+        If a string never ends, no quote inside it ends one either. They are not tried
+        again, because that would take quadratic time.
+        """
         found, stack = [], []
-        for match in BRACE.finditer(self.plain):
-            if match[0] not in "{}":
-                continue
+        position = unclosed = 0
+        while match := BRACE.search(self.plain, position):
+            position = match.end()
+            if match[0] == '"' and match.start() >= unclosed:
+                string = STRING.match(self.plain, match.start())
+                if string[1]:
+                    position = string.end()
+                else:
+                    unclosed = string.end()
             if match[0] == "{":
                 found.append(
                     [match.start(), len(self.plain), stack[-1] if stack else -1]
                 )
                 stack.append(len(found) - 1)
-            elif stack:
+            elif match[0] == "}" and stack:
                 found[stack.pop()][1] = match.end()
         return found
 
@@ -1177,7 +1187,7 @@ class Scan:
             if other_word(match["tail"]):
                 continue
             quote = QUOTE.match(text, match.start("quote"))
-            finish, closed = _quoted(text, quote.end(), quote)
+            finish, closed = _quoted(text, quote.end(), quote, 500)
             after = finish + len(quote[0])
             inner = text[quote.end() : finish]
             header = re.fullmatch(rf"(?i){HEADER_WORDS}", match["word"])

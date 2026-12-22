@@ -20,9 +20,12 @@ from .crypto_settings_lists import OUTSIDE, VARIABLE, Listed, unknown
 MAX_EVENTS = 200_000
 MAX_INCLUDES = 16
 MAX_COMPARED = 1_000_000
+# This many characters of a value count like one directive.
+WEIGHT = 16
 MAX_NESTING = 100
 MAX_VALUE = 4096
 MAX_LINE = 65536
+MAX_GROWN = 1024 * 1024
 # Stands for a value that is too long to follow, and is reported as unknown.
 TOO_LONG = "$"
 OPEN, CLOSE, SET, GAP, ENTER = "open", "close", "set", "gap", "enter"
@@ -71,7 +74,9 @@ class Result:
     complete: bool = True
     # Whether a file that is part of the same scan was left out.
     cut: bool = False
+    # How much was read, and how much text variables have added.
     count: int = 0
+    grown: int = 0
 
     def add(self, node, api, listed, hint=None):
         self.complete &= listed.complete
@@ -79,6 +84,15 @@ class Result:
             self.uses.append((node.path, _use(node, api, named)))
         if listed.default and hint:
             self.hint(node, hint)
+
+    def grow(self, value):
+        """A value with variables put in. All of them together have a limit."""
+        self.grown += len(value)
+        self.count += len(value) // WEIGHT
+        if self.grown > MAX_GROWN:
+            self.complete = False
+            return TOO_LONG
+        return value if len(value) <= MAX_VALUE else TOO_LONG
 
     def hint(self, node, name):
         self.hints.append((node.path, default_hint(name, node.line)))
@@ -118,7 +132,7 @@ def events(nodes, resolve, result):
         if node is entry:
             yield ENTER, stack[-1][1]
             continue
-        result.count += 1
+        result.count += 1 + sum(map(len, node.args)) // WEIGHT
         result.reached.add(node.path)
         if result.count > MAX_EVENTS:
             result.complete = False
@@ -426,11 +440,16 @@ def nginx(nodes, resolve=None):
                 _nginx_report(result, scope, key, found, servers)
     for name, node in others:
         _nginx_other(result, name, node)
+    chosen = {
+        scope
+        for scope in scopes
+        for node in scope.own.get("ssl_conf_command", ())
+        if node.args[0].casefold() in ("groups", "curves")
+    }
     for server in servers.all:
-        command = server.nearest("ssl_conf_command")
-        sent = command.own["ssl_conf_command"] if command else ()
-        if server.nearest("ssl_ecdh_curve") is None and not any(
-            node.args[0].casefold() in ("groups", "curves") for node in sent
+        if (
+            server.nearest("ssl_ecdh_curve") is None
+            and server.nearest("ssl_conf_command") not in chosen
         ):
             result.hint(server.starts, GROUPS)
     return result
@@ -484,13 +503,14 @@ def _nginx_report(result, scope, key, found, servers):
     users = servers.using(scope, key)
     if key in ("ssl_ciphers", "ssl_dhparam") and all(map(_only_modern, users)):
         return
+    unused = key == "ssl_ciphers" and not any(u.nearest("ssl_dhparam") for u in users)
     for node in found:
         if key == "ssl_protocols":
             result.add(node, key, versions(node.args))
             continue
         read, hint = NGINX_SETTINGS[key]
         listed = read(node.args[0])
-        if key == "ssl_ciphers" and not any(u.nearest("ssl_dhparam") for u in users):
+        if unused:
             listed = _without_parameters(listed)
         result.add(node, key, listed, hint)
 
@@ -519,7 +539,7 @@ def _nginx_other(result, name, node):
 
 APACHE_LINE = re.compile(r"(?:[^\\\n]|\\(?!\n)|\\\n)*+")
 APACHE_WORD = re.compile(r"\"((?:[^\"\\]|\\.)*+)\"?|'((?:[^'\\]|\\.)*+)'?|([^\s>]\S*+)")
-APACHE_SECTION = re.compile(r"\s*+<(/?)([A-Za-z]+)([^\n]*?)>?\s*\Z", re.DOTALL)
+APACHE_SECTION = re.compile(r"<(/?)([A-Za-z]++)")
 CONDITIONS = ("if", "else", "elseif", "ifmodule", "ifdefine", "ifversion", "iffile")
 CONDITIONS += ("ifdirective", "ifsection")
 APACHE_NAMES = {
@@ -577,14 +597,14 @@ def parse_apache(source):
     return _closed(body, stack), None if whole else BROKEN
 
 
-def _filled(value, known):
+def _filled(value, known, result):
     """Put in values that Define sets in the same settings."""
     if "${" not in value:
         return value
     if len(value) > MAX_VALUE:
         return TOO_LONG
     value = re.sub(r"\$\{([^{}\s]{1,100})\}", lambda m: known.get(m[1], m[0]), value)
-    return value if len(value) <= MAX_VALUE else TOO_LONG
+    return result.grow(value)
 
 
 def apache_versions(words):
@@ -640,7 +660,7 @@ def apache(nodes, resolve=None):
 
 
 def _apache_set(scope, conditional, node, defined, result):
-    args = [_filled(arg, defined) for arg in node.args]
+    args = [_filled(arg, defined, result) for arg in node.args]
     if node.name == "define":
         if len(args) == 2 and len(defined) < lists.MAX_WORDS:
             defined[args[0]] = args[1]
@@ -687,6 +707,7 @@ def _apache_report(result, scope, servers):
         proxy = key.startswith("sslproxy")
         if not proxy and not servers.live(scope, key):
             continue
+        unused = not proxy and all(map(_apache_modern, servers.using(scope, key)))
         for node, args in found:
             if key.startswith("command "):
                 api = "SSLOpenSSLConfCmd " + SPELLED[args[0].casefold()]
@@ -696,7 +717,7 @@ def _apache_report(result, scope, servers):
             elif key.endswith(" modern"):
                 listed = lists.modern_ciphers(args[0])
                 result.add(node, APACHE_NAMES[node.name], listed)
-            elif proxy or not all(map(_apache_modern, servers.using(scope, key))):
+            elif not unused:
                 listed = lists.ciphers(args[0])
                 result.add(node, APACHE_NAMES[key], listed, CIPHERS)
     _effective(result, asked)
@@ -704,6 +725,7 @@ def _apache_report(result, scope, servers):
 
 # --- OpenSSL configuration files ------------------------------------------------------
 
+OPENSSL_COMMENT = re.compile(r"[ \t\r\f\v]*+[#;][^\n]*+")
 OPENSSL_LINE = re.compile(r"(?:[^\\\n]|\\.)*+", re.DOTALL)
 OPENSSL_PART = re.compile(
     r"\\(?s:.)|\"((?:[^\"\\\n]|\\.)*+)\"?|'((?:[^'\\\n]|\\.)*+)'?|(\#)|([^\\\"'\#]++)"
@@ -734,14 +756,15 @@ def _value(text):
 def parse_openssl(source):
     text, position, whole, body = source.text, 0, True, []
     while position < len(text):
+        # A backslash does not continue a comment.
+        if match := OPENSSL_COMMENT.match(text, position):
+            position = match.end() + 1
+            continue
         match = OPENSSL_LINE.match(text, position)
         start, position = position, max(match.end() + 1, position + 1)
         line = match[0]
         plain = line.lstrip()
-        if not plain or plain[0] in "#;":
-            # A backslash does not continue a comment.
-            end = text.find("\n", start + len(line) - len(plain))
-            position = end + 1 if end >= 0 else len(text)
+        if not plain:
             continue
         start += len(line) - len(plain)
         if plain[0] == "[":
@@ -770,7 +793,7 @@ def openssl(nodes, resolve=None):
             current = node.args[0]
             sections.setdefault(current, {})
         elif event == SET:
-            value = _expanded(node.args[0], sections, current)
+            value = _expanded(node.args[0], sections, current, result)
             sections[current].pop(node.name, None)
             sections[current][node.name] = value, node
     active = _active(sections)
@@ -786,7 +809,7 @@ def openssl(nodes, resolve=None):
     return result
 
 
-def _expanded(value, sections, current):
+def _expanded(value, sections, current, result):
     if "$" not in value:
         return value
     if len(value) > MAX_VALUE:
@@ -799,8 +822,7 @@ def _expanded(value, sections, current):
                 return sections[place][name][0]
         return match[0]
 
-    value = REFERENCE.sub(one, value)
-    return value if len(value) <= MAX_VALUE else TOO_LONG
+    return result.grow(REFERENCE.sub(one, value))
 
 
 def _active(sections):
@@ -990,7 +1012,7 @@ class Files:
             if fnmatchcase(name, parts[-1])
             for path in self.names.get(name, ())
         ]
-        self.compared += len(paths)
+        self.compared += len(paths) * len(parts)
         if self.compared > MAX_COMPARED:
             return None
         scored = {}

@@ -62,11 +62,14 @@ is listed in the guide.
 
 ## Measured time and memory
 
-On a 4-core Linux x86-64 cloud machine with Python 3.12, at `6512d23`:
+On 4-core Linux x86-64 cloud machines with Python 3.12, `rehearse` at `6512d23` and the
+findings commands at `e657db6`:
 
 | Command | Time | Peak memory |
 | --- | ---: | ---: |
 | `rehearse`, three runs | 1.3 s each (before: 1.2 s) | 26 MiB |
-| `findings import`, 5,000 findings in 4.4 MiB, two runs | 4.6 s and 4.7 s | 71 MiB |
-| `findings status` on that record | 0.9 s | 78 MiB |
-| `findings export`, all three formats | 3.4 s | 105 MiB |
+| `findings import`, 5,000 findings near 5 MiB, two files, two runs each | 7.3 to 8.1 s | up to 120 MiB |
+| `findings status` on those records | 3.2 s and 3.5 s | up to 120 MiB |
+| `findings export`, all three formats | 4.8 s and 5.4 s | up to 120 MiB |
+
+The time depends on the text, not only on its size.
