@@ -111,6 +111,10 @@ LOCKED_OFF = re.compile(
     r"IS_SUPPORTING_EXTERNAL|EXTERNAL_GENERAL"
 )
 ACCESS = re.compile(r"accessExternalDTD|ACCESS_EXTERNAL_DTD")
+SAFE_CLIENT = re.compile(r"(?i)secur|safe|ssrf|guard|private|block|allow")
+CLIENT_QUESTION = (
+    "The project makes this client itself. Does it refuse addresses of the own network?"
+)
 LIMITS = re.compile(r"allowType|addPermission$|denyPermission$|setup\w*Security")
 SHELLS = frozenset("sh bash zsh cmd cmd.exe powershell powershell.exe pwsh ksh".split())
 WORDS_QUESTION = "Can more words in this command make the program do harm?"
@@ -881,6 +885,8 @@ class Flow(weakness_flow.Flow):
             return
         if sinks and sinks[0].api == "xstream.XStream" and self.limited(unit, site):
             return
+        if sinks and sinks[0].rule == "ssrf" and self.guarded(unit, site):
+            sinks = tuple(replace(sink, check=CLIENT_QUESTION) for sink in sinks)
         if sinks and sinks[0].api == LOCATION and not self.sends_on(unit, site):
             return
         if sinks and sinks[0].rule == "command-injection":
@@ -936,15 +942,29 @@ class Flow(weakness_flow.Flow):
                 return True
         fields = {key for key in own if key[0] == "field"}
         near = [(unit.id[0], 0), *siblings(self.calls, unit)] if fields else ()
-        for key in near:
-            for _, path, value in self.units[key].effects:
-                if path and ("field", path[0]) in fields:
-                    fields = fields | {e[1] for e in value if e[1][0] == "call"}
+        for _, value in self.filled(unit, fields):
+            fields = fields | {e[1] for e in value if e[1][0] == "call"}
         return any(
             self.locks(self.units[key], one, fields)
             for key in near
             for one in self.units[key].sites
         )
+
+    def filled(self, unit, fields):
+        """What the class of a method puts into these fields, and in which unit."""
+        if not fields:
+            return
+        for key in ((unit.id[0], 0), *siblings(self.calls, unit)):
+            for _, path, value in self.units[key].effects:
+                if path and ("field", path[0]) in fields:
+                    yield self.units[key], value
+
+    def guarded(self, unit, site):
+        """Whether a helper with such a name makes the client that sends a request."""
+        own, helpers = self.made_from(unit, self.object(site))
+        for other, value in self.filled(unit, {k for k in own if k[0] == "field"}):
+            helpers = helpers | self.made_from(other, value)[1]
+        return any(SAFE_CLIENT.search(self.units[key].name) for key in helpers)
 
     def late(self, unit, own, number):
         """Whether the factory had made the parser before this switch was set. A parser

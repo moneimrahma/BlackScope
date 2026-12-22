@@ -364,6 +364,18 @@ import org.springframework.web.bind.annotation.*;
                 [e["class"] for e in entries], ["open-redirect"] * count, answer
             )
 
+    def test_a_client_that_refuses_addresses(self):
+        code = """import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.bind.annotation.*;
+@RestController class A { private WebClient client;
+  A() { client = WebClient.builder().clientConnector(new Connector(Clients.NAME())).build(); }
+  @GetMapping("/a") Object a(@RequestParam String q) { return client.get().uri(q); } }
+class Clients { static HttpClient NAME() { return HttpClient.create(); } }
+"""
+        for name, certainty in (("secureClient", "check"), ("newClient", "found")):
+            entries = found({"A.java": code.replace("NAME", name)})
+            self.assertEqual([e["certainty"] for e in entries], [certainty], name)
+
     def test_overloads_for_files(self):
         entries = found(
             {
