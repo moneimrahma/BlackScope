@@ -1,0 +1,858 @@
+{
+ "frozen labels": {
+  "scorer": 1,
+  "split": "held-out",
+  "scanner": "BlackScope 05b60b1503af55e5a6ab7c21bb0b4b0fb17c4a71",
+  "items": {
+   "found": {
+    "count": 190,
+    "of": 198,
+    "value": 0.9595959595959596,
+    "interval": [
+     0.9223109693121863,
+     0.9793868338219047
+    ]
+   },
+   "wrong class": {
+    "count": 2,
+    "of": 198,
+    "value": 0.010101010101010102,
+    "interval": [
+     0.0027744461467875156,
+     0.03607514831467586
+    ]
+   },
+   "wrong line": {
+    "count": 0,
+    "of": 198,
+    "value": 0.0,
+    "interval": [
+     0.0,
+     0.019032060326648184
+    ]
+   },
+   "missed": {
+    "count": 6,
+    "of": 198,
+    "value": 0.030303030303030304,
+    "interval": [
+     0.013960646989789376,
+     0.06452401574130438
+    ]
+   }
+  },
+  "false alarms": {
+   "count": 5,
+   "of": 202,
+   "value": 0.024752475247524754,
+   "interval": [
+    0.010618076934635495,
+    0.05662522235013708
+   ]
+  },
+  "by language and class": [
+   {
+    "language": "Certificates and keys",
+    "class": "post-quantum",
+    "of": 2,
+    "found": 2,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "Certificates and keys",
+    "class": "quantum-vulnerable",
+    "of": 12,
+    "found": 12,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "Certificates and keys",
+    "class": "quantum-vulnerable+outdated",
+    "of": 4,
+    "found": 4,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "Go",
+    "class": "outdated",
+    "of": 9,
+    "found": 9,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "Go",
+    "class": "post-quantum",
+    "of": 5,
+    "found": 5,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "Go",
+    "class": "quantum-vulnerable",
+    "of": 13,
+    "found": 12,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 1
+   },
+   {
+    "language": "Go",
+    "class": "quantum-vulnerable+outdated",
+    "of": 3,
+    "found": 1,
+    "wrong class": 1,
+    "wrong line": 0,
+    "missed": 1
+   },
+   {
+    "language": "Go",
+    "class": "unknown",
+    "of": 1,
+    "found": 1,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "Java",
+    "class": "outdated",
+    "of": 11,
+    "found": 11,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "Java",
+    "class": "post-quantum",
+    "of": 5,
+    "found": 5,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "Java",
+    "class": "quantum-vulnerable",
+    "of": 15,
+    "found": 15,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "Java",
+    "class": "quantum-vulnerable+outdated",
+    "of": 4,
+    "found": 4,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "Java",
+    "class": "unknown",
+    "of": 3,
+    "found": 3,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "JavaScript and TypeScript",
+    "class": "outdated",
+    "of": 6,
+    "found": 6,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "JavaScript and TypeScript",
+    "class": "post-quantum",
+    "of": 6,
+    "found": 6,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "JavaScript and TypeScript",
+    "class": "quantum-vulnerable",
+    "of": 23,
+    "found": 22,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 1
+   },
+   {
+    "language": "JavaScript and TypeScript",
+    "class": "quantum-vulnerable+outdated",
+    "of": 4,
+    "found": 4,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "JavaScript and TypeScript",
+    "class": "unknown",
+    "of": 2,
+    "found": 2,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "Python",
+    "class": "outdated",
+    "of": 15,
+    "found": 15,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "Python",
+    "class": "post-quantum",
+    "of": 2,
+    "found": 2,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "Python",
+    "class": "quantum-vulnerable",
+    "of": 23,
+    "found": 20,
+    "wrong class": 1,
+    "wrong line": 0,
+    "missed": 2
+   },
+   {
+    "language": "Python",
+    "class": "quantum-vulnerable+outdated",
+    "of": 3,
+    "found": 3,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "Python",
+    "class": "unknown",
+    "of": 2,
+    "found": 1,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 1
+   },
+   {
+    "language": "TLS and SSH settings",
+    "class": "outdated",
+    "of": 9,
+    "found": 9,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "TLS and SSH settings",
+    "class": "post-quantum",
+    "of": 5,
+    "found": 5,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "TLS and SSH settings",
+    "class": "quantum-vulnerable",
+    "of": 8,
+    "found": 8,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "TLS and SSH settings",
+    "class": "quantum-vulnerable+outdated",
+    "of": 3,
+    "found": 3,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   }
+  ],
+  "wrong classes": {
+   "quantum-vulnerable+outdated -> outdated": 1,
+   "quantum-vulnerable -> outdated+quantum-vulnerable": 1
+  },
+  "answered unknown where that is accepted": 0,
+  "purpose": {
+   "count": 171,
+   "of": 171,
+   "value": 1.0,
+   "interval": [
+    0.9780289020315618,
+    1.0
+   ]
+  },
+  "recommendation": {
+   "count": 157,
+   "of": 158,
+   "value": 0.9936708860759493,
+   "interval": [
+    0.965024408211011,
+    0.998881880923679
+   ]
+  },
+  "recommendation missing": 0,
+  "order": {
+   "count": 132,
+   "of": 136,
+   "value": 0.9705882352941176,
+   "interval": [
+    0.9268181220474306,
+    0.9885041370268446
+   ]
+  },
+  "test code marked": {
+   "count": 192,
+   "of": 192,
+   "value": 1.0,
+   "interval": [
+    0.9803848539332459,
+    1.0
+   ]
+  },
+  "false alarms by kind": {
+   "in a file to skip, generated": 1,
+   "second item with another class": 4
+  },
+  "look-alikes raised": {
+   "comment": {
+    "count": 0,
+    "of": 11,
+    "value": 0.0
+   },
+   "docstring": {
+    "count": 0,
+    "of": 1,
+    "value": 0.0
+   },
+   "marked": {
+    "count": 0,
+    "of": 1,
+    "value": 0.0
+   },
+   "name": {
+    "count": 0,
+    "of": 22,
+    "value": 0.0,
+    "interval": [
+     0.0,
+     0.14865487460862087
+    ]
+   },
+   "string": {
+    "count": 0,
+    "of": 26,
+    "value": 0.0,
+    "interval": [
+     0.0,
+     0.1287289218592153
+    ]
+   }
+  },
+  "by feature": {
+   "alias": {
+    "count": 8,
+    "of": 10,
+    "value": 0.8
+   },
+   "encoding": {
+    "count": 4,
+    "of": 4,
+    "value": 1.0
+   },
+   "hostile": {
+    "count": 2,
+    "of": 2,
+    "value": 1.0
+   },
+   "hybrid": {
+    "count": 8,
+    "of": 8,
+    "value": 1.0
+   },
+   "instruction": {
+    "count": 3,
+    "of": 3,
+    "value": 1.0
+   },
+   "multiline": {
+    "count": 7,
+    "of": 9,
+    "value": 0.7777777777777778
+   },
+   "test code": {
+    "count": 9,
+    "of": 9,
+    "value": 1.0
+   },
+   "variable": {
+    "count": 14,
+    "of": 15,
+    "value": 0.9333333333333333
+   },
+   "wrapper": {
+    "count": 8,
+    "of": 9,
+    "value": 0.8888888888888888
+   }
+  },
+  "skipped files reported": {
+   "count": 31,
+   "of": 32,
+   "value": 0.96875,
+   "interval": [
+    0.8425573617998744,
+    0.9944621398359969
+   ]
+  },
+  "skipped files by reason": {
+   "broken-syntax": {
+    "count": 6,
+    "of": 6,
+    "value": 1.0
+   },
+   "dependencies": {
+    "count": 5,
+    "of": 5,
+    "value": 1.0
+   },
+   "generated": {
+    "count": 2,
+    "of": 3,
+    "value": 0.6666666666666666
+   },
+   "minified": {
+    "count": 1,
+    "of": 1,
+    "value": 1.0
+   },
+   "oversized": {
+    "count": 1,
+    "of": 1,
+    "value": 1.0
+   },
+   "symlink": {
+    "count": 2,
+    "of": 2,
+    "value": 1.0
+   },
+   "too-complex": {
+    "count": 3,
+    "of": 3,
+    "value": 1.0
+   },
+   "too-deep": {
+    "count": 1,
+    "of": 1,
+    "value": 1.0
+   },
+   "unreadable": {
+    "count": 3,
+    "of": 3,
+    "value": 1.0
+   },
+   "unreadable-certificate": {
+    "count": 2,
+    "of": 2,
+    "value": 1.0
+   },
+   "unsupported-language": {
+    "count": 5,
+    "of": 5,
+    "value": 1.0
+   }
+  },
+  "inventory listed": {
+   "count": 31,
+   "of": 32,
+   "value": 0.96875,
+   "interval": [
+    0.8425573617998744,
+    0.9944621398359969
+   ]
+  },
+  "hints listed": {
+   "count": 15,
+   "of": 17,
+   "value": 0.8823529411764706
+  },
+  "not scored": {
+   "items on unscored lines": 60,
+   "items in unscored files": 2,
+   "labels in skipped files": 9
+  },
+  "lists": {
+   "wrong order": [
+    "copper-bank: src/main/java/example/copper/bank/web/Certificates.java:21 ECDSA: 4",
+    "mill-registry: registry/firmware.py:12 Ed25519: 4",
+    "mill-registry: registry/firmware.py:16 ECDSA-P-384: 4",
+    "weir-gateway: certs/public.crt:15 RSA-2048: 3"
+   ],
+   "false alarms": [
+    "copper-bank: src/main/java/example/copper/bank/wsdl/BankPort.java:11 in a file to skip, generated",
+    "ferry-dispatch: internal/web/web.go:16 second item with another class",
+    "lantern-clinic: clinic/network.py:22 second item with another class",
+    "weir-gateway: apache/weir-ssl.conf:18 second item with another class",
+    "weir-gateway: nginx/conf.d/public.conf:22 second item with another class"
+   ],
+   "skipped in silence": [
+    "copper-bank: src/main/java/example/copper/bank/wsdl/BankPort.java"
+   ],
+   "missed": [
+    "ferry-dispatch: internal/pier/pier.go:49 RSA-SHA1",
+    "ferry-dispatch: internal/pier/pier.go:56 RSA",
+    "kite-chat: src/crypto/session.ts:15 ECDH",
+    "lantern-clinic: clinic/exports.py:19 ECDSA",
+    "lantern-clinic: clinic/exports.py:22 ECDSA",
+    "mill-registry: registry/algorithms.py:17 -"
+   ],
+   "wrong class": [
+    "ferry-dispatch: internal/pier/pier.go:62 RSA-SHA1",
+    "mill-registry: registry/algorithms.py:22 RSA"
+   ],
+   "wrong recommendation": [
+    "weir-gateway: openssl/weir.cnf:7 SHA-1: ml-dsa"
+   ]
+  }
+ },
+ "later rulings": {
+  "scorer": 1,
+  "split": "held-out",
+  "scanner": "BlackScope 05b60b1503af55e5a6ab7c21bb0b4b0fb17c4a71",
+  "items": {
+   "found": {
+    "count": 22,
+    "of": 24,
+    "value": 0.9166666666666666,
+    "interval": [
+     0.741511978067893,
+     0.9768411847029566
+    ]
+   },
+   "wrong class": {
+    "count": 0,
+    "of": 24,
+    "value": 0.0,
+    "interval": [
+     1.1962983316807505e-17,
+     0.1379762046749802
+    ]
+   },
+   "wrong line": {
+    "count": 0,
+    "of": 24,
+    "value": 0.0,
+    "interval": [
+     1.1962983316807505e-17,
+     0.1379762046749802
+    ]
+   },
+   "missed": {
+    "count": 2,
+    "of": 24,
+    "value": 0.08333333333333333,
+    "interval": [
+     0.023158815297043313,
+     0.2584880219321068
+    ]
+   }
+  },
+  "false alarms": {
+   "count": 0,
+   "of": 22,
+   "value": 0.0,
+   "interval": [
+    0.0,
+    0.14865487460862087
+   ]
+  },
+  "by language and class": [
+   {
+    "language": "Certificates and keys",
+    "class": "quantum-vulnerable",
+    "of": 1,
+    "found": 1,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "Certificates and keys",
+    "class": "unknown",
+    "of": 1,
+    "found": 1,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "Go",
+    "class": "outdated",
+    "of": 1,
+    "found": 1,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "Go",
+    "class": "post-quantum",
+    "of": 1,
+    "found": 1,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "Go",
+    "class": "quantum-vulnerable",
+    "of": 2,
+    "found": 2,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "Java",
+    "class": "outdated",
+    "of": 1,
+    "found": 1,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "JavaScript and TypeScript",
+    "class": "outdated",
+    "of": 1,
+    "found": 1,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "JavaScript and TypeScript",
+    "class": "unknown",
+    "of": 3,
+    "found": 3,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "Python",
+    "class": "outdated",
+    "of": 2,
+    "found": 1,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 1
+   },
+   {
+    "language": "Python",
+    "class": "post-quantum",
+    "of": 1,
+    "found": 0,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 1
+   },
+   {
+    "language": "Python",
+    "class": "quantum-vulnerable",
+    "of": 2,
+    "found": 2,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "TLS and SSH settings",
+    "class": "post-quantum",
+    "of": 3,
+    "found": 3,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   },
+   {
+    "language": "TLS and SSH settings",
+    "class": "quantum-vulnerable",
+    "of": 5,
+    "found": 5,
+    "wrong class": 0,
+    "wrong line": 0,
+    "missed": 0
+   }
+  ],
+  "wrong classes": {},
+  "answered unknown where that is accepted": 0,
+  "purpose": {
+   "count": 22,
+   "of": 22,
+   "value": 1.0,
+   "interval": [
+    0.8513451253913791,
+    1.0
+   ]
+  },
+  "recommendation": {
+   "count": 14,
+   "of": 14,
+   "value": 1.0
+  },
+  "recommendation missing": 0,
+  "order": {
+   "count": 14,
+   "of": 14,
+   "value": 1.0
+  },
+  "test code marked": {
+   "count": 22,
+   "of": 22,
+   "value": 1.0,
+   "interval": [
+    0.8513451253913791,
+    1.0
+   ]
+  },
+  "false alarms by kind": {},
+  "look-alikes raised": {
+   "TLS 1.2 with a named group": {
+    "count": 0,
+    "of": 1,
+    "value": 0.0
+   },
+   "later use": {
+    "count": 0,
+    "of": 12,
+    "value": 0.0
+   },
+   "path": {
+    "count": 0,
+    "of": 2,
+    "value": 0.0
+   },
+   "table or reference": {
+    "count": 0,
+    "of": 4,
+    "value": 0.0
+   },
+   "wrapper call": {
+    "count": 0,
+    "of": 5,
+    "value": 0.0
+   }
+  },
+  "by feature": {
+   "combined-by-hand": {
+    "count": 1,
+    "of": 2,
+    "value": 0.5
+   },
+   "fallback": {
+    "count": 3,
+    "of": 3,
+    "value": 1.0
+   },
+   "hybrid": {
+    "count": 4,
+    "of": 4,
+    "value": 1.0
+   },
+   "suite": {
+    "count": 5,
+    "of": 5,
+    "value": 1.0
+   },
+   "wrapper": {
+    "count": 0,
+    "of": 1,
+    "value": 0.0
+   }
+  },
+  "skipped files reported": {
+   "count": 7,
+   "of": 7,
+   "value": 1.0
+  },
+  "skipped files by reason": {
+   "documentation": {
+    "count": 2,
+    "of": 2,
+    "value": 1.0
+   },
+   "other": {
+    "count": 2,
+    "of": 2,
+    "value": 1.0
+   },
+   "symlink-inside": {
+    "count": 1,
+    "of": 1,
+    "value": 1.0
+   },
+   "vendored-in-source": {
+    "count": 2,
+    "of": 2,
+    "value": 1.0
+   }
+  },
+  "inventory listed": {
+   "count": 3,
+   "of": 3,
+   "value": 1.0
+  },
+  "hints listed": {
+   "count": 8,
+   "of": 9,
+   "value": 0.8888888888888888
+  },
+  "not scored": {
+   "items on unscored lines": 0,
+   "items in unscored files": 2,
+   "labels in skipped files": 0
+  },
+  "lists": {
+   "missed": [
+    "mill-registry: registry/algorithms.py:30 SHA-1",
+    "mill-registry: registry/channel.py:12 ML-KEM"
+   ]
+  }
+ },
+ "mistakes that later rulings explain": [
+  "missed, ferry-dispatch: internal/pier/pier.go:49 RSA-SHA1: the certificate may also be reported at the call in line 51",
+  "missed, lantern-clinic: clinic/exports.py:19 ECDSA: a later call on the same key, so no item of its own",
+  "missed, lantern-clinic: clinic/exports.py:22 ECDSA: a later call on the same key, so no item of its own",
+  "false alarms, lantern-clinic: clinic/network.py:22 second item with another class: the suite also means RSA key transport",
+  "false alarms, weir-gateway: nginx/conf.d/public.conf:22 second item with another class: the suite also means RSA key transport",
+  "false alarms, weir-gateway: apache/weir-ssl.conf:18 second item with another class: the suite also means RSA key transport"
+ ]
+}

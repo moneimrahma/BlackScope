@@ -93,7 +93,35 @@ show it.
 The [figures](../evaluation/quantum/results/5c75277-held-out.json) and the
 [converted output](../evaluation/quantum/results/5c75277-held-out-output.json) are in the
 repository. The raw reports are not, because the privacy check refuses BlackScope
-records. They are kept unchanged outside it. A later commit can only be scored as a second run that is no longer blind.
+records. They are kept unchanged outside it.
+
+### Second run, not blind
+
+The release commit `05b60b1503af55e5a6ab7c21bb0b4b0fb17c4a71` was scored once on
+2026-12-22 with the same adapter, scorer and labels. **The first run stays the headline
+figure.** This one is not blind: the thread that directs the builders knew the figures of the first
+run, and its mistakes in general words, before it chose the release commit.
+
+| Held out | First run, found | Second run, found | Missed, first and second | Wrong class, first and second | False alarms, first and second |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python | 41/45 | 41/45 | 3, 3 | 1, 1 | 1, 1 |
+| JavaScript and TypeScript | 40/41 | 40/41 | 1, 1 | 0, 0 | 0, 0 |
+| Go | 28/31 | 28/31 | 2, 2 | 1, 1 | 1, 1 |
+| Java | 38/38 | 38/38 | 0, 0 | 0, 0 | 1, 1 |
+| Certificates and keys | 18/18 | 18/18 | 0, 0 | 0, 0 | 0, 0 |
+| TLS and SSH settings | 25/25 | 25/25 | 0, 0 | 0, 0 | 2, 2 |
+| All | 190/198 | 190/198 | 6, 6 | 2, 2 | 5, 5 |
+
+Every scored result is the same in both runs, in both sets and also for the lines settled
+by later rulings. Outside the score, the reports differ in the text of the advice and in the
+field `complete`, which is now false for all ten held-out projects. It was true for nine. So the first figures also hold for the release commit on these files, and
+the known mistakes are still in it.
+
+Changed since the first run, from the commit messages and the difference in the code:
+Python follows names that a function sets outside itself, more forms of TypeScript are read,
+more packages give hints, a scan counts as complete only if all code was read, and the fix
+briefs were corrected. The sets contain no case for the first of these, so equal figures do
+**not** show that this change works.
 
 ## Two sets
 
