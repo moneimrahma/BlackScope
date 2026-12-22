@@ -300,6 +300,10 @@ class Rest(str):
     """The name of a parameter that takes all further arguments."""
 
 
+class Yield(Other):
+    """yield x, which is what a caller gets one after the other."""
+
+
 class PythonReader(crypto_python.Reader):
     """marks: what stands in Annotated[...] behind the type of a parameter."""
 
@@ -311,6 +315,22 @@ class PythonReader(crypto_python.Reader):
         if isinstance(annotation, (ast.Subscript, ast.BinOp)):
             annotation = Plainer().visit(annotation)
         return super().typed(annotation, value)
+
+    def filled(self, node):
+        """total: ClassVar[int] = 5 is not set by the constructor, nor is _x in a model."""
+        names = {
+            getattr(base, "attr", getattr(base, "id", None)) for base in node.bases
+        }
+        body = [
+            item
+            for item in node.body
+            if not isinstance(item, ast.AnnAssign)
+            or "ClassVar" not in ast.dump(item.annotation)
+            and not (
+                "BaseModel" in names and getattr(item.target, "id", "").startswith("_")
+            )
+        ]
+        return super().filled(ast.ClassDef(**{**vars(node), "body": body}))
 
     def parameters(self, args):
         """def f(a, *more, key): what stands behind a goes into more, not into key."""
@@ -377,6 +397,11 @@ class PythonReader(crypto_python.Reader):
         if not marks:
             return found
         return Decorated(*self.at(node), marks, found)
+
+    def _Yield(self, node):
+        return Yield(*self.at(node), [self.read(node.value)] if node.value else [])
+
+    _YieldFrom = _Yield
 
     def _FunctionDef(self, node):
         found = super()._FunctionDef(node).items[-1]

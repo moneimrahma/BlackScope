@@ -1,5 +1,6 @@
 """Which module reads which file. The first one that wants a file gets it."""
 
+import contextlib
 import gc
 import resource
 import signal
@@ -124,6 +125,28 @@ def guarded(work, seconds=None):
         if used and _memory() > used + MEMORY // 4:
             gc.collect()  # Or what such files leave behind would add up.
     return None, problem
+
+
+@contextlib.contextmanager
+def keeping(every=100):
+    """For a loop that keeps what it makes of each file. Python would look at all of it
+    again and again for garbage. Call what this gives once for each file."""
+    collecting, count = gc.isenabled(), 0
+
+    def kept():
+        nonlocal count
+        count += 1
+        if count % every == 0:
+            gc.collect()
+            gc.freeze()
+
+    gc.disable()
+    try:
+        yield kept
+    finally:
+        gc.unfreeze()
+        if collecting:
+            gc.enable()
 
 
 def analyze(analyzer, path, content):

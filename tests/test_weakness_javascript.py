@@ -630,6 +630,7 @@ class Others(Flow):
 
     def test_checks_that_prove_too_little(self):
         files = {"web.ts": WEB, "urls.ts": URLS, "shop.controller.ts": SHOP}
+        files |= {"go.ts": GO, "view.tsx": VIEW}
         result = scan(files)
         self.assertEqual(result["failed"], [])
         self.assertTrue(result["complete"])
@@ -724,6 +725,82 @@ app.get("/e", (req, res) => {
   fill(box, req.query.cmd);
   exec(box.cmd); // problem
 });
+"""
+
+GO = r"""import express from "express";
+import fs from "fs";
+import { exec } from "child_process";
+
+const app = express();
+
+const own = (url: string, home: string) => {
+  const parsed = new URL(url, new URL(home).origin);
+  if (!new Set([new URL(home).origin]).has(parsed.origin)) return "/";
+  return parsed.toString();
+};
+
+app.get("/a", (req, res) => {
+  const next = String(req.query.next);
+  if (!/^\/[a-z0-9-]+$/.test(next)) return res.status(400).end();
+  res.redirect(next);
+});
+
+app.get("/b", (req, res) => {
+  const next = String(req.query.next);
+  if (/^\/[^\/\\]/.test(next)) res.redirect(next);
+  if (/^\/(?!\/)/.test(next)) res.redirect(next); // problem
+  if (/^\//.test(next)) res.redirect(next); // problem
+  if (/^\/[a-z]*/.test(next)) res.redirect(next); // problem
+});
+
+app.get("/c", (req, res) => {
+  res.redirect(own(String(req.query.next), process.env.HOME_URL));
+});
+
+app.get("/d", (req, res) => {
+  const next = String(req.query.next);
+  if ([next].includes(next)) res.redirect(next); // problem
+});
+
+const run = (cmd: string, allowed: string[]) => {
+  if (allowed.includes(cmd)) exec(cmd); // problem
+};
+
+const runKnown = (cmd: string, allowed: string[]) => {
+  if (allowed.includes(cmd)) exec(cmd);
+};
+
+const handle = (cmd: string, allowed: string[]) => run(cmd, allowed);
+
+app.post("/e", (req, res) => {
+  handle(req.body.cmd, req.body.allowed);
+  runKnown(req.body.cmd, ["ls", "date"]);
+});
+
+app.get("/f", (req, res) => {
+  let cmd = String(req.query.cmd);
+  cmd = "fixed";
+  const launch = () => exec(cmd); // problem
+  cmd = String(req.query.cmd);
+  launch();
+  const parts = { href: "/fixed", pathname: req.query.file };
+  Object.entries(parts).forEach((pair) => fs.readFileSync(pair[1])); // problem
+});
+"""
+
+VIEW = """"use client";
+
+const seenBy = (name: string) => {
+  const url = new URL(window.location.href);
+  url.searchParams.set("as", name);
+  return url.toString();
+};
+
+window.location.assign(seenBy("4"));
+const here = new URL(window.location.href);
+window.location.assign(`${here}`);
+window.location.assign(String(here));
+window.location.assign(here.searchParams.get("next")); // problem
 """
 
 URLS = """export function isPublicUrl(url: string): boolean {
