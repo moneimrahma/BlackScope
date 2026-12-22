@@ -41,6 +41,7 @@ from .weakness_rules import (
 )
 from .weakness_units import (
     BEGINS,
+    DOUBT,
     DOUBTS,
     EVERY,
     FIELDS,
@@ -49,6 +50,7 @@ from .weakness_units import (
     KEYS,
     LISTED,
     MADE,
+    MODEL,
     NO_DOTS,
     NOTHING,
     OAUTH,
@@ -81,9 +83,14 @@ MAX_CHAIN = 3
 # What only those who build or run the project start. They choose the values themselves.
 OWN = re.compile(
     r"(?i)(?:^|/)(?:migrations?|alembic|scripts?|tools?|bin|hack|dev|ci|build|benchmarks?|"
-    r"commands|vendor|libs?/js|js/libs?|third_party|examples?|docs?|gulp|\.[a-z][^/]*)/|"
+    r"commands|vendors?|libs?/js|js/libs?|third_party|examples?|docs?|gulp|\.[a-z][^/]*)/|"
     r"(?:^|/)(?:setup|conftest|fabfile|noxfile|tasks|release)\.py$|\.stories\.[jt]sx?$|"
     r"(?:^|/)(?:gruntfile|gulpfile|build|[\w-]+\.config)\.[cm]?[jt]s$|\.min\.js$"
+)
+# Times and numbers, which hold no text of a visitor
+COUNTED = re.compile(
+    r"(?:\.toISOString|\.toJSON|\.getTime|\.toFixed|\.isoformat|\.now|\.randomUUID|\.uuid4)"
+    r"\(\)$"
 )
 UNSEEN = "A value arrives here, and the code does not show from where"
 COMMAND = re.compile(
@@ -116,6 +123,8 @@ THROUGH = "Can the input still do harm here, after all that happens to it on its
 PARTNER = (
     "A signature or a secret is checked first. Can its holder be trusted with this?"
 )
+READER = "Can this model read text of other people, such as pages or messages?"
+BEFORE = "Does the check that runs before this let only safe values through?"
 NO_TIME = (
     "There was no time to work this out a second time. Is the input checked on its way?"
 )
@@ -157,6 +166,8 @@ WRITTEN = ("const", "unit", "class", "new", "name", "schema", "pattern", "module
 CARRIES = frozenset(("input", "param", "unit"))
 CLEAN = Clean()
 # x.startsWith("/") && !x.startsWith("//")
+OWN_SIGN = re.compile(r"\.(?:hash|search)$")
+PARTNERS = ("redirect_uri",), ("redirectUri",)  # what OAuth calls it
 SLASHED = frozenset(("raw", "query", "body", "field", "input"))
 # What these make of a value is known. It can do the same harm.
 KEEPS = frozenset(
@@ -289,6 +300,7 @@ def together(first, second):
     merged.serves = first.serves or second.serves
     merged.settles = first.settles or second.settles
     merged.excused = first.excused or second.excused
+    merged.weighed = first.weighed or second.weighed
     merged.asks = first.asks or second.asks
     merged.weighs = first.weighs or second.weighs
     merged.builders = first.builders + second.builders
@@ -425,8 +437,9 @@ class Table(dict):
 
 def weakest(ways):
     """What holds on each of these ways, and a doubt if there is one on any."""
-    doubts = frozenset().union(*ways) & DOUBTS
-    kept = frozenset.intersection(*map(frozenset, ways))
+    found = frozenset().union(*ways)
+    doubts = found & DOUBTS
+    kept = frozenset.intersection(*map(frozenset, ways)) | found & {DOUBT}
     return kept - DOUBTS | {max(doubts)} if doubts else kept
 
 
@@ -542,8 +555,10 @@ class Flow:
             rest = [u for u in units if u in self.later and u in self.aside]
             self.later = None
             self.aside.difference_update(rest)
+        reached = done
         if done:
             done = self.settle(rest)
+            reached = done or len(units) > MANY
         else:
             for path in sorted({unit[0] for unit in rest}):
                 self.partial(path, "too-complex")
@@ -553,17 +568,18 @@ class Flow:
         if self.reporters and not self.full_up:
             needed, before = self.behind_results(), self.found
             self.forget()
-            again = self.settle([unit for unit in units if unit in needed])
+            # Every function was looked at if the first turn is done. This one only
+            # weighs the checks, so what it does not get to is no gap.
+            again = self.settle([u for u in units if u in needed], gaps=not done)
             if not done:
                 # What appears only now rests on functions that were not worked on.
                 self.found = {k: v for k, v in self.found.items() if k in before}
             if not again:
-                for key, one in before.items():
-                    question = one.question or NO_TIME
-                    one = replace(one, certainty=CHECK, question=question)
-                    self.found.setdefault(key, one)
+                self.found = {**self.unsure(before), **self.found}
             elif done and ASKS_UNSEEN:
                 self.ask()
+        if not reached:
+            self.found = self.unsure(self.found)
         found = [self.sure(self.found[key]) for key in sorted(self.found, key=repr)]
         return self.grouped(self.once([self.weighed(one) for one in found]))
 
@@ -667,6 +683,14 @@ class Flow:
             kept.append(replace(first, note=note) if more else first)
         return kept
 
+    @staticmethod
+    def unsure(found):
+        """Results for which the time ended before every check on the way was seen."""
+        return {
+            key: replace(one, certainty=CHECK, question=one.question or NO_TIME)
+            for key, one in found.items()
+        }
+
     # Large projects
 
     def reached(self):
@@ -733,7 +757,7 @@ class Flow:
         The others are taken in when one of these depends on them.
         """
         words = {name: self.telling(rules) for name, rules in self.rules.items()}
-        found = {key[0] for key in self.inputs}
+        found = {key[0] for key in self.inputs} | {*self.inserted}
         self.named_by = defaultdict(set)
         for unit in self.units.values():
             if unit.outer:
@@ -871,7 +895,10 @@ class Flow:
                 if not parts and KEYS in path and (value or number == unit.more):
                     continue  # the names of the arguments, as the program wrote them
                 if not parts or any(
-                    e[1][0] == "name" and "()" in str(e[1][1]) for e in parts
+                    e[1][0] == "name"
+                    and "()" in str(e[1][1])
+                    and not COUNTED.search(e[1][1])
+                    for e in parts
                 ):
                     return True
         return False
@@ -1004,14 +1031,14 @@ class Flow:
     def elapsed(self):
         return time.process_time() - self.start
 
-    def leave(self):
+    def leave(self, gaps=True):
         """Stop with what is still waiting."""
-        for path in sorted({key[0] for key in self.queued}):
+        for path in sorted({key[0] for key in self.queued if gaps}):
             self.partial(path, "too-complex")
         self.queue.clear()
         self.queued.clear()
 
-    def settle(self, units):
+    def settle(self, units, gaps=True):
         """Work on units until nothing changes. Returns whether the time was enough."""
         self.now = 0, -1
         for unit in units:
@@ -1019,10 +1046,10 @@ class Flow:
         while self.queue:
             stopping.check()
             if self.spent():
-                self.leave()
+                self.leave(gaps)
                 return False
             if self.queue[0][0] == 2 and self.elapsed() > self.limit * 2 / 3:
-                self.leave()  # the rest of the time is for the project's own code
+                self.leave(gaps)  # the rest of the time is for the project's own code
                 break
             _, turn, number, key = heappop(self.queue)
             self.now = turn, number
@@ -1749,7 +1776,7 @@ class Flow:
     def arrival(self, rules, full, unit):
         base, clean = self.source(rules, full, unit), NOTHING
         if base[0] == "input" and rules.settles:
-            clean = rules.settles(self, unit).get(full, NOTHING)
+            clean = rules.settles(self, unit, full)
         return entry(base, clean=clean)
 
     def at_home(self, path, name):
@@ -2520,7 +2547,8 @@ class Flow:
         if base[0] == "name" and path:
             rules = self.language(self.units[self.unit])
             full = self.named(rules, base[1], path)
-            item = at, self.source(rules, full, None), (), exact, lead, clean
+            base, _, _, _, known = self.arrival(rules, full, self.units[self.unit])[1:]
+            item = at, base, (), exact, lead, clean | known
         elif base[0] == "new" and path and exact:
             unit = self.units[self.unit]
             for inner in self.members(unit, base, path, 0):
@@ -2628,7 +2656,8 @@ class Flow:
         if rules.says:
             labels = labels | rules.says(last)
         kept = rules.passes and last not in rules.passes
-        kept = kept and (site.awaited or "()" in name or name[:1] in "~?")
+        stored = name.startswith(("globalThis.", "global."))  # by the app itself
+        kept = kept and (site.awaited or "()" in name or name[:1] in "~?" or stored)
         before = dict(self.receiving(unit, site))
         if last == "toString":
             before = self.whole(before)
@@ -2780,13 +2809,18 @@ class Flow:
     # Dangerous calls
 
     def sink(self, unit, site, sinks, args, named, sure=False):
+        if sinks and (weighed := self.language(unit).weighed):
+            sinks = [one for sink in sinks for one in weighed(sink, args)]
         for sink in sinks or ():
             if "this" in sink.args:
                 named = {**named, "this": self.receiving(unit, site)}
             if not sure and not self.applies(sink, args, named):
                 continue
             excused = self.language(unit).excused
-            if excused and excused(self, unit, site, sink):
+            said = excused and excused(self, unit, site, sink)
+            if isinstance(said, str):
+                sink = replace(sink, check=said)
+            elif said:
                 continue
             if sink.rule in site.allowed:
                 sink = replace(sink, check=sink.check or PERMITTED)
@@ -2845,7 +2879,8 @@ class Flow:
             values += named.values()
             path = ()
         else:
-            first, *path = spec.split(".") if isinstance(spec, str) else [spec]
+            parts = spec.split(".") if isinstance(spec, str) else spec
+            first, *path = parts if isinstance(parts, (list, tuple)) else [spec]
             if isinstance(first, int) or first.isdigit():
                 number, values = int(first), []
                 position = 0
@@ -2948,14 +2983,23 @@ class Flow:
             return
         if sink.part == HOST and base[1] in ("place", "raw", "own"):
             return  # the own address, or its path, which begins with a slash
+        if sink.part == HOST and exact and not path and OWN_SIGN.search(str(base[3])):
+            return  # it begins with # or ?
         if sink.part == HOST and lead == "/" and base[1] not in SLASHED:
             return  # a part of a path holds no slash of its own
         if sink.rule == "open-redirect" and SIGNED in clean:
             return  # whoever has the secret may choose where the visitor goes
         subject = None
         question = PARTNER if SIGNED in clean else KEPT if SUPPOSED in clean else None
-        if sink.rule == "open-redirect" and OAUTH in clean:
+        if question is None and DOUBT in clean:
+            question = BEFORE
+        partner = OAUTH in clean or path[-1:] in PARTNERS
+        if sink.rule == "open-redirect" and partner:
             question = CLIENT
+        if base[1] == MODEL:
+            if sink.rule != "xss":
+                return
+            question = READER
         question = question or (THROUGH if VAGUE in clean else None)
         if question is None:
             question, subject = self.doubt(clean)

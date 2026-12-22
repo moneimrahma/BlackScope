@@ -43,6 +43,10 @@ class Project:
             self._routes = tuple(finder.routes(self)) if finder else ()
         return self._routes
 
+    def no_routes(self):
+        """Go on without them, instead of a second try that takes as long."""
+        self._routes = ()
+
     def linked(self, language):
         """What weakness_code.LINK makes of all files of a language, or None.
 
@@ -103,6 +107,13 @@ def judge(project, detectors=None):
         )
         if problem:
             failed.append(language)
+    if linking:
+        # The same for the routes, which several detectors share.
+        stopping.check()
+        _, problem = crypto_registry.guarded(lambda: project.routes, CONNECT_SECONDS)
+        if problem:
+            project.no_routes()
+            failed.append("routes")
     for detector in detectors:
         if not hasattr(detector, "connect"):
             continue
