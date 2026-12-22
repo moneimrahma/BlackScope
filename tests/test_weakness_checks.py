@@ -903,6 +903,75 @@ def c():
 def give(kind):
     return open(os.path.join("/srv", "a." + kind)).read()  # check
 """
+THERE = r"""import os
+from pathlib import Path
+
+from flask import Flask, abort, request
+
+from shelf import Book
+
+app = Flask(__name__)
+
+
+def _exists(path):
+    return Path(path).exists()
+
+
+def file_there(path):
+    return os.path.isfile(path) and os.access(path, os.R_OK)
+
+
+def exists_in_shelf(name):
+    return Book.query.filter_by(name=name).first() is not None
+
+
+@app.get("/a")
+def a():
+    path = os.path.join("/srv", request.args["name"])
+    if not os.path.exists(path):
+        abort(404)
+    return open(path).read()  # found
+
+
+@app.get("/b")
+def b():
+    path = os.path.join("/srv", request.args["name"])
+    if not _exists(path):
+        abort(404)
+    return open(path).read()  # found
+
+
+@app.get("/c")
+def c():
+    path = os.path.join("/srv", request.args["name"])
+    if not Path(path).exists():
+        abort(404)
+    return open(path).read()  # found
+
+
+@app.get("/d")
+def d():
+    path = os.path.join("/srv", request.args["name"])
+    if not file_there(path):
+        abort(404)
+    return open(path).read()  # found
+
+
+@app.get("/e")
+def e():
+    name = request.args["name"]
+    if not exists_in_shelf(name):
+        abort(404)
+    return open(os.path.join("/srv", name)).read()  # check
+
+
+@app.get("/f")
+def f():
+    path = Path("/srv") / request.args["name"]
+    if path.is_file():
+        return path.read_text()  # found
+    abort(404)
+"""
 
 
 class Checks(unittest.TestCase):
@@ -967,6 +1036,9 @@ class Checks(unittest.TestCase):
 
     def test_a_search_that_found_something(self):
         self.check({"app.py": SEARCHED})
+
+    def test_that_a_file_is_there_is_no_check(self):
+        self.check({"app.py": THERE})
 
     def test_a_check_on_one_of_two_ways(self):
         self.check({"app.py": TWICE})

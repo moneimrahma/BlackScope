@@ -59,6 +59,10 @@ FINDS = re.compile(
     r"body|text|file|data$))(?:(?:get|load|query|select)_\w+|(?:find|fetch|lookup|exist|"
     r"first|scalar|one_or|has_)\w*)$"
 )
+# Functions that only ask whether a file is there.
+THERE = frozenset(
+    "Path fspath str isinstance exists isfile isdir is_file is_dir access".split()
+)
 GIVES_CLEAN = re.compile(
     r"(?i)^_*(?:sanit|escap|quot|clean|safe(?!_load|_dump|_eval|_exec|string|text)|"
     r"secure|neutral|purif|bleach|strip_(?:tags|html))"
@@ -605,11 +609,23 @@ def routed(flow, unit, site, argument, holds, depth):
 def proves(flow, unit, kind, holds=None):
     """valid_name(x), ensure_public(url): what it refuses is not fully understood."""
     name = unit.name.rpartition(".")[2]
-    return doubts(name, holds) if kind else says(name)
+    if not kind:
+        return says(name)
+    asked = {
+        site.name or str(path[-1] if path else base[-1]).rpartition(".")[2]
+        for site in unit.sites
+        for _, base, path, *_ in site.func
+    }
+    if asked and asked <= THERE:
+        return NOTHING
+    return doubts(name, holds)
 
 
-def doubts(name, holds=None):
+def doubts(full, holds=None):
     """A check, or a search in a list or a database that found something."""
+    name = full.rpartition(".")[2]
+    if full.startswith(("os.", "pathlib.")):
+        return NOTHING  # that a file is there does not say that it may be read
     known = CHECKS.search(name) or holds and FINDS.match(name)
     return frozenset((DOUBTED,)) if known else NOTHING
 

@@ -1475,7 +1475,7 @@ class Flow:
             elif target[0] == "name":
                 holds = holds or [True]
                 if rules.doubts and argument != -1:
-                    found |= rules.doubts(target[1].rpartition(".")[2], *holds)
+                    found |= rules.doubts(target[1], *holds)
                 for name in (target[1], "*." + target[1].rpartition(".")[2]):
                     if kind == "done" and name not in rules.refuses:
                         continue
