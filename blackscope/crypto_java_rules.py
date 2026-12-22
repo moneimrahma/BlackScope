@@ -745,6 +745,7 @@ def _joined(asked, parts):
         if max(map(len, found)) > MAX_TEXT:
             return None
     places = _places(asked, parts)
+    found = [re.sub(f"{GAP}+", GAP, text) for text in found]
     # The place that passed a part to this function stays the place to report.
     value = merged(*[Made(text, asked.passed, places=places) for text in found])
     return replace(value, picked=asked.picked) if isinstance(value, Many) else value
