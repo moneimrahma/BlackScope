@@ -52,7 +52,8 @@ class Facts:
     schemas: list | None = None
     sandbox: tuple | None = None  # where code starts a browser without it
     image: bool = False  # a Dockerfile
-    user: bool = False  # starts a container as a user that is not root
+    user: bool = False  # starts the containers as a user that is not root
+    users: set = field(default_factory=set)  # the same for the images of Dockerfiles
     drops: str | None = None  # whether a start script changes the user
     library: str | None = None  # if the file decides it and not the kind
 
@@ -106,6 +107,7 @@ def read(file):
         facts.sandbox
         or facts.image
         or facts.user
+        or facts.users
         or facts.drops
         or facts.spots
         or facts.problem
@@ -203,14 +205,18 @@ def _read(facts, file, path, name):
 def _yaml(facts, file, path):
     # Heroku never runs a container as root.
     named = _name(path) in ("heroku.yml", "heroku.yaml")
-    facts.user = named or bool(POD_USER.search(file.content))
+    maybe = bool(POD_USER.search(file.content))
+    facts.user = named
     flow = workflows.WORKFLOW.fullmatch(path)
     action = not flow and workflows.ACTION.fullmatch(path)
     host = _name(path) in platforms.HOSTED
-    if not (flow or action or host or KEYS.search(file.content)):
+    if not (flow or action or host or maybe or KEYS.search(file.content)):
         return True
     source = _text(file)
     documents, whole = read_yaml(source)
+    if maybe and not flow:
+        # In a template that is not YAML yet, the line has to do.
+        facts.user = named or not whole or containers.pod_user(documents)
     if not whole and CHART.search(source) and not flow:
         return False
     if flow or action:
@@ -221,12 +227,12 @@ def _yaml(facts, file, path):
         if not followed:
             facts.problem = COMPLEX
         return whole
-    facts.user = facts.user or any(map(containers.sets_user, documents))
     for document in documents:
         if containers.kubernetes_file(document):
             facts.spots += containers.kubernetes(path, document)
         elif containers.compose_file(document):
             facts.spots += containers.compose(path, document)
+            facts.users |= containers.users(path, document)
         elif host:
             facts.spots += platforms.hosted(document)
     return whole
@@ -331,23 +337,27 @@ QUIET = ("development-file",)
 
 def _root(facts):
     """Compare images that run as root with what other files say about the user."""
-    images = [found for found in facts.values() if found.image]
-    if any(found.user for found in facts.values()):
-        for found in images:
+    images = {path: found for path, found in facts.items() if found.image}
+    everywhere = any(found.user for found in facts.values())
+    named = set().union(*(found.users for found in facts.values()))
+    for path, found in images.items():
+        if everywhere or path in named:
             found.spots = [spot for spot in found.spots if spot.kind != ROOT]
-        return
+        for spot in found.spots:
+            if spot.kind == ROOT and named - images.keys():
+                spot.certainty = CHECK
     said = {}
     for path, found in facts.items():
         if found.drops:
             said.setdefault(_name(path), set()).add(found.drops)
-    for found in images:
+    for found in images.values():
         for spot in [spot for spot in found.spots if spot.scripts]:
             answers = set()
             for name in spot.scripts:
                 answers |= said.get(name.lower(), {"maybe"})
-            if "yes" in answers:
+            if answers == {"yes"}:
                 found.spots.remove(spot)
-            elif "maybe" in answers:
+            elif answers != {"no"}:
                 spot.certainty = CHECK
 
 

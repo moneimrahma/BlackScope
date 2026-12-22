@@ -1,5 +1,6 @@
 """Rules for Dockerfiles, Compose files and Kubernetes objects."""
 
+import posixpath
 import re
 from dataclasses import dataclass, field
 
@@ -50,9 +51,8 @@ OTHER_USER = re.compile(
 STEPS_DOWN = re.compile(
     r"(?:^|[\s/])(?:nginx|httpd|apache2|apache2ctl|apachectl|apache2-foreground|"
     r"httpd-foreground|php-fpm[\d.]*|supervisord|uwsgi|sshd|postgres|mysqld|mariadbd)(?=\s|$)|"
-    r"\s--(?:user|uid|setuid)\b|(?:^|\s)(?:su|sudo)\s"
+    r"\s--(?:user|uid|setuid)(?=[\s=]|$)|(?:^|\s)(?:su|sudo)\s"
 )
-CALLS = re.compile(r"(?m)(?:^|[\s;&|])(?:\.|source|sh|bash|exec)\s+[^\s;&|]*\.sh\b")
 DATABASE_IMAGES = {
     "postgres": 5432, "postgis": 5432, "pgvector": 5432, "timescaledb": 5432,
     "mysql": 3306, "mariadb": 3306, "percona": 3306, "mongo": 27017, "mongodb": 27017,
@@ -353,7 +353,7 @@ def script(source):
     source = re.sub(r"(?m)^[ \t]*#.*", "", source)
     if DROPS.search(source) or re.search(r"(?<![\w-])(?:su|sudo)\s", source):
         return "yes"
-    if CALLS.search(source) or STEPS_DOWN.search(source):
+    if re.search(r"\.sh\b|entrypoint", source) or STEPS_DOWN.search(source):
         return "maybe"
     return "no"
 
@@ -384,14 +384,45 @@ def compose_file(document):
     )
 
 
-def sets_user(document):
-    """Whether a compose file starts an app as a user that is not root."""
-    return compose_file(document) and any(
-        isinstance(service, Map)
-        and text(service.get("user")).partition(":")[0] not in ("", "root", "0")
-        and base_name(text(service.get("image")))[0] not in DATABASE_IMAGES
-        for _, service in document.get("services").items
-    )
+def users(path, document):
+    """The Dockerfiles whose app a compose file starts as another user than root.
+    An empty name stands for an image that is not known to come from a Dockerfile."""
+    named = set()
+    for _, service in pairs(document.get("services")):
+        if (
+            not isinstance(service, Map)
+            or text(service.get("user")).partition(":")[0] in ("", "root", "0")
+            or base_name(text(service.get("image")))[0] in DATABASE_IMAGES
+        ):
+            continue
+        build = service.get("build")
+        inner = build if isinstance(build, Map) else None
+        context = text(inner.get("context") if inner else build)
+        if build is None or "$" in context or ":" in context:
+            named.add("")
+            continue
+        name = text(inner.get("dockerfile")) if inner else ""
+        folder = path.rpartition("/")[0]
+        named.add(posixpath.normpath(f"./{folder}/{context}/{name or 'Dockerfile'}"))
+    return named
+
+
+def pod_user(documents):
+    """Whether a security context in these documents names a user that is not root."""
+    waiting, count = list(documents), 0
+    while waiting and count < 200_000:
+        node = waiting.pop()
+        count += 1
+        if isinstance(node, Map):
+            if (
+                text(node.get("runAsUser")) not in ("", "0")
+                or text(node.get("runAsNonRoot")).lower() == "true"
+            ):
+                return True
+            waiting += [value for _, value in node.items]
+        else:
+            waiting += items(node)
+    return False
 
 
 def compose(path, document):

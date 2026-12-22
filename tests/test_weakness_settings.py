@@ -1084,9 +1084,18 @@ class HeaderTests(unittest.TestCase):
             "    runAsNonRoot: %s\n  containers:\n    - image: shop/a:1\n"
         )
         data = "services:\n  a:\n    image: postgres:17\n    user: '1000'\n"
+        example = (
+            "apiVersion: v1\nkind: ConfigMap\ndata:\n  a: |\n    runAsNonRoot: true\n"
+        )
         for path, text, certainty in (
             ("compose.yml", compose % "'1000:1000'", None),
             ("compose.yml", data, "found"),
+            ("a/compose.yml", compose.replace(".", "..") % "app", None),
+            ("compose.yml", compose.replace(".", "worker") % "app", "check"),
+            ("compose.yml", data.replace("postgres", "shop/a"), "check"),
+            ("compose.yml", compose % "root", "found"),
+            ("k8s/a.yaml", example, "found"),
+            ("chart/a.yaml", "{{ if .a }}\n  runAsNonRoot: true\n{{ end }}", None),
             ("k8s/a.yaml", pod % "true", None),
             ("k8s/a.yaml", pod % "false", "found"),
             ("chart/values.yaml", "securityContext:\n  runAsUser: 1001\n", None),
@@ -1137,11 +1146,36 @@ class HeaderTests(unittest.TestCase):
             ('exec gosu node "$@"\n', None),
             ("su node -c 'node a.js'\n", None),
             (". ./more.sh\nnode a.js\n", "check"),
+            ("exec env ./worker.sh\n", "check"),
+            ("chromium --user-data-dir=/tmp/a\n", "found"),
             ("supervisord -n\n", "check"),
         ):
             files = {"Dockerfile": image, "docker/start.sh": script}
             expected = {(1, "runs-as-root", certainty)} if certainty else set()
             self.assertEqual(results(files), expected, script)
+
+        files = {
+            "Dockerfile": image,
+            "live/start.sh": "node a.js\n",
+            "tools/start.sh": "su node\n",
+        }
+        self.assertEqual(results(files), {(1, "runs-as-root", "check")})
+
+    def test_a_user_belongs_to_one_image(self):
+        image = 'FROM node:22\nCMD ["node", "a.js"]\n'
+        compose = (
+            "services:\n  a:\n    build: ./web\n  b:\n    user: '1000'\n"
+            "    build:\n      context: jobs\n      dockerfile: b.Dockerfile\n"
+        )
+        files = {
+            "web/Dockerfile": image,
+            "jobs/b.Dockerfile": image,
+            "compose.yml": compose,
+        }
+        (one,) = look(files)[0]
+        self.assertEqual(
+            (one.path, one.certainty, one.steps), ("web/Dockerfile", "found", ())
+        )
 
     def test_root_is_said_once(self):
         image = 'FROM node:22\nCMD ["node", "a.js"]\n'
