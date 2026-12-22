@@ -127,6 +127,7 @@ def events(nodes, resolve, result):
             files = resolve(node) if resolve and depth < MAX_INCLUDES else None
             if not files:
                 yield GAP, node
+            result.count += len(files or ())
             for included in reversed(files or ()):
                 depth += 1
                 stack.append((chain((entry,), included), node))
@@ -168,26 +169,37 @@ def _range(low, high):
     return [name for name in order[order.index(low) : last + 1] if name in OLD]
 
 
+def _kind(name, value):
+    """Commands with the same kind replace each other."""
+    kind = "groups" if name in ("curves", "groups", "ecdhparameters") else name
+    if kind in ("minprotocol", "maxprotocol") and _bound(value)[1]:
+        kind += "-dtls"
+    return kind
+
+
 def commands(result, pairs, prefix=""):
     """Evaluate commands in order. The last one of a kind wins."""
     last = {}
     for name, value, node in pairs:
-        kind = "groups" if name in ("curves", "groups", "ecdhparameters") else name
-        if kind in ("minprotocol", "maxprotocol"):
-            kind += "-dtls" * _bound(value)[1]
-        last[kind] = value, node, prefix + SPELLED.get(name, name)
-    for kind, (value, node, api) in last.items():
-        if kind.startswith("minprotocol"):
-            top = last.get(kind.replace("min", "max"), ("",))[0]
-            result.add(node, api, _lowest(value, top), VERSIONS)
-        elif kind.startswith("maxprotocol"):
-            name, datagram = _bound(value)
-            if name in OLD and kind.replace("max", "min") not in last:
-                note = DATAGRAM if datagram else None
-                result.add(node, api, Listed([Named(name, EXCHANGE, {}, note)]))
-        elif kind in COMMANDS:
-            read, hint = COMMANDS[kind]
-            result.add(node, api, read(value), hint)
+        last[_kind(name, value)] = [(value, node, prefix + SPELLED.get(name, name))]
+    _effective(result, last)
+
+
+def _effective(result, chosen):
+    """Report commands by kind. A condition can leave more than one of a kind."""
+    for kind, found in chosen.items():
+        for value, node, api in found:
+            if kind.startswith("minprotocol"):
+                tops = chosen.get(kind.replace("min", "max"), [("",)])
+                result.add(node, api, _lowest(value, tops[-1][0]), VERSIONS)
+            elif kind.startswith("maxprotocol"):
+                name, datagram = _bound(value)
+                if name in OLD and kind.replace("max", "min") not in chosen:
+                    note = DATAGRAM if datagram else None
+                    result.add(node, api, Listed([Named(name, EXCHANGE, {}, note)]))
+            elif kind in COMMANDS:
+                read, hint = COMMANDS[kind]
+                result.add(node, api, read(value), hint)
 
 
 def _lowest(value, top):
@@ -617,12 +629,9 @@ def apache(nodes, resolve=None):
     for scope in scopes:
         _apache_report(result, scope, servers)
     for server in servers.all:
-        if not any(server.nearest(f"command {name}") for name in _GROUP_COMMANDS):
+        if server.nearest("command groups") is None:
             result.hint(server.starts, GROUPS)
     return result
-
-
-_GROUP_COMMANDS = ("groups", "curves", "ecdhparameters")
 
 
 def _apache_set(scope, conditional, node, defined, result):
@@ -645,7 +654,7 @@ def _apache_set(scope, conditional, node, defined, result):
     if key == "sslopensslconfcmd":
         if len(args) < 2 or args[0].casefold() not in SPELLED:
             return
-        key = f"command {args[0].casefold()}"
+        key = f"command {_kind(args[0].casefold(), args[1])}"
     elif key.endswith("ciphersuite") and len(args) > 1:
         key += " " + ("modern" if args[0].casefold() == "tlsv1.3" else "")
         key, args = key.strip(), args[1:]
@@ -668,14 +677,15 @@ def _apache_modern(scope):
 
 
 def _apache_report(result, scope, servers):
-    asked = []
+    asked = {}
     for key, found in scope.own.items():
         proxy = key.startswith("sslproxy")
         if not proxy and not servers.live(scope, key):
             continue
         for node, args in found:
             if key.startswith("command "):
-                asked.append((args[0].casefold(), args[1], node))
+                api = "SSLOpenSSLConfCmd " + SPELLED[args[0].casefold()]
+                asked.setdefault(key[8:], []).append((args[1], node, api))
             elif key.endswith("protocol"):
                 result.add(node, APACHE_NAMES[key], apache_versions(args))
             elif key.endswith(" modern"):
@@ -684,7 +694,7 @@ def _apache_report(result, scope, servers):
             elif proxy or not all(map(_apache_modern, servers.using(scope, key))):
                 listed = lists.ciphers(args[0])
                 result.add(node, APACHE_NAMES[key], listed, CIPHERS)
-    commands(result, asked, "SSLOpenSSLConfCmd ")
+    _effective(result, asked)
 
 
 # --- OpenSSL configuration files ------------------------------------------------------

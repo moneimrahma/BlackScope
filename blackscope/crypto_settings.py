@@ -180,9 +180,16 @@ def connect(analyses):
 
 def _connect(evaluate, group):
     files = servers.Files({path: analysis.nodes for path, analysis in group.items()})
-    included = {}
+    included, work = {}, 0
     for path, analysis in group.items():
-        inside = [p for n in servers.includes(analysis.nodes) for p in files.paths(n)]
+        inside = set()
+        for node in servers.includes(analysis.nodes):
+            found = files.paths(node)
+            work += len(found) + 1
+            if work > MAX_WORK:
+                # Too much to join. What each file shows on its own stays.
+                return
+            inside.update(found)
         if inside:
             included[path] = inside
     parts = {path for inside in included.values() for path in inside}

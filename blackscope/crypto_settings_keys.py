@@ -16,6 +16,7 @@ from .crypto_catalog import CERTIFICATE, EXCHANGE, SIGNATURE, UNKNOWN, Named
 LANGUAGE = "certificate"
 MAX_BLOCKS = 5000
 MAX_PARTS = 2000
+MAX_BUNDLE = 10_000
 # A certificate that lasts longer than this must hold for many years.
 MANY_YEARS = 5
 SEQUENCE, INTEGER, BITS, OCTETS, OBJECT = 0x30, 0x02, 0x03, 0x04, 0x06
@@ -147,6 +148,7 @@ def children(data, part, limit=MAX_PARTS):
     while start < end and len(found) < limit:
         found.append(element(data, start, end))
         start = found[-1][3]
+    _check(start == end)
     return found
 
 
@@ -349,7 +351,7 @@ def _bundle(data):
         certificate(data, part)
         for field in fields
         if field[0] == FIRST
-        for part in children(data, field)
+        for part in children(data, field, MAX_BUNDLE)
         if part[0] == SEQUENCE
     ]
     _check(found)

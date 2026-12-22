@@ -267,6 +267,20 @@ class Certificates(unittest.TestCase):
         ):
             self.assertEqual(names(path, content), {(1, "RSA"), (1, "Ed25519")})
 
+    def test_a_large_bundle_is_read_in_full_or_not_at_all(self):
+        small = certificate(plain_key(ED25519), ED25519, parameters=None)
+
+        def bundle(count):
+            data = seq(
+                number(1), der(0x31), seq(oid("1.2.3")), der(0xA0, small * count)
+            )
+            return seq(oid("1.2.840.113549.1.7.2"), der(0xA0, data))
+
+        _, entries, _, problem = scan("tls/all.p7b", bundle(2001))
+        self.assertEqual((len(entries), problem), (2001, None))
+        with mock.patch.object(keys, "MAX_BUNDLE", 2000):
+            self.assertEqual(scan("tls/all.p7b", bundle(2001))[3], "broken-syntax")
+
     def test_each_block_is_on_its_own_line(self):
         first, second = certificate(rsa_key()), certificate(plain_key(ED25519), ED25519)
         text = "Fictional root\n" + pem("CERTIFICATE", first) + "\n# and a second\n"
@@ -410,7 +424,7 @@ class Keys(unittest.TestCase):
             ("notes.txt", text),
             ("music.key", b"PK\3\4 a presentation"),
             ("rsa_ecdsa.txt", "rsa ecdsa ed25519 sha1\n"),
-            ("license.key", "0123-4567-89AB\n"),
+            ("license.key", "a fictional license\n"),
         ):
             with self.subTest(path):
                 self.assertEqual(scan(path, content)[1], [])
@@ -628,6 +642,15 @@ class Apache(unittest.TestCase):
     def test_a_condition_may_be_false(self):
         text = "SSLProtocol TLSv1\n<IfDefine NEW>\nSSLProtocol TLSv1.3\n</IfDefine>"
         self.assertEqual(names("httpd.conf", text), {(1, "TLS 1.0")})
+
+    def test_the_last_openssl_command_wins_under_any_name(self):
+        curves, new = "SSLOpenSSLConfCmd Curves X%s\n", "SSLOpenSSLConfCmd Groups "
+        text = curves % "25519" + new + HYBRID + "\n"
+        self.assertEqual(names("httpd.conf", text), {(2, HYBRID)})
+        text += curves % "448"
+        self.assertEqual(names("httpd.conf", text), {(3, "X448")})
+        text += f"<IfDefine NEW>\n{new}P-256\n</IfDefine>\n"
+        self.assertEqual(names("httpd.conf", text), {(3, "X448"), (5, "ECDH")})
 
     def test_defined_values(self):
         text = 'Define P "TLSv1"\nSSLProtocol ${P}\nSSLCipherSuite ${UNSEEN}'
@@ -995,6 +1018,17 @@ class Together(unittest.TestCase):
         self.assertEqual(self.scan(files), expected)
         with mock.patch.object(servers, "MAX_EVENTS", 10_000):
             self.assertEqual(self.scan(files), expected)
+
+    def test_joining_files_is_bounded(self):
+        many = {
+            "nginx.conf": "ssl_protocols TLSv1;\n" + "include conf.d/*.conf;\n" * 9000,
+            **{f"conf.d/{n}.conf": "listen 80;" for n in range(300)},
+        }
+        for text in ("listen 80;", "ssl_ciphers_ x;", "http { }"):
+            files = many | {f"conf.d/{n}.conf": text for n in range(300)}
+            start = time.perf_counter()
+            self.assertEqual(self.scan(files)["nginx.conf"], {"TLS 1.0"})
+            self.assertLess(time.perf_counter() - start, 10)
 
     def test_a_file_in_the_middle_is_not_read_as_the_first(self):
         files = {
