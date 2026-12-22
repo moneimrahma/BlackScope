@@ -706,13 +706,13 @@ def _kem_key(family):
 
 def _encapsulate(asked):
     asked.api = f"{ASYMMETRIC}.mlkem public key encapsulate"
-    if not settled(asked.owner, EXCHANGE):
+    if not settled(asked, asked.owner, EXCHANGE):
         asked.report("ML-KEM", EXCHANGE)
 
 
 def _decapsulate(asked):
     asked.api = f"{ASYMMETRIC}.mlkem private key decapsulate"
-    if not settled(asked.owner, EXCHANGE):
+    if not settled(asked, asked.owner, EXCHANGE):
         asked.report("ML-KEM", EXCHANGE)
 
 

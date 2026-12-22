@@ -96,7 +96,8 @@ blackscope check https://github.com/OWNER/REPO --confirm-permission --confirm-do
 - **For CI** it prints [SARIF or JSON](docs/check.md#use-it-in-ci).
 
 **What it does not do.** It never runs or changes your code, and it does not check whether a
-fix works. For cryptography it follows names inside one file only. It cannot tell you that
+fix works. For cryptography it follows names from file to file, but
+[not through everything](docs/crypto-scan.md#from-file-to-file). It cannot tell you that
 your code is safe: no result means that nothing known was seen in the files it read.
 
 ### What was measured

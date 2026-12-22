@@ -16,6 +16,8 @@ the newest one with 0.2.0.dev0 (`5dd6e10`).
   advisories that `blackscope advisories update` keeps on your computer. The report says how
   new they are, and which lists of packages could not be compared.
 - Lists of packages up to 32 MiB are read, also from GitHub.
+- The cryptography scan [follows names and values from file to file](docs/crypto-scan.md#from-file-to-file)
+  in Python, JavaScript, TypeScript, Go and Java. It takes longer than in 0.4.
 
 **Changed**
 
@@ -29,6 +31,12 @@ the newest one with 0.2.0.dev0 (`5dd6e10`).
 
 **Fixed**
 
+- A weaker key size or algorithm is no longer hidden behind a stronger one when a loop counts
+  through a list, a function sets a variable or a table of the file, a field is changed
+  through its class, a Java enum or record changes what it gets, an entry of a list is
+  replaced, or a size is changed in a branch.
+- A TLS cipher list that is made longer in the code keeps the names it had, and `!kRSA` and
+  similar parts take out what they exclude.
 - A code scan of 0.4 that holds results of Opengrep can be inspected and deleted. Version 0.4
   itself refused, because its report also names the findings record with those results.
 
