@@ -1,4 +1,5 @@
 import re
+import time
 import unittest
 
 from blackscope import access, weakness_access, weakness_registry, weakness_scan
@@ -59,6 +60,37 @@ class Apps(unittest.TestCase):
 
     def test_shapes_of_real_apps(self):
         self.check(access_cases.SHAPES)
+
+    def test_tables_in_tables_take_no_time(self):
+        start = (
+            "const app = require('express')();\napp.post('/a', async (req, res) => {\n"
+        )
+        end = "  await prisma.note.create({ data: a });\n});\n"
+        doubled = "".join(
+            f"  a = {{ p{i}: a, q{i}: a, r{i}: a }};\n" for i in range(40)
+        )
+        circles = "".join(f"  a.x{i} = a; a.y{i} = {{ a, b: a }};\n" for i in range(60))
+        for body in (
+            f"  let a = req.body;\n{doubled}",
+            f"  const a = {{}};\n{circles}",
+        ):
+            app = project({"a.js": start + body + end})
+            began = time.process_time()
+            self.assertEqual(len([*weakness_access.connect(app)]), 1)
+            self.assertLess(time.process_time() - began, 5)
+
+    def test_what_is_too_deep_is_said(self):
+        steps = "".join(
+            f"async function f{i}(a) {{ await f{i + 1}(a); }}\n" for i in range(12)
+        )
+        text = (
+            "const app = require('express')();\n" + steps + "async function f12(a) "
+            "{ await prisma.note.delete({ where: { id: a } }); }\n"
+            "app.delete('/n/:id', async (req, res) => { await f0(req.params.id); });\n"
+        )
+        app = project({"a.js": text})
+        self.assertEqual([*weakness_access.connect(app)], [])
+        self.assertEqual(app.access.partly, {"a.js"})
 
     def test_results_name_places_and_no_code(self):
         files = {
