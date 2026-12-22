@@ -38,6 +38,7 @@ from .weakness_rules import (
 )
 from .weakness_units import (
     BEGINS,
+    DOUBTS,
     EVERY,
     FIELDS,
     HANDLED,
@@ -47,15 +48,18 @@ from .weakness_units import (
     NO_DOTS,
     NOTHING,
     OAUTH,
+    OPAQUE,
     PLACES,
     POSTED,
     SERVER_MADE,
     SIGNED,
     SUPPOSED,
     UNKNOWN,
+    UNSURE,
     WITHIN,
     WORKED_OUT,
     cleaned,
+    doubted,
     entry,
     led,
 )
@@ -63,7 +67,7 @@ from .weakness_units import (
 NAME = "flow"
 MAX_VALUE = 36
 MAX_KNOWN = 24
-MANY_CALLS = 12  # from here on only what changed is worked on again
+MAX_WAYS = 3  # with different checks, to the same place
 BUNDLED = 300  # functions in one file of JavaScript
 MAX_TURNS = 12
 MAX_TARGETS = 24
@@ -126,11 +130,6 @@ CARRIES = frozenset(("input", "param", "unit"))
 CLEAN = Clean()
 # x.startsWith("/") && !x.startsWith("//")
 SLASHED = frozenset(("raw", "query", "body", "field", "input"))
-# A label: a function whose name says that it checks was asked about the value, and
-# nobody knows what it refuses.
-UNSURE = "unsure "  # and the name of the function
-# A label: a library made something of the value, and nobody knows what.
-OPAQUE = "opaque "  # and the name of what the library has
 # What these make of a value is known. It can do the same harm.
 KEEPS = frozenset(
     "sub re.sub re.subn urllib.parse.urlunsplit json.dumps json.loads markdown.markdown markdown2.markdown copy.copy "
@@ -267,6 +266,15 @@ def connect(project):
     return Flow(project).run()
 
 
+def part(path):
+    """Files of which no value gets into those of another part, as a name. Each part can
+    be followed in a process of its own."""
+    language = weakness_code.language(path)
+    if language in (weakness_code.JAVASCRIPT, weakness_code.TYPESCRIPT):
+        return weakness_code.JAVASCRIPT
+    return language if language in weakness_code.LINK else weakness_code.PYTHON
+
+
 def address(args, name):
     """The type of a parameter in the address: <int:id>, {id:int}, or "text"."""
     texts = [i[1][1] for v, _ in args[:1] for i in v if i[1][0] == "const"]
@@ -299,8 +307,8 @@ def add(found, key, trail):
     """Keep the shortest way for each entry."""
     known = found.get(key)
     if known is None:
-        if key[5] and fewer(found, key):
-            return
+        if key[5] and (*key[:5], NOTHING) in found:
+            return  # the same without a check can do all that this can
         most = MAX_VALUE if key[1][0] in ("input", "param") else MAX_KNOWN
         if len(found) >= most:
             # Room for input is worth more than one more thing a value can be. The
@@ -312,10 +320,55 @@ def add(found, key, trail):
         found[key] = trail
 
 
-def fewer(found, key):
-    """Whether the same is there already with fewer checks. It can do all this can."""
-    same, clean = key[:5], key[5]
-    return any(k[5] < clean and k[:5] == same for k in found)
+class Table(dict):
+    """The entries of a value that several units read. Of the ways in which the same
+    input gets there, only those stay that have fewer checks than others."""
+
+    __slots__ = ("times", "ways")
+
+    def __init__(self):
+        self.ways = {}  # {entry without its labels: [labels]}
+        self.times = 0  # it changed
+
+    def put(self, key, trail):
+        """Whether this says something new."""
+        if key in self:
+            if len(trail) < len(self[key]):
+                self[key] = trail
+            return False
+        same, clean = key[:5], key[5]
+        ways = self.ways.get(same)
+        if ways is None:
+            add(self, key, trail)
+            if key not in self:
+                return False
+            self.ways[same] = [clean]
+        else:
+            if "*" in clean or any(way <= clean for way in ways):
+                return False
+            left = [way for way in ways if not (clean < way or "*" in way)]
+            if len(left) >= MAX_WAYS:
+                left, clean = [], weakest([*left, clean])
+            for way in ways:
+                if way not in left:
+                    del self[(*same, way)]
+            self[(*same, clean)] = trail
+            self.ways[same] = [*left, clean]
+        self.times += 1
+        return True
+
+    def drop(self, key):
+        del self[key]
+        self.ways[key[:5]].remove(key[5])
+        if not self.ways[key[:5]]:
+            del self.ways[key[:5]]
+
+
+def weakest(ways):
+    """What holds on each of these ways, and a doubt if there is one on any."""
+    doubts = frozenset().union(*ways) & DOUBTS
+    kept = frozenset.intersection(*map(frozenset, ways))
+    return kept - DOUBTS | {max(doubts)} if doubts else kept
 
 
 def bundled(path, found):
@@ -349,13 +402,13 @@ class Flow:
                 for path, code in whole.trees():
                     self.files[path] = weakness_units.build(path, code)
         self.units = {u.id: u for f in self.files.values() for u in f.units}
-        self.results = defaultdict(dict)
-        self.returns = defaultdict(dict)
-        self.effects = defaultdict(dict)
+        self.results = defaultdict(Table)
+        self.returns = defaultdict(Table)
+        self.effects = defaultdict(Table)
         self.sinks = defaultdict(dict)
         self.fewest = defaultdict(set)  # the labels of each entry of sinks, by the rest
-        self.facts = defaultdict(dict)  # what callers hand over, apart from input
-        self.fields = defaultdict(dict)
+        self.facts = defaultdict(Table)  # what callers hand over, apart from input
+        self.fields = defaultdict(Table)
         self.readers = defaultdict(set)
         self.turns = defaultdict(int)
         self.queue, self.queued = [], set()
@@ -364,7 +417,7 @@ class Flow:
         self.order, self.now = {}, (0, -1)
         self.unread = set()  # files that were not worked on to the end
         self.doubtful = {}  # {unit: name of a decorator}, whose input a framework checks in a way unknown
-        self.bundled = set()  # files whose functions wait until all others are done
+        self.lateness = {}  # {path: 1 for tests, 2 for libraries}, after all others
         self.found = {}
         self.callers = defaultdict(set)  # {unit: (unit, number) of each call}
         self.dependencies = set()  # units that a framework calls for a parameter
@@ -409,9 +462,8 @@ class Flow:
         units = sorted(self.sorted(), key=lambda key: (test[key[0]], key[1] > 0))
         self.order = {key: number for number, key in enumerate(units)}
         self.limit, done, rest = FIRST, True, units
-        self.bundled = {
-            path for path, found in self.files.items() if bundled(path, found)
-        }
+        self.lateness = {path: 1 for path in test if test[path]}
+        self.lateness |= {p: 2 for p, one in self.files.items() if bundled(p, one)}
         if len(units) > MANY:
             near = {
                 u for u in self.reached() | {(p, 0) for p in test} if not test[u[0]]
@@ -789,7 +841,7 @@ class Flow:
         for table in (self.results, self.returns, self.effects, self.fields):
             for value in table.values():
                 for item in [e for e in value if e[1][0] in ("input", "param")]:
-                    del value[item]
+                    value.drop(item)
         self.sinks.clear()
         self.looked.clear()
         self.fewest.clear()
@@ -825,7 +877,7 @@ class Flow:
             if self.spent():
                 self.leave()
                 return False
-            if self.queue[0][0] and self.elapsed() > self.limit * 2 / 3:
+            if self.queue[0][0] == 2 and self.elapsed() > self.limit * 2 / 3:
                 self.leave()  # the rest of the time is for the project's own code
                 break
             _, turn, number, key = heappop(self.queue)
@@ -890,7 +942,7 @@ class Flow:
             self.queued.add(key)
             turn, now = self.now
             number = self.order[key]
-            late = key[0] in self.bundled
+            late = self.lateness.get(key[0], 0)
             heappush(self.queue, (late, turn + (number <= now), number, key))
 
     def use(self, *key):
@@ -905,10 +957,8 @@ class Flow:
 
     def grow(self, table, key, value, *name):
         """Add to a table. Units that read this entry are looked at again."""
-        known, before = table[key], len(table[key])
-        for item, trail in value.items():
-            add(known, item, trail)
-        if len(known) > before:
+        known = table[key]
+        if any([known.put(item, trail) for item, trail in value.items()]):
             self.changed(name)
 
     def changed(self, key):
@@ -1147,7 +1197,8 @@ class Flow:
             self.read_base(unit, base, path, depth, found)
             return found
         if base[0] == "call" and base[1] == self.unit:
-            key = *key, len(self.results.get((base[1], base[2]), ()))
+            known = self.results.get((base[1], base[2]))
+            key = *key, known.times if known else 0
         return self.remember(
             key, lambda found: self.read_base(unit, base, path, depth, found)
         )
@@ -1585,6 +1636,8 @@ class Flow:
             elif label[0] == "both":
                 ways = [self.labels(unit, frozenset(way), depth) for way in label[1:]]
                 found |= frozenset.intersection(*map(frozenset, ways))
+                if all(not DOUBTS.isdisjoint(way) for way in ways):
+                    found |= ways[0] & DOUBTS
             elif label in self.tests:
                 self.again(self.tests_from[label])
                 found |= self.tests[label]
@@ -1595,6 +1648,8 @@ class Flow:
                 make = partial(self.tested, label, depth + 1)
                 self.traced(self.tests_from, label, make, self.tests)
                 found |= self.tests[label]
+        if len(doubts := found & DOUBTS) > 1:
+            found -= doubts - {max(doubts)}  # one is enough for a question
         return frozenset(found)
 
     def tested(self, label, depth):
@@ -1603,7 +1658,7 @@ class Flow:
         site, rules = unit.sites[number], self.language(unit)
         for target, receiver in self.targets(unit, site, depth):
             if asked := self.doubts(target, rules, kind):
-                found.add(UNSURE + asked)
+                found.add(doubted(UNSURE, asked))
             if target[0] == "unit":
                 callee = self.units[target[1]]
                 if rules.proves:
@@ -1831,8 +1886,7 @@ class Flow:
         rules = self.language(unit)
         self.tests.clear()
         self.memo.clear()
-        many = len(unit.sites) >= MANY_CALLS
-        looked = self.looked.setdefault(unit.id, {}) if many else {}
+        looked = self.looked.setdefault(unit.id, {})
         if self.stale(looked, "handler"):
             looked.clear()  # it says which parameters are input
             self.look(looked, "handler", partial(self.handler, unit, rules))
@@ -2354,7 +2408,7 @@ class Flow:
         known = name in KEEPS or text and carries is not None
         if carries is None:  # such as JavaScript, where nobody says what a method keeps
             known = known or name[:1] in "?~" or BUILT_IN.match(name)
-        opaque = NOTHING if known else frozenset((OPAQUE + last,))
+        opaque = NOTHING if known else frozenset((doubted(OPAQUE, last),))
         if last in READS and carries is not None:
             handed = given[1:]  # the first one is only the key
         elif not text and LOOKUP.match(last):
@@ -2367,10 +2421,7 @@ class Flow:
                 if base[0] in ("input", "param"):
                     clean -= {FIELDS}
                     ahead = front + (UNKNOWN if front and number else "")
-                    some = labels
-                    if not any(str(label).startswith(OPAQUE) for label in clean):
-                        some = labels | opaque  # one is enough for a question
-                    clean = weakness_units.joined(clean, some)
+                    clean = weakness_units.joined(clean, labels | opaque)
                     item = (), base, path, False, ahead + lead, clean
                     add(result, item, trail)
         self.callbacks(unit, site, before, given, result, not kept)

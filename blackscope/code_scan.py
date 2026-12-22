@@ -13,6 +13,7 @@ from . import (
     crypto_settings,
     dependency_check,
     stopping,
+    weakness_flow,
     weakness_registry,
     weakness_scan,
     weakness_settings,
@@ -192,13 +193,18 @@ def _read(walk, jobs, progress):
 def _judge(facts, paths, unread, jobs):
     """Let each detector judge the project in a process of its own.
 
-    The one that lists the routes comes first, and the others get its list.
+    The one that lists the routes comes first, and the others get its list. The one that
+    follows values takes the longest, and gets a process for each kind of language.
     """
     routes, found, failed, parts = None, [], [], {}
+    kinds = {}
+    for path, packed in facts.get(weakness_flow.NAME, {}).items():
+        kinds.setdefault(weakness_flow.part(path), {})[path] = packed
 
-    def work(number):
+    def work(number, kind=None):
         detector = weakness_registry.DETECTORS[number]
-        project = weakness_scan.Project(_Packed(facts), paths, unread)
+        held = {**facts, weakness_flow.NAME: kinds[kind]} if kind else facts
+        project = weakness_scan.Project(_Packed(held), paths, unread)
         project._routes = routes
         some, wrong = weakness_scan.judge(project, [detector])
         listed = detector is weakness_registry.ROUTES and not wrong
@@ -208,8 +214,13 @@ def _judge(facts, paths, unread, jobs):
     wanted = [n for n, d in enumerate(detectors) if hasattr(d, "connect")]
     first = [n for n in wanted if detectors[n] is weakness_registry.ROUTES]
     for numbers in (first, [n for n in wanted if n not in first]):
+        batches = [
+            [(n, kind)]
+            for n in numbers
+            for kind in (kinds if detectors[n] is weakness_flow else (None,))
+        ]
         with workers.Crew(work, jobs) as crew:
-            for (number,), result in crew.results([(n,)] for n in numbers):
+            for (number, _), result in crew.results(batches):
                 if result is None:
                     failed.append(detectors[number].NAME)
                     continue
@@ -248,7 +259,7 @@ def scan(directory, *, private=None, left_out=None, jobs=1, progress=lambda text
         "complete": walk.complete and whole,
         "weaknesses": kept,
         "not_kept": len(results) - len(kept),
-        "failed": sorted(failed),
+        "failed": sorted(set(failed)),
         "cryptography_only": dict(sorted(only.items())),
         "advisories": dependency_check.ages(facts.get(dependency_check.NAME, ())),
         "entries": outcome.entries,
