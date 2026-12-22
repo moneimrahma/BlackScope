@@ -347,6 +347,11 @@ class Secrets(Case):
         files = {"certs/a.key": key, "certs/b.key": key}
         self.assertEqual(len(found(files)), 1)
 
+    def test_the_same_question_about_many_files(self):
+        run = "if __name__ == '__main__':\n    app.run(debug=True)"
+        files = {f"part{n}/app.py": run for n in range(9)}
+        self.assertEqual(len(found(files)), 3)
+
     def test_a_key_that_signs_counts_whatever_it_says(self):
         for path, text in (
             ("a.ts", 'import jwt from "jsonwebtoken";\njwt.sign(x, "abc");'),
@@ -698,6 +703,36 @@ class Settings(Case):
         view = "@csrf_exempt\ndef save(request):\n    {}"
         self.one(view.format("change(request.user)"), "csrf", "check", "a.py")
         self.silent(view.format("change(request.body)"), "a.py")
+
+    def test_a_probe_that_works_through_a_promise(self):
+        text = "function probe(url) {\n  return new Promise((done) => {\n    request(url, { rejectUnauthorized: false }, done);\n  });\n}"
+        self.one(text, "tls.certificate-check", "check")
+
+    def test_cookies_that_open_no_account(self):
+        for value in ("null", "undefined", '""'):
+            self.silent(f'res.cookie("token", {value}, {{ httpOnly: true }});')
+        drawn = 'cookies().set("fb_session_id", Math.random().toString(36), {});'
+        self.one(drawn, "cookie.httpOnly", "check")
+
+    def test_a_cookie_of_another_program(self):
+        app = "app.add_middleware(C, allow_origins=['*'], allow_credentials=True)"
+        login = "def show(request):\n    return request.cookies['sid']"
+        for path, certainty in (
+            ("web/views.py", "found"),
+            ("views.py", "found"),
+            ("engine/views.py", "check"),
+        ):
+            self.assertEqual(
+                [e[3] for e in found({"web/main.py": app, path: login})],
+                [certainty],
+                path,
+            )
+        ours = "async def f(s):\n    return await s.context.cookies()"
+        files = {"web/main.py": app, "web/client.py": ours}
+        self.assertEqual([e[3] for e in found(files)], ["check"])
+        # Two programs in one folder for programs are still two.
+        files = {"apps/a/main.py": app, "apps/b/views.py": login}
+        self.assertEqual([e[3] for e in found(files)], ["check"])
 
     def test_any_origin_with_cookies(self):
         self.one(

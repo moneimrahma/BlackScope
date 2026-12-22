@@ -151,7 +151,7 @@ TEST_FILE = re.compile(
 )
 # Code that shows how something works, or fills an empty database.
 SHOWN_FILE = re.compile(
-    r"(?i)(?:^|.*/)(?:[\w-]*examples?(?:[-_]\w+)?|samples?|demos?|docs?|tutorials?|[^/]*(?:lecture|assignment|exercise|homework)[^/]*|courses?|lessons?|seeds?|seeders?|playgrounds?|benchmarks?|sandbox|\.devcontainer|\.ci|\.agents)/.*"
+    r"(?i)(?:^|.*/)(?:[\w-]*examples?(?:[-_]\w+)?|samples?|demos?|docs?|tutorials?|[^/]*(?:lecture|assignment|exercise|homework)[^/]*|(?:aula|aulas|curso|cursos|clase)(?:[-_ ]?\w+)?|courses?|lessons?|seeds?|seeders?|playgrounds?|benchmarks?|sandbox|\.devcontainer|\.ci|\.agents)/.*"
     r"|(?:.*/)?[^/]*(?:seed|populate|example|sample|placeholders|swagger|openapi|postman)[^/]*|.*\.mdx?"
 )
 # A tool that a person starts, which has its own copy of a key for local use.
@@ -255,8 +255,12 @@ SIGNER_MORE = {
 }
 BROWSER_PARTS = ("next-auth/", "better-auth/react", "better-auth/client")
 COOKIE_NAMES = frozenset("SessionMiddleware login_user set_cookie setCookie".split())
+COUNTS = frozenset(
+    "Math.random crypto.randomUUID uuidv4 uuid.v4 nanoid.nanoid uuid nanoid".split()
+)
+ASKED_AGAIN = ("secret.address-with-password", "debug")
 NO_COOKIE = "Does this server know its visitors by a cookie? None was seen here."
-VISITS = frozenset("req request res response resp reply ctx context headers".split())
+VISITS = frozenset("req request res response resp reply ctx headers".split())
 COOKIE_MODULES = (
     "express-session", "cookie-parser", "cookie-session", "next-auth", "better-auth",
     "iron-session", "koa-session", "flask_login", "@fastify/cookie", "@fastify/session",
@@ -588,8 +592,9 @@ class Look:
             if certainty == FOUND:
                 if loosened:
                     certainty, text = CHECK, OPTIONAL
-                elif rule == "certificate-check-off" and PROBES & set(
-                    secrets.words(getattr(self.inside, "name", "") or "")
+                elif rule == "certificate-check-off" and any(
+                    PROBES & set(secrets.words(getattr(f, "name", "") or ""))
+                    for f in (self.inside, self.outermost)
                 ):
                     certainty, text = CHECK, SCANNED
                 elif self.once(("nearby", id(self.inside)), self.nearby):
@@ -1330,6 +1335,9 @@ class Look:
         if (
             rows is None
             or content is None
+            or isinstance(content, Const)
+            or isinstance(content, Name)
+            and content.name == "undefined"
             or isinstance(self.fixed(content), str)
             or self.fixed(rows.get("maxAge")) == 0
         ):
@@ -1337,9 +1345,14 @@ class Look:
         if re.fullmatch(r"(?:this\.)?ctx\.cookies", base):
             # Koa sets HttpOnly itself, and Secure on a secure connection.
             rows = {"httpOnly": CHOSEN, "secure": CHOSEN, **rows}
-        self.cookie(node, key, rows, more)
+        # A number drawn on the spot counts visitors. No account is known by it yet.
+        drawn = any(
+            isinstance(part, Call) and self.dotted(part.func) in COUNTS
+            for part in walk([content])
+        )
+        self.cookie(node, key, rows, more, drawn)
 
-    def cookie(self, node, key, rows, more):
+    def cookie(self, node, key, rows, more, drawn=False):
         text = self.fixed(key)
         known = isinstance(text, str)
         found = set(secrets.words(text if known else name_of(key) or ""))
@@ -1355,14 +1368,15 @@ class Look:
             if self.off(rows, name, more)
         ]  # fmt: skip
         if missing:
+            unsure = drawn or self.scripted(node, found)
             self.add(
                 "session-cookie",
                 node,
-                CHECK if self.scripted(node, found) else FOUND,
+                CHECK if unsure else FOUND,
                 "Does this cookie open an account? If so, set "
                 + ", ".join(missing)
                 + "."
-                if self.scripted(node, found)
+                if unsure
                 else "Not set: " + ", ".join(missing) + ".",
                 api=COOKIE_API[missing[0]],
             )
@@ -2462,14 +2476,17 @@ def connect(project):
             rules += found.ignored.count("\n") + 1
     told, kinds = Counter(), {s.api for s in results.values() if s.certainty == FOUND}
     kinds = {api for api in kinds if api and api.startswith("secret.")}
-    cookies = any(found.cookies for found in facts.values())
+    cookies = {_part(path) for path, found in facts.items() if found.cookies}
     started = {
         posixpath.basename(name) for found in facts.values() for name in found.started
     }
     for key, seen in results.items():
         path = key[0]
         api = seen.api or RULES[seen.rule][2]
-        if api == "cors.any-origin" and not cookies:
+        part = _part(path)
+        if api == "cors.any-origin" and not (
+            cookies & {"", part} or cookies and not part
+        ):
             # Without a cookie another site gets nothing of a visitor.
             seen = replace(seen, certainty=CHECK, text=NO_COOKIE)
         if seen.text == DEBUGGER and posixpath.basename(path) not in started:
@@ -2482,10 +2499,13 @@ def connect(project):
             "secret.browser-client": "",
             "secret.address-with-password": "",
             "cors.any-origin": "",
+            "debug": "",
         }.get(api)
+        if group is None and seen.rule == "secret-value" and api != "secret.value":
+            group = posixpath.dirname(path)
         if group is not None and seen.certainty == CHECK:
             told[api, group] += 1
-            if told[api, group] > (3 if api.endswith("password") else 1):
+            if told[api, group] > (3 if api in ASKED_AGAIN else 1):
                 continue
         if path not in left and SETTINGS_FILE.fullmatch(path) and len(left) < 500:
             left[path] = _kept_out(path, ignored)
@@ -2494,6 +2514,13 @@ def connect(project):
             seen = replace(seen, certainty=CHECK, text=LEFT_OUT)
         yield _weakness(path, seen, steps.get(key, ()))
     yield from _plain(facts)
+
+
+def _part(path):
+    """The folder of one program in a project that may hold several."""
+    folders = path.split("/")[:-1]
+    several = folders and folders[0] in ("apps", "packages", "services", "projects")
+    return "/".join(folders[: 2 if several else 1])
 
 
 def _plain(facts):
