@@ -35,4 +35,5 @@ def largest(path, detectors):
 
 def raw(path, detectors):
     """Lock files are made by a program and still count. Code like that does not."""
-    return not weakness_code.language(path)
+    ending = path[path.rfind(".") :].lower()
+    return not weakness_code.language(path) or ending in weakness_code.MADE

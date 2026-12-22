@@ -4,9 +4,10 @@ from hashlib import sha256
 
 from . import crypto_registry, stopping, weakness_code, weakness_names
 from . import weakness_registry as registry
+from .crypto_analysis import PROBLEMS as REASONS
 from .crypto_scan import is_test
 from .crypto_walk import Walk
-from .weakness import FOUND, RULES, File, Weakness
+from .weakness import FOUND, PROBLEMS, RULES, File, Weakness
 
 CONNECT_SECONDS = 60
 MAX_RESULTS = 10_000
@@ -21,6 +22,7 @@ class Project:
 
     def __init__(self, facts, paths, unread):
         self._facts, self.unread, self._routes = facts, unread, None
+        self.parts = {}
         self.paths = tuple(sorted(paths))
         self.names = weakness_names.Names(self.facts(weakness_names.NAME))
 
@@ -39,6 +41,13 @@ class Project:
     def resolve(self, path, name):
         return self.names.resolve(path, name)
 
+    def partial(self, path, reason):
+        """Say that a file was not fully understood. The scan is then not complete."""
+        if reason not in (*REASONS, *PROBLEMS):
+            raise ValueError("Not a known reason")
+        if path not in self.unread:
+            self.parts.setdefault(path, reason)
+
     @staticmethod
     def is_test(path):
         return is_test(path)
@@ -51,7 +60,7 @@ def examine(path, detectors, content):
     facts, problem = {}, None
     for detector in detectors:
         found, wrong = crypto_registry.guarded(lambda d=detector: d.read(file))
-        problem = problem or wrong
+        problem = problem or wrong or getattr(found, "problem", None)
         if found is not None:
             facts[detector.NAME] = found
     if language and file._code is not None:
@@ -146,7 +155,13 @@ def scan(directory, *, private=None, left_out=None, progress=lambda text: None):
         if count % 500 == 0:
             progress(f"Read {count} files to look for weaknesses")
     unread.update((e["path"], e["reason"]) for e in walk.entries)
-    found, failed = judge(Project(facts, paths, unread))
+    project = Project(facts, paths, unread)
+    found, failed = judge(project)
+    for path, reason in sorted(project.parts.items()):
+        # It was counted as examined before.
+        walk.found -= 1
+        walk.examined -= 1
+        walk.partial(path, reason)
     results = entries(found)
     return {
         "complete": walk.complete and not failed and len(results) <= MAX_RESULTS,
