@@ -7,6 +7,7 @@ request" or "is the signed-in user", and writes down stored records and checks.
 
 import re
 from dataclasses import dataclass, replace
+from itertools import zip_longest
 
 from .access import (
     CREATE,
@@ -22,6 +23,8 @@ from .access import (
     Place,
     model,
     private,
+    single,
+    words,
 )
 from .access_reader import Compare, From, Not
 from .crypto_flow import (
@@ -48,6 +51,10 @@ from .crypto_flow import (
 )
 from .crypto_javascript_reader import Other
 
+ENDS = re.compile(
+    r"(?i)next|redirect|abort|not_?found|forbidden|unauthori[sz]ed|sendstatus|end|send|json|"
+    r"status|throw.*|reject|exit|permanent_?redirect|code|deny|fail|error"
+)
 MAX_CALLS = 9  # functions inside each other
 MAX_STEPS = 60_000  # nodes for one route
 MAX_PATH = 8
@@ -89,7 +96,7 @@ ROLES = re.compile(
 AUTH = re.compile(
     r"(?i).*(?:auth(?!or(?!iz|is))|(?:get|validate|verify|require|check|fetch|load|read|use|"
     r"current|server|iron|ensure|with).*session|sign_?ed_?in|log_?ged_?in|log_?in_?required|"
-    r"current_?user|get_?user|get_?claims|(?:require|ensure|assert|with|need).*(?:user|admin|role|login|member|"
+    r"current_?user|get_?user(?!s|_?by|_?with|_?name|_?list|_?model|_?agent|_?count)|get_?claims|(?:require|ensure|assert|with|need).*(?:user|admin|role|login|member|"
     r"account|permission)|(?:verify|validate|check|decode).*(?:token|jwt|user|access|credential|"
     r"api_?key)|jwt|passport|permission|is_?admin|admin_?only|protect|guard|access_?control|"
     r"can_?access|bearer|token_?required|roles?_?required|user_?passes_?test).*"
@@ -119,7 +126,7 @@ ALLOWS = re.compile(
 VERIFIES = re.compile(
     r"(?i)construct_?event(?:async)?|.*(?:verify|validate|check|valid|compare).*(?:signature|webhook|hmac|"
     r"request|payload|event|headers?).*|.*signature.*(?:valid|verify|check|match).*|create_?hmac|"
-    r"compare_?digest|timing_?safe_?equal|verify_?header|unwrap|verify_?key|parse_?event"
+    r"compare_?digest|timing_?safe_?equal|verify_?header|unwrap|verify_?key|parse_?event|unsign.*|.*unsign"
 )
 STRINGS = frozenset(
     "replace split trim slice substring strip lstrip rstrip lower upper toLowerCase toString "
@@ -288,6 +295,15 @@ class Names:
         return None
 
 
+# Ways to answer a request instead of letting it on.
+REFUSES = re.compile(
+    r"(?i)status|send_?status|send|json|end|redirect|code|throw|rewrite|respond|abort|"
+    r"unauthori[sz]ed|forbidden|deny"
+)
+ON_REQUEST = ("request", "session")
+FLAGS = ("signed", "role", "secret", "owner", "unsure", "verified", "identified")
+
+
 class Seen:
     """What one route did so far."""
 
@@ -296,9 +312,22 @@ class Seen:
         self.signed = self.role = self.secret = self.owner = False
         self.unsure = self.verified = self.identified = False
         self.tokens, self.addresses = {}, {}
+        self.refused = False  # something here can end the request
+        self.placed = {}  # what the server itself put on the request
         self.steps = 0
+        self.testing, self.touched = 0, None
         self.calls = []
         self.outside = 0  # calls of functions that the code does not show
+
+    def take(self, other):
+        """Add what was seen somewhere in front of this route."""
+        for name in FLAGS:
+            setattr(self, name, getattr(self, name) or getattr(other, name))
+        self.queries += other.queries
+        self.guards |= other.guards
+        self.placed |= other.placed
+        self.tokens |= other.tokens
+        self.addresses |= other.addresses
 
 
 class TooLong(Exception):
@@ -426,6 +455,8 @@ class Flow:
             if unit.python:
                 parts = tuple(node.module.split("."))[-3:]
             return self.library((*parts, node.member) if node.member else parts)
+        if node.member is None and other.common:
+            node = From(node.line, node.column, node.name, node.module, "default")
         if node.member is None:
             return Value(made=other, path=(node.name or "",))
         value = self.member(other, node.member, hops + 1)
@@ -433,6 +464,9 @@ class Flow:
             below = self.project.find(unit, self.below(node.module, node.member))
             if below is not None:
                 return Value(made=below, path=(node.member,))
+        if value is EMPTY and other.problem:
+            # Part of that file was not read, so this may be a check.
+            self.seen.unsure = True
         if value is EMPTY and node.member == "default":
             return Value(made=other, path=(node.name or "",))
         if value is EMPTY:
@@ -471,7 +505,8 @@ class Flow:
         ):
             # A list or map in memory is a small store of records.
             spelled = model(name)
-            if private(spelled, self.owned) and value.query is None:
+            kept = single(words(name)[-1]) if words(name) else ""
+            if private(kept) and value.query is None and records(node):
                 value = replace(value, query=Query(spelled, self.place(node, unit)))
         if not value.path or value.path[-1] == "()":
             value = replace(value, path=(*value.path, name)[-MAX_PATH:])
@@ -492,6 +527,7 @@ class Flow:
         except TooLong:
             value = EMPTY
         finally:
+            seen.unsure |= self.seen.unsure and unit.problem is not None
             self.seen, self.unit = seen, before
             self.busy.discard(key)
         names.known[key] = value
@@ -562,6 +598,8 @@ class Flow:
         made = base.made
         if base.table is not None and name in base.table:
             return base.table[name]
+        if name in self.seen.placed and (base.kind in ON_REQUEST or REQ in base.marks):
+            return self.seen.placed[name]
         if base.kind == "request":
             return self.of_request(base, name)
         if base.kind == "session":
@@ -890,7 +928,11 @@ class Flow:
         """Something depends on this value. If it is the user, that is a sign-in check."""
         known = marks(value)
         if USER in known:
-            self.signed(node)
+            self.seen.identified = True
+            if self.seen.testing:
+                self.seen.touched = node
+            else:
+                self.signed(node)
         if ROLE in known:
             self.seen.role = True
 
@@ -900,8 +942,24 @@ class Flow:
             self.seen.guards.setdefault(self.place(node))
 
     def _branch(self, node, names):
-        for test in node.first:
+        seen = self.seen
+        for test, path in zip_longest(node.first, node.paths):
+            if test is None:
+                break
+            before, seen.touched = seen.touched, None
+            seen.testing += 1
             self.tested(self.value(test, names), test)
+            seen.testing -= 1
+            at, seen.touched = seen.touched, before
+            if at is None:
+                continue
+            inner = test
+            while type(inner) is Other and len(inner.items) == 1:
+                inner = inner.items[0]
+            if isinstance(inner, Not) and only_on(path or []):
+                continue  # who is not signed in may go on as well
+            if leaves(node.paths):
+                self.signed(at)
         return merged(
             [self.value(n, names) for path in node.paths for n in path if n is not None]
         )
@@ -957,6 +1015,10 @@ class Flow:
             self.changed(target, node.target)
         return merged([target, value])
 
+    def _exit(self, node, names):
+        self.seen.refused |= not node.loop
+        return EMPTY
+
     def _return(self, node, names):
         value = self.value(node.value, names)
         if self.seen.calls:
@@ -993,7 +1055,10 @@ class Flow:
                     self.store(item, part or replace(value, table=None), names, node)
         elif isinstance(target, Attr):
             base = self.value(target.base, names)
-            if base.query is not None:
+            if base.kind in ON_REQUEST or REQ in base.marks and base.query is None:
+                if marks(value) - {REQ, CRED}:
+                    self.seen.placed[target.name] = value
+            elif base.query is not None:
                 self.changed(base, target)
             elif base.table is not None and len(base.table) < 200:
                 base.table[target.name] = value
@@ -1031,6 +1096,8 @@ class Flow:
     def apply(self, target, base, name, args, named, node, names):
         everyone = [*args, *named.values()]
         made = target.made
+        if name == "next" and args or REFUSES.fullmatch(name) or "jwtVerify" in name:
+            self.seen.refused = True
         if name in ("require", "import") and base is None and args and args[0].text:
             module = From(node.line, node.column, None, args[0].text)
             return self.imported(names.unit, module)
@@ -1055,9 +1122,10 @@ class Flow:
             return EMPTY
         known = frozenset().union(*map(everything, everyone)) if everyone else NOBODY
         around = marks(base) if base is not None else NOBODY
-        found = self.database(target, base, name, args, named, node)
-        if found is not None:
-            return found
+        if base is None or base.kind not in ("request", "session"):
+            found = self.database(target, base, name, args, named, node)
+            if found is not None:
+                return found
         if (
             VERIFIES.fullmatch(name)
             or name == "verify"
@@ -1226,6 +1294,7 @@ class Flow:
 
     def checked(self, target, name, args, everyone, node, names):
         """A library checks the visitor. The code names it but does not show it."""
+        self.seen.refused = True
         self.seen.identified = True
         functions = [
             f for v in everyone for f in (v, *v.inner) if isinstance(f.made, Function)
@@ -1280,7 +1349,12 @@ class Flow:
             if listed is not None and listed.table:
                 if any((v.text or "").lower() == "none" for v in listed.table.values()):
                     word = NONE
-            self.signed(node)
+            after = [v for v in args if isinstance(v.made, Function)]
+            for function in after:
+                # (error, content) => ...: a test of either is a test of the token.
+                self.enter(function, [user, user], {}, node, "")
+            if not after:
+                self.signed(node)
         else:
             return None
         self.seen.identified = True
@@ -1313,13 +1387,17 @@ class Flow:
                 if args or named
                 else NOBODY
             )
-            return Value(marks=known)
+            return Value(marks=known) if known else EMPTY
         names = Names(target.unit, target.env, target.own)
         before = seen.signed, seen.identified, seen.outside, seen.role, seen.secret
         around, self.unit = self.unit, target.unit
         seen.calls.append((function, results := []))
         try:
             self.bind(target, args, named, names)
+            maker = target.own is None and not target.unit.python and makes(function)
+            if maker:
+                # function Notes(db) { this.list = ... } makes an object.
+                names.known["this"] = Value(table={}, path=(function.name or "",))
             hoisted = [n for n in function.body if isinstance(n, Function)]
             self.many(hoisted, names)
             for part in function.body:
@@ -1330,6 +1408,8 @@ class Flow:
             self.unit = around
         after = seen.signed, seen.identified, seen.outside, seen.role, seen.secret
         result = merged(results)
+        if maker and result is EMPTY:
+            result = names.known["this"]
         checks = (
             name
             and AUTH.fullmatch(name)
@@ -1339,7 +1419,7 @@ class Flow:
         if checks and before[:2] == after[:2] and before[3:] == after[3:]:
             if after[2] > before[2] or USER in marks(result):
                 # The name says that it checks, but not how. That is not for us to deny.
-                seen.unsure = seen.unsure or USER not in marks(result)
+                seen.unsure = seen.unsure or not {USER, CRED} & marks(result)
         return result
 
     def bind(self, target, args, named, names):
@@ -1389,6 +1469,8 @@ class Flow:
             if isinstance(node, From) and node.member:
                 home = self.project.find(unit, node.module)
                 node = home.names.get(node.member) if home else None
+                if node is None and home and home.problem:
+                    self.seen.unsure = True
             if isinstance(node, Index) or isinstance(node, Name):
                 return self.injected(node, home, hops + 1)
             return None
@@ -1693,6 +1775,65 @@ class Flow:
                     self.filter(value.query, [found], {})
 
 
+def records(node):
+    """Whether a list or map can hold records: it is empty, or objects are in it."""
+    if isinstance(node, Table):
+        items = [item for _, item in node.pairs]
+    else:
+        items = node.items if isinstance(node, Group) else []
+    return all(isinstance(item, (Table, Group, Call)) for item in items)
+
+
+def leaves(paths):
+    """Whether one of these ways ends the function, refuses, or lets the request on."""
+    waiting = [node for path in paths for node in path]
+    while waiting:
+        node = waiting.pop()
+        if isinstance(node, (Return, Exit)):
+            return True
+        if isinstance(node, Call):
+            func = node.func
+            if ENDS.fullmatch(getattr(func, "name", "") or ""):
+                return True
+            waiting += [func, *node.args]
+        elif isinstance(node, Attr):
+            waiting.append(node.base)
+        elif isinstance(node, Block):
+            waiting += node.body
+        elif isinstance(node, Branch):
+            waiting += [item for path in node.paths for item in path]
+        elif isinstance(node, Other):
+            waiting += node.items
+        elif isinstance(node, Try):
+            waiting += node.body
+    return False
+
+
+def only_on(nodes):
+    """Whether this way does nothing but let the request on: return next()."""
+    while len(nodes) == 1 and isinstance(nodes[0], Block):
+        nodes = nodes[0].body
+    if not 0 < len(nodes) < 3:
+        return False
+    node = nodes[0].value if isinstance(nodes[0], Return) else nodes[0]
+    return (
+        isinstance(node, Call)
+        and getattr(node.func, "name", "") == "next"
+        and not node.args
+    )
+
+
+def makes(function):
+    """Whether a function sets fields of this, as constructors did before classes."""
+    return any(
+        isinstance(node, Assign)
+        and isinstance(node.target, Attr)
+        and isinstance(node.target.base, Name)
+        and node.target.base.name == "this"
+        for node in function.body
+    )
+
+
 def names_class(value):
     """Whether this can be a class of records that the code does not show."""
     if isinstance(value.made, Class):
@@ -1758,5 +1899,5 @@ HANDLERS = {
     Adjust: Flow._adjust,
     Assign: Flow._assign,
     Return: Flow._return,
-    Exit: lambda flow, node, names: EMPTY,
+    Exit: Flow._exit,
 }

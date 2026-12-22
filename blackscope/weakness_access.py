@@ -4,7 +4,7 @@ It keeps the text of code files packed, and reads those again that belong to a r
 """
 
 from . import access, access_routes, weakness_code
-from .weakness import CHECK, Route, Step, Weakness
+from .weakness import CHECK, RULES, Route, Step, Weakness
 
 NAME = "access"
 SCHEMAS = (".prisma", ".sql")
@@ -14,6 +14,8 @@ WHAT = {
     "check-without-effect": "The sign-in check stands above the route decorator, so it does not run for this route.",
     "reads-record-of-others": "An id from the request chooses the record, and the signed-in user is not compared with its owner.",
     "changes-record-of-others": "An id from the request chooses the record to change, and the signed-in user is not compared with its owner.",
+    "neighbours-need-role": "The user is signed in, but the role that the routes beside this one need is not asked for.",
+    "admin-without-role": "The address is meant for administrators, but only a sign-in is asked for.",
     "webhook-not-verified": "This webhook acts on a message without checking its signature.",
     "token-not-verified": "The content of a token is read without checking its signature.",
     "token-check-switched-off": "The signature check of a token is switched off.",
@@ -48,8 +50,10 @@ def connect(project):
     app = _app(project)
     names = {facts.place: facts.name for facts in app.found}
     for result in app.judge(app.found):
+        if result.rule not in RULES:
+            continue
         facts = []
-        if result.rule == access.OWNER:
+        if result.rule in (access.OWNER, access.ROLE):
             facts.append("needs-sign-in")
         if result.reason.startswith("reads-"):
             facts.append("read-only")

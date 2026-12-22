@@ -47,6 +47,7 @@ RULES = {
     ),
     "missing-sign-in-check": ("No sign-in check was seen", (306, 862)),
     "missing-owner-check": ("A record is not tied to the signed-in user", (639,)),
+    "missing-role-check": ("No check of a role or right was seen", (862, 863, 269)),
     "unverified-token-or-webhook": (
         "A token or webhook is accepted without checking its signature",
         (345, 347),

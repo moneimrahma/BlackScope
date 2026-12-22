@@ -16,7 +16,8 @@ SIGN_IN = "missing-sign-in-check"
 OWNER = "missing-owner-check"
 UNVERIFIED = "unverified-token-or-webhook"
 ADDRESS = "spoofable-or-shared-client-address"
-CLASSES = (SIGN_IN, OWNER, UNVERIFIED, ADDRESS)
+ROLE = "missing-role-check"
+CLASSES = (SIGN_IN, OWNER, ROLE, UNVERIFIED, ADDRESS)
 # What a token or an address does wrong, see Facts.tokens and Facts.addresses.
 UNSIGNED, OFF, NONE = "not-verified", "check-switched-off", "algorithm-none"
 FORWARDED, SHARED = "forwarded", "shared"
@@ -109,6 +110,9 @@ class Facts:
     No result then says that a check is missing. ignored: a check is written, but it has
     no effect, for example because it stands above the route decorator.
 
+    group: what the routes around it share, such as a router or a file. Empty stands for
+    the file. If the neighbours need a role and this one does not, that is a result.
+
     verified: a signature of the message is checked. tokens and addresses: pairs of a
     Place and one of the words above.
     """
@@ -131,6 +135,7 @@ class Facts:
     tokens: list = field(default_factory=list)
     addresses: list = field(default_factory=list)
     guards: list = field(default_factory=list)  # Places of the checks that were seen
+    group: str = ""
 
 
 @dataclass(slots=True, frozen=True)
@@ -196,6 +201,16 @@ def private(name, owned=()):
     return 0 if not known else 1 if known <= OFTEN_PUBLIC else 2
 
 
+def level_open(name):
+    return bool(OPEN.intersection(name.split("_")))
+
+
+def signs_up(facts):
+    """A route without a sign-in that makes a user is how people join."""
+    made = {o.model for o in facts.operations if o.kind == CREATE}
+    return bool(made & {"user", "account", "member", "customer"})
+
+
 def is_public(facts):
     parts = {*words(facts.pattern), *words(facts.name)}
     named = JOINED.search(facts.pattern) or JOINED.search(facts.name)
@@ -228,7 +243,9 @@ ORDER = {DELETE: 0, UPDATE: 1, READ: 2, CREATE: 3}
 
 
 def _sign_in(facts, owned, has_sign_in):
-    if facts.signed or facts.role or facts.secret or facts.unsure or is_webhook(facts):
+    if facts.signed or facts.role or facts.secret or facts.unsure or facts.verified:
+        return None
+    if is_webhook(facts):
         return None
     if is_public(facts):
         return None
@@ -238,7 +255,11 @@ def _sign_in(facts, owned, has_sign_in):
             continue
         level = private(operation.model, owned)
         if operation.kind == READ:
-            if not level:
+            # An author is no reason to hide what was written.
+            level = private(operation.model)
+            if not level and (
+                level_open(operation.model) or not private(operation.model, owned)
+            ):
                 continue
             sure = level == 2
         else:
@@ -250,6 +271,7 @@ def _sign_in(facts, owned, has_sign_in):
     if best is None:
         return None
     (guess, _), operation = best
+    guess = guess or signs_up(facts)
     writes = operation.kind != READ
     question = (
         "Is this meant to work for people who are not signed in?"
@@ -298,6 +320,40 @@ def _owner(facts, owned):
             ((operation.place, MESSAGES[operation.kind]),),
             "May every signed-in user do this with every record?",
         )
+
+
+def _role(facts, near, owned):
+    """near: the other routes of the group. A role that most of them need is missing."""
+    if not facts.signed or facts.role or facts.secret or facts.unsure or facts.owner:
+        return None
+    if is_public(facts) or facts.verified:
+        return None
+    acts = [o for o in facts.operations if not o.tied and not o.governed]
+    if not acts:
+        return None
+    operation = min(acts, key=lambda o: ORDER[o.kind])
+    writes = operation.kind != READ
+    known = [other for other in near if other.signed or other.role]
+    asks = [other for other in known if other.role]
+    around = len(asks) > 1 and 2 * len(asks) >= len(known)
+    admin = "admin" in {*words(facts.pattern), *words(facts.name)}
+    if not around and not (admin and (writes or private(operation.model, owned))):
+        return None
+    if not writes and not admin and not private(operation.model):
+        return None
+    strong = {"user", "account", "role", "permission", "setting", "member", "config"}
+    return _result(
+        ROLE,
+        FOUND if around and writes else CHECK,
+        HIGH if writes and strong.intersection(operation.model.split("_")) else MEDIUM,
+        facts,
+        "neighbours-need-role" if around else "admin-without-role",
+        None,
+        ((operation.place, MESSAGES[operation.kind]),),
+        "May every signed-in user do this, although the routes beside it need a role?"
+        if around
+        else "May every signed-in user use this address for administrators?",
+    )
 
 
 def _webhook(facts):
@@ -352,12 +408,20 @@ def judge(routes, owned=(), has_sign_in=None):
     """
     if has_sign_in is None:
         has_sign_in = any(facts.signed or facts.role for facts in routes)
-    found = {}
+    found, groups = {}, {}
     for facts in routes:
-        single_ones = (_sign_in(facts, owned, has_sign_in), _webhook(facts))
-        for result in (*single_ones, *_owner(facts, owned), *_others(facts)):
+        groups.setdefault(facts.group or facts.place.path, []).append(facts)
+    for facts in routes:
+        near = groups[facts.group or facts.place.path]
+        role = _role(facts, [f for f in near if f is not facts], owned)
+        single_ones = (_sign_in(facts, owned, has_sign_in), _webhook(facts), role)
+        records = () if role else _owner(facts, owned)
+        for result in (*single_ones, *records, *_others(facts)):
             if result is not None:
                 key = result.rule, result.place
+                if result.certainty == CHECK and result.method == "PAGE":
+                    # Many pages that share one helper are one question.
+                    key = result.rule, result.steps[-1][0]
                 known = found.get(key)
                 if known is None or (known.certainty, result.certainty) == (
                     CHECK,

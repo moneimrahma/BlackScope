@@ -26,6 +26,7 @@ from .access_flow import (
     AUTH,
     CRED,
     EMPTY,
+    FLAGS,
     NO_CHECK,
     REQ,
     USER,
@@ -140,6 +141,11 @@ CLASS_METHODS = {
     "destroy": "DELETE",
 }
 SHAPE = re.compile("(?:Model|Generic|API|Api)?View(?:Set)?$|Resource$")
+WIRING = frozenset((*VERBS, "use", "register", "addHook", "route"))
+PLACED = frozenset(
+    "include_router register_blueprint before_request before_app_request add_url_rule "
+    "add_resource register".split()
+)
 MAX_ROUTES = 5000
 MAX_DEPTH = 40
 MAX_PARENTS = 3
@@ -257,6 +263,7 @@ class App:
         self.entries = []
         self.events, self.parents, self.shared = {}, {}, {}
         self.scopes, self.homes = {}, {}
+        self.guarded, self.known = {}, {}
         self.flask_all, self.nest_all, self.fastapi_all = [], [], []
 
     def unit(self, path):
@@ -268,6 +275,9 @@ class App:
                     path, zlib.decompress(source.packed)
                 )
         return self.units[path]
+
+    def text(self, unit):
+        return zlib.decompress(self.sources[unit.path].packed)
 
     def find(self, unit, module):
         path = self.locate(unit.path, module)
@@ -358,9 +368,10 @@ class App:
             value = self.flow.member(unit, name)
             if isinstance(value.made, Function):
                 self.action(unit, value, name, value.unit)
-        if not unit.server:
-            for node, names in self.functions(unit):
+        if not unit.server and b"use server" in self.text(unit):
+            for node, around in self.functions(unit):
                 if access_reader.directive(node.body):
+                    names = self.scope(unit, around)
                     self.action(
                         unit,
                         Value(made=node, unit=unit, env=names, path=(node.name or "",)),
@@ -438,6 +449,7 @@ class App:
                     if unit is None:
                         continue
                     if self.runs_for(unit, pattern):
+                        # What it checks is the same for every address.
                         self.middleware(entry, unit, name, pattern)
                     return
 
@@ -491,7 +503,9 @@ class App:
             and not {"protect", "auth", "redirectToSignIn"} & calls
         ):
             return  # Clerk alone lets everybody in
-        if not self.checks(value):
+        if unit.path not in self.known:
+            self.known[unit.path] = self.checks(value)
+        if not self.known[unit.path]:
             return
         listed = [
             text
@@ -554,17 +568,17 @@ class App:
             waiting += parts_of(node)
 
     def functions(self, unit):
-        """Every function with the names around it."""
-        for node, names, _, _ in self.walk(unit):
+        """Every function, with the functions around it."""
+        for node, around, _ in self.walk(unit):
             if isinstance(node, Function):
-                yield node, names
+                yield node, around
 
     def walk(self, unit):
-        """Yield (node, names, functions around it, name it is assigned to)."""
+        """Yield (node, functions around it, name it is assigned to)."""
         waiting = [(node, (), None) for node in reversed(unit.nodes)]
         while waiting:
             node, around, holder = waiting.pop()
-            yield node, self.scope(unit, around), around, holder
+            yield node, around, holder
             if isinstance(node, Function):
                 around = (*around, node)
                 if len(around) > 6:
@@ -676,10 +690,13 @@ class App:
     def express(self, unit):
         if unit.path.endswith(".d.ts") or APP_FILE.fullmatch(unit.path):
             return
-        for node, names, around, holder in self.walk(unit):
+        for node, around, holder in self.walk(unit):
             if not isinstance(node, Call) or not isinstance(node.func, Attr):
                 continue
             verb, args = node.func.name, node.args
+            if verb not in WIRING or not args:
+                continue
+            names = self.scope(unit, around)
             if verb in VERBS and len(args) >= 1:
                 self.verb(unit, node, names, around, holder)
             elif verb in ("use", "register", "addHook", "route", "decorate"):
@@ -959,7 +976,10 @@ class App:
     def nest(self, unit):
         source = zlib.decompress(self.sources[unit.path].packed)
         if b"APP_GUARD" in source or b"useGlobalGuards" in source:
-            for node, names, _, _ in self.walk(unit):
+            for node, around, _ in self.walk(unit):
+                if not isinstance(node, (Table, Call)):
+                    continue
+                names = self.scope(unit, around)
                 if isinstance(node, Table):
                     pairs = {getattr(k, "value", None): v for k, v in node.pairs}
                     if last(pairs.get("provide")) == "APP_GUARD":
@@ -1055,13 +1075,17 @@ class App:
 
     def decorated(self, unit):
         module = self.flow.module(unit)
-        for node, names, around, _ in self.walk(unit):
+        for node, around, _ in self.walk(unit):
             if isinstance(node, Call):
-                self.python_call(unit, node, names, around)
+                if isinstance(node.func, Attr) and node.func.name in PLACED:
+                    self.python_call(unit, node, self.scope(unit, around), around)
                 continue
             if not isinstance(node, (Function, Class)):
                 continue
             decorators = unit.decorators.get(id(node), ())
+            if not decorators:
+                continue
+            names = self.scope(unit, around)
             for index, decorator in enumerate(decorators):
                 func = decorator.func if isinstance(decorator, Call) else decorator
                 if not isinstance(func, Attr):
@@ -1645,6 +1669,19 @@ class App:
         return any(isinstance(n, Function) and n.name == name for n in node.body)
 
     def guard(self, guard, args):
+        """The same middleware stands in front of many routes and is followed once."""
+        key = tuple(map(id, guard)) if isinstance(guard, tuple) else id(guard)
+        flow, seen = self.flow, self.flow.seen
+        if key not in self.guarded:
+            flow.seen = Seen()
+            try:
+                self.in_guard(guard, args)
+            except (TooLong, RecursionError):
+                flow.seen.unsure = True
+            self.guarded[key], flow.seen = (flow.seen, guard), seen
+        seen.take(self.guarded[key][0])
+
+    def in_guard(self, guard, args):
         flow = self.flow
         if isinstance(guard, tuple) and guard[0] == "result":
             _, value, query = guard
@@ -1653,7 +1690,7 @@ class App:
             if result.query is not None:
                 query.model = query.model or result.query.model
             return
-        value = guard
+        value, seen = guard, flow.seen
         if isinstance(guard, tuple):
             node, names = guard
             flow.unit, self.at = names.unit, node
@@ -1680,6 +1717,15 @@ class App:
                     )
                 return
             self.invoke(value, args)
+            made = value.made
+            if (
+                isinstance(made, Function)
+                and not value.unit.python
+                and not seen.refused
+            ):
+                # It only looks and always lets the request on.
+                for name in FLAGS:
+                    setattr(seen, name, False)
 
     def follow(self, entry):
         """Go through one route and write down what was seen."""
@@ -1747,6 +1793,8 @@ class App:
         facts.tokens = [*seen.tokens.items()]
         facts.addresses = [*seen.addresses.items()]
         facts.guards = [*seen.guards]
+        home = self.homes.get(id(entry), (None,))[0]
+        facts.group = repr(home) if home else entry.unit.path
         self.identified = self.identified or seen.identified
         return facts
 

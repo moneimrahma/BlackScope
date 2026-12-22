@@ -67,6 +67,7 @@ class Unit:
     marks: dict = field(default_factory=dict)
     names: dict = field(default_factory=dict)
     server: bool = False  # "use server" at the top
+    common: bool = False  # module.exports is one value
 
     @property
     def python(self):
@@ -345,6 +346,7 @@ def assigned(unit, node):
                     if isinstance(key, Const):
                         unit.exports[key.value] = item
             unit.exports.setdefault("default", value)
+            unit.common = not isinstance(value, Table)
         elif (isinstance(base, Name) and base.name == "exports") or (
             isinstance(base, Attr)
             and base.name == "exports"
