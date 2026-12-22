@@ -34,6 +34,14 @@ FILES = {
 # File names used by other command groups, as compiled patterns.
 OTHER_FILES = [re.compile(r"findings(-event-[0-9]{6}|-head)?\.(json|md|sarif|partial)")]
 BUSY = "Another BlackScope command is running"
+CHUNK = 1024 * 1024
+# Where BlackScope writes a record's own ID. A file cut short may end inside it.
+# Free text cannot match the JSON form, because its quotes are escaped there.
+_JSON_ID = (
+    rb'"(?:assessment_id|record_id|blackscope/recordId)" ?: ?"([0-9a-f]{0,32})("|\Z)'
+)
+_OTHER_ID = rb'"finding" ?: ?"([0-9a-f]{0,32})(-|\Z)|\*\*Assessment:\*\* `([0-9a-f]{0,32})(`|\Z)'
+_EXPORT_ID = rb"\A# [^\n]*\n\nOrganization: [^\n]*\n\nRecord ([0-9a-f]{0,32})(,|\Z)"
 
 
 @contextmanager
@@ -84,6 +92,28 @@ def recognized(name):
     return name in FILES or any(p.fullmatch(name) for p in (TEMPORARY, *OTHER_FILES))
 
 
+def names_record(stream, name, key):
+    """Whether a file states this record's ID. Refuse if it states another one.
+
+    This reads damaged files too, so it looks for the ID without parsing.
+    """
+    ours = name in FILES or TEMPORARY.fullmatch(name)
+    pattern = re.compile(_JSON_ID + b"|" + (_OTHER_ID if ours else _EXPORT_ID))
+    found, tail = False, b""
+    while chunk := stream.read(CHUNK):
+        data = tail + chunk
+        for match in pattern.finditer(data):
+            value, end = [part for part in match.groups() if part is not None]
+            whole = len(value) == 32 and end
+            if whole or not end:
+                require(
+                    key.encode().startswith(value), "A file here names another record"
+                )
+            found = found or bool(whole)
+        tail = data[-256:]
+    return found
+
+
 @dataclass(frozen=True)
 class Plan:
     happened: str
@@ -94,6 +124,7 @@ class Plan:
     finish: str | None = None
     drop_folder: bool = False
     irreversible: tuple = ()
+    spare: tuple = ()
 
 
 def _facts(folder, name):
@@ -131,10 +162,10 @@ def _survey(folder):
 
 
 def _ended(folder, key, names):
-    if "revoked.json" in names:
-        return True
     context = workflow._stored_context(folder, key)
-    return now() >= timestamp(context["authorization"]["expires"])
+    return "revoked.json" in names or now() >= timestamp(
+        context["authorization"]["expires"]
+    )
 
 
 def _half(names):
@@ -196,7 +227,7 @@ def plan(key):
     names = infos.keys() - strays
     happened, effects = [], []
     remove = tuple(sorted(strays))
-    fields = {}
+    fields = {"spare": remove}
     if RETIRED in names:
         remove = tuple(sorted(infos.keys() - {RETIRED}))
         if not remove:
@@ -225,7 +256,7 @@ def plan(key):
         elif loose:
             happened.append("A save stopped before the file was complete.")
             effects.append(
-                "Removes the unfinished temporary file. It was never part of the record."
+                "Removes the unfinished temporary file."
                 + (
                     ""
                     if "revoked.json" in names
@@ -238,6 +269,9 @@ def plan(key):
         names = names | {"revoked.json"} if withdraw else names
         step = _pair_step(folder, key, names)
         if step:
+            for name in infos.keys() - strays if step[2] else ():
+                with (folder / name).open("rb") as stream:
+                    names_record(stream, name, key)
             happened.append(step[0])
             effects.append(step[1])
             remove += step[2]

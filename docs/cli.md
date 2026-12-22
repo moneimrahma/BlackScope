@@ -76,8 +76,9 @@ changes. If recovery is itself interrupted, run it again.
 | `delete` | Some files behind the deletion marker | Removes the rest. The ID stays reserved. |
 | `rehearse` | One or two records in any state above | Each record is settled alone. Start a new rehearsal. |
 
-Any interrupted save can also leave a temporary file. Recovery removes it and
-keeps the finished file. `validate`, `review`, `compare`, `explain`,
+Any interrupted save can also leave a temporary file. Recovery names it, removes it
+and keeps the finished file. A file of your own whose name is `tmp` and eight
+lowercase letters, digits or underscores looks the same, so move it out first. `validate`, `review`, `compare`, `explain`,
 `retention`, `status` and `doctor` write nothing to a record.
 
 Limits to know:
@@ -85,7 +86,8 @@ Limits to know:
 - A receipt written by recovery shows changes made after the recovery. It cannot
   show changes made between the interruption and the recovery.
 - Recovery refuses a record that holds files it does not recognize, or that lacks
-  files an interruption would not remove. It never edits evidence.
+  files an interruption would not remove. It never edits evidence. If it cannot
+  finish a record, it names the command that lets you delete it.
 - It is tested by killing processes before each write. Sudden power loss and
   failing disks are not tested.
 - `recover` will not run while another BlackScope command is running. Code that
@@ -103,11 +105,17 @@ blackscope retention ID --unverified
 blackscope delete ID --confirm-delete ID --inventory-sha256 SHA256 --unverified
 ```
 
-BlackScope then checks only that the stored permission does not name another
-record, that every file name is one it uses, and that each is a private regular
-file of yours with no links. The output says `"verified": false`, and its
-fingerprint does not work without `--unverified`. Such a record still cannot be
-approved. Files with other names are never deleted: move them out first.
+BlackScope then checks only that every file name is one it uses and that each is a
+private regular file of yours with no links. It also looks for record IDs in the
+files. If any file names another record, nothing can be deleted under this ID, with
+any option. The output says `"verified": false`, `named_by` lists the files that
+name this record, and the fingerprint does not work without `--unverified`. Such a
+record still cannot be approved. Files with other names are never deleted: move them
+out first.
+
+If no file names a record, BlackScope cannot tell which one it is. It refuses, lists
+the files and asks you to look at them. If they are yours to delete, add
+`--unidentified` next to `--unverified` in both steps.
 
 ## Reports
 
@@ -129,6 +137,6 @@ and `set_defaults(run=function)`. `function(args)` prints its result with
 `console.result`, and may return an exit code. Raise `Denied` with fixed text to
 refuse. It is printed as one line, so say what to do next in it. Then add one line
 to `EXTENSIONS` in `cli.py`. If the group keeps its own kind of sealed record, add a
-read-only function to `status.OTHER_KINDS` and its file names to
-`recovery.OTHER_FILES`. Until then `status` lists such a record as another kind, and
-`recover` and `--unverified` refuse it because its file names are not recognized.
+read-only function to `status.OTHER_KINDS` and compiled patterns for its file names
+to `recovery.OTHER_FILES`. Until then `status` lists such a record as another kind,
+and `recover` and `--unverified` refuse it as soon as it holds one of those files.
