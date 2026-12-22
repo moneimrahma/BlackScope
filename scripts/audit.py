@@ -25,6 +25,7 @@ PRIVATE_FIELDS = (
     {"assessment_id", "authorization"},
     {"assessment_id", "authorization_sha256"},
     {"assessment_id", "revoked"},
+    {"checked_at", "command_running", "records"},
     {"assessment_id", "evidence_sha256"},
     {"finding", "report_sha256"},
     {"before_evidence", "after_evidence"},

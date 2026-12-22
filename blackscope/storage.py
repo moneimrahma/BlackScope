@@ -44,8 +44,7 @@ def trusted(directory):
     require(not os.path.lexists(directory / ".git"), "Git storage denied")
 
 
-def workspace(key, *, create=False):
-    require(re.fullmatch("[0-9a-f]{32}", key), "Invalid assessment ID")
+def store(*, create=False):
     home = Path.home()
     require(home.is_absolute() and home.resolve(strict=True) == home)
     info = home.stat()
@@ -59,7 +58,12 @@ def workspace(key, *, create=False):
     if create:
         root.mkdir(mode=0o700, exist_ok=True)
     trusted(root)
-    folder = root / key
+    return root
+
+
+def workspace(key, *, create=False):
+    require(re.fullmatch("[0-9a-f]{32}", key), "Invalid assessment ID")
+    folder = store(create=create) / key
     if create:
         folder.mkdir(mode=0o700)
     trusted(folder)
@@ -98,8 +102,12 @@ def load(path, *, private=True, canonical=True):
 def save(path, value):
     data = value.encode() if isinstance(value, str) else encode(value)
     require(len(data) <= LIMIT, "Output exceeds 64 KiB")
-    with locked(path.parent), tempfile.NamedTemporaryFile(dir=path.parent) as stream:
+    with (
+        locked(path.parent) as fd,
+        tempfile.NamedTemporaryFile(dir=path.parent) as stream,
+    ):
         stream.write(data)
         stream.flush()
         os.fsync(stream.fileno())
         os.link(stream.name, path)
+        os.fsync(fd)

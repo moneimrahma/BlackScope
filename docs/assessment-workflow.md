@@ -142,11 +142,11 @@ receipt records operator assertions, not independent proof. The mode, not
 the hostname or sample content, determines this label. Earlier receipts are
 unchanged; a missing simulation label does not establish real consent.
 
-Exit 2 means denied. Demo authorization lasts at most one day. Each ID supports one
+Exit 2 means denied; see [all exit codes](cli.md#output-and-exit-codes). Demo authorization lasts at most one day. Each ID supports one
 assessment, one report pair and at most one approved draft. Files are staged
 privately and linked without overwriting; on a handled second-write failure
-the first file is removed. Retry an offline step only if its outputs are absent.
-A hard crash can still leave incomplete data. Never manually repair evidence
+the first file is removed. If a command was interrupted, run `blackscope status`
+and follow [recovery](cli.md#after-an-interruption). Never manually repair evidence
 or retry a live attempt. Start over only under valid new authority. Run
 `blackscope revoke "$id"` to record withdrawal; this blocks further assessment
 and disclosure but does not delete existing files. Never remove or restore an
@@ -166,7 +166,8 @@ Only sealed assessment records managed inside `~/.blackscope/<id>` qualify:
 built-in demos, isolated rehearsals, operator snapshots and HTTPS records
 (including a failed attempt without evidence). Original inputs are not
 managed. Legacy records without a seal and opening time cannot be bound to
-their original authorization window; arrange private manual disposition.
+their original authorization window. They need the
+[extra confirmation](cli.md#deleting-a-record-that-cannot-be-checked).
 
 Each ID's sealed grant expiry is its default deletion deadline (one day for
 demo and rehearsal). Agree retention before starting; if the agreement
@@ -201,8 +202,10 @@ The operator must track deadlines and act; early deletion is allowed.
    an external authorization register. Never reuse withdrawn permission.
    Deletion is not transactional: after the marker is
    created, interruption may leave some or all records, blocked from use.
-   On denial, interruption, unknown entries, changed permissions or inconsistent
-   records, do not assume cleanup, edit the evidence or remove the marker.
+   After an interruption, `blackscope recover "$id"` shows the remaining files
+   and removes them once you confirm. On denial, unknown entries, changed
+   permissions or inconsistent records, do not assume cleanup, edit the evidence
+   or remove the marker.
    Restrict access and arrange private operator review and disposition.
 
 Unlinking is **not secure erasure**. Separately manage backups, snapshots,

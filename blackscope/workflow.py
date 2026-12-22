@@ -14,6 +14,7 @@ from .assessment import (
     validate_live,
 )
 from .collection import collect
+from .guidance import recorded
 from .policy import authorize, digest, exact, now, require, stamp, timestamp
 from .reporting import markdown, outline
 from .reviewer import check_findings
@@ -36,12 +37,14 @@ def revalidate(*contexts):
 
 def pair(first, value, second, other, *, contexts=()):
     revalidate(*contexts)
+    require_absent(second, "Already written")
     save(first, value)
     try:
         revalidate(*contexts)
         save(second, other)
     except BaseException:
-        first.unlink()
+        if not os.path.lexists(second):
+            first.unlink()
         raise
 
 
@@ -266,7 +269,7 @@ def review(key, *, mock=False):
     return folder, context, result
 
 
-def _checked_result(folder, context, *, mock=False):
+def _checked_result(folder, context, *, mock=False, receipt=None):
     key = context["assessment_id"]
     evidence = load(folder / "evidence.json")
     live = context["source"] in ("https", "lab")
@@ -287,8 +290,10 @@ def _checked_result(folder, context, *, mock=False):
             *(("transport", "attempt_sha256", "resource") if live else ()),
         ),
     )
+    if receipt is None:
+        receipt = load(folder / "receipt.json")
     require(
-        load(folder / "receipt.json") == {"sha256": digest(evidence)}
+        receipt == {"sha256": digest(evidence)}
         and evidence["authorization_sha256"] == digest(context)
         and evidence["assessment_id"] == key
         and evidence["source"] == context["source"],
@@ -386,12 +391,10 @@ def reviewed_report(key, fingerprint):
         context["authorization"]["disclosure"] == "separate-approval",
         "Private-only authorization",
     )
-    require(
-        digest(result) == fingerprint and load(folder / "report.json") == result,
-        "Review the current report before approving",
-    )
+    stored = recorded(result, load(folder / "report.json"))
+    require(digest(stored) == fingerprint, "Review the current report before approving")
     with regular(folder / "report.md", private=True) as stream:
-        require(stream.read(LIMIT + 1) == markdown(result).encode(), "Report changed")
+        require(stream.read(LIMIT + 1) == markdown(stored).encode(), "Report changed")
     revalidate(context)
     return folder, context, result
 

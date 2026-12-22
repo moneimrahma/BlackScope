@@ -1,0 +1,574 @@
+import ast
+import io
+import json
+import os
+import pty
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from hashlib import sha256
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from blackscope import cli, doctor, errors, guidance, policy, reporting, workflow
+from blackscope.assessment import RULES, report
+from blackscope.storage import workspace
+
+ROOT = Path(__file__).resolve().parents[1]
+CANARY = "FAKE-CANARY"
+ATTEST = dict.fromkeys(workflow.ATTESTATIONS, True)
+
+
+def evidence(live):
+    base = {
+        "assessment_id": "a" * 32,
+        "asset": "demo.example",
+        "timestamp": "2030-01-01T00:00:00Z",
+        "authorization_sha256": "b" * 64,
+    }
+    if not live:
+        return base | {
+            "source": "operator",
+            "controls": dict.fromkeys(RULES, False),
+            "declarations": ["django", "hsts_enforced"],
+        }
+    return base | {
+        "source": "https",
+        "controls": {
+            "https": True,
+            "tls_modern": True,
+            "certificate_valid": True,
+            "hsts": False,
+            "csp": True,
+            "frame_protection": True,
+            "referrer_policy": False,
+        },
+        "resource": "https://demo.example/",
+        "attempt_sha256": "c" * 64,
+        "transport": {
+            "protocol": "TLSv1.3",
+            "certificate_expires": "2030-01-05T00:00:00Z",
+        },
+    }
+
+
+class Home(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, HOME=str(self.home)))
+
+    def call(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(list(map(str, args)))
+        self.assertNotIn(CANARY, out.getvalue() + err.getvalue())
+        return code, out.getvalue(), err.getvalue()
+
+    def refused(self, *args):
+        code, out, err = self.call(*args)
+        self.assertEqual((code, out), (2, ""), err)
+        lines = err.splitlines()
+        self.assertTrue(lines[0].startswith("Denied: "), err)
+        self.assertTrue(lines[-1].startswith("  Next: "), err)
+        self.assertIn("\n  Why:  ", err)
+        return err
+
+    def demo(self):
+        key = workflow.initialize()
+        workflow.assess(key)
+        return key
+
+
+class Reports(Home):
+    def test_unversioned_form_is_byte_identical_to_the_previous_release(self):
+        """Digests were produced by commit 284694d from the same evidence."""
+        for live, record, text in (
+            (
+                False,
+                "3c6f9b1f26e92dc951f54c5f83a1a0c6bd3c01638dbaed74ffe02fd66a838df9",
+                "b0085bad0d0dc8914a14208975847272a87eb6b48315c60706f31e55b49f3246",
+            ),
+            (
+                True,
+                "6b1fc93329e7fd5d8351af8a800c9f0dca019b79f576727b5881ad69d44005b6",
+                "29f68f303d4770d201fc9925bf8e18323cef5b11701b2eef8916a85fac3ad872",
+            ),
+        ):
+            old = guidance.original(report(evidence(live)))
+            self.assertEqual(policy.digest(old), record)
+            self.assertEqual(sha256(reporting.markdown(old).encode()).hexdigest(), text)
+
+    def store(self, key, document):
+        folder = workspace(key)
+        for name, data in (
+            ("report.json", policy.encode(document)),
+            ("report.md", reporting.markdown(document).encode()),
+        ):
+            (folder / name).write_bytes(data)
+            (folder / name).chmod(0o600)
+        return policy.digest(document)
+
+    def test_old_reports_verify_and_are_never_rewritten(self):
+        key = self.demo()
+        old = guidance.original(workflow.review(key)[2])
+        fingerprint = self.store(key, old)
+        saved = (workspace(key) / "report.json").read_bytes()
+        self.assertIn(fingerprint, self.call("status", key)[1])
+        self.assertEqual(self.call("retention", key)[0], 0)
+        self.assertIn("already has a report", self.refused("report", key))
+        new = policy.digest(workflow.review(key)[2])
+        with self.assertRaises(policy.Denied):
+            workflow.approve(key, "hsts", new, **ATTEST)
+        workflow.approve(key, "hsts", fingerprint, **ATTEST)
+        self.assertEqual(self.call("retention", key)[0], 0)
+        self.assertEqual((workspace(key) / "report.json").read_bytes(), saved)
+
+    def test_unknown_or_altered_reports_are_refused_with_a_reason(self):
+        key = self.demo()
+        result = workflow.review(key)[2]
+        flags = ["--" + name.replace("_", "-") for name in ATTEST]
+        for change, words in (
+            ({"schema": "blackscope-report/9"}, "newer version"),
+            ({"schema": None}, "older version"),
+            ({"recheck": "Fixed"}, "older version"),
+        ):
+            with self.subTest(change=change):
+                fingerprint = self.store(key, result | change)
+                saved = (workspace(key) / "report.json").read_bytes()
+                err = self.refused(
+                    *("approve", key, "--rule", "hsts"),
+                    *("--report-sha256", fingerprint, *flags),
+                )
+                self.assertIn(words, err)
+                self.assertEqual((workspace(key) / "report.json").read_bytes(), saved)
+
+    def test_founder_reads_the_decision_first(self):
+        self.assertEqual(guidance.GUIDANCE.keys(), RULES.keys())
+        for live in (False, True):
+            result = report(evidence(live))
+            text = reporting.markdown(result)
+            first = result["findings"][0]
+            summary = result["executive_summary"]
+            self.assertIn(first["title"], summary["what_matters"])
+            self.assertIn(first["remediation"], summary["first_action"])
+            positions = [
+                text.index(part)
+                for part in (
+                    summary["what_matters"],
+                    summary["first_action"],
+                    summary["not_checked"],
+                    "## About this review",
+                    f"### {first['title']}",
+                )
+            ]
+            self.assertEqual(positions, sorted(positions))
+            for item in result["findings"]:
+                section = text.split(f"\n### {item['title']}\n")[1].split("\n### ")[0]
+                for field in (
+                    "evidence",
+                    "confidence_basis",
+                    "remediation",
+                    "may_not_apply",
+                    "verify_change",
+                    "unknown",
+                ):
+                    self.assertIn(item[field], section)
+            for rule in result["unknown_controls"]:
+                self.assertIn(f"- {RULES[rule][1]}\n", text)
+        clean = evidence(True)
+        clean["controls"] |= {"hsts": True, "referrer_policy": True}
+        summary = report(clean)["executive_summary"]
+        self.assertIn("does not show that the service is secure", str(summary))
+
+
+class Removal(Home):
+    """A person can always delete their own record, after saying so twice."""
+
+    def reported(self):
+        key = self.demo()
+        workflow.write_report(key)
+        return key
+
+    def delete(self, key, digest, *flags, code=0):
+        args = ("--confirm-delete", key, "--inventory-sha256", digest)
+        actual, _, err = self.call("delete", key, *args, *flags)
+        self.assertEqual(actual, code, err)
+
+    def files(self, key):
+        return {p.name: p.read_bytes() for p in workspace(key).iterdir()}
+
+    def test_records_that_cannot_be_checked(self):
+        def unsealed(folder):
+            path = folder / "authorization.json"
+            context = json.loads(path.read_bytes())
+            del context["seal"], context["opened"]
+            path.write_bytes(policy.encode(context))
+
+        def garbled(folder):
+            (folder / "authorization.json").write_text("{" + CANARY)
+
+        def evidence_changed(folder):
+            (folder / "evidence.json").write_text(CANARY)
+
+        def reworded(folder):
+            path = folder / "report.md"
+            path.write_bytes(path.read_bytes() + b"Older wording")
+
+        def incomplete(folder):
+            (folder / "receipt.json").unlink()
+
+        for change in (unsealed, garbled, evidence_changed, reworded, incomplete):
+            with self.subTest(change=change.__name__):
+                key = self.reported()
+                ordinary = json.loads(self.call("retention", key)[1])
+                self.assertIs(ordinary["verified"], True)
+                change(workspace(key))
+                before = self.files(key)
+                err = self.refused("retention", key)
+                self.assertIn(f"blackscope retention {key} --unverified", err)
+                self.assertIn("--unverified", self.call("status", key)[1])
+                code, out, err = self.call("retention", key, "--unverified")
+                summary = json.loads(out)
+                self.assertEqual(code, 0)
+                self.assertIs(summary["verified"], False)
+                self.assertEqual(summary["files"], sorted(before))
+                self.assertIn("cannot check the content", err)
+                digest = summary["inventory_sha256"]
+                self.delete(key, digest, code=2)
+                self.delete(key, ordinary["inventory_sha256"], "--unverified", code=2)
+                self.assertEqual(self.files(key), before)
+                self.delete(key, digest, "--unverified")
+                self.assertEqual(self.files(key), {".retired": b""})
+
+    def test_other_text_after_an_upgrade_blocks_approval_but_not_removal(self):
+        key = self.reported()
+        fingerprint = json.loads(self.call("status", key, "--json")[1])["records"][0][
+            "report_sha256"
+        ]
+        category, title, _ = RULES["hsts"]
+        with patch.dict(RULES, hsts=(category, title, "New advice.")):
+            self.assertIn("report cannot be checked", self.call("status", key)[1])
+            self.assertEqual(self.call("review", key)[0], 0)
+            flags = ["--" + name.replace("_", "-") for name in ATTEST]
+            err = self.refused(
+                *("approve", key, "--rule", "hsts"),
+                *("--report-sha256", fingerprint, *flags),
+            )
+            self.assertIn("an older version wrote it", err)
+            self.refused("retention", key)
+            out = self.call("retention", key, "--unverified")[1]
+            self.delete(key, json.loads(out)["inventory_sha256"], "--unverified")
+
+    def test_unverified_never_covers_the_wrong_record_or_unsafe_files(self):
+        other = self.reported()
+        for kind in ("wrong record", "extra", "link", "hard link", "mode", "folder"):
+            with self.subTest(kind=kind):
+                key = self.reported()
+                folder, target = workspace(key), workspace(key) / "report.md"
+                outside = self.home / kind
+                outside.write_text("mine")
+                outside.chmod(0o600)
+                match kind:
+                    case "wrong record":
+                        source = workspace(other) / "authorization.json"
+                        (folder / "authorization.json").write_bytes(source.read_bytes())
+                    case "extra":
+                        (folder / CANARY).touch(mode=0o600)
+                    case "link":
+                        target.unlink()
+                        target.symlink_to(outside)
+                    case "hard link":
+                        target.unlink()
+                        target.hardlink_to(outside)
+                    case "mode":
+                        target.chmod(0o644)
+                    case "folder":
+                        target.unlink()
+                        target.mkdir()
+                names = set(folder.iterdir())
+                self.refused("retention", key, "--unverified")
+                self.delete(key, "0" * 64, "--unverified", code=2)
+                self.assertEqual(set(folder.iterdir()), names)
+                self.assertEqual(outside.read_text(), "mine")
+
+    def test_a_record_that_checks_out_ignores_the_flag(self):
+        key = self.reported()
+        self.assertEqual(
+            self.call("retention", key), self.call("retention", key, "--unverified")
+        )
+
+
+class Messages(Home):
+    def test_every_refusal_has_its_own_explanation(self):
+        found = set()
+        for path in (ROOT / "blackscope").glob("*.py"):
+            if path.stem in ("_workshop", "collection", "local_chat", "laboratory"):
+                continue
+            if path.stem.startswith("findings"):
+                continue
+            for node in ast.walk(ast.parse(path.read_text())):
+                if isinstance(node, ast.Call):
+                    name = getattr(node.func, "id", "")
+                    index = {"require": 1, "require_absent": 1, "Denied": 0}.get(name)
+                    if index is not None and len(node.args) > index:
+                        reason = node.args[index]
+                        if isinstance(reason, ast.Constant):
+                            found.add(reason.value)
+        found.discard("Stopped")
+        self.assertGreater(len(found), 40)
+        self.assertEqual(found - errors.REASONS.keys(), set())
+
+    def test_bad_arguments_are_explained_without_repeating_them(self):
+        key = self.demo()
+        for args, words in (
+            ((), "Choose a command"),
+            ((CANARY,), "not a BlackScope command"),
+            (("reprot",), "Did you mean: blackscope report"),
+            (("review",), "also needs: id"),
+            (("review", key, CANARY), "not recognized"),
+            (("review", key, "--" + CANARY), "not recognized"),
+            (("explain", key, "--provider", CANARY, "--rule", "x"), "not accepted"),
+            (("explain", key, "--provider", "local", "--rule"), "--rule needs a value"),
+            (("init",), "Choose one of: --demo"),
+            (("init", "--demo", "--authorization", CANARY), "cannot be combined"),
+        ):
+            with self.subTest(args=args):
+                self.assertIn(words, self.refused(*args))
+
+    def test_bad_input_files_are_explained_by_field(self):
+        path = self.home / f"{CANARY}.json"
+        source = ROOT / "examples/synthetic_demo"
+        good = json.loads((source / "authorization.json").read_text())
+        live = good | {
+            "assets": ["demo.example"],
+            "activities": ["public-https-metadata"],
+            "resource": "https://demo.example/",
+        }
+
+        def write(value):
+            path.write_text(value if type(value) is str else json.dumps(value))
+            path.chmod(0o600)
+
+        for flag, value, words in (
+            ("--authorization", "{", "JSON"),
+            ("--authorization", [CANARY], "one JSON object"),
+            ("--authorization", good | {CANARY: "x"}, "1 field(s)"),
+            ("--authorization", live, "belongs only in a --live-authorization"),
+            ("--authorization", good | {"owner": [CANARY]}, "Check this field: owner"),
+            ("--authorization", good | {"assets": [CANARY]}, "field: assets"),
+            ("--authorization", good | {"exclusions": CANARY}, "field: exclusions"),
+            ("--authorization", good | {"starts": CANARY}, "field: starts"),
+            (
+                "--authorization",
+                good | {"expires": good["starts"]},
+                "outside the start",
+            ),
+            ("--live-authorization", good, "Missing fields: resource"),
+            ("--live-authorization", live | {"resource": CANARY}, "home page"),
+        ):
+            with self.subTest(flag=flag, words=words):
+                write(value)
+                err = self.refused("init", flag, path)
+                self.assertIn(words, err)
+                self.assertIn("No record was created.", err)
+        self.assertIn("does not exist", self.refused("init", "--authorization", CANARY))
+        write(good)
+        key = workflow.initialize(path)
+        for value, words in (
+            ({"asset": "workshop.example"}, "Missing fields: controls"),
+            ({"asset": "workshop.example", "controls": {CANARY: True}}, "1 control"),
+            ({"asset": CANARY, "controls": {"csp": True}}, "Check the asset name"),
+            ({"asset": "a.example", "controls": {"csp": True}}, "does not list"),
+        ):
+            with self.subTest(words=words):
+                write(value)
+                err = self.refused("assess", key, "--snapshot", path)
+                self.assertIn(words, err)
+                self.assertIn("Nothing in the record was changed.", err)
+
+    def test_state_explains_what_to_do(self):
+        key = workflow.initialize()
+        self.assertIn(f"blackscope assess {key}", self.refused("report", key))
+        workflow.assess(key)
+        self.assertIn("already has evidence", self.refused("assess", key))
+        self.assertIn("no record with this ID", self.refused("review", "a" * 32))
+        self.assertIn("no record with this ID", self.refused("compare", key, "a" * 32))
+        later = workflow.initialize()
+        self.assertIn(f"blackscope assess {later}", self.refused("compare", key, later))
+        self.refused("status", CANARY)
+        (workspace(later) / "tmpaaaaaaaa").touch(mode=0o600)
+        self.assertIn(f"blackscope recover {later}", self.refused("retention", later))
+        workflow.revoke(key)
+        self.assertIn("already withdrawn", self.refused("revoke", key))
+        self.assertIn("was withdrawn", self.refused("review", key))
+
+    def test_spent_attempt_is_named_after_a_failed_request(self):
+        grant = workflow.demo(policy.now()) | {
+            "activities": ["public-https-metadata"],
+            "resource": "https://demo.example/",
+        }
+        key = workflow.begin(grant, "https", policy.now())
+        with patch.object(workflow, "collect", side_effect=ConnectionError(CANARY)):
+            err = self.refused("collect", key, "--confirm-https")
+        for words in ("attempt.json", "is used", "Do not try again"):
+            self.assertIn(words, err)
+
+    def test_faults_hide_details_and_use_their_own_exit_code(self):
+        key = self.demo()
+        with patch.object(workflow, "review", side_effect=KeyError(CANARY)):
+            code, out, err = self.call("review", key)
+        self.assertEqual((code, out), (3, ""))
+        self.assertTrue(err.startswith("Failed: "))
+        self.assertIn("KeyError", err)
+
+    def test_other_modules_add_a_group_with_one_line(self):
+        def register(commands):
+            parser = commands.add_parser("findings", description="Track findings")
+            nested = parser.add_subparsers(dest="action", required=True)
+            nested.add_parser("list").set_defaults(run=lambda args: print("listed"))
+            nested.add_parser("fail").set_defaults(
+                run=lambda args: policy.require(False, "New reason")
+            )
+
+        entry = ("Track findings from elsewhere", "findings", register)
+        with patch.object(cli, "EXTENSIONS", (entry,)):
+            self.assertEqual(self.call("findings", "list"), (0, "listed\n", ""))
+            self.assertEqual(
+                self.call("findings", "fail"), (2, "", "Denied: New reason\n")
+            )
+            self.refused("findings")
+            self.assertIn("Track findings from elsewhere", self.help())
+
+    def help(self):
+        out = io.StringIO()
+        with redirect_stdout(out), self.assertRaises(SystemExit):
+            cli.main(["--help"])
+        return out.getvalue()
+
+    def test_help_lists_every_command_with_an_example(self):
+        text = self.help()
+        names = [name for _, group in cli.GROUPS for name in group]
+        self.assertEqual(sorted(names), sorted(cli.COMMANDS))
+        for name in names:
+            self.assertRegex(text, rf"\n  {name} +\S.*\n +\$ blackscope {name}")
+
+
+class Terminal(Home):
+    def command(self, *args):
+        return [sys.executable, "-B", "-m", "blackscope.cli", *args]
+
+    def environment(self, **extra):
+        env = {k: v for k, v in os.environ.items() if k != "NO_COLOR"}
+        return env | {"TERM": "xterm", "PYTHONPATH": str(ROOT)} | extra
+
+    def terminal(self, *args, **extra):
+        """Run with stderr on a real terminal and stdout in a pipe."""
+        master, slave = pty.openpty()
+        try:
+            process = subprocess.Popen(
+                self.command(*args),
+                stdout=subprocess.PIPE,
+                stderr=slave,
+                env=self.environment(**extra),
+            )
+            os.close(slave)
+            text = b""
+            while True:
+                try:
+                    part = os.read(master, 4096)
+                except OSError:
+                    break
+                if not part:
+                    break
+                text += part
+            out = process.communicate(timeout=30)[0]
+        finally:
+            os.close(master)
+        return process.returncode, out.decode(), text.decode()
+
+    def test_progress_and_color_only_on_a_terminal(self):
+        code, out, err = self.terminal("rehearse")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(re.findall(r"\.\.\. ", err)), 3)
+        self.assertIn("\x1b[", err)
+        self.assertNotIn("\x1b", out)
+        json.loads(out)
+        for extra in ({"NO_COLOR": "1"}, {"TERM": "dumb"}):
+            code, out, err = self.terminal("review", "x", **extra)
+            self.assertEqual((code, out), (2, ""))
+            self.assertNotIn("\x1b", err)
+        done = subprocess.run(
+            self.command("rehearse"), capture_output=True, env=self.environment()
+        )
+        self.assertEqual(done.returncode, 0)
+        self.assertNotIn(b"... ", done.stderr)
+        self.assertNotIn(b"Next:", done.stderr)
+        self.assertNotIn(b"\x1b", done.stdout + done.stderr)
+
+    def test_lost_result_is_reported_and_can_be_found_again(self):
+        key = self.demo()
+        with open("/dev/full", "w") as full:
+            done = subprocess.run(
+                self.command("report", key),
+                stdout=full,
+                stderr=subprocess.PIPE,
+                env=self.environment(),
+            )
+        self.assertEqual(done.returncode, 3)
+        self.assertIn(b"report.json, report.md", done.stderr)
+        self.assertNotIn(b"Exception", done.stderr)
+        saved = (workspace(key) / "report.json").read_bytes()
+        self.assertIn(sha256(saved).hexdigest(), self.call("status", key)[1])
+
+    def test_missing_streams(self):
+        for redirect, code in ((">&-", 3), ("2>&-", 0)):
+            done = subprocess.run(
+                ["/bin/sh", "-c", f'"$@" {redirect}', "sh"]
+                + self.command("status", "--json"),
+                capture_output=True,
+                env=self.environment(),
+            )
+            self.assertEqual(done.returncode, code, done.stderr)
+
+
+class Doctor(Home):
+    def test_names_the_affected_features(self):
+        done = SimpleNamespace(returncode=1, stdout=b"")
+        with patch.object(doctor.subprocess, "run", return_value=done):
+            code, out, _ = self.call("doctor", "--json")
+        data = json.loads(out)
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            data["features"],
+            {"all private records": True, "rehearse": False, "collect": True},
+        )
+        self.assertFalse((self.home / ".blackscope").exists())
+
+    def test_home_and_space(self):
+        def failed():
+            code, out, _ = self.call("doctor", "--json")
+            self.assertEqual(code, 1)
+            return [c["name"] for c in json.loads(out)["checks"] if not c["passed"]]
+
+        self.home.chmod(0o777)
+        self.assertEqual(failed(), ["Home folder permissions"])
+        self.home.chmod(0o700)
+        (self.home / ".blackscope").mkdir(mode=0o755)
+        self.assertEqual(failed(), ["Home folder permissions"])
+        (self.home / ".blackscope").chmod(0o700)
+        full = SimpleNamespace(f_bavail=1, f_frsize=4096, f_files=0, f_favail=0)
+        with patch.object(doctor.os, "statvfs", return_value=full):
+            self.assertEqual(failed(), ["Free disk space"])
+
+    def test_this_computer(self):
+        code, out, _ = self.call("doctor")
+        self.assertEqual(code, 0, out)
+        self.assertIn("Ready: rehearse", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

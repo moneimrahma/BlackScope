@@ -1,5 +1,6 @@
 from datetime import timedelta
 
+from . import guidance
 from .policy import digest, exact, require, scope, stamp, timestamp
 
 RULES = {
@@ -472,6 +473,7 @@ def findings(evidence, *, mock=False):
             "remediation": remedy,
             "remediation_status": "pending",
             "publication_approved": False,
+            **guidance.detail(rule, live=live),
         }
 
 
@@ -540,8 +542,9 @@ def report(evidence, *, mock=False):
         if evidence["source"] in ("https", "lab")
         else f"{len(items)} observations across {count} supplied controls."
     )
-    return report_context(evidence) | {
+    result = report_context(evidence) | {
         "summary": f"{summary} No verified findings.",
         "verification": "Neither independently verified findings nor verified remediation can be established from these observations.",
         "findings": items,
     }
+    return result | guidance.overview(result, evidence["source"])

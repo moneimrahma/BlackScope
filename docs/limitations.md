@@ -17,9 +17,12 @@
   Privacy notices, version minimization, retention and logout behavior are
   operator declarations only. Simple script and referrer policy markers do not
   establish effective browser behavior. No assessment guarantees security.
-- Report format changed. Older immutable report pairs cannot be approved with
-  this build: the fingerprint and regenerated content must match. Keep the
-  originals private; never delete records or repeat collection to bypass consent.
+- Reports without a `schema` field, as written by the previous build, still verify
+  against their evidence. Earlier formats, altered reports and reports from newer
+  builds are refused and left unchanged. Keep the originals private; never delete
+  records or repeat collection to bypass consent.
+- [Recovery](cli.md#after-an-interruption) covers killed processes, not power
+  loss or disk faults. A receipt it completes cannot show earlier changes.
 - No automatic legal authorization, founder identity validation, revocation
   feed, independent confirmation of remediation or distribution channel.
   Attestations are recorded together at approval, not as a timeline.

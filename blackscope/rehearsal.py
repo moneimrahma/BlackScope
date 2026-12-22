@@ -128,11 +128,13 @@ def observe(hardened, current):
         return controls, {"protocol": version, "certificate_expires": stamp(expiry)}
 
 
-def run(*, approve_outline):
+def run(*, approve_outline, progress=lambda step: None):
     require(type(approve_outline) is bool)
     ids = []
     hashes = []
     for hardened in (False, True):
+        stage = "second, hardened" if hardened else "first, initial"
+        progress(f"Starting the {stage} fictional application and reading one page")
         at = now()
         key = workflow.begin(workflow.lab_grant(at, "lab-" + uuid4().hex), "lab", at)
         workflow._capture(key, "lab", hardened=hardened)
@@ -140,6 +142,7 @@ def run(*, approve_outline):
         ids.append(key)
         if not hardened:
             time.sleep(1)
+    progress("Comparing the two private reports")
     before, after = (workflow.review(key) for key in ids)
     changes = workflow.comparison(before, after)
     if approve_outline:
