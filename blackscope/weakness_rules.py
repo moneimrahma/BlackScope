@@ -113,6 +113,8 @@ class Rules:
     views: dict = field(default_factory=dict)
     # Methods of unknown objects whose arguments come out again. None means all.
     carries: frozenset | None = None
+    # Beginnings of names of functions that give back the text they get, or a part of it.
+    texts: tuple = ()
     # Objects that an operator keeps, such as the path in Path(x) / y.
     keeps: frozenset = frozenset()
     # {name of a parameter: (library that the file imports, what the parameter is)}

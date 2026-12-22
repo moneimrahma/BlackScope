@@ -88,6 +88,7 @@ def together(first, second):
     merged.starts = first.starts or second.starts
     merged.apart = first.apart or second.apart
     merged.keeps = first.keeps | second.keeps
+    merged.texts = first.texts + second.texts
     merged.carries = first.carries if second.carries is None else second.carries
     return merged
 
@@ -179,15 +180,43 @@ class Flow:
         for path, found in self.files.items():
             if found.cut:
                 self.project.partial(path, "too-complex")
-        # Tests come last, so that they are what is left out if the time ends.
-        for unit in sorted(self.sorted(), key=lambda key: self.project.is_test(key[0])):
+        # Code outside functions comes first, as every function can use its values. Tests
+        # come last, so that they are what is left out if the time ends.
+        test = {path: self.project.is_test(path) for path in self.files}
+        units = sorted(self.sorted(), key=lambda key: (test[key[0]], key[1] > 0))
+        if self.settle(units) and self.found:
+            before = self.found
+            self.forget()
+            if not self.settle(units):
+                self.found = {k: v for k, v in before.items() if k in self.found}
+        return [self.found[key] for key in sorted(self.found, key=repr)]
+
+    def forget(self):
+        """Keep what every name stands for, and drop where input goes.
+
+        Whether a test cleans a value depends on what its names stand for. That was not
+        known from the start, so some input was taken for more dangerous than it is.
+        """
+        for table in (self.results, self.returns, self.effects, self.fields):
+            for value in table.values():
+                for item in [e for e in value if e[1][0] in ("input", "param")]:
+                    del value[item]
+        self.sinks.clear()
+        self.found = {}
+        self.turns.clear()
+
+    def settle(self, units):
+        """Work on units until nothing changes. Returns whether the time was enough."""
+        for unit in units:
             self.enqueue(unit)
         while self.queue:
             stopping.check()
             if time.process_time() - self.start > SECONDS:
                 for path in sorted({key[0] for key in self.queue}):
                     self.project.partial(path, "too-complex")
-                break
+                self.queue.clear()
+                self.queued.clear()
+                return False
             key = self.queue.popleft()
             self.queued.discard(key)
             self.turns[key] += 1
@@ -197,7 +226,7 @@ class Flow:
             self.examine(self.units[key])
         for path in sorted({k[0] for k, n in self.turns.items() if n > MAX_TURNS}):
             self.project.partial(path, "too-complex")
-        return [self.found[key] for key in sorted(self.found, key=repr)]
+        return True
 
     def sorted(self):
         """Functions before those that call them, as far as their names show it."""
@@ -666,9 +695,12 @@ class Flow:
         if all(isinstance(label, str) for label in clean):
             return clean
         found = set()
-        for label in clean:
+        for label in sorted(clean, key=repr) if len(clean) > 1 else clean:
             if isinstance(label, str) or label[0] == "not":
                 found.add(label)
+            elif label[0] == "both":
+                ways = [self.labels(unit, frozenset(way), depth) for way in label[1:]]
+                found |= frozenset.intersection(*map(frozenset, ways))
             elif label in self.tests:
                 found |= self.tests[label]
             elif depth < MAX_TESTS:
@@ -737,7 +769,7 @@ class Flow:
                 found["unit", (aim.path, number)] = None
         if site.aims:
             return [*found.items()]
-        plain = frozenset((*e[:5], NOTHING) for e in site.func)
+        plain = tuple((*e[:5], NOTHING) for e in site.func)
         keeps = self.language(unit).keeps
         for item in [*self.solve(unit, plain, depth)]:
             at, base, path, exact, lead, clean = item
@@ -1019,13 +1051,13 @@ class Flow:
         if cleaner is not None and "*" in cleaner.rules:
             return result
         labels = cleaner.rules if cleaner else NOTHING
-        self.through(unit, site, last, receiver, args, named, labels, result, unknown)
+        self.through(unit, site, name, receiver, args, named, labels, result)
         return result
 
-    def through(
-        self, unit, site, last, receiver, args, named, labels, result, unknown=False
-    ):
+    def through(self, unit, site, name, receiver, args, named, labels, result):
         """Input that goes into an unknown call comes out of it."""
+        rules, last = self.language(unit), name.rpartition(".")[2]
+        unknown = name.startswith("?")
         before = {}
         if receiver is not None:
             before[receiver] = ()
@@ -1045,8 +1077,11 @@ class Flow:
             front = texts[0].partition("{")[0]
         given = [value for value, _ in args] + [*named.values()]
         own = any(e[1][0] in ("input", "const") for e in before)
-        carries = self.language(unit).carries
-        text = carries is None or last in carries
+        carries = rules.carries
+        text = carries is None or last in carries or name.startswith(rules.texts)
+        if unknown and not text:
+            # Nobody knows what a method makes of an object that a library made.
+            before = {i: t for i, t in before.items() if HANDLED not in i[5]}
         if not text:
             labels = labels | {HANDLED}
         if last in READS and carries is not None:
@@ -1062,9 +1097,9 @@ class Flow:
                     add(result, item, trail)
         self.callbacks(unit, site, before, given, result)
 
-    def compiled(self, unit, site, depth):
-        """What re.compile got, for the pattern object that a method is called on."""
-        waiting, seen = [(unit, self.object(site))], set()
+    def compiled(self, unit, value, depth):
+        """What re.compile got, for a value that holds the pattern object."""
+        waiting, seen = [(unit, value)], set()
         while waiting and len(seen) < 20:
             owner, value = waiting.pop()
             for _, base, path, *_ in value:
@@ -1091,7 +1126,7 @@ class Flow:
         """The value before the dot of a call."""
         if site.before is not None:
             return site.before
-        return frozenset(
+        return tuple(
             (at, base, path[:-1], exact, lead, clean)
             for at, base, path, exact, lead, clean in site.func
             if path
@@ -1228,7 +1263,7 @@ class Flow:
             return
         if sink.part == WHOLE and "text" in clean:
             return
-        if sink.part == TEXT and HANDLED in clean:
+        if sink.part in (TEXT, HOST) and HANDLED in clean:
             return
         if sink.rule == "path-traversal" and sink.part != FOLDER and SEGMENT in clean:
             return

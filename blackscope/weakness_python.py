@@ -23,8 +23,8 @@ def replaced(number):
     def give(flow, unit, site, receiver, args, named):
         if number:
             patterns = constants(args[0][0]) if args else []
-        else:
-            patterns = compiled(flow, unit, site, 0)
+        if not number or not patterns:
+            patterns = compiled(flow, unit, site, number, 0)
         labels = NOTHING
         listed = SET.fullmatch(patterns[0]) if len(patterns) == 1 else None
         if listed and isinstance(patterns[0], str):
@@ -38,10 +38,11 @@ def replaced(number):
     return give
 
 
-def compiled(flow, unit, site, depth):
-    """The texts of the pattern object before the dot, made by re.compile."""
+def compiled(flow, unit, site, number, depth):
+    """The texts of the pattern object, made by re.compile."""
     found = []
-    for one in flow.compiled(unit, site, depth):
+    value = site.args[0][0] if number and site.args else flow.object(site)
+    for one in flow.compiled(unit, value, depth):
         found += constants(one)
     return found
 
@@ -66,8 +67,8 @@ def matched(number, whole):
             return NOTHING
         if number:
             texts = constants(flow.solve(unit, site.args[0][0], depth + 1))
-        else:
-            texts = compiled(flow, unit, site, depth + 1)
+        if not number or not texts:
+            texts = compiled(flow, unit, site, number, depth + 1)
         ends = whole or all(str(t).endswith(("$", "\\Z")) for t in texts)
         return EVERYTHING if texts and ends and all(map(strict, texts)) else NOTHING
 
