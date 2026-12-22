@@ -15,10 +15,13 @@ MAPPER = re.compile(
     r"<mapper\b[^<>]{0,400}?\bnamespace\s*=\s*[\"']([\w.$]{1,300})[\"']"
 )
 PART = re.compile(
-    r"<(?P<end>/?)(?P<kind>select|insert|update|delete|sql|foreach|include)\b"
-    r"(?P<rest>[^<>]{0,1000})>|\$\{(?P<hole>[^{}]{1,200})\}"
+    r"<(?P<end>/?)(?P<kind>select|insert|update|delete|sql|foreach|include|property)\b"
+    r"(?P<rest>(?:[^<>\"']|\"[^<\"]*\"|'[^<']*')*+)>|\$\{(?P<hole>[^{}]{1,200})\}|"
+    # What stands in these tags is asked, and does not become part of the command.
+    r"</?(?:if|when|choose|otherwise|trim|where|set|bind|selectKey)\b"
+    r"(?:[^<>\"']|\"[^<\"]*\"|'[^<']*')*+>"
 )
-GIVEN = re.compile(r"\b(id|refid|item|collection)\s*=\s*[\"']([\w.$]{1,200})[\"']")
+GIVEN = re.compile(r"\b(id|refid|item|collection|name)\s*=\s*[\"']([\w.$]{1,200})[\"']")
 NAME = re.compile(r"\s*([A-Za-z_]\w*(?:\.\w+)*)\s*(?:,.*)?")
 COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 # What the generator of MyBatis and MyBatis-Plus fill in by themselves.
@@ -40,7 +43,7 @@ def read(content):
     if first is None or "${" not in text:
         return None
     found, uses, now, around, count = {}, {}, None, [], 0
-    line, before = 1, 0
+    line, before, fixed = 1, 0, set()
     for part in PART.finditer(text, first.end()):
         line += text.count("\n", before, part.start())
         before = part.start()
@@ -55,11 +58,18 @@ def read(content):
                 found[now].append((front + dot + rest, line))
                 count += 1
             continue
+        if not part["kind"]:
+            continue
         given = dict(GIVEN.findall(part["rest"]))
         kind, closed = part["kind"], part["rest"].endswith("/")
         if kind == "include":
             if now and "refid" in given:
-                uses.setdefault(now, []).append(given["refid"].rpartition(".")[2])
+                fixed = set()
+                used = given["refid"].rpartition(".")[2], fixed
+                uses.setdefault(now, []).append(used)
+        elif kind == "property":
+            # The file itself says what stands for this name in the part.
+            fixed.add(given.get("name"))
         elif kind == "foreach":
             if part["end"]:
                 del around[-1:]
@@ -71,8 +81,12 @@ def read(content):
             now, around = given["id"], []
             found.setdefault(now, [])
     for name, others in uses.items():
-        for other in others[:20]:
-            found[name] += found.get(other, ())
+        for other, known in others[:20]:
+            found[name] += [
+                hole
+                for hole in found.get(other, ())
+                if hole[0].partition(".")[0] not in known
+            ]
     holes = {name: tuple(some) for name, some in found.items() if some}
     return (first[1], holes) if holes else None
 

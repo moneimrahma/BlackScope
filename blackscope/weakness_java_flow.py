@@ -111,6 +111,7 @@ LOCKED_OFF = re.compile(
     r"IS_SUPPORTING_EXTERNAL|EXTERNAL_GENERAL"
 )
 ACCESS = re.compile(r"accessExternalDTD|ACCESS_EXTERNAL_DTD")
+LIMITS = re.compile(r"allowType|addPermission$|denyPermission$|setup\w*Security")
 SHELLS = frozenset("sh bash zsh cmd cmd.exe powershell powershell.exe pwsh ksh".split())
 WORDS_QUESTION = "Can more words in this command make the program do harm?"
 PATH_QUESTION = "Can this part of the address contain a slash or two dots here?"
@@ -161,6 +162,11 @@ class Flow(weakness_flow.Flow):
     def __init__(self, project, space, handlers, extra=None):
         self.space = space
         self.handlers = {one.unit.id: one for one in handlers}
+        self.valid = {}
+        for one in handlers:
+            place = one.unit.id[0], one.unit.line
+            for kind in one.valid.values():
+                self.valid.setdefault(place, []).append((place[0], kind))
         self.passing, self.receiver, self.typing = True, {}, {}
         self.lower = {}  # what each method calls
         table = RULES
@@ -373,10 +379,14 @@ class Flow(weakness_flow.Flow):
                 if base[0] in ("name", "new") and exact and not path:
                     kinds.add(base[-1].removesuffix("()").rpartition(".")[2])
                 texts = texts or base[0] == "const" and isinstance(base[1], str)
+                if base[:2] == ("input", "file") and exact and path in ((), (EVERY,)):
+                    kinds |= {"MultipartFile", "Part"}
                 texts = texts or base[0] == "input"
                 if base[0] == "param" and not texts:
                     said = self.units[base[1]].types.get(base[2], ())
                     texts = not exact or not path and any(map(textual, said))
+                    if exact and not path and not texts:
+                        kinds.update(kind.rpartition(".")[2] for kind in said)
             fits = []
             for target in targets:
                 if target[0] != "unit":
@@ -717,6 +727,8 @@ class Flow(weakness_flow.Flow):
             keeps = exact and last in weakness_flow.READS
             place = at[1:] if keeps else ()
             add(result, (place, base, path, keeps, lead, clean | labels), trail)
+        if last in ("getKey", "keySet"):
+            labels |= {"key"}
         given = [value for value, _ in args]
         if not self.passing:
             given = [{i: t for i, t in v.items() if i[1][0] == "unit"} for v in given]
@@ -814,8 +826,11 @@ class Flow(weakness_flow.Flow):
 
     @staticmethod
     def name_of(unit, site):
-        names = [e[2][-1] for e in site.func if e[2]]
-        names += [e[1][1].rpartition(".")[2] for e in site.func if e[1][0] == "name"]
+        names = [
+            e[2][-1] if e[2] else e[1][1].rpartition(".")[2]
+            for e in site.func
+            if e[2] or e[1][0] == "name"
+        ]
         return min(names, default="")
 
     def whole_address(self, unit, site, depth):
@@ -864,6 +879,8 @@ class Flow(weakness_flow.Flow):
                 sinks = tuple(replace(sink, check=KIND_QUESTION) for sink in sinks)
         if sinks and sinks[0].api == "java.XmlParser" and self.closed(unit, site):
             return
+        if sinks and sinks[0].api == "xstream.XStream" and self.limited(unit, site):
+            return
         if sinks and sinks[0].api == LOCATION and not self.sends_on(unit, site):
             return
         if sinks and sinks[0].rule == "command-injection":
@@ -890,6 +907,21 @@ class Flow(weakness_flow.Flow):
             re.match(r"2\d\d$|.*\b(?:CREATED|OK|ACCEPTED)$", s) for s in said
         )
 
+    def limited(self, unit, site):
+        """Whether the classes that XStream may load are listed for it."""
+        _, helpers = self.made_from(unit, self.object(site))
+        paths = {unit.id[0], *(key[0] for key in helpers)}
+        for path in sorted(paths):
+            for one in self.files[path].units:
+                for call in one.sites:
+                    if LIMITS.match(self.name_of(one, call)):
+                        said = [self.said(one, value) for value, _ in call.args]
+                        if not any(
+                            re.search(r"\bAny|\.ANY|\*\*|\.\*", s) for s in said
+                        ):
+                            return True
+        return False
+
     def closed(self, unit, site):
         """Whether what an XML file can pull in from elsewhere is switched off for the
         parser of this call, here, in a helper that makes it or for a field."""
@@ -902,6 +934,10 @@ class Flow(weakness_flow.Flow):
                 return True
         fields = {key for key in own if key[0] == "field"}
         near = [(unit.id[0], 0), *siblings(self.calls, unit)] if fields else ()
+        for key in near:
+            for _, path, value in self.units[key].effects:
+                if path and ("field", path[0]) in fields:
+                    fields = fields | {e[1] for e in value if e[1][0] == "call"}
         return any(
             self.locks(self.units[key], one, fields)
             for key in near
@@ -948,7 +984,13 @@ class Flow(weakness_flow.Flow):
 
     def said(self, unit, value):
         """A setting as text, by its value or the name of the constant."""
-        return " ".join(str(item[1][1]) for item in self.solve(unit, value))
+        return " ".join(
+            ".".join((str(base[-1]), *path))
+            for _, base, path, *_ in self.solve(unit, value)
+            if base[0] == "const"
+            or base[0] in ("name", "class")
+            and not str(base[-1]).endswith("()")
+        )
 
     def command(self, unit, site, sink, args):
         """A program is started with a list of words, or one text that Java splits."""
@@ -1032,9 +1074,29 @@ class Flow(weakness_flow.Flow):
             place = Step(unit.id[0], site.line, sink.what)
             self.hit(item, sink, (place, site.column), trail, (place,))
 
+    def promised(self, item):
+        """What the annotations on the fields of a tested object say about this value."""
+        for path, kind in self.valid.get(item[1][2:4], ()):
+            for name in item[2]:
+                target = self.space.resolve(path, kind)
+                if target is None or not target.path:
+                    break
+                holder = self.space.field((target.path, target.name), name)
+                if holder is None:
+                    break
+                (path, _), (kind, marks, _) = holder
+                found = patterns.promised(marks, "key" in item[5])
+                if found:
+                    return found
+                if not any(mark[0].rpartition(".")[2] == "Valid" for mark in marks):
+                    break
+        return NOTHING
+
     def hit(self, item, sink, place, trail, steps):
         base = item[1]
         if base[0] == "input":
+            if item[2] and (promised := self.promised(item)):
+                item = (*item[:5], item[5] | promised)
             source = base[3] if len(base) > 3 and isinstance(base[3], str) else ""
             if sink.rule == "path-traversal" and source.endswith(CONTENT):
                 return

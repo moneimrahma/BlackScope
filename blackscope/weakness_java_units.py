@@ -99,6 +99,13 @@ DOTS = frozenset(("..", "/", "../", "..\\", "\\"))
 # Where a name with dots can begin that is a package and not a variable.
 PACKAGES = frozenset("java javax jakarta org com net io cn edu de dev me sun".split())
 MAX_MARK = 400
+# Calls that give each part of a list to a lambda, and those that keep its type.
+EACH = frozenset(
+    "forEach map filter flatMap peek anyMatch allMatch noneMatch removeIf".split()
+)
+STAYS = frozenset(
+    "stream parallelStream filter sorted distinct limit skip peek reversed".split()
+)
 # Before the name of a getter, among the variables of a method.
 GETTER = "\0"
 
@@ -108,6 +115,15 @@ def written(kind):
     if kind.args and not kind.array and all(plain(a.name) for a in kind.args):
         return "long"
     return kind.name + "[]" * kind.array
+
+
+def inside(kind):
+    """Annotations of the types between < and >, as Pattern<0/2 for the first of two."""
+    return [
+        (f"{name}<{number}/{len(kind.args)}", values)
+        for number, one in enumerate(kind.args)
+        for name, values in marked(one.marks)
+    ]
 
 
 def plain(kind):
@@ -122,6 +138,7 @@ def textual(kind):
 class Task(weakness_units.Unit):
     """A method or a lambda. home: the class around it. result: the name of the type.
 
+    within: {number of a parameter: the types between < and >}.
     notes: annotations. given: {name of a parameter: notes}. A note is (name, {name: [texts]}).
     """
 
@@ -130,6 +147,7 @@ class Task(weakness_units.Unit):
     inner: tuple = ()
     notes: list = field(default_factory=list)
     given: dict = field(default_factory=dict)
+    within: dict = field(default_factory=dict)
     flags: frozenset = frozenset()
     many: bool = False
     open: bool = False
@@ -252,6 +270,11 @@ class Body(weakness_units.Body):
             if number in unit.types
         }
 
+        self.within = {  # {name of a list: the type of what it holds}
+            name: unit.within[number][0]
+            for number, name in enumerate(unit.params)
+            if len(unit.within.get(number, ())) == 1
+        }
         self.listed = {}  # {name in a loop: what the loop goes through}
         self.kept = None  # tests in a loop that every entry has to pass
         self.last_part = self.returning = False
@@ -320,7 +343,8 @@ class Body(weakness_units.Body):
         shape.inner = [tuple(a.name for a in base.args) for base in node.supers]
         shape.marks, shape.flags = marked(node.marks), node.flags
         shape.fields = {
-            n: (written(t), marked(m), f) for n, (t, m, f) in node.fields.items()
+            n: (written(t), [*marked(m), *inside(t)], f)
+            for n, (t, m, f) in node.fields.items()
         }
         outer, self.home = self.home, full
         entries = frozenset((entry(("class", path, full)),))
@@ -365,6 +389,7 @@ class Body(weakness_units.Body):
             if isinstance(typed, Typed):
                 kind = written(typed.type)
                 unit.types[names.index(name)] = [kind]
+                unit.within[names.index(name)] = [a.name for a in typed.type.args]
         scopes = ((self.unit, self.local), *self.scopes)
         if isinstance(node, Method) and owner and self.unit.id[1] == 0:
             scopes = ()
@@ -469,6 +494,8 @@ class Body(weakness_units.Body):
         if isinstance(value, Typed) and isinstance(target, Name):
             if node.declares or not self.is_local(target.name):
                 self.declared[target.name] = written(value.type)
+                if len(value.type.args) == 1:
+                    self.within[target.name] = value.type.args[0].name
                 self.set_name(target.name, self.value(value))
                 self.derived[target.name] = self.origins(value.value, target.name)
                 if isinstance(value.value, Index) and value.value.key is None:
@@ -851,7 +878,19 @@ class Body(weakness_units.Body):
         before = NOTHING if full else self.value(func.base)
         value = frozenset((entry(("name", full)),)) if full else read(before, func.name)
         args = [(self.value(item), False) for item in node.args]
+        if func.name in EACH and len(node.args) == 1:
+            self.each(func.base, self.sites.get(id(node.args[0])))
         return self.site(node, value, args, {}, before)
+
+    def each(self, node, unit):
+        """The parameter of a lambda has the type of what the list holds."""
+        while isinstance(node, Call) and isinstance(node.func, Attr):
+            if node.func.name not in STAYS:
+                return
+            node = node.func.base
+        kind = self.within.get(node.name) if isinstance(node, Name) else None
+        if kind and isinstance(unit, Task) and len(unit.params) == 1:
+            unit.types.setdefault(0, [kind])
 
     def unqualified(self, node, func):
         """name(...), this(...) and super(...)."""

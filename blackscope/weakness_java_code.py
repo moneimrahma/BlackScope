@@ -55,10 +55,13 @@ RANK = {sign: rank for rank, signs in enumerate(RANKS) for sign in signs}
 
 @dataclass(slots=True, eq=False)
 class Type(Name):
-    """A written type. args: the types between < and >. array: it ends with []."""
+    """A written type. args: the types between < and >. array: it ends with [].
+
+    marks: its annotations, if it stands between < and >."""
 
     args: tuple = ()
     array: bool = False
+    marks: list = field(default_factory=list)
 
 
 @dataclass(slots=True, eq=False)
@@ -268,11 +271,20 @@ class Reader(Shared):
             if after is None or after <= index:
                 break
             found.append(self.written(index, after))
+            found[-1].marks = self.marks_at(index, after)
             index = after
             while index < close and self.texts[index] != ",":
                 index += 1
             index += 1
         return tuple(found)
+
+    def marks_at(self, index, end):
+        """The annotations that begin at this place. Nothing is consumed."""
+        at, noted, self.at = self.at, self.noted, index
+        self.modifiers(end)
+        found = self.noted
+        self.at, self.noted = at, noted
+        return found
 
     def typed(self, value, start, end):
         kind = self.written(start, end)

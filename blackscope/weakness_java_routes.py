@@ -68,12 +68,15 @@ OWN = frozenset(
     "SecurityContext MultipartFile Part AsyncResponse Request".split()
 )
 
+UPLOADS = ("MultipartFile", "Part", "FilePart")
+
 
 @dataclass(slots=True)
 class Handler:
     """unit: the method. marks and above: annotations of the method and its class.
 
-    inputs: {number of the parameter: Source}. page: what it returns is the answer.
+    inputs: {number of the parameter: Source}. valid: {number: type} for those whose
+    fields the framework tests by their annotations. page: what it returns is the answer.
     view: what it returns is the name of a page, or an address after redirect:.
     """
 
@@ -84,6 +87,7 @@ class Handler:
     marks: list
     above: list
     inputs: dict = field(default_factory=dict)
+    valid: dict = field(default_factory=dict)
     page: bool = False
     view: bool = False
 
@@ -179,7 +183,8 @@ def _filled(space, unit, signed, framework, method, pattern, above, marks, all_a
         other = signed.params[number] if number < len(signed.params) else name
         given = [*unit.given.get(name, ()), *signed.given.get(other, ())]
         given = named(given)
-        source = _source(space, unit, framework, kind, given)
+        within = unit.within.get(number, ())
+        source = _source(space, unit, framework, kind, within, given)
         if source is PATH_PART:
             wanted = values(given, "PathVariable", "value", "name")
             wanted = wanted or values(given, "PathParam", "value") or [name]
@@ -188,7 +193,14 @@ def _filled(space, unit, signed, framework, method, pattern, above, marks, all_a
             clean = source.clean | narrow(pattern, wanted[0])
             source = replace(source, clean=clean)
         if source is not None:
+            tested = "Validated" in named(all_above) and patterns.promised(given)
+            if tested:
+                source = replace(source, clean=source.clean | tested)
             one.inputs[number] = source
+            # With names of groups it is not known which rules are asked.
+            groups = given.get("Validated", {}).get("value")
+            if "Valid" in given or "Validated" in given and not groups:
+                one.valid[number] = kind
     if framework == SPRING:
         body = "ResponseBody" in own or "ResponseBody" in above
         body = body or "RestController" in above
@@ -216,7 +228,7 @@ def _first(marks):
     return next((name for name in MAPPINGS if name in marks), "")
 
 
-def _source(space, unit, framework, kind, marks):
+def _source(space, unit, framework, kind, within, marks):
     name = kind.removesuffix("[]")
     last = name.rpartition(".")[2]
     if plain(name) and kind != "byte[]" or last in OWN:
@@ -227,9 +239,11 @@ def _source(space, unit, framework, kind, marks):
         shape = space.shape((target.path, target.name))
         if shape is None or shape.kind == "enum":
             return None
+    if any(one.rpartition(".")[2] in UPLOADS for one in within):
+        return FILE
     for mark, source in GIVEN.items():
         if mark in marks:
-            return source
+            return BODY if source is FILE and known else source
     if not set(marks) <= SILENT:
         return None
     if framework == JAXRS:

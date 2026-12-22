@@ -68,6 +68,25 @@ def safe(signs, text=""):
     return frozenset(found)
 
 
+def promised(marks, first=False):
+    """The rules for which annotations such as @Pattern make a value harmless, or
+    "checked" if only some of what it holds is tested. first: it is a key of a map."""
+    found = frozenset()
+    for name, values in marks.items() if isinstance(marks, dict) else marks:
+        name, _, place = name.rpartition(".")[2].partition("<")
+        if name in ("UUID", "Digits"):
+            some = frozenset("*")
+        elif name == "Pattern" and values.get("regexp"):
+            text = str(values["regexp"][0])
+            some = safe(allows(text), text)
+        else:
+            continue
+        if place and place != "0/1" and not (first and place.startswith("0/")):
+            some = frozenset(("checked",)) if some else some
+        found |= some
+    return found
+
+
 def anchored(text):
     """Whether find() needs the whole text to fit."""
     front, end = text.startswith(("^", "\\A")), text.endswith(("$", "\\z", "\\Z"))
