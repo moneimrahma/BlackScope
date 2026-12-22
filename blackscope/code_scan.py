@@ -163,10 +163,11 @@ def _read(walk, jobs, progress):
     """Read every file. Return what it showed, apart for both kinds."""
     outcome, facts, paths, languages, together = _Outcome(), {}, [], {}, {}
     alone, links, held = {}, Links(), 0
-    with workers.Crew(examine, jobs) as crew:
+    with crypto_registry.keeping() as kept, workers.Crew(examine, jobs) as crew:
         batches = _batches(walk, languages, outcome.problems)
         for (path, _, analyzer, _), result in crew.results(batches):
             paths.append(path)
+            kept()
             if len(paths) % EVERY == 0:
                 progress(f"Read {len(paths)} files of code and settings")
             if result is None:
