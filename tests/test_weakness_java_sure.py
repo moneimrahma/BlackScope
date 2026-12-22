@@ -85,6 +85,12 @@ class Sure(unittest.TestCase):
             (r'replaceAll(settings.pattern, "")', "check"),
             (r'replace(" ", "_")', "found"),
             (r'replace("\\", "/")', "found"),
+            ('replaceFirst("[^a-z0-9]", "")', "found"),
+            ('replaceAll("[^a-z0-9]", "/")', "check"),
+            (r'replaceAll("[^\\D]", "")', "found"),
+            ('replaceAll("[^a-z.]", "")', "check"),
+            ('replaceAll("[^z-a]", "")', "check"),
+            (r'replaceAll("[^\\w-]+", "_")', None),
         ):
             with self.subTest(call=call):
                 got = self.route(f'return new FileInputStream("/data/" + q.{call});')
@@ -106,6 +112,28 @@ class Sure(unittest.TestCase):
             [got] = weakness_java_sure.settle(project, flow, [one])
             self.assertEqual(got.question, question)
             self.assertEqual(got.certainty, "check" if question else "found")
+
+    def test_a_name_with_a_fixed_front(self):
+        got = self.route('return new FileInputStream("/data/copy_" + q);')
+        self.assertEqual(
+            got, [("path-traversal", "check", weakness_java_flow.FRONT_QUESTION)]
+        )
+
+    def test_a_helper_for_another_harm(self):
+        """Its name says what it looks for. That says nothing about anything else."""
+        for name, certainty in (
+            ("isSafeSql", "check"),
+            ("isTrusted", "check"),
+            ("checkPathTraversal", None),
+            ("isNotSafePath", "check"),
+        ):
+            with self.subTest(name=name):
+                got = self.route(
+                    f"if (!com.other.Checks.{name}(q)) return null;\n"
+                    'return new FileInputStream("/data/" + q);'
+                )
+                expected = [certainty] if certainty else []
+                self.assertEqual([row[1] for row in got], expected)
 
     def test_a_library_that_is_not_known(self):
         for call, certainty in (
@@ -139,6 +167,10 @@ class B { void send(HttpServletResponse r, String t) throws Exception { r.getWri
         ):
             with self.subTest(said=said):
                 self.assertEqual([row[1] for row in told(text % said)], expected)
+        # What is said last counts.
+        page = text.replace("{ r.getW", '{ r.setContentType("text/html"); r.getW')
+        json = page % 'r.setContentType("application/json");'
+        self.assertEqual([row[1] for row in told(json)], ["found"])
 
     def test_what_another_site_cannot_send(self):
         text = """@RestController class A {

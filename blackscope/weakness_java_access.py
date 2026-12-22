@@ -529,14 +529,15 @@ def connect(project):
     known = any(f.signed or f.role for f in every) or bool(finder.gates.chains)
     known = known or any(kind == SIGNED for kind, *_ in guards)
     models = {o.place: o.model for f in every for o in f.operations}
-    # Making a user without a sign-in is how people join.
-    joins = {
-        o.place
-        for f in every
-        if access.signs_up(f)
-        for o in f.operations
-        if o.kind in (CREATE, UPDATE)
-    }
+    # Making a user without a sign-in is how people join. This holds for this route only.
+    joins = set()
+    for f in every:
+        if access.signs_up(f):
+            made = {o.model for o in f.operations if o.kind == CREATE}
+            for o in f.operations:
+                saves = o.kind == UPDATE and f.method == "POST" and o.model in made
+                if o.kind == CREATE or saves:
+                    joins.add((f.place, o.place))
     # Records that a route beside this one looks at with the user in mind.
     personal = {(f.place.path, o.model) for f in every if f.owner for o in f.operations}
     roles = sum(f.role for f in every) > 2
@@ -545,7 +546,9 @@ def connect(project):
             continue
         if len(result.steps) < 2 and ASKS.match(names.get(result.place, "")):
             continue  # nothing is known of it but its name, and that only asks
-        if result.rule == access.SIGN_IN and result.steps[-1][0] in joins:
+        if result.rule == access.SIGN_IN and (
+            (result.steps[0][0], result.steps[-1][0]) in joins
+        ):
             continue
         certainty, question = result.certainty, result.question
         if result.rule == access.OWNER and roles:

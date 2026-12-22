@@ -296,6 +296,15 @@ interface UserRepository extends JpaRepository<User, Long> { }"""
             "shop/JoinController.java": text,
         }
         self.check(files)
+        # Another route that changes users with the same line is not how they join.
+        change = text.replace("users.save(user); }", "keep(user); }", 1).replace(
+            '  @GetMapping("/me")',
+            "  void keep(User user) { users.save(user); }\n"
+            '  @PutMapping("/users/{id}") void change(@PathVariable Long id, @RequestBody User user) { keep(user); }\n'
+            '  @GetMapping("/me")',
+        )
+        files["shop/JoinController.java"] = change
+        self.check(files, ("missing-sign-in-check", 5, "found"))
 
 
 if __name__ == "__main__":
