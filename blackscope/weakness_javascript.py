@@ -721,8 +721,11 @@ def in_list(flow, unit, site, argument, holds, depth):
         list_ = _object(flow, unit, site, depth)
         # A list that a caller hands over is his, unless it is what is looked for.
         wanted = {e[1] for e in flow.solve(unit, site.args[0][0], depth + 1)}
-        own = wanted <= {e[1] for e in list_} or any(e[1][0] == "input" for e in list_)
-        return NOTHING if own and _visitors(list_) else EVERYTHING
+        if not _visitors(list_):
+            return EVERYTHING
+        bases = {e[1] for e in list_ if e[1][0] in ("input", "param")}
+        own = wanted <= bases or any(b[0] == "input" or flow.chosen(b) for b in bases)
+        return NOTHING if own else EVERYTHING
     if argument == -1 and not holds:
         texts = {i[1][1] for i in _given(flow, unit, site, depth) if i[1][0] == "const"}
         if texts & {"..", "../", "/"}:

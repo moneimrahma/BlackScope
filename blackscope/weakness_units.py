@@ -417,6 +417,7 @@ class Builder:
         # is made. The function sees that unless something else is put into it later.
         self.seen = {}  # {(unit id, name, value, time): name in vars}
         self.put, self.changed, self.time = set(), {}, 0
+        self.looped = 0  # whether a loop is read for the second time
         self.marks = marks or {}
         self.waiting = []
         self.cut = False
@@ -442,10 +443,10 @@ class Builder:
         return Units(self.language, self.units, self.classes, self.names, self.cut)
 
     def note(self, unit, name, value):
-        """Something is put into a variable. In a loop the same comes twice."""
+        """Something is put into a variable. A loop is read twice, which is no change."""
         unit.vars[name] = union(unit.vars.get(name, NOTHING), value)
         place = unit.id, name
-        if (*place, value) not in self.put:
+        if not self.looped or (*place, value) not in self.put:
             self.put.add((*place, value))
             self.time += 1
             self.changed[place] = self.time
@@ -892,8 +893,10 @@ class Body:
                 return
         before, left, out = self.env, len(self.leaving), len(self.exits)
         thrown = self.thrown
-        for _ in range(2 if node.loop else 1):
+        for turn in range(2 if node.loop else 1):
+            self.builder.looped += turn
             self.statements(node.body)
+            self.builder.looped -= turn
             if (
                 node.loop
                 and self.env

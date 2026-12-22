@@ -333,6 +333,19 @@ class Flow:
                     return True
         return False
 
+    def chosen(self, base):
+        """Whether a visitor chooses this parameter, as far as calls of it show."""
+        _, target, number = base
+        self.use("callers", target)
+        for caller, place in sorted(self.callers.get(target, ()), key=repr):
+            maker = self.units[caller]
+            values = self.handed_by(
+                maker, maker.sites[place], self.units[target], number
+            )
+            if any(item[1][0] == "input" for value in values for item in value):
+                return True
+        return False
+
     def handed_by(self, maker, site, unit, number):
         """What one call gives for a parameter."""
         args = [(self.solve(maker, value), spread) for value, spread in site.args]
@@ -1268,7 +1281,10 @@ class Flow:
         result = {}
         for target, receiver in self.targets(unit, site):
             if target[0] == "unit":
-                self.callers[target[1]].add((unit.id, number))
+                known = self.callers[target[1]]
+                if (unit.id, number) not in known:
+                    known.add((unit.id, number))
+                    self.changed(("callers", target[1]))
                 before = None
                 if receiver is not None:
                     before = self.solve(unit, self.object(site)) or {receiver: ()}
@@ -1315,8 +1331,8 @@ class Flow:
     @staticmethod
     def whole(value):
         """A parsed address as text is its href, and not what else can be read of it."""
-        if not any(e[0] == ("href",) for e in value):
-            return value
+        if not {("href",), ("searchParams",)} <= {e[0] for e in value}:
+            return value  # an object with a field of that name
         parts = weakness_units.BEHIND_HOST
         return {e: t for e, t in value.items() if not e[0] or e[0][0] not in parts}
 

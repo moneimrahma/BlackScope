@@ -563,6 +563,8 @@ app.get("/e", (req, res) => {
 """
 
 GO = r"""import express from "express";
+import fs from "fs";
+import { exec } from "child_process";
 
 const app = express();
 
@@ -593,6 +595,29 @@ app.get("/c", (req, res) => {
 app.get("/d", (req, res) => {
   const next = String(req.query.next);
   if ([next].includes(next)) res.redirect(next); // problem
+});
+
+const run = (cmd: string, allowed: string[]) => {
+  if (allowed.includes(cmd)) exec(cmd); // problem
+};
+
+const runKnown = (cmd: string, allowed: string[]) => {
+  if (allowed.includes(cmd)) exec(cmd);
+};
+
+app.post("/e", (req, res) => {
+  run(req.body.cmd, req.body.allowed);
+  runKnown(req.body.cmd, ["ls", "date"]);
+});
+
+app.get("/f", (req, res) => {
+  let cmd = String(req.query.cmd);
+  cmd = "fixed";
+  const launch = () => exec(cmd); // problem
+  cmd = String(req.query.cmd);
+  launch();
+  const parts = { href: "/fixed", pathname: req.query.file };
+  Object.entries(parts).forEach((pair) => fs.readFileSync(pair[1])); // problem
 });
 """
 
