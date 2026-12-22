@@ -98,6 +98,8 @@ VERIFIES = re.compile(
     r"valid\w*(?:signature|webhook|hmac|receipt)|constructevent|timingsafeequal|"
     r"compare_digest"
 )
+# A label: the fields of an object, spread into another one. No text by itself.
+FIELDS = "fields"
 # Functions that refuse a bad argument, so that what follows can rely on it.
 REFUSES = re.compile(
     r"(?i)valid|check|assert|ensure|verif|safe|require|guard|resolveand"
@@ -128,6 +130,8 @@ def read(value, key):
             clean = frozenset(label for label in clean if label[0] != "not")
         if base[0] == "input" and base[1] == "file" and key in SERVER_MADE:
             continue
+        if not at and FIELDS in clean:
+            clean -= {FIELDS}
         if at:
             if EVERY in (at[0], key) or at[0] == key:
                 found.add((at[1:], base, path, exact, lead, clean))
@@ -620,6 +624,16 @@ class Body:
                 if unit.owner is None and "this" not in unit.params:
                     self.shift(unit, (self.builder.path, parts[0]))
 
+    @staticmethod
+    def shift(unit, kind):
+        """Make a function a method, before its body is read."""
+        unit.owner = kind
+        unit.params.insert(0, "this")
+        for table in (unit.defaults, unit.types, unit.marks):
+            moved = {number + 1: value for number, value in table.items()}
+            table.clear()
+            table.update(moved)
+
     def _return(self, node):
         value = self.value(node.value) if node.value is not None else NOTHING
         self.unit.returns = union(self.unit.returns, value)
@@ -831,6 +845,12 @@ class Body:
             for source in self.derived.get(node.name, ()):
                 if isinstance(source, Call):
                     self.assume(source, holds)
+                    number = self.sites.get(id(source))
+                    if holds and number is not None and isinstance(source.func, Attr):
+                        # const parts = x.match(PATTERN): the parts are as good as x.
+                        place = {"match": -1, "exec": 0}.get(source.func.name)
+                        if place is not None:
+                            self.label(node, self.tested(number, place, True), 3)
             meaning = self.meaning.pop(node.name, None)
             if meaning is not None:
                 self.assume(meaning, holds)
@@ -1109,7 +1129,8 @@ class Body:
                 key = None
             value = self.value(item)
             if key is None or isinstance(key, Other) and not key.items:
-                found = union(found, value)
+                own = {e if e[0] else (*e[:5], e[5] | {FIELDS}) for e in value}
+                found = union(found, own)
                 continue
             name = self.index_key(key)
             if name == EVERY:

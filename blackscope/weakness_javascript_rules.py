@@ -28,6 +28,7 @@ RAW = Source("Input: part of the address of the request", "raw")
 # Input in the browser. It never reaches a dangerous call on the server by itself.
 BROWSER = "browser"
 ADDRESS = Source("Input: part of the address of the page", BROWSER)
+OWN = Source("Input: part of the address of the page", "own")
 POSTED = Source("Input: message of another window", BROWSER)
 SERVER = tuple(
     "body field query path place segment raw header cookie file input".split()
@@ -240,9 +241,9 @@ SOURCES = {
     # In the browser
     "location.search": ADDRESS,
     "location.hash": ADDRESS,
-    "location.href": ADDRESS,
-    "document.URL": ADDRESS,
-    "document.documentURI": ADDRESS,
+    "location.href": OWN,
+    "document.URL": OWN,
+    "document.documentURI": OWN,
     "document.referrer": ADDRESS,
     "window.name": ADDRESS,
     "next/navigation.useSearchParams()": ADDRESS,
@@ -888,6 +889,7 @@ GUARDS = {
             *("Number.isInteger", "Number.isSafeInteger", "Number.isFinite"),
             *(
                 "uuid.validate",
+                "semver.valid",
                 "mongoose.Types.ObjectId.isValid",
                 "mongodb.ObjectId.isValid",
             ),

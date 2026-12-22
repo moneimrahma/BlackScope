@@ -10,6 +10,7 @@ import re
 from .weakness_javascript_rules import (
     ARGUMENT,
     BODY,
+    BROWSER,
     COOKIE,
     FIELD,
     FILE,
@@ -96,6 +97,10 @@ def _unit(flow, path, facts, unit, exported):
         for number in range(len(params)):
             yield shift + number, ARGUMENT
         return
+    kind = _context(unit, shift) if params[0] in ("ctx", "context", "c") else None
+    if kind:
+        yield shift, kind
+        return
     if unit.owner:
         return
     if names & VERBS and ROUTE_FILE.fullmatch(path):
@@ -114,6 +119,29 @@ def _unit(flow, path, facts, unit, exported):
             yield 0, "~route.args"
     elif names & {"loader", "action"} and REMIX.fullmatch(path):
         yield 0, "~route.args"
+
+
+KOA = {("request", part) for part in ("body", "query", "files", "headers")}
+HONO = {
+    ("req", part)
+    for part in ("param", "query", "queries", "json", "header", "valid", "parseBody")
+}
+
+
+def _context(unit, number):
+    """The one object that Koa and Hono hand over, known by what is read from it."""
+    base = "param", unit.id, number
+    seen = set()
+    for site in unit.sites:
+        seen |= {path for _, own, path, *_ in site.func if own == base}
+    for value in unit.vars.values():
+        seen |= {path for _, own, path, *_ in value if own == base}
+    starts = {path[:2] for path in seen}
+    if starts & HONO:
+        return "~hono.context"
+    if starts & KOA or unit.params[number] == "ctx" and ("redirect",) in seen:
+        return "~koa.context"
+    return None
 
 
 def _marked(flow, unit, number, marks):
@@ -191,15 +219,23 @@ def address(flow, unit, site, receiver, args, named):
             continue
         if base == ("name", "~fetch.request.url"):
             found[entry(("name", "~fetch.url"))] = trail
+        elif base[0] == "input" and base[1] in ("raw", "place", "own"):
+            found[("searchParams",), _decoded(base), path, False, lead, clean] = trail
+            for part in ("href", "search", "pathname"):
+                found[(part,), base, path, False, lead, clean] = trail
         elif base[0] in ("input", "param"):
             found[at, _decoded(base), path, False, lead, clean] = trail
     return found
 
 
+DECODED = {"segment": "path", "raw": "query", "place": "path", "own": BROWSER}
+
+
 def _decoded(base):
     """The same source, once its text is not encoded any more."""
-    kind = {"segment": "path", "raw": "query", "place": "path"}.get(base[1])
-    return (base[0], kind, *base[2:]) if base[0] == "input" and kind else base
+    if base[0] != "input":
+        return base
+    return base[0], DECODED.get(base[1], base[1]), *base[2:]
 
 
 def decoded(flow, unit, site, receiver, args, named):
@@ -268,6 +304,18 @@ def template(flow, unit, site, receiver, args, named):
     if not texts or None in texts or any("{{{" in t or "{{&" in t for t in texts):
         return None
     return {entry(("name", "handlebars.view")): ()}
+
+
+def fetched(flow, unit, site, receiver, args, named):
+    """_.get(object, "a.b", other)"""
+    texts = [i[1][1] for i in args[1][0] if i[1][0] == "const"] if len(args) > 1 else []
+    if len(texts) != 1 or not isinstance(texts[0], str):
+        return None
+    value = frozenset(args[0][0])
+    for part in texts[0].replace("[", ".").replace("]", "").split("."):
+        value = read(value, part)
+    found = {item: args[0][0].get(item, ()) for item in value}
+    return {**found, **(args[2][0] if len(args) > 2 else {})}
 
 
 def later(flow, unit, site, receiver, args, named):
@@ -579,6 +627,8 @@ SPECIAL = {
     "Promise.allSettled": same(),
     "util.promisify": same(),
     "lodash.cloneDeep": same(),
+    "lodash.get": fetched,
+    "lodash/get": fetched,
     "Object.assign": together,
     "Object.keys": keys,
     "Object.entries": pairs,
@@ -890,15 +940,15 @@ def answers(flow, unit):
                 continue
             values = [value for value, _ in site.args]
             if site.name in ("type", "contentType"):
-                found |= _texts(values[:1])
+                found |= _texts(values[:1]) or {"?"}
                 continue
             if len(values) > 1 and "content-type" in map(str.lower, _texts(values[:1])):
-                found |= _texts(values[1:2]) or {"html"}
+                found |= _texts(values[1:2]) or {"?"}
             for value in values:
                 for at, base, *_ in value:
                     if at and at[-1].lower() == "content-type":
                         text = base[0] == "const" and isinstance(base[1], str)
-                        found.add(base[1] if text else "html")
+                        found.add(base[1] if text else "?")
     return found
 
 
@@ -936,6 +986,7 @@ PROOFS = {
     "*.indexOf": in_list,
     "*.startsWith": begins,
     "~pattern.test": matched,
+    "~pattern.exec": matched,
     "*.match": matches,
 }
 WHITELIST = re.compile(r"/\[\^([^\]]*)\]\+?/g?[a-z]*")
