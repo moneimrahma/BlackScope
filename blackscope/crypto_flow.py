@@ -43,7 +43,7 @@ ANY_OBJECT = (
     "belong to another object of the same class."
 )
 # Kinds of facts, see Flow.facts.
-LOOSE, MADE, DOES = "loose", "made", "does"
+LOOSE, MADE, DOES, GOT, SEEN = "loose", "made", "does", "got", "seen"
 
 
 @dataclass(slots=True, eq=False)
@@ -310,6 +310,8 @@ class Local:
     bound: bool = False
     # Whether something other than a constructor calls it on an object.
     outside: bool = False
+    # Whether it, or what it calls, reads objects that it neither made nor got.
+    looks: bool = False
     # The calls of it, by their id.
     calls: set = field(default_factory=set)
     # The objects for which a value came in, by the id of its place. Empty means any.
@@ -435,7 +437,15 @@ def stripped(value):
 def latest(new, old):
     """Options of the pass before, without objects that this pass has made again."""
     made = {o.made for o in new if isinstance(o, Thing) and o.made is not None}
-    return [o for o in old if not (isinstance(o, Thing) and o.made in made)]
+    made.update(call for o in new if isinstance(o, (Rows, Seq)) for call in o.places)
+    if not made:
+        return [*old]
+    return [
+        option
+        for option in old
+        if not (isinstance(option, Thing) and option.made in made)
+        and not (isinstance(option, (Rows, Seq)) and not made.isdisjoint(option.places))
+    ]
 
 
 def joined(values):
@@ -453,13 +463,14 @@ def joined(values):
 
 @dataclass(slots=True, eq=False)
 class Change:
-    """A name that a path sets: where it is, what it was, and all that it became."""
+    """A name that a path sets: where it is, what it was, and all that it became, each
+    value once, by its id."""
 
     place: dict
     name: str
     known: bool
     old: object
-    seen: list = field(default_factory=list)
+    seen: dict = field(default_factory=dict)
 
 
 class TooMany(MemoryError):
@@ -692,6 +703,8 @@ class Flow:
         self.module, self.types, self.members, self.objects = {}, {}, {}, {}
         # blind: methods that are called on objects nobody knows, by name.
         self.index, self.blind = {}, set()
+        # The functions that write a field, by its name.
+        self.writers = {}
         # What is known about fields: by class, object or constructor. Values that others
         # set are under (LOOSE, class or object). known is from the pass before.
         self.facts, self.known, self.loosened = {}, {}, set()
@@ -824,12 +837,20 @@ class Flow:
         self.scopes, self.base, self.type = scopes, len(scopes) - 1, owner
         self.changes, self.loops, self.outer = [], [], {}
         self.returns, self.ended, self.branch = [], False, 0
+        # through: what was written to a field of one of several objects, by the value
+        # that stands for them. names: these values, by the name of the field.
+        self.through, self.names = {}, {}
+        # Tables that this function has passed on, by their id, and those that it got as
+        # each parameter.
+        self.passed, self.tables = {}, {}
         # What is returned after the last statements of a try, by its id.
         self.waiting = {}
         # What this function has set on objects so far, and where a name was set.
         self.fields, self.open = {}, {}
         # Fields that changed since the last call of a function in this file.
         self.unseen, self.looked = {}, self.loosenings
+        # Fields that changed since the last call of a function that looks at others.
+        self.fresh = {}
         self.own = self.receiver = None
         self.building, self.left, self.lasts = False, [], 0
 
@@ -872,10 +893,10 @@ class Flow:
             if known is None:
                 known = Change(place, name, name in place, place.get(name, old))
                 self.changes[-1][id(place), name] = known
-            known.seen.append(value)
+            known.seen[id(value)] = value
         place[name] = value
         if place is self.fields:
-            self.unseen[name] = None
+            self.unseen[name] = self.fresh[name] = None
 
     def _path(self, body, start=(), then=()):
         """Run one path. Return its changes, its end state or None, and what a handler
@@ -886,7 +907,7 @@ class Flow:
         self.statements(body)
         changes = self.changes[-1]
         seen = [
-            (c.place, c.name, joined([c.old, *c.seen]), c.old)
+            (c.place, c.name, joined([c.old, *c.seen.values()]), c.old)
             for c in (changes.values() if then is not None else ())
         ]
         if then and not self.ended:
@@ -898,7 +919,7 @@ class Flow:
         end = None if self.ended else self._state(self.changes[-1:])
         for change in self.changes.pop().values():
             if change.place is self.fields:
-                self.unseen[change.name] = None
+                self.unseen[change.name] = self.fresh[change.name] = None
             if change.known:
                 change.place[change.name] = change.old
             else:
@@ -919,7 +940,8 @@ class Flow:
             for key, change in level.items():
                 first = found.setdefault(key, change)
                 if first is not change:
-                    first.seen += change.seen
+                    self.steps += len(change.seen) // 8
+                    first.seen.update(change.seen)
         self.ended = not ends
         left = {}
         for end in ends:
@@ -937,7 +959,8 @@ class Flow:
                 # Only paths that leave have set it, so it is not there afterwards.
                 del change.place[change.name]
             if self.changes:
-                self.changes[-1][key].seen += change.seen
+                self.steps += len(change.seen) // 8
+                self.changes[-1][key].seen.update(change.seen)
 
     def _block(self, node):
         if node.scoped:
@@ -1001,11 +1024,12 @@ class Flow:
             for key, value in state.items():
                 change = changes[key]
                 depth = depths.get(id(change.place))
-                if depth is None and value is not None and value != change.old:
+                lasting = depth is not None and steady(value)
+                if not lasting and value is not None and value != change.old:
                     _, _, known, _ = fields.get(key, (None, None, change.old, None))
                     value = joined([known, value])
                     fields[key] = change.place, change.name, value, change.old
-                if depth is None or value is None or not steady(value):
+                if not lasting or value is None:
                     continue
                 old = kept.get((depth, key[1]))
                 kept[depth, key[1]] = joined([old, value])
@@ -1024,7 +1048,8 @@ class Flow:
                 now, then = value, before
                 if isinstance(value, tuple):
                     now, then = value[0], before[0] if before else None
-                more = more or len(options(now)) > len(options(then))
+                now, then = ([o for o in options(v) if steady(o)] for v in (now, then))
+                more = more or len(now) > len(then)
             else:
                 more = True
             carried[key] = place, name, value, old
@@ -1180,6 +1205,8 @@ class Flow:
             names[name] = self._one(local, name, value)
         self._start([*scopes, names], owner)
         self.current = local
+        for name, value in names.items():
+            self.tables[name] = [o for o in options(value) if isinstance(o, Rows)]
         builds = self.apart and owner is not None and self._builds(local)
         if owner is not None and self.apart:
             given = local.given.get(None, ())
@@ -1237,6 +1264,7 @@ class Flow:
                 return
         for value in values:
             self._publish(value)
+        self._show()
         self._leaving()
 
     def _class(self, node):
@@ -1354,9 +1382,47 @@ class Flow:
             found = self.fields[item, name]
             if KEPT not in options(found):
                 return found
-            before = [self._held(leaf, name) for leaf in item.of or (item,)]
+            before = [self._seen(item, leaf, name) for leaf in item.of or (item,)]
             return joined([stripped(found), *before])
-        return joined([self._held(leaf, name) for leaf in item.of or (item,)])
+        return joined([self._seen(item, leaf, name) for leaf in item.of or (item,)])
+
+    def _seen(self, item, leaf, name):
+        """What an object holds for this function: what it was when a call passed it,
+        or what it was at any call that can come here."""
+        local, facts = item.maker, (self.known, self.facts)
+        got = item.of and local is self.current
+        if not isinstance(leaf, Object) or leaf.maker is self.current and not got:
+            return self._held(leaf, name)
+        if got:
+            key = GOT, leaf, local
+            if any(name in found.get(key, ()) for found in facts):
+                return joined([self._fact(key, name), self._others(leaf, name)])
+            return self._held(leaf, name)
+        self._look()
+        if any(name in found.get((SEEN, leaf), ()) for found in facts):
+            known = any(name in found.get(leaf, ()) for found in facts)
+            last = self._held(leaf, name) if known else self._others(leaf, name)
+            return joined([last, self._fact((SEEN, leaf), name)])
+        return self._held(leaf, name)
+
+    def _look(self):
+        if self.current is not None and not self.current.looks:
+            self.current.looks = self.again = True
+
+    def _seen_by(self, local):
+        """A function that looks at objects of others can see those made here."""
+        if local.looks:
+            self._look()
+            self._show()
+
+    def _show(self):
+        """Remember what the objects made here hold at this place."""
+        self.steps += len(self.fresh)
+        for item, name in self.fresh:
+            if not item.of and item.maker is self.current:
+                if (item, name) in self.fields:
+                    self._learn((SEEN, item), name, self.fields[item, name])
+        self.fresh = {}
 
     def _shared(self, value):
         """Remember what a field holds in an object that nobody knows."""
@@ -1389,6 +1455,7 @@ class Flow:
     def _member(self, item, name, value, alone=True, own=True):
         """Set a field. alone: the object can be no other one. own: this function does
         it, and not one that it calls."""
+        self._overwritten(name, value, own)
         if isinstance(item, Type):
             self._learn(item, name, value)
             self._learn((LOOSE, item), name, value)
@@ -1397,6 +1464,7 @@ class Flow:
         old = KEPT if item.of and not built else self._read(item, name)
         if not alone:
             value = joined([self.fields.get((item, name), old), value])
+            self._shared(stripped(value))
         self._set(item, name, value, old)
         value = stripped(value)
         single = item.of or (item,)
@@ -1404,7 +1472,8 @@ class Flow:
         kinds = [leaf if isinstance(leaf, Type) else leaf.kind for leaf in single]
         for kind in dict.fromkeys(kinds):
             self._learn(kind, name, value)
-        if item is self.own:
+        receiver = self.current and self.current.node.receiver
+        if item is self.own or receiver and item.of and item.name == receiver:
             others = not built and self._outside()
         else:
             others = item.of or item.maker is not self.current
@@ -1486,6 +1555,24 @@ class Flow:
                         item = option.values[item][0]
                     self._publish(item, depth + 1)
 
+    def _hand(self, value, local):
+        """The function that gets these objects sees them as they are at this call."""
+        for option in options(value):
+            if not isinstance(option, Object):
+                continue
+            for leaf in option.of or (option,):
+                if not isinstance(leaf, Object):
+                    continue
+                self.steps += len(leaf.names)
+                for name in leaf.names:
+                    known = self._marked(value, name)
+                    if known is KEPT:
+                        known = self.fields.get((option, name), KEPT)
+                    if KEPT in options(known):
+                        known = stripped(known), self._seen(option, leaf, name)
+                        known = joined(known)
+                    self._learn((GOT, leaf, local), name, known)
+
     def _finish(self):
         """At the end of a function, others see what it leaves."""
         self.steps += len(self.fields)
@@ -1521,14 +1608,23 @@ class Flow:
         keys.update(dict.fromkeys(self.facts.get((DOES, local), ())))
         for parameter, name in keys:
             item = passed.get(parameter)
-            if not isinstance(item, Object):
+            several = self._several(item)
+            if not isinstance(item, (Object, Rows)) and not several:
                 continue
             value = self._fact((DOES, local), (parameter, name))
             sure = KEPT not in options(value)
             value = self._here_only(stripped(value), local, node, passed)
-            self._member(
-                item, name, self._results(value, local, node, passed), sure, own=False
-            )
+            value = self._results(value, local, node, passed)
+            for option in options(item):
+                if isinstance(option, Rows) and value is not None:
+                    found = joined([option.values.get(name), (value, node)])
+                    self._shared(found[0])
+                    self._put(option.values, name, found)
+            if isinstance(item, Object):
+                self._member(item, name, value, sure, own=False)
+            elif several and sure:
+                self.names.setdefault(name, {})[id(item)] = item
+                self._put(self.through, (id(item), name), value, KEPT)
 
     def _constructor(self, kind, count):
         """The function that a call of the class runs, if it is in this file."""
@@ -1603,6 +1699,7 @@ class Flow:
         local = self._constructor(kind, len(args))
         if local is None:
             return named
+        self._seen_by(local)
         passed = self._given(local, args, named, node)
         if not self.apart:
             return {}
@@ -1658,6 +1755,7 @@ class Flow:
     def _called(self, local, node, args, named, receiver):
         """Call a function of this file. An object that it made belongs to this call."""
         self.steps += 5
+        self._seen_by(local)
         passed = self._given(local, args, named, node)
         if receiver is not None:
             name = local.node.receiver
@@ -1706,7 +1804,13 @@ class Flow:
             for item in leaves(option) or (option,):
                 if isinstance(item, Object):
                     new = self._object(node, item.kind, item)
-                    fields = {name: self._read(item, name) for name in item.names}
+                    names = {**dict.fromkeys(item.names), **option.names}
+                    fields = {
+                        name: self._read(option, name)
+                        if (option, name) in self.fields
+                        else self._seen(option, item, name)
+                        for name in names
+                    }
                     self._begin(new, {**fields, **named})
                     item = new
                 elif isinstance(item, Type):
@@ -1719,6 +1823,9 @@ class Flow:
 
     def _changed(self):
         """A function of this file ran. It can have set fields of objects seen here."""
+        for name, found in self.names.items():
+            if self.writers.get(name, {}).keys() - {self.current}:
+                self._unmark(name, found)
         if self.looked != self.loosenings:
             waiting = [(item, name) for name in self.open for item in self.open[name]]
         else:
@@ -1808,6 +1915,7 @@ class Flow:
                     self._setting(option, target, value)
                 elif isinstance(option, (Type, Object)):
                     self._member(option, target.name, value, option is base)
+            self._remark(target, base, target.name, value)
         elif isinstance(target, Index):
             base, key = self.value(target.base), self.value(target.key)
             if isinstance(key, Lit) and isinstance(key.value, (str, int)):
@@ -1816,6 +1924,7 @@ class Flow:
                         self._store_field(option, key.value, value, target, base)
                     elif isinstance(option, (Type, Object)):
                         self._member(option, key.value, value, option is base)
+                self._remark(target, base, key.value, value)
         elif isinstance(target, Group):
             rows = [o.values for o in options(value) if isinstance(o, Seq)]
             self.steps += len(rows) * len(target.items)
@@ -1870,14 +1979,60 @@ class Flow:
 
     def _store_field(self, rows, name, value, node, base):
         """Replace a field, or add a value if base can be another object as well."""
+        self._overwritten(name, value)
+        for parameter, got in self.tables.items():
+            if any(rows is table for table in got):
+                known = joined([value, KEPT])
+                self._learn((DOES, self.current), (parameter, name), known)
         found = value, node
-        if rows is not base:
+        if rows is not base or id(rows) in self.passed:
+            # A function that has got it before can have seen what was there.
             found = joined([rows.values.get(name), found])
+            self._shared(found[0])
         self._put(rows.values, name, found)
+
+    @staticmethod
+    def _several(value):
+        return isinstance(value, Many) and any(
+            isinstance(option, (Object, Rows)) for option in value.options
+        )
+
+    def _remark(self, target, base, name, value):
+        """A field written through a name has that value when it is read through the same
+        name, whichever object that is."""
+        passed = isinstance(base, Rows) and id(base) in self.passed
+        if isinstance(target.base, Name) and (passed or self._several(base)):
+            self.names.setdefault(name, {})[id(base)] = base
+            self._put(self.through, (id(base), name), value, KEPT)
+
+    def _marked(self, base, name):
+        """What this path has written through this value, or KEPT."""
+        found = self.through.get((id(base), name), KEPT) if self.through else KEPT
+        return KEPT if found is None or KEPT in options(found) else found
+
+    def _overwritten(self, name, value, own=True):
+        """A field is written, and it can be one that another name stands for."""
+        writers = self.writers.setdefault(name, {})
+        if own and self.current not in writers:
+            writers[self.current] = None
+            self.again = True
+        self._unmark(name, self.names.get(name, ()), value)
+
+    def _unmark(self, name, found, value=None):
+        """What was written there can have changed: to this value, if it is known."""
+        self.steps += len(found)
+        for key in found:
+            known = self.through.get((key, name), KEPT)
+            if known is not KEPT:
+                now = KEPT if None in (known, value) else joined([known, value])
+                self._put(self.through, (key, name), now, KEPT)
 
     def _store_name(self, name, value, declares):
         """Replace a value. One outside this function is replaced only for the rest of it,
         because nobody knows when the function is called."""
+        if self._several(value):
+            # Another name, or a later value, can stand for another one of these.
+            value = replace(value)
         top = scope = self.scopes[-1]
         if self.rules.implicit and not declares and id(top) not in self.members:
             found = next((s for s in reversed(self.scopes) if name in s), top)
@@ -1954,6 +2109,9 @@ class Flow:
 
     def _attribute(self, node):
         base = self.receiver = self.value(node.base)
+        marked = self._marked(base, node.name)
+        if marked is not KEPT:
+            return marked
         value = merged(*(self._field(b, node.name, node) for b in options(base)))
         if isinstance(value, Many) and isinstance(base, Many) and base.picked:
             return replace(value, picked=True)
@@ -1978,7 +2136,7 @@ class Flow:
             value = self._read(base, name)
             known = len(base.of) == 1 and isinstance(base.of[0], Object)
             here = KEPT not in options(self.fields.get((base, name), KEPT))
-            if not base.of or known or here:
+            if base.maker is self.current and not base.of or known or here:
                 return value
             return self._shared(value)
         if isinstance(base, Lit) and isinstance(base.value, str):
@@ -1987,6 +2145,10 @@ class Flow:
 
     def _index(self, node):
         base, key = self.value(node.base), self.value(node.key)
+        if isinstance(key, Lit) and isinstance(key.value, (str, int)):
+            marked = self._marked(base, key.value)
+            if marked is not KEPT:
+                return marked
         found = []
         for option in options(base):
             for wanted in options(key) or (None,):
@@ -2108,6 +2270,7 @@ class Flow:
         if self._parent(node.func):
             return self._inherited(node)
         func, receiver = self.value(node.func), None
+        holder = self.receiver if isinstance(node.func, Attr) else None
         if isinstance(node.func, Attr) or self.rules.implicit:
             receiver = self.receiver if leaves(self.receiver) else None
         args = [self.value(arg) for arg in node.args]
@@ -2137,6 +2300,11 @@ class Flow:
             else:
                 results.append(self._apply(option, node, args, named, places))
         self.picking = outer
+        if self.through and not isinstance(func, Local):
+            # Several functions, or one that nobody knows, can change what they get.
+            gone = {id(value) for value in (holder, *args, *named.values())}
+            for name, found in self.names.items():
+                self._unmark(name, gone.intersection(found))
         for value, item in [
             *zip(args, node.args, strict=True),
             *((named[name], places[name]) for name in named),
@@ -2257,7 +2425,8 @@ class Flow:
         for option in options(value):
             if isinstance(option, (Rows, Seq)):
                 option.places[id(node)] = node
-        self._publish(value)
+                self.passed[id(option)] = option
+        self._hand(value, local)
         self.steps += 2 + 2 * len(options(value))
         known = local.given.setdefault(name, {})
         for option in options(value):
