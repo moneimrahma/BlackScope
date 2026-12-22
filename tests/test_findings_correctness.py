@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from blackscope import cli, findings_store, storage
 from blackscope.findings_dedup import suspected
-from blackscope.findings_import import IGNORED, remote
+from blackscope.findings_import import IGNORED, read, remote
 from blackscope.policy import Denied
 from tests.test_findings import Findings
 from tests.test_findings_matching import Imported, native, result, sarif
@@ -391,6 +391,109 @@ class Matching(Imported):
                 first = load("Weak key", place)
                 self.assertEqual(load("Weak key", place), first)
                 self.assertNotEqual(load("Open port", place), first)
+
+    def test_a_message_id_is_looked_up_where_sarif_says(self):
+        def load(rule=None, tool=None, packs=(), at=None):
+            """Give the text of m in the rule, the tool and each extension."""
+
+            def strings(text):
+                return {"m": {"text": text}} if text else {}
+
+            entry = {"ruleId": "rule-a", "message": {"id": "m"}}
+            if at:
+                entry["rule"] = {"toolComponent": {"name": at}}
+            document = sarif([entry])
+            part = document["runs"][0]["tool"]
+            part["driver"]["globalMessageStrings"] = strings(tool)
+            home = {"id": "rule-a", "messageStrings": strings(rule)}
+            part["driver"]["rules"] = [] if at else [home]
+            part["extensions"] = [
+                {"name": name, "globalMessageStrings": strings(text)}
+                | ({"rules": [home]} if name == at else {})
+                for name, text in packs
+            ]
+            return self.load(document)[0]
+
+        a, b, other = ("a", "In a"), ("b", "In b"), ("b", "Changed")
+        for name, one, same, changed in (
+            (
+                "rule first",
+                {"rule": "One", "tool": "Two", "packs": (a, b)},
+                {"rule": "One", "tool": "Three", "packs": (other, a)},
+                {"rule": "Four", "tool": "Two", "packs": (a, b)},
+            ),
+            (
+                "then the tool",
+                {"tool": "Two", "packs": (a, b)},
+                {"tool": "Two", "packs": (other, a)},
+                {"tool": "Three", "packs": (a, b)},
+            ),
+            (
+                "or the extension it names",
+                {"tool": "Two", "packs": (a, b), "at": "a"},
+                {"tool": "Three", "packs": (other, a), "at": "a"},
+                {"tool": "Two", "packs": (("a", "New"), b), "at": "a"},
+            ),
+        ):
+            with self.subTest(name):
+                self.setUp()
+                first = load(**one)
+                self.assertEqual(load(**same), first)
+                second = load(**changed)
+                self.assert_pair(first, second, "same-message-without-location")
+
+    def test_a_malformed_value_is_refused_or_read(self):
+        """Put a wrong value everywhere a result, its rule or a list can hold one."""
+        wrong = (None, 7, "x", [None], {"x": None})
+
+        def attempt(document):
+            try:
+                read(json.dumps(document).encode())
+            except Denied as error:
+                self.assertIn("Nothing imported", str(error))
+
+        def replaced(value, wanted):
+            """Yield copies of one nested value with each part replaced."""
+            yield wanted
+            if isinstance(value, dict):
+                for name, part in value.items():
+                    for copy in replaced(part, wanted):
+                        yield value | {name: copy}
+            elif isinstance(value, list) and value:
+                for copy in replaced(value[0], wanted):
+                    yield [copy, *value[1:]]
+
+        tried = 0
+        for path, one, _ in sarif_values("result"):
+            if path[-1] in ("properties", "text", "markdown"):
+                continue
+            for value in wrong:
+                for part in replaced(one, value):
+                    if isinstance(part, dict):
+                        tried += 1
+                        with self.subTest(".".join(path), value=value):
+                            attempt(scan((words() | part, "xab")))
+        found = {"message": {"id": "m"}, "ruleIndex": 0, "taxa": [{"index": 0}]}
+        found |= {"webRequest": {"index": 0}, "graphTraversals": [{"runGraphIndex": 0}]}
+        found["locations"] = [
+            {
+                "physicalLocation": {
+                    "artifactLocation": {"index": 0},
+                    "address": {"index": 0},
+                },
+                "logicalLocations": [{"index": 0, "parentIndex": 0}],
+            }
+        ]
+        document = scan((found, "ab"))
+        driver = document["runs"][0]["tool"]["driver"]
+        driver["globalMessageStrings"] = {"m": {"text": "x"}}
+        driver["rules"] = [{"id": "r", "messageStrings": {"m": {"text": "x"}}}]
+        for value in wrong:
+            for run in replaced(document["runs"][0], value):
+                tried += 1
+                with self.subTest(run=run):
+                    attempt(document | {"runs": [run]})
+        self.assertGreater(tried, 5000)
 
     def test_rules_that_share_an_id_are_told_apart(self):
         def load(index, *titles):

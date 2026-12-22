@@ -423,9 +423,9 @@ class Rules:
             self.parts.append((extension, _rules(extension, place, ignored)))
 
     def _part(self, reference):
-        """Return the rules of the referenced component, or None if it is not listed."""
+        """Return the referenced component and its rules, or None if it is not listed."""
         if reference is None:
-            return self.parts[0][1]
+            return self.parts[0]
         if not isinstance(reference, dict):
             return None
         index = reference.get("index", -1)
@@ -439,7 +439,16 @@ class Rules:
             if name in reference:
                 found = [part for part in found if part[0].get(name) == reference[name]]
         named = index != -1 or "guid" in reference or "name" in reference
-        return found[0][1] if named and len(found) == 1 else None
+        return found[0] if named and len(found) == 1 else None
+
+    def texts(self, pointer, metadata):
+        """Return the tables a message ID of this result is looked up in, in order."""
+        part = self._part(pointer.get("toolComponent"))
+        tables = (
+            metadata and metadata["texts"],
+            part and part[0].get("globalMessageStrings"),
+        )
+        return [table for table in tables if isinstance(table, dict)]
 
     def find(self, result, pointer):
         """Return the rule ID, its metadata and whether other rules share the ID.
@@ -450,7 +459,8 @@ class Rules:
         if rule_id is None:
             rule_id = pointer.get("id")
         reference = pointer.get("toolComponent")
-        rules = self._part(reference)
+        part = self._part(reference)
+        rules = part and part[1]
         index = pointer.get("index", -1)
         if index == -1 and reference is None:
             index = result.get("ruleIndex", -1)
@@ -475,7 +485,7 @@ class Rules:
 
     @staticmethod
     def _listed(rules, rule_id):
-        names = {rule_id, str(rule_id).rpartition("/")[0]}
+        names = rule_id, str(rule_id).rpartition("/")[0]
         return any(rule["id"] in names for rule in rules or ())
 
     @staticmethod
@@ -656,7 +666,7 @@ class Seen:
     """What was met while one value was read: entries used instead of positions,
     whether a remote address was left out, and whether something was not found."""
 
-    def __init__(self, where=None, texts=None):
+    def __init__(self, where=None, texts=()):
         self.where, self.texts = where, texts
         self.entries, self.unsure, self.lost = [], False, False
 
@@ -680,6 +690,8 @@ class Listed:
         tool, taxonomies = run["tool"], run.get("taxonomies")
         self.driver, self.extensions = tool["driver"], tool.get("extensions") or []
         self.taxonomies = taxonomies if isinstance(taxonomies, list) else []
+        texts = self.driver.get("globalMessageStrings")
+        self.texts = [texts] if isinstance(texts, dict) else []
 
     def once(self, key, read, kind=None):
         """Sum up what read returns. None if there is nothing or it loops."""
@@ -688,7 +700,7 @@ class Listed:
             value = read() if self.depth < MAX_DEPTH else None
             if value:
                 self.depth += 1
-                seen = Seen()
+                seen = Seen(texts=self.texts)
                 value = _kept(self.walk(_kept(value), kind, seen))
                 if (value or seen.entries) and not seen.lost:
                     self.known[key] = self.digest(value, seen)
@@ -762,16 +774,11 @@ class Listed:
         return copy
 
     def text(self, name, texts):
-        """Find the text a message names in its rule, then in the tool."""
-
-        def read():
-            parts = (self.driver, *self.extensions)
-            found = [texts, *(part.get("globalMessageStrings") for part in parts)]
-            return [
-                part[name] for part in found if isinstance(part, dict) and name in part
-            ]
-
-        return self.once(("text", id(texts), name), read) if type(name) is str else None
+        """Find the text a message names in the first table that has it."""
+        for table in texts:
+            if type(name) is str and name in table:
+                return self.once(("text", id(table), name), lambda: [table[name]])
+        return None
 
     def component(self, reference, seen, *lists):
         """Compare a tool component by name. Its position moves between scans."""
@@ -839,7 +846,8 @@ def _only(value, *names):
 
 def _linked(result):
     """True if something in the result refers to a location by its ID."""
-    places = [*result.get("locations", []), *(result.get("relatedLocations") or [])]
+    places, related = result.get("locations", []), result.get("relatedLocations")
+    places = places + related if isinstance(related, list) else places
     return "](" in result.get("message", {}).get("text", "") or any(
         isinstance(place, dict) and place.get("relationships") for place in places
     )
@@ -948,10 +956,12 @@ def _result(item, result, rules, listed, ignored):
     component = logical[0] if logical else place["uri"] if place else None
     if place:
         unsure = unsure or place.pop("uncertain")
+    fingerprints = _fingerprints(item, result, "fingerprints")
+    partial = _fingerprints(item, result, "partialFingerprints")
     detail, unsure_detail = None, False
     if place is None:
         rule_text = metadata if shared else None
-        seen = Seen(item.where, (metadata or {}).get("texts"))
+        seen = Seen(item.where, rules.texts(pointer, metadata))
         seen.lost = shared and metadata is None
         detail, unsure_detail = _detail(result, rule_id, rule_text, listed, seen)
     return {
@@ -966,8 +976,8 @@ def _result(item, result, rules, listed, ignored):
         "remediation": metadata["help"] if metadata else "",
         "evidence": evidence,
         "claims": claims,
-        "fingerprints": _fingerprints(item, result, "fingerprints"),
-        "partial_fingerprints": _fingerprints(item, result, "partialFingerprints"),
+        "fingerprints": fingerprints,
+        "partial_fingerprints": partial,
         "rule_uncertain": unsure_rule or unnamed,
         "place_uncertain": bool(
             unsure
