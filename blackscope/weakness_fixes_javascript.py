@@ -221,6 +221,10 @@ SOURCES = {
         "jose, jwtVerify",
         "https://github.com/panva/jose/blob/main/docs/jwt/verify/functions/jwtVerify.md",
     ),
+    "jose-claims": (
+        "jose, options of jwtVerify",
+        "https://github.com/panva/jose/blob/main/docs/jwt/verify/interfaces/JWTVerifyOptions.md",
+    ),
     "jsonwebtoken": (
         "jsonwebtoken",
         "https://github.com/auth0/node-jsonwebtoken",
@@ -786,13 +790,14 @@ if (rows.length === 0) return res.status(404).json({ error: 'Not found' });""",
     },
     "verify-token": {
         "jsonwebtoken": fix(
-            "Replace decode with verify and name the algorithm. A wrong token throws an error. Answer it with 401.",
+            "Replace decode with verify and name the algorithm. A wrong token throws an error. Answer it with 401. verify checks the end date only if the token has one, so refuse tokens without it.",
             """\
 const claims = jwt.verify(token, process.env.JWT_KEY, {
   algorithms: ['HS256'],
   issuer: 'https://www.example.com',
   audience: 'https://www.example.com',
-});""",
+});
+if (!claims.exp) throw new Error('The token has no end date');""",
             "jsonwebtoken",
         ),
         "jose": fix(
@@ -803,15 +808,23 @@ const { payload } = await jwtVerify(token, key, {
   algorithms: ['HS256'],
   issuer: 'https://www.example.com',
   audience: 'https://www.example.com',
+  requiredClaims: ['exp'],
 });""",
             "jose",
+            "jose-claims",
         ),
         "hono": fix(
-            "Use the jwt middleware or verify, not decode. The algorithm must be named.",
+            "Use the jwt middleware or verify, not decode. The algorithm must be named. The end date is checked only if the token has one, so refuse tokens without it.",
             """\
 import { jwt } from 'hono/jwt';
 
-app.use('/api/*', (c, next) => jwt({ secret: process.env.JWT_KEY, alg: 'HS256' })(c, next));""",
+const site = 'https://www.example.com';
+app.use('/api/*', (c, next) =>
+  jwt({ secret: process.env.JWT_KEY, alg: 'HS256', verification: { iss: site, aud: site } })(c, next));
+app.use('/api/*', async (c, next) => {
+  if (!c.get('jwtPayload')?.exp) return c.json({ error: 'Sign in first' }, 401);
+  await next();
+});""",
             "hono-jwt",
         ),
         "supabase": fix(
@@ -827,8 +840,14 @@ const userId = data?.claims?.sub;""",
 import { jwtVerify } from 'jose';
 
 const key = new TextEncoder().encode(process.env.JWT_KEY);
-const { payload } = await jwtVerify(token, key, { algorithms: ['HS256'] });""",
+const { payload } = await jwtVerify(token, key, {
+  algorithms: ['HS256'],
+  issuer: 'https://www.example.com',
+  audience: 'https://www.example.com',
+  requiredClaims: ['exp'],
+});""",
             "jose",
+            "jose-claims",
         ),
     },
     "verify-webhook": {

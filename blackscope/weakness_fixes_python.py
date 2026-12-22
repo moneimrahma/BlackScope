@@ -30,6 +30,7 @@ SOURCES = {
         "Psycopg 3, parameters",
         "https://www.psycopg.org/psycopg3/docs/basic/params.html",
     ),
+    "psycopg2": ("Psycopg 2, usage", "https://www.psycopg.org/docs/usage.html"),
     "asyncpg": (
         "asyncpg, usage",
         "https://magicstack.github.io/asyncpg/current/usage.html",
@@ -198,6 +199,26 @@ rows = connection.execute(
 ).fetchall()
 """,
             "psycopg",
+        ),
+        "psycopg2": fix(
+            "Write %s without quotes and give the values as the second argument of execute. Do not use the % operator, format or an f-string.",
+            """\
+with connection.cursor() as cursor:
+    cursor.execute(
+        "SELECT id, title FROM notes WHERE owner_id = %s AND title = %s", (user_id, title)
+    )
+    rows = cursor.fetchall()
+""",
+            "psycopg2",
+        ),
+        "asyncpg": fix(
+            "Write $1, $2 and so on, and give each value as a further argument, not as a list.",
+            """\
+rows = await connection.fetch(
+    "SELECT id, title FROM notes WHERE owner_id = $1 AND title = $2", user_id, title
+)
+""",
+            "asyncpg",
         ),
         "sqlite3": fix(
             "Write ? and give the values as the second argument. A single value needs a comma: (title,).",
