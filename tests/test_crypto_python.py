@@ -408,6 +408,7 @@ class Scopes(unittest.TestCase):
         found, entries, hints, _ = scan(
             """
             import ssl
+            from cryptography.hazmat.primitives.asymmetric import ec
             def start(game, words):
                 game.minimum_version = 3
                 game.maximum_version = "TLSv1"
@@ -415,10 +416,12 @@ class Scopes(unittest.TestCase):
                 game.set_groups("fictional")
                 game.set_ciphers("caesar")
                 game.set_ciphers(words)
+                game.minimum_version = ec.SECP256R1()
+                ssl.SSLContext(ec.SECP256R1())
             """
         )
         self.assertEqual((found, entries), ([], []))
-        self.assertEqual([h["kind"] for h in hints], ["import"])
+        self.assertEqual({h["kind"] for h in hints}, {"import"})
 
     def test_a_key_of_a_written_type_is_followed(self):
         self.assertEqual(
@@ -530,6 +533,31 @@ use(rsa.generate_private_key(65537, 2048))
                         )
                     ],
                 )
+
+    def test_every_name_that_getattr_gets_counts(self):
+        self.assertEqual(
+            self.told(
+                """
+                import hashlib
+                for kind in ("md5", "sha1"):
+                    getattr(hashlib, kind)()
+                getattr(hashlib, {"a": "md5", "b": "sha1"}[key])()
+                class Tool: new = hashlib.md5
+                class Other: new = hashlib.sha1
+                getattr(Tool if key else Other, "new")()
+                """
+            ),
+            (
+                [(4, "MD5"), (4, "SHA-1"), (5, "unknown"), (8, "MD5"), (8, "SHA-1")],
+                [],
+            ),
+        )
+
+    def test_many_names_on_other_objects_are_no_problem(self):
+        names = [f"n{i}" for i in range(400)]
+        code = f"import hashlib\nfor name in {names}:\n getattr(BASE, name)()\n"
+        self.assertIsNone(scan(code.replace("BASE", "other"))[3])
+        self.assertEqual(scan(code.replace("BASE", "hashlib"))[3], "too-complex")
 
     def test_every_entry_of_a_loop_is_named(self):
         self.assertEqual(

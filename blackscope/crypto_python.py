@@ -4,6 +4,7 @@ import ast
 import re
 import warnings
 from bisect import bisect_left
+from dataclasses import replace
 
 from . import crypto_catalog as catalog
 from .crypto_analysis import BROKEN, DEFAULT, LOADED_KEY, PROGRAM, Analysis
@@ -23,6 +24,7 @@ from .crypto_flow import (
     Index,
     Join,
     Lit,
+    Many,
     Name,
     Other,
     Ref,
@@ -36,6 +38,7 @@ from .crypto_flow import (
     bound,
     fixed,
     key,
+    merged,
     options,
     result,
 )
@@ -382,6 +385,8 @@ def takes_hash(algorithm, *places):
 def _tls(asked, values):
     """Protocol versions that a call or setting names."""
     for name in asked.names(values):
+        if not name.startswith(("TLS", "SSL")):
+            continue
         if catalog.ALGORITHMS[name][0]:
             asked.report(name)
         else:
@@ -710,11 +715,18 @@ def _oqs(purpose):
 
 
 def _getattr(asked):
-    found = []
+    names, found, flow = asked.value(1), [], asked.flow
     for base in options(asked.value(0)):
-        for text in asked.texts(asked.value(1)):
-            found.append(asked.flow._field(base, text, asked.node))
-    return next((value for value in found if value is not None), None)
+        if isinstance(base, Ref) and flow.rules.library(base.name):
+            flow.cut(names)
+        for name in options(names):
+            if isinstance(name, Lit) and isinstance(name.value, str):
+                flow.mentioned.pop(id(name), None)
+                found.append(flow._field(base, name.value, asked.node))
+    value = merged(*found)
+    if isinstance(value, Many) and isinstance(names, Many) and names.picked:
+        return replace(value, picked=True)
+    return value
 
 
 def _entries(asked):
