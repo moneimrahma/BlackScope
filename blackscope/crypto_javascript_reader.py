@@ -249,11 +249,12 @@ class Reader:
             self.i += 2
             value = self.assign(end)
             return self.set(target, value, declares=True)
-        names = []
+        names, braces = [], False
         while self.i < end and what[self.i] not in (STRING, ";"):
             word = what[self.i]
             if word == "{":
                 names += self.imported(self.i + 1, self.match[self.i])
+                braces = True
             elif word == "*" and what[self.i + 1] == "as":
                 names.append((what[self.i + 2], ""))
                 self.i += 2
@@ -266,7 +267,7 @@ class Reader:
         self.i += 1
         if what[self.i] in ("with", "assert") and what[self.i + 1] == "{":
             self.i = self.skip(self.i + 1)
-        if module is None or types:
+        if module is None or types or braces and not names:
             return None
         if not names:
             return Import(*place, "import of " + module, module, module)

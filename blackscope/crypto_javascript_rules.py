@@ -18,7 +18,18 @@ from .crypto_catalog import (
     WEAK_HASHES,
     Named,
 )
-from .crypto_flow import Lit, Local, Ref, Rows, Rules, Seq, Thing, options
+from .crypto_flow import (
+    Lit,
+    Local,
+    Many,
+    Ref,
+    Rows,
+    Rules,
+    Seq,
+    Thing,
+    merged,
+    options,
+)
 
 OTHER_NAME = "The code names an algorithm that BlackScope does not know."
 BY_KEY = "The call accepts every algorithm that fits the key, because none is named."
@@ -28,6 +39,7 @@ FALCON = "Falcon, whose NIST standard is not final."
 MODP = {"1": 768, "2": 1024, "5": 1536, "14": 2048, "15": 3072, "16": 4096}
 MODP |= {"17": 6144, "18": 8192}
 NODE_KEY, WEB_KEY = "crypto.KeyObject", "crypto.CryptoKey"
+MAX_PARTS = 50
 SECRET, BYTES = "crypto.Secret", "bytes"
 PEM = re.compile(r"\s*-----BEGIN (RSA|EC|DSA|DH) (?:PRIVATE KEY|PUBLIC KEY|PARAMETERS)")
 OPENSSL = re.compile(r"\s*(?:\S*/)?openssl(?:\.exe)?(?:\s|$)")
@@ -1170,7 +1182,7 @@ def split(asked):
     marks = asked.texts(asked.value(0))
     if isinstance(asked.owner, Lit) and marks and marks[0]:
         parts = asked.owner.value.split(marks[0])
-        return Seq([Lit(part) for part in parts[:50]])
+        return Seq([Lit(part) for part in parts[:MAX_PARTS]])
     return None
 
 
@@ -1184,6 +1196,28 @@ def assigned(asked):
     return Rows(values)
 
 
+def new_map(asked):
+    """new Map([[name, value], ...])."""
+    rows = {}
+    for option in options(asked.value(0)):
+        for part in option.values[:MAX_PARTS] if isinstance(option, Seq) else ():
+            if isinstance(part, Seq) and len(part.values) == 2:
+                name, value = part.values
+                if isinstance(name, Lit) and isinstance(name.value, str):
+                    rows[name.value] = value, asked.node
+    return Thing("Map", data={"rows": rows})
+
+
+def from_map(asked):
+    """map.get(name). An unknown name can give every value."""
+    rows = asked.owner.data["rows"] if isinstance(asked.owner, Thing) else {}
+    names = asked.texts(asked.value(0))
+    if names:
+        return merged(*(rows[name][0] for name in names if name in rows))
+    value = merged(*(value for value, _ in rows.values()))
+    return replace(value, picked=True) if isinstance(value, Many) else value
+
+
 def entries(kind):
     """Object.values(table) and Object.keys(table)."""
 
@@ -1191,7 +1225,7 @@ def entries(kind):
         found = []
         for option in options(asked.value(0)):
             if isinstance(option, Rows):
-                for name, (value, _) in [*option.values.items()][:50]:
+                for name, (value, _) in [*option.values.items()][:MAX_PARTS]:
                     parts = {"values": value, "keys": Lit(name)}
                     found.append(parts.get(kind) or Seq([Lit(name), value]))
         return Seq(found)
@@ -1523,6 +1557,8 @@ CALLS = Calls(
         "text.trim": text_method(str.strip),
         "text.toString": text_method(str),
         "text.split": split,
+        "Map": new_map,
+        "Map.get": from_map,
         "TextEncoder": lambda asked: Thing("TextEncoder"),
         "TextEncoder.encode": lambda asked: Thing(BYTES),
         "Buffer.from": lambda asked: Thing(BYTES),
@@ -1920,7 +1956,7 @@ BUILTINS = {
     **dict.fromkeys(("window", "globalThis", "self", "global"), "global"),
     **{name: name for name in ("require", "import", "Object", "Array", "Set", "Bun")},
     **{name: name for name in ("process", "String", "structuredClone")},
-    **{name: name for name in ("TextEncoder", "Buffer")},
+    **{name: name for name in ("TextEncoder", "Buffer", "Map")},
     **{name: name for name in CALLS if name.startswith("_") and name.isidentifier()},
     "crypto": "crypto",
     # Types say what a parameter is.

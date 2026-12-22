@@ -86,13 +86,14 @@ FOUND = (
         createHash(NAME);
         createHash(Old.Fast);
         createHash(settings.hash.name.toLowerCase());
-        createHash(`md${5}`);
+        createHash(`md${5}`); createHash("\\x73ha\\u0031");
         createCipheriv(`des-ede3-${"cbc"}`, key, iv);
         """,
         "5 SHA-1 O unknown",
         "6 MD5 O unknown",
         "7 MD4 O unknown",
         "8 MD5 O unknown",
+        "8 SHA-1 O unknown",
         "9 3DES O key-exchange-or-encryption",
     ),
     (
@@ -159,7 +160,11 @@ FOUND = (
         generateKeyPairSync(kind, {});
         const TABLE = { a: "md5", b: "sha256" };
         createHash(TABLE[choice]);
+        const names = new Map([["a", "sha1"], ["b", "sha256"]]);
+        createHash(names.get(choice)); createHash(names.get("a"));
         """,
+        "10 unknown ? unknown",
+        "10 SHA-1 O unknown",
         "3 unknown ? unknown",
         "4 unknown ? unknown",
         "5 unknown ? key-exchange-or-encryption",
@@ -950,6 +955,29 @@ class Hints(unittest.TestCase):
         )
         self.assertEqual(self.kinds('import React from "react";'), [])
         self.assertEqual(self.kinds('import type { JWK } from "jose";'), [])
+        self.assertEqual(self.kinds('import { type JWK } from "jose";'), [])
+        code = 'require("child_process").execSync("git log --grep openssl");'
+        self.assertEqual(self.kinds(code), [])
+
+    def test_the_hash_of_a_padding_is_not_unused(self):
+        code = """
+            import { publicEncrypt } from "crypto";
+            publicEncrypt({ key: pem, oaepHash: "sha1" }, data);
+            """
+        entries, hints, _ = scan(code)
+        self.assertEqual([shown(e)[:7] for e in entries], ["2 RSA Q"])
+        self.assertEqual(hints, [])
+
+    def test_a_row_that_nothing_reads_is_a_hint(self):
+        code = """
+            import { createHash } from "crypto";
+            const TABLE = {
+              legacy: "sha1",
+              now: "sha256",
+            };
+            createHash(TABLE.now);
+            """
+        self.assertEqual(self.kinds(code), [(3, "SHA-1", "unused-name")])
 
 
 class Damaged(unittest.TestCase):
