@@ -418,6 +418,26 @@ class Store {
         )
         self.assertEqual(entries, [])
 
+    def test_application_code_with_names_like_tests(self):
+        web = """package shop; import org.springframework.web.bind.annotation.*; import java.io.*;
+@RestController class TestPlanController { TestPlanStore store;
+  @GetMapping("/a") Object a(@RequestParam String q) throws Exception { return store.read(q); } }
+"""
+        store = """package shop; import java.io.*;
+class TestPlanStore { Object read(String name) throws Exception {
+  return new FileInputStream("/data/" + name); } }
+"""
+        names = "TestPlanController.java", "TestPlanStore.java"
+        for folder, count in (
+            ("src/main/java/shop/", 1),
+            ("app/src/main/java/shop/test/", 1),
+            ("src/test/java/shop/", 0),
+            ("tests/app/src/main/java/shop/", 0),
+        ):
+            files = {folder + n: t for n, t in zip(names, (web, store), strict=True)}
+            entries = [e for e in found(files) if not e["test_code"]]
+            self.assertEqual(len(entries), count, folder)
+
     def test_broken_and_odd_code_is_read(self):
         for text in (
             "class A { void x() { a.b(",
