@@ -13,7 +13,14 @@ def main():
     log, target, *arguments = sys.argv[1:]
     output = os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
 
-    def note(event, _):
+    started = []
+
+    def note(event, args):
+        if event == "os.posix_spawn" and started == [args[0]]:
+            started.clear()  # Newer Python reports the same subprocess twice.
+            return
+        if event == "subprocess.Popen":
+            started[:] = [args[0]]
         if event in STARTED or event.startswith("pty."):
             os.write(output, b"process\n")
         elif event in CONNECTED:

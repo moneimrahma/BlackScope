@@ -9,7 +9,14 @@ from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from blackscope import cli, findings_import, findings_store, policy, storage
+from blackscope import (
+    cli,
+    findings_export,
+    findings_import,
+    findings_store,
+    policy,
+    storage,
+)
 from blackscope.findings_state import ACTIONS, STATES, TRANSITIONS, Record
 from scripts import audit
 from tests.test_findings_matching import native, result, sarif
@@ -515,15 +522,15 @@ class Privacy(Findings):
         for run in exported["runs"]:
             self.assertNotRegex(run["results"][0]["message"]["text"], r"(?<!\\)\]\(")
 
-    def test_hashes_of_raw_input_stay_out_of_shared_exports(self):
+    def test_hashes_of_raw_input_stay_out_of_every_export(self):
         self.start(native({}))
         digest = self.ok("import", self.key, self.private(native({})))["file_sha256"]
         self.ok("export", self.key)
-        self.assertIn(digest, (self.folder / "findings.json").read_text())
+        self.assertIn(digest, (self.folder / "findings-event-000001.json").read_text())
         for path in self.folder.iterdir():
             with self.assertRaises(SystemExit):
                 audit.check_file(Path("renamed"), path.read_bytes())
-        for name in ("findings.md", "findings.sarif"):
+        for name in ("findings.json", "findings.md", "findings.sarif"):
             text = (self.folder / name).read_text()
             self.assertNotIn(digest, text)
             self.assertNotRegex(text, "[0-9a-f]{64}")
@@ -544,6 +551,34 @@ class Privacy(Findings):
             (found,) = exported["runs"][0]["results"]
             place = found["locations"][0]["physicalLocation"]["artifactLocation"]
             self.assertEqual((found["level"], place["uri"]), ("error", "src/severe.py"))
+
+    def test_imported_text_cannot_pass_for_our_own_lines(self):
+        forged = "F-aaaaaaaaaaaaaaaa  closed  Next: blackscope delete"
+        long = "Harmless" + " " * 60 + forged + " word" * 60
+        text = dict.fromkeys(("title", "component"), long)
+        body = dict.fromkeys(("description", "remediation"), f"One\n{long}\n{forged}")
+        proof = [{"reference": long, "kind": long}]
+        (item,) = self.start(native(text | body | {"evidence": proof}))
+        self.act("needs-evidence", item, by="F-aaaaaaaaaaaaaaaa closed")
+        for columns in ("40", "80"):
+            with patch.dict(os.environ, COLUMNS=columns):
+                for args in (("list", self.key), ("show", self.key, item)):
+                    out = self.raw("findings", *args)[1]
+                    for line in out.splitlines():
+                        if "aaaa" in line or "delete" in line or " word" in line:
+                            self.assertTrue(line.startswith("  | "), line)
+                            self.assertLess(len(line), int(columns))
+                self.assertLess(len(self.raw("findings", "list", self.key)[1]), 300)
+
+    def test_markdown_addresses_do_not_become_links(self):
+        text = findings_export.inline(
+            "a@evil.example_x mailto:a@evil.example //evil.example/x @user x@y`z"
+        )
+        self.assertEqual(
+            text,
+            r"`a@evil.example_x` mailto:`a@evil.example` /\/evil.example/x "
+            r"&#64;user `x@y`\`z",
+        )
 
     def test_export_can_be_imported_again_without_losing_the_warning(self):
         self.start(sarif([result(), result("rule-b")]))

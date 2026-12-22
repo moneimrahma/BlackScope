@@ -325,19 +325,6 @@ COMMANDS = {
 }
 
 
-USES_PERMISSION = (
-    "validate",
-    "assess",
-    "collect",
-    "review",
-    "report",
-    "compare",
-    "explain",
-    "approve",
-    "findings",
-)
-
-
 def arguments(name, command):
     add = command.add_argument
     if name not in ("doctor", "rehearse", "init"):
@@ -576,10 +563,6 @@ def execute(args):
     if args.command in ("status", "doctor", "recover"):
         return args.run(args) or 0
     with recovery.activity(create=args.command in ("init", "rehearse")):
-        if args.command in USES_PERMISSION:
-            for key in (getattr(args, "id", None), getattr(args, "after", None)):
-                if key is not None:
-                    recovery.require_no_pending_withdrawal(key)
         return args.run(args) or 0
 
 
