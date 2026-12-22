@@ -142,7 +142,7 @@ that either machine was clean, or who made the build. Nothing is signed.
 | --- | --- |
 | Ubuntu 24.04, Python 3.12 to 3.15 | Full test suite, run on every change |
 | Ubuntu 26.04, Python 3.14, OpenSSL 3.5 | Full test suite, run on every change |
-| Ubuntu 24.04, Ubuntu 26.04 and Debian 13 containers | The commands in this guide as written, except the three blocks that need a commit, a hash, another person's file or a second computer |
+| Ubuntu 24.04, Ubuntu 26.04 and Debian 13 containers | The commands in this guide as written, except the two blocks that need a hash or a file from someone else |
 | Fedora 43 container | Offline install and the fictional example |
 | ARM processors, macOS, Windows, WSL | Not supported. The installer refuses anything but Linux on x86-64. WSL was not tried. |
 
