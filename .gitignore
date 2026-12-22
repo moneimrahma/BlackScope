@@ -2,6 +2,9 @@
 evidence.json
 receipt.json
 approval.json
+comparison.json
+attempt.json
+revoked.json
 report.json
 report.md
 education.md

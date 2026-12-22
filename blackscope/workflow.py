@@ -17,7 +17,7 @@ from .collection import collect
 from .policy import authorize, digest, exact, now, require, stamp, timestamp
 from .reporting import markdown, outline
 from .reviewer import check_findings
-from .storage import LIMIT, load, regular, save, workspace
+from .storage import LIMIT, RETIRED, load, regular, require_absent, save, workspace
 
 ATTESTATIONS = (
     "founder_notified",
@@ -27,9 +27,18 @@ ATTESTATIONS = (
 )
 
 
-def pair(first, value, second, other):
+def revalidate(*contexts):
+    for context in contexts:
+        require(
+            validate(context["assessment_id"])[1] == context, "Authorization changed"
+        )
+
+
+def pair(first, value, second, other, *, contexts=()):
+    revalidate(*contexts)
     save(first, value)
     try:
+        revalidate(*contexts)
         save(second, other)
     except BaseException:
         first.unlink()
@@ -42,13 +51,17 @@ def grant_id(record):
     return digest({"https_grant": record["reference"]})[:32]
 
 
-def initialize(authorization=None, *, live=False):
+def initialize(authorization=None, *, live=False, delete_by=None):
     require(not live or authorization is not None)
     current = now()
     record = (
         demo(current) if authorization is None else load(authorization, canonical=False)
     )
     source = "https" if live else ("synthetic" if authorization is None else "operator")
+    if delete_by is not None:
+        require(source == "synthetic", "Custom deadline requires --demo")
+        require(current < timestamp(delete_by) <= timestamp(record["expires"]))
+        record["expires"] = delete_by
     return begin(record, source, current)
 
 
@@ -95,7 +108,16 @@ def begin(record, source, current):
 
 def validate(key):
     folder = workspace(key)
-    require(not os.path.lexists(folder / "revoked.json"), "Authorization revoked")
+    require_absent(folder / RETIRED, "Assessment retired")
+    require_absent(folder / "revoked.json", "Authorization revoked")
+    context = _stored_context(folder, key)
+    check_grant(context["authorization"], now(), context["source"])
+    require_absent(folder / RETIRED, "Assessment retired")
+    require_absent(folder / "revoked.json", "Authorization revoked")
+    return folder, context
+
+
+def _stored_context(folder, key):
     context = load(folder / "authorization.json")
     require(type(context) is dict)
     source = context.get("source")
@@ -113,10 +135,9 @@ def validate(key):
     else:
         exact(context, fields)
     require(context["assessment_id"] == key)
-    check_grant(context["authorization"], now(), source)
     if source in ("https", "lab"):
         require(key == grant_id(context["authorization"]), "HTTPS grant mismatch")
-    return folder, context
+    return context
 
 
 def revoke(key):
@@ -133,11 +154,7 @@ def assess(key, snapshot=None):
         (snapshot is None) == (context["source"] == "synthetic"),
         "Use the built-in fixture only for demo assessments; otherwise supply a snapshot",
     )
-    data = (
-        synthetic()
-        if snapshot is None
-        else load(snapshot, private=False, canonical=False)
-    )
+    data = synthetic() if snapshot is None else load(snapshot, canonical=False)
     controls = facts(data, context["authorization"])
     metadata = {"declarations": declarations(data)} if "declarations" in data else {}
     record_evidence(folder, context, data["asset"], controls, **metadata)
@@ -168,11 +185,16 @@ def _capture(key, source, *, confirmed=False, hardened=None):
         "authorization_sha256": digest(context),
         "started": stamp(now()),
     }
-    save(folder / "attempt.json", attempt)
+    started = timestamp(attempt["started"])
+    require(timestamp(context["opened"]) <= started <= now())
+    check_grant(record, started, source)
 
     def current():
-        require(validate(key)[1] == context, "Authorization changed during collection")
+        revalidate(context)
 
+    current()
+    save(folder / "attempt.json", attempt)
+    current()
     if source == "https":
         controls, transport = collect(record, current)
     else:
@@ -192,27 +214,60 @@ def _capture(key, source, *, confirmed=False, hardened=None):
 
 
 def record_evidence(folder, context, asset, controls, **metadata):
-    current = now()
-    check_grant(context["authorization"], current, context["source"])
     evidence = {
         "assessment_id": context["assessment_id"],
         "asset": asset,
-        "timestamp": stamp(current),
+        "timestamp": stamp(now()),
         "source": context["source"],
         "authorization_sha256": digest(context),
         "controls": controls,
         **metadata,
     }
+    check_observation(folder, context, evidence)
     pair(
         folder / "evidence.json",
         evidence,
         folder / "receipt.json",
         {"sha256": digest(evidence)},
+        contexts=(context,),
     )
+
+
+def check_observation(folder, context, evidence):
+    observed = timestamp(evidence["timestamp"])
+    require(
+        timestamp(context.get("opened", evidence["timestamp"])) <= observed <= now()
+    )
+    check_grant(context["authorization"], observed, context["source"])
+    if context["source"] in ("https", "lab"):
+        attempt = load(folder / "attempt.json")
+        exact(attempt, ("assessment_id", "authorization_sha256", "started"))
+        require(
+            attempt["assessment_id"] == context["assessment_id"]
+            and evidence["resource"] == context["authorization"]["resource"]
+            and digest(attempt) == evidence["attempt_sha256"]
+            and attempt["authorization_sha256"] == digest(context)
+            and timestamp(context["opened"])
+            <= timestamp(attempt["started"])
+            <= observed
+        )
+        transport = evidence["transport"]
+        exact(transport, ("protocol", "certificate_expires"))
+        require(
+            transport["protocol"] in ("TLSv1.2", "TLSv1.3")
+            and timestamp(transport["certificate_expires"]) > observed
+        )
 
 
 def review(key, *, mock=False):
     folder, context = validate(key)
+    result = _checked_result(folder, context, mock=mock)
+    revalidate(context)
+    return folder, context, result
+
+
+def _checked_result(folder, context, *, mock=False):
+    key = context["assessment_id"]
     evidence = load(folder / "evidence.json")
     live = context["source"] in ("https", "lab")
     exact(
@@ -239,29 +294,7 @@ def review(key, *, mock=False):
         and evidence["source"] == context["source"],
         "Evidence integrity check failed",
     )
-    observed = timestamp(evidence["timestamp"])
-    require(
-        timestamp(context.get("opened", evidence["timestamp"])) <= observed <= now()
-    )
-    check_grant(context["authorization"], observed, context["source"])
-    if live:
-        attempt = load(folder / "attempt.json")
-        exact(attempt, ("assessment_id", "authorization_sha256", "started"))
-        require(
-            attempt["assessment_id"] == key
-            and evidence["resource"] == context["authorization"]["resource"]
-            and digest(attempt) == evidence["attempt_sha256"]
-            and attempt["authorization_sha256"] == digest(context)
-            and timestamp(context["opened"])
-            <= timestamp(attempt["started"])
-            <= observed
-        )
-        transport = evidence["transport"]
-        exact(transport, ("protocol", "certificate_expires"))
-        require(
-            transport["protocol"] in ("TLSv1.2", "TLSv1.3")
-            and timestamp(transport["certificate_expires"]) > observed
-        )
+    check_observation(folder, context, evidence)
     facts(
         {"asset": evidence["asset"], "controls": evidence["controls"]},
         context["authorization"],
@@ -272,7 +305,7 @@ def review(key, *, mock=False):
         require(evidence["declarations"] == declarations(evidence))
     result = report(deepcopy(evidence), mock=mock)
     check_findings(context, evidence, result)
-    return folder, context, result
+    return result
 
 
 def comparison(first, second):
@@ -334,9 +367,17 @@ def compare(before, after):
 
 
 def write_report(key):
-    folder, _, result = review(key)
-    pair(folder / "report.json", result, folder / "report.md", markdown(result))
-    return digest(result)
+    folder, context, result = review(key)
+    fingerprint = digest(result)
+    pair(
+        folder / "report.json",
+        result,
+        folder / "report.md",
+        markdown(result),
+        contexts=(context,),
+    )
+    revalidate(context)
+    return fingerprint
 
 
 def reviewed_report(key, fingerprint):
@@ -351,6 +392,7 @@ def reviewed_report(key, fingerprint):
     )
     with regular(folder / "report.md", private=True) as stream:
         require(stream.read(LIMIT + 1) == markdown(result).encode(), "Report changed")
+    revalidate(context)
     return folder, context, result
 
 
@@ -376,21 +418,24 @@ def approve(key, rule, fingerprint, *, after=None, after_sha256=None, **attestat
             changes["controls"][rule]["status"] == "indicator now present",
             "No supporting follow-up observation",
         )
-    require(validate(key)[1] == context, "Authorization changed during review")
+    contexts = [context]
+    simulated = context["source"] in ("synthetic", "lab")
     approved_at = now()
     check_grant(context["authorization"], approved_at, context["source"])
     approval = {
         "finding": finding,
         "report_sha256": fingerprint,
         **attestations,
-        "remediation_status": "operator-confirmed-closed",
+        "source": context["source"],
+        "simulated": simulated,
+        "remediation_status": "simulated-closure"
+        if simulated
+        else "operator-confirmed-closed",
         "verification": "observation",
         "timestamp": stamp(approved_at),
     }
-    if context["source"] == "lab":
-        approval.update(simulated=True, remediation_status="simulated-closure")
     if after is not None:
-        require(validate(after)[1] == follow_up[1], "Follow-up authorization changed")
+        contexts.append(follow_up[1])
         check_grant(
             follow_up[1]["authorization"],
             approved_at,
@@ -403,8 +448,9 @@ def approve(key, rule, fingerprint, *, after=None, after_sha256=None, **attestat
         folder / "education.md",
         outline(
             rule,
-            synthetic=context["source"] in ("synthetic", "lab"),
+            synthetic=simulated,
             live=context["source"] in ("https", "lab"),
             improved=after is not None,
         ),
+        contexts=contexts,
     )

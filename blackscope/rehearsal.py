@@ -16,8 +16,10 @@ from .policy import Denied, now, require, stamp
 
 
 @contextmanager
-def _channel(hardened):
+def _channel(hardened, *, lifecycle=False):
     require(type(hardened) is bool)
+    require(type(lifecycle) is bool and (not lifecycle or hardened))
+    profile = "hardened" if hardened else "initial"
     require(
         sys.platform == "linux" and os.uname().machine == "x86_64",
         "Lab requires Linux x86-64 with seccomp",
@@ -81,7 +83,7 @@ def _channel(hardened):
                         str(Path(__file__).with_name("_workshop.py")),
                         str(server.fileno()),
                         *map(str, files),
-                        "hardened" if hardened else "initial",
+                        "lifecycle" if lifecycle else profile,
                     ],
                     pass_fds=(server.fileno(), *files),
                     **isolated,
@@ -138,7 +140,8 @@ def run(*, approve_outline):
         ids.append(key)
         if not hardened:
             time.sleep(1)
-    changes = workflow.compare(*ids)
+    before, after = (workflow.review(key) for key in ids)
+    changes = workflow.comparison(before, after)
     if approve_outline:
         workflow.approve(
             ids[0],
@@ -148,4 +151,5 @@ def run(*, approve_outline):
             after_sha256=hashes[1],
             **dict.fromkeys(workflow.ATTESTATIONS, True),
         )
+        workflow.revalidate(before[1], after[1])
     return changes

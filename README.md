@@ -11,12 +11,14 @@ credentials, GPU or API key required.
 | **Offline · default** | Evaluate typed operator observations or run a synthetic assessment. No network. |
 | **Rehearsal · local only** | Run a fictional application twice over isolated HTTPS, compare private reports and optionally simulate consent. No listener, DNS or public network. |
 | **HTTPS · opt-in** | With separate authorization, make one verified HTTPS GET to exactly `/` or `/.well-known/security.txt`. Observe TLS, certificate expiry, browser and cookie attributes or public contact and policy markers. |
-| **Experimental · advice** | `review --mock` tests an inert interpreter. `explain --provider exchange` supports a manual, structured file exchange only. No model calls. |
-| **Unsupported** | Discovery, redirects, crawling, authenticated requests, active vulnerability tests, model transport and automatic publication. |
+| **Experimental · advice** | Inert `review --mock`, manual `explain --provider exchange`, or [explicitly consented local selection](docs/prompt-injection-defenses.md#optional-local-selection) over a private Unix socket. No generated prose. |
+| **Unsupported** | Discovery, redirects, crawling, authenticated requests, active vulnerability tests, remote inference and automatic publication. |
 
-This is a development build, tested with **isolated synthetic data**,
-not real organizations. See the [benchmark and its limits](docs/benchmark.md).
-Configuration indicators are not verified vulnerabilities.
+This is a [development candidate](CHANGELOG.md), tested with **isolated
+synthetic data**, not real organizations. [Workshop member tests](docs/rehearsal.md#member-conformance)
+check only the fictional app's behavior. Neither those tests nor the
+[benchmark](docs/benchmark.md) demonstrate vulnerability discovery.
+No LLM is bundled or verified.
 
 ## Try it
 
@@ -33,7 +35,9 @@ python -m pip check
 blackscope --help
 ```
 
-Installation fetches the pinned build backend and linter. See [Contributing](CONTRIBUTING.md).
+Installation fetches the pinned build backend and linter. Keep private files
+outside the checkout. For offline preflight and verified wheel and source
+builds from a reviewed commit, see [Contributing](CONTRIBUTING.md).
 
 ### Run the isolated application
 
@@ -83,6 +87,11 @@ Use `blackscope explain "$id" --provider exchange --rule hsts` to inspect
 the minimal request locally. Nothing is sent. See the [exchange contract](docs/prompt-injection-defenses.md).
 For a second demo, [compare two synthetic snapshots](docs/assessment-workflow.md#compare-two-snapshots).
 
+Run `blackscope retention "$id"` privately to see the managed filenames and
+deletion deadline. **Nothing is automatically deleted.** Follow the
+[manual deletion procedure](docs/assessment-workflow.md#private-retention)
+for each sealed demo, rehearsal, offline or HTTPS ID. This is not secure erasure.
+
 ### Simulate separate consent
 
 Read the report first. **Only for the built-in demo**, simulate notification,
@@ -94,7 +103,8 @@ blackscope approve "$id" --rule hsts --report-sha256 "$fingerprint" \
 cat "$folder/education.md"
 ```
 
-This produces a **local draft**, not a public post. For a non-demo review,
+This produces a **local draft**, not a public post. New demo and rehearsal
+receipts label consent and closure as simulated. For an operator or HTTPS review,
 never attest to a step that did not happen. Authorization to review is not
 permission to publish. Follow the [private workflow](docs/assessment-workflow.md).
 
@@ -104,7 +114,7 @@ The [collection guide](docs/https.md) explains the explicit authorization
 contract, one-attempt limit and network safeguards. Neither `--demo` nor
 `--authorization` can enable HTTPS. A failed attempt never falls back to HTTP,
 ignores certificate errors or follows a link. Use `blackscope revoke "$id"`
-to block further operations on a local assessment.
+to block further review and collection on a local assessment.
 
 ## How it works
 
@@ -113,7 +123,8 @@ to block further operations on a local assessment.
 | Authorize | Check exact assets, exclusions, activity, time window and status. |
 | Assess | Validate an offline snapshot or collect narrowly scoped metadata. Discard response text and cookie values. |
 | Review | Bind per-assessment evidence to authorization and check hashes before reporting. |
-| Explain | Generate private JSON and Markdown from a single set of observations. |
+| Explain | Optionally select fixed advisory text without changing evidence or reports. |
+| Report | Generate private JSON and Markdown from a single set of observations. |
 | Disclose | Require separate human attestations for one observation and render only fixed educational copy. |
 
 Records stay under `~/.blackscope/<id>/`. HTTPS mode exposes the requested

@@ -1,10 +1,12 @@
 import errno
+import io
 import os
 import socket
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -83,13 +85,131 @@ class Exercise(unittest.TestCase):
         self.assertEqual(changes["controls"]["frame_restricted"]["status"], "unknown")
         folder = storage.workspace(before)
         approval = storage.load(folder / "approval.json")
+        self.assertEqual(approval["source"], "lab")
         self.assertIs(approval["simulated"], True)
+        self.assertEqual(approval["remediation_status"], "simulated-closure")
         self.assertEqual(approval["after"], after)
         self.assertIn("Synthetic exercise", (folder / "education.md").read_text())
         self.assertFalse((storage.workspace(after) / "education.md").exists())
         (folder / "attempt.json").write_bytes(policy.encode({}))
         with self.assertRaises(policy.Denied):
             workflow.compare(before, after)
+
+    def test_withdrawal_after_draft_withholds_comparison_and_paths(self):
+        for follow_up in (False, True):
+            out, err = io.StringIO(), io.StringIO()
+            withdrawn = []
+
+            def withdraw(path, value):
+                storage.save(path, value)
+                if path.name == "education.md":
+                    approval = storage.load(path.parent / "approval.json")
+                    key = approval["after"] if follow_up else path.parent.name
+                    workflow.revoke(key)
+                    withdrawn.append(key)
+
+            with (
+                self.subTest(follow_up=follow_up),
+                patch.object(workflow, "save", side_effect=withdraw),
+                redirect_stdout(out),
+                redirect_stderr(err),
+            ):
+                code = cli.main(["rehearse", "--approve-synthetic-outline"])
+                self.assertEqual(len(withdrawn), 1)
+                self.assertEqual(code, 2)
+                self.assertEqual(out.getvalue(), "")
+                self.assertEqual(err.getvalue(), "Denied: Authorization revoked\n")
+
+    def test_certificate_must_outlast_recording_second(self):
+        at = policy.now()
+        controls = {
+            "https": True,
+            "certificate_valid": True,
+            "tls_modern": True,
+            "hsts": False,
+            "csp": False,
+            "frame_protection": False,
+            "referrer_policy": False,
+        }
+        for seconds in (-1, 0, 1):
+            transport = {
+                "protocol": "TLSv1.3",
+                "certificate_expires": policy.stamp(at + timedelta(seconds=seconds)),
+            }
+            with (
+                self.subTest(seconds=seconds),
+                patch.object(workflow, "now", return_value=at),
+                patch.object(
+                    rehearsal, "observe", return_value=(controls, transport)
+                ) as observe,
+            ):
+                key = workflow.begin(
+                    workflow.lab_grant(at, "lab-" + uuid4().hex), "lab", at
+                )
+                folder = storage.workspace(key)
+                if seconds > 0:
+                    workflow._capture(key, "lab", hardened=False)
+                    self.assertEqual(workflow.review(key)[2]["transport"], transport)
+                else:
+                    with self.assertRaises(policy.Denied):
+                        workflow._capture(key, "lab", hardened=False)
+                    for name in ("evidence.json", "receipt.json"):
+                        self.assertFalse((folder / name).exists())
+                    self.assertTrue((folder / "attempt.json").exists())
+                    with self.assertRaises(FileExistsError):
+                        workflow._capture(key, "lab", hardened=False)
+                observe.assert_called_once()
+
+    def test_withdrawal_at_attempt_stops_observation(self):
+        key = self.start()
+
+        def withdraw(path, value):
+            storage.save(path, value)
+            if path.name == "attempt.json":
+                workflow.revoke(key)
+
+        with (
+            patch.object(workflow, "save", side_effect=withdraw),
+            patch.object(rehearsal, "observe") as observe,
+            self.assertRaises(policy.Denied),
+        ):
+            workflow._capture(key, "lab", hardened=False)
+        observe.assert_not_called()
+        self.assertTrue((storage.workspace(key) / "attempt.json").exists())
+
+    def test_invalid_attempt_second_denied_even_if_clock_recovers(self):
+        opened = policy.now()
+        validate = workflow.validate
+        for source in ("lab", "https"):
+            for offset in (-1, 86400):
+                with self.subTest(source=source, offset=offset):
+                    grant = workflow.lab_grant(opened, "lab-" + uuid4().hex)
+                    if source == "https":
+                        grant["activities"] = ["public-https-metadata"]
+                        grant["starts"] = policy.stamp(opened - timedelta(minutes=1))
+                    key = workflow.begin(grant, source, opened)
+                    started = opened + timedelta(seconds=offset)
+
+                    def jump(key):
+                        clock.return_value = opened
+                        result = validate(key)
+                        clock.return_value = started
+                        return result
+
+                    with (
+                        patch.object(workflow, "now", return_value=opened) as clock,
+                        patch.object(workflow, "validate", side_effect=jump),
+                        patch.object(rehearsal, "observe") as observe,
+                        patch.object(workflow, "collect") as collect,
+                        self.assertRaises(policy.Denied),
+                    ):
+                        if source == "lab":
+                            workflow._capture(key, source, hardened=False)
+                        else:
+                            workflow.collect_once(key, confirmed=True)
+                    observe.assert_not_called()
+                    collect.assert_not_called()
+                    self.assertFalse((storage.workspace(key) / "attempt.json").exists())
 
     def test_no_implicit_consent(self):
         changes = rehearsal.run(approve_outline=False)

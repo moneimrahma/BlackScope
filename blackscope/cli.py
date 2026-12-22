@@ -1,9 +1,9 @@
 import argparse
 import sys
 
-from . import workflow
+from . import retention, workflow
 from .advisory import explain
-from .policy import Denied, encode
+from .policy import Denied, encode, require
 
 
 class Parser(argparse.ArgumentParser):
@@ -29,6 +29,11 @@ def parse(argv):
     )
     inputs = init.add_mutually_exclusive_group(required=True)
     inputs.add_argument("--demo", action="store_true", help="synthetic example only")
+    init.add_argument(
+        "--delete-by",
+        action="append",
+        help="shorten demo expiry (UTC YYYY-MM-DDTHH:MM:SSZ); manual deletion only",
+    )
     inputs.add_argument("--authorization", metavar="FILE", help="private 0600 JSON")
     inputs.add_argument(
         "--live-authorization",
@@ -37,14 +42,16 @@ def parse(argv):
     )
     for name, help_text in (
         ("validate", "check authorization"),
+        ("retention", "inspect one private assessment inventory and deadline"),
+        ("delete", "unlink one reviewed assessment inventory; not secure erasure"),
         ("assess", "record controls once"),
         ("collect", "make one authorized public HTTPS request"),
-        ("revoke", "block further operations on this assessment"),
+        ("revoke", "block further use but allow private housekeeping"),
         ("review", "show private structured observations"),
         ("compare", "compare two authorized snapshots in chronological order"),
         (
             "explain",
-            "manual file exchange; keep request private: it reveals a rule, a negative observation and choices. No provider calls.",
+            "Manual exchange accepts any recorded negative observation and sends nothing. Local selection requires a negative hardening recommendation and separate permission.",
         ),
         ("report", "write private JSON and Markdown once"),
         ("approve", "record human attestation and save one local educational draft"),
@@ -53,10 +60,27 @@ def parse(argv):
             name, help=help_text, description=help_text, allow_abbrev=False
         )
         command.add_argument("id", help="private assessment ID from init")
+        if name == "delete":
+            command.add_argument(
+                "--confirm-delete", metavar="ID", action="append", required=True
+            )
+            command.add_argument("--inventory-sha256", action="append", required=True)
         if name == "compare":
             command.add_argument("after", help="later assessment ID")
         if name == "explain":
-            command.add_argument("--provider", choices=["exchange"], required=True)
+            command.add_argument(
+                "--provider", choices=["exchange", "local"], required=True
+            )
+            command.add_argument(
+                "--confirm-local",
+                action="store_true",
+                help=(
+                    "attest you have separate permission to send one rule, negative "
+                    "observation and choices to the offline service at "
+                    "~/.blackscope-inference/chat.sock; a private grant alone "
+                    "does not give that permission"
+                ),
+            )
             command.add_argument("--rule", required=True)
             command.add_argument(
                 "--response",
@@ -122,10 +146,27 @@ def main(argv=None):
                         file=sys.stderr,
                     )
             case "init":
+                if args.delete_by is not None:
+                    require(args.demo and len(args.delete_by) == 1)
                 if args.live_authorization is not None:
                     print(workflow.initialize(args.live_authorization, live=True))
                 else:
-                    print(workflow.initialize(args.authorization))
+                    print(
+                        workflow.initialize(
+                            args.authorization,
+                            delete_by=args.delete_by[0] if args.delete_by else None,
+                        )
+                    )
+            case "retention":
+                print(encode(retention.inspect(args.id)).decode(), end="")
+            case "delete":
+                require(len(args.confirm_delete) == len(args.inventory_sha256) == 1)
+                retention.delete(
+                    args.id, args.confirm_delete[0], args.inventory_sha256[0]
+                )
+                print(
+                    "Assessment records unlinked. Retired ID retained. Not secure erasure."
+                )
             case "validate":
                 _, context = workflow.validate(args.id)
                 print(
@@ -149,10 +190,29 @@ def main(argv=None):
             case "compare":
                 print(encode(workflow.compare(args.id, args.after)).decode(), end="")
             case "explain":
-                result = workflow.review(args.id)[2]
-                print(
-                    encode(explain(result, args.rule, args.response)).decode(), end=""
-                )
+                _, context, result = workflow.review(args.id)
+
+                def current():
+                    require(
+                        workflow.validate(args.id)[1] == context,
+                        "Authorization changed during explanation",
+                    )
+
+                if args.provider == "local":
+                    from .interpretation import interpret
+
+                    if args.response is not None:
+                        raise Denied("Response files require manual exchange")
+                    advice = interpret(
+                        result, args.rule, consent=args.confirm_local, current=current
+                    )
+                else:
+                    if args.confirm_local:
+                        raise Denied("Local consent requires the local provider")
+                    advice = explain(result, args.rule, args.response)
+                output = encode(advice).decode()
+                current()
+                print(output, end="")
             case "review":
                 result = workflow.review(args.id, mock=args.mock)[2]
                 print(result["summary"], result["limitations"], file=sys.stderr)

@@ -14,8 +14,10 @@ and refuses existing outputs. Do not put the home under version control, in a
 synced folder or on a shared mount. A marker check cannot identify every VCS setup.
 
 **Limits:** only the [lab application worker](rehearsal.md) is sandboxed.
-No general CLI sandbox, encryption, file locking, immutable ledger or signature
-verification. A compromised account, malicious Python module, concurrent
+No general CLI sandbox, encryption, immutable ledger or signature
+verification. Private inventory and deletion take an exclusive advisory
+directory lock against cooperating saves, not a lock across whole workflows.
+Use one operator and one command at a time. A compromised account, malicious Python module, concurrent
 filesystem substitution or administrator can bypass local safeguards. Receipts
 detect inconsistency, not an attacker rewriting the entire store. Local records
 cannot prove identity, ongoing consent or the accuracy of observations.
@@ -28,6 +30,11 @@ request and evidence creation. A concurrent revocation cannot undo in-flight
 I/O. Public IP classification does not prove ownership or exclude private
 routing, interception or a malicious public server. Use independent egress
 controls. See the [collection boundary](https.md).
+
+**Local advice:** separately confirming [local selection](prompt-injection-defenses.md#optional-local-selection)
+allows a minimal request to a same-user Unix socket. Peer ownership does not
+authenticate service code. Independently ensure the service is offline and
+does not retain requests. No backend is launched or sandboxed by the client.
 
 **Failure handling:** reject unknown data rather than silently accepting partial
 results. Pair rollback handles ordinary second-write errors, not power loss,
