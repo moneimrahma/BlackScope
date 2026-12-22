@@ -158,7 +158,7 @@ class Records(Code):
             self.assertTrue(held["identified"])
 
     def test_a_killed_scan_can_always_be_settled(self):
-        for stop in range(1, 40):
+        for stop in range(1, 80):
             for path in sorted(self.root.rglob("*"), reverse=True):
                 path.unlink() if path.is_file() else path.rmdir()
             done = subprocess.run(

@@ -6,6 +6,7 @@
 | Look up a command, exit code or recovery step | [Command line](cli.md) |
 | Review your own answers offline, compare, share one lesson, delete | [Private assessment workflow](assessment-workflow.md) |
 | Review findings that somebody else prepared | [Findings](findings.md) |
+| Find cryptography in your code that is outdated or that a quantum computer would break | [Cryptography scan](crypto-scan.md) |
 | Make one permitted HTTPS request | [HTTPS metadata](https.md), then the [pilot checklist](pilot.md) |
 | Check a GitHub repository instead of a local directory | [GitHub](github.md) |
 | Look for other weaknesses with an installed scanner | [Other weaknesses](general-check.md) |
