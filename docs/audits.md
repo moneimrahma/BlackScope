@@ -20,7 +20,7 @@ python3.12 -I scripts/offline_checks.py "$tools"
 
 For disconnected use, supply an already staged archive directory to the last command. The helper validates embedded archive and executable SHA-256 pins, copies only named binaries and committed HEAD blobs into temporary storage, rejects symlinks, submodules and repository Gitleaks overrides, and uses a clean environment and separate network namespaces for each tool. No scanner output beyond status. A nonzero result can mean a finding **or** infrastructure failure; investigate privately. Never fall back to networked scanning. Namespace isolation is not filesystem sandboxing. No history, uncommitted changes, ignored/untracked content, remote action metadata, or guarantee of comprehensive coverage. Gitleaks uses built-in patterns; zizmor explicitly targets the single checks workflow. Keep the existing workflow inventory gate and extend the scanner when that inventory changes.
 
-This is opt-in, not a required CI gate. Run only on a reviewed committed head. The two subprocess call sites in this helper use fixed system executables and no shell, with scanner binaries verified by hash. Ruff S603 exceptions cover this helper and the separate [rehearsal supervisor](rehearsal.md). Confirm runner namespaces and review scanner inventory before making this mandatory.
+CI runs the same helper on every change. Run it yourself only on a reviewed committed head. The two subprocess call sites in this helper use fixed system executables and no shell, with scanner binaries verified by hash. Ruff S603 exceptions cover this helper and the separate [rehearsal supervisor](rehearsal.md).
 
 ## Third-party notes
 
