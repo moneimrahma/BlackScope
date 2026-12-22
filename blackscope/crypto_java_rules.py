@@ -595,8 +595,7 @@ def named_spec(asked):
 
 def sized_spec(index):
     def rule(asked):
-        size = whole(asked.value(index))
-        asked.read(asked.value(index))
+        size = asked.number(asked.value(index))
         data = {"key_bits": size, "unsure": asked.unsure}
         return Thing(SPEC, data=data if size else {})
 
@@ -1324,7 +1323,7 @@ def _parsed(asked):
 
 def sized_key(algorithm, kind, purpose=None):
     def rule(asked):
-        use = asked.report(algorithm, purpose, key_bits=whole(asked.value(0)))
+        use = asked.report(algorithm, purpose, key_bits=asked.number(asked.value(0)))
         return Thing(kind, algorithm, (use,))
 
     return rule

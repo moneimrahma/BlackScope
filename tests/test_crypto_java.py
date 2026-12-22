@@ -1164,7 +1164,8 @@ class Rulings(Case):
 
     def test_builder_says_that_the_object_is_not_known(self):
         code = (
-            "import java.security.*;\nimport java.security.spec.*;\nclass A {\n"
+            "import java.security.*;\nimport java.security.spec.*;\n"
+            "import com.nimbusds.jose.jwk.gen.*;\nclass A {\n"
             "static class Plan { int bits; Plan(Builder x) { bits = x.bits; }\n"
             "static class Builder { int bits; "
             "Builder bits(int b) { bits = b; return this; } "
@@ -1181,10 +1182,11 @@ class Rulings(Case):
         for values, body, expected, noted in (
             (rsa, use, {"key_bits": 1024}, True),
             (rsa, rsa_spec, {"key_bits": 1024}, True),
+            (rsa, "new RSAKeyGenerator(now.bits);", {"key_bits": 1024}, True),
             (curves, ec_spec, {"curve": "P-256"}, True),
             (rsa, use + "g.initialize(4096);", {"key_bits": 4096}, False),
         ):
-            entry = scan(code % (*values, body))[0][0]
+            entry = scan(code % (*values, body))[0][-1]
             self.assertEqual(entry["parameters"], expected, body)
             note = "another object of the same class" in (entry["note"] or "")
             self.assertEqual(note, noted, body)
@@ -1236,6 +1238,21 @@ class Rulings(Case):
         entries, _, _ = scan(code)
         self.assertIn("SHA-2", [e["algorithm"] for e in entries])
         self.assertNotIn("unknown", [e["algorithm"] for e in entries])
+
+    def test_smallest_of_two_sizes(self):
+        for body in (
+            "new RSAKeyGenerator(b ? 3072 : 1024);",
+            "new RSAKeyGenerator(b ? 1024 : 3072);",
+            'KeyPairGenerator.getInstance("RSA")'
+            ".initialize(new RSAKeyGenParameterSpec(b ? 3072 : 1024, e));",
+        ):
+            code = (
+                "import java.security.*;\nimport java.security.spec.*;\n"
+                "import com.nimbusds.jose.jwk.gen.*;\n"
+                f"class A {{ void f(boolean b) throws Exception {{ {body} }} }}"
+            )
+            entries, _, _ = scan(code)
+            self.assertEqual([e["parameters"] for e in entries], [{"key_bits": 1024}])
 
     def test_too_many_key_settings(self):
         start = 'var g = KeyPairGenerator.getInstance("RSA"); '
