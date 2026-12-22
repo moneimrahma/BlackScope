@@ -2,7 +2,8 @@
 
 One rule of the contract can hold different mistakes, such as a cookie without its
 marks and a missing check against cross-site requests. Each gets its own advice here,
-chosen by the CWE number. The fix for a framework or library is in weakness_fixes.
+chosen by the CWE number. The fixes for frameworks and libraries are in
+weakness_fixes_javascript, weakness_fixes_python and weakness_fixes_others.
 Every source was opened and read on the date in CHECKED. Read it again before that date
 is changed.
 """
@@ -17,7 +18,7 @@ CWE = "https://cwe.mitre.org/data/definitions/"
 OWASP = "https://cheatsheetseries.owasp.org/cheatsheets/"
 MDN = "https://developer.mozilla.org/en-US/docs/Web/"
 GITHUB = "https://docs.github.com/en/"
-# id: (title, address). The sources of single frameworks are in weakness_fixes.
+# id: (title, address). Sources of single libraries stand beside their fixes.
 SOURCES = {
     "cwe-89": ("CWE-89, SQL injection", CWE + "89.html"),
     "cwe-943": ("CWE-943, injection into a data query", CWE + "943.html"),
@@ -104,6 +105,19 @@ SOURCES = {
     "github-target": (
         "GitHub Actions, using pull_request_target",
         GITHUB + "actions/reference/security/securely-using-pull_request_target",
+    ),
+    "github-webhooks": (
+        "GitHub, validating webhooks",
+        "https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries",
+    ),
+    "stripe-webhooks": ("Stripe, webhooks", "https://docs.stripe.com/webhooks"),
+    "stripe-signature": (
+        "Stripe, webhook signature",
+        "https://docs.stripe.com/webhooks/signature",
+    ),
+    "mongodb-operators": (
+        "MongoDB, query operators",
+        "https://www.mongodb.com/docs/manual/reference/mql/query-predicates/",
     ),
 }
 
@@ -232,7 +246,7 @@ ADVICE = {
         "Accept only plain values in database filters",
         "The app puts what a visitor sends into a database filter without checking that it is a plain value.",
         "A stranger could send a condition in place of a value, for example one that is always true, and so sign in without a password or read the records of others.",
-        "Check that each value has the type you expect, such as text or a number, before it goes into the filter. Build the filter field by field, and never use the whole body of the request as the filter.",
+        "Check that each value has the type you expect, such as text or a number, before it goes into the filter. Build the filter field by field, and never use the whole body of the request as the filter. If the library takes the filter as text, do not put input into this text.",
         "List the fields that a visitor may filter by, and the type of each.",
         (
             "Check the same for updates: an update document from a visitor can carry operators too.",
@@ -521,8 +535,8 @@ ADVICE = {
     "close-cross-origin": Advice(
         "unsafe-cookie-or-cors",
         (942,),
-        HIGH,
-        "Another website can read the answers with the session of your visitor.",
+        MEDIUM,
+        "A signed-in person must open a page of the stranger, and the browser must send the cookie there.",
         "Allow only your own sites to read answers with cookies",
         "Every website may send requests with the session of your visitor and read the answers.",
         "If a signed-in person opens a page of a stranger, that page could read their data from your app and act for them.",
@@ -608,6 +622,7 @@ ADVICE = {
         (
             "Give the token only the rights it needs, with permissions at the top of the workflow.",
             "Treat files and artifacts from a pull request as data also in workflow_run.",
+            "Do not run pull requests of strangers on a machine of your own. It can keep changes after the job.",
             "If strangers could already open pull requests, replace the secrets that this workflow could read.",
         ),
         "Open a pull request from a fork with a second account of your own: the tests must run, and no step may have a secret. Then check that labels, comments or releases still work.",
@@ -932,6 +947,42 @@ ADVICE = {
         "Cause an error in a test: the answer must hold only the fixed text, and the log must hold the details.",
         ("Do not swallow the error. It must be in the log.",),
         ("cwe-209",),
+    ),
+    "limit-workflow-rights": Advice(
+        "unsafe-workflow",
+        (829,),
+        LOW,
+        "It opens nothing by itself. It makes another mistake in the workflow worse.",
+        "Give the workflow only the rights it needs",
+        "The token of the workflow may change everything in the repository, although the work needs less.",
+        "Somebody who gets a step under control, for example through a changed action, could change the code or publish a release.",
+        "Give read rights to the whole workflow, and single write rights only to the job that needs them.",
+        "Go through the jobs and write down which one changes something: a label, a comment, a release.",
+        (
+            "Set the default for the whole repository to read rights too, in its settings for Actions.",
+        ),
+        "Run every job once. A job that lacks a right stops with a clear message. Add exactly that right.",
+        ("Do not go back to all rights because one job stops.",),
+        ("cwe-250", "github-secure-use"),
+    ),
+    "pin-actions": Advice(
+        "unsafe-workflow",
+        (829,),
+        LOW,
+        "The owner of the action, or somebody who takes over the account, must change it first.",
+        "Tie foreign actions to one exact version",
+        "The workflow runs an action of somebody else from a branch, so its code can change at any time.",
+        "Somebody who can write to that branch could run commands in your workflow and read the secrets it uses.",
+        "Name the full commit of the action. Then the code stays the same until you change it.",
+        "List the actions that do not come from yourself or from GitHub, and look whether each is still needed.",
+        (
+            "Let a tool such as Dependabot suggest new versions, and read the changes first.",
+        ),
+        "Run the workflow once: the log shows the commit of the action, and everything must work as before.",
+        (
+            "Do not copy a commit from a stranger's comment. Take it from the releases of the action.",
+        ),
+        ("cwe-829", "github-secure-use"),
     ),
     "forbid-foreign-frames": Advice(
         "missing-frame-or-content-rule",

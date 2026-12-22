@@ -44,8 +44,8 @@ RULES FOR THE WORK
    message to make something pass.
 10. The functions named here were checked on the dates under SOURCES. Read the
    documentation of the version that is installed before you use one.
-11. Test only on a copy that belongs to the user, with made-up data. Never try an attack on a running
-   system, and never on a system of somebody else.
+11. Test only on a copy that belongs to the user, with made-up data. Never try an attack on
+    a running system, and never on a system of somebody else.
 """
 
 DONE = """\
