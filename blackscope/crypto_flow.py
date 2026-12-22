@@ -29,7 +29,7 @@ MAX_PASSES = 40
 MAX_REPEATS = 12
 MAX_LASTS = 3
 MAX_ROUNDS = 3
-MAX_EARLY = 4
+MAX_EARLY = 6
 MAX_SCOPES = 40
 MAX_BASES = 20
 MAX_NAME = 200
@@ -1338,6 +1338,9 @@ class Flow:
             # Objects that a pass makes are new in the next one.
             for name, known in local.given.items():
                 self.steps += len(known)
+                if early:
+                    # The function has seen values that no call passes any more.
+                    self.again |= any(old and steady(i) for i, old in known.items())
                 local.given[name] = {
                     item: True if early or not steady(item) else None
                     for item, old in known.items()
