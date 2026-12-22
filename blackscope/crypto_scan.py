@@ -34,6 +34,8 @@ TEST = re.compile(
 JAVA_TEST = re.compile(
     r"(?:.*/)?(?:Test[A-Z][^/]*|[^/]*(?:Test|Tests|TestCase|IT))\.java"
 )
+# Where Maven and Gradle keep the code of the application, whatever its names say.
+JAVA_MAIN = re.compile(r"(?:^|/)src/main/(?:java|kotlin|resources)/")
 LIMITS = (
     "This scan looks at the use of cryptography only. It is not a check for other vulnerabilities.",
     "Each result is an observation by BlackScope, not a confirmed vulnerability. A person has to decide.",
@@ -47,6 +49,8 @@ LIMITS = (
 
 
 def is_test(path):
+    if main := JAVA_MAIN.search(path):
+        return bool(TEST.fullmatch(path[: main.start() + 1]))
     return bool(TEST.fullmatch(path) or JAVA_TEST.fullmatch(path))
 
 
