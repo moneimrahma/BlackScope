@@ -1034,6 +1034,7 @@
     }
   ],
   "summary": {
+    "answered": 0,
     "cryptography": 11,
     "cryptography_only": {},
     "failed": [],

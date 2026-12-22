@@ -64,7 +64,12 @@ def register(commands):
         if name == "show":
             add("--json", action="store_true", help="print the same as JSON")
             continue
-        add("index", choices=[*NAMES], help="package index: " + ", ".join(NAMES))
+        add(
+            "index",
+            type=str.lower,
+            choices=[*NAMES],
+            help="package index: " + ", ".join(NAMES),
+        )
         add(
             "--confirm-download",
             metavar="ADDRESS",

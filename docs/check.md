@@ -59,6 +59,11 @@ blackscope check DIRECTORY --confirm-permission --track FINDINGS_ID
 ```
 
 A result that is gone from the newer check is shown as not present in it, never as fixed.
+A question that you rejected there with `findings reject` is not asked again. The report
+lists it under "Answered before". If the question changes, it is asked again until you
+[reopen and reject](findings.md) that finding once more. If a file gets another result of the
+same kind, all of them are asked again, because BlackScope cannot be sure which one you
+meant. It does not notice when one of them goes and an equal one comes in the same file.
 
 ## Use it in CI
 
@@ -77,8 +82,11 @@ have the level `note` and rule names that end in `/check`.
 ## Speed and limits
 
 Files are read by several processes: as many as there are free processors, at most 8, and
-fewer if little memory is free. `--jobs NUMBER` sets it. The number changes the time, not the
-result. Ctrl-C ends all of them.
+fewer if little memory is free. `--jobs NUMBER` sets it. Ctrl-C ends all of them.
+
+The same code gives the same result, with any number of processes, as long as no part meets a
+time limit. On very large projects some do. What they still finish depends on the speed of the
+computer, so two runs can then differ in a few results.
 
 | Limit | Value |
 | --- | --- |

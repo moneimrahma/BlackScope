@@ -101,10 +101,24 @@ your code is safe: no result means that nothing known was seen in the files it r
 
 ### What was measured
 
-**The search for weaknesses other than cryptography is new and not measured yet.** Read each
-result at its place before you act on it.
+**Weaknesses of web applications.** The check at commit `e829613` read eight public projects of
+102 to 7,741 files. One AI reader looked at all 48 problems it reported outside test code:
 
-For cryptography there are two results, which belong together. Both are for commit
+| Reported problems | Right | Wrong | Unclear |
+| --- | ---: | ---: | ---: |
+| Input that reaches a redirect, a database, a request or a page: 17 | 5 | 10 | 2 |
+| Everything else, such as missing checks, private data, workflows and containers: 31 | 25 | 2 | 4 |
+
+Many of the right ones are small, such as a database port that is open in a file for
+development. The rules were improved on these same projects, so expect less from your own
+code. How much the check misses was not measured, and nobody judged the 60 questions it asked.
+Read each result at its place before you act on it.
+
+It took 0.5 seconds for the smallest project and up to two minutes for those with thousands
+of files, [with up to 1.1 GiB of memory](docs/capabilities.md#measured-time-and-memory). In one
+large project, a third of the files was too complex to finish. The report counts them.
+
+**Cryptography.** There are two results, which belong together. Both are for commit
 `5c75277`:
 
 | Tried on | Result |
