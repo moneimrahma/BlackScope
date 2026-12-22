@@ -106,9 +106,9 @@ class Following(Flow):
             self.shared.update(leaves(value))
         return value
 
-    def _member(self, item, name, value, alone=True):
+    def _member(self, item, name, value, alone=True, own=True):
         alone = alone and self.shared.isdisjoint(leaves(item))
-        super()._member(item, name, value, alone)
+        super()._member(item, name, value, alone, own)
 
     def _call(self, node):
         return visible(super()._call(node))
@@ -1212,7 +1212,9 @@ def each(asked):
         if isinstance(option, Seq):
             found += option.values
         elif isinstance(option, Rows):
-            found += [value for value, _ in option.values.values()]
+            found += [
+                asked.flow._field(option, name, asked.node) for name in option.values
+            ]
     value = merged(*found)
     if isinstance(value, Many) and isinstance(base, Many) and base.picked:
         return replace(value, picked=True)
