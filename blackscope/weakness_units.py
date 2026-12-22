@@ -450,7 +450,7 @@ class Body:
         self.repeats = set()  # what repeated() gave for calls that a test cleaned
         self.thrown = 0
         self.outward = set()
-        self.around = {}  # what functions inside see: [variables, time]
+        self.seen_inside = {}  # what functions inside see: [variables, time]
         self.ahead = {}  # the same for those above their first use
         self.exits = []  # values of the parameters where the function returns
         self.results = {True: [], False: []}
@@ -546,7 +546,7 @@ class Body:
                 self.outward.update(node.names)
             if isinstance(node, Function) and node.name:
                 self.define(node)
-                seen = self.around.pop(id(node), None)
+                seen = self.seen_inside.pop(id(node), None)
                 if seen:
                     seen[:] = {}, 0
                     self.ahead.setdefault(node.name, seen)
@@ -751,7 +751,7 @@ class Body:
                 unit.defaults[number] = union(*(self.value(call) for call in calls))
             elif default is not None:
                 unit.defaults[number] = self.value(default)
-        seen = self.around[id(node)] = [{}, 0]
+        seen = self.seen_inside[id(node)] = [{}, 0]
         self.sees(seen)
         scopes = ((self.unit, self.local, seen), *self.scopes)
         builder.waiting.append((unit, node, scopes))
