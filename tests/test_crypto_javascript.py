@@ -1263,6 +1263,19 @@ class Details(unittest.TestCase):
                 self.assertIsNone(problem)
                 self.assertEqual([e["algorithm"] for e in entries], ["MD5"])
 
+    def test_code_does_not_reach_what_a_rule_keeps(self):
+        start = 'const c = require("crypto"); c.createHash("md5"); const m = '
+        for code in (
+            "new Map(); f(m.rows); const { rows } = m;",
+            'new Map(); m.rows = 5; m.get("a");',
+            'c.createSign("sha256"); f(m.hashes, m.place);',
+            'c.createSign("sha256"); m.hashes = m.api = m.place = 5; m.sign(key);',
+        ):
+            with self.subTest(code):
+                entries, _, problem = scan(start + code)
+                self.assertIsNone(problem)
+                self.assertIn("MD5", [e["algorithm"] for e in entries])
+
     def test_a_setting_that_a_called_function_replaces_is_kept_with_its_place(self):
         start = """
         const https = require("https");
