@@ -5,6 +5,7 @@ what counts is what is left at the end.
 """
 
 import re
+from array import array
 from bisect import bisect_right
 from dataclasses import dataclass, field
 
@@ -32,6 +33,12 @@ PRIVATE = re.compile(
     r"email|contact|lead|address(?:e)?|token|secret|key|credential|session|password|private|"
     r"document|contract|medical|health|salary|passport|identity|kyc|notification|audit|log)s?"
     r"(?=[_\W]|\Z)"
+)
+# Columns that tell something about a person, whatever the name of the table is.
+PERSONAL = re.compile(
+    r"(?:\w+_)?(?:e_?mail|phone|phone_number|mobile|password|password_hash|access_token|"
+    r"refresh_token|api_key|secret|birth_?da(?:y|te)|date_of_birth|dob|ssn|iban|salary|"
+    r"passport(?:_number)?|ip_address|card_number|tax_id|diagnosis)(?:_address)?"
 )
 CLOSED, LIMITED, SIGNED, OPEN = range(4)
 WRITES = frozenset(("insert", "update", "delete", "all"))
@@ -89,6 +96,51 @@ def tokens(source, base=0):
     return found, True
 
 
+class TooMuch(Exception):
+    """The SQL of a project is too large to be judged together."""
+
+
+class Budget:
+    """What all SQL of one project may cost."""
+
+    def __init__(self, words=6_000_000, visits=5_000_000):
+        self.words, self.visits = words, visits
+
+    def spend(self, words=0, visits=0):
+        self.words -= words
+        self.visits -= visits
+        if min(self.words, self.visits) < 0:
+            raise TooMuch
+
+
+class Script:
+    """The words of one file in a small form. All files are kept until the end."""
+
+    __slots__ = ("words", "kinds", "places", "values", "starts")
+    KINDS = ("word", "name", "text", "body", "mark", "number")
+
+    def __init__(self, parts, starts):
+        self.words = "\0".join(str(word).replace("\0", " ") for word in parts)
+        self.kinds = bytes(map(self._kind, parts))
+        self.places = array("I", (word.start for word in parts))
+        self.values = {
+            i: word.value for i, word in enumerate(parts) if word.value != str(word)
+        }
+        self.starts = array("I", starts)
+
+    def _kind(self, word):
+        return self.KINDS.index(word.kind) if word.kind in self.KINDS else 0
+
+    def tokens(self):
+        if not self.kinds:
+            return []
+        rows = zip(self.words.split("\0"), self.kinds, self.places, strict=True)
+        return [
+            Token(word, self.KINDS[kind], start, self.values.get(i))
+            for i, (word, kind, start) in enumerate(rows)
+        ]
+
+
 def statements(parts):
     start = 0
     for index, word in enumerate(parts):
@@ -100,7 +152,7 @@ def statements(parts):
         yield parts[start:]
 
 
-DISABLES = re.compile(r"(?i)disable\s+row\s+level\s+security")
+DISABLES = re.compile(r"(?i)\bdisable\b")
 VISITORS = frozenset(("anon", "authenticated"))
 
 
@@ -113,6 +165,7 @@ class Table:
     dropped: bool = False
     switched_off: tuple | None = None
     policies: dict = field(default_factory=dict)
+    personal: bool = False  # a column such as email
 
 
 @dataclass(slots=True)
@@ -121,8 +174,8 @@ class Policy:
     command: str = "all"
     roles: tuple = ("public",)
     restrictive: bool = False
-    using: list | None = None
-    check: list | None = None
+    using: tuple | None = None  # (openness, whether it trusts data of the user)
+    check: tuple | None = None
 
 
 @dataclass(slots=True)
@@ -138,7 +191,9 @@ class View:
 class Database:
     """The state after every statement so far."""
 
-    def __init__(self, exposed=("public",)):
+    def __init__(self, exposed=("public",), budget=None):
+        self.budget = budget or Budget()
+        self.closed = frozenset()  # roles that get nothing from new tables
         self.exposed = frozenset(exposed)
         self.tables, self.views, self.buckets = {}, {}, []
         self.schema, self.automatic, self.loops = "public", False, False
@@ -199,7 +254,9 @@ class Database:
             return
         if "execute" in text and re.search(r"format\s*\(|\|\|", text):
             if not DISABLES.search(text):
-                self._all(secured=True)
+                for entry in self._public():
+                    if isinstance(entry, Table):
+                        entry.secured = True
             return
         inner, _ = tokens(body.value, body.start)
         for part in statements(inner):
@@ -213,13 +270,13 @@ class Database:
                     self._alter(part[index:])
                     break
 
-    def _all(self, **changes):
+    def _public(self):
+        """All tables and views that the interface shows."""
+        self.budget.spend(visits=len(self.tables) + len(self.views))
         for known in (self.tables, self.views):
             for name, entry in known.items():
                 if name.startswith("public."):
-                    for key, value in changes.items():
-                        if hasattr(entry, key):
-                            setattr(entry, key, value)
+                    yield entry
 
     def _create(self, parts):
         index = self.after(parts, 1, "or", "replace")
@@ -238,7 +295,13 @@ class Database:
             table = self.tables.get(name)
             if table is None or table.dropped:
                 if index < len(parts):
-                    self.tables[name] = Table(self.at(parts[0]), secured=self.automatic)
+                    self.tables[name] = Table(
+                        self.at(parts[0]),
+                        secured=self.automatic,
+                        personal=self._personal(parts),
+                        unread=self.closed,
+                        kept_from=self.closed,
+                    )
         elif kind == "policy":
             self._policy(parts, index)
         elif kind == "view":
@@ -251,6 +314,17 @@ class Database:
         elif kind == "event" and self.loops:
             # A trigger that secures each new table.
             self.automatic = True
+
+    @staticmethod
+    def _personal(parts):
+        """Whether a column of a new table holds something about a person."""
+        depth, first = 0, False
+        for word in parts:
+            if first and depth == 1 and PERSONAL.fullmatch(word):
+                return True
+            depth += (word == "(") - (word == ")")
+            first = word in ("(", ",")
+        return False
 
     def _policy(self, parts, index):
         if index >= len(parts):
@@ -295,9 +369,9 @@ class Database:
                     depth += (parts[index] == "(") - (parts[index] == ")")
                 inside = parts[start + 1 : index]
                 if parts[start - 1] == "using":
-                    policy.using = inside
+                    policy.using = openness(inside), _own_data(inside)
                 elif parts[start - 1] == "check":
-                    policy.check = inside
+                    policy.check = openness(inside), _own_data(inside)
             index += 1
 
     def _view(self, parts, index, stored):
@@ -334,6 +408,13 @@ class Database:
                 )
         elif kind == "table":
             self._alter_table(parts, index)
+        elif kind == "default" and "tables" in parts and "all" in parts:
+            # What new tables grant from now on.
+            roles = VISITORS & {str(t) for t in parts}
+            if "revoke" in parts:
+                self.closed |= roles
+            elif "grant" in parts:
+                self.closed -= roles
 
     def _alter_table(self, parts, index):
         index = self.after(parts, index, "if", "exists")
@@ -342,6 +423,11 @@ class Database:
         known = name in self.tables
         table = self._table(name)
         line = " ".join(map(str, parts[index:]))
+        if parts[index : index + 1] == ["add"]:
+            at = self.after(parts, index + 1, "column")
+            at = self.after(parts, at, "if", "not", "exists")
+            if at < len(parts) and PERSONAL.fullmatch(parts[at]):
+                table.personal = True
         if "enable row level security" in line:
             table.secured, table.switched_off = True, None
         elif "disable row level security" in line:
@@ -376,6 +462,7 @@ class Database:
                     break
                 index += 1
         elif kind == "schema" and index < len(parts):
+            self.budget.spend(visits=len(self.tables))
             for name, table in self.tables.items():
                 if name.startswith(f"{parts[index]}."):
                     table.dropped = True
@@ -389,6 +476,10 @@ class Database:
         # What anon was given by name stays when "public" loses its rights.
         roles = VISITORS if "public" in named and not taken else VISITORS & named
         on = parts.index("on") + 1
+        some = "(" in parts[:on]  # rights to single columns
+        if some and taken:
+            return
+        harmless = some and not any(map(PERSONAL.fullmatch, parts[:on]))
         rights = {str(t) for t in parts[:on]}
         reading = bool(rights & {"all", "select"})
         everything = "all" in rights or rights >= {
@@ -403,14 +494,14 @@ class Database:
                 entry.unread |= roles if reading else set()
                 entry.kept_from |= roles if everything else set()
             else:
+                if harmless and entry.unread == VISITORS and isinstance(entry, Table):
+                    entry.personal = False
                 entry.unread -= roles if reading else set()
                 entry.kept_from -= roles
 
         if re.search(r" on all tables in schema (?:[\w ,]*\b)?public\b", line):
-            for known in (self.tables, self.views):
-                for name, entry in known.items():
-                    if name.startswith("public."):
-                        change(entry)
+            for entry in self._public():
+                change(entry)
             return
         if parts[on] in ("function", "schema", "sequence", "all", "routine", "type"):
             return
@@ -549,7 +640,11 @@ def judged(database):
                     away = (
                         table.unread if policy.command == "select" else table.kept_from
                     )
-                    spot = _policy_spot(name, policy, guarded or away == VISITORS)
+                    if policy.command == "select" and away == VISITORS:
+                        continue
+                    spot = _policy_spot(
+                        name, policy, guarded or away == VISITORS, table.personal
+                    )
                     if spot:
                         yield policy.place[0], spot, short
     for name, view in database.views.items():
@@ -585,24 +680,28 @@ def judged(database):
             )
 
 
+def _level(terms):
+    return terms[0] if terms else OPEN
+
+
 def _readable(table):
     """Whether everyone may read all rows anyway."""
     return any(
         policy.command in ("select", "all")
-        and openness(policy.using) == OPEN
+        and _level(policy.using) == OPEN
         and not {"service_role"}.issuperset(policy.roles)
         for policy in table.policies.values()
     )
 
 
-def _policy_spot(name, policy, guarded):
+def _policy_spot(name, policy, guarded, personal=False):
     if policy.restrictive:
         return None
     outside = {"public", "anon", "authenticated"} & set(policy.roles)
     if not outside:
         return None
     strangers = bool(outside & {"public", "anon"})
-    if _own_data(policy.using) or _own_data(policy.check):
+    if any(terms and terms[1] for terms in (policy.using, policy.check)):
         return Spot(
             "policy-trusts-user-data",
             *policy.place[1:],
@@ -611,15 +710,15 @@ def _policy_spot(name, policy, guarded):
         )
     command, storage = policy.command, name == "storage.objects"
     if command == "insert":
-        level = openness(policy.check)
+        level = _level(policy.check)
     elif (
         command in ("update", "all")
         and policy.using is None
         and policy.check is not None
     ):
-        level = openness(policy.check)
+        level = _level(policy.check)
     else:
-        level = openness(policy.using)
+        level = _level(policy.using)
     if level == OPEN and not strangers:
         level = SIGNED
     place, short = policy.place[1:], name.partition(".")[2]
@@ -627,7 +726,7 @@ def _policy_spot(name, policy, guarded):
     if level < SIGNED:
         return None
     if command == "select":
-        if storage or not PRIVATE.search(short):
+        if storage or not (personal or PRIVATE.search(short)):
             return None  # Such as the products of a shop.
         reason = "public-key" if level == OPEN else "any-account"
         return Spot("policy-everyone-reads", *place, CHECK, reason)
@@ -691,12 +790,16 @@ def ordered(paths):
     return sorted(kept, key=lambda path: (parts[path][1] != "migrations", path))
 
 
-def run(files, schemas=None):
-    """files: {path: tokens with places}. Yield (path, Spot, subject)."""
+def run(files, schemas=None, budget=None):
+    """files: {path: Script}. Yield (path, Spot, subject). It can raise TooMuch."""
     exposed = ("public",) if schemas is None else schemas
-    database = Database([s for s in exposed if s not in ("graphql_public", "storage")])
+    database = Database(
+        [s for s in exposed if s not in ("graphql_public", "storage")], budget
+    )
     for path in ordered(files):
-        parts, starts = files[path]
+        script = files[path]
+        database.budget.spend(words=len(script.kinds))
+        parts, starts = script.tokens(), script.starts
         database.schema = "public"
 
         def place(word, path=path, starts=starts):

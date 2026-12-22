@@ -47,13 +47,17 @@ def tokens(source):
     return found, True
 
 
+# Functions that call each other twice would be followed in endlessly many ways.
+MAX_ASKED = 20_000
+
+
 class Judge:
     """Whom a condition lets in. functions: name to the condition it returns."""
 
     def __init__(self, functions, today):
         self.functions, self.today, self.active = functions, today, []
         self.timed = False
-        self.known = {}
+        self.known, self.asked = {}, 0
 
     def level(self, parts):
         return Condition(parts, self.one, max, min, LIMITED).answer()
@@ -80,6 +84,9 @@ class Judge:
             if name in self.known:
                 return self.known[name]
             if name in self.functions and name not in self.active:
+                self.asked += 1
+                if self.asked > MAX_ASKED:
+                    return LIMITED
                 self.active.append(name)
                 found = self.level(self.functions[name])
                 self.active.pop()
@@ -178,7 +185,7 @@ def rules(source, today):
             index = end
             continue
         index += 1
-    return spots, whole and not stack
+    return spots, whole and not stack and judge.asked <= MAX_ASKED
 
 
 def _spot(level, verbs, where, storage, timed):

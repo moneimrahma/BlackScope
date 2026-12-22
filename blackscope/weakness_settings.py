@@ -41,7 +41,7 @@ class Facts:
     problem: str | None = None
     workflow: object = None
     frame: object = None
-    script: tuple | None = None  # tokens and line starts of an SQL file
+    script: object = None  # the words of an SQL file
     supabase: bool = False
     schemas: list | None = None
     sandbox: tuple | None = None  # where code starts a browser without it
@@ -205,7 +205,10 @@ def _sql(facts, file, path):
         return True
     parts, whole = database.tokens(source)
     starts = [0, *(m.end() for m in re.finditer("\n", source))]
-    facts.script = _useful(parts), starts
+    for part in parts:
+        if part.kind == "body" and "row level security" not in part.value.lower():
+            part.value = ""
+    facts.script = database.Script(_useful(parts), starts)
     if any(
         part.kind == "body"
         and "execute" in part.value.lower()
@@ -220,19 +223,19 @@ FIRST = frozenset("create alter drop revoke grant set do insert".split())
 
 
 def _useful(parts):
-    """The statements that can matter, as plain tuples. Rows of data are left out."""
+    """The statements that can matter. Rows of data and other code are left out."""
     kept = []
     for statement in database.statements(parts):
         if statement[0] not in FIRST:
             continue
         if statement[0] == "insert" and "buckets" not in statement[1:6]:
             continue
-        kept += ((str(t), t.kind, t.start, t.value) for t in statement)
-        kept.append((";", "mark", statement[-1].start, ";"))
+        kept += statement
+        kept.append(database.Token(";", "mark", statement[-1].start))
     return kept
 
 
-def _database(facts):
+def _database(facts, project):
     """Judge the SQL files of each Supabase project together."""
     groups, schemas = {}, {}
     for path, found in facts.items():
@@ -245,20 +248,20 @@ def _database(facts):
             # Files beside each other belong together if one of them knows Supabase.
             folder = "beside " + path.rpartition("/")[0]
         groups.setdefault(folder, {})[path] = found
-    told = set()
+    told, budget = set(), database.Budget()
     # The Supabase folders come first. A copy of their statements elsewhere adds nothing.
     for folder in sorted(groups, key=lambda name: (name.startswith("beside "), name)):
         files = groups[folder]
         if not any(found.supabase for found in files.values()):
             continue
-        scripts = {
-            path: (
-                [database.Token(*entry) for entry in found.script[0]],
-                found.script[1],
-            )
-            for path, found in files.items()
-        }
-        for path, spot, subject in database.run(scripts, schemas.get(folder)):
+        scripts = {path: found.script for path, found in files.items()}
+        try:
+            judged = [*database.run(scripts, schemas.get(folder), budget)]
+        except database.TooMuch:
+            for path in files:
+                project.partial(path, COMPLEX)
+            continue
+        for path, spot, subject in judged:
             if folder.startswith("beside ") and (spot.kind, subject) in told:
                 continue
             told.add((spot.kind, subject))
@@ -272,7 +275,7 @@ def connect(project):
     for path, found in facts.items():
         for spot in found.spots:
             yield _weakness(path, spot, library=found.library)
-    for path, spot, subject in _database(facts):
+    for path, spot, subject in _database(facts, project):
         library = "supabase.storage" if subject == "storage.objects" else None
         yield _weakness(path, spot, subject, library)
     yield from _browsers(project, facts)

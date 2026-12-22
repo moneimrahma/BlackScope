@@ -220,14 +220,14 @@ KINDS = {
         "unsafe-workflow",
         829,
         "github",
-        "An action of someone else is used from a branch, so its code can change at any time.",
+        "An action from another repository is used from a branch, so its code can change at any time.",
         "Do you trust everyone who can write to that project?",
     ),
     "action-from-a-branch-with-secrets": Kind(
         "unsafe-workflow",
         829,
         "github",
-        "An action of someone else is used from a branch, so its code can change at any time.",
+        "An action from another repository is used from a branch, so its code can change at any time.",
         "Do you trust everyone who can write to that project?",
     ),
     "table-without-rules": Kind(

@@ -409,6 +409,17 @@ class WorkflowTests(unittest.TestCase):
             text = job(step, on="issue_comment", more=f"    if: {guard}\n")
             self.assertEqual(bool(kinds(self.PATH, text)), left, guard)
 
+    def test_who_acted_last_is_not_who_wrote_the_code(self):
+        run, on = self.CHECKOUT + "      - run: npm ci\n", "pull_request_target"
+        for person, certainty in {
+            "github.actor": "check",
+            "github.triggering_actor": "check",
+            "github.event.pull_request.user.login": None,
+        }.items():
+            guard = f"    if: {person} == 'dependabot[bot]'\n"
+            expected = [(10, "stranger-code-run", certainty)] if certainty else []
+            self.check(job(run, on=on, more=guard), *expected)
+
     def test_a_guard_of_a_job_before(self):
         text = (
             "on: issue_comment\njobs:\n  gate:\n    if: github.actor == 'me'\n    steps: []\n"
@@ -464,6 +475,10 @@ class WorkflowTests(unittest.TestCase):
         }.items():
             text = job(run.replace("v6.0.2", version), on=target)
             self.check(text, *([(9, ran, certainty)] if certainty else []))
+        both = job(
+            run.replace("v6.0.2", "own"), on="[issue_comment, pull_request_target]"
+        )
+        self.check(both, (9, ran, "found"))
         with_input = run.replace("v6.0.2", "v6").replace(
             "with:\n", "with:\n          allow-unsafe-pr-checkout: VALUE\n"
         )
@@ -593,7 +608,7 @@ class WorkflowTests(unittest.TestCase):
         self.check(own, (4, "own-machine-for-strangers", "check"))
         self.check(
             f"on: push\nenv:\n  API_TOKEN: {MADE_UP}\njobs: {{}}\n",
-            (3, "secret-in-settings", "found"),
+            (3, "secret-in-settings", "check"),
         )
 
 
@@ -619,6 +634,12 @@ class SupabaseTests(unittest.TestCase):
         self.check("create temp table notes (id int);")
         self.check(self.MAKE + "drop table if exists notes cascade;")
         self.check(self.MAKE + "revoke all on table notes from anon, authenticated;")
+        default = "alter default privileges in schema public {} all on tables {} anon, authenticated;"
+        closed = default.format("revoke", "from")
+        self.check(closed + self.MAKE)
+        self.check(
+            closed + default.format("grant", "to") + self.MAKE, expected=[missing]
+        )
         both = self.MAKE + "revoke all on notes, public.other from anon, authenticated;"
         self.check(both + "grant select on public.notes to service_role;")
         self.check(both + "grant select on public.notes to anon;", expected=[missing])
@@ -629,9 +650,12 @@ class SupabaseTests(unittest.TestCase):
         self.check(self.MAKE + reading, expected=[missing])
         turned = "do $$ begin execute format('alter table %I {} row level security', 'notes'); end $$;"
         self.check(self.MAKE + turned.format("enable"))
-        off = {"supabase/migrations/1.sql": self.MAKE + turned.format("disable")}
-        self.assertEqual(results(off), {missing})
-        self.assertEqual([f.problem for f in look(off)[1].values()], ["too-complex"])
+        apart = turned.replace("{}", "%s").replace("'notes'", "'notes', 'disable'")
+        for statement in (turned.format("disable"), apart):
+            off = {"supabase/migrations/1.sql": self.MAKE + statement}
+            self.assertEqual(results(off), {missing})
+            problems = [found.problem for found in look(off)[1].values()]
+            self.assertEqual(problems, ["too-complex"])
         self.check(
             "-- create table x (id int);\n/* create table /* y */ (id int); */ "
             "select 'create table z ()';"
@@ -718,6 +742,49 @@ class SupabaseTests(unittest.TestCase):
             ("policy-trusts-user-data", "found"),
         )
         self.policy("for all using (true); drop policy p on notes")
+
+    def test_columns_about_people(self):
+        policy = "create policy p on people for select using (true);"
+        secure = "alter table people enable row level security;"
+        maybe = [(3, "policy-everyone-reads", "check")]
+        for columns, expected in (
+            ("id int, email text", maybe),
+            ("id int, constraint x check (length(email) > 2), city text", []),
+            ("id int primary key, home_phone varchar(20)", maybe),
+            ("id int, name text", []),
+        ):
+            make = f"create table people ({columns});"
+            self.check(make, secure, policy, expected=expected and [(1, *maybe[0][1:])])
+        later = "alter table people add column if not exists email text;"
+        make = "create table people (id int, name text, email text);" + secure + policy
+        away = "revoke select on people from anon, authenticated;"
+        self.check(make + away)
+        self.check(make + away + "grant select (id, name) on people to anon;")
+        self.check(
+            make + away + "grant select (id, email) on people to anon;",
+            expected=[(1, *maybe[0][1:])],
+        )
+        make = "create table people (id int);"
+        self.check(make, later, secure, policy, expected=[(1, *maybe[0][1:])])
+
+    def test_too_much_for_one_project_is_said(self):
+        tables = "".join(f"create table t{i} (id int);\n" for i in range(3000))
+        turn = "do $$ begin execute format('alter table %I enable row level security'); end $$;\n"
+        files = {
+            "supabase/migrations/1.sql": tables,
+            "supabase/migrations/2.sql": turn * 3000,
+            "Dockerfile": "FROM node:22\nCMD node a.js\n",
+        }
+        facts = {}
+        for path, content in files.items():
+            file = File(path, content.encode(), language(path, b""), False)
+            facts[path] = settings.read(file)
+        project = Project({settings.NAME: facts}, files, {})
+        self.assertEqual([w.path for w in settings.connect(project)], ["Dockerfile"])
+        self.assertEqual(
+            project.parts,
+            {path: "too-complex" for path in files if path != "Dockerfile"},
+        )
 
     def test_views_buckets_and_functions(self):
         table, maybe = self.MAKE + self.ON, "check"

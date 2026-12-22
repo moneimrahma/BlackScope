@@ -335,14 +335,17 @@ class Guards:
             return every - PULLS - {"workflow_run"}
         if sign == "==" and OURS.fullmatch(second) and PROJECT.fullmatch(first):
             return every - PULLS - {"workflow_run"}
-        if sign == "==" and PERSON.fullmatch(first) and second[0] == "'":
-            return frozenset()
         if (
             sign == "=="
             and PERSON.fullmatch(first)
-            and second == "github.repository_owner"
+            and (second[0] == "'" or second == "github.repository_owner")
         ):
-            return frozenset()
+            left = every & (PULLS | {"workflow_run"})
+            if not left or first.endswith("_request.user.login"):
+                return frozenset()
+            # The last one who touched a pull request did not have to write its code.
+            self.asked = True
+            return left
         return every
 
 
@@ -585,7 +588,8 @@ class Workflow:
         if kind == "certificate-check-off":
             self.add(kind, key, Risk(FOUND, "wrong-answer"))
         elif secret_name(key.text) and real_value(text(value)):
-            self.add("secret-in-settings", key, Risk(FOUND, "code-readers"))
+            # Tests often start the app with a made-up key.
+            self.add("secret-in-settings", key, Risk(CHECK, "code-readers"))
 
     def steps(self, steps, job, guard, events, rights, env):
         outputs, fetched = {}, None
@@ -753,15 +757,13 @@ class Workflow:
                 refused = refuses(version, given)
                 if refused:
                     events = events - REFUSED
-                risk = self.risk(
-                    PULLS | {"workflow_run", "issue_comment"},
-                    job,
-                    guard,
-                    events,
-                    rights,
-                )
+                sources = PULLS | {"workflow_run", "issue_comment"}
+                risk = self.risk(sources, job, guard, events, rights)
                 if risk and refused is None and events & REFUSED:
-                    risk = Risk(CHECK, "version-unknown", risk.follows)
+                    others = events - REFUSED
+                    risk = self.risk(sources, job, guard, others, rights)
+                    if not risk or not others & STRONG:
+                        risk = Risk(CHECK, "version-unknown", "workflow_run" in events)
                 if risk and events & STRONG:
                     node = where if isinstance(where, Scalar) else other
                     return node, risk, text(given.get("path")).strip("./"), 0
@@ -906,6 +908,10 @@ def connect(files):
     """Follow text into workflows and actions of the project. files is {path: Reading}."""
     _follow_events(files)
     waiting, seen = [], set()
+    places = {
+        path: {(s.kind, s.line, s.column) for s in reading.spots}
+        for path, reading in files.items()
+    }
     for path, reading in files.items():
         for call in reading.facts.calls:
             if call.reason:
@@ -921,11 +927,9 @@ def connect(files):
         seen.add(key)
         facts = files[target].facts
         for kind, line, column in facts.inputs.get(call.name, ()):
-            spots = files[target].spots
-            if not any(
-                (s.kind, s.line, s.column) == (kind, line, column) for s in spots
-            ):
-                spots.append(
+            if (kind, line, column) not in places[target]:
+                places[target].add((kind, line, column))
+                files[target].spots.append(
                     Spot(
                         kind,
                         line,
