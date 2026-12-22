@@ -2,16 +2,19 @@
 
 **You build it. I test it. You fix it.**
 
-BlackScope reviews security configuration and manages findings that others prepared.
-**It does not find vulnerabilities in applications.** It does not scan, crawl,
-attack, sign in or read source code.
+BlackScope reads your code for cryptography that needs a change, reviews security
+configuration and manages findings that others prepared. **It does not find
+vulnerabilities in general.** It does not crawl, attack or sign in anywhere.
 
-It is a command-line tool that does two jobs, privately and offline:
+It is a command-line tool that does three jobs, privately and offline:
 
-1. **Reviews a security configuration.** It takes the settings you or a permitted
+1. **Checks your code.** [`blackscope check`](docs/crypto-scan.md) finds cryptography
+   that a large quantum computer could break or that is weak today, says what to use
+   instead and in which order, and writes a brief for your developer or coding assistant.
+2. **Reviews a security configuration.** It takes the settings you or a permitted
    check recorded, such as HTTPS, browser headers and cookies, and writes a private
    report: what is missing, why it may matter, what to do first and what is unknown.
-2. **Manages findings that others prepared.** It imports results from a manual
+3. **Manages findings that others prepared.** It imports results from a manual
    review or a scanner, shows which ones name evidence, helps you merge
    duplicates, and tracks each one until the fix is reviewed under a second name.
 
@@ -19,12 +22,13 @@ A missing setting in a report is a point to decide on, not a proven weakness.
 
 | It is for | It is not for |
 | --- | --- |
-| Founders and small teams who want a short, honest list of what to look at | Anyone looking for a scanner or a penetration test |
+| Founders and small teams who want a short, honest list of what to look at | Anyone looking for a general vulnerability scanner or a penetration test |
 | Reviewers who have written permission and need to keep evidence, decisions and consent in order | Reviewing a system without its owner's permission |
 | Teams with scanner output or review notes that nobody has sorted yet | Proving that a product is secure or compliant |
 
-This is a [development version](CHANGELOG.md) without a published release. It has
-been tested with fictional data only, never on a real organization.
+This is a [development version](CHANGELOG.md) without a published release. Reviews and
+imported findings have been tested with fictional data only. The code check has also
+been tried on [real public projects](#what-was-measured), where it missed a lot.
 
 ## Try it in ten minutes
 
@@ -54,10 +58,60 @@ to do next with each.
 The [tutorial](docs/tutorial.md) explains what you saw, what to try next and how to
 clean up. To look before you install, open the example reports:
 
+- Code check of [a small fictional shop](examples/code_check): [summary](examples/reports/code-check.txt),
+  [report](examples/reports/code-check.md), [text for your coding assistant](examples/reports/code-check-brief.txt)
 - Configuration review: [Markdown](examples/reports/configuration-review.md),
   [JSON](examples/reports/configuration-review.json)
 - Imported findings: [Markdown](examples/reports/findings.md),
   [JSON](examples/reports/findings.json), [SARIF](examples/reports/findings.sarif)
+
+## Check your own code
+
+This is new in version 0.4. Start with the small fictional shop that comes with BlackScope:
+
+```sh
+blackscope check examples/code_check --confirm-permission
+```
+
+For your own code, name a directory, or the address of a GitHub repository that you own
+or may review:
+
+```console
+blackscope check DIRECTORY --confirm-permission
+blackscope check https://github.com/OWNER/REPO --confirm-permission --confirm-download https://github.com/OWNER/REPO
+```
+
+- **It reads** Python, JavaScript, TypeScript, Go and Java, settings of nginx, Apache,
+  OpenSSL and OpenSSH, certificates, keys and lists of packages.
+- **It writes** a private report and fix briefs. A [fix brief](docs/crypto-scan.md#use-a-fix-brief)
+  is plain text for your developer or coding assistant: which places, what to use instead,
+  what else must change and how to test it.
+- **From GitHub** it downloads [one state of the files](docs/github.md) into a private
+  temporary folder and removes it at the end.
+- **For other weaknesses**, such as injection, it has no rules. If you install the
+  scanner Opengrep and choose rules, `check` [runs it too](docs/general-check.md) and keeps
+  its results in one record.
+
+**What it does not do.** It never runs or changes your code, and it does not check whether a
+fix works. It follows names inside one file only. It cannot tell you that your code is free
+of weak or quantum-vulnerable cryptography: no result means that nothing known was seen in
+the files it read.
+
+### What was measured
+
+Two results, which belong together. Both are for commit `5c75277`:
+
+| Tried on | Result |
+| --- | --- |
+| **Real public projects** | It misses most uses that go through a project's own classes, constants or files. Of the uses that a quantum computer could break, it found 0 of 41 in Python (40 of them in one project), 4 of 12 in JavaScript, 6 of 18 in Java and 24 of 25 in Go. Of 82 reported places drawn for a check, 2 were wrong |
+| **Fictional code**, first run on a set kept apart from the builders | It found 190 of 198 uses. Of 202 reported items, 5 were false |
+
+The same AI model wrote the fictional code and the scanner, and no person checked the
+labels. The set was kept apart by a rule, not by a lock. Expect less from your own code. The
+[evaluation of the code scan](docs/quantum-evaluation.md) has the details and the limits.
+
+**Next:** follow names across files and through a project's own classes, because that is
+where most uses in real projects were missed.
 
 ## What to expect
 
@@ -70,7 +124,8 @@ clean up. To look before you install, open the example reports:
   plain files only your account can read. They are not encrypted.
 - **Offline unless you say otherwise.** One optional command,
   [`collect`](docs/https.md), makes a single HTTPS request to one address, and only
-  with a separate permission. No AI model is included. An experimental option can
+  with a separate permission. [`check`](docs/github.md) uses the network only if you give
+  it a GitHub address and confirm that address. No AI model is included. An experimental option can
   [ask a local one](docs/prompt-injection-defenses.md#optional-local-selection) to
   choose between fixed explanations.
 
@@ -81,9 +136,10 @@ clean up. To look before you install, open the example reports:
 | Install, upgrade, remove, or install without a network | [Install](docs/install.md) |
 | Learn the commands, exit codes and recovery | [Command line](docs/cli.md) |
 | Review your own configuration | [Assessment workflow](docs/assessment-workflow.md) |
+| Check your own code | [Code scan](docs/crypto-scan.md) |
 | Import and track findings | [Findings](docs/findings.md) |
 | Know what it cannot do | [Limitations](docs/limitations.md), [threat model](docs/threat-model.md) |
-| See how it is built and tested | [Architecture](docs/architecture.md), [findings evaluation](docs/evaluation.md), [benchmark](docs/benchmark.md), [audits](docs/audits.md) |
+| See how it is built and tested | [Architecture](docs/architecture.md), [code scan evaluation](docs/quantum-evaluation.md), [findings evaluation](docs/evaluation.md), [benchmark](docs/benchmark.md), [audits](docs/audits.md) |
 
 ## Take part
 

@@ -62,7 +62,11 @@ def initialize(path):
         grant = decode(raw)
     except (ValueError, RecursionError):
         raise Denied("The permission file is not valid JSON") from None
-    return workflow.begin(grant, "findings", now(), _start)
+    return begin(grant, now())
+
+
+def begin(grant, at):
+    return workflow.begin(grant, "findings", at, _start)
 
 
 def _start(folder, key):

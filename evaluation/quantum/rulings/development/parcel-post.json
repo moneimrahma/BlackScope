@@ -1,0 +1,52 @@
+{
+ "version": 1,
+ "split": "development",
+ "contract": {
+  "version": "1.4",
+  "sha256": "f7b32aec01e7df6ec9c5f85a75952d177fde63b5118b0d2d1dacfdc97f02d36c"
+ },
+ "addition_to": {
+  "file": "development/parcel-post.json",
+  "sha256": "ee86a59d9720ef4144dd1df46a5f00236853cfc5df32ca41bfff9a0fe0a41fad"
+ },
+ "id": "parcel-post",
+ "items": [
+  {
+   "file": "parcel/depots.py",
+   "line": 8,
+   "lines": [
+    8
+   ],
+   "language": "Python",
+   "algorithm": "library-default",
+   "kind": "hint",
+   "ruling": 6
+  }
+ ],
+ "negatives": [
+  {
+   "file": "parcel/vault.py",
+   "line": 28,
+   "kind": "wrapper call",
+   "language": "Python",
+   "ruling": 9
+  }
+ ],
+ "unscored": [],
+ "skipped": [
+  {
+   "path": "README.md",
+   "reason": "documentation",
+   "expect": "skipped",
+   "ruling": 13
+  }
+ ],
+ "changed": [
+  {
+   "file": "parcel/vault.py",
+   "line": 33,
+   "ruling": 9,
+   "why": "a later call on the same key, so no item of its own"
+  }
+ ]
+}

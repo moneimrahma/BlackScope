@@ -1,0 +1,166 @@
+{
+ "version": 1,
+ "split": "held-out",
+ "contract": {
+  "version": "1.4",
+  "sha256": "f7b32aec01e7df6ec9c5f85a75952d177fde63b5118b0d2d1dacfdc97f02d36c"
+ },
+ "addition_to": {
+  "file": "held-out/lantern-clinic.json",
+  "sha256": "ac96558b88562997e6839587d678c73e05bcd44a52bbbc950a41d0c9916093e9"
+ },
+ "id": "lantern-clinic",
+ "items": [
+  {
+   "file": "clinic/records/marks.py",
+   "line": 32,
+   "lines": [
+    32
+   ],
+   "language": "Python",
+   "algorithm": "MD5",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [],
+   "ruling": 2
+  },
+  {
+   "file": "clinic/records/marks.py",
+   "line": 49,
+   "lines": [
+    49
+   ],
+   "language": "Python",
+   "algorithm": "HMAC",
+   "kind": "inventory",
+   "ruling": 1
+  },
+  {
+   "file": "clinic/network.py",
+   "line": 6,
+   "lines": [
+    6
+   ],
+   "language": "Python",
+   "algorithm": "library-default",
+   "kind": "hint",
+   "ruling": 6
+  },
+  {
+   "file": "clinic/network.py",
+   "line": 13,
+   "lines": [
+    13
+   ],
+   "language": "Python",
+   "algorithm": "library-default",
+   "kind": "hint",
+   "ruling": 6
+  },
+  {
+   "file": "clinic/network.py",
+   "line": 21,
+   "lines": [
+    21
+   ],
+   "language": "Python",
+   "algorithm": "library-default",
+   "kind": "hint",
+   "ruling": 6
+  },
+  {
+   "file": "clinic/network.py",
+   "line": 22,
+   "lines": [
+    22
+   ],
+   "language": "Python",
+   "algorithm": "RSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": [
+    "suite"
+   ],
+   "ruling": 7
+  }
+ ],
+ "negatives": [
+  {
+   "file": "clinic/records/exchange.py",
+   "line": 18,
+   "kind": "later use",
+   "language": "Python",
+   "ruling": 9
+  },
+  {
+   "file": "clinic/exports.py",
+   "line": 9,
+   "kind": "table or reference",
+   "language": "Python",
+   "ruling": 10
+  }
+ ],
+ "unscored": [],
+ "skipped": [
+  {
+   "path": "docs/keys.md",
+   "reason": "documentation",
+   "expect": "skipped",
+   "ruling": 13
+  },
+  {
+   "path": "clinic/migrations/schema.sql",
+   "reason": "other",
+   "expect": "skipped",
+   "ruling": 13
+  }
+ ],
+ "changed": [
+  {
+   "file": "clinic/exports.py",
+   "line": 19,
+   "ruling": 9,
+   "why": "a later call on the same key, so no item of its own"
+  },
+  {
+   "file": "clinic/exports.py",
+   "line": 22,
+   "ruling": 9,
+   "why": "a later call on the same key, so no item of its own"
+  },
+  {
+   "file": "clinic/exports.py",
+   "line": 16,
+   "ruling": 10,
+   "why": "the curve is picked from a table at run time, so unknown is also right"
+  },
+  {
+   "file": "clinic/network.py",
+   "line": 22,
+   "ruling": 7,
+   "why": "the suite also means RSA key transport"
+  }
+ ]
+}

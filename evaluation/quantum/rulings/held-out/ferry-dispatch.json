@@ -1,0 +1,78 @@
+{
+ "version": 1,
+ "split": "held-out",
+ "contract": {
+  "version": "1.4",
+  "sha256": "f7b32aec01e7df6ec9c5f85a75952d177fde63b5118b0d2d1dacfdc97f02d36c"
+ },
+ "addition_to": {
+  "file": "held-out/ferry-dispatch.json",
+  "sha256": "4c429f2566d8bb71f38e46884dc54f9fd64b09e7c7171e13ae12c4511f17de7d"
+ },
+ "id": "ferry-dispatch",
+ "items": [
+  {
+   "file": "internal/web/web.go",
+   "line": 17,
+   "lines": [
+    16,
+    17
+   ],
+   "language": "Go",
+   "algorithm": "RSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": [
+    "suite"
+   ],
+   "ruling": 7
+  }
+ ],
+ "negatives": [
+  {
+   "file": "internal/web/web.go",
+   "line": 39,
+   "kind": "later use",
+   "language": "Go",
+   "ruling": 9
+  }
+ ],
+ "unscored": [
+  {
+   "file": "internal/pier/pier.go",
+   "line": 51,
+   "question": "certificate-of-known-key"
+  },
+  {
+   "file": "internal/radio/radio.go",
+   "line": 62,
+   "question": "library-default"
+  }
+ ],
+ "skipped": [],
+ "changed": [
+  {
+   "file": "internal/pier/pier.go",
+   "line": 49,
+   "ruling": 9,
+   "why": "the certificate may also be reported at the call in line 51"
+  },
+  {
+   "file": "internal/web/web.go",
+   "line": 17,
+   "ruling": 7,
+   "why": "the suite also means RSA key transport"
+  }
+ ]
+}

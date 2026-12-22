@@ -50,11 +50,12 @@ The new version is built beside the old one and replaces it only after it works.
 If anything fails, the old version stays in use.
 
 Your private records in `~/.blackscope` are not part of the installation, and
-installing never opens them. Every change is tested with records written by
-earlier builds:
+installing never opens them. An automatic test upgrades records written by 0.1.0 and
+0.2.0. The upgrade from 0.3.0 was checked by hand:
 
 | Records written by | After upgrading |
 | --- | --- |
+| 0.3.0 (`87e121e`) | Nothing changes. They can be reviewed, exported, withdrawn and deleted. |
 | 0.2.0 (`5dd6e10`, `284694d`) | Same review results. They can be revoked and removed. |
 | 0.1.0 (`0ddf852`) | Same observations, newer wording. They can be revoked. Removal needs `--unverified` in both steps, see [Deleting a record that cannot be checked](cli.md#deleting-a-record-that-cannot-be-checked). A report saved by 0.1.0 cannot be approved. |
 

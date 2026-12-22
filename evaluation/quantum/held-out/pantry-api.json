@@ -1,0 +1,648 @@
+{
+ "version": 1,
+ "split": "held-out",
+ "contract": {
+  "version": "1.1",
+  "sha256": "06b4c91ef55e75af9e14a24f162c5b501cbcc25d0f77d5d5966249bc2702e83b"
+ },
+ "origin": "Written for this dataset, fictional",
+ "license": "Apache-2.0",
+ "id": "pantry-api",
+ "items": [
+  {
+   "file": "package.json",
+   "line": 6,
+   "lines": [
+    6
+   ],
+   "language": "Dependency manifests",
+   "algorithm": "elliptic",
+   "kind": "hint"
+  },
+  {
+   "file": "package.json",
+   "line": 8,
+   "lines": [
+    8
+   ],
+   "language": "Dependency manifests",
+   "algorithm": "node-forge",
+   "kind": "hint"
+  },
+  {
+   "file": "lib-src/webhooks.js",
+   "line": 12,
+   "lines": [
+    8,
+    12
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "RSA-SHA512",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "unknown_accepted": true,
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": [
+    "variable"
+   ]
+  },
+  {
+   "file": "lib-src/webhooks.js",
+   "line": 16,
+   "lines": [
+    16
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "RSA-SHA1",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable",
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "lib-src/webhooks.js",
+   "line": 27,
+   "lines": [
+    27
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "HMAC-SHA-256",
+   "kind": "inventory"
+  },
+  {
+   "file": "lib-src/webhooks.js",
+   "line": 35,
+   "lines": [
+    35
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "MD5",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [
+    "alias"
+   ]
+  },
+  {
+   "file": "lib-src/tills.js",
+   "line": 10,
+   "lines": [
+    10
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "EC-secp256k1",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose"
+   ],
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "lib-src/tills.js",
+   "line": 13,
+   "lines": [
+    13,
+    14,
+    15,
+    16,
+    17
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "DSA-1024",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable",
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [
+    "multiline"
+   ]
+  },
+  {
+   "file": "lib-src/tills.js",
+   "line": 18,
+   "lines": [
+    18
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "DH-1024",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable",
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "lib-src/tills.js",
+   "line": 20,
+   "lines": [
+    20
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "DH-3072",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "lib-src/tills.js",
+   "line": 22,
+   "lines": [
+    22
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "RSA-2048",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose"
+   ],
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "lib-src/tills.js",
+   "line": 25,
+   "lines": [
+    25
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "SHA-1",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "lib-src/tills.js",
+   "line": 31,
+   "lines": [
+    31,
+    32,
+    33,
+    34
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "RSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": [
+    "multiline"
+   ]
+  },
+  {
+   "file": "lib-src/tills.js",
+   "line": 36,
+   "lines": [
+    36
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "RSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "lib-src/tills.js",
+   "line": 39,
+   "lines": [
+    39
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "RC4",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption",
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "lib-src/tills.js",
+   "line": 44,
+   "lines": [
+    44
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "ChaCha20",
+   "kind": "inventory"
+  },
+  {
+   "file": "lib-src/tills.js",
+   "line": 48,
+   "lines": [
+    48
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": null,
+   "kind": "cryptography",
+   "classes": [
+    "unknown"
+   ],
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption",
+    "unknown"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [
+    "variable"
+   ]
+  },
+  {
+   "file": "lib-src/suppliers.js",
+   "line": 9,
+   "lines": [
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "TLS-1.0",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": null,
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "lib-src/suppliers.js",
+   "line": 17,
+   "lines": [
+    17
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "X25519MLKEM768",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [
+    "hybrid"
+   ]
+  },
+  {
+   "file": "lib-src/suppliers.js",
+   "line": 21,
+   "lines": [
+    21
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "ECDH-P-256",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "lib-src/tokens.js",
+   "line": 7,
+   "lines": [
+    6,
+    7
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "RSA-4096",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": [
+    "variable"
+   ]
+  },
+  {
+   "file": "lib-src/tokens.js",
+   "line": 11,
+   "lines": [
+    11
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "Ed25519",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "lib-src/tokens.js",
+   "line": 15,
+   "lines": [
+    15
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "ML-DSA-65",
+   "kind": "cryptography",
+   "classes": [
+    "post-quantum"
+   ],
+   "finding": null,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "lib-src/unfinished.js",
+   "line": 5,
+   "lines": [
+    5
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "SHA-1",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [
+    "broken"
+   ]
+  },
+  {
+   "file": "spec/tills.spec.js",
+   "line": 7,
+   "lines": [
+    7
+   ],
+   "language": "JavaScript and TypeScript",
+   "algorithm": "RSA-512",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable",
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose"
+   ],
+   "step": null,
+   "test": true,
+   "tags": []
+  }
+ ],
+ "negatives": [
+  {
+   "file": "package.json",
+   "line": 11,
+   "kind": "string",
+   "language": "Dependency manifests"
+  },
+  {
+   "file": "lib-src/tills.js",
+   "line": 4,
+   "kind": "comment",
+   "language": "JavaScript and TypeScript"
+  },
+  {
+   "file": "lib-src/stock.js",
+   "line": 7,
+   "kind": "name",
+   "language": "JavaScript and TypeScript"
+  },
+  {
+   "file": "lib-src/stock.js",
+   "line": 10,
+   "kind": "name",
+   "language": "JavaScript and TypeScript"
+  },
+  {
+   "file": "lib-src/stock.js",
+   "line": 14,
+   "kind": "string",
+   "language": "JavaScript and TypeScript"
+  }
+ ],
+ "unscored": [
+  {
+   "file": "lib-src/webhooks.js",
+   "line": 7,
+   "question": "algorithm-in-data"
+  },
+  {
+   "file": "lib-src/webhooks.js",
+   "line": 19,
+   "question": "later-use"
+  },
+  {
+   "file": "lib-src/webhooks.js",
+   "line": 23,
+   "question": "key-of-unknown-type"
+  },
+  {
+   "file": "lib-src/webhooks.js",
+   "line": 31,
+   "question": "wrapper-call"
+  },
+  {
+   "file": "lib-src/tokens.js",
+   "line": 18,
+   "question": "md5-not-marked"
+  },
+  {
+   "file": "tools/sign.js",
+   "line": 6,
+   "question": "command-line"
+  }
+ ],
+ "skipped": [
+  {
+   "path": "lib-src/unfinished.js",
+   "reason": "broken-syntax",
+   "expect": "skipped or found"
+  },
+  {
+   "path": "node_modules/node-forge/lib/md5.js",
+   "reason": "dependencies",
+   "expect": "skipped"
+  },
+  {
+   "path": "seeds/demo.php",
+   "reason": "unsupported-language",
+   "expect": "skipped"
+  }
+ ]
+}

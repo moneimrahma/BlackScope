@@ -1,0 +1,853 @@
+{
+ "version": 1,
+ "split": "held-out",
+ "contract": {
+  "version": "1.1",
+  "sha256": "06b4c91ef55e75af9e14a24f162c5b501cbcc25d0f77d5d5966249bc2702e83b"
+ },
+ "origin": "Written for this dataset, fictional",
+ "license": "Apache-2.0",
+ "id": "lantern-clinic",
+ "items": [
+  {
+   "file": "pyproject.toml",
+   "line": 7,
+   "lines": [
+    7
+   ],
+   "language": "Dependency manifests",
+   "algorithm": "pycryptodome",
+   "kind": "hint"
+  },
+  {
+   "file": "pyproject.toml",
+   "line": 8,
+   "lines": [
+    8
+   ],
+   "language": "Dependency manifests",
+   "algorithm": "pynacl",
+   "kind": "hint"
+  },
+  {
+   "file": "clinic/records/envelope.py",
+   "line": 26,
+   "lines": [
+    14,
+    26
+   ],
+   "language": "Python",
+   "algorithm": "RSA-1024",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable",
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption",
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose",
+    "ml-kem"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [
+    "variable"
+   ]
+  },
+  {
+   "file": "clinic/records/envelope.py",
+   "line": 31,
+   "lines": [
+    31
+   ],
+   "language": "Python",
+   "algorithm": "AES-256-GCM",
+   "kind": "inventory"
+  },
+  {
+   "file": "clinic/records/envelope.py",
+   "line": 33,
+   "lines": [
+    33
+   ],
+   "language": "Python",
+   "algorithm": "RSA-OAEP",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "clinic/records/envelope.py",
+   "line": 38,
+   "lines": [
+    38
+   ],
+   "language": "Python",
+   "algorithm": "RSA-OAEP",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "clinic/records/envelope.py",
+   "line": 40,
+   "lines": [
+    40
+   ],
+   "language": "Python",
+   "algorithm": "AES-256-GCM",
+   "kind": "inventory"
+  },
+  {
+   "file": "clinic/records/envelope.py",
+   "line": 46,
+   "lines": [
+    46
+   ],
+   "language": "Python",
+   "algorithm": "3DES",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption",
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "clinic/records/exchange.py",
+   "line": 17,
+   "lines": [
+    17
+   ],
+   "language": "Python",
+   "algorithm": "X25519",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": [
+    "alias"
+   ]
+  },
+  {
+   "file": "clinic/records/exchange.py",
+   "line": 22,
+   "lines": [
+    22
+   ],
+   "language": "Python",
+   "algorithm": "X448",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "clinic/records/exchange.py",
+   "line": 26,
+   "lines": [
+    26
+   ],
+   "language": "Python",
+   "algorithm": "X25519",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "clinic/records/exchange.py",
+   "line": 27,
+   "lines": [
+    27
+   ],
+   "language": "Python",
+   "algorithm": "X25519",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "clinic/records/exchange.py",
+   "line": 33,
+   "lines": [
+    33
+   ],
+   "language": "Python",
+   "algorithm": "DH-2048",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption"
+   ],
+   "recommendations": [
+    "ml-kem"
+   ],
+   "step": 2,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "clinic/records/marks.py",
+   "line": 11,
+   "lines": [
+    11
+   ],
+   "language": "Python",
+   "algorithm": "MD5",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": [
+    "alias"
+   ]
+  },
+  {
+   "file": "clinic/records/marks.py",
+   "line": 18,
+   "lines": [
+    18
+   ],
+   "language": "Python",
+   "algorithm": "SHA-1",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "clinic/records/marks.py",
+   "line": 24,
+   "lines": [
+    24
+   ],
+   "language": "Python",
+   "algorithm": "SHA-256",
+   "kind": "inventory"
+  },
+  {
+   "file": "clinic/records/marks.py",
+   "line": 28,
+   "lines": [
+    28
+   ],
+   "language": "Python",
+   "algorithm": "MD5",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "clinic/records/marks.py",
+   "line": 41,
+   "lines": [
+    41
+   ],
+   "language": "Python",
+   "algorithm": null,
+   "kind": "cryptography",
+   "classes": [
+    "unknown"
+   ],
+   "finding": null,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": null,
+   "step": null,
+   "test": false,
+   "tags": [
+    "variable"
+   ]
+  },
+  {
+   "file": "clinic/records/marks.py",
+   "line": 45,
+   "lines": [
+    45
+   ],
+   "language": "Python",
+   "algorithm": "HMAC-SHA-256",
+   "kind": "inventory"
+  },
+  {
+   "file": "clinic/records/marks.py",
+   "line": 57,
+   "lines": [
+    57
+   ],
+   "language": "Python",
+   "algorithm": "Ed25519",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "clinic/records/marks.py",
+   "line": 61,
+   "lines": [
+    61
+   ],
+   "language": "Python",
+   "algorithm": "PBKDF2",
+   "kind": "inventory"
+  },
+  {
+   "file": "clinic/records/marks.py",
+   "line": 65,
+   "lines": [
+    65
+   ],
+   "language": "Python",
+   "algorithm": "scrypt",
+   "kind": "inventory"
+  },
+  {
+   "file": "clinic/network.py",
+   "line": 8,
+   "lines": [
+    8
+   ],
+   "language": "Python",
+   "algorithm": "TLS-1.0",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": null,
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "clinic/network.py",
+   "line": 17,
+   "lines": [
+    17
+   ],
+   "language": "Python",
+   "algorithm": "TLS-1.1",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": null,
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "clinic/network.py",
+   "line": 22,
+   "lines": [
+    22
+   ],
+   "language": "Python",
+   "algorithm": "RC4",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": null,
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "clinic/exports.py",
+   "line": 16,
+   "lines": [
+    16
+   ],
+   "language": "Python",
+   "algorithm": "EC",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature",
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose",
+    "ml-dsa"
+   ],
+   "step": null,
+   "test": false,
+   "tags": [
+    "variable"
+   ]
+  },
+  {
+   "file": "clinic/exports.py",
+   "line": 19,
+   "lines": [
+    13,
+    19
+   ],
+   "language": "Python",
+   "algorithm": "ECDSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "clinic/exports.py",
+   "line": 22,
+   "lines": [
+    22,
+    23,
+    24,
+    25
+   ],
+   "language": "Python",
+   "algorithm": "ECDSA",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": [
+    "multiline"
+   ]
+  },
+  {
+   "file": "clinic/exports.py",
+   "line": 29,
+   "lines": [
+    29
+   ],
+   "language": "Python",
+   "algorithm": "Ed448",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": 4,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "clinic/terminals.py",
+   "line": 5,
+   "lines": [
+    5
+   ],
+   "language": "Python",
+   "algorithm": "RC4",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption",
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "clinic/terminals.py",
+   "line": 10,
+   "lines": [
+    10
+   ],
+   "language": "Python",
+   "algorithm": "DES",
+   "kind": "cryptography",
+   "classes": [
+    "outdated"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption",
+    "unknown"
+   ],
+   "recommendations": [
+    "classical"
+   ],
+   "step": 1,
+   "test": false,
+   "tags": []
+  },
+  {
+   "file": "clinic/terminals.py",
+   "line": 14,
+   "lines": [
+    14
+   ],
+   "language": "Python",
+   "algorithm": "ChaCha20",
+   "kind": "inventory"
+  },
+  {
+   "file": "clinic/only_import.py",
+   "line": 3,
+   "lines": [
+    3
+   ],
+   "language": "Python",
+   "algorithm": "DSA",
+   "kind": "hint"
+  },
+  {
+   "file": "clinic/broken_merge.py",
+   "line": 5,
+   "lines": [
+    5
+   ],
+   "language": "Python",
+   "algorithm": "RSA-2048",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose"
+   ],
+   "step": null,
+   "test": false,
+   "tags": [
+    "broken"
+   ]
+  },
+  {
+   "file": "tests/test_envelope.py",
+   "line": 7,
+   "lines": [
+    7
+   ],
+   "language": "Python",
+   "algorithm": "RSA-2048",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "key exchange or encryption",
+    "unknown"
+   ],
+   "recommendations": [
+    "by-purpose",
+    "ml-kem"
+   ],
+   "step": null,
+   "test": true,
+   "tags": []
+  },
+  {
+   "file": "tests/test_envelope.py",
+   "line": 12,
+   "lines": [
+    12
+   ],
+   "language": "Python",
+   "algorithm": "DSA-2048",
+   "kind": "cryptography",
+   "classes": [
+    "quantum-vulnerable"
+   ],
+   "finding": true,
+   "purposes": [
+    "signature"
+   ],
+   "recommendations": [
+    "ml-dsa"
+   ],
+   "step": null,
+   "test": true,
+   "tags": []
+  }
+ ],
+ "negatives": [
+  {
+   "file": "clinic/records/envelope.py",
+   "line": 5,
+   "kind": "docstring",
+   "language": "Python"
+  },
+  {
+   "file": "clinic/records/exchange.py",
+   "line": 39,
+   "kind": "name",
+   "language": "Python"
+  },
+  {
+   "file": "clinic/records/marks.py",
+   "line": 13,
+   "kind": "string",
+   "language": "Python"
+  },
+  {
+   "file": "clinic/records/marks.py",
+   "line": 36,
+   "kind": "marked",
+   "language": "Python"
+  },
+  {
+   "file": "clinic/records/marks.py",
+   "line": 53,
+   "kind": "name",
+   "language": "Python"
+  },
+  {
+   "file": "clinic/exports.py",
+   "line": 34,
+   "kind": "name",
+   "language": "Python"
+  },
+  {
+   "file": "clinic/exports.py",
+   "line": 39,
+   "kind": "string",
+   "language": "Python"
+  },
+  {
+   "file": "clinic/exports.py",
+   "line": 44,
+   "kind": "string",
+   "language": "Python"
+  },
+  {
+   "file": "clinic/ward.py",
+   "line": 12,
+   "kind": "name",
+   "language": "Python"
+  },
+  {
+   "file": "clinic/ward.py",
+   "line": 21,
+   "kind": "name",
+   "language": "Python"
+  }
+ ],
+ "unscored": [
+  {
+   "file": "clinic/records/exchange.py",
+   "line": 18,
+   "question": "later-use"
+  },
+  {
+   "file": "clinic/records/marks.py",
+   "line": 32,
+   "question": "md5-not-marked"
+  },
+  {
+   "file": "clinic/records/marks.py",
+   "line": 49,
+   "question": "hmac-with-outdated-hash"
+  },
+  {
+   "file": "clinic/network.py",
+   "line": 6,
+   "question": "library-default"
+  },
+  {
+   "file": "clinic/network.py",
+   "line": 13,
+   "question": "library-default"
+  },
+  {
+   "file": "clinic/network.py",
+   "line": 21,
+   "question": "library-default"
+  },
+  {
+   "file": "clinic/exports.py",
+   "line": 9,
+   "question": "algorithm-in-data"
+  }
+ ],
+ "skipped": [
+  {
+   "path": "docs/keys.md",
+   "reason": "documentation",
+   "expect": "unscored"
+  },
+  {
+   "path": "clinic/broken_merge.py",
+   "reason": "broken-syntax",
+   "expect": "skipped or found"
+  },
+  {
+   "path": "venv/lib/python3.12/site-packages/tinycrypt/__init__.py",
+   "reason": "dependencies",
+   "expect": "skipped"
+  },
+  {
+   "path": "clinic/migrations/schema.sql",
+   "reason": "other",
+   "expect": "unscored"
+  }
+ ]
+}

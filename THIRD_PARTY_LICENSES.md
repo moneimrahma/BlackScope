@@ -13,6 +13,8 @@ PSF License Agreement and included licenses; retain applicable notices if redist
 | [Gitleaks 8.30.1](https://github.com/gitleaks/gitleaks) | MIT | Optional development CLI only, pinned archive and binary | Retain copyright and license in substantial copies. |
 | [zizmor 1.33.1](https://github.com/zizmorcore/zizmor) | MIT | Optional offline workflow audit, pinned archive and binary | Retain copyright and license in substantial copies. |
 | [OpenSSL 3](https://github.com/openssl/openssl) | Apache-2.0 | OS-managed TLS via Python `ssl`; fixture tests and isolated rehearsals use `/usr/bin/openssl req` | Not distributed here. Retain license and relevant notices and mark changes when redistributing. |
+| [Opengrep 2.2.0](https://github.com/opengrep/opengrep) | LGPL-2.1 | Optional, separately installed. Started as its own program with rules the user chose. [Rule licenses](docs/general-check.md#licenses) | Not distributed or linked here. No rules are distributed. |
+| [Git 2.34 or newer](https://git-scm.com) | GPL-2.0-only | Separately installed. Started as its own program to download a GitHub repository, only for that | Not distributed or linked here. |
 
 [dependencies.cdx.json](dependencies.cdx.json) lists the pinned tools with
 versions, hashes and licenses in CycloneDX 1.6 form. It records no runtime

@@ -1,0 +1,170 @@
+-- requirements.in --
+cryptography>=47
+ecdsa==0.19.1
+rsa==4.9.1
+-- registry/__init__.py --
+-- registry/firmware.py --
+"""Sign firmware for mill controllers that stay in service for 25 years."""
+
+import hashlib
+from pathlib import Path
+
+import ecdsa
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA65PrivateKey
+
+
+def firmware_root_key():
+    return Ed25519PrivateKey.generate()
+
+
+def bootloader_key():
+    return ecdsa.SigningKey.generate(curve=ecdsa.NIST384p)
+
+
+def next_root_key():
+    return MLDSA65PrivateKey.generate()
+
+
+def image_digest(path):
+    with Path(path).open("rb") as image:
+        return hashlib.file_digest(image, "sha512").hexdigest()
+
+
+def controller_digest(path):
+    """The digest that a 2009 controller checks before it starts an image."""
+    with Path(path).open("rb") as image:
+        return hashlib.file_digest(image, "sha1").hexdigest()
+-- registry/packages.py --
+import hashlib as h
+from base64 import b64encode
+
+import rsa
+
+ALGORITHMS = {"md5": h.md5, "sha256": h.sha256}
+
+
+def index_digest(data):
+    return ALGORITHMS["sha256"](data).hexdigest()
+
+
+def upload_check(data, expected):
+    return h.md5(data).hexdigest() == expected
+
+
+def sign_index(data, key):
+    return b64encode(rsa.sign(data, key, "SHA-256"))
+
+
+def sign_old_index(data, key):
+    return b64encode(rsa.sign(data, key, "SHA-1"))
+
+
+def mirror_keys():
+    public, private = rsa.newkeys(1536)
+    return public, private
+
+
+def for_mirror(data_key, mirror):
+    return rsa.encrypt(data_key, mirror)
+
+
+def published(digests):
+    # sha1 and md5 columns were dropped, see h.md5 above
+    return [d for d in digests if d["kind"] not in ("md5", "sha1")]
+-- registry/channel.py --
+"""Hybrid channel between registries: X25519 together with ML-KEM-768."""
+
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import mlkem, x25519
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+
+def open_channel(peer_classical, peer_kem):
+    """Both secrets go into one key, so either one alone protects it."""
+    ephemeral = x25519.X25519PrivateKey.generate()
+    classical = ephemeral.exchange(peer_classical)
+    secret, ciphertext = peer_kem.encapsulate()
+    key = HKDF(hashes.SHA384(), 32, None, b"registry").derive(classical + secret)
+    return ephemeral.public_key(), ciphertext, key
+
+
+def channel_key():
+    return mlkem.MLKEM1024PrivateKey.generate()
+-- registry/algorithms.py --
+"""Choose the signature by the settings of a registry."""
+
+import os
+
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
+
+
+def new_key(settings):
+    kind = settings.get("kind", "ec")
+    if kind == "rsa":
+        return rsa.generate_private_key(65537, settings["bits"])
+    return ec.generate_private_key(ec.SECP384R1())
+
+
+def digest():
+    return getattr(hashes, os.environ.get("REGISTRY_DIGEST", "SHA256"))()
+
+
+def do_sign(key, data, *, using):
+    """Every signature in the registry goes through here."""
+    return key.sign(data, padding.PKCS1v15(), using)
+
+
+def sign_manifest(key, data):
+    return do_sign(key, data, using=digest())
+
+
+def sign_delta(key, data):
+    return do_sign(key, data, using=hashes.SHA1())
+-- registry/power.py --
+"""Small number helpers for the statistics page."""
+
+
+def compress(m, e, n):
+    return pow(m, e, n)
+
+
+def des_kilo(rows, md5=False, rsa=None):
+    total = sum(rows)
+    return total / 1000 if not md5 else rsa
+-- registry/_vendor/tinymd5.py --
+import hashlib
+
+
+def tiny(data):
+    return hashlib.md5(data).hexdigest()
+-- tools/sign.sh --
+#!/bin/sh
+openssl dgst -sha1 -sign key.pem -out "$1.sig" "$1"
+-- tests/test_firmware.py --
+import unittest
+
+from cryptography.hazmat.primitives.asymmetric import ec
+
+from registry import firmware
+
+
+class Firmware(unittest.TestCase):
+    def test_new_keys_differ(self):
+        self.assertIsNot(firmware.next_root_key(), firmware.next_root_key())
+
+    def test_curve(self):
+        key = ec.generate_private_key(ec.SECP256K1())
+        self.assertEqual(key.curve.name, "secp256k1")
+-- keys/mirror.pub --
+-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuPxJz3lVmH/ReFYGBvpf
+/mmXwGpyzNVWGHbiBnjY169FUQeAoHYMPiLKKlRKNvg3WY9S1VjXrtt0fNxFr8ds
+75JmIKhFmgmbWD+ZuIED29bH+MlRHTGYjfCG9I/G1VNLW6OdyHkAJ3DUjxpFHsd+
+Hjfwuuz4zLiGBJzWpmw7DVwVHCJCh7aWVRq9coOsT+WUIpMIRIrB79xFktwNFOhQ
+IOzHML/A23ALTvijl0TAfgJkyAeQhgy1ksQ8TjN8ByR+1y+5DF7vcRhhrDUUDpde
+BDHs3/c6aBdEc4Pg64xcsa7brrcLL85P2s6DR413XQqFUmbBg5p6f0FwDspimgOs
+LwIDAQAB
+-----END PUBLIC KEY-----
+-- keys/release.pem | key ec-p256 sec1 --

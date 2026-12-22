@@ -1,0 +1,193 @@
+-- pom.xml --
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>example.orchard</groupId>
+  <artifactId>hr</artifactId>
+  <version>2.3.0</version>
+  <dependencies>
+    <dependency>
+      <groupId>org.bouncycastle</groupId>
+      <artifactId>bcprov-jdk18on</artifactId>
+      <version>1.83</version>
+    </dependency>
+  </dependencies>
+</project>
+-- src/main/java/example/orchard/hr/Contracts.java --
+package example.orchard.hr;
+
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
+import java.security.PrivateKey;
+import java.security.PublicKey;
+import java.security.Signature;
+import java.util.HexFormat;
+
+/**
+ * Signs employment contracts.
+ *
+ * <p>Before 2018 this class called Signature.getInstance("MD5withRSA").
+ */
+public final class Contracts {
+    private static final String SCHEME = "SHA256withRSA";
+
+    private Contracts() {}
+
+    public static KeyPair newKeys() throws GeneralSecurityException {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        return generator.generateKeyPair();
+    }
+
+    public static byte[] sign(PrivateKey key, String contract) throws GeneralSecurityException {
+        Signature signature = Signature.getInstance(SCHEME);
+        signature.initSign(key);
+        signature.update(contract.getBytes(StandardCharsets.UTF_8));
+        return signature.sign();
+    }
+
+    public static boolean checkArchive(PublicKey key, byte[] body, byte[] mark)
+            throws GeneralSecurityException {
+        Signature signature = Signature.getInstance("SHA1withDSA");
+        signature.initVerify(key);
+        signature.update(body);
+        return signature.verify(mark);
+    }
+
+    public static String number(String person) throws GeneralSecurityException {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        return HexFormat.of().formatHex(digest.digest(person.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    /** The code printed under a contract, compared when it returns by post. */
+    public static String sealCode(String contract) throws GeneralSecurityException {
+        MessageDigest digest = MessageDigest.getInstance("MD5");
+        return HexFormat.of().formatHex(digest.digest(contract.getBytes(StandardCharsets.UTF_8)));
+    }
+}
+-- src/main/java/example/orchard/hr/Payroll.java --
+package example.orchard.hr;
+
+import java.security.GeneralSecurityException;
+import java.security.PrivateKey;
+import java.security.PublicKey;
+import java.security.SecureRandom;
+import javax.crypto.Cipher;
+import javax.crypto.KeyAgreement;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+
+public class Payroll {
+    static final String MESSAGE = "Use Cipher.getInstance(\"DES\") for the old bank";
+
+    private final SecureRandom random = new SecureRandom();
+
+    public byte[] wrapForBank(PublicKey bank, SecretKey key) throws GeneralSecurityException {
+        Cipher cipher = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");
+        cipher.init(Cipher.WRAP_MODE, bank);
+        return cipher.wrap(key);
+    }
+
+    public byte[] encrypt(SecretKey key, byte[] slip) throws GeneralSecurityException {
+        byte[] nonce = new byte[12];
+        random.nextBytes(nonce);
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, nonce));
+        return cipher.doFinal(slip);
+    }
+
+    public byte[] encryptForTerminal(SecretKey key, byte[] slip) throws GeneralSecurityException {
+        Cipher cipher = Cipher.getInstance("DESede/CBC/PKCS5Padding");
+        cipher.init(Cipher.ENCRYPT_MODE, key);
+        return cipher.doFinal(slip);
+    }
+
+    public byte[] agree(PrivateKey mine, PublicKey theirs) throws GeneralSecurityException {
+        KeyAgreement agreement = KeyAgreement.getInstance("X25519");
+        agreement.init(mine);
+        agreement.doPhase(theirs, true);
+        return agreement.generateSecret();
+    }
+
+    public Cipher configured(String transformation) throws GeneralSecurityException {
+        return Cipher.getInstance(transformation);
+    }
+}
+-- src/main/java/example/orchard/hr/Archive.java --
+package example.orchard.hr;
+
+import java.security.GeneralSecurityException;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.PublicKey;
+import javax.crypto.KEM;
+
+public class Archive {
+    public KeyPair newKeys() throws GeneralSecurityException {
+        return KeyPairGenerator.getInstance("ML-KEM-768").generateKeyPair();
+    }
+
+    public KEM.Encapsulated seal(PublicKey key) throws GeneralSecurityException {
+        return KEM.getInstance("ML-KEM").newEncapsulator(key).encapsulate();
+    }
+}
+-- src/main/java/example/orchard/hr/Areas.java --
+package example.orchard.hr;
+
+import java.util.HashMap;
+import java.util.Map;
+
+public class Areas {
+    static class Signature {
+        private final String name;
+
+        private Signature(String name) {
+            this.name = name;
+        }
+
+        static Signature getInstance(String name) {
+            return new Signature(name);
+        }
+    }
+
+    private final Map<String, String> names = new HashMap<>();
+
+    public Areas() {
+        names.put("DSA", "Dairy sales area");
+        names.put("RSA", "Regional sales area");
+    }
+
+    public String owner(String area) {
+        return Signature.getInstance("DSA").name + names.get(area);
+    }
+}
+-- src/test/java/example/orchard/hr/ContractsTest.java --
+package example.orchard.hr;
+
+import java.security.KeyPairGenerator;
+
+public class ContractsTest {
+    public void refusesShortKeys() throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(512);
+        Contracts.sign(generator.generateKeyPair().getPrivate(), "x");
+    }
+}
+-- src/main/java/example/orchard/hr/Draft.java --
+package example.orchard.hr;
+
+import java.security.MessageDigest;
+
+public class Draft {
+    byte[] mark(byte[] body) throws Exception {
+        return MessageDigest.getInstance("SHA-1").digest(body;
+    }
+-- src/main/kotlin/example/orchard/hr/Later.kt --
+package example.orchard.hr
+
+import java.security.KeyPairGenerator
+
+fun later() = KeyPairGenerator.getInstance("RSA")

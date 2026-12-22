@@ -1,9 +1,45 @@
 # Changelog
 
-## Unreleased · 0.3.0.dev0
-
 No version has been released. The [capability matrix](docs/capabilities.md) compares
-this with 0.2.0.dev0 (`5dd6e10`).
+the newest one with 0.2.0.dev0 (`5dd6e10`).
+
+## Unreleased · 0.4.0.dev0
+
+**Added**
+
+- [`blackscope check`](docs/crypto-scan.md): reads a directory and lists cryptography that
+  is weak today or that a large quantum computer could break, with an order for the changes
+  and a source for each recommendation. It reads Python, JavaScript, TypeScript, Go and
+  Java, settings of nginx, Apache, OpenSSL and OpenSSH, certificates, keys and lists of
+  packages. It is offline and runs none of the code. `crypto scan` is this part alone, and
+  `crypto show` prints a saved result again.
+- Fix briefs: plain text for a developer or a coding assistant, with the places, what to use
+  instead, what else must change and how to test it.
+- `crypto-findings.json`, which `findings import` accepts, to track each result to its fix.
+- [GitHub addresses](docs/github.md): `check` can download one state of a repository, after
+  you confirm the address, and removes the copy at the end.
+- [Other weaknesses](docs/general-check.md): `check` can run Opengrep if you install it and
+  name rules. BlackScope includes neither.
+- [Evaluation of the code scan](docs/quantum-evaluation.md), with labels frozen before the
+  first run. [On real public projects](README.md#what-was-measured) the scan misses most uses
+  that go through a project's own classes, constants or files.
+- An [example project](examples/code_check) with its [reports](examples/reports).
+
+**Changed**
+
+- `status`, `recover`, `retention` and `delete` also handle the records of code scans.
+  `status` names temporary folders that a killed `check` left behind.
+
+**Fixed**
+
+- `delete`, `recover` and `findings export` no longer remove a review file of another record
+  that was moved into a findings record under the name of a findings file.
+
+**Next**
+
+- Follow names across files and through a project's own classes and constants.
+
+## 0.3.0.dev0
 
 **Added**
 

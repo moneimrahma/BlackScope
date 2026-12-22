@@ -33,14 +33,29 @@ Each command starts, reads or writes files under `~/.blackscope`, and exits.
 | Duplicates, evidence checks, states | `findings_dedup`, `findings_checks`, `findings_state` |
 | Findings history and exports | `findings_store`, `findings_export` |
 | Suggestions by fixed rules, output | `findings_triage`, `findings_suggest` |
+| `check` and the `crypto` commands | `check`, `crypto_cli` |
+| Read a directory without following links | `crypto_walk` |
+| Choose the reader for a file, build the report | `crypto_registry`, `crypto_scan`, `crypto_report` |
+| Names of algorithms and their classes | `crypto_catalog` |
+| Follow names and values through one file | `crypto_flow` |
+| Readers and rules for each language | `crypto_python`, `crypto_javascript`, `crypto_go`, `crypto_java`, `crypto_settings` |
+| What a reader takes and returns | `crypto_analysis` |
+| Recommendations and fix briefs, by fixed rules | `crypto_recommend`, `crypto_brief` |
+| The record of a code scan | `crypto_store` |
+| Optional check for other weaknesses | `general_check` |
 | `status`, `recover`, `retention` and `delete`, `doctor` | `status`, `recovery`, `retention`, `doctor` |
 | `explain`: manual exchange, local service | `advisory`; `interpretation`, `local_chat` |
+| Copy a GitHub repository for `check` | `repository` |
+| Run an installed Opengrep and reduce its results | `general_check` |
+| Start another program with limits, and end its process group | `programs` |
 | Rehearsal and its confined fictional application | `rehearsal`, `_workshop` |
 | Toy states for the [benchmark](benchmark.md). No command uses it | `laboratory` |
 
-Only `collection` contacts a public network, and only for `collect`. Only
-`local_chat` connects to a local service, and only with `--confirm-local`.
-Only `rehearsal` and `doctor` start other programs: the system OpenSSL and an
+Only `collection` contacts a public network itself, and only for `collect`. Only
+`repository` starts a program that does: git, for the one GitHub address confirmed
+with `--confirm-download`. Only `local_chat` connects to a local service, and only
+with `--confirm-local`. `general_check` starts an
+Opengrep that the user installed. `rehearsal` and `doctor` start the system OpenSSL and an
 isolated Python process. There is no plugin loading, shell or bundled model.
 
 `scripts/`, `build_support/`, `tests/` and `evaluation/` are development tools
@@ -62,6 +77,13 @@ Each rule below was broken on purpose, one at a time. The named test then failed
 | The connected address is the one that was checked | `collection` | `test_collection`: `test_another_connected_address_gets_no_request` |
 | No redirects | `collection.headers` | `test_collection`: `test_unsafe_redirect_no_retry` |
 | After a stop signal, no request, step or new save starts | `stopping.check` | `test_stopping`: `test_a_permitted_request_is_never_opened_or_continued`<br>`test_stopping`: `test_a_findings_import_is_whole_or_absent_and_says_which` |
+| A GitHub address is confirmed first, and no setting sends it elsewhere | `repository.fetch` | `test_repository`: `test_nothing_is_contacted_without_the_same_address_twice`<br>`test_repository`: `test_settings_of_the_user_cannot_run_or_redirect` |
+| Nothing in a downloaded repository runs or leaves its folder | `repository` | `test_repository`: `test_nothing_in_the_repository_acts_or_leaves_the_folder` |
+| A stop ends other programs and what they started in their process group, also if BlackScope is killed | `programs.started` | `test_repository`: `test_a_stop_ends_git_and_everything_it_started`<br>`test_killed`: `test_git_and_the_scanner_end_with_blackscope` |
+| `status` names a leftover temporary folder, and never one in use | `recovery.leftovers` | `test_killed`: `test_only_unused_folders_of_this_account_are_named` |
+| The scanner gets fixed arguments and almost no environment, and never comes from the code | `general_check` | `test_general_check`: `test_it_is_started_with_fixed_arguments_and_little_else`<br>`test_general_check`: `test_wrong_paths_are_refused` |
+| A failed or partial scanner run is never "nothing found" | `general_check` | `test_general_check`: `test_a_failed_run_is_never_no_result`<br>`test_general_check`: `test_what_was_left_out_is_counted` |
+| Text of the scanned code is not taken over from the scanner | `general_check` | `test_general_check`: `test_results_keep_the_place_and_the_words_of_the_rule_only` |
 | Evidence matches its receipt and permission | `workflow._checked_result` | `test_workflow`: `test_missing_changed_or_swapped_evidence` |
 | Observations come only from recorded gaps and fixed wording | `reviewer.check_findings` | `test_review`: `test_independent_proposal_checks` |
 | Approval needs all four attestations and the current fingerprint | `workflow.approve` | `test_workflow`: `test_approval_requires_each_flag_and_current_report` |
@@ -71,7 +93,7 @@ Each rule below was broken on purpose, one at a time. The named test then failed
 | Recovery does only what was shown | `recovery.recover` | `test_recovery`: `test_plan_is_bound_to_the_record_and_waits_for_other_commands` |
 | Deletion matches the inspected inventory | `retention.delete` | `test_retention`: `test_confirmation_binds_one_current_inventory` |
 | `--unverified` covers only your own recognized files | `retention.unverified` | `test_cli`: `test_unverified_never_covers_the_wrong_record_or_unsafe_files` |
-| No file that names another record is deleted or replaced | `recovery.names_record` | `test_cli`: `test_unverified_refuses_when_any_file_names_another_record`<br>`test_recovery`: `test_recovery_never_removes_evidence_of_another_record`<br>`test_ownership`: `test_interrupted_deletion_finishes_only_under_its_own_id`<br>`test_ownership`: `test_export_of_another_record_is_never_deleted_or_replaced` |
+| No file that names another record is deleted or replaced | `recovery.names_record` | `test_cli`: `test_unverified_refuses_when_any_file_names_another_record`<br>`test_recovery`: `test_recovery_never_removes_evidence_of_another_record`<br>`test_ownership`: `test_interrupted_deletion_finishes_only_under_its_own_id`<br>`test_ownership`: `test_export_of_another_record_is_never_deleted_or_replaced`<br>`test_ownership`: `test_review_file_under_another_name_is_never_deleted_or_replaced` |
 | Imported text is redacted before it is stored | `findings_redact` | `test_findings`: `test_no_supported_class_survives_in_any_field`<br>`test_findings_redaction`: `test_every_listed_format_is_removed` |
 | Text that may still hold a secret is pointed out and never called clean | `findings_redact.possible_secret` | `test_findings_redaction`: `test_flag_is_shown_everywhere_and_changes_no_state` |
 | Only the documented state changes are possible | `findings_state.TRANSITIONS` | `test_findings`: `test_every_transition_and_every_refusal` |
@@ -80,6 +102,11 @@ Each rule below was broken on purpose, one at a time. The named test then failed
 | Items that one file lists apart, with nothing in it linking them, are not suspected later | `findings_dedup` | `test_findings_correctness`: `test_items_kept_apart_stay_apart_for_every_reason` |
 | An edited, missing or shortened findings history blocks use | `findings_store._events` | `test_findings`: `test_changed_removed_or_reordered_history_blocks_use`<br>`test_findings_correctness`: `test_a_shortened_history_is_refused` |
 | Imported text cannot format an export | `findings_export.escape` | `test_findings`: `test_hostile_text_is_inert` |
+| Scanned code is read, never run, and links in it are not followed | `crypto_walk` | `test_crypto_check`: `test_links_and_special_files_are_not_opened` |
+| Every file is examined, partly examined or skipped with a reason | `crypto_walk` | `test_crypto_check`: `test_every_file_is_counted_once` |
+| One file cannot hold up the scan | `crypto_registry.analyze` | `test_crypto_limits`: `test_a_file_that_takes_too_long_is_skipped_and_the_rest_is_not`<br>`test_crypto_limits`: `test_a_file_that_takes_too_much_memory_is_skipped` |
+| File names cannot format a report or act on a terminal | `crypto_walk.shown` | `test_crypto_check`: `test_names_cannot_act_on_a_terminal_or_in_markdown` |
+| A changed code scan is not shown or deleted without notice | `crypto_store.verify` | `test_crypto_check`: `test_a_changed_file_is_noticed` |
 | Suggestions use no model or network and change nothing | `findings_suggest` | `test_findings_suggest`: `test_works_without_a_model_and_opens_no_socket` |
 | Refusals and faults do not repeat input | `cli`, `errors` | `test_cli`: `test_bad_arguments_are_explained_without_repeating_them`<br>`test_cli`: `test_faults_hide_details_and_use_their_own_exit_code` |
 
@@ -101,6 +128,8 @@ as noted.
 | `findings-event-NNNNNN.json` | One import or decision each, linked by hash |
 | `findings-head.json` | Last event, so a missing one is noticed. Replaced on each change |
 | `findings.json`, `.md`, `.sarif` | Exports. Replaced by the next export |
+| `crypto-report.json`, `.md`, `crypto-findings.json`, `brief*.txt` | A code scan, its findings file and fix briefs |
+| `scan-receipt.json` | The hashes of those files |
 | `revoked.json` | Withdrawal. Blocks everything except inspection and deletion |
 | `.retired` | Deletion began. The ID cannot be used again |
 

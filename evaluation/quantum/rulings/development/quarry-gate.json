@@ -1,0 +1,54 @@
+{
+ "version": 1,
+ "split": "development",
+ "contract": {
+  "version": "1.4",
+  "sha256": "f7b32aec01e7df6ec9c5f85a75952d177fde63b5118b0d2d1dacfdc97f02d36c"
+ },
+ "addition_to": {
+  "file": "development/quarry-gate.json",
+  "sha256": "a3401a938b5e0c69952f740672e390a477fbe95709f5f3180d8c0afca3b2544a"
+ },
+ "id": "quarry-gate",
+ "items": [],
+ "negatives": [
+  {
+   "file": "cmd/gate/main.go",
+   "line": 19,
+   "kind": "TLS 1.2 with a named group",
+   "language": "Go",
+   "ruling": 6
+  },
+  {
+   "file": "internal/pass/pass.go",
+   "line": 53,
+   "kind": "wrapper call",
+   "language": "Go",
+   "ruling": 9
+  },
+  {
+   "file": "internal/link/link.go",
+   "line": 25,
+   "kind": "later use",
+   "language": "Go",
+   "ruling": 9
+  },
+  {
+   "file": "internal/link/link.go",
+   "line": 29,
+   "kind": "later use",
+   "language": "Go",
+   "ruling": 9
+  },
+  {
+   "file": "internal/link/link.go",
+   "line": 33,
+   "kind": "later use",
+   "language": "Go",
+   "ruling": 9
+  }
+ ],
+ "unscored": [],
+ "skipped": [],
+ "changed": []
+}

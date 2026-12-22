@@ -1,9 +1,11 @@
 # Capabilities, before and after
 
-**Before** is commit `5dd6e10` (0.2.0.dev0). **After** is the 0.3.0 candidate.
+**Before** is commit `5dd6e10` (0.2.0.dev0). **After** is the 0.4.0 candidate. The part
+"Your code" is new in 0.4. The rest is as in 0.3.
 "Works" means the named tests pass on fictional data. It does not mean the feature
-was used in real life. Evaluation figures are from the
-[one blind run](evaluation.md#results) on commit `da5d5ef`; read its cautions first.
+was used in real life. Evaluation figures for findings are from the
+[one blind run](evaluation.md#results) on commit `da5d5ef`, those for code from the
+[first run](quantum-evaluation.md#first-run) on `5c75277`. Read their cautions first.
 
 | Capability | Before | After | Evidence | Status |
 | --- | --- | --- | --- | --- |
@@ -14,6 +16,13 @@ was used in real life. Evaluation figures are from the
 | Compare two records | Yes | Yes | [test_review](../tests/test_review.py) | Works |
 | Markdown and JSON reports | Yes | Adds a short summary, first action, exceptions and how to check a fix | [test_cli](../tests/test_cli.py) | Works. Not tried by founders |
 | One lesson with four attestations | Yes | Yes. Simulated consent is labeled | [test_workflow](../tests/test_workflow.py), [test_retention](../tests/test_retention.py) | Works |
+| **Your code** | | | | |
+| Find cryptography that is weak or that a quantum computer could break | No | `check` and `crypto scan`: five languages, settings of nginx, Apache, OpenSSL and OpenSSH, certificates, keys, package lists | [Real public projects](../README.md#what-was-measured): 0 of 41 in Python, 4 of 12 in JavaScript, 6 of 18 in Java, 24 of 25 in Go. [Evaluation](quantum-evaluation.md) on fictional code: 190 of 198, 5 of 202 reported items false | Partial. Misses most uses that go through a project's own classes, constants or files |
+| Recommend a replacement and an order | No | Fixed rules with dated sources | [test_crypto_recommend](../tests/test_crypto_recommend.py) | Works. Does not know your partners, data or deadlines |
+| Fix briefs for a developer or a coding assistant | No | One for each recommendation and one for all | [test_crypto_recommend](../tests/test_crypto_recommend.py). Five were followed on a fictional shop and then corrected | Works in that trial. Not tried by founders |
+| Check a GitHub repository | No | One state of the files, after you confirm the address | [test_repository](../tests/test_repository.py), local stand-in | Works in tests. One real download compared |
+| Track results to a fix | No | Import into findings | [test_crypto_check](../tests/test_crypto_check.py) | Works. [Equal uses in one file](crypto-scan.md#track-a-fix) can change places |
+| Look for other weaknesses | No | Runs Opengrep if you install it and choose rules | [test_general_check](../tests/test_general_check.py), stand-in. [One trial](general-check.md#what-one-trial-found): 12 of 23 planted weaknesses, 1 of 14 look-alikes | Partial. The results are Opengrep's |
 | **Findings from elsewhere** | | | | |
 | Import SARIF 2.1.0 or JSON | No | Yes, a [documented part](findings.md#prepare-your-own-files) of SARIF | [test_findings](../tests/test_findings.py), [evaluation](evaluation.md#results) | Works |
 | Remove secrets before storage | No | Nine classes in [listed formats](findings.md#removed). Some other text is [flagged](findings.md#only-flagged) | [test_findings_redaction](../tests/test_findings_redaction.py), evaluation 45/45, [harder reviews](#how-far-redaction-goes) | Partial. A safety net, not a cleaner |
@@ -40,11 +49,11 @@ was used in real life. Evaluation figures are from the
 | Dependency list and advisories | PyPI metadata only | CycloneDX inventory and a dated OSV check | CI | Works for pinned Python tools |
 | Secret and workflow scan | Pattern check, optional scanners | Gitleaks and zizmor on every change | CI | Works. History not scanned |
 | **Not provided** | | | | |
-| Find vulnerabilities in an application | No | No | None | Not supported, never measured |
+| Find vulnerabilities in general with rules of its own | No | No. Cryptography only, see "Your code" | None | Not supported, never measured |
 | Discovery, crawling, login, redirects | No | No | Redirect refusal: [test_collection](../tests/test_collection.py) | Not supported |
 | Verify identity, permission or a fix | No | No | None | Not supported. Recorded as statements |
 | Publish or send anything | No | No | None | Not supported |
-| Use on a real organization | Never | Never | None | Not measured |
+| Results from use in a real organization | No | No | None | Not measured |
 
 ## How far redaction goes
 
@@ -62,11 +71,14 @@ is listed in the guide.
 
 ## Measured time and memory
 
-On a 4-core Linux x86-64 cloud machine with Python 3.12, at `6512d23`:
+On 4-core Linux x86-64 cloud machines with Python 3.12, `rehearse` at `6512d23` and the
+findings commands at `e657db6`:
 
 | Command | Time | Peak memory |
 | --- | ---: | ---: |
 | `rehearse`, three runs | 1.3 s each (before: 1.2 s) | 26 MiB |
-| `findings import`, 5,000 findings in 4.4 MiB, two runs | 4.6 s and 4.7 s | 71 MiB |
-| `findings status` on that record | 0.9 s | 78 MiB |
-| `findings export`, all three formats | 3.4 s | 105 MiB |
+| `findings import`, 5,000 findings near 5 MiB, two files, two runs each | 7.3 to 8.1 s | up to 120 MiB |
+| `findings status` on those records | 3.2 s and 3.5 s | up to 120 MiB |
+| `findings export`, all three formats | 4.8 s and 5.4 s | up to 120 MiB |
+
+The time depends on the text, not only on its size.

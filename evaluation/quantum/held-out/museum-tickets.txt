@@ -1,0 +1,288 @@
+-- build.gradle --
+plugins {
+    id 'java'
+}
+
+dependencies {
+    implementation 'org.bouncycastle:bcprov-jdk18on:1.83'
+    implementation 'com.google.code.gson:gson:2.13.2'
+    testImplementation 'junit:junit:4.13.2'
+}
+-- src/main/java/example/museum/tickets/TicketMint.java --
+package example.museum.tickets;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+import java.math.BigInteger;
+import java.security.GeneralSecurityException;
+import java.security.Key;
+import java.security.KeyFactory;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
+import java.security.PrivateKey;
+import java.security.PublicKey;
+import java.security.Signature;
+import java.security.spec.ECGenParameterSpec;
+import java.security.spec.X509EncodedKeySpec;
+import java.util.Base64;
+
+/** Mints tickets. {@code KeyPairGenerator.getInstance("DSA")} is gone since 2020. */
+public class TicketMint {
+    private static final String DIGEST = "SHA1";
+    private static final String SCHEME = DIGEST + "withRSA";
+
+    enum Kind {
+        DAY("SHA256withECDSA"),
+        YEAR("Ed25519");
+
+        final String algorithm;
+
+        Kind(String algorithm) {
+            this.algorithm = algorithm;
+        }
+    }
+
+    public KeyPair dayKeys() throws GeneralSecurityException {
+        var generator = KeyPairGenerator.getInstance("EC");
+        generator.initialize(new ECGenParameterSpec("secp256r1"));
+        return generator.generateKeyPair();
+    }
+
+    public KeyPair yearKeys() throws GeneralSecurityException {
+        return KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+    }
+
+    public KeyPair groupKeys() throws GeneralSecurityException {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("DiffieHellman");
+        generator.initialize(1024);
+        return generator.generateKeyPair();
+    }
+
+    public String mint(Kind kind, PrivateKey key, String ticket) throws GeneralSecurityException {
+        Signature signature = Signature.getInstance(kind.algorithm);
+        signature.initSign(key);
+        signature.update(ticket.getBytes(UTF_8));
+        return Base64.getUrlEncoder().encodeToString(signature.sign());
+    }
+
+    public String mintForOldGate(PrivateKey key, String ticket) throws GeneralSecurityException {
+        Signature signature = Signature.getInstance(SCHEME, "SunRsaSign");
+        signature.initSign(key);
+        signature.update(ticket.getBytes(UTF_8));
+        return Base64.getUrlEncoder().encodeToString(signature.sign());
+    }
+
+    public boolean check(PublicKey key, byte[] ticket, byte[] mark) throws GeneralSecurityException {
+        Signature signature = java.security.Signature.getInstance("SHA384withECDSA");
+        signature.initVerify(key);
+        signature.update(ticket);
+        return signature.verify(mark);
+    }
+
+    public PublicKey partnerKey(byte[] encoded) throws GeneralSecurityException {
+        KeyFactory factory = KeyFactory.getInstance("RSA");
+        return factory.generatePublic(new X509EncodedKeySpec(encoded));
+    }
+
+    /** The number at the bottom of a ticket. Gates refuse a ticket whose number is wrong. */
+    public String number(String ticket) throws GeneralSecurityException {
+        byte[] sum =
+                MessageDigest
+                        .getInstance(
+                                "MD5")
+                        .digest(ticket.getBytes(UTF_8));
+        return new BigInteger(1, sum).toString(36);
+    }
+
+    public byte[] digest(byte[] ticket) throws GeneralSecurityException {
+        return MessageDigest.getInstance("SHA3-256").digest(ticket);
+    }
+
+    public int size(Key key) {
+        return key.getAlgorithm().equals("RSA") ? 2048 : 0;
+    }
+}
+-- src/main/java/example/museum/tickets/Gates.java --
+package example.museum.tickets;
+
+import java.io.IOException;
+import java.security.GeneralSecurityException;
+import java.security.Key;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.Mac;
+import javax.crypto.SecretKey;
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLSocket;
+
+final class Gates {
+    private static final String HELP =
+            """
+            Run the gate with
+              Cipher.getInstance("RC4")
+            only in the museum shop.
+            """;
+
+    SSLContext old() throws GeneralSecurityException {
+        return SSLContext.getInstance("TLSv1.1");
+    }
+
+    SSLContext current() throws GeneralSecurityException {
+        return SSLContext.getInstance("TLS");
+    }
+
+    void restrict(SSLSocket socket) throws IOException {
+        socket.setEnabledProtocols(new String[] {"TLSv1", "TLSv1.2"});
+        socket.startHandshake();
+    }
+
+    byte[] turnstile(Key key, byte[] text) throws GeneralSecurityException {
+        Cipher cipher = Cipher.getInstance("ARCFOUR");
+        cipher.init(Cipher.ENCRYPT_MODE, key);
+        return cipher.doFinal(text);
+    }
+
+    byte[] locker(Key key, byte[] text) throws GeneralSecurityException {
+        Cipher cipher = Cipher.getInstance("DES/CBC/PKCS5Padding");
+        cipher.init(Cipher.ENCRYPT_MODE, key);
+        return cipher.doFinal(text);
+    }
+
+    byte[] vitrine(Key key, byte[] text) throws GeneralSecurityException {
+        Cipher cipher = Cipher.getInstance("Blowfish");
+        cipher.init(Cipher.ENCRYPT_MODE, key);
+        return cipher.doFinal(text);
+    }
+
+    byte[] wrap(Key office, Key key) throws GeneralSecurityException {
+        Cipher cipher = Cipher.getInstance("RSA");
+        cipher.init(Cipher.WRAP_MODE, office);
+        return cipher.wrap(key);
+    }
+
+    SecretKey fresh() throws GeneralSecurityException {
+        KeyGenerator generator = KeyGenerator.getInstance("AES");
+        generator.init(256);
+        return generator.generateKey();
+    }
+
+    byte[] tag(Key key, byte[] text) throws GeneralSecurityException {
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(key);
+        return mac.doFinal(text);
+    }
+
+    byte[] oldTag(Key key, byte[] text) throws GeneralSecurityException {
+        Mac mac = Mac.getInstance("HmacSHA1");
+        mac.init(key);
+        return mac.doFinal(text);
+    }
+
+    byte[] pin(char[] pin, byte[] salt) throws GeneralSecurityException {
+        PBEKeySpec spec = new PBEKeySpec(pin, salt, 600_000, 256);
+        return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();
+    }
+
+    String help() {
+        return HELP;
+    }
+}
+-- src/main/java/example/museum/tickets/Rooms.java --
+package example.museum.tickets;
+
+import java.util.List;
+import java.util.Locale;
+
+/** Rooms of the museum. */
+public class Rooms {
+    static final class Cipher {
+        static String getInstance(String name) {
+            return name.toLowerCase(Locale.ROOT);
+        }
+    }
+
+    static String des(String name) {
+        return "Design room " + name;
+    }
+
+    public List<String> names() {
+        return List.of(Cipher.getInstance("DES"), des("RSA hall"), "MD5");
+    }
+
+    public String rsa() {
+        // Signature.getInstance("SHA1withRSA") belongs in TicketMint
+        return names().get(0);
+    }
+}
+-- src/main/java/example/museum/tickets/Loans.java --
+package example.museum.tickets;
+
+import java.security.GeneralSecurityException;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.PrivateKey;
+import java.security.Signature;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+
+/** Loan contracts are kept for eighty years. */
+public class Loans {
+    private final BouncyCastleProvider provider = new BouncyCastleProvider();
+
+    public KeyPair keys() throws GeneralSecurityException {
+        return KeyPairGenerator.getInstance("SLH-DSA", provider).generateKeyPair();
+    }
+
+    public byte[] sign(PrivateKey key, byte[] loan) throws GeneralSecurityException {
+        Signature signature = Signature.getInstance("ML-DSA-65", provider);
+        signature.initSign(key);
+        signature.update(loan);
+        return signature.sign();
+    }
+
+    public Signature statefulCheck() throws GeneralSecurityException {
+        return Signature.getInstance("LMS", provider);
+    }
+}
+-- src/main/java/example/museum/tickets/Unfinished.java --
+package example.museum.tickets;
+
+import java.security.KeyPairGenerator;
+
+class Unfinished {
+    void make() throws Exception {
+        KeyPairGenerator g = KeyPairGenerator.getInstance("DSA");
+        g.initialize(2048;
+    }
+
+    void next( {
+-- src/test/java/example/museum/tickets/TicketMintTest.java --
+package example.museum.tickets;
+
+import static org.junit.Assert.assertEquals;
+
+import java.security.MessageDigest;
+import org.junit.Test;
+
+public class TicketMintTest {
+    @Test
+    public void digestsHaveOneLength() throws Exception {
+        assertEquals(20, MessageDigest.getInstance("SHA").digest(new byte[3]).length);
+        assertEquals("ed25519", Rooms.Cipher.getInstance("Ed25519"));
+    }
+}
+-- build/generated/sources/annotationProcessor/Index.java --
+// Generated by an annotation processor. Do not edit.
+package example.museum.tickets;
+
+final class Index {
+    static byte[] id() throws Exception {
+        return java.security.MessageDigest.getInstance("MD5").digest(new byte[0]);
+    }
+}
+-- scripts/Report.scala --
+import java.security.MessageDigest
+
+object Report { def id(b: Array[Byte]) = MessageDigest.getInstance("MD5").digest(b) }

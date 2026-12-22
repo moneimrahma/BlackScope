@@ -516,12 +516,78 @@ class Matching(Imported):
         driver = document["runs"][0]["tool"]["driver"]
         driver["globalMessageStrings"] = {"m": {"text": "x"}}
         driver["rules"] = [{"id": "r", "messageStrings": {"m": {"text": "x"}}}]
+        found["taxa"].append({"index": 0, "toolComponent": {"name": "t"}})
+        document["runs"][0]["taxonomies"] = [{"name": "t", "taxa": [{"id": "x"}]}]
         for value in wrong:
             for run in replaced(document["runs"][0], value):
                 tried += 1
                 with self.subTest(run=run):
                     attempt(document | {"runs": [run]})
         self.assertGreater(tried, 5000)
+
+    def test_malformed_lists_and_unknown_places_are_no_fault(self):
+        for value in ([None], [5], ["x"], [[]], [{"name": "t"}, None], 5, "x", {}):
+            for change in (
+                {},
+                {"taxa": [{"index": 0, "toolComponent": {"name": "t"}}]},
+            ):
+                with self.subTest(taxonomies=value, taxa=bool(change)):
+                    document = sarif([words() | change])
+                    document["runs"][0]["taxonomies"] = value
+                    with self.assertRaisesRegex(Denied, "Run 1: taxonom"):
+                        self.load(document)
+        for value in (
+            None,
+            5,
+            "x",
+            [],
+            [5],
+            {},
+            {"uri": None},
+            {"uri": 5},
+            {"uri": "a"},
+        ):
+            with self.subTest(location=value):
+                self.setUp()
+                file = {"artifactLocation": {"location": value}}
+                entry = words() | {"locations": [{"physicalLocation": file}]}
+                (first,) = self.load(sarif([entry]))
+                self.assertEqual(self.load(sarif([entry, entry])), [first, first])
+
+    def test_a_result_that_does_not_say_which_rule_still_matches(self):
+        def load(*rules, **change):
+            document = sarif([words() | change])
+            document["runs"][0]["tool"]["driver"]["rules"] = [
+                {
+                    "id": "rule-a",
+                    "shortDescription": {"text": title},
+                    "messageStrings": {"m": {"text": text}},
+                }
+                for title, text in rules
+            ]
+            return self.load(document)[0]
+
+        one, two = ("One", "x"), ("Two", "y")
+        named = {"message": {"id": "m"}}
+        for name, change, other in (
+            ("text", {}, ("Three", "y")),
+            ("message id", named, ("Two", "z")),
+            ("sub-rule", {"ruleId": "rule-a/b"}, ("Three", "y")),
+        ):
+            with self.subTest(name):
+                self.setUp()
+                first = load(one, two, **change)
+                self.assertEqual(load(one, two, **change), first)
+                self.assertEqual(load(two, one, **change), first)
+                self.record.items[first]["state"] = "false-positive"
+                second = load(one, other, **change)
+                self.assert_pair(first, second, "same-message-without-location")
+        self.setUp()
+        first = load(one, two)
+        self.assertEqual(load(one, ("Two", "z")), first)
+        third = load(one, two, ruleIndex=7)
+        self.assert_pair(first, third, "same-message-without-location")
+        self.assertNotEqual(load(two, one, ruleIndex=7), third)
 
     def test_rules_that_share_an_id_are_told_apart(self):
         def load(index, *titles):

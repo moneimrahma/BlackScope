@@ -1,0 +1,18 @@
+{
+ "written_before": "first run on the held-out set",
+ "written_at": "2026-12-22T12:30:42Z",
+ "scanner_commit": "5c75277d05b515f832a63310e6966189683c91b8",
+ "evaluation_commit": "f6009db147b97ed0d1411da597a36cb1ecf5c7c0",
+ "adapter": 1,
+ "scorer": 1,
+ "sha256": {
+  "held-out.sha256": "cfe261cd63ba74c1ff50e289ad566fa6349911dc1b7139b60b90ea3b3ab1e976",
+  "rulings.sha256": "02f691023693b71a5c2daa9f302a45de5db47675a55c4cb898b1f94d9c517b36",
+  "adapter.py": "87c3222eb98816d13e85dcf06529db5bb0fe9b5b2dfc6558aadec8c2f3053ae5",
+  "score.py": "8c84173f1c177349c4edbe419b4d188c5cf8599a0da380d6edac014dafb31444",
+  "projects.py": "202de8ea13db9f4911b0a3daa4af3c55a0a6ee1c496c240e72ec264c9274af9d"
+ },
+ "contract_sha256": "2cbd451c1b23419e493a68d9091fde04e4e4aba192c41d549283a1301a5480cd",
+ "interface_sha256": "4d03321286435bb1e6f02713ef41a59856ee738ce70bb7e8679281e167c14d47",
+ "development_run_before": "yes, on the same commit; adapter and scorer were not changed after it"
+}

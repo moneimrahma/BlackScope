@@ -1,0 +1,191 @@
+-- package.json --
+{
+  "name": "tide-ledger",
+  "version": "1.4.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "express": "^5.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "node-forge": "^1.3.1",
+    "@noble/post-quantum": "^0.5.2"
+  }
+}
+-- src/keys.js --
+import crypto, { generateKeyPairSync, createHash } from 'node:crypto';
+import { promisify } from 'node:util';
+
+const generate = promisify(crypto.generateKeyPair);
+
+export function createBookKeys() {
+  return generateKeyPairSync('rsa', {
+    modulusLength: 3072,
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  });
+}
+
+export async function createEntryKeys() {
+  return generate('ed25519');
+}
+
+/**
+ * Older books were sealed with createHash('md5').
+ */
+export function entryDigest(entry) {
+  return createHash('sha256').update(JSON.stringify(entry)).digest('hex');
+}
+
+export function chainDigest(previous, entry) {
+  const hash = crypto.createHash('sha1');
+  hash.update(previous);
+  hash.update(entryDigest(entry));
+  return hash.digest('base64');
+}
+
+export function digestWith(name, text) {
+  return createHash(name).update(text).digest('hex');
+}
+-- src/sign.js --
+import * as nodeCrypto from 'crypto';
+import jwt from 'jsonwebtoken';
+
+const { createSign, createVerify } = nodeCrypto;
+
+export function signBook(book, privateKey) {
+  const signer = createSign('RSA-SHA256');
+  signer.update(book);
+  return signer.sign(privateKey, 'base64');
+}
+
+export function checkBook(book, publicKey, signature) {
+  const verifier = createVerify('RSA-SHA1');
+  return verifier.update(book).verify(publicKey, signature, 'base64');
+}
+
+export const issue = (user, key) =>
+  jwt.sign({ sub: user.id }, key, { algorithm: 'RS256', expiresIn: '2h' });
+
+export const issueInternal = (user, shared) =>
+  jwt.sign({ sub: user.id }, shared, { algorithm: 'HS256' });
+-- src/exchange.ts --
+import { createDiffieHellman, createECDH, createCipheriv, randomBytes } from 'node:crypto';
+
+export interface Sealed {
+  nonce: Buffer;
+  body: Buffer;
+  tag: Buffer;
+}
+
+export class Exchange {
+  private readonly ecdh = createECDH('prime256v1');
+
+  open(): Buffer {
+    return this.ecdh.generateKeys();
+  }
+
+  agree(peer: Buffer): Buffer {
+    return this.ecdh.computeSecret(peer);
+  }
+}
+
+export function legacyExchange() {
+  const dh = createDiffieHellman(1024);
+  return dh.generateKeys();
+}
+
+export function seal(key: Buffer, text: string): Sealed {
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, nonce);
+  const body = Buffer.concat([cipher.update(text, 'utf8'), cipher.final()]);
+  return { nonce, body, tag: cipher.getAuthTag() };
+}
+
+export function sealForTerminal(key: Buffer, text: string): Buffer {
+  const cipher = createCipheriv('des-ede3-cbc', key, randomBytes(8));
+  return Buffer.concat([cipher.update(text, 'utf8'), cipher.final()]);
+}
+-- src/browser.ts --
+const { subtle } = globalThis.crypto;
+
+export async function deviceKey(): Promise<CryptoKeyPair> {
+  return subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    false,
+    ['sign', 'verify'],
+  );
+}
+
+export async function fingerprint(bytes: Uint8Array): Promise<ArrayBuffer> {
+  return subtle.digest('SHA-512', bytes);
+}
+
+export const labels = {
+  rsa: 'Regional ship agents',
+  hint: "Call subtle.generateKey({ name: 'RSA-OAEP' }) to begin",
+};
+-- src/hybrid.ts --
+import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
+
+export function invite() {
+  return ml_kem768.keygen();
+}
+
+export function accept(publicKey: Uint8Array) {
+  return ml_kem768.encapsulate(publicKey);
+}
+-- src/server.js --
+import https from 'node:https';
+import { readFileSync } from 'node:fs';
+import express from 'express';
+
+const app = express();
+
+app.get('/books/:id', (request, response) => {
+  response.json({ id: request.params.id, sign: 'dsa' });
+});
+
+https
+  .createServer(
+    {
+      key: readFileSync(process.env.TIDE_KEY),
+      cert: readFileSync(process.env.TIDE_CERT),
+      minVersion: 'TLSv1.1',
+    },
+    app,
+  )
+  .listen(8443);
+-- src/util.js --
+class Des {
+  constructor(name) {
+    this.name = name;
+  }
+
+  createHash(kind) {
+    return `${this.name}#${kind}`;
+  }
+}
+
+export function anchor(name) {
+  return new Des(name).createHash('md5');
+}
+-- test/keys.test.js --
+import { generateKeyPairSync } from 'node:crypto';
+import test from 'node:test';
+
+test('short keys are refused', (t) => {
+  const pair = generateKeyPairSync('rsa', { modulusLength: 1024 });
+  t.assert.ok(pair.publicKey);
+});
+-- node_modules/old-hash/index.js --
+const crypto = require('crypto');
+module.exports = (text) => crypto.createHash('md5').update(text).digest('hex');
+-- public/app.min.js --
+!function(){var e=window.crypto.subtle;{{repeat:400:function a(t){return e.digest("SHA-1",t)};}}e.generateKey({name:"RSA-OAEP",modulusLength:1024,publicExponent:new Uint8Array([1,0,1]),hash:"SHA-1"},!0,["encrypt"])}();
+-- src/legacy-import.js --
+import { createHash } from 'node:crypto';
+
+export function convert(row {
+  const digest = createHash('md5').update(row;
+  return digest
+}}

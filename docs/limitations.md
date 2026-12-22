@@ -4,11 +4,13 @@ This page lists the important limits in one place. Each links to the detail.
 
 ## What it is not
 
-- It does not look for vulnerabilities. There is no scanning, discovery, login,
-  exploit or code review, and no result shows that a service is secure.
+- It does not look for vulnerabilities in general. [`check`](crypto-scan.md) reads code
+  for its use of cryptography only. There is no discovery, login or exploit, and no
+  result shows that a service or its code is secure.
 - It cannot confirm who owns a service, whether permission is real, or whether a
   fix works. Those are your statements, and it records them as such.
-- It has not been used on a real organization. All development used fictional data.
+- Reviews and imported findings were developed and tested with fictional data only. The
+  code scan was also tried on public projects. Use in a real organization was not measured.
 - There is no published or signed release, and no response time for support.
 
 ## Reviews and reports
@@ -24,12 +26,30 @@ This page lists the important limits in one place. Each links to the detail.
 - Leaving out names does not make a teaching draft anonymous.
 - A report changed by hand, or saved by 0.1.0 or a newer version, cannot be approved.
 
+## Code scan
+
+- It misses most uses that go through a project's own classes, constants or files. In
+  [real public projects](../README.md#what-was-measured) it found 0 of 41 uses in Python that
+  a quantum computer could break, 40 of them in one project. A short report proves nothing.
+- [What is not found](crypto-scan.md#what-is-not-found) and
+  [when a value is read wrongly](crypto-scan.md#when-a-value-is-read-wrongly) list the known gaps.
+- It reads what the code names. It does not check whether the cryptography is used correctly
+  or whether a fix works.
+- One file may take about 20 seconds of processor time and 1 GiB of memory. BlackScope then
+  gives up on it, lists it as `too-complex` and goes on. **A slow computer can give up on a
+  file that a fast one reads**, so two reports on the same code can differ. A file of 1 MiB
+  that was written to be slow took up to 20 seconds.
+- Python cannot stop in the middle of one of its own steps, such as reading the syntax of a
+  Python file. One step can go beyond these limits before BlackScope notices.
+- A scan ends after 15 minutes and counts the rest as skipped. The file it is reading then
+  is still finished, within the limits above.
+
 ## Imported findings
 
 - BlackScope does not test them. It records what the source and your reviewers say.
 - Names are not authenticated. One person can use two names, and an evidence
   reference is text that is never opened. "Closed" means that another name was given.
-- A confirmation cannot be taken back in 0.3.
+- A confirmation cannot be taken back in 0.4.
 - Redaction is a safety net. It removes [listed formats](findings.md#removed) only, with
   [exceptions](findings.md#exceptions-in-these-formats). Some other text is flagged as
   `possible-secret`, but an item without the flag can still hold a secret.
@@ -47,6 +67,7 @@ This page lists the important limits in one place. Each links to the detail.
 - Web scans without stored locations can fill that list, because each request differs:
   300 results gave 3,600 pairs. Every new scan can add its results as new items.
 - A file near 5 MiB that is built to be slow can keep an import busy for over a minute.
+  One example is text that repeats `token(` without spaces.
   While a large import saves or a large record is exported, the record is locked for about
   3 to 4 seconds and `revoke` is refused: [repeat it](findings.md#prepare-your-own-files).
 - A SARIF column without a line is kept in the record but left out of the SARIF export.
@@ -59,6 +80,28 @@ This page lists the important limits in one place. Each links to the detail.
 - [Suggestions for findings](findings.md#decide-what-to-look-at-next) use fixed rules
   and trust the severity a source reported. "Nothing flagged" does not make a claim true.
 - Common model servers do not work without an adapter.
+
+## Other weaknesses
+
+- BlackScope has no rules for them. [Opengrep](general-check.md) runs only if you install
+  it and name rules. What it misses, BlackScope does not know.
+- In [one small trial](general-check.md#what-one-trial-found) it reported 12 of 23 planted
+  weaknesses and no missing access check.
+- Tests use a stand-in for the program. The real one was run by hand, version 2.2.0 only.
+- It is not a sandbox: the program can read what you can read. What it starts in a session
+  or process group of its own [keeps running](general-check.md#what-running-another-program-means)
+  after a stop or the time limit.
+
+## GitHub repositories
+
+- Only github.com over HTTPS, one state of the files, within [limits](github.md#what-is-downloaded).
+  Submodules, Git LFS content, links and files over 1 MiB are counted, not checked.
+- BlackScope relies on the installed git and cannot check what git's login helpers do.
+- Tests replace git's network part with a local stand-in. One real download, of
+  BlackScope itself, was compared with a clone and was the same.
+- After `kill -9` or a power failure, the temporary copy stays until you remove it.
+  [`status` names it](github.md#why-the-repository-cannot-act-on-your-computer), but not if
+  it is in a `TMPDIR` that is no longer set.
 
 ## Private data
 
@@ -76,8 +119,8 @@ This page lists the important limits in one place. Each links to the detail.
   already under way may still finish, and the message then says so.
 - A receipt completed by recovery cannot show changes made before the recovery.
 - Files that BlackScope does not recognize block recovery and deletion.
-- `receipt.json` and `education.md` hold no record ID. If they come from another
-  record, `--unverified` cannot notice.
+- `receipt.json`, `education.md`, `crypto-findings.json` and the fix briefs hold no
+  record ID. If they come from another record, `--unverified` cannot notice.
 
 ## Systems
 
@@ -94,6 +137,9 @@ This page lists the important limits in one place. Each links to the detail.
   public. It measures handling of imported findings, not finding them. Its 45 of 45
   removed secrets need the [harder reviews](capabilities.md#how-far-redaction-goes)
   beside them, where some stayed.
+- The [evaluation of the code scan](quantum-evaluation.md#limits) uses fictional code by the
+  same AI model that wrote the scanner. Its 190 of 198 needs the
+  [results on real projects](../README.md#what-was-measured) beside it.
 - The [benchmark](benchmark.md) is a regression check on fictional cases.
 - Nobody has timed a person on the ten-minute demo, or watched a newcomer use it.
 - CI scans the current commit for secrets, not the history. The advisory check
