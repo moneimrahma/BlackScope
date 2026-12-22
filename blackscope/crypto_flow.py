@@ -44,6 +44,7 @@ ANY_OBJECT = (
 )
 # Kinds of facts, see Flow.facts.
 LOOSE, MADE, DOES, GOT, SEEN = "loose", "made", "does", "got", "seen"
+SETS = "sets"
 
 
 @dataclass(slots=True, eq=False)
@@ -147,6 +148,27 @@ class Assign(Node):
     declares: bool = False
     # Only a type is written here, so what the name already holds stays.
     keeps: bool = False
+
+
+@dataclass(slots=True, eq=False)
+class Outward(Node):
+    """This function sets these names outside itself, as after global in Python."""
+
+    names: list = field(default_factory=list)
+    module: bool = False
+
+
+class Scope(dict):
+    """The names of a function. places: for a name that stands for one outside, the
+    scope where that was found."""
+
+    def __init__(self):
+        super().__init__()
+        self.places = {}
+
+
+class Snapshot(Scope):
+    """What a path has set so far, for a function that is written in it."""
 
 
 @dataclass(slots=True, eq=False)
@@ -691,6 +713,7 @@ class Flow:
             Assign: self._assign,
             Import: self._import,
             Block: self._block,
+            Outward: self._outward,
             Branch: self._branch,
             Try: self._try,
             Exit: self._exit,
@@ -835,7 +858,11 @@ class Flow:
     def _start(self, scopes, owner):
         """Begin with the module or a function. Scopes from base on are its own."""
         self.scopes, self.base, self.type = scopes, len(scopes) - 1, owner
-        self.changes, self.loops, self.outer = [], [], {}
+        self.changes, self.loops = [], []
+        self.outer = scopes[-1].places if isinstance(scopes[-1], Scope) else {}
+        # Names that this function sets outside itself although assigning is local, and
+        # whether they are names of the module.
+        self.outward = {}
         self.returns, self.ended, self.branch = [], False, 0
         # through: what was written to a field of one of several objects, by the value
         # that stands for them. names: these values, by the name of the field.
@@ -962,6 +989,10 @@ class Flow:
                 self.steps += len(change.seen) // 8
                 self.changes[-1][key].seen.update(change.seen)
 
+    def _outward(self, node):
+        if self.current is not None:
+            self.outward.update(dict.fromkeys(node.names, node.module))
+
     def _block(self, node):
         if node.scoped:
             self.scopes.append({})
@@ -978,8 +1009,11 @@ class Flow:
         start, carried = [], {}
         for (depth, name), value in self.rounds.get(id(node), {}).items():
             if depth < len(self.scopes):
-                scope = self.scopes[depth]
-                start.append((scope, name, joined([scope.get(name), value])))
+                scope, old = self.scopes[depth], None
+                if depth == self.base and name not in scope:
+                    old = self._from_outside(name)
+                known = scope.get(name, old)
+                start.append((scope, name, joined([known, value]), old))
         rounds = 2 if node.loop and len(self.loops) < MAX_ROUNDS else 1
         if node.loop and not self.loops:
             rounds = MAX_REPEATS
@@ -1012,6 +1046,20 @@ class Flow:
             end = self._leave()
             ends = [end] if end is not None else []
         self._merge(levels, ends + [state for _, state in left])
+
+    def _from_outside(self, name):
+        """What a name outside holds that this function has set in an earlier pass."""
+        if not self.rules.assigns_outward and name not in self.outward:
+            return None
+        if self.outward.get(name):
+            self.outer[name] = self.scopes[0]
+        elif name not in self.outer:
+            around = reversed(self.scopes[: self.base])
+            scope = next((scope for scope in around if name in scope), None)
+            if scope is None:
+                return None
+            self.outer[name] = scope
+        return self.outer[name].get(name)
 
     def _remember(self, node, ends):
         """What the end of a loop sets can be there when it starts again.
@@ -1182,17 +1230,18 @@ class Flow:
 
     def _here(self, scopes):
         """What this path has set so far, for a function that is written in it."""
-        seen, visible = {}, {id(scope) for scope in scopes}
+        seen, visible = Snapshot(), {id(scope) for scope in scopes}
         for level in self.changes:
             for change in level.values():
                 if id(change.place) in visible:
                     seen[change.name] = change.place.get(change.name)
+                    seen.places[change.name] = change.place
         self.steps += len(seen)
         return [seen] if seen else []
 
     def _body(self, local, defaults):
         scopes, owner = local.scope
-        names = {}
+        names = Scope()
         for name, value in defaults.items():
             known = local.given.get(name, {})
             given = [item for item, old in known.items() if not old]
@@ -1704,6 +1753,7 @@ class Flow:
             return named
         self._seen_by(local)
         passed = self._given(local, args, named, node)
+        self._replace(local, node, passed)
         if not self.apart:
             return {}
         names = {
@@ -1776,7 +1826,55 @@ class Flow:
             return value
         self._changed()
         self._affect(local, node, passed)
+        self._replace(local, node, passed)
         return self._results(local.result, local, node, passed)
+
+    @staticmethod
+    def _lasting(scopes):
+        """The scopes around a function. Their order is the same each time it is read."""
+        return [scope for scope in scopes if not isinstance(scope, Snapshot)]
+
+    @staticmethod
+    def _real(scope, name):
+        """The scope that a name found in this one belongs to."""
+        while isinstance(scope, Scope) and name in scope.places:
+            scope = scope.places[name]
+        return scope
+
+    def _sets(self, name, scope, value):
+        """This function stores a value in a name of one of the scopes around it."""
+        around = self._lasting(self.scopes[: self.base])
+        self.steps += len(around)
+        for depth, one in enumerate(around):
+            if one is scope:
+                self._learn((SETS, self.current), (depth, name), value)
+
+    def _replace(self, local, node, passed):
+        """Add what a call of this function stores in names outside it."""
+        key = SETS, local
+        names = {**self.known.get(key, {}), **self.facts.get(key, {})}
+        if not names:
+            return
+        inside = {id(scope): depth for depth, scope in enumerate(self.scopes)}
+        around = self._lasting(local.scope[0])
+        self.steps += len(inside) + len(around)
+        for depth, name in names:
+            scope = around[depth] if depth < len(around) else None
+            value = self._here_only(self._fact(key, (depth, name)), local, node, passed)
+            value = self._results(value, local, node, passed)
+            if id(scope) not in inside or value is None:
+                continue
+            if inside[id(scope)] >= self.base:
+                self._put(scope, name, joined([scope.get(name), value]))
+                continue
+            self._sets(name, scope, value)
+            scope[name] = joined([scope.get(name), value])
+            for one in self.scopes[: self.base]:
+                if one is not scope and name in one and self._real(one, name) is scope:
+                    one[name] = joined([one[name], value])
+            own = self.scopes[self.base]
+            if name in own and self._real(own, name) is scope:
+                self._put(own, name, joined([own[name], value]))
 
     def _short(self, local, passed):
         """Follow a function that only gets a field with the object it is for."""
@@ -2037,26 +2135,39 @@ class Flow:
             # Another name, or a later value, can stand for another one of these.
             value = replace(value)
         top = scope = self.scopes[-1]
+        old = None
         if self.rules.implicit and not declares and id(top) not in self.members:
             found = next((s for s in reversed(self.scopes) if name in s), top)
             kind = self.members.get(id(found))
             if kind is not None:
                 self._member(self._self() if kind is self.type else kind, name, value)
                 return
-        if self.rules.assigns_outward and not declares:
-            for depth in range(len(self.scopes) - 1, -1, -1):
-                if name in self.scopes[depth]:
-                    scope = self.scopes[depth]
-                    if depth < self.base:
-                        self.outer[name] = scope
-                        scope = self.scopes[self.base]
-                    break
+        # The body of a class has names of its own, whatever the function says.
+        outward = name in self.outward and top is self.scopes[self.base]
+        if (self.rules.assigns_outward or outward) and not declares:
+            if self.outward.get(name):
+                self.outer[name] = self.scopes[0]
+                scope = self.scopes[self.base]
+            else:
+                for depth in range(len(self.scopes) - 1, -1, -1):
+                    if name in self.scopes[depth]:
+                        scope = self.scopes[depth]
+                        if depth < self.base:
+                            self.outer[name] = scope
+                            scope = self.scopes[self.base]
+                        break
             if name in self.outer and scope is self.scopes[self.base]:
                 outer = self.outer[name]
-                outer[name] = merged(value, outer.get(name))
+                old = outer.get(name)
+                outer[name] = merged(value, old)
+                while isinstance(outer, Scope) and name in outer.places:
+                    outer = outer.places[name]
+                    outer[name] = merged(value, outer.get(name))
+                if self.current is not None and value is not None:
+                    self._sets(name, outer, value)
         elif top is self.scopes[self.base]:
             self.outer.pop(name, None)
-        self._put(scope, name, value)
+        self._put(scope, name, value, old)
 
     def _own(self, node):
         return (
