@@ -16,20 +16,26 @@ from .crypto_analysis import (
 from .crypto_catalog import CERTIFICATE, EXCHANGE, SIGNATURE, UNKNOWN, Named
 from .crypto_flow import (
     Asked,
+    Attr,
     Flow,
+    Index,
     Lit,
     Local,
     Many,
+    Name,
     Ref,
+    Rows,
     Rules,
     Seq,
     Thing,
     Type,
+    certain,
     fixed,
+    leaves,
     merged,
     options,
 )
-from .crypto_go_reader import ASSERTED, BYTES, COMPARED, TYPED, Reader
+from .crypto_go_reader import ASSERTED, BYTES, COMPARED, EACH, TYPED, ZERO, Reader
 
 LANGUAGE = "go"
 SUFFIXES = (".go",)
@@ -79,6 +85,7 @@ class Following(Flow):
         super().__init__(rules)
         self.groups = set()
         self.checking, self.inside = set(), None
+        self.shared = set()
 
     def _body(self, local, defaults):
         self.inside = id(local.node)
@@ -90,6 +97,17 @@ class Following(Flow):
 
     def _attribute(self, node):
         return visible(super()._attribute(node))
+
+    def _assign(self, node):
+        """b := a can be a copy or the same object, so a field keeps both values."""
+        value = super()._assign(node)
+        if isinstance(node.value, (Name, Attr, Index)):
+            self.shared.update(leaves(value))
+        return value
+
+    def _member(self, item, name, value, alone=True):
+        alone = alone and self.shared.isdisjoint(leaves(item))
+        super()._member(item, name, value, alone)
 
     def _call(self, node):
         return visible(super()._call(node))
@@ -135,6 +153,7 @@ def visible(value):
 
     A type with another algorithm is another possibility and stays.
     """
+    value = certain(value)
     if not isinstance(value, Many):
         return value
     things = [o for o in value.options if isinstance(o, Thing)]
@@ -1156,8 +1175,28 @@ def program(asked):
 
 
 def fresh(asked):
-    """new(tls.Config)"""
-    return typed(asked)
+    """new(tls.Config) or var settings Plan"""
+    made = [
+        asked.flow._new(option, asked.node, [], {})
+        for option in options(asked.value(0))
+        if isinstance(option, Type)
+    ]
+    return merged(*made) or typed(asked)
+
+
+def each(asked):
+    """A loop over a list or map uses every entry, so none of them is a choice."""
+    base = asked.value(0)
+    found = []
+    for option in options(base):
+        if isinstance(option, Seq):
+            found += option.values
+        elif isinstance(option, Rows):
+            found += [value for value, _ in option.values.values()]
+    value = merged(*found)
+    if isinstance(value, Many) and isinstance(base, Many) and base.picked:
+        return replace(value, picked=True)
+    return value
 
 
 def table(prefix, rows, rule):
@@ -1528,6 +1567,7 @@ CALLS = {
     "go.append": appended,
     "go.same": converted,
     "go.new": fresh,
+    "go.each": each,
     "go.bytes": plain_bytes,
     "os/exec.Command": program,
     "os/exec.CommandContext": program,
@@ -2004,6 +2044,8 @@ RULES = Rules(
         BYTES: "go.bytes",
         "append": "go.append",
         "new": "go.new",
+        ZERO: "go.new",
+        EACH: "go.each",
         **dict.fromkeys(
             (":same", "int", "int64", "uint", "uint16", "uint32", "string"), "go.same"
         ),

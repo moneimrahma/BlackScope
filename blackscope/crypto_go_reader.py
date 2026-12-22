@@ -38,6 +38,8 @@ MAX_FALLS = 10
 MAX_DEFERS = 5
 # Names that no Go program can use, for what the rules need to know about.
 TYPED = ":typed"
+ZERO = ":zero"
+EACH = ":each"
 ASSERTED = ":asserted"
 COMPARED = ":compared"
 BYTES = ":bytes"
@@ -402,12 +404,15 @@ class Reader:
         if not names:
             self.broken = True
             return []
+        zero = self.typed if self.kind == "*" else self.zero
         shape = self.type() if self.kind not in ("=", ";", "") else None
         if self.kind == "=":
             self.i += 1
             return self.assigned(names, self.expressions(), True)
-        value = self.typed(shape) or Other()
-        return [Assign(target=name, value=value, declares=True) for name in names]
+        return [
+            Assign(target=name, value=zero(shape) or Other(), declares=True)
+            for name in names
+        ]
 
     def type_name(self):
         place = self.here()
@@ -506,7 +511,7 @@ class Reader:
         if isinstance(shape, Name):
             self.wanted.setdefault(shape.name, place)
             method = Attr(*place, Name(*place, shape.name), name)
-            value = Function(*place, None, given, body)
+            value = Function(*place, None, given, body, receiver=own)
             return Assign(target=method, value=value)
         return Function(*place, None if receiver else name, given, body)
 
@@ -616,6 +621,13 @@ class Reader:
             self.i += 1
         elif self.i < self.end:
             self.expression()
+
+    def zero(self, shape):
+        """What var x T holds. Each variable of a struct type is an object of its own."""
+        value = self.typed(shape)
+        if isinstance(shape, (Name, Attr)) and isinstance(value, Call):
+            value.func = Name(name=ZERO)
+        return value
 
     def typed(self, shape):
         """A value about which only the type is known."""
@@ -789,7 +801,8 @@ class Reader:
         return found
 
     def ranged(self, targets, base, declares):
-        values = [Other(), Index(base=base, key=Other())][: len(targets)]
+        each = Call(base.line, base.column, Name(name=EACH), [base])
+        values = [Other(), each][: len(targets)]
         found = [base] if len(targets) < 2 else []
         return found + [
             Assign(target=target, value=value, declares=declares)

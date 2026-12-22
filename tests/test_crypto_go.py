@@ -799,6 +799,85 @@ func j() (bits int) {
 func k() { rsa.GenerateKey(rand.Reader, j()) } //= RSA qo ?
 """)
 
+    def test_two_objects_of_one_type(self):
+        self.check("""
+type plan struct { bits int; lowest uint16; sum crypto.Hash }
+func newPlan(bits int) *plan { return &plan{bits: bits} }
+func tryPlan(bits int) (*plan, error) { return &plan{bits: bits}, nil }
+func (p *plan) size() int { return p.bits }
+func (p *plan) set(bits int) { p.bits = bits }
+func (p plan) make() { rsa.GenerateKey(rand.Reader, p.bits) } //= RSA q ?
+func from(p *plan) { rsa.GenerateKey(rand.Reader, p.bits) } //= RSA q ?
+var before, now = plan{bits: 1024}, plan{bits: 3072}
+func f(key *rsa.PrivateKey) {
+	old := plan{1024, tls.VersionTLS10, crypto.SHA1} //= TLS 1.0 o exchange | SHA-1 o ?
+	fresh := plan{3072, tls.VersionTLS13, crypto.SHA384}
+	rsa.GenerateKey(rand.Reader, fresh.bits) //= RSA q ?
+	rsa.SignPSS(rand.Reader, key, fresh.sum, digest, nil) //= RSA q sign
+	server.TLSConfig.MinVersion = fresh.lowest
+	rsa.GenerateKey(rand.Reader, old.bits) //= RSA qo ?
+	a, b := newPlan(1024), newPlan(3072)
+	rsa.GenerateKey(rand.Reader, a.bits) //= RSA qo ?
+	rsa.GenerateKey(rand.Reader, b.size()) //= RSA q ?
+	c, err := tryPlan(1024)
+	d, err := tryPlan(3072)
+	rsa.GenerateKey(rand.Reader, d.bits) //= RSA q ?
+	var g, h plan
+	g.set(1024)
+	h.set(3072)
+	rsa.GenerateKey(rand.Reader, h.bits) //= RSA q ?
+	i, j := new(plan), new(plan)
+	i.bits, j.bits = 1024, 3072
+	rsa.GenerateKey(rand.Reader, j.bits) //= RSA q ?
+	rsa.GenerateKey(rand.Reader, now.bits) //= RSA q ?
+	fresh.make()
+	from(b)
+}
+""")
+
+    def test_objects_that_can_be_the_same(self):
+        self.check("""
+type plan struct { bits int }
+func (p *plan) weaken() { p.bits = 1024; log(p) }
+func f(x bool, any *plan) {
+	a := plan{bits: 1024}
+	b := a
+	b.bits = 3072
+	rsa.GenerateKey(rand.Reader, a.bits) //= RSA qo ?
+	c := &plan{bits: 3072}
+	d := c
+	d.bits = 1024
+	rsa.GenerateKey(rand.Reader, c.bits) //= RSA qo ?
+	e := plan{bits: 3072}
+	if x { e.bits = 1024 }
+	rsa.GenerateKey(rand.Reader, e.bits) //= RSA qo ?
+	g := &plan{bits: 3072}
+	g.weaken()
+	rsa.GenerateKey(rand.Reader, g.bits) //= RSA qo ?
+	rsa.GenerateKey(rand.Reader, any.bits) //= RSA qo ?
+}
+""")
+        self.check("""
+type plan struct { bits int }
+var chosen *plan
+func init() { chosen = &plan{bits: 3072} }
+func f() { other := plan{bits: 1024}; keep(other) }
+func g() { rsa.GenerateKey(rand.Reader, chosen.bits) } //= RSA q ?
+""")
+
+    def test_a_loop_over_a_list_uses_every_entry(self):
+        self.check("""
+var sums = map[string]crypto.Hash{"a": crypto.MD5, "b": crypto.SHA256}
+var lists = map[string][]crypto.Hash{"a": {crypto.MD5}, "b": {crypto.SHA1}}
+func f(name string) {
+	for _, h := range []func() hash.Hash{sha1.New, md5.New, sha256.New} {
+		h() //= SHA-1 o ? | MD5 o ?
+	}
+	for _, h := range sums { h.New() } //= MD5 o ?
+	for _, h := range lists[name] { h.New() } //= unknown u ?
+}
+""")
+
     def test_18_a_lowest_version_of_tls_1_0_says_more(self):
         entries = self.check("""
 func f() {
