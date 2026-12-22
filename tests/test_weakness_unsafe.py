@@ -349,8 +349,12 @@ class Secrets(Case):
 
     def test_folders_of_a_course(self):
         text = "import jwt from 'jsonwebtoken';\njwt.sign(user, 'secret');"
-        for folder in ("aula01", "aulas", "curso-js", "Assignment 1 Solution"):
+        for folder in (
+            "aula01", "aulas", "curso-js", "Assignment 1 Solution", "lesson-03/src",
+            "chapter_18", "day13", "04_apis/02_login",
+        ):  # fmt: skip
             self.silent(text, f"{folder}/app.js")
+        self.one(text, "secret.signing-key", path="2024-site/daylight/app.js")
         self.one(text, "secret.signing-key", path="cursor/app.js")
 
     def test_the_same_question_about_many_files(self):
@@ -714,9 +718,29 @@ class Settings(Case):
         text = "function probe(url) {\n  return new Promise((done) => {\n    request(url, { rejectUnauthorized: false }, done);\n  });\n}"
         self.one(text, "tls.certificate-check", "check")
 
+    def test_a_server_on_the_same_computer(self):
+        call = "function tell() {{\n  request(`https://{}:${{port}}/in`, {{ rejectUnauthorized: false }});\n}}\n"
+        self.one(call.format("127.0.0.1"), "tls.certificate-check", "check")
+        self.one(call.format("127.0.0.1") * 3, "tls.certificate-check", "check")
+        self.one(call.format("pay.shop.example"), "tls.certificate-check")
+
+    def test_a_bare_random_number_in_a_sample(self):
+        text = "const a = {{ accessToken: `token-${{Math.random(){}}}` }};"
+        self.one(text.format(""), "random", "check")
+        self.one(text.format(".toString(36)"), "random")
+
     def test_cookies_that_open_no_account(self):
         for value in ("null", "undefined", '""'):
             self.silent(f'res.cookie("token", {value}, {{ httpOnly: true }});')
+        self.one('res.cookie("auth-preview", choice);', "cookie.httpOnly", "check")
+        self.one('document.cookie = "auth=" + choice;', "cookie.httpOnly", "check")
+        self.one('document.cookie = "auth=" + user.token;', "cookie.httpOnly")
+        self.one(
+            "r.set_cookie(s.login_session_cookie_name, login_session.token)",
+            "cookie.httpOnly",
+            "check",
+            "a.py",
+        )
         drawn = 'cookies().set("fb_session_id", Math.random().toString(36), {});'
         self.one(drawn, "cookie.httpOnly", "check")
 

@@ -63,6 +63,9 @@ CONNECTS = re.compile(
     r"(?i)(?:create)?(?:connect|connection|pool|pool_?cluster|login|sequelize|auth|authenticate)(?:_?async)?"
 )
 HERE = ("localhost", "127.0.0.1", "::1")
+THIS_COMPUTER = re.compile(
+    r"(?i)(?:https?)?://(?:localhost|127\.0\.0\.1|\[::1\])(?:[:/]|$)"
+)
 EVERYWHERE = ("0.0.0.0", "::")  # noqa: S104
 STAR = "Browsers refuse this combination. Does a library send the visitor's own origin back instead?"
 LEFT_OUT = (
@@ -146,13 +149,13 @@ DEVELOPMENT_FOLDER = re.compile(
 TEST_FILE = re.compile(
     r"(?i)(?:^|.*/)(?:_*(?:[a-z0-9]+[-_])*tests?(?:[-_][a-z0-9]+)*|__\w+__|testing|testing[-_]support|factories|[\w-]*fixtures?(?:__)?|integration|[\w-]*test[-_]?utils?|__tests__|__mocks__|mocks?|spec|specs|testdata|fixtures|(?:[a-z0-9]+[-_])*e2e(?:[-_][a-z0-9]+)*|"
     r"cypress|playwright)/.*|(?:.*/)?(?:test[-_][^/]*|[^/]*_test\.py|tests?\.py|(?-i:test[A-Z])\w*\.[cm]?[jt]sx?|conftest\.py|"
-    r"[^/]*[._-][a-z]{0,10}(?:test|spec|story|stories|mock|bench)\.[a-z]{1,5}|[^/]*[a-z0-9](?-i:Tests?)\.[a-z]{1,5}|mocks?\.[^/]*|testing\.[^/]*|[\w-]*test[-_]?utils?\.[^/]*|[\w.-]*fixtures?\.[^/]*|"
+    r"[^/]*[._-][a-z]{0,10}(?:test|spec|story|stories|mock|bench|smoke)\.[a-z]{1,5}|[^/]*[a-z0-9](?-i:Tests?)\.[a-z]{1,5}|mocks?\.[^/]*|testing\.[^/]*|[\w-]*test[-_]?utils?\.[^/]*|[\w.-]*fixtures?\.[^/]*|"
     r"(?:vitest|jest|playwright|cypress)(?:[._-]?setup)?\.[^/]*)"
 )
 # Code that shows how something works, or fills an empty database.
 SHOWN_FILE = re.compile(
-    r"(?i)(?:^|.*/)(?:[\w-]*examples?(?:[-_]\w+)?|samples?|demos?|docs?|tutorials?|[^/]*(?:lecture|assignment|exercise|homework)[^/]*|(?:aulas?|cursos?)(?:[-_ ]?\d+|[-_ ]\w+)?|courses?|lessons?|seeds?|seeders?|playgrounds?|benchmarks?|sandbox|\.devcontainer|\.ci|\.agents)/.*"
-    r"|(?:.*/)?[^/]*(?:seed|populate|example|sample|placeholders|swagger|openapi|postman)[^/]*|.*\.mdx?"
+    r"(?i)(?:^|.*/)(?:[\w-]*examples?(?:[-_]\w+)?|samples?|demos?|docs?|tutorials?|[^/]*(?:lecture|assignment|exercise|homework)[^/]*|(?:aulas?|cursos?)(?:[-_ ]?\d+|[-_ ]\w+)?|courses?|(?:lessons?|chapters?|week|day)[-_ ]?\d+[^/]*|[0-9]{1,2}[-_][^/]*/(?:.*/)?[0-9]{1,2}[-_][^/]*|lessons?|seeds?|seeders?|playgrounds?|benchmarks?|sandbox|\.devcontainer|\.ci|\.agents)/.*"
+    r"|(?:.*/)?demo\.[^/]*|(?:.*/)?[^/]*(?:seed|populate|example|sample|placeholders|swagger|openapi|postman)[^/]*|.*\.mdx?"
 )
 # A tool that a person starts, which has its own copy of a key for local use.
 BUILD_FILE = re.compile(
@@ -258,6 +261,7 @@ COOKIE_NAMES = frozenset("SessionMiddleware login_user set_cookie setCookie".spl
 COUNTS = frozenset(
     "Math.random crypto.randomUUID uuidv4 uuid.v4 nanoid.nanoid uuid nanoid".split()
 )
+TOKENS = frozenset("token tokens jwt".split())
 ASKED_AGAIN = ("secret.address-with-password", "debug")
 NO_COOKIE = "Does this server know its visitors by a cookie? None was seen here."
 VISITS = frozenset("req request res response resp reply ctx headers".split())
@@ -620,7 +624,10 @@ class Look:
     def nearby(self):
         """Whether the function itself chooses this computer as the address."""
         return self.inside is not None and any(
-            isinstance(n, Choice)
+            isinstance(n, Const)
+            and isinstance(n.value, str)
+            and THIS_COMPUTER.match(n.value)
+            or isinstance(n, Choice)
             and any(isinstance(i, Const) and i.value in HERE for i in (n.yes, n.no))
             for n in walk(self.inside.body)
         )
@@ -1266,7 +1273,7 @@ class Look:
         rows = {k: v for k, v in rows.items() if v is not None}
         # A manager of cookies may add its own settings.
         base = name_of(getattr(node.func, "base", None)) or ""
-        self.cookie(node, key, rows, "cookie" in base.lower())
+        self.cookie(node, key, rows, "cookie" in base.lower(), content)
 
     def javascript_call(self, node, name, last):
         args = node.args
@@ -1350,9 +1357,10 @@ class Look:
             isinstance(part, Call) and self.dotted(part.func) in COUNTS
             for part in walk([content])
         )
-        self.cookie(node, key, rows, more, drawn)
+        self.cookie(node, key, rows, more, None if drawn else content)
 
-    def cookie(self, node, key, rows, more, drawn=False):
+    def cookie(self, node, key, rows, more, content):
+        """content: what the cookie holds, or None if that opens nothing for sure."""
         text = self.fixed(key)
         known = isinstance(text, str)
         found = set(secrets.words(text if known else name_of(key) or ""))
@@ -1368,7 +1376,7 @@ class Look:
             if self.off(rows, name, more)
         ]  # fmt: skip
         if missing:
-            unsure = drawn or self.scripted(node, found)
+            unsure = self.scripted(node, found) or not self.opens(found, known, content)
             self.add(
                 "session-cookie",
                 node,
@@ -1407,6 +1415,18 @@ class Look:
             and node.value.lower() == "set-cookie"
             for node in self.all
         )
+
+    def opens(self, found, known, content):
+        """Whether the cookie holds what a visitor is known by, and not only something
+        about signing in, such as a choice or a login that is not finished."""
+        if content is None or found & {"registration", "signup"}:
+            return False
+        if {"login", "session"} <= found:
+            return False
+        if found & TOKENS or known and found & {"session", "sess", "sid"}:
+            return True
+        held = {name_of(node) or "" for node in walk([content])}
+        return any(TOKENS & set(secrets.words(name)) for name in held)
 
     def scripted(self, node, found):
         """js-cookie writes it in the browser, and only its name speaks for a session."""
@@ -1930,11 +1950,14 @@ class Look:
                 return  # The cookie is removed.
             found = set(secrets.words(text))
             if found & SESSION and not found & NO_SESSION and not self.test:
+                sure = self.opens(found, True, value)
                 self.add(
                     "session-cookie",
                     target,
-                    FOUND,
-                    "Scripts write this cookie, so it can never be HttpOnly.",
+                    FOUND if sure else CHECK,
+                    "Scripts write this cookie, so it can never be HttpOnly."
+                    if sure
+                    else "Does this cookie open an account? Scripts can read it.",
                     COOKIE_API["HttpOnly"],
                 )
         elif (
@@ -2066,6 +2089,20 @@ class Look:
         last = secrets.words(name_of(node.args[0]) or "")[-1:]
         return last in (["keys"], ["tokens"], ["secrets"], ["passwords"], ["codes"])
 
+    def bare(self):
+        """`token-${Math.random()}` is how samples are made, with a dot in the middle."""
+        return {
+            id(item)
+            for node in self.all
+            if isinstance(node, Join)
+            and node.items
+            and isinstance(node.items[0], Const)
+            and isinstance(node.items[0].value, str)
+            for item in node.items
+            if isinstance(item, Call)
+            and self.dotted(item.func) in ("Math.random", "random.random")
+        }
+
     def many_draws(self):
         """Whether the file mostly makes samples."""
         weak = sum(
@@ -2177,6 +2214,8 @@ class Look:
                 ):
                     if not self.counts_time(node):
                         self.add("weak-random", node, CHECK, GUESSED)
+                elif id(node) in self.once("bare", self.bare):
+                    self.add("weak-random", node, CHECK, GUESSED)
                 elif self.once("many draws", self.many_draws) or self.once(
                     ("strong", id(self.outermost)), self.also_strong
                 ):
@@ -2503,6 +2542,8 @@ def connect(project):
         }.get(api)
         if group is None and seen.rule == "secret-value" and api != "secret.value":
             group = posixpath.dirname(path)
+        if seen.text == NEARBY:
+            group = path
         if group is not None and seen.certainty == CHECK:
             told[api, group] += 1
             if told[api, group] > (3 if api in ASKED_AGAIN else 1):
