@@ -938,7 +938,7 @@ GRADLE_ASKS = re.compile(
 
 @dataclass(slots=True)
 class Pom(Asked):
-    """What one pom.xml says itself. Its parents may add to it, see maven_project."""
+    """What one pom.xml, or one profile in it, says itself. See maven_project."""
 
     # groupId, artifactId and version, of the file and of its parent.
     own: dict = field(default_factory=dict)
@@ -946,8 +946,12 @@ class Pom(Asked):
     properties: dict = field(default_factory=dict)
     # (groupId, artifactId, type, classifier): the entry in dependencyManagement
     managed: dict = field(default_factory=dict)
-    # The entries themselves, with their line, and whether only the build has them.
+    # Those of them whose key has a ${name}, as (key, entry).
+    unnamed: list = field(default_factory=list)
+    # (entry with its line, whether only the build has it, its profile or None)
     needed: list = field(default_factory=list)
+    # Whether a profile is active: None without the option -P, "default" or "maybe".
+    active: str | None = None
 
 
 def _pom_key(entry):
@@ -958,7 +962,7 @@ def _pom_key(entry):
 def pom_xml(text):
     """No entity is ever expanded, and nothing is fetched."""
     pom, position, lines, count = Pom(), 0, _Lines(text), 0
-    above, starts, entry = [], [], {}
+    above, starts, entry, profiles = [], [], {}, []
     while match := XML.search(text, position):
         position = match.end()
         if match["name"] is None:
@@ -971,6 +975,8 @@ def pom_xml(text):
         if not match["end"]:
             if name == "dependency":
                 entry = {"line": lines.at(match.start())}
+            elif name == "profile" and above == ["project", "profiles"]:
+                profiles.append(Pom(own=pom.own, parent=pom.parent))
             if match["rest"].endswith("/"):
                 if above == ["project", "parent"]:
                     pom.parent[name] = ""
@@ -986,18 +992,25 @@ def pom_xml(text):
         value = (
             text[start : match.start()].strip() if match.start() - start < 300 else ""
         )
+        profile = profiles[-1] if above[:3] == PROFILE and profiles else None
+        chosen, inner = profile or pom, above[3:] if profile else above[1:]
         if above == ["project", "parent"]:
             pom.parent[name] = value
-        elif above == ["project", "properties"]:
-            pom.properties[name] = value
         elif above == ["project"] and name in ("groupId", "artifactId", "version"):
             pom.own[name] = value
+        elif profile and inner == ["activation"]:
+            if name != "activeByDefault":
+                profile.active = profile.active or "maybe"
+            elif value == "true":
+                profile.active = "default"
+        elif inner == ["properties"]:
+            chosen.properties[name] = value
         elif above[-1:] == ["dependency"]:
             entry[name] = value
-        elif above == ["project", "dependencyManagement", "dependencies"]:
-            pom.managed.setdefault(_pom_key(entry), entry)
+        elif inner == ["dependencyManagement", "dependencies"]:
+            chosen.managed.setdefault(_pom_key(entry), entry)
         elif name == "dependency" and "dependencyManagement" not in above:
-            pom.needed.append((entry, "plugin" in above))
+            pom.needed.append((entry, "plugin" in above, profile))
         else:
             continue
         count += 1
@@ -1005,11 +1018,36 @@ def pom_xml(text):
             raise MemoryError
     if above:
         raise Broken
+    _pom_profiles(pom, profiles)
     if pom.needed:
         pom.live.add(("", ""))
     return pom
 
 
+def _pom_profiles(pom, profiles):
+    """Put in what profiles change without being asked for. None is an unknown value.
+
+    One that is active by default is so only if no other one of the file is active.
+    """
+    sure = all(profile.active != "maybe" for profile in profiles)
+    for profile in profiles:
+        if profile.active:
+            for name, value in profile.properties.items():
+                if pom.properties.get(name) != value:
+                    pom.properties[name] = value if sure else None
+            for key, entry in profile.managed.items():
+                if pom.managed.get(key, {}).get("version") != entry.get("version"):
+                    pom.managed[key] = entry if sure else {**entry, "version": None}
+    for each in (pom, *profiles):
+        each.unnamed = [
+            (key, entry)
+            for key, entry in each.managed.items()
+            if any("${" in (part or "") for part in key)
+        ]
+
+
+PROFILE = ["project", "profiles", "profile"]
+PLACE = ("groupId", "artifactId", "version")
 POM_VALUE = re.compile(r"\$\{([^${}]{1,200})\}")
 POM_OWN = re.compile(r"(?:project\.|pom\.)?(parent\.)?(groupId|artifactId|version)")
 # Maven asks the repository for these, and they are another version every time.
@@ -1027,8 +1065,8 @@ class _Poms:
         chain, seen = [], set()
         while path in self.poms and path not in seen and len(chain) < 20:
             pom = self.poms[path]
-            if chain and chain[-1].parent.get("artifactId") != pom.own.get(
-                "artifactId"
+            if chain and any(
+                chain[-1].parent.get(part) != self.own(part, pom) for part in PLACE
             ):
                 break
             chain.append(pom)
@@ -1041,6 +1079,11 @@ class _Poms:
                 path = posixpath.join(path, "pom.xml")
         return chain
 
+    @staticmethod
+    def own(part, pom):
+        value = pom.own.get(part)
+        return value or (None if part == "artifactId" else pom.parent.get(part))
+
     def value(self, name, chain):
         """What ${name} stands for, or None. The nearest file decides."""
         self.left -= len(chain)
@@ -1050,12 +1093,14 @@ class _Poms:
             if name in pom.properties:
                 return pom.properties[name]
         if found := POM_OWN.fullmatch(name):
-            own = {} if found[1] else chain[0].own
-            return own.get(found[2]) or chain[0].parent.get(found[2])
+            if found[1]:
+                return chain[0].parent.get(found[2])
+            return self.own(found[2], chain[0])
         return None
 
     def filled(self, text, chain):
         """The text with the values of its ${names}, or "" if one is not known."""
+        text = text or ""
         for _ in range(10):
             if "${" not in text:
                 return text
@@ -1066,17 +1111,18 @@ class _Poms:
             text = POM_VALUE.sub(lambda match: next(values), text)
         return ""
 
+    def key(self, key, chain):
+        return tuple(self.filled(part, chain) or part for part in key)
+
     def lock(self, chain, own):
         found = _Found(MAVEN)
-        for entry, build in chain[0].needed:
-            key = _pom_key(entry)
-            managed = next((p.managed[key] for p in chain if key in p.managed), {})
-            entry = entry if build else {**managed, **entry}
-            group, name, version = (
-                self.filled(entry.get(part, ""), chain)
-                for part in ("groupId", "artifactId", "version")
-            )
-            if (group, name) in own or MOVING.fullmatch(version):
+        for entry, build, profile in chain[0].needed:
+            nearest = [profile, *chain] if profile else chain
+            if not build:
+                entry = {**self.managed(entry, nearest), **entry}
+            place = [self.filled(entry.get(part), nearest) for part in PLACE]
+            group, name, version = place
+            if tuple(place) in own or MOVING.fullmatch(version):
                 continue
             if NAMES[MAVEN].fullmatch(f"{group}:{name}") and VERSION.fullmatch(version):
                 found.add(
@@ -1089,6 +1135,18 @@ class _Poms:
                 )
         return found.lock
 
+    def managed(self, entry, chain):
+        """The entry of dependencyManagement for a dependency. The nearest one counts
+        as a whole."""
+        key = self.key(_pom_key(entry), chain)
+        for pom in chain:
+            if key in pom.managed:
+                return pom.managed[key]
+            for other, managed in pom.unnamed:
+                if self.key(other, chain) == key:
+                    return managed
+        return {}
+
 
 def maven_project(poms):
     """{path: Lock} with the versions that the files name for what they ask for.
@@ -1097,12 +1155,17 @@ def maven_project(poms):
     is None if the names in a file refer to each other too often.
     """
     project, result, own = _Poms(poms), {}, set()
-    for pom in poms.values():
-        group = pom.own.get("groupId") or pom.parent.get("groupId")
-        own.add((group, pom.own.get("artifactId")))
+    chains = {path: project.chain(path) for path in poms}
     for path in sorted(poms, key=lambda path: (len(poms[path].needed), path)):
         try:
-            result[path] = project.lock(project.chain(path), own)
+            place = (project.own(part, poms[path]) for part in PLACE)
+            own.add(tuple(project.filled(part, chains[path]) for part in place))
+        except MemoryError:
+            break
+    project.left = MAX_LOOKED_UP
+    for path in sorted(poms, key=lambda path: (len(poms[path].needed), path)):
+        try:
+            result[path] = project.lock(chains[path], own)
         except MemoryError:
             result[path] = None
     return result

@@ -45,7 +45,8 @@ From `pom.xml`, BlackScope takes a version that stands at the dependency, in a p
 or in `dependencyManagement`, in the same file or in a parent `pom.xml` of the project.
 Versions from a parent or a list outside the project, ranges and everything that those
 packages bring along are not known, so the file is still listed as not fully read.
-Properties that only a profile sets are not used.
+Profiles count as in a build without `-P`. A version that depends on the Java version, the
+system or another condition of a profile is not known either.
 
 ## What a result means
 
