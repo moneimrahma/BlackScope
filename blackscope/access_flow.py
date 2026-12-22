@@ -376,6 +376,11 @@ class Value:
 
 
 EMPTY = Value()
+NULL = Value(kind="null")  # None or null, which matters only in what is looked for
+
+
+def nothing(value):
+    return value is EMPTY or value is NULL
 
 
 class Names:
@@ -550,7 +555,7 @@ def marks(value):
 
 def merged(values):
     """One value that can be any of these, or has all of them in it."""
-    values = [value for value in values if value is not None and value is not EMPTY]
+    values = [value for value in values if value is not None and not nothing(value)]
     if len(values) < 2:
         return values[0] if values else EMPTY
     first = next((v for v in values if v.kind == "request"), None) or next(
@@ -562,7 +567,7 @@ def merged(values):
         table = dict(table)
         for value in values:
             for name, item in (value.table or {}).items():
-                if table.get(name, EMPTY) is EMPTY:  # { user: null } says nothing
+                if nothing(table.get(name, EMPTY)):  # { user: null } says nothing
                     table[name] = item
     return replace(first, marks=known, table=table)
 
@@ -731,7 +736,7 @@ class Flow:
             other = self.project.find(unit, module)
             if other is not None and other is not unit:
                 value = self.member(other, name, hops + 1)
-                if value is not EMPTY:
+                if not nothing(value):
                     return value
         if unit.stars:
             self.absent[unit.path, name] = hops
@@ -755,17 +760,17 @@ class Flow:
         # from . import db in __init__.py is the file db.py beside it.
         itself = other is unit and unit.names.get(node.member) is node
         value = EMPTY if itself else self.member(other, node.member, hops + 1)
-        if value is EMPTY and unit.python:
+        if nothing(value) and unit.python:
             below = self.project.find(unit, self.below(node.module, node.member))
             if below is not None:
                 return Value(made=below, path=(node.member,))
-        if value is EMPTY and other.problem:
+        if nothing(value) and other.problem:
             # Part of that file was not read, so this may be a check.
             self.seen.unsure = True
             return Value(kind="unread", path=(node.member or node.name or "",))
-        if value is EMPTY and node.member == "default":
+        if nothing(value) and node.member == "default":
             return Value(made=other, path=(node.name or "",))
-        if value is EMPTY:
+        if nothing(value):
             return Value(path=(node.module.rpartition("/")[2], node.member))
         if not value.path:
             value = replace(
@@ -876,7 +881,7 @@ class Flow:
         unit = names.unit
         if name in unit.names:
             value = self.named(unit, name)
-            if value is not EMPTY:
+            if not nothing(value):
                 return value
         for module in unit.stars if unit.python else ():
             other = self.project.find(unit, module)
@@ -924,7 +929,7 @@ class Flow:
                 return found
         elif made is not None and hasattr(made, "exports"):
             value = self.member(made, name)
-            if value is not EMPTY:
+            if not nothing(value):
                 return value
         path = (*base.path, name)[-MAX_PATH:]
         found = marks(base)
@@ -2073,7 +2078,7 @@ class Flow:
             self.unit = around
         after = seen.signed, seen.identified, seen.outside, seen.role, seen.secret
         result = merged(results)
-        if maker and result is EMPTY:
+        if maker and nothing(result):
             result = names.known["this"]
         if SIGNATURE.fullmatch(name or "") and (
             before[0] != after[0] or after[2] > before[2]
@@ -2112,6 +2117,7 @@ class Flow:
             value = named.get(name, value)
             if name in given and (
                 value is None
+                or nothing(value)
                 or not (marks(value) or value.kind or value.made or value.table)
             ):
                 value = given[name]
@@ -2769,7 +2775,7 @@ def _false(flow, node, names):
     if node.value is False:
         return Value(kind="false")
     if node.value is None:
-        return Value(kind="null")
+        return NULL
     return flow._const(node, names)
 
 

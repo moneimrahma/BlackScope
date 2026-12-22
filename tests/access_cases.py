@@ -2830,4 +2830,42 @@ router = routers.DefaultRouter()
 router.register("projects", ProjectViewSet)
 router.register("notes", NoteViewSet)
 urlpatterns = router.urls
+##### py nothing in one way does not hide the record in the other|O+ O+
+=== app.py
+from flask import Flask, jsonify, request
+from flask_login import current_user, login_required
+from models import Invoice
+app = Flask(__name__)
+@app.get("/a/<int:key>")
+@login_required
+def one(key):
+    row = None if request.args.get("draft") else Invoice.query.get(key)
+    return jsonify(row)
+@app.get("/b/<int:key>")
+@login_required
+def two(key):
+    row = None
+    if not request.args.get("draft"):
+        row = Invoice.query.get(key)
+    return jsonify(row)
+@app.get("/c")
+@login_required
+def mine():
+    return jsonify([i.text for i in Invoice.query.filter_by(user_id=current_user.id)])
+=== models.py
+from flask_sqlalchemy import SQLAlchemy
+db = SQLAlchemy()
+class Invoice(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"))
+    text = db.Column(db.String)
+##### js null in one way does not hide the record in the other|O+
+=== app.js
+const app = require("express")();
+const { requireAuth } = require("./auth");
+app.get("/mine", requireAuth, async (req, res) => res.json(await prisma.invoice.findMany({ where: { userId: req.user.id } })));
+app.get("/invoices/:id", requireAuth, async (req, res) => {
+  const row = req.query.draft ? null : await prisma.invoice.findUnique({ where: { id: req.params.id } });
+  res.json(row);
+});
 """
