@@ -48,6 +48,7 @@ class Spot:
     reason: str
     steps: list = field(default_factory=list)
     follows: bool = False  # only for workflows: another one has to end first
+    scripts: tuple = ()  # only for runs-as-root: start scripts that can change the user
 
 
 @dataclass(slots=True)
