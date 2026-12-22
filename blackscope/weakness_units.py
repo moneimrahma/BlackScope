@@ -196,7 +196,9 @@ TEXTUAL = frozenset(
 REFUSES = re.compile(
     r"(?:assert|ensure|validate|check|verify|require|must|find|get|load|fetch|resolve)[A-Z]"
 )
-RESULT = "validationResult"  # of express-validator
+# Of express-validator. Up to version 5, no errors were nothing instead of an object.
+RESULT = "validationResult"
+ERRORS = frozenset(("validationErrors", "asyncValidationErrors"))
 ASKED, SEEN, STOPS, INSIDE, GOES = "asked", "seen", "stops", "inside", "goes"
 # Among the variables: whether it had errors. met() keeps these if all ways have them.
 VALID, FAULTY = "valid(", "faulty("
@@ -272,12 +274,12 @@ def tidy(unit, same):
         for name, value in table.items():
             table[name] = ordered(value)
     unit.words = one(unit.words)
-    for table in (unit.done, unit.holds, unit.passes):
+    for table in (unit.done, unit.holds, unit.passes, unit.kept):
         for key, labels in table.items():
             table[key] = one(labels)
     for number, values in unit.marks.items():
         unit.marks[number] = [ordered(value) for value in values]
-    names = "defaults types vars holds done lines marks passes"
+    names = "defaults types vars holds done lines marks passes kept"
     for name in names.split():
         if not getattr(unit, name):
             setattr(unit, name, same.setdefault("nothing", {}))
@@ -575,6 +577,8 @@ class Unit:
     # INSIDE if something else happens only then, and ("loose", part, field) for what is
     # used elsewhere. GOES if it calls next() itself.
     valid: frozenset = NOTHING
+    # The same as passes for what middleware sets, where it is still what the visitor sent
+    kept: dict = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -716,9 +720,19 @@ class Body:
         for env in self.passing:
             rows.append({})
             for value in env.values():
-                for at, base, path, _, _, clean in value:
-                    whole = at == path or not at and len(value) == 1
-                    if base[:2] == ("param", unit.id) and path and clean and whole:
+                for at, base, path, *_ in value:
+                    if (
+                        base[:2] != ("param", unit.id)
+                        or not path
+                        or at not in ((), path)
+                    ):
+                        continue
+                    here = value
+                    for key in at:  # with what it is where nothing looked at it
+                        here = read(here, key)
+                    labels = [e[5] for e in here if e[:3] == ((), base, path)]
+                    if len(labels) == len(here):
+                        clean = frozenset.intersection(*labels)
                         place = base[2], *path
                         rows[-1][place] = rows[-1].get(place, NOTHING) | clean
         for place in set.intersection(*map(set, rows)) if rows else ():
@@ -727,8 +741,26 @@ class Body:
         if self.passing:
             unit.valid |= {GOES}
         ends = self.passing or self.exits
+        for target, path, _ in unit.effects:
+            for at, base, inner, *_ in target:
+                if not at and base[:2] == ("param", unit.id):
+                    self.still(ends, base, (*inner, *path))
         if ends and all(VALID in env for env in ends):
             unit.valid |= {STOPS}
+
+    def still(self, ends, base, path):
+        """What holds for a field that is set, but not on all ways to these places."""
+        for env in ends:
+            here = (
+                NOTHING if env is None else env.get(self.unit.params[base[2]], NOTHING)
+            )
+            for key in path:
+                here = read(here, key)
+            for item in here:
+                if item[:3] == ((), base, path):
+                    place = base[2], *path
+                    known = self.unit.kept.get(place, item[5])
+                    self.unit.kept[place] = known & item[5]
 
     def parts(self, table, exits, *result):
         """The same for { url, base } as a parameter, and for data["url"]."""
@@ -853,7 +885,7 @@ class Body:
                 self.label(source, frozenset((label,)))
 
     def judged(self, node):
-        """Whether this is the result of validationResult(req)."""
+        """The functions this is a result of, such as validationResult."""
         if isinstance(node, Name):
             numbers = {
                 e[1][2] for e in self.env.get(node.name, ()) if e[1][0] == "call"
@@ -870,14 +902,20 @@ class Body:
             for _, base, path, *_ in site.func
             for key in (base[1], *path)
         }
-        return RESULT in names
+        return names
+
+    def errors(self, node, holds):
+        """const errors = req.validationErrors(); if (errors) return"""
+        if isinstance(node, (Name, Call)) and self.judged(node) & ERRORS:
+            self.unit.valid |= {SEEN}
+            self.env[FAULTY if holds else VALID] = NOTHING
 
     def accepted(self, node, holds):
         """errors.isEmpty(), errors.array().length and errors.throw()"""
         name, base = node.name, node.base
         if name == "length":
             name, holds = "isEmpty", not holds
-        if name in ("isEmpty", "throw") and self.judged(base):
+        if name in ("isEmpty", "throw") and RESULT in self.judged(base):
             self.unit.valid |= {SEEN}
             self.env[VALID if holds else FAULTY] = NOTHING
 
@@ -1501,6 +1539,8 @@ class Body:
         node = self.test(node)
         if self.env is None or node is None:
             return
+        if self.builder.language in SCRIPTS:
+            self.errors(node, holds)
         if isinstance(node, Not):
             self.assume(node.item, not holds)
         elif isinstance(node, Assign):
@@ -1569,6 +1609,9 @@ class Body:
         elif isinstance(node, Attr) and node.name in ADDRESSES:
             if holds == ADDRESSES[node.name]:
                 self.hosted(node)
+        elif isinstance(node, Attr) and self.builder.language in SCRIPTS:
+            if not holds and self.key(node):
+                self.label(node, frozenset(("*", "text")), 3)  # nothing is in it
         elif self.key(node) and isinstance(node, Name):
             if not holds:
                 self.label(node, frozenset(("*",)), 3)  # nothing is in it
@@ -2249,7 +2292,8 @@ class Body:
             before = self.value(node.func.base)
             func = self.part(node.func, before)
             if node.func.name in TEXTUAL and self.builder.language in SCRIPTS:
-                self.label(node.func.base, frozenset(("text",)))
+                if not node.func.maybe:
+                    self.label(node.func.base, frozenset(("text",)))
         else:
             func = self.value(node.func)
         if isinstance(node.func, Name) and node.func.name == "RegExp":
@@ -2329,14 +2373,15 @@ class Body:
     def watched(self, node, args):
         """Where middleware goes on, and where it asks for the errors of a check."""
         name, params = dotted(node.func) or "", self.unit.params
-        if name.rpartition(".")[2] == RESULT:
+        last = name.rpartition(".")[2]
+        if last in (RESULT, "getValidationResult", *ERRORS):
             self.unit.valid |= {ASKED}
         elif self.env is not None:
             if len(params) > 2 and name == params[-1] and not node.args:
                 self.passing.append(dict(self.env))
             if VALID in self.env:
                 self.unit.valid |= {INSIDE}
-            elif FAULTY not in self.env and not NOTES.match(name):
+            elif not NOTES.match(name):
                 self.unit.valid |= {
                     ("loose", *path[:2])
                     for value, _ in args

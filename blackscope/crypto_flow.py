@@ -71,6 +71,7 @@ class Name(Node):
 class Attr(Node):
     base: Node = None
     name: str = ""
+    maybe: bool = False  # a.b?.(), which does nothing if there is no b
 
 
 @dataclass(slots=True, eq=False)

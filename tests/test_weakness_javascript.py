@@ -289,6 +289,7 @@ class Express(Flow):
         chain = "query('name').isAlphanumeric()"
         run = "exec('ls ' + req.query.name)"
         test = "if (!validationResult(req).isEmpty()) return res.sendStatus(400)"
+        old = "req.checkQuery('name').isAlphanumeric(); const errors = req.validationErrors()"
         steps = (
             f"const answers = (req, res, next) => {{ {test}; next() }}\n"
             "const tells = (req, res, next) => {\n"
@@ -325,6 +326,21 @@ class Express(Flow):
             ),
             ("signedIn", f"await {chain}.run(req); {test}; {run}", None),
             ("signedIn", f"await {chain}.run(req); {run}", "found"),
+            (
+                "signedIn",
+                f"await {chain}.run(req); const errors = validationResult(req); "
+                f"res.json(errors.array()); {run}",
+                "check",
+            ),
+            ("signedIn", f"await {chain}.run(req); {run}; {test}", "found"),
+            (
+                chain,
+                f"if (validationResult(req).isEmpty()) return res.end(); {run}",
+                "check",
+            ),
+            ("signedIn", f"{old}; if (errors) return res.end(); {run}", None),
+            ("signedIn", f"{old}; if (errors) console.log(errors); {run}", "found"),
+            ("signedIn", f"{old}; {run}; if (errors) return res.end()", "found"),
             (f"oneOf([{chain}, query('id').isInt()]), answers", run, "check"),
             ("query('name').not().isAlphanumeric(), answers", run, "check"),
             ("query('other').isAlphanumeric(), answers", run, "found"),
@@ -390,6 +406,68 @@ class Express(Flow):
             ("found", "app.js", 11),
             ("found", "app.js", 14),
         )
+
+    def test_middleware_that_lets_some_values_pass(self):
+        test = "!/^[a-z]+$/.test(req.body.a)"
+        for middleware, expected in (
+            (f"if ({test}) return res.sendStatus(400); next()", []),
+            (f"if ({test}) res.status(400); next()", ["found"]),
+            (
+                f"if ({test}) return res.sendStatus(400); "
+                "req.body.a = req.body.b; next()",
+                ["found"],
+            ),
+            ("if (req.query.x) req.body.a = String(req.body.a); next()", ["found"]),
+            ("if (!req.body.a) req.body.a = 'x'; next()", ["found"]),
+            ("if (req.body.a) req.body.a = String(req.body.a); next()", []),
+            ("next(); req.body.a = 'x'", ["found"]),
+            ("req.body.a.trim(); next()", []),
+            ("req.body.a.trim?.(); next()", ["found"]),
+            ("if (req.query.x) req.body.a = req.body.b; next()", ["found"]),
+            ("req.body.a = String(req.body.a); next()", []),
+        ):
+            text = (
+                f"{EXPRESS}const {{ User }} = require('./user')\n"
+                f"const before = (req, res, next) => {{ {middleware} }}\n"
+                "app.post('/a', before, async (req, res) => {\n"
+                "  res.json(await User.findOne({ token: req.body.a }))\n})\n"
+            )
+            user = "exports.User = require('mongoose').model('User', {})\n"
+            with self.subTest(middleware=middleware):
+                entries = found({"app.js": text, "user.js": user})
+                self.assertEqual([e["certainty"] for e in entries], expected)
+
+    def test_a_parser_that_the_app_chooses(self):
+        for line, expected in (("", []), ("app.set('query parser', 'extended')", [6])):
+            files = {
+                "package.json": json.dumps({"dependencies": {"express": "5.1.0"}}),
+                "user.js": "exports.User = require('mongoose').model('User', {})\n",
+                "app.js": (
+                    f"{EXPRESS}const {{ User }} = require('./user')\n{line}\n"
+                    "app.get('/a', async (req, res) => {\n"
+                    "  res.json(await User.findOne({ token: req.query.a }))\n})\n"
+                ),
+            }
+            with self.subTest(line=line):
+                entries = scan(files)["entries"]
+                lines = [e["line"] for e in entries if e["class"] == "sql-injection"]
+                self.assertEqual(lines, expected)
+
+    def test_a_version_that_is_not_written_down(self):
+        settings = {"peerDependencies": {"express": "^4"}, "dependencies": {"pg": "8"}}
+        entries = scan(
+            {
+                "package.json": json.dumps(settings),
+                "user.js": "exports.User = require('mongoose').model('User', {})\n",
+                "app.js": (
+                    f"{EXPRESS}const {{ User }} = require('./user')\n"
+                    "app.get('/a', async (req, res) => {\n"
+                    "  res.json(await User.findOne({ token: req.query.a }))\n})\n"
+                ),
+            }
+        )["entries"]
+        lines = [e["line"] for e in entries if e["class"] == "sql-injection"]
+        self.assertEqual(lines, [5])
 
     def test_a_host_and_a_table_that_prove_nothing(self):
         guard = "if (!new RegExp(`^https://${%s}/`).test(req.body.url)) return\n"
@@ -466,7 +544,12 @@ class Express(Flow):
             "  res.json(await User.findOne({ token: req.query.token }))\n})\n"
         )
         user = "exports.User = require('mongoose').model('User', {})\n"
-        for version, expected in (("^4.18.2", [5]), ("^5.1.0", []), ("latest", [5])):
+        for version, expected in (
+            ("^4.18.2", [5]),
+            ("^5.1.0", []),
+            ("latest", [5]),
+            ("^5 || ^4", [5]),
+        ):
             files = {
                 "package.json": json.dumps({"dependencies": {"express": version}}),
                 "user.js": user,

@@ -67,7 +67,7 @@ class JavaAccess(unittest.TestCase):
     DELETE = '  @DeleteMapping("/{id}") void delete(@PathVariable Long id) {\n    notes.deleteById(id); }'
 
     def test_record_of_others(self):
-        self.notes(self.DELETE, ("missing-owner-check", 6, "found"))
+        self.notes(self.DELETE, ("missing-owner-check", 6, "check"))
 
     def test_the_user_is_asked_for(self):
         self.notes(
@@ -100,14 +100,14 @@ class JavaAccess(unittest.TestCase):
         ):
             with self.subTest(body):
                 text = f'  @DeleteMapping("/{{id}}") void delete(@PathVariable Long id, {user}) {{ {body}\n    notes.deleteById(id); }}'
-                self.notes(text, *[("missing-owner-check", 6, "found")] * count)
+                self.notes(text, *[("missing-owner-check", 6, "check")] * count)
 
     def test_addresses_that_are_not_understood(self):
         rule = '.regexMatchers("/(notes|lists)/.*").KIND'
         for kind, *expected in (
             ("authenticated()",),
             ('hasRole("EDITOR")',),
-            ("permitAll()", ("missing-owner-check", 6, "found")),
+            ("permitAll()", ("missing-owner-check", 6, "check")),
         ):
             more = ".anyRequest().authenticated()"
             chain = CHAIN.replace("RULE", rule.replace("KIND", kind) + more)
@@ -117,7 +117,7 @@ class JavaAccess(unittest.TestCase):
         rule = '.regexMatchers("/ADDRESS/.*").hasRole("EDITOR")' + more
         for address, *expected in (
             ("notes",),
-            ("lists", ("missing-owner-check", 6, "found")),
+            ("lists", ("missing-owner-check", 6, "check")),
         ):
             chain = CHAIN.replace("RULE", rule.replace("ADDRESS", address))
             self.notes(self.DELETE, *expected, chain=chain)
@@ -126,7 +126,7 @@ class JavaAccess(unittest.TestCase):
         rule = '.regexMatchers("/notes/.*").permitAll().anyRequest().authenticated()'
         body = "  @DeleteMapping void delete(@RequestParam Long id) {\n    notes.deleteById(id); }"
         chain = CHAIN.replace("RULE", rule)
-        self.notes(body, ("missing-owner-check", 6, "found"), chain=chain)
+        self.notes(body, ("missing-owner-check", 6, "check"), chain=chain)
 
     def test_roles(self):
         self.notes(self.DELETE, front="/admin/notes")
@@ -139,7 +139,7 @@ class JavaAccess(unittest.TestCase):
 
     def test_nothing_in_front(self):
         chain = CHAIN.replace("RULE", '.requestMatchers("/account/**").authenticated()')
-        self.notes(self.DELETE, ("missing-sign-in-check", 5, "found"), chain=chain)
+        self.notes(self.DELETE, ("missing-sign-in-check", 5, "check"), chain=chain)
 
     def test_interceptors(self):
         guard = """package shop;
@@ -156,13 +156,13 @@ public class LoginInterceptor implements HandlerInterceptor {
 """
         self.notes(
             self.DELETE,
-            ("missing-sign-in-check", 5, "found"),
+            ("missing-sign-in-check", 5, "check"),
             chain=config.replace("PATH", "/orders/**"),
             more=guard,
         )
         self.notes(
             self.DELETE,
-            ("missing-owner-check", 6, "found"),
+            ("missing-owner-check", 6, "check"),
             chain=config.replace("PATH", "/**"),
             more=guard,
         )
@@ -187,7 +187,7 @@ public class LoginInterceptor implements HandlerInterceptor {
         self.notes(
             body
             + '\n  @PostMapping("/four") void four(@RequestParam Long id) {\n    notes.deleteById(id); }',
-            ("missing-role-check", 8, "found"),
+            ("missing-role-check", 8, "check"),
         )
         body += "\n" + body.splitlines()[0].replace("one", "none")
         for name, *expected in (
@@ -225,7 +225,7 @@ class Rights implements HandlerInterceptor, WebMvcConfigurer {
                 "  interface Groups { void remove(Long id); } }",
             ]
         )
-        role = "missing-role-check", 6, "found"
+        role = "missing-role-check", 6, "check"
         for mark, *expected in (
             ("", role),
             ("@Needs(admin = false)", role),
@@ -257,6 +257,54 @@ class Page extends HttpServlet {
             'in.transferTo(new File("/srv/a"))',
         )
         self.check({"shop/Page.java": written}, ("missing-sign-in-check", 3, "check"))
+
+    def test_something_in_front_that_is_not_understood(self):
+        """It may hold the check, so a missing check is only a question."""
+        aspect = """package shop; import org.aspectj.lang.annotation.*;
+@Aspect class Watch { @Before("execution(* shop..*(..))") void look() { rules.permissionOf("x"); } }"""
+        own = "package shop; public @interface Members { }"
+        named = self.DELETE.replace("  @Del", "  @Members @Del")
+        for more, body in ((aspect, self.DELETE), (own, named)):
+            with self.subTest(more=more):
+                expected = "missing-owner-check", 6, "check"
+                self.notes(body, expected, more=more)
+
+    def test_the_owner_of_a_pet_does_not_sign_in(self):
+        """A look-up of an owner is no question who asks. Without any sign-in the whole
+        project is one question."""
+        text = """package shop; import org.springframework.web.bind.annotation.*;
+@RestController class PetController { NoteRepository notes; Owners owners;
+  @PostMapping("/a/{id}") void a(@PathVariable Long id) { owners.findOwner(id); notes.deleteById(id); }
+  @PostMapping("/b/{id}") void b(@PathVariable Long id) { owners.findOwner(id); notes.deleteById(id); }
+}"""
+        files = {
+            "shop/Note.java": NOTE,
+            "shop/NoteRepository.java": NOTES,
+            "shop/PetController.java": text,
+        }
+        self.check(files, ("missing-sign-in-check", 3, "check"))
+
+    def test_how_people_join(self):
+        text = """package shop; import org.springframework.web.bind.annotation.*;
+@RestController class JoinController { UserRepository users; NoteRepository notes;
+  @PostMapping("/users") void add(@RequestBody User user) { users.save(user); }
+  @GetMapping("/me") Object me(Principal principal) { return notes.findByName(principal.getName()); } }
+interface UserRepository extends JpaRepository<User, Long> { }"""
+        files = {
+            "shop/Note.java": NOTE,
+            "shop/NoteRepository.java": NOTES,
+            "shop/JoinController.java": text,
+        }
+        self.check(files)
+        # Another route that changes users with the same line is not how they join.
+        change = text.replace("users.save(user); }", "keep(user); }", 1).replace(
+            '  @GetMapping("/me")',
+            "  void keep(User user) { users.save(user); }\n"
+            '  @PutMapping("/users/{id}") void change(@PathVariable Long id, @RequestBody User user) { keep(user); }\n'
+            '  @GetMapping("/me")',
+        )
+        files["shop/JoinController.java"] = change
+        self.check(files, ("missing-sign-in-check", 5, "check"))
 
 
 if __name__ == "__main__":

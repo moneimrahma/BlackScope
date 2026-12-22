@@ -54,6 +54,10 @@ HUTOOL = re.compile(
     r"(?:^|\.)RandomUtil\.random(?:String|Numbers|Int|Long|Char|Number)\w*$"
 )
 NUMBERS = re.compile(r"(?:^|\.)RandomUtils\.next\w*$")
+# What one of these is given is a password.
+HASHES = re.compile(r"(?i)pass\w*encoder|bcrypt|argon2|scrypt|pbkdf2")
+HASHING = frozenset("encode hashpw hash hashToString".split())
+DRAWS = re.compile(r"(?i)captcha|image|graphics|drawString")
 NEXT = re.compile(r"next[A-Z]\w*|ints|doubles|longs")
 TRUSTING = {
     "NoopHostnameVerifier": "hostname",
@@ -75,6 +79,7 @@ CERTIFICATE = (
 )
 HOSTNAME = "The name in the certificate is not compared with the server"
 OLD = "Does this version of Commons Lang use SecureRandom here? Older ones do not."
+USES = "Is this class used, and does no setting have to switch it on first?"
 SWITCH = "Is this only switched on for tests or for systems on the same machine?"
 PICTURE = "Is this only for a picture that keeps programs away, and not for a sign-in?"
 NAMED = (
@@ -159,9 +164,13 @@ class Random:
         for name, typed in method.parameters:
             self.kinds[name] = None  # the caller can hand over a secure one
         self.weak = {}  # {name: (api, question)}
-        self.seen = False
+        self.seen = self.pictures = False
 
     def run(self):
+        self.pictures = any(
+            isinstance(node, Call) and DRAWS.search(dotted(node.func) or "")
+            for node in walk(self.method.body)
+        )
         for _ in range(2):  # a loop can use what is set further down
             for node in walk(self.method.body):
                 self.look(node)
@@ -188,10 +197,10 @@ class Random:
                 name = self.method.name or ""
                 if secret(name):
                     self.spot(node, source, name)
-                elif secret(self.home) and GENERIC.fullmatch(name):
+                    return
+                self.found.helpers.setdefault(name, (self.line(node), *source))
+                if secret(self.home) and GENERIC.fullmatch(name):
                     self.spot(node, (source[0], source[1] or NAMED), name)
-                else:
-                    self.found.helpers.setdefault(name, (self.line(node), *source))
         elif isinstance(node, Call) and node.args:
             self.called(node)
 
@@ -220,7 +229,13 @@ class Random:
         key = first.value if isinstance(first, Const) else getattr(first, "name", "")
         key = key if isinstance(key, str) and not sources[0] else ""
         setter = name if name.startswith(("set", "save", "with", "put")) else ""
-        if name == "Cookie" or secret(setter) or len(node.args) > 1 and secret(key):
+        base = getattr(getattr(node.func, "base", None), "name", None) or ""
+        hashed = name in HASHING and HASHES.search(f"{base} {self.kinds.get(base)}")
+        if hashed and not sources[0]:
+            return  # only the salt is random
+        if hashed or name == "Cookie" or secret(setter):
+            self.spot(node, source, setter + key)
+        elif len(node.args) > 1 and secret(key):
             self.spot(node, source, setter + key)
 
     def source(self, node, depth=0):
@@ -296,7 +311,8 @@ class Random:
             return
         self.seen = True
         api, question = source
-        if question in (None, NAMED) and "captcha" in (name + self.home).lower():
+        picture = self.pictures or "captcha" in (name + self.home).lower()
+        if question in (None, NAMED) and picture:
             question = PICTURE
         column = max(1, node.column or 1)
         row = "weak-random", self.line(node), column, api, question, RANDOM
@@ -322,13 +338,13 @@ def _trusting(kind, found):
         if checks and all(_empty(m) for m in checks):
             line = checks[0].line or line
             row = "unsafe-transport", line, column, "java.X509TrustManager"
-            found.spots.append((*row, None, CERTIFICATE))
+            found.spots.append((*row, USES, CERTIFICATE))
     if above & {"HostnameVerifier", "X509HostnameVerifier"}:
         checks = [m for m in methods if m.name == "verify"]
         if checks and all(_accepts(m) for m in checks):
             line = checks[0].line or line
             row = "unsafe-transport", line, column, "java.HostnameVerifier"
-            found.spots.append((*row, None, HOSTNAME))
+            found.spots.append((*row, USES, HOSTNAME))
 
 
 def _accepts(method):
@@ -392,19 +408,24 @@ def _calls(method, found):
 
 def connect(project):
     facts = project.facts(NAME)
-    helpers = {}
+    helpers = {
+        (path, name): row
+        for path, found in facts.items()
+        for name, row in found.helpers.items()
+    }
+    used = [*_through(project, helpers)] if helpers else []
+    yield from used
+    known = {(one.steps[0].path, one.steps[0].line) for one in used}
     for path, found in facts.items():
         for rule, line, column, api, question, what in found.spots:
+            if question == NAMED and (path, line) in known:
+                continue  # what it is used for answers this
             certainty = CHECK if question else FOUND
             yield Weakness(
                 *(rule, path, line, certainty, what, api, column),
                 question=question,
                 key=f"{api} {what}",
             )
-        for name, row in found.helpers.items():
-            helpers[path, name] = row
-    if helpers:
-        yield from _through(project, helpers)
 
 
 def _through(project, helpers):
@@ -423,7 +444,7 @@ def _through(project, helpers):
                     continue
                 made = calls.units[target[1]]
                 row = helpers.get((made.id[0], made.name.rpartition(".")[2]))
-                if row is None or not _used(unit, number):
+                if row is None or not _used(calls, unit, number):
                     continue
                 line, api, question = row
                 yield Weakness(
@@ -444,7 +465,7 @@ def _through(project, helpers):
                 break
 
 
-def _used(unit, number):
+def _used(calls, unit, number):
     """Whether the result of a call gets the name of a secret."""
     base = "call", unit.id, number
     held = {
@@ -469,5 +490,17 @@ def _used(unit, number):
             return True
         keys = [e[1][1] for e in site.args[0][0] if e[1][0] == "const"]
         if len(given) > 1 and any(isinstance(k, str) and secret(k) for k in keys):
+            return True
+        if name in HASHING and given[0] and _hashes(calls, unit, site):
+            return True
+    return False
+
+
+def _hashes(calls, unit, site):
+    """Whether this call belongs to something that turns a password into a hash."""
+    for _, base, path, *_ in site.func:
+        if any(HASHES.search(str(part)) for part in (base[-1], *path[:-1])):
+            return True
+        if any(HASHES.search(k[-1]) for k in calls.kinds(unit, base, path[:-1])):
             return True
     return False

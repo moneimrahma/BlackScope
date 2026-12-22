@@ -281,6 +281,11 @@ class Routes:
 
         def put(found):
             for name, labels, waits in found:
+                if labels and isinstance(
+                    labels, tuple
+                ):  # if (!req.body.a) req.body.a = 1
+                    given, kept = labels
+                    labels = given & self.held(row, name).union(kept) | {WROTE}
                 if WROTE in labels:
                     for table in (row, waiting):
                         for key in [*table]:
@@ -309,6 +314,17 @@ class Routes:
             judge(self.verdict(unit, INSIDE), loose)
             unit = unit.outer and unit.outer[1] and self.flow.units[unit.outer]
         return row
+
+    @staticmethod
+    def held(row, name):
+        """What is known about a field and about what it is in."""
+        found = NOTHING
+        while "." in name:
+            found |= row.get(name, NOTHING)
+            if WROTE in found:
+                break
+            name = name.rpartition(".")[0]
+        return found - {WROTE}
 
     def gate(self, owner, item):
         """Whether this function ends a request for which a check noted an error."""
@@ -442,7 +458,7 @@ class Routes:
         """What a middleware of the project writes into the request, and looks at."""
         unit = self.flow.units[key]
         yield from self.ran(unit, checks)
-        request, wrote = self.request(unit), {}
+        request, wrote, rare = self.request(unit), {}, {}
         for target, path, value in unit.effects:
             for at, base, inner, *_ in target:
                 place = (*inner, *path)
@@ -451,8 +467,14 @@ class Routes:
                 for name, labels in self.written(unit, value, len(place)).items():
                     name = ".".join(("~node.request", *place, *name))
                     wrote[name] = wrote.get(name, labels) & labels
+                    if (kept := unit.kept.get((request[2], *place))) is not None:
+                        rare[name] = self.flow.labels(unit, kept, 0)
         for name, labels in sorted(wrote.items(), key=lambda e: e[0]):
-            yield name, labels | {WROTE}, False
+            yield (
+                name,
+                (labels, rare[name]) if name in rare else labels | {WROTE},
+                False,
+            )
         for _, place in self.looks(unit):
             for part in PARTS if place[0] == EVERY else place[:1]:
                 name = ".".join(("~node.request", part, *place[1:]))

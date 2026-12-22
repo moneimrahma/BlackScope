@@ -28,10 +28,12 @@ from .weakness_javascript_rules import (
 from .weakness_javascript_rules import RULES as TABLES
 from .weakness_rules import Source
 from .weakness_units import (
+    ASKED,
     DOUBT,
     EVERY,
     NOTHING,
     OAUTH,
+    SEEN,
     UNKNOWN,
     WITHIN,
     WORKED_OUT,
@@ -39,6 +41,9 @@ from .weakness_units import (
     more_than_dots,
     own_path,
     read,
+)
+from .weakness_units import (
+    INSIDE as ONLY_VALID,
 )
 
 REQUESTS = frozenset(("req", "request", "_req", "_request"))
@@ -1150,15 +1155,24 @@ def _flat(flow, path):
         nested = "qs" in names or not names & FLAT.keys()
         for one in found:
             for name in FLAT.keys() & one.keys():
-                number = re.search(r"\d+", one[name])
-                nested |= not number or int(number[0]) < FLAT[name]
-        known[posixpath.dirname(path)] = not nested
+                numbers = re.findall(r"(?<![\d.])\d+", one[name])
+                nested |= not numbers or min(map(int, numbers)) < FLAT[name]
+        known[posixpath.dirname(path)] = not nested and not _parses(flow)
     return known[posixpath.dirname(path)]
 
 
-ERRORS = frozenset(
-    "validationErrors asyncValidationErrors getValidationResult validationResult".split()
-)
+def _parses(flow):
+    """Whether app.set("query parser", "extended") is written somewhere."""
+    if "parses" not in flow.notes:
+        flow.notes["parses"] = any(
+            item[1] == ("const", "query parser") and not item[0]
+            for facts in flow.files.values()
+            for unit in facts.units
+            for site in unit.sites
+            for value, _ in site.args[:1]
+            for item in value
+        )
+    return flow.notes["parses"]
 
 
 def _own_checks(flow, unit):
@@ -1167,12 +1181,16 @@ def _own_checks(flow, unit):
     if found is not None:
         return found
     found = flow.notes["settled", unit.id] = dict(BACK)
-    names = {site.name or _last(site) for site in unit.sites}
-    for site in unit.sites if names & ERRORS else ():
+    for site in unit.sites if ASKED in unit.valid else ():
         for start, names in _chain(flow, unit, site):
             for name in names if start in CHECKED else ():
                 field = f"{CHECKED[start]}.{name}"
-                found[field] = found.get(field, ANY_TEXT) | _narrow(site.name)
+                place = "loose", *field.split(".")[2:4]
+                if ONLY_VALID not in unit.valid and SEEN in unit.valid:
+                    continue  # the errors stop nothing
+                sure = ONLY_VALID in unit.valid and place not in unit.valid
+                labels = _narrow(site.name) | ANY_TEXT if sure else {DOUBT}
+                found[field] = found.get(field, NOTHING) | labels
     return found
 
 
