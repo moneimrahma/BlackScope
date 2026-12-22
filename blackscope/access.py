@@ -1,0 +1,362 @@
+"""Decide which routes lack a check. The same rules for every language.
+
+A finder for one language reads the code and fills in one Facts for each route: what the
+route does with stored records, and which checks stand in front of it. This module knows
+no language. It turns the facts of the whole project into results, because some answers
+need all of them: whether the app has a sign-in at all, and which records have an owner.
+"""
+
+import re
+from dataclasses import dataclass, field
+
+READ, CREATE, UPDATE, DELETE = "read", "create", "update", "delete"
+FOUND, CHECK = "found", "check"
+HIGH, MEDIUM, LOW = "high", "medium", "low"
+SIGN_IN = "missing-sign-in-check"
+OWNER = "missing-owner-check"
+UNVERIFIED = "unverified-token-or-webhook"
+ADDRESS = "spoofable-or-shared-client-address"
+CLASSES = (SIGN_IN, OWNER, UNVERIFIED, ADDRESS)
+# What a token or an address does wrong, see Facts.tokens and Facts.addresses.
+UNSIGNED, OFF, NONE = "not-verified", "check-switched-off", "algorithm-none"
+FORWARDED, SHARED = "forwarded", "shared"
+
+PART = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
+# Records that belong to somebody in nearly every app.
+PRIVATE = frozenset(
+    "user account customer client member order invoice payment payout transaction "
+    "subscription billing card bank receipt refund message conversation chat thread "
+    "inbox mail email note document doc file attachment upload patient appointment "
+    "prescription diagnosis medical health employee salary payroll contract lead contact "
+    "address booking reservation cart wallet balance transfer credential secret token key "
+    "session notification invite invitation team organization organisation workspace tenant "
+    "project report task todo ticket application candidate resume statement expense budget "
+    "loan claim policy journal diary entry draft submission grade student enrollment profile "
+    "membership password passport identity audit log setting preference webhook".split()
+)
+# Reading these without a sign-in is often meant, so it stays a question.
+OFTEN_PUBLIC = frozenset(
+    "profile file upload attachment project team organization organisation document doc "
+    "thread entry setting log contact address application report member chat task todo note "
+    "webhook key token policy".split()
+)
+# Never private, whatever else the name has.
+OPEN = frozenset(
+    "product post article category tag blog page faq event menu recipe country currency "
+    "city language locale plan price feature banner review rating testimonial announcement "
+    "changelog release job course lesson movie book song sitemap feed template".split()
+)
+# Routes that work before anybody is signed in.
+PUBLIC = frozenset(
+    "login logout signin signout signup register registration forgot reset recover recovery "
+    "verify verification confirm confirmation activate callback oauth oauth2 sso saml oidc "
+    "webhook webhooks health healthz healthcheck ping status newsletter subscribe unsubscribe "
+    "waitlist contact feedback public csrf captcha otp magic token refresh authenticate "
+    "authentication nextauth auth session sessions track tracking analytics pageview views "
+    "view vote like likes metrics seed cron share shared embed preview checkout demo "
+    "sitemap robots rss feed search trpc graphql mfa totp 2fa password invite "
+    "invitation accept setup install onboarding".split()
+)
+JOINED = re.compile(r"(?i)sign-?_?(in|up|out)|log-?_?(in|out)")
+HOOK = frozenset(("webhook", "webhooks"))
+OWNERS = re.compile(
+    r"(?i)(?:user|owner|author|creator|created_?by|account|customer|member|tenant|org|"
+    r"organi[sz]ation|workspace|team|patient|uploaded_?by|clerk|profile)_?(?:id)?"
+)
+
+
+@dataclass(slots=True, frozen=True)
+class Place:
+    path: str
+    line: int = 1
+    column: int = 1
+
+
+@dataclass(slots=True)
+class Operation:
+    """One access to stored records.
+
+    model: the name of the table or class. by_request: an id from the request chooses the
+    record. tied: the signed-in user is part of the query. governed: rules in the database
+    decide who may do this, as with a Supabase client that acts for the visitor.
+    """
+
+    kind: str
+    model: str
+    place: Place
+    by_request: bool = False
+    tied: bool = False
+    governed: bool = False
+
+
+@dataclass(slots=True)
+class Facts:
+    """What the code shows about one route or action.
+
+    framework: a fixed name, such as "Express". method: "GET", or "ACTION" for a server
+    action, "PAGE" for a page, "ANY" when all methods arrive. pattern: the address as it is
+    written, empty if unknown. It is used to judge and is not printed. name: the function.
+
+    signed: a sign-in is needed: the request is refused without one, or the user is part
+    of the query. role: a role or permission is needed. secret: a secret that another
+    server knows is needed. owner: the user is compared with the record, or a helper does.
+    unsure: something here may check the visitor, but the code does not show what it does.
+    No result then says that a check is missing. ignored: a check is written, but it has
+    no effect, for example because it stands above the route decorator.
+
+    verified: a signature of the message is checked. tokens and addresses: pairs of a
+    Place and one of the words above.
+    """
+
+    framework: str
+    method: str
+    place: Place
+    pattern: str = ""
+    name: str = ""
+    language: str = ""
+    test: bool = False
+    operations: list = field(default_factory=list)
+    signed: bool = False
+    role: bool = False
+    secret: bool = False
+    owner: bool = False
+    unsure: bool = False
+    ignored: bool = False
+    verified: bool = False
+    tokens: list = field(default_factory=list)
+    addresses: list = field(default_factory=list)
+    guards: list = field(default_factory=list)  # Places of the checks that were seen
+
+
+@dataclass(slots=True, frozen=True)
+class Result:
+    """rule: one of CLASSES. place: where to look first. steps: (Place, fixed text) in the
+    order in which the request goes. reason: a fixed word for the recommendation. question:
+    what a person has to answer, only with CHECK. Nothing in it is text from the code."""
+
+    rule: str
+    certainty: str
+    severity: str
+    place: Place
+    reason: str
+    framework: str = ""
+    method: str = ""
+    language: str = ""
+    test: bool = False
+    steps: tuple = ()
+    question: str | None = None
+
+
+MESSAGES = {
+    READ: "Stored records are read here",
+    CREATE: "A stored record is made here",
+    UPDATE: "A stored record is changed here",
+    DELETE: "A stored record is deleted here",
+}
+ENTRY = "The request arrives here"
+
+
+def words(text):
+    """The parts of a name in small letters: getUserById is get, user, by, id."""
+    return [part.lower() for part in PART.findall(text[:400])]
+
+
+def single(word):
+    if word.endswith("ies") and len(word) > 4:
+        return word[:-3] + "y"
+    if word.endswith(("sses", "xes", "ches")):
+        return word[:-2]
+    return word[:-1] if word.endswith("s") and not word.endswith("ss") else word
+
+
+def model(name):
+    """One spelling for a table, a class and a variable of the same records."""
+    parts = [single(part) for part in words(name)]
+    while len(parts) > 1 and parts[-1] in (
+        *("repository", "repo", "model", "service", "table", "schema", "store", "db"),
+        *("controller", "collection", "entity", "dao", "view", "manager", "list"),
+    ):
+        parts.pop()
+    return "_".join(parts)
+
+
+def private(name, owned=()):
+    """2 for records that belong to somebody, 1 if that is likely, 0 if not known."""
+    if name in owned:
+        return 2
+    parts = name.split("_")
+    if not name or OPEN.intersection(parts):
+        return 0
+    known = PRIVATE.intersection(parts)
+    return 0 if not known else 1 if known <= OFTEN_PUBLIC else 2
+
+
+def is_public(facts):
+    parts = {*words(facts.pattern), *words(facts.name)}
+    named = JOINED.search(facts.pattern) or JOINED.search(facts.name)
+    return bool(named or PUBLIC & parts)
+
+
+def is_webhook(facts):
+    return bool(HOOK & {*words(facts.pattern), *words(facts.name)})
+
+
+def _result(
+    rule, certainty, severity, facts, reason, place=None, steps=(), question=None
+):
+    return Result(
+        rule,
+        certainty,
+        severity,
+        place or facts.place,
+        reason,
+        facts.framework,
+        facts.method,
+        facts.language,
+        facts.test,
+        ((facts.place, ENTRY), *steps),
+        question if certainty == CHECK else None,
+    )
+
+
+ORDER = {DELETE: 0, UPDATE: 1, READ: 2, CREATE: 3}
+
+
+def _sign_in(facts, owned, has_sign_in):
+    if facts.signed or facts.role or facts.secret or facts.unsure or is_webhook(facts):
+        return None
+    if is_public(facts):
+        return None
+    best = None
+    for operation in facts.operations:
+        if operation.governed or operation.tied:
+            continue
+        level = private(operation.model, owned)
+        if operation.kind == READ:
+            if not level:
+                continue
+            sure = level == 2
+        else:
+            sure = operation.kind != CREATE and (level or operation.by_request)
+        sure = bool(sure and has_sign_in)
+        rank = not sure, ORDER[operation.kind]
+        if best is None or rank < best[0]:
+            best = rank, operation
+    if best is None:
+        return None
+    (guess, _), operation = best
+    writes = operation.kind != READ
+    question = (
+        "Is this meant to work for people who are not signed in?"
+        if has_sign_in
+        else "No sign-in was recognised in this project. Who can reach this app?"
+    )
+    return _result(
+        SIGN_IN,
+        CHECK if guess else FOUND,
+        MEDIUM if operation.kind == CREATE else HIGH,
+        facts,
+        "check-without-effect"
+        if facts.ignored
+        else "changes-without-sign-in"
+        if writes
+        else "reads-without-sign-in",
+        steps=((operation.place, MESSAGES[operation.kind]),),
+        question=question,
+    )
+
+
+def _owner(facts, owned):
+    if not facts.signed or facts.owner or facts.role or facts.secret or facts.unsure:
+        return
+    seen = set()
+    for operation in sorted(facts.operations, key=lambda o: ORDER[o.kind]):
+        if operation.governed or operation.tied or not operation.by_request:
+            continue
+        if operation.kind == CREATE or operation.model in seen:
+            continue
+        level = private(operation.model, owned)
+        if operation.kind == READ and not level:
+            continue
+        seen.add(operation.model)
+        admin = "admin" in words(facts.pattern)
+        yield _result(
+            OWNER,
+            FOUND if level == 2 and not admin else CHECK,
+            MEDIUM,
+            facts,
+            "reads-record-of-others"
+            if operation.kind == READ
+            else "changes-record-of-others",
+            operation.place,
+            ((operation.place, MESSAGES[operation.kind]),),
+            "May every signed-in user do this with every record?",
+        )
+
+
+def _webhook(facts):
+    if not is_webhook(facts) or facts.verified or facts.signed or facts.secret:
+        return None
+    if facts.unsure or facts.role or facts.method in ("GET", "PAGE", "ACTION"):
+        return None
+    writes = [o for o in facts.operations if o.kind != READ]
+    return _result(
+        UNVERIFIED,
+        FOUND if writes else CHECK,
+        HIGH if writes else MEDIUM,
+        facts,
+        "webhook-not-verified",
+        steps=tuple((o.place, MESSAGES[o.kind]) for o in writes[:1]),
+        question="Does something in front of this app check who sent the message?",
+    )
+
+
+def _others(facts):
+    for place, word in facts.tokens:
+        yield _result(
+            UNVERIFIED,
+            FOUND,
+            HIGH,
+            facts,
+            "token-" + word,
+            place,
+            ((place, "The token is read here without a check of its signature"),),
+        )
+    for place, word in facts.addresses:
+        forwarded = word == FORWARDED
+        yield _result(
+            ADDRESS,
+            CHECK,
+            MEDIUM if forwarded else LOW,
+            facts,
+            "address-" + word,
+            place,
+            ((place, "The limit counts by this address"),),
+            "Does the server in front of this app always replace this header?"
+            if forwarded
+            else "Is there a proxy in front of this app? Then all visitors share its address.",
+        )
+
+
+def judge(routes, owned=(), has_sign_in=None):
+    """Return the results for all routes of a project, each place and rule once.
+
+    owned: names, as model() writes them, of records with a field for their owner.
+    has_sign_in: whether the project has a sign-in, if the finder knows it otherwise.
+    """
+    if has_sign_in is None:
+        has_sign_in = any(facts.signed or facts.role for facts in routes)
+    found = {}
+    for facts in routes:
+        single_ones = (_sign_in(facts, owned, has_sign_in), _webhook(facts))
+        for result in (*single_ones, *_owner(facts, owned), *_others(facts)):
+            if result is not None:
+                key = result.rule, result.place
+                known = found.get(key)
+                if known is None or (known.certainty, result.certainty) == (
+                    CHECK,
+                    FOUND,
+                ):
+                    found[key] = result
+    place = lambda r: (r.place.path, r.place.line, r.place.column, r.rule)  # noqa: E731
+    return sorted(found.values(), key=place)
