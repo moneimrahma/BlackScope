@@ -551,6 +551,7 @@ class Asked:
             value = waiting.pop()
             lists, rest = self.split(value)
             if lists:
+                self.doubt(value)
                 new = {id(o): o for o in lists if id(o) not in seen}
                 seen.update(new)
                 items = [item for option in new.values() for item in option.values]
@@ -584,6 +585,8 @@ class Asked:
         """Known names of constants and objects, such as SHA-1 or TLS 1.0."""
         found = []
         lists, rest = self.split(value)
+        if lists:
+            self.doubt(value)
         values = [item for option in lists for item in option.values]
         values += [rest] if rest is not None else []
         for option in [o for v in values for o in self.read(v)]:
@@ -657,7 +660,8 @@ class Flow:
         self.asked = False
         # Set if part of the file was left out. Give it on as Analysis.problem.
         self.problem = None
-        self.literals = {}
+        # Constants, and the algorithms that texts name.
+        self.literals, self.spoken = {}, {}
         self._clear()
         self.handlers = {
             Const: self._const,
@@ -820,6 +824,8 @@ class Flow:
         self.scopes, self.base, self.type = scopes, len(scopes) - 1, owner
         self.changes, self.loops, self.outer = [], [], {}
         self.returns, self.ended, self.branch = [], False, 0
+        # What is returned after the last statements of a try, by its id.
+        self.waiting = {}
         # What this function has set on objects so far, and where a name was set.
         self.fields, self.open = {}, {}
         # Fields that changed since the last call of a function in this file.
@@ -1071,6 +1077,7 @@ class Flow:
         self.loops.append((len(self.changes), node, exits, None))
         changes, end, seen = self._path([inner])
         self.loops.pop()
+        values = self.waiting.pop(id(node), [])
         self.lasts += 1
         early, _, _ = self._path(node.last, seen, None)
         levels = [changes, early]
@@ -1080,7 +1087,7 @@ class Flow:
             self._merge([level for level, _ in found], [state for _, state in found])
             self.statements(node.last)
             if not self.ended and isinstance(exit_, Return):
-                self._returned(exit_)
+                self._returned(exit_, values)
             elif not self.ended:
                 self._exit(exit_)
             levels.append(self.changes[-1])
@@ -1097,6 +1104,7 @@ class Flow:
         self.loops.append((len(self.changes), node, exits, None))
         changes, end, seen = self._path([inner])
         self.loops.pop()
+        values = self.waiting.pop(id(node), [])
         self.changes.append({})
         for item in seen:
             self._put(*item)
@@ -1105,7 +1113,7 @@ class Flow:
         for exit_, _ in exits.values():
             self.ended = ended
             if not ended and isinstance(exit_, Return):
-                self._returned(exit_)
+                self._returned(exit_, values)
             elif not ended:
                 self._exit(exit_)
         self.ended = ended or end is None
@@ -1215,17 +1223,19 @@ class Flow:
         value = self.value(node.value)
         self._loose_reference(value, node.value)
         self.returns.append(value)
-        self._returned(node)
+        self._returned(node, [value])
 
-    def _returned(self, node):
+    def _returned(self, node, values):
         """Leave the function, after the last statements of each try around it."""
         self.ended = True
         for level, block, exits, _ in reversed(self.loops):
             if isinstance(block, Try):
                 found = exits.setdefault(Return, (node, []))[1]
                 found.append(self._capture(level))
+                self.waiting.setdefault(id(block), []).extend(values)
+                self.steps += len(values)
                 return
-        for value in self.returns:
+        for value in values:
             self._publish(value)
         self._leaving()
 
@@ -1255,7 +1265,7 @@ class Flow:
             self.loosenings += name not in now or not set(options(value)) <= set(
                 options(now[name])
             )
-        self.steps += 3 + len(options(value)) // 2
+        self.steps += 3 + len(options(value)) // 2 + len(options(now.get(name))) // 8
         now[name] = joined([now[name], value]) if name in now else value
 
     def _fact(self, key, name):
@@ -2080,7 +2090,9 @@ class Flow:
         if isinstance(value, Ref) and value.name in self.rules.bare:
             algorithm = self.rules.bare[value.name].algorithm
         elif isinstance(value, Lit) and isinstance(value.value, str):
-            algorithm = spoken(value.value)
+            if value.value not in self.spoken:
+                self.spoken[value.value] = spoken(value.value)
+            algorithm = self.spoken[value.value]
         early = isinstance(node, Const) and id(value) in self.mentioned.used
         if algorithm and not early:
             self.mentioned[id(value)] = algorithm, node.line
