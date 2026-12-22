@@ -12,10 +12,12 @@ from itertools import zip_longest
 from .access import (
     CREATE,
     DELETE,
+    FILE,
     FORWARDED,
     NONE,
     OFF,
     OWNERS,
+    PROGRAM,
     READ,
     SHARED,
     UNSIGNED,
@@ -92,7 +94,12 @@ USERS = re.compile(
 )
 ROLES = re.compile(
     r"(?i)(?:is_?|has_?)?(?:role|roles|admin|superuser|staff|super_?admin|permission|permissions|"
-    r"scope|scopes|org_?role|user_?role|access_?level|privileges?|moderator)s?"
+    r"role_?\w+|scope|scopes|org_?role|user_?role|access_?level|privileges?|moderator)s?"
+)
+# Something in front of the views puts this on the request, by who is signed in.
+TENANT = re.compile(
+    r"(?i)(?:current_?)?(?:space|tenant|team|org|organi[sz]ation|workspace|company|household|"
+    r"project|shop|issuer|api_?key_?(?:owner|user))(?:_?id)?"
 )
 # Functions of libraries, or that the code does not show, whose name says they check.
 AUTH = re.compile(
@@ -135,11 +142,25 @@ VERIFIES = re.compile(
     r".*signature.*(?:valid|verify|check|match).*|create_?hmac|compare_?digest|"
     r"timing_?safe_?equal|unwrap|verify_?key|parse_?event|unsign.*|.*unsign"
 )
+# Decorators that check nothing.
+PLAIN = frozenset(
+    "property staticmethod classmethod wraps lru_cache cache cached_property contextmanager "
+    "asynccontextmanager override overload abstractmethod dataclass fixture validator "
+    "field_validator model_validator receiver task shared_task atomic setter".split()
+)
+METHODS = frozenset(
+    "get post put patch delete route api_route websocket middleware setter getter task".split()
+)
 STRINGS = frozenset(
     "replace split trim slice substring strip lstrip rstrip lower upper toLowerCase toString "
     "startswith startsWith removeprefix get has log info debug warn warning error print decode "
     "encode string str String parse at pop json status send int Number parseInt Boolean bool len "
     "partition test match append set exists".split()
+)
+# shelf.raise_not_deletable(user), note.visible_to(user)
+RECORD_CHECKS = re.compile(
+    r"(?i)(?:raise|check|ensure|assert|require|verify|is|can|has|user)_?.*|"
+    r".*(?:able|allowed|visible|belongs)_?(?:to|by|for)?"
 )
 LIMITS = re.compile(
     r"(?i).*(?:rate_?limit|limiter|throttle|attempt|brute|lockout|too_?many|ban(?:ned)?$|blocked|failures).*"
@@ -230,6 +251,14 @@ SQL_KINDS = {
     "update": UPDATE,
     "delete": DELETE,
 }
+FILES = frozenset(
+    "writeFile writeFileSync appendFile appendFileSync createWriteStream unlink unlinkSync "
+    "rmSync rm rename renameSync outputFile remove rmtree write_text write_bytes".split()
+)
+RUNS = frozenset(
+    "exec execSync execFile execFileSync spawn spawnSync Popen check_output check_call "
+    "system popen create_subprocess_exec create_subprocess_shell".split()
+)
 QUERIES = frozenset(
     "query execute executemany raw $queryRaw $executeRaw $queryRawUnsafe $executeRawUnsafe "
     "prepare unsafe run get all each exec fetch fetchrow fetchval fetch_one fetch_all sql "
@@ -259,6 +288,8 @@ class Query:
     by_request: bool = False
     governed: bool = False
     memory: bool = False
+    of: object = None  # the class of the records, as a Value
+    keys: frozenset = NOBODY  # fields that are looked for
 
 
 @dataclass(slots=True, eq=False)
@@ -456,6 +487,22 @@ def by_request(value, name=None, depth=0):
     return bool(IDS.fullmatch(name)) and not re.fullmatch("(?i)client_?id", name)
 
 
+def conditions(value, depth=0):
+    """The marks of every condition inside what is read together with a record."""
+    found = NOBODY
+    for key, item in (value.table or {}).items() if depth < 6 else ():
+        found |= everything(item) if key == "where" else conditions(item, depth + 1)
+    return found
+
+
+def fields_of(value, depth=0):
+    """The names of the fields in a condition."""
+    if value.table is None or depth > 4:
+        return NOBODY
+    found = frozenset(key for key in value.table if key and not key.isdigit())
+    return found.union(*(fields_of(v, depth + 1) for v in value.table.values()))
+
+
 def everything(value, depth=0):
     if value.table is None or depth > 5:
         return marks(value)
@@ -468,6 +515,8 @@ class Flow:
         self.modules, self.busy = {}, set()
         self.fields_of = {}
         self.done = {}  # calls that were followed: what was seen, and the result
+        self.unread = set()  # names from files that could not be read
+        self.classes = {}  # classes by their names, for those that others are built on
         self.owned = set()  # models with a field for an owner
         self.seen = Seen()
         self.unit = None
@@ -542,6 +591,7 @@ class Flow:
         if value is EMPTY and other.problem:
             # Part of that file was not read, so this may be a check.
             self.seen.unsure = True
+            return Value(kind="unread", path=(node.member or node.name or "",))
         if value is EMPTY and node.member == "default":
             return Value(made=other, path=(node.name or "",))
         if value is EMPTY:
@@ -681,6 +731,8 @@ class Flow:
         if base.kind == "request":
             return self.of_request(base, name)
         if base.kind == "session":
+            if ROLES.fullmatch(name):
+                return Value(marks=frozenset((USER, ROLE)), path=(*base.path, name))
             if USERS.fullmatch(name):
                 return Value(marks=frozenset((USER,)), path=(*base.path, name))
             return replace(base, path=(*base.path, name)[-MAX_PATH:])
@@ -755,6 +807,8 @@ class Flow:
             return Value(marks=frozenset((ADDR,)), path=path)
         if name in REQUEST_PARTS:
             return Value(marks=frozenset((REQ,)), path=path)
+        if TENANT.fullmatch(name):
+            return Value(marks=frozenset((USER,)), path=path)
         if USERS.fullmatch(name):
             return Value(marks=frozenset((USER,)), path=path)
         return Value(path=path)
@@ -831,7 +885,11 @@ class Flow:
             value = self.once((unit.path, "base", id(base)), base, unit)
             if value.path:
                 found.add(value.path[-1])
+            if value.kind == "unread":
+                self.unread.add(value.path[-1])
             if isinstance(value.made, Class) and value.made is not node:
+                self.classes[value.path[-1] if value.path else ""] = value.made
+                self.classes[value.made.name] = value.made
                 found.add(value.made.name)
                 found |= self.bases(value.made, value.unit, hops + 1)
         return found
@@ -899,9 +957,9 @@ class Flow:
         return Value(path=(last, name) if last and ROOTS.fullmatch(last) else (name,))
 
     def handle(self, name, node, unit):
-        return Value(
-            query=Query(model(name or ""), self.place(node, unit)), path=(name or "",)
-        )
+        query = Query(model(name or ""), self.place(node, unit))
+        query.of = Value(made=node, unit=unit, path=(name or "",))
+        return Value(query=query, path=(name or "",))
 
     def _index(self, node, names):
         base = self.value(node.base, names)
@@ -1005,6 +1063,18 @@ class Flow:
                 self.seen.role = True
             if CRED in side and (ENV in others or REC in others):
                 self.seen.secret = self.seen.verified = True
+            if (
+                CRED in side
+                and len(values) == 2
+                and not others
+                and values[i - 1].path
+                and values[i - 1].text is None
+                and not re.fullmatch(
+                    "(?i)none|null|undefined|scheme", values[i - 1].path[-1]
+                )
+            ):
+                # What it is compared with is fixed for the whole server.
+                self.seen.secret = True
             if ENV in side and REQ in others:
                 self.seen.secret = self.seen.verified = True
         known = frozenset().union(*sides)
@@ -1191,6 +1261,8 @@ class Flow:
     def apply(self, target, base, name, args, named, node, names):
         everyone = [*args, *named.values()]
         made = target.made
+        if target.kind == "unread":
+            self.seen.unsure = True
         if name == "next" and args or REFUSES.fullmatch(name) or "jwtVerify" in name:
             self.seen.refused = True
         if name in ("require", "import") and base is None and args and args[0].text:
@@ -1199,6 +1271,8 @@ class Flow:
         if name in ("Depends", "Security") and names.unit.python:
             return self.dependency(everyone[0] if everyone else EMPTY, node)
         if isinstance(made, Function):
+            if target.unit.python and (above := target.unit.decorators.get(id(made))):
+                self.decorated(target, above, args)
             return self.enter(target, args, named, node, name)
         if name == "bind" and base is not None and isinstance(base.made, Function):
             return base
@@ -1218,8 +1292,20 @@ class Flow:
             )
         if self.limited(name, base, everyone, node):
             return EMPTY
+        if name in FILES or name in RUNS:
+            self.outside_store(target, name, everyone, node)
         known = frozenset().union(*map(everything, everyone)) if everyone else NOBODY
         around = marks(base) if base is not None else NOBODY
+        around |= target.marks & {ROLE}  # user.is_admin()
+        if base is not None and base.query is not None and base.query.of is not None:
+            method = self.of_class(replace(base.query.of, kind="object"), name)
+            if method is not None and isinstance(method.made, Function):
+                known_as = Value(marks=marks(base) | {REC}, kind="row", path=(name,))
+                return self.enter(
+                    replace(method, own=known_as), args, named, node, name
+                )
+        if REC in around and USER in known and RECORD_CHECKS.fullmatch(name):
+            self.seen.owner = True
         if base is None or base.kind not in ("request", "session"):
             found = self.database(target, base, name, args, named, node)
             if found is not None:
@@ -1324,6 +1410,24 @@ class Flow:
                 marked = frozenset((SERVICE,))
             path = ("supabase",)
         return Value(marks=marked, path=path, inner=inner, text=text, kind=kind)
+
+    def decorated(self, target, decorators, args):
+        """What stands above a function that another one calls."""
+        around = self.module(target.unit)
+        for decorator in decorators:
+            func = decorator.func if isinstance(decorator, Call) else decorator
+            name = getattr(func, "name", None) or ""
+            if name in PLAIN or isinstance(func, Attr) and name in METHODS:
+                continue
+            value = self.value(decorator, around)
+            if isinstance(value.made, Function):
+                inner = self.enter(
+                    value, [replace(target, given=None)], {}, decorator, name
+                )
+                if isinstance(inner.made, Function) and inner.made is not target.made:
+                    self.enter(inner, args, {}, decorator, name)
+            elif self.is_check(value, name):
+                self.signed(decorator)
 
     def given_name(self, function, index):
         parameters = function.made.parameters
@@ -1659,6 +1763,24 @@ class Flow:
 
     # Records
 
+    def outside_store(self, target, name, everyone, node):
+        """A file that is written, or a program that is started, with what was sent."""
+        known = frozenset().union(*map(everything, everyone)) if everyone else NOBODY
+        path = [part.lower() for part in target.path]
+        if REQ not in known:
+            return
+        if name in RUNS and not any(
+            "process" in p or p in ("os", "execa") for p in path
+        ):
+            return
+        if name in ("remove", "rename", "rm", "unlink", "save", "move") and not any(
+            re.search("fs|os|shutil|file|path", p) for p in path[:-1]
+        ):
+            return
+        kind = FILE if name in FILES else PROGRAM
+        query = Query(kind, self.place(node), kind, known, by_request=True)
+        self.note(query)
+
     def database(self, target, base, name, args, named, node):
         """A call that reads or writes stored records, or None."""
         everyone = [*args, *named.values()]
@@ -1733,6 +1855,8 @@ class Flow:
                 return found
         if name in ("get", "get_one") and len(args) > 1 and names_class(first):
             query = Query(model(self.called(first)), self.place(node), READ)
+            if isinstance(first.made, Class):
+                query.of = first
             self.filter(query, args[1:], {}, "id")
             self.note(query)
             return Value(query=query)
@@ -1772,6 +1896,8 @@ class Flow:
         ):
             return None
         query = Query(model(self.called(first)), self.place(node), kind)
+        if isinstance(first.made, Class):
+            query.of = first
         self.filter(query, args[1:], named)
         self.note(query)
         return Value(query=query)
@@ -1853,6 +1979,10 @@ class Flow:
                 for part in ("data", "create", "values"):
                     self.columns(query.model, value.table.get(part, EMPTY))
                 self.columns(query.model, value.table.get("where", EMPTY))
+                for part in ("include", "select"):
+                    # { include: { users: { where: { userId } } } } looks for the member.
+                    if USER in conditions(value.table.get(part, EMPTY)):
+                        query.marks |= {USER}
         elif KINDS[name] == CREATE:
             for value in args[:1]:
                 self.columns(query.model, value)
@@ -1873,8 +2003,10 @@ class Flow:
         for value in args:
             if isinstance(value.made, Function):
                 continue
+            query.keys |= fields_of(value)
             query.marks |= everything(value)
             query.by_request |= by_request(value, key)
+        query.keys |= frozenset(named)
         for name, value in named.items():
             query.marks |= everything(value)
             query.by_request |= by_request(value, name)

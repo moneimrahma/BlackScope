@@ -15,6 +15,7 @@ WHAT = {
     "check-without-effect": "The sign-in check stands above the route decorator, so it does not run for this route.",
     "reads-record-of-others": "An id from the request chooses the record, and the signed-in user is not compared with its owner.",
     "changes-record-of-others": "An id from the request chooses the record to change, and the signed-in user is not compared with its owner.",
+    "neighbours-need-sign-in": "The routes beside this one have a check in front of them, and this one has none.",
     "neighbours-need-role": "The user is signed in, but the role that the routes beside this one need is not asked for.",
     "admin-without-role": "The address is meant for administrators, but only a sign-in is asked for.",
     "webhook-not-verified": "This webhook acts on a message without checking its signature.",

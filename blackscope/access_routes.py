@@ -13,7 +13,9 @@ from . import access_reader
 from .access import (
     CREATE,
     DELETE,
+    FILE,
     FORWARDED,
+    PROGRAM,
     READ,
     SHARED,
     UNSIGNED,
@@ -33,6 +35,7 @@ from .access_flow import (
     MAX_NAME,
     MAX_STEPS,
     NO_CHECK,
+    REC,
     REQ,
     USER,
     Flow,
@@ -85,6 +88,8 @@ HARMLESS = re.compile(
     r"http_?code|header|param|room|jsonify|cross_?origin|limiter|wraps|route|classmethod|"
     r"staticmethod|property|memo|connect|db|database|mongo).*"
 )
+SHORT = re.compile("_?(?:id|Id|ID)$")
+KEPT_KINDS = (READ, CREATE, UPDATE, DELETE, FILE, PROGRAM)
 MAY_CHECK = re.compile(
     "(?i)with|guard|check|user|middleware|secure|private|only|auth|gate|protect|access|deny"
 )
@@ -279,7 +284,8 @@ class App:
         self.entries = []
         self.events, self.parents, self.shared = {}, {}, {}
         self.scopes, self.homes = {}, {}
-        self.guarded, self.known = {}, {}
+        self.guarded, self.known, self.held = {}, {}, {}
+        self.own_routers = set()
         self.wide = set()  # what stands in front of a whole app or router
         self.partly = set()  # files that were not followed to the end
         self.start = time.process_time()
@@ -772,9 +778,25 @@ class App:
         if not self.answers(handler, unit, names):
             return
         key = self.router(unit, base, around, holder)
+        guards = self.group(key) + guards
         self.script_entry(
             unit, node, names, key, VERBS[func.name], pattern, handler, guards
         )
+
+    def group(self, key):
+        """const adminRoutes = groups.group(adminOnly): what it was made with."""
+        unit = self.unit(key[0]) if key and not key[1] else None
+        node = unit.names.get(key[2]) or unit.exports.get(key[2]) if unit else None
+        while isinstance(node, Typed):
+            node = node.value
+        if not isinstance(node, Call) or self.is_router(node):
+            return []
+        names = self.flow.module(unit)
+        return [
+            (arg, names)
+            for arg in node.args
+            if isinstance(arg, (Name, Attr, Call, Function, Group))
+        ]
 
     def answers(self, node, unit, names):
         """Whether this can be the function that answers a request."""
@@ -961,6 +983,8 @@ class App:
                 continue
             key, place = home
             python = entry.unit.python
+            if python:
+                self.own_router(key)
             guards, prefix = [], ""
             for _ in range(8):
                 pattern = join(prefix, entry.pattern)
@@ -982,6 +1006,34 @@ class App:
                 prefix = join(more, prefix)
             entry.pattern = join(prefix, entry.pattern)
             entry.guards = guards + entry.guards
+
+    def own_router(self, key):
+        """class Safe(Blueprint) that adds a check to itself when it is made."""
+        if key in self.own_routers:
+            return
+        self.own_routers.add(key)
+        unit = self.unit(key[0])
+        node = unit and (self.local(unit, key) if key[1] else unit.names.get(key[2]))
+        if not isinstance(node, Call) or last(node) in (
+            "Blueprint",
+            "Flask",
+            "APIRouter",
+        ):
+            return
+        value = self.quiet(node.func, self.flow.module(unit))
+        if not isinstance(value.made, Class):
+            return
+        for part, home in self.line(value.made, value.unit):
+            for item in self.every(part.body):
+                if (
+                    isinstance(item, Call)
+                    and isinstance(item.func, Attr)
+                    and item.func.name == "before_request"
+                    and getattr(item.func.base, "name", "") == "self"
+                    and item.args
+                ):
+                    guard = item.args[0], self.flow.module(home)
+                    self.events.setdefault(key, []).append(((0, 0), "", [guard]))
 
     def in_front(self, key, place, pattern, python):
         found = []
@@ -1137,6 +1189,18 @@ class App:
                     self.python_route(unit, node, names, decorators, index, key)
         del module
 
+    def holders(self, unit):
+        """{function: class around it}"""
+        if unit.path not in self.held:
+            self.held[unit.path] = {
+                id(item): node
+                for node in self.every(unit.nodes)
+                if isinstance(node, Class)
+                for item in node.body
+                if isinstance(item, Function)
+            }
+        return self.held[unit.path]
+
     def made_by(self, key):
         """The class that a router variable was made from, such as Blueprint."""
         unit = self.unit(key[0]) if key else None
@@ -1188,6 +1252,20 @@ class App:
         if fast:
             value.given = self.fast_given(unit, node)
             guards = self.dependencies(decorator, names)
+            holder = self.holders(unit).get(id(node))
+            if holder is not None:
+                value.own = Value(
+                    made=holder, unit=unit, kind="object", path=(holder.name or "",)
+                )
+                for part, home in self.line(holder, unit):
+                    around = self.flow.module(home)
+                    for item in part.body:
+                        if not isinstance(item, Assign):
+                            continue
+                        given = item.value
+                        given = given.value if isinstance(given, Typed) else given
+                        if last(given) in ("Depends", "Security"):
+                            guards.append((given, around))
             guards += [(d, names) for d in decorators if d not in routes]
             entry = self.add(
                 "FastAPI",
@@ -1492,6 +1570,17 @@ class App:
                         found += [text_of(n) or "" for n in self.every([node])]
         return " ".join(found)
 
+    def line(self, node, unit):
+        """A class and those it is built on, each with its file."""
+        found = []
+        while len(found) < 6 and all(node is not known for known, _ in found):
+            found.append((node, unit))
+            above = self.flow.parent(node, unit)
+            if above is None:
+                break
+            node, unit = above.made, above.unit
+        return found
+
     def python_class(self, unit, node, names, pattern, framework, key, guards=()):
         flow = self.flow
         own = Value(made=node, unit=unit, kind="object", path=(node.name or "",))
@@ -1505,8 +1594,14 @@ class App:
         rest = any(re.search("APIView|ViewSet", base) for base in bases)
         decorators = unit.decorators.get(id(node), ())
         front = [*guards]
-        for name in ("decorators", "method_decorators"):
-            front += [(item, names) for item in getattr(fields.get(name), "items", ())]
+        for part, home in self.line(node, unit):
+            for item in part.body:
+                if isinstance(item, Assign) and getattr(item.target, "name", "") in (
+                    "decorators",
+                    "method_decorators",
+                ):
+                    around = flow.module(home)
+                    front += [(n, around) for n in getattr(item.value, "items", ())]
         for d in decorators:
             if last(d) == "method_decorator" and isinstance(d, Call) and d.args:
                 front.append((d.args[0], names))
@@ -1604,6 +1699,14 @@ class App:
                         )
                         entry.guards.append(("result", value, query))
             entry.signed = bool(mixed)
+            # A base class that is not shown may check, as its name says.
+            entry.unsure |= not mixed and any(
+                b in flow.unread
+                or AUTH.fullmatch(b)
+                and not NO_CHECK.fullmatch(b)
+                and not isinstance(flow.classes.get(b), Class)
+                for b in bases
+            )
             entry.role = any(
                 re.search("(?i)permission|staff|superuser|passes", b) for b in mixed
             )
@@ -1793,14 +1896,30 @@ class App:
                 handler = flow.value(handler, entry.names)
             if handler is not None:
                 self.at = entry.node
-                self.invoke(handler, entry.args)
+                shown = self.invoke(handler, entry.args)
+                if entry.method == "PAGE" and REC not in everything(shown):
+                    # The page only looks whether the record is there.
+                    seen.queries = [q for q in seen.queries if q.kind != READ]
         except (TooLong, RecursionError):
             seen.unsure = True
             self.partly.add(entry.unit.path)
+        # Whoever is a member of the team in the address may see what belongs to it.
+        teams = {
+            q.model
+            for q in seen.queries
+            if q.kind == READ and q.by_request and {USER, CRED} & q.marks
+        }
         for query in (*entry.extra, *seen.queries):
+            if any(
+                model(key.removesuffix("_id")) in teams
+                or model(SHORT.sub("", key)) in teams
+                for key in query.keys
+                if len(key) > 2
+            ):
+                query.marks |= {USER}
             if query.memory and query.kind == READ and not query.by_request:
                 continue  # a list in memory is read all the time
-            if query.kind in (READ, CREATE, UPDATE, DELETE) and query.model:
+            if query.kind in KEPT_KINDS and query.model:
                 facts.operations.append(
                     Operation(
                         query.kind,

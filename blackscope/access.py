@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass, field
 
 READ, CREATE, UPDATE, DELETE = "read", "create", "update", "delete"
+FILE, PROGRAM = "file", "program"  # what a route does outside the stored records
 FOUND, CHECK = "found", "check"
 HIGH, MEDIUM, LOW = "high", "medium", "low"
 SIGN_IN = "missing-sign-in-check"
@@ -58,6 +59,7 @@ PUBLIC = frozenset(
     "login logout signin signout signup register registration forgot reset recover recovery "
     "verify verification confirm confirmation activate callback oauth oauth2 sso saml oidc "
     "webhook webhooks health healthz healthcheck ping status newsletter subscribe unsubscribe "
+    "notice about imprint privacy terms legal opensearch manifest favicon version "
     "waitlist contact feedback public csrf captcha otp magic token refresh authenticate "
     "authentication nextauth auth session sessions track tracking analytics pageview views "
     "view vote like likes metrics seed cron share shared embed preview checkout demo "
@@ -163,6 +165,8 @@ MESSAGES = {
     CREATE: "A stored record is made here",
     UPDATE: "A stored record is changed here",
     DELETE: "A stored record is deleted here",
+    FILE: "A file is written or deleted here, with what the visitor sent",
+    PROGRAM: "A program is started here, with what the visitor sent",
 }
 ENTRY = "The request arrives here"
 
@@ -240,7 +244,7 @@ def _result(
     )
 
 
-ORDER = {DELETE: 0, UPDATE: 1, READ: 2, CREATE: 3}
+ORDER = {PROGRAM: 0, DELETE: 0, UPDATE: 1, FILE: 1, READ: 2, CREATE: 3}
 
 
 def _sign_in(facts, owned, has_sign_in):
@@ -303,14 +307,17 @@ def _owner(facts, owned):
     for operation in sorted(facts.operations, key=lambda o: ORDER[o.kind]):
         if operation.governed or operation.tied or not operation.by_request:
             continue
-        if operation.kind == CREATE or operation.model in seen:
+        if operation.kind in (CREATE, FILE, PROGRAM) or operation.model in seen:
             continue
         level = private(operation.model, owned)
         if operation.kind == READ and not level:
             continue
         seen.add(operation.model)
         admin = "admin" in words(facts.pattern)
-        sure = level == 2 or PERSONAL.intersection(operation.model.split("_"))
+        # If owners have a field in this project, only a record with one is surely
+        # somebody's.
+        mine = level == 2 or PERSONAL.intersection(operation.model.split("_"))
+        sure = operation.model in owned or not owned and mine
         yield _result(
             OWNER,
             FOUND if sure and not admin else CHECK,
@@ -343,7 +350,11 @@ def _role(facts, near, owned):
     if not around and not (admin and (writes or private(operation.model, owned))):
         return None
     if not writes and not private(operation.model):
-        return None
+        # Members may often read what only a few may change. It is a question only if
+        # everything else that reads here asks for a role.
+        reads = [f for f in near if f.method in ("GET", "PAGE")]
+        if len(asks) < 3 or not reads or not all(f.role for f in reads):
+            return None
     strong = {"user", "account", "role", "permission", "setting", "member", "config"}
     return _result(
         ROLE,
@@ -356,6 +367,31 @@ def _role(facts, near, owned):
         "May every signed-in user do this, although the routes beside it need a role?"
         if around
         else "May every signed-in user use this address for administrators?",
+    )
+
+
+def _beside(facts, near):
+    """A route without any check, although nearly all routes around it have one."""
+    if facts.signed or facts.role or facts.secret or facts.unsure or facts.verified:
+        return None
+    if (
+        facts.method in ("GET", "PAGE", "ACTION")
+        or is_webhook(facts)
+        or is_public(facts)
+    ):
+        return None
+    checked = [f for f in near if f.signed or f.role or f.unsure or f.secret]
+    if len(checked) < 3 or 4 * len(checked) < 3 * len(near):
+        return None
+    if any(operation.governed for operation in facts.operations):
+        return None
+    return _result(
+        SIGN_IN,
+        CHECK,
+        HIGH,
+        facts,
+        "neighbours-need-sign-in",
+        question="Is this meant to work without the check that the routes beside it have?",
     )
 
 
@@ -416,8 +452,10 @@ def judge(routes, owned=(), has_sign_in=None):
         groups.setdefault(facts.group or facts.place.path, []).append(facts)
     for facts in routes:
         near = groups[facts.group or facts.place.path]
-        role = _role(facts, [f for f in near if f is not facts], owned)
-        single_ones = (_sign_in(facts, owned, has_sign_in), _webhook(facts), role)
+        others = [f for f in near if f is not facts]
+        role = _role(facts, others, owned)
+        entrance = _sign_in(facts, owned, has_sign_in) or _beside(facts, others)
+        single_ones = (entrance, _webhook(facts), role)
         records = () if role else _owner(facts, owned)
         for result in (*single_ones, *records, *_others(facts)):
             if result is not None:
