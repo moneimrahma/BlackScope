@@ -390,7 +390,8 @@ class Reader:
         for path, found in values.items():
             for name, kind in found.classes.items():
                 self.classes.setdefault(name, []).append(Cls(path, kind))
-        self.touched = set()
+        self.touched = set()  # places of a body from which a password is read
+        self.signed = set()  # functions that use the signed-in user
         self.resolved = {}
 
     # Names
@@ -556,6 +557,8 @@ class Reader:
 
     def less(self, meaning, names):
         names = frozenset(names)
+        if "*" in names and isinstance(meaning, In):
+            return replace(meaning, allow=UNKNOWN_SCHEMA)
         if isinstance(meaning, In):
             return replace(meaning, drop=meaning.drop | names)
         if isinstance(meaning, Rec):
@@ -684,6 +687,7 @@ class Reader:
         if low == "event" and name == "body":
             return In("body", frame.file, line)
         if low in CONTEXTS and name in ("session", "user", "auth", "currentUser"):
+            self.signed.add((base.file, base.body.number))
             return Session(name)
         return Of(base, name, line)
 
@@ -711,6 +715,8 @@ class Reader:
         if name in kinds:
             return In(kinds[name], frame.file, line)
         if name in ("user", "session", "auth", "userId", "currentUser", "admin", "id"):
+            if isinstance(root, Par):
+                self.signed.add((root.file, root.body.number))
             return Session(name)
         if name in ("request", "req"):
             return root

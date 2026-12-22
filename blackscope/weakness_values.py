@@ -189,6 +189,9 @@ class Lowering:
             for one in value[1] if value and value[0] == "any" else (value,):
                 if one is not None and all(one is not f and one != f for f in found):
                     found.append(one)
+        # A loop that takes names out of an object runs, as far as anybody can tell.
+        taken = [one[1] for one in found if one[0] == "without"]
+        found = [one for one in found if all(one is not old for old in taken)]
         if len(found) < 2:
             return found[0] if found else None
         return self.many("any", found)
@@ -333,8 +336,7 @@ class Lowering:
             if taken:
                 name = self.key(item, state, outer)
                 base = self.read(item.base, state, outer)
-                if name:
-                    self.put(item.base, self.without(base, (name,)), state)
+                self.put(item.base, self.without(base, (name or "*",)), state)
             else:
                 self.statement(item, state, outer)
 

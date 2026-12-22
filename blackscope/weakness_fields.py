@@ -159,6 +159,7 @@ class Context:
     schema: object = None  # names that a schema in front of the handler allows
     shown: object = None  # names that a response model lets out, or UNKNOWN_SCHEMA
     label: str = ""
+    entry: object = None  # the function that this walk began with
 
     def but(self, **changes):
         values = {name: getattr(self, name) for name in self.__slots__}
@@ -225,20 +226,27 @@ class Judge:
         for path, values in self.values.items():
             for body in values.bodies:
                 frame = Frame(path)
+                passes = any(
+                    d.kind == "call" and d.value[1] and d.value[1][0] == "param" and not d.value[2]
+                    for d in body.does
+                )
                 for does in body.does:
                     if does.kind == "set":
-                        self.sets_body(does, frame)
+                        self.sets_body(does, frame, passes)
                     elif does.kind == "call":
-                        self.sets_body(does, frame)
+                        self.sets_body(does, frame, passes)
                         self.registers(path, does, frame, body)
 
-    def sets_body(self, does, frame):
+    def sets_body(self, does, frame, passes):
+        """passes: the function is middleware, as it goes on with next()."""
         if does.kind == "call":
             # formData.set("userId", session.user.id)
             what, args = does.value[1], does.value[2]
             if what and what[0] == "attr" and what[2] == "set" and len(args) == 2:
                 if args[0] and args[0][0] == "lit" and one(self.reader.read(what[1], frame), In):
                     self.set_before.add(str(args[0][1]))
+            return
+        if not passes:
             return
         value = does.value
         while value and value[0] == "obj" and value[1] and value[1][0][0] is None:
@@ -399,6 +407,7 @@ class Judge:
         parts = words(path.replace("/", " ")).split()
         context.admin = context.admin or "admin" in parts or "seed" in parts or "scripts" in parts
         context.label = f"{path} {body.name} {context.label}"
+        context.entry = path, body.number
         frame = Frame(path)
         self.decorated(path, body, frame, context)
         self.walk(path, body, frame, context, 0)
@@ -539,6 +548,8 @@ class Judge:
             if not context.admin and self.gated(does, frame):
                 context = context.but(admin=True)
             if does.kind == "call":
+                if not context.signed and isinstance(read(does.value, frame), Session):
+                    context = context.but(signed=True)
                 self.look(path, body, does, frame, context, depth)
             elif does.kind == "set":
                 self.set_field(path, does, frame, context)
@@ -638,6 +649,7 @@ class Judge:
                     outer = self.files.get(call.file, Context())
                     around = registered.but(
                         steps=(),
+                        entry=(function.file, function.body.number),
                         admin=registered.admin or outer.admin or context.admin,
                         signed=registered.signed or outer.signed,
                         label=f"{call.file} {registered.label}",
@@ -698,6 +710,9 @@ class Judge:
 
     # Results
 
+    def signed(self, context):
+        return context.signed or context.entry in self.reader.signed
+
     def add(self, rule, path, line, certainty, what, api, context, **more):
         origin = more.pop("origin", None)
         steps = []
@@ -707,7 +722,7 @@ class Judge:
         end = more.pop("end", None)
         if end:
             steps.append(Step(path, max(1, line), end))
-        facts = [f for f, on in (("needs-admin", context.admin), ("needs-sign-in", context.signed)) if on]
+        facts = [f for f, on in (("needs-admin", context.admin), ("needs-sign-in", self.signed(context))) if on]
         subject = more.pop("subject", None)
         found = Weakness(
             rule,
@@ -921,13 +936,12 @@ class Judge:
         loose = context.checked and context.schema is None
         if strong and whole.allow != UNKNOWN_SCHEMA and not loose:
             certainty, what, question = FOUND, WHOLE, None
-        elif strong or reasons.get(OWNER) and op == "create" and not named:
-            if named and not strong:
-                return
-            certainty, what, question = CHECK, WHOLE, WHOLE_QUESTION
-            strong = strong or reasons[OWNER]
+        elif strong or reasons.get(OWNER) and not named:
             if whole.allow == UNKNOWN_SCHEMA or loose:
                 return
+            strong = strong or reasons[OWNER]
+            certainty = FOUND if self.signed(context) else CHECK
+            what, question = WHOLE, WHOLE_QUESTION if certainty == CHECK else None
         elif not model.fields and not named and whole.allow is None and not context.checked:
             certainty, what, question, strong = CHECK, WHOLE_OPEN, WHOLE_QUESTION, []
         else:
@@ -1005,7 +1019,7 @@ class Judge:
                 return
             if any(isinstance(i, Session) for v in fields.values() for i in leaves(v)):
                 return  # The other person of a pair, such as somebody to follow
-            certainty = FOUND if context.signed else CHECK
+            certainty = FOUND if self.signed(context) else CHECK
         elif why == STATE:
             if words(first.last) != text and not text.startswith(("is ", "payment")):
                 return
