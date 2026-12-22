@@ -344,7 +344,8 @@ class Flow(weakness_flow.Flow):
 
     def targets(self, unit, site, depth=0):
         found, count = {}, len(site.args)
-        plain_func = frozenset((*e[:5], NOTHING) for e in site.func)
+        # In the order in which they are written, so that every run looks alike.
+        plain_func = tuple(dict.fromkeys((*e[:5], NOTHING) for e in site.func))
         for item in [*self.solve(unit, plain_func, depth)]:
             at, base, path, exact, lead, clean = item
             if at:
@@ -755,6 +756,7 @@ class Flow(weakness_flow.Flow):
         front = UNKNOWN if last in INSIDE else ""
         if last in ("replace", "replaceAll", "replaceFirst") and len(given) == 2:
             front = self.ahead(before, given[0])
+            given = given[1:]  # what is looked for does not stay in the text
         for value in given:
             for item, trail in value.items():
                 at, base, path, _, lead, clean = item
