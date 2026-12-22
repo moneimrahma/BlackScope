@@ -285,6 +285,10 @@ class Plainer(ast.NodeTransformer):
         return node
 
 
+class Rest(str):
+    """The name of a parameter that takes all further arguments."""
+
+
 class PythonReader(crypto_python.Reader):
     """marks: what stands in Annotated[...] behind the type of a parameter."""
 
@@ -296,6 +300,20 @@ class PythonReader(crypto_python.Reader):
         if isinstance(annotation, (ast.Subscript, ast.BinOp)):
             annotation = Plainer().visit(annotation)
         return super().typed(annotation, value)
+
+    def parameters(self, args):
+        """def f(a, *more, key): what stands behind a goes into more, not into key."""
+        found = super().parameters(args)
+        if args.vararg and args.kwonlyargs:
+            names = [name for name, _ in found]
+            more = found.pop(names.index(args.vararg.arg))
+            found.insert(names.index(args.kwonlyargs[0].arg), more)
+        if args.vararg:
+            return [
+                (Rest(name) if name == args.vararg.arg else name, default)
+                for name, default in found
+            ]
+        return found
 
     def annotated(self, args):
         found = {}
