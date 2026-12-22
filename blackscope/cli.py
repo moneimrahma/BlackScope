@@ -32,6 +32,7 @@ from .storage import WRITTEN
 # A record ID argument must be called id, so that refusals and hints can use it.
 EXTENSIONS = (
     ("Check your own code", "check", check.register),
+    ("Check your own code", "show", check.register_show),
     ("Check your own code", "crypto", crypto_cli.register),
     ("Track findings from elsewhere", "findings", findings_cli.register),
 )
@@ -93,6 +94,7 @@ def run_validate(args):
             "https": "Authorization valid for one HTTPS resource.",
             "lab": "Authorization valid only for the isolated exercise.",
             "scan": "Authorization valid for keeping one code scan. It permits no request.",
+            "check": "Authorization valid for keeping one code scan. It permits no request.",
             "findings": "Authorization valid for holding imported findings. It permits no review or request.",
         }.get(context["source"], "Authorization valid for offline review.")
     )
@@ -566,7 +568,15 @@ def hint(args):
     key = getattr(args, "created", None) or getattr(args, "id", None)
     if not console.terminal(sys.stderr):
         return
-    if args.command in ("doctor", "status", "explain", "compare", "check", "crypto"):
+    if args.command in (
+        "doctor",
+        "status",
+        "explain",
+        "compare",
+        "check",
+        "show",
+        "crypto",
+    ):
         return
     if getattr(args, "action", None) in findings_cli.NO_HINT:
         return

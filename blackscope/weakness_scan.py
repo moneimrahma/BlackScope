@@ -68,10 +68,10 @@ def examine(path, detectors, content):
     return facts, problem
 
 
-def judge(project):
+def judge(project, detectors=None):
     """Return (weaknesses, names of detectors that failed)."""
     found, failed = [], []
-    for detector in registry.DETECTORS:
+    for detector in detectors or registry.DETECTORS:
         if not hasattr(detector, "connect"):
             continue
         stopping.check()
