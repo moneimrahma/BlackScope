@@ -394,11 +394,11 @@ def ssh_exchange(text):
             return [Named({"curve25519": "X25519"}.get(base, "X448"), EXCHANGE)]
         if match := re.match(r"(?:ecdh-sha2-|gss-)(nistp[0-9]{3})", name):
             return [Named("ECDH", EXCHANGE, {"curve": catalog.curve(match[1])})]
-        if base == "sntrup761x25519":
-            return [Named(base, EXCHANGE, {}, catalog.NOT_NIST)]
         if name.startswith(("ecdh-sha2-", "ecmqv-sha2")):
             return [Named("ECDH", EXCHANGE)]
         named = catalog.post_quantum(name)
+        if named is None and base == "sntrup761x25519":
+            return [Named(base, EXCHANGE, {}, catalog.NOT_NIST)]
         return [named] if named and named.purpose == EXCHANGE else []
     if match[2] == "sha1":
         found.append(Named("SHA-1", EXCHANGE))
