@@ -99,7 +99,7 @@ class Scenario(unittest.TestCase):
             fingerprint, sha256((folder / "report.json").read_bytes()).hexdigest()
         )
         self.assertEqual(result, json.loads((folder / "report.json").read_bytes()))
-        self.assertIn("No verified findings", (folder / "report.md").read_text())
+        self.assertIn("None has been confirmed", (folder / "report.md").read_text())
         self.assertFalse((folder / "education.md").exists())
         self.approve(key, fingerprint)
         draft = (folder / "education.md").read_text()
@@ -367,6 +367,25 @@ class Scenario(unittest.TestCase):
         os.mkfifo(self.snapshot)
         self.invoke("assess", key, "--snapshot", self.snapshot, denied=True)
         self.assertFalse((workspace(key) / "receipt.json").exists())
+
+    def test_repeated_fields_and_numbers_are_refused_by_name(self):
+        for raw, reason in (
+            (b'{"status":"approved","status":"approved"}', "Duplicate JSON fields"),
+            (b'{"a":{"csp":true,"csp":false}}', "Duplicate JSON fields"),
+            (b'{"a":1}', "Numeric fields are unsupported"),
+            (b'{"a":1.5}', "Numeric fields are unsupported"),
+            (b'{"a":NaN}', "Numeric fields are unsupported"),
+        ):
+            with (
+                self.subTest(raw=raw),
+                self.assertRaisesRegex(policy.Denied, reason),
+            ):
+                policy.decode(raw)
+        key = self.start()
+        self.snapshot.write_bytes(
+            b'{"asset":"workshop.example","controls":{"csp":false,"csp":true}}'
+        )
+        self.invoke("assess", key, "--snapshot", self.snapshot, denied=True)
 
     def test_malicious_external_content_omitted(self):
         key = self.start()

@@ -14,7 +14,16 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from blackscope import cli, doctor, errors, guidance, policy, reporting, workflow
+from blackscope import (
+    cli,
+    doctor,
+    errors,
+    findings_suggest,
+    guidance,
+    policy,
+    reporting,
+    workflow,
+)
 from blackscope.assessment import RULES, report
 from blackscope.storage import workspace
 
@@ -145,6 +154,46 @@ class Reports(Home):
                 )
                 self.assertIn(words, err)
                 self.assertEqual((workspace(key) / "report.json").read_bytes(), saved)
+
+    def test_listed_first_gives_its_reason_and_claims_no_ranking(self):
+        for gaps, first, reason in (
+            (("hsts", "renewal_ready", "same_site"), "renewal_ready", "can block"),
+            (("csp", "hsts", "same_site"), "hsts", "every visit"),
+            (("csp", "same_site"), "csp", "Others are rated the same"),
+            (("renewal_ready", "secure"), "secure", "highest severity"),
+        ):
+            with self.subTest(gaps=gaps):
+                record = evidence(False)
+                record["controls"] = dict.fromkeys(gaps, False)
+                result = report(record)
+                self.assertEqual(result["findings"][0]["rule"], first)
+                said = result["executive_summary"]["what_matters"]
+                self.assertIn(f"Listed first: {RULES[first][1]}. ", said)
+                self.assertIn(reason, said)
+                self.assertIn("not a ranking by risk", said)
+        record["controls"] = {"hsts": False}
+        said = report(record)["executive_summary"]["what_matters"]
+        self.assertIn("It is Strict Transport Security.", said)
+        self.assertNotIn("Listed first", said)
+
+    def test_supplied_answers_are_not_called_observed(self):
+        offline, live = (
+            reporting.markdown(
+                report(
+                    evidence(kind)
+                    | {"controls": evidence(kind)["controls"] | {"csp": True}}
+                )
+            )
+            for kind in (False, True)
+        )
+        self.assertIn("## Reported as in place", offline)
+        self.assertIn("BlackScope did not check them", offline)
+        self.assertNotIn("indicator was present", offline)
+        self.assertIn("## Recorded as present", live)
+        self.assertIn("settings we could read", live)
+        for text in (offline, live):
+            self.assertNotIn("Findings by severity", text)
+            self.assertIn("## Observations to decide on", text)
 
     def test_founder_reads_the_decision_first(self):
         self.assertEqual(guidance.GUIDANCE.keys(), RULES.keys())
@@ -326,6 +375,16 @@ class Messages(Home):
         found.discard("Stopped")
         self.assertGreater(len(found), 40)
         self.assertEqual({r for r in found if errors.guidance(r) is None}, set())
+
+    def test_a_refusal_keeps_its_explanation_after_the_delivery_note(self):
+        delivery = findings_suggest.Delivery()
+        for sent in (None, SimpleNamespace(sent=False), SimpleNamespace(sent=True)):
+            delivery.request = sent
+            for reason in ("Authorization revoked", findings_suggest.UNCHECKED):
+                self.assertIsNotNone(errors.guidance(reason))
+                self.assertEqual(
+                    errors.guidance(delivery.after(reason)), errors.guidance(reason)
+                )
 
     def test_bad_arguments_are_explained_without_repeating_them(self):
         key = self.demo()

@@ -1,11 +1,12 @@
 {
   "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
   "properties": {
-    "blackscope/generated": "2026-01-05T09:15:00Z",
+    "blackscope/generated": "2026-01-05T09:16:00Z",
     "blackscope/limits": [
       "Imported findings are reports from their source. BlackScope did not discover, test or reproduce them.",
+      "BlackScope records evidence references as typed. It does not open them or check that they exist.",
       "Reviewer names are local attestations, not authenticated identities.",
-      "Closure records a different named reviewer's decision, not proof that a fix works.",
+      "Closure records a decision under a second name. It does not prove that a fix works or that two people were involved.",
       "An item missing from a later file is not present in that file. It is not fixed.",
       "The history detects accidental or partial changes. It is not tamper proof.",
       "Redaction does not recognize personal names, postal addresses, free-form confidential facts, encoded secrets or secrets described in prose."
@@ -96,7 +97,7 @@
               },
               {
                 "action": "duplicate",
-                "at": "2026-01-05T09:09:00Z",
+                "at": "2026-01-05T09:10:00Z",
                 "by": "Ann Lee",
                 "evidence": [],
                 "from": "external-report",
@@ -173,7 +174,7 @@
               },
               {
                 "action": "confirm",
-                "at": "2026-01-05T09:10:00Z",
+                "at": "2026-01-05T09:11:00Z",
                 "by": "Ann Lee",
                 "evidence": [
                   "evidence/ex-1-notes.txt"
@@ -185,7 +186,7 @@
               },
               {
                 "action": "claim-fixed",
-                "at": "2026-01-05T09:12:00Z",
+                "at": "2026-01-05T09:13:00Z",
                 "by": "Bo Kim",
                 "evidence": [],
                 "from": "confirmed",
@@ -195,7 +196,7 @@
               },
               {
                 "action": "close",
-                "at": "2026-01-05T09:14:00Z",
+                "at": "2026-01-05T09:15:00Z",
                 "by": "Cy Fox",
                 "evidence": [
                   "retest/ex-1.txt"
@@ -256,7 +257,7 @@
               },
               {
                 "action": "needs-evidence",
-                "at": "2026-01-05T09:11:00Z",
+                "at": "2026-01-05T09:12:00Z",
                 "by": "Ann Lee",
                 "evidence": [],
                 "from": "external-report",

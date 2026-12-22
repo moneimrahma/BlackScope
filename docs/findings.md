@@ -51,9 +51,9 @@ already on the item. If the two suspected items were separate problems, use
 `distinct` instead of `duplicate`.
 
 Add `--json` to any command for machine-readable output. A refusal exits with
-2, explains itself on stderr and changes nothing. There is one exception: if the disk
-reports an error just after a change was saved, the message says "The change was
-saved". Do not repeat that command.
+2, says on stderr why and what to do next, and changes nothing. There is one
+exception: if the disk reports an error just after a change was saved, the message
+says "The change was saved". Do not repeat that command.
 
 ## What each state means
 
@@ -63,7 +63,7 @@ saved". Do not repeat that command.
 | `needs-evidence` | A reviewer could not decide yet | `confirm`, `reject`, `duplicate` |
 | `confirmed` | A named reviewer confirmed it with evidence | `claim-fixed`, `duplicate` |
 | `remediation-claimed` | A named person says it is fixed | `close` by somebody else, `reopen` |
-| `closed` | A different reviewer checked new evidence | `reopen` |
+| `closed` | Somebody typed another name and an evidence reference that was not on the item yet | `reopen` |
 | `false-positive` | A named reviewer rejected it | `reopen` |
 | `duplicate` | It repeats another item | `split` |
 
@@ -194,10 +194,15 @@ export elsewhere if you need to notice that.
 
 `export` writes `findings.json`, `findings.md` and `findings.sarif` in the same
 folder, replacing earlier copies. They stay private: the permission does not
-cover publication. The JSON file includes the SHA-256 of each imported file,
-which can confirm a guess about a small file. The other two leave it out.
+cover publication. No export includes the SHA-256 of an imported file, because it
+could confirm a guess about a value that was redacted. The private record keeps it
+to recognize a file imported twice.
 
-`blackscope revoke` stops all use, including export. `blackscope retention` and
+The exports hold the record ID, the names of your reviewers and their reasons. What
+you type after `--by` or `--reason` can also stay in your shell history.
+
+`blackscope revoke` stops all use, including export. If it is refused because another
+command is saving, the record is not withdrawn yet: repeat it. `blackscope retention` and
 `blackscope delete` then work [as for other records](assessment-workflow.md#private-retention)
 and remove the exports in the folder too. Your original input files and any copies
 you made are yours to remove.

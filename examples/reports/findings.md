@@ -2,7 +2,13 @@
 
 Organization: Workshop Example
 
-Record 00000000000000000000000000000001, generated 2026-01-05T09:15:00Z. Delete by 2035-01-01T00:00:00Z.
+Record 00000000000000000000000000000001, generated 2026-01-05T09:16:00Z. Delete by 2035-01-01T00:00:00Z.
+
+## Start here
+
+**First action:** Get evidence for "Sign-in form accepts unlimited attempts" (F-e159d38d2dcd4c71). Its source rates it critical but supplied no usable evidence.
+
+**Still open:** 2 items. **Unknown:** BlackScope has not tested any of these.
 
 ## Summary
 
@@ -10,19 +16,21 @@ Record 00000000000000000000000000000001, generated 2026-01-05T09:15:00Z. Delete 
 | --- | --- |
 | External reports awaiting review | 1 |
 | Needs evidence | 1 |
-| Human-confirmed issues | 0 |
-| Remediation claims awaiting independent review | 0 |
-| Independently reviewed closures | 1 |
+| Confirmed by a named reviewer | 0 |
+| Fixes claimed, waiting for a second person | 0 |
+| Closed after review under a second name | 1 |
 | Rejected as false positive | 0 |
 | Marked as duplicates | 1 |
 
+Names were typed, not verified. One person can use two names.
+
 Claims made by the sources themselves (never treated as verified): fixed 1, suppressed 1, verified 1.
 
-## Evidence gaps
+## Missing information
 
-- no-evidence: 1
-- claim-without-evidence: 1
-- severity-without-evidence: 1
+- the source gave no evidence: 1
+- the source claims a result without evidence: 1
+- rated high or critical without evidence: 1
 
 ## Suspected duplicates awaiting a decision
 
@@ -37,9 +45,9 @@ None.
 - Category: debug-enabled
 - Component: settings/sample.py
 - Location: settings/sample.py:7
-- Reported by: Example Analyzer, 1 time(s)
+- Reported by: Example Analyzer, 1 time
 - Source claims, not verified: suppressed
-- Evidence checks: nothing flagged
+- Missing information: no gaps in the listed references (BlackScope did not open them)
 
 Description from the source:
 
@@ -62,9 +70,9 @@ History:
 - Severity reported by source: critical
 - Category: Rate Limiting
 - Component: src/signin.py
-- Reported by: Example Manual Review, 1 time(s)
+- Reported by: Example Manual Review, 1 time
 - Source claims, not verified: fixed
-- Evidence checks: no-evidence, claim-without-evidence, severity-without-evidence
+- Missing information: the source gave no evidence, the source claims a result without evidence, rated high or critical without evidence
 
 Description from the source:
 
@@ -77,11 +85,11 @@ Suggested fix from the source:
 History:
 
 - 2026-01-05T09:05:00Z import: external-report
-- 2026-01-05T09:11:00Z needs-evidence by Ann Lee: needs-evidence
+- 2026-01-05T09:12:00Z needs-evidence by Ann Lee: needs-evidence
   Reason: Rated critical without any evidence
 
 
-## Independently reviewed closures
+## Closed after review under a second name
 
 ### F-5b9429fbe58082b7: Members can open another member's booking
 
@@ -89,9 +97,9 @@ History:
 - Severity reported by source: high, medium
 - Category: Access Control
 - Component: src/bookings.py
-- Reported by: Example Manual Review, 2 time(s)
+- Reported by: Example Manual Review, 2 times
 - Source claims, not verified: verified
-- Evidence checks: nothing flagged
+- Missing information: no gaps in the listed references (BlackScope did not open them)
 - Conflicts between reports: severity, source-claims
 
 Description from the source:
@@ -110,12 +118,12 @@ Evidence listed by the source:
 History:
 
 - 2026-01-05T09:05:00Z import: external-report
-- 2026-01-05T09:10:00Z confirm by Ann Lee: confirmed
+- 2026-01-05T09:11:00Z confirm by Ann Lee: confirmed
   Reason: Reproduced from the notes
   Evidence: evidence/ex-1-notes.txt
-- 2026-01-05T09:12:00Z claim-fixed by Bo Kim: remediation-claimed
+- 2026-01-05T09:13:00Z claim-fixed by Bo Kim: remediation-claimed
   Reason: Owner check added
-- 2026-01-05T09:14:00Z close by Cy Fox: closed
+- 2026-01-05T09:15:00Z close by Cy Fox: closed
   Reason: Retested with two members
   Evidence: retest/ex-1.txt
 
@@ -129,9 +137,9 @@ History:
 - Category: access-control
 - Component: src/bookings.py
 - Location: src/bookings.py:42:5
-- Reported by: Example Analyzer, 1 time(s)
+- Reported by: Example Analyzer, 1 time
 - Source claims, not verified: none
-- Evidence checks: nothing flagged
+- Missing information: no gaps in the listed references (BlackScope did not open them)
 
 Description from the source:
 
@@ -148,15 +156,16 @@ Evidence listed by the source:
 History:
 
 - 2026-01-05T09:06:00Z import: external-report
-- 2026-01-05T09:09:00Z duplicate by Ann Lee: duplicate
+- 2026-01-05T09:10:00Z duplicate by Ann Lee: duplicate
   Reason: Same missing owner check
 
 
 ## Limits
 
 - Imported findings are reports from their source. BlackScope did not discover, test or reproduce them.
+- BlackScope records evidence references as typed. It does not open them or check that they exist.
 - Reviewer names are local attestations, not authenticated identities.
-- Closure records a different named reviewer's decision, not proof that a fix works.
+- Closure records a decision under a second name. It does not prove that a fix works or that two people were involved.
 - An item missing from a later file is not present in that file. It is not fixed.
 - The history detects accidental or partial changes. It is not tamper proof.
 - Redaction does not recognize personal names, postal addresses, free-form confidential facts, encoded secrets or secrets described in prose.

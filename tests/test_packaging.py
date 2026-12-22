@@ -44,7 +44,7 @@ class Upgrade(unittest.TestCase):
         old = {
             "summary": "One",
             "observations": {"hsts": False},
-            "findings": [{"rule": "hsts", "remediation": "Advice"}],
+            "findings": [{"id": "1", "rule": "hsts", "remediation": "Advice"}],
         }
 
         def new():

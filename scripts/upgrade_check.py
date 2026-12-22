@@ -53,7 +53,7 @@ sys.exit(cli.main(sys.argv[1:-1]))
 SCHEMA = "blackscope-report/2"
 ADDED = ("schema", "executive_summary", "recheck")
 ADDED_TO_FINDINGS = ("confidence_basis", "may_not_apply", "verify_change")
-APART = f"apart from fields added by {SCHEMA}"
+APART = f"apart from the order of findings and fields added by {SCHEMA}"
 
 
 def check(ok, reason):
@@ -270,13 +270,15 @@ def create(store, kinds):
 
 
 def unversioned(result):
-    """Remove exactly what blackscope-report/2 added. All else must be equal."""
+    """Remove exactly what blackscope-report/2 added, and the order it lists
+    findings in. All else must be equal."""
+    ordered = sorted(result["findings"], key=lambda item: item["id"])
     if "schema" not in result:
-        return result
+        return result | {"findings": ordered}
     check(result["schema"] == SCHEMA, "unknown report schema")
     check({*ADDED} <= result.keys(), "incomplete report schema")
     findings = []
-    for item in result["findings"]:
+    for item in ordered:
         check({*ADDED_TO_FINDINGS} <= item.keys(), "incomplete finding schema")
         findings.append({k: v for k, v in item.items() if k not in ADDED_TO_FINDINGS})
     kept = {k: v for k, v in result.items() if k not in ADDED}
@@ -378,7 +380,10 @@ def downgrade(folder, commit, old, new):
     for key, expected in seen.items():
         result = store.call("review", key)
         if result.returncode == 0:
-            check(json.loads(result.stdout) == expected, "older build misread a record")
+            check(
+                unversioned(json.loads(result.stdout)) == expected,
+                "older build misread a record",
+            )
             read += 1
     for key in (retired, *(k for k, stage in stages.items() if stage == "revoked")):
         store.refused("Denied", "review", key)

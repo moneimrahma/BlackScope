@@ -7,7 +7,6 @@ private records in ~/.blackscope. Nothing is deleted or sent.
 """
 
 import json
-import re
 import shlex
 import shutil
 import subprocess
@@ -111,8 +110,10 @@ def configuration(demo):
     return result["before"], result["after"]
 
 
-def item(listing, title):
-    return re.search(rf"^(F-[0-9a-f]{{16}}) .*{re.escape(title)}", listing, re.M)[1]
+def items(demo):
+    print("  The same list as JSON, to pick out the item IDs:\n")
+    listing = json.loads(demo.run("findings", "list", "$record", "--json", show=False))
+    return {item["title"]: item["id"] for item in listing["items"]}
 
 
 def findings(demo, inputs):
@@ -135,10 +136,11 @@ def findings(demo, inputs):
         "One finding says it is critical and fixed but shows no evidence. Two "
         "look like the same problem, and a person has to decide.",
     )
-    listing = demo.run("findings", "list", "$record")
-    demo.remember("booking", item(listing, "Members can open"))
-    demo.remember("repeat", item(listing, "Missing owner check"))
-    demo.remember("signin", item(listing, "Sign-in form"))
+    demo.run("findings", "list", "$record")
+    ids = items(demo)
+    demo.remember("booking", ids["Members can open another member's booking"])
+    demo.remember("repeat", ids["Missing owner check"])
+    demo.remember("signin", ids["Sign-in form accepts unlimited attempts"])
     demo.run("findings", "duplicates", "$record")
 
     demo.step(
