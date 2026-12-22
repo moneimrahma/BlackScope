@@ -8,14 +8,18 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import console, crypto_cli, crypto_store, findings_store, general_check, stopping
-from .policy import Denied, now, stamp
+from . import (
+    console,
+    crypto_cli,
+    crypto_store,
+    findings_store,
+    general_check,
+    repository,
+    stopping,
+)
+from .crypto_walk import DIRECTORY, FILE
+from .policy import now, stamp
 from .storage import store
-
-try:
-    from . import repository
-except ImportError:
-    repository = None
 
 HEX = re.compile("[0-9a-f]{40}|[0-9a-f]{64}")
 BRANCH = re.compile(r"refs/heads/([A-Za-z0-9._/-]{1,200})")
@@ -40,8 +44,7 @@ def register(commands):
     add("--json", action="store_true", help="print the whole report as JSON")
     crypto_cli.scan_arguments(add, "directory, or https://github.com/OWNER/REPO")
     general_check.arguments(add)
-    if repository:
-        repository.arguments(add)
+    repository.arguments(add)
     command.set_defaults(run=run)
 
 
@@ -65,10 +68,18 @@ def workspace():
                     )
 
 
-def _small(folder, name, limit):
-    """Text of one file of a Git folder, or nothing. Links are not followed."""
+def _small(directory, name, limit):
+    """Text of one file in the Git folder, or nothing. No part of its path may be a
+    link, because that could lead out of the directory the person named."""
+    *folders, last = f".git/{name}".split("/")
     try:
-        fd = os.open(folder / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = os.open(directory, DIRECTORY)
+        for part, kind in (*((folder, DIRECTORY) for folder in folders), (last, FILE)):
+            outer = fd
+            try:
+                fd = os.open(part, kind, dir_fd=outer)
+            finally:
+                os.close(outer)
         with os.fdopen(fd, "rb") as stream:
             if stat.S_ISREG(os.fstat(fd).st_mode):
                 return stream.read(limit).decode("ascii", "replace")
@@ -79,18 +90,15 @@ def _small(folder, name, limit):
 
 def checkout(path):
     """The commit a directory was checked out from. Reads files and runs nothing."""
-    folder = path / ".git"
-    if folder.is_symlink() or not folder.is_dir():
-        return None
-    head = _small(folder, "HEAD", 300).strip()
+    head = _small(path, "HEAD", 300).strip()
     commit, branch = head, None
     if match := BRANCH.fullmatch(head.removeprefix("ref: ")):
         name, branch = match[0], match[1]
         if ".." in name:
             return None
-        commit = _small(folder, name, 100).strip()
+        commit = _small(path, name, 100).strip()
         if not commit:
-            packed = _small(folder, "packed-refs", 8 * 1024 * 1024)
+            packed = _small(path, "packed-refs", 8 * 1024 * 1024)
             found = re.search(f"(?m)^([0-9a-f]{{40,64}}) {re.escape(name)}$", packed)
             commit = found[1] if found else ""
     if not HEX.fullmatch(commit):
@@ -140,13 +148,9 @@ def general(path, folder, args):
 def run(args):
     start = now()
     crypto_store.deadline(args.delete_by, start)
-    address = None
-    if repository:
-        address = repository.parse(args.directory)
-        if address is None:
-            repository.require_none(args)
-    elif "://" in args.directory or args.directory.startswith("git@"):
-        raise Denied("Repository addresses are not supported yet")
+    address = repository.parse(args.directory)
+    if address is None:
+        repository.require_none(args)
     path = crypto_cli.root(args.directory) if address is None else None
     store(create=True)
     with workspace() as folder:

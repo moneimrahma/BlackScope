@@ -2,16 +2,19 @@
 
 **You build it. I test it. You fix it.**
 
-BlackScope reviews security configuration and manages findings that others prepared.
-**It does not find vulnerabilities in applications.** It does not scan, crawl,
-attack, sign in or read source code.
+BlackScope reads your code for cryptography that needs a change, reviews security
+configuration and manages findings that others prepared. **It does not find
+vulnerabilities in general.** It does not crawl, attack or sign in anywhere.
 
-It is a command-line tool that does two jobs, privately and offline:
+It is a command-line tool that does three jobs, privately and offline:
 
-1. **Reviews a security configuration.** It takes the settings you or a permitted
+1. **Checks your code.** [`blackscope check`](docs/crypto-scan.md) finds cryptography
+   that a large quantum computer could break or that is weak today, says what to use
+   instead and in which order, and writes a brief for your developer or coding assistant.
+2. **Reviews a security configuration.** It takes the settings you or a permitted
    check recorded, such as HTTPS, browser headers and cookies, and writes a private
    report: what is missing, why it may matter, what to do first and what is unknown.
-2. **Manages findings that others prepared.** It imports results from a manual
+3. **Manages findings that others prepared.** It imports results from a manual
    review or a scanner, shows which ones name evidence, helps you merge
    duplicates, and tracks each one until the fix is reviewed under a second name.
 
@@ -82,6 +85,7 @@ clean up. To look before you install, open the example reports:
 | Install, upgrade, remove, or install without a network | [Install](docs/install.md) |
 | Learn the commands, exit codes and recovery | [Command line](docs/cli.md) |
 | Review your own configuration | [Assessment workflow](docs/assessment-workflow.md) |
+| Check your own code | [Code scan](docs/crypto-scan.md) |
 | Import and track findings | [Findings](docs/findings.md) |
 | Know what it cannot do | [Limitations](docs/limitations.md), [threat model](docs/threat-model.md) |
 | See how it is built and tested | [Architecture](docs/architecture.md), [findings evaluation](docs/evaluation.md), [benchmark](docs/benchmark.md), [audits](docs/audits.md) |

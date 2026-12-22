@@ -190,6 +190,12 @@ curve.exchange(ec.ECDH(), peer)
             [(8, "MD5"), (9, "MD5"), (10, "SHA-1")],
         )
 
+    def test_9_wrappers_in_any_order(self):
+        code = "import hashlib\ndef w0(name): return hashlib.new(name)\n"
+        for number in range(1, 4):
+            code += f"def w{number}(name): return w{number - 1}(name)\n"
+        self.assertEqual(self.places(code + "w3('sha1')\n"), [(6, "SHA-1")])
+
     def test_9_a_function_that_is_passed_on(self):
         self.assertEqual(
             self.places(
@@ -321,7 +327,276 @@ x509.CertificateBuilder().subject_name(n).sign(key, hashes.SHA256())
         )
 
 
+class Scopes(unittest.TestCase):
+    """Names, types and settings that are easy to follow to the wrong place."""
+
+    def told(self, code):
+        """What was found, and the hints that are not only about an import."""
+        found, _, hints, _ = scan(code)
+        hints = [(h["line"], h["name"]) for h in hints if h["kind"] != "import"]
+        return [entry[:2] for entry in found], hints
+
+    def test_a_member_does_not_hide_an_import_in_methods(self):
+        self.assertEqual(
+            self.told(
+                """
+                import hashlib
+                from hashlib import sha1
+                KIND = "sha1"
+                class Page:
+                    hashlib = "a label"
+                    KIND = "md5"
+                    def __init__(self, body):
+                        self.sha1 = sha1(body)
+                    def tag(self, body):
+                        def later():
+                            return hashlib.md5(body)
+                        return later(), hashlib.new(KIND, body)
+                    def own(self, body):
+                        import hashlib as h
+                        return h.new(self.KIND, body)
+                """
+            ),
+            ([(9, "SHA-1"), (12, "MD5"), (13, "SHA-1"), (16, "MD5")], []),
+        )
+
+    def test_a_class_body_sees_its_own_names(self):
+        self.assertEqual(
+            self.told(
+                """
+                import hashlib
+                def make():
+                    kind = "sha1"
+                    class Page:
+                        kind = "md5"
+                        made = hashlib.new(kind)
+                        def tag(self):
+                            return hashlib.new(kind)
+                """
+            ),
+            ([(7, "MD5"), (9, "SHA-1")], []),
+        )
+
+    def test_a_context_from_elsewhere_is_followed(self):
+        self.assertEqual(
+            self.told(
+                """
+                import ssl
+                from typing import Optional
+                class Server:
+                    context: ssl.SSLContext
+                    def start(self, other, *, maybe: Optional["ssl.SSLContext"] = None):
+                        self.context.minimum_version = ssl.TLSVersion.TLSv1
+                        other.inner.maximum_version = ssl.TLSVersion.TLSv1_1
+                        maybe.set_ciphers("AES128-GCM-SHA256")
+                        other.set_ciphers("AES128-GCM-SHA256")
+                        other.set_ecdh_curve("prime256v1")
+                """
+            ),
+            (
+                [(7, "TLS 1.0"), (8, "TLS 1.1"), (9, "RSA"), (10, "RSA"), (11, "ECDH")],
+                [],
+            ),
+        )
+        alone = scan('def f(c): c.set_ciphers("AES128-GCM-SHA256")')[1]
+        self.assertEqual(
+            [(e["algorithm"], e["api"]) for e in alone],
+            [("RSA", "ssl.SSLContext.set_ciphers")],
+        )
+
+    def test_the_same_names_elsewhere_are_no_tls(self):
+        found, entries, hints, _ = scan(
+            """
+            import ssl
+            from cryptography.hazmat.primitives.asymmetric import ec
+            def start(game, words):
+                game.minimum_version = 3
+                game.maximum_version = "TLSv1"
+                game.set_groups(["fictional", "friends"])
+                game.set_groups("fictional")
+                game.set_ciphers("caesar")
+                game.set_ciphers(words)
+                game.minimum_version = ec.SECP256R1()
+                ssl.SSLContext(ec.SECP256R1())
+            """
+        )
+        self.assertEqual((found, entries), ([], []))
+        self.assertEqual({h["kind"] for h in hints}, {"import"})
+
+    def test_a_key_of_a_written_type_is_followed(self):
+        self.assertEqual(
+            scan(
+                PYCA
+                + """
+class Box:
+    inner: x25519.X25519PrivateKey
+def load() -> rsa.RSAPrivateKey: ...
+def use(a: "ec.EllipticCurvePrivateKey", b: ed25519.Ed25519PublicKey | None, c: Box):
+    a.exchange(ec.ECDH(), other)
+    b.verify(b"", b"")
+    c.inner.exchange(other)
+    load().decrypt(b"", padding.PKCS1v15())
+"""
+            )[0],
+            [
+                (line, algorithm, ["quantum-vulnerable"], purpose)
+                for line, algorithm, purpose in (
+                    (10, "ECDH", "key-exchange-or-encryption"),
+                    (11, "Ed25519", "signature"),
+                    (12, "X25519", "key-exchange-or-encryption"),
+                    (13, "RSA", "key-exchange-or-encryption"),
+                )
+            ],
+        )
+
+    def test_a_known_key_counts_more_than_its_written_type(self):
+        found = scan(
+            PYCA
+            + """
+def use(key: rsa.RSAPrivateKey):
+    return key.decrypt(b"", padding.PKCS1v15())
+use(rsa.generate_private_key(65537, 2048))
+"""
+        )[0]
+        self.assertEqual(
+            found,
+            [(8, "RSA", ["quantum-vulnerable"], "key-exchange-or-encryption")],
+        )
+
+    def test_a_comparison_is_no_use(self):
+        self.assertEqual(
+            self.told(
+                """
+                import hashlib, ssl
+                REFUSED = "md5"
+                def check(version, name, function):
+                    if version < ssl.TLSVersion.TLSv1_2 or version == ssl.PROTOCOL_TLSv1:
+                        raise ValueError
+                    if name == REFUSED or name in ("sha1", "md4") or function is hashlib.md5:
+                        raise ValueError
+                    match version:
+                        case ssl.TLSVersion.TLSv1_1:
+                            raise ValueError
+                    return hashlib.sha1(b"").hexdigest() == name
+                """
+            ),
+            ([(12, "SHA-1")], []),
+        )
+
+    def test_a_call_is_where_it_starts(self):
+        self.assertEqual(
+            self.told(
+                """
+                import hashlib
+                digest = (
+                    hashlib
+                    .md5(b"")
+                    .hexdigest()
+                )
+                """
+            )[0],
+            [(4, "MD5")],
+        )
+
+    def test_partial_gives_its_arguments_on(self):
+        self.assertEqual(
+            self.told(
+                """
+                import hashlib
+                from functools import partial
+                def tag(kind, body):
+                    return hashlib.new(kind, body)
+                partial(hashlib.sha1, usedforsecurity=False)(b"")
+                partial(hashlib.new, "sha1")
+                partial(partial(hashlib.new, "md5"), b"")
+                partial(tag, "md5")
+                partial(hashlib.new)("sha1")
+                """
+            )[0],
+            [(7, "SHA-1"), (8, "MD5"), (9, "MD5"), (10, "SHA-1")],
+        )
+
+    def test_a_key_for_two_purposes_says_so(self):
+        for body in ("key.sign(*a)\nkey.decrypt(*b)", "key.decrypt(*b)\nkey.sign(*a)"):
+            for start in ("key = rsa.generate_private_key(65537, 2048)", "import key"):
+                if start == "import key":
+                    body = f"def use(key: rsa.RSAPrivateKey):\n {body}".replace(
+                        "\nkey", "\n key"
+                    )
+                _, entries, _, _ = scan(f"{PYCA}{start}\n{body}\n")
+                self.assertEqual(
+                    [(e["purpose"], e["note"]) for e in entries],
+                    [
+                        (
+                            "key-exchange-or-encryption",
+                            "The same key also signs. Use a key of its own for each purpose.",
+                        )
+                    ],
+                )
+
+    def test_every_name_that_getattr_gets_counts(self):
+        self.assertEqual(
+            self.told(
+                """
+                import hashlib
+                for kind in ("md5", "sha1"):
+                    getattr(hashlib, kind)()
+                getattr(hashlib, {"a": "md5", "b": "sha1"}[key])()
+                class Tool: new = hashlib.md5
+                class Other: new = hashlib.sha1
+                getattr(Tool if key else Other, "new")()
+                """
+            ),
+            (
+                [(4, "MD5"), (4, "SHA-1"), (5, "unknown"), (8, "MD5"), (8, "SHA-1")],
+                [],
+            ),
+        )
+
+    def test_many_names_on_other_objects_are_no_problem(self):
+        names = [f"n{i}" for i in range(400)]
+        code = f"import hashlib\nfor name in {names}:\n getattr(BASE, name)()\n"
+        self.assertIsNone(scan(code.replace("BASE", "other"))[3])
+        self.assertEqual(scan(code.replace("BASE", "hashlib"))[3], "too-complex")
+
+    def test_every_entry_of_a_loop_is_named(self):
+        self.assertEqual(
+            self.told(
+                """
+                import hashlib
+                KINDS = {"a": "md5", "b": "sha1"}
+                [hashlib.new(kind) for kind in ("sha1", "sha256")]
+                {name: hashlib.new(kind) for name, kind in KINDS.items()}
+                for kind in KINDS.values():
+                    hashlib.new(kind)
+                """
+            ),
+            (
+                [(4, "SHA-1"), (5, "MD5"), (5, "SHA-1"), (7, "MD5"), (7, "SHA-1")],
+                [],
+            ),
+        )
+
+
 class Hostile(unittest.TestCase):
+    def test_a_choice_that_is_cut_is_said(self):
+        for count, expected in ((90, None), (400, "too-complex")):
+            names = ", ".join(f"'n{i}': 'x{i}'" for i in range(count))
+            code = (
+                f"import hashlib\nT = {{{names}, 'last': 'md5'}}\nhashlib.new(T[x])\n"
+            )
+            self.assertEqual(scan(code)[3], expected)
+            self.assertIsNone(scan(code.replace("hashlib.new", "print"))[3])
+
+    def test_columns_count_characters(self):
+        entries = scan("import hashlib; x = 'é𝔸'; hashlib.md5(); 'é'; hashlib.md5()")[1]
+        self.assertEqual([e["column"] for e in entries], [27, 47])
+
+    def test_a_long_line_is_read_once(self):
+        start = time.process_time()
+        scan("import hashlib; x = 'é'" + "; a" * 150_000)
+        self.assertLess(time.process_time() - start, 5)
+
     def test_a_cut_is_said(self):
         calls = "import hashlib\ndef f(a): hashlib.new(a)\n" + "f('md5')\n" * 1001
         found, _, _, problem = scan(calls)
