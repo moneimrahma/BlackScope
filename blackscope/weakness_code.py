@@ -32,7 +32,7 @@ from .crypto_flow import (
     Try,
     Typed,
 )
-from .crypto_javascript_reader import REGULAR, is_name
+from .crypto_javascript_reader import REGULAR, STRING, is_name
 from .crypto_javascript_tokens import CHILDREN as CONTENT
 from .crypto_javascript_tokens import CLOSING_TAG, IN_TAG, Tokens
 
@@ -656,7 +656,7 @@ class JavaScriptReader(crypto_javascript.Reader):
                 self.i += 2
             found.append((name, "*"))
         target = None
-        if what[self.i] == "from" and self.i < end:
+        if what[self.i] == "from" and what[self.i + 1] == STRING:
             target = self.values[self.i + 1]
             self.i += 2
             if what[self.i] in ("with", "assert") and what[self.i + 1] == "{":
