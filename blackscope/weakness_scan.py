@@ -2,7 +2,7 @@
 
 from hashlib import sha256
 
-from . import crypto_registry, stopping, weakness_code, weakness_names
+from . import crypto_registry, stopping, weakness_code, weakness_flow, weakness_names
 from . import weakness_registry as registry
 from .crypto_analysis import PROBLEMS as REASONS
 from .crypto_scan import is_test
@@ -25,6 +25,9 @@ class Project:
         self.parts = {}
         self.paths = tuple(sorted(paths))
         self.names = weakness_names.Names(self.facts(weakness_names.NAME))
+        for path in self.names.left:
+            self.partial(path, "too-complex")
+        self._linked = {}
 
     def facts(self, name):
         """{path: facts} of one detector, in the order of the paths."""
@@ -37,6 +40,22 @@ class Project:
             finder = registry.ROUTES
             self._routes = tuple(finder.routes(self)) if finder else ()
         return self._routes
+
+    def linked(self, language):
+        """What weakness_code.LINK makes of all files of a language, or None.
+
+        It is made once for all detectors, and not tried again if that fails.
+        """
+        if language not in self._linked:
+            self._linked[language] = None
+            files = {
+                path: code
+                for path, code in self.facts(weakness_flow.NAME).items()
+                if code.language == language
+            }
+            if files:
+                self._linked[language] = weakness_code.LINK[language](files, self)
+        return self._linked[language]
 
     def resolve(self, path, name):
         return self.names.resolve(path, name)
@@ -71,7 +90,17 @@ def examine(path, detectors, content):
 def judge(project, detectors=None):
     """Return (weaknesses, names of detectors that failed)."""
     found, failed = [], []
-    for detector in detectors or registry.DETECTORS:
+    detectors = detectors or registry.DETECTORS
+    # Only the detector that follows values needs it, and gets the time for it apart.
+    linking = any(d.NAME == weakness_flow.NAME for d in detectors)
+    for language in weakness_code.LINK if linking else ():
+        stopping.check()
+        _, problem = crypto_registry.guarded(
+            lambda name=language: project.linked(name), CONNECT_SECONDS
+        )
+        if problem:
+            failed.append(language)
+    for detector in detectors:
         if not hasattr(detector, "connect"):
             continue
         stopping.check()
