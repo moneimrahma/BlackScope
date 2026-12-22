@@ -48,6 +48,7 @@ This page lists the important limits in one place. Each links to the detail.
 - Web scans without stored locations can fill that list, because each request differs:
   300 results gave 3,600 pairs. Every new scan can add its results as new items.
 - A file near 5 MiB that is built to be slow can keep an import busy for over a minute.
+  One example is text that repeats `token(` without spaces.
   While a large import saves or a large record is exported, the record is locked for about
   3 to 4 seconds and `revoke` is refused: [repeat it](findings.md#prepare-your-own-files).
 - A SARIF column without a line is kept in the record but left out of the SARIF export.
