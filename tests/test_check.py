@@ -253,7 +253,7 @@ class Reading(Checked):
         self.assertEqual(report["read_in_part"], {"too-complex": 1})
         self.assertEqual(len(report["items"]), 1)
         text = self.show(report)
-        self.assertIn("(other) did not finish", text)
+        self.assertIn("Not judged: other. This part did not finish", text)
         self.assertIn("1 Java file read for cryptography only", text)
         self.assertIn("read only in part", text)
         self.assertIn("Not all code and settings were read", text)

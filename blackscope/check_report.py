@@ -36,6 +36,15 @@ LANGUAGES = {
     "python": "Python",
     "javascript": "JavaScript or TypeScript",
 }
+PARTS = {
+    "access": "routes and their sign-in and owner checks",
+    "dependencies": "packages with published advisories",
+    "fields": "fields that a visitor may not set or see, and uploads",
+    "flow": "the way of input through the code",
+    "names": "names across files",
+    "secrets": "secrets in the code",
+    "settings": "settings of containers, workflows and databases",
+}
 # How much the terminal shows. The report has everything.
 FULL, SHORT, QUESTIONS, REASONS, STEPS = 3, 7, 4, 5, 4
 WIDTH = 88
@@ -326,7 +335,7 @@ def unread(report):
     summary = report["summary"]
     counts, part = report["skipped"]["counts"], report["read_in_part"]
     for name in summary["failed"]:
-        yield f"One part of BlackScope ({name}) did not finish, so its results are missing"
+        yield f"Not judged: {PARTS.get(name, name)}. This part did not finish, so its results are missing"
     if summary["not_kept"]:
         yield f"{many(summary['not_kept'], 'result')} above the limit, not kept"
     for name, count in summary["cryptography_only"].items():
