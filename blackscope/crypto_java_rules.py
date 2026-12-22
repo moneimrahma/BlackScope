@@ -1210,7 +1210,7 @@ def _recipient(purpose):
     """A message for the holder of a key, whose type only the key can show."""
 
     def rule(asked):
-        if not any(key.uses for key in used_for(asked, purpose)):
+        if not asked.near(*used_for(asked, purpose)):
             asked.report(UNKNOWN, purpose, note=HIDDEN)
 
     return rule
@@ -1282,8 +1282,7 @@ def _token_names(asked):
 
 def _by_key(asked, keys, purpose):
     """Without a named algorithm the key decides."""
-    if any(key.uses for key in keys):
-        asked.flow.reach(asked.api)
+    if asked.near(*keys):
         return []
     curved, symmetric = ("ECDSA", "HMAC") if purpose == SIGNATURE else ("ECDH", "AES")
     found = [

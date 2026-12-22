@@ -603,9 +603,9 @@ def operate(asked, keys, algorithm, purpose, hashed=()):
         if use.purpose in (None, purpose, CERTIFICATE)
         and (use.api, use.line, use.column) != (asked.api, *here)
     ]
-    if known:
-        for use in known:
-            use.purposes.add(purpose)
+    for use in known:
+        use.purposes.add(purpose)
+    if asked.near(*keys) and known:
         weak = next((name for name in hashed if name in catalog.WEAK_HASHES), None)
         if weak:
             asked.report(weak, purpose)
@@ -619,7 +619,7 @@ def operate(asked, keys, algorithm, purpose, hashed=()):
             use.parameters["curve"] = curve
     use.purposes.add(purpose)
     for key in keys:
-        key.uses = (use,)
+        key.uses = (*key.uses, use) if known else (use,)
     return [use]
 
 

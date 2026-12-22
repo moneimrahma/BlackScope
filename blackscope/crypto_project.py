@@ -336,6 +336,16 @@ class Project:
         """Whether a file imports from this one, without others in between."""
         return number == file.number or number in self.importers.get(file.number, ())
 
+    def renamed(self, number, file, words):
+        """Whether a file has something of this one under one of these names, as with
+        const settings = require("./config")."""
+        other = self.files[number]
+        for name in other.loads.keys() & words:
+            found = self.loaded(other, *other.loads[name][:2])
+            if found and found[0] is file and name not in file.sets:
+                return True
+        return False
+
     def together(self, number, file):
         """Whether two files share the names at their top, as in a package of Go."""
         package = self.go and self.files[number].outline.package
@@ -611,8 +621,10 @@ class Group:
                 if name in other.outward and name in part.names:
                     near = self.project.together(place[0], file)
                 elif name in other.writes and self.project.knows(place[0], file):
-                    near = name in part.names or any(
-                        n in other.words for n in part.names
+                    near = (
+                        name in part.names
+                        or any(n in other.words for n in part.names)
+                        or self.project.renamed(place[0], file, other.words)
                     )
                 else:
                     near = False

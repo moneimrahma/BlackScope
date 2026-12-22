@@ -1,0 +1,183 @@
+"""Values that change on their way: the weak one must not stand behind a stronger one.
+
+Fictional code. Every case names what the report has to say.
+"""
+
+import unittest
+
+from blackscope import crypto_scan
+
+JAVA = (
+    "import java.security.*;\nclass A { void f(boolean x) throws Exception {\n"
+    'KeyPairGenerator g = KeyPairGenerator.getInstance("RSA");\n%s\n} }\n%s'
+)
+NODE = 'import {generateKeyPairSync as gen, createHash} from "node:crypto";\n%s'
+PYTHON = (
+    "import hashlib, ssl\n"
+    "from cryptography.hazmat.primitives.asymmetric import rsa\n"
+    "def gen(n): return rsa.generate_private_key(65537, n)\n%s"
+)
+GO = 'package a\nimport ("crypto/rand"; "crypto/rsa")\n%s'
+SIZE = 'gen("rsa", {modulusLength: %s});'
+
+
+class Values(unittest.TestCase):
+    def sizes(self, path, code):
+        """The key sizes that are reported. None stands for one that is not known."""
+        entries, _, problem = crypto_scan.examine(path, code.encode())
+        self.assertIsNone(problem)
+        return [
+            e["parameters"].get("key_bits") for e in entries if e["algorithm"] == "RSA"
+        ]
+
+    def check(self, path, cases, form="%s"):
+        for name, code, expected in cases:
+            with self.subTest(path=path, name=name):
+                self.assertEqual(self.sizes(path, form % code), [expected])
+
+    def test_a_counter_reaches_every_entry(self):
+        self.check(
+            "A.java",
+            [("for", "for (int i = 0; i < 2; i++) g.initialize(s[i]);", 1024)],
+            JAVA.replace("%s", "int[] s = {3072, 1024}; %s", 1).rpartition("%s")[0],
+        )
+        self.check(
+            "a.mjs",
+            [("for", f"for (let i = 0; i < 2; i++) {SIZE % 's[i]'}", 1024)],
+            NODE % "const s = [3072, 1024]; %s",
+        )
+        loop = "s = [3072, 1024]\ni = 0\nwhile i < 2:\n    gen(s[i])\n    i += 1\n"
+        self.check("a.py", [("while", loop, 1024)], PYTHON)
+        loop = (
+            "func f() { s := []int{3072, 1024}\n"
+            "for i := 0; i < 2; i++ { rsa.GenerateKey(rand.Reader, s[i]) } }"
+        )
+        self.check("a.go", [("for", loop, 1024)], GO)
+
+    def test_a_counter_names_every_algorithm(self):
+        code = (
+            'const s = ["sha256", "md5"]; for (let i = 0; i < 2; i++) createHash(s[i]);'
+        )
+        entries, _, _ = crypto_scan.examine("a.mjs", (NODE % code).encode())
+        self.assertEqual(
+            [e["note"] for e in entries], ["Chosen at run time from: SHA-2, MD5."]
+        )
+
+    def test_a_field_changed_through_its_class(self):
+        kind = "class P { static int b = 2048; }"
+        for change in ("P.b -= 1024;", "P.b--;"):
+            code = JAVA % (f"{change} g.initialize(P.b);", kind)
+            self.assertEqual(self.sizes("A.java", code), [None], change)
+        code = "class P:\n    b = 2048\nP.b -= 1024\ngen(P.b)\n"
+        self.assertEqual(self.sizes("a.py", PYTHON % code), [None])
+        code = f"class P {{ static b = 2048 }}\nP.b -= 1024; {SIZE % 'P.b'}"
+        self.assertEqual(self.sizes("a.mjs", NODE % code), [None])
+
+    def test_a_constructor_that_changes_what_it_gets(self):
+        for name, use, kind, expected in (
+            ("field", "E.X.b", "int b; E(int c) { b = c; b -= 1024; }", None),
+            ("set again", "E.X.b", "int b; E(int c) { b = c; b = 1024; }", None),
+            ("argument", "E.X.b", "int b; E(int c) { c -= 1024; b = c; }", None),
+            ("stored", "E.X.b", "int b; E(int c) { b = c; }", 2048),
+        ):
+            with self.subTest(name=name):
+                code = JAVA % (f"g.initialize({use});", f"enum E {{ X(2048); {kind} }}")
+                self.assertEqual(self.sizes("A.java", code), [expected])
+        for name, body, expected in (
+            ("changed", "b -= 1024;", None),
+            ("set", "b = 1024;", 1024),
+            ("checked", "if (b < 0) throw new Error();", 2048),
+        ):
+            with self.subTest(name=name):
+                kind = f"record P(int b) {{ P {{ {body} }} }}"
+                code = JAVA % ("g.initialize(new P(2048).b());", kind)
+                self.assertEqual(self.sizes("A.java", code), [expected])
+
+    def test_a_change_in_a_branch(self):
+        self.check(
+            "a.mjs",
+            [("minus", f"let n = 2048; if (x) n -= 1024; {SIZE % 'n'}", 1024)],
+            NODE,
+        )
+        code = "func f(x bool) { n := 2048; if x { n -= 1024 }\n%s }"
+        code %= "rsa.GenerateKey(rand.Reader, n)"
+        self.assertEqual(self.sizes("a.go", GO % code), [1024])
+        code = "def f(x):\n    n = 1024\n    n /= 2\n    if x: n = 3072\n    gen(n)\n"
+        self.assertEqual(self.sizes("a.py", PYTHON % code), [None])
+
+    def test_what_a_function_sets_counts_wherever_it_is_written(self):
+        use, change = f"function t() {{ {SIZE % 'c.bits'} }}", "c.bits = 1024"
+        for first, second in (
+            (use, f"function s() {{ {change} }}"),
+            (f"function s() {{ {change} }}", use),
+        ):
+            code = f"const c = {{bits: 3072}};\nexport {first}\nexport {second}"
+            self.assertEqual(self.sizes("a.mjs", NODE % code), [1024])
+        deep = code.replace("{bits: 3072}", "{a: {bits: 3072}}").replace("c.b", "c.a.b")
+        self.assertEqual(self.sizes("a.mjs", NODE % deep), [1024])
+        strong = (
+            code.replace("3072", "0").replace("1024", "3072").replace(" 0}", " 1024}")
+        )
+        self.assertEqual(self.sizes("a.mjs", NODE % strong), [1024])
+        name = (
+            'let k = 3072;\nexport function t() { gen("rsa", {modulusLength: k}); }\n'
+        )
+        name += "export function s() { k = 1024 }"
+        self.assertEqual(self.sizes("a.mjs", NODE % name), [1024])
+        table = (
+            'c = {"b": 3072}\ndef t():\n    gen(c["b"])\ndef s():\n    c["b"] = 1024\n'
+        )
+        self.assertEqual(self.sizes("a.py", PYTHON % table), [1024])
+        table = (
+            'var c = map[string]int{"b": 3072}\n'
+            'func f() { rsa.GenerateKey(rand.Reader, c["b"]) }\n'
+            'func g() { c["b"] = 1024 }'
+        )
+        self.assertEqual(self.sizes("a.go", GO % table), [1024])
+
+    def test_a_table_of_a_function_is_its_own(self):
+        code = (
+            f"function s(c) {{ c.bits = 1024 }}\n"
+            f"export function t() {{ const c = {{bits: 3072}}; {SIZE % 'c.bits'} }}\n"
+            "export function u() { const c = {bits: 3072}; s(c); }\n"
+        )
+        self.assertEqual(self.sizes("a.mjs", NODE % code), [3072])
+        code = f"const c = {{bits: 1024}};\nc.bits = 3072;\n{SIZE % 'c.bits'}"
+        self.assertEqual(self.sizes("a.mjs", NODE % code), [3072])
+
+    def test_an_entry_of_a_list_is_replaced(self):
+        code = "s = [3072]\ns[0] = 1024\ngen(s[0])\n"
+        self.assertEqual(self.sizes("a.py", PYTHON % code), [1024])
+        code = JAVA % ("int[] s = {3072}; s[0] = 1024; g.initialize(s[0]);", "")
+        self.assertEqual(self.sizes("A.java", code), [1024])
+
+
+class Suites(unittest.TestCase):
+    def names(self, code):
+        code = PYTHON % (code + "\nc = ssl.create_default_context(); c.set_ciphers(n)")
+        entries, _, _ = crypto_scan.examine("a.py", code.encode())
+        return {e["algorithm"] for e in entries if e["line"] > 4}
+
+    def test_a_list_that_is_made_longer_keeps_its_names(self):
+        for code in (
+            'n = "RC4" if old else "AESGCM"\nn += ":AES128-SHA"',
+            'n = "AESGCM"\nn += ":RC4"\nn += ":AES128-SHA"',
+        ):
+            self.assertEqual(self.names(code), {"RC4", "RSA"}, code)
+
+    def test_what_is_taken_out_for_good_is_not_reported(self):
+        for text, expected in (
+            ("AES128-SHA:!kRSA", set()),
+            ("ECDHE-RSA-AES128-SHA:AES128-SHA:!kRSA", {"ECDH", "RSA"}),
+            ("ECDHE-RSA-AES128-SHA:!aRSA", {"ECDH"}),
+            # This one can come back later in the list.
+            ("AES128-SHA:-kRSA", {"RSA"}),
+            # Only suites with both are taken out.
+            ("AES128-SHA:!kRSA+SHA", {"RSA"}),
+            ("ECDHE-ARIA128-GCM-SHA256", {"ECDH", "RSA"}),
+        ):
+            self.assertEqual(self.names(f'n = "{text}"'), expected, text)
+
+
+if __name__ == "__main__":
+    unittest.main()

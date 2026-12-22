@@ -589,10 +589,10 @@ def used_for(thing, purpose):
         use.purposes.add(purpose)
 
 
-def settled(thing, purpose):
+def settled(asked, thing, purpose):
     """True if the call that made this key is already reported with its algorithm."""
     used_for(thing, purpose)
-    return isinstance(thing, Thing) and bool(thing.algorithm and thing.uses)
+    return isinstance(thing, Thing) and bool(thing.algorithm) and asked.near(thing)
 
 
 def _weak(asked, hashed, purpose):
@@ -623,7 +623,7 @@ def _pyca_key(purpose, verb):
             hashed += asked.names(value)
         if purpose != SIGNATURE:
             hashed = []
-        known = bool(owner) and settled(owner, purpose)
+        known = bool(owner) and settled(asked, owner, purpose)
         algorithm = algorithm or (owner.algorithm if owner else None) or UNKNOWN
         if known and owner.algorithm == UNKNOWN != algorithm:
             # This call shows what an earlier one with the same key left open.
@@ -637,7 +637,8 @@ def _pyca_key(purpose, verb):
         use = asked.signed(algorithm, purpose, hashed)
         if owner:
             # Later calls on this key belong to the same result.
-            owner.algorithm, owner.uses = algorithm, (use,)
+            owner.algorithm = algorithm
+            owner.uses = (*owner.uses, use) if owner.uses else (use,)
         return None
 
     return rule
@@ -773,7 +774,7 @@ def _with_key(purpose, default):
         for index, name in ((1, "hashAlgo"), (1, "mask_func")):
             asked.hashes(index, name)
         owners = options(asked.value(0, "rsa_key")) + options(asked.value(None, "key"))
-        if not any([settled(owner, purpose) for owner in owners]):
+        if not any([settled(asked, owner, purpose) for owner in owners]):
             asked.report(default or UNKNOWN, purpose)
 
     return rule
@@ -788,7 +789,7 @@ def _rsa_package(purpose, hashed=None):
     def rule(asked):
         owners = [o for value in asked.args for o in options(value)]
         weak = asked.hashes(*hashed) if hashed else []
-        if any([settled(owner, purpose) for owner in owners]):
+        if any([settled(asked, owner, purpose) for owner in owners]):
             _weak(asked, weak, purpose)
         else:
             asked.signed("RSA", purpose, weak)

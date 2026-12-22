@@ -32,7 +32,8 @@ from .crypto_flow import (
     merged,
     options,
 )
-from .crypto_javascript_reader import Known, Reader, TypeImport
+from .crypto_javascript_reader import Known, LinkedReader, TypeImport
+from .crypto_javascript_reader import Reader as Reader
 from .crypto_javascript_rules import (
     LOOPS,
     RULES,
@@ -353,7 +354,7 @@ class JavaScriptFlow(Flow):
                         self.settings[id(place)] = value, place
                         self.relevant = True
                     rows[option.value] = value, place
-        return Rows(rows)
+        return self._rows(rows, node)
 
     def _class(self, node):
         """Members are not visible as bare names, unlike in the shared rules."""
@@ -463,7 +464,7 @@ def _nodes(path, content, start=0):
     typed = path.endswith(TYPED)
     elements = not typed or path.endswith(".tsx")
     tokens = Tokens(decode(content), typed=typed, elements=elements)
-    reader = Reader(tokens, start)
+    reader = LinkedReader(tokens, start)
     return reader.read(), reader
 
 

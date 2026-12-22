@@ -329,61 +329,28 @@ class Reader:
         return self.scope(body)
 
     def _export(self, end):
-        place = self.at(self.i)
         self.i += 1
-        what, before = self.what, len(self.hoisted)
-        if what[self.i] in ("default", "="):
+        what = self.what
+        if what[self.i] == "default":
             self.i += 1
-            declares = what[self.i - 1] == "default" and what[self.i] in DECLARED
-            node = self.statement(end) if declares else self.expression(end)
-            if node is None and len(self.hoisted) > before:
-                return Export(*place, "default", self.hoisted[-1].name)
-            if node is None:
-                return None
-            node = Export(*place, "default", None, None, node)
-            return self.low(node, self.height + 1)
+            if what[self.i] in DECLARED:
+                return self.statement(end)
+            return self.expression(end)
         elif what[self.i] == "type" and what[self.i + 1] in ("{", "*"):
-            self.i = self.skip(self.i + 1)
-            self.over_source(end)
-            return None
+            self.i += 1
         if what[self.i] in ("*", "{"):
-            return self.passed_on(place, end)
+            # Names that are passed on. "export {a} from 'b'" uses nothing.
+            self.i = self.skip()
+            while self.i < end and not self.fresh[self.i] and what[self.i] != ";":
+                self.i = self.skip()
+            return None
+        if what[self.i] == "=":
+            self.i += 1
+            return self.expression(end)
         if what[self.i] == "as":  # export as namespace X
             self.i = min(self.i + 3, end)
             return None
-        node = self.statement(end)
-        names = [f.name for f in self.hoisted[before:]] + declared(node)
-        items = [Export(*place, name, name) for name in names]
-        if not items or node is None:
-            return Block(body=items, always=True) if items else node
-        return self.low(Block(body=[node, *items], always=True), self.height + 1)
-
-    def over_source(self, end):
-        """Step over what is left of a statement that passes names on."""
-        what = self.what
-        while self.i < end and not self.fresh[self.i] and what[self.i] != ";":
-            self.i = self.skip()
-
-    def passed_on(self, place, end):
-        """export {a as b}, export {a} from "x" and export * from "x" use nothing."""
-        what, found = self.what, []
-        if what[self.i] == "{":
-            names = self.imported(self.i + 1, self.match[self.i], [])
-            found = [(name, local[1:]) for name, local in names]
-        elif what[self.i + 1] == "as":
-            found = [(what[self.i + 2], "")]
-        else:
-            found = [("*", "*")]
-        self.i = self.skip()
-        while self.i < end and not self.fresh[self.i] and what[self.i] == "as":
-            self.i += 2
-        target = None
-        if what[self.i] == "from" and what[self.i + 1] == STRING:
-            target = self.values[self.i + 1]
-        self.over_source(end)
-        items = [Export(*place, name, local, target) for name, local in found]
-        self.height = 1
-        return Block(body=items, always=True) if items else None
+        return self.statement(end)
 
     def _import(self, end):
         what, start = self.what, self.i
@@ -1967,3 +1934,64 @@ STATEMENTS = {
     "throw": Reader._throw,
     **dict.fromkeys(("break", "continue"), Reader._jump),
 }
+
+
+class LinkedReader(Reader):
+    """Also tells what a file exports, for those that follow several files."""
+
+    def _export(self, end):
+        place = self.at(self.i)
+        self.i += 1
+        what, before = self.what, len(self.hoisted)
+        if what[self.i] in ("default", "="):
+            self.i += 1
+            declares = what[self.i - 1] == "default" and what[self.i] in DECLARED
+            node = self.statement(end) if declares else self.expression(end)
+            if node is None and len(self.hoisted) > before:
+                return Export(*place, "default", self.hoisted[-1].name)
+            if node is None:
+                return None
+            node = Export(*place, "default", None, None, node)
+            return self.low(node, self.height + 1)
+        elif what[self.i] == "type" and what[self.i + 1] in ("{", "*"):
+            self.i = self.skip(self.i + 1)
+            self.over_source(end)
+            return None
+        if what[self.i] in ("*", "{"):
+            return self.passed_on(place, end)
+        if what[self.i] == "as":  # export as namespace X
+            self.i = min(self.i + 3, end)
+            return None
+        node = self.statement(end)
+        names = [f.name for f in self.hoisted[before:]] + declared(node)
+        items = [Export(*place, name, name) for name in names]
+        if not items or node is None:
+            return Block(body=items, always=True) if items else node
+        return self.low(Block(body=[node, *items], always=True), self.height + 1)
+
+    def over_source(self, end):
+        """Step over what is left of a statement that passes names on."""
+        what = self.what
+        while self.i < end and not self.fresh[self.i] and what[self.i] != ";":
+            self.i = self.skip()
+
+    def passed_on(self, place, end):
+        """export {a as b}, export {a} from "x" and export * from "x" use nothing."""
+        what, found = self.what, []
+        if what[self.i] == "{":
+            names = self.imported(self.i + 1, self.match[self.i], [])
+            found = [(name, local[1:]) for name, local in names]
+        elif what[self.i + 1] == "as":
+            found = [(what[self.i + 2], "")]
+        else:
+            found = [("*", "*")]
+        self.i = self.skip()
+        while self.i < end and not self.fresh[self.i] and what[self.i] == "as":
+            self.i += 2
+        target = None
+        if what[self.i] == "from" and what[self.i + 1] == STRING:
+            target = self.values[self.i + 1]
+        self.over_source(end)
+        items = [Export(*place, name, local, target) for name, local in found]
+        self.height = 1
+        return Block(body=items, always=True) if items else None

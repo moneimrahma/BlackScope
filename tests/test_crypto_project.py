@@ -1,0 +1,226 @@
+"""Cryptography that is followed from file to file. All projects here are fictional."""
+
+import json
+import unittest
+from unittest.mock import patch
+
+from blackscope import code_scan, crypto_project, crypto_scan
+from tests.test_crypto_check import Code
+
+RSA = "from cryptography.hazmat.primitives.asymmetric import rsa\n"
+NODE = 'import { generateKeyPairSync } from "node:crypto";\n'
+JAVA = "package app;\nimport java.security.*;\n"
+SHORT = ("quantum-vulnerable", "outdated")
+LONG = ("quantum-vulnerable",)
+
+
+class Project(Code):
+    def setUp(self):
+        super().setUp()
+        (self.code / "app.py").unlink()
+
+    def found(self, files):
+        """{(path, line): [(algorithm, size or curve, classes)]}, the same for check."""
+        for path, text in files.items():
+            self.write(path, text)
+        self.result = crypto_scan.scan(self.code)
+        both = code_scan.scan(self.code, jobs=2)
+        self.assertEqual(self.result["entries"], both["entries"])
+        self.assertEqual(self.result["hints"], both["hints"])
+        self.assertEqual(self.result["alone"], both["alone"])
+        found = {}
+        for e in self.result["entries"]:
+            size = e["parameters"].get("key_bits") or e["parameters"].get("curve")
+            what = e["algorithm"], size, tuple(e["classes"])
+            found.setdefault((e["path"], e["line"]), []).append(what)
+        return found
+
+    def test_python(self):
+        files = {
+            "app/__init__.py": "",
+            "app/settings.py": "BITS = 1024\nNAME = 'md5'\nclass Keys:\n    size = 3072\n",
+            "app/make.py": RSA
+            + "def new(size): return rsa.generate_private_key(65537, size)\n",
+            "app/hashing.py": "import hashlib\nfrom .settings import NAME\ndef h(d): return hashlib.new(NAME, d)\n",
+            "app/main.py": "from .make import new\nfrom . import settings as s\nnew(s.BITS)\n",
+        }
+        self.assertEqual(
+            self.found(files),
+            {
+                ("app/hashing.py", 3): [("MD5", None, ("outdated",))],
+                ("app/make.py", 2): [("RSA", 1024, SHORT)],
+            },
+        )
+        self.assertEqual(self.result["hints"], [])
+        files["app/main.py"] = files["app/main.py"].replace("s.BITS", "s.Keys.size")
+        found = self.found(files)
+        self.assertEqual(found["app/make.py", 2], [("RSA", 3072, LONG)])
+
+    def test_javascript_and_typescript(self):
+        files = {
+            "tsconfig.json": '{"compilerOptions": {"paths": {"@/*": ["./src/*"]}}}',
+            "src/settings.ts": "export const settings = { bits: 1024 };\n",
+            "src/keys.ts": NODE
+            + "export function make(bits: number) {\n"
+            + '  return generateKeyPairSync("rsa", { modulusLength: bits });\n}\n',
+            "src/index.ts": 'export * from "./keys";\n',
+            "src/use.ts": 'import { make } from "@/index";\n'
+            'import { settings } from "./settings";\nmake(settings.bits);\n',
+        }
+        found = self.found(files)
+        self.assertEqual(found, {("src/keys.ts", 3): [("RSA", 1024, SHORT)]})
+
+    def test_a_field_that_another_file_sets(self):
+        files = {
+            "settings.mjs": "export const settings = { bits: 3072 };\n",
+            "start.mjs": 'import { settings } from "./settings.mjs";\n'
+            "export function start() { settings.bits = 1024; }\n",
+            "keys.mjs": NODE + 'import { settings } from "./settings.mjs";\n'
+            'generateKeyPairSync("rsa", { modulusLength: settings.bits });\n',
+        }
+        found = self.found(files)
+        self.assertEqual(found, {("keys.mjs", 3): [("RSA", 1024, SHORT)]})
+
+        files = {
+            "settings.js": "const inner = { tls: { bits: 3072 } };\nmodule.exports = inner;\n",
+            "start.js": 'const c = require("./settings");\n'
+            "exports.go = () => { c.tls.bits = 1024; };\n",
+            "keys.js": 'const crypto = require("crypto"), c = require("./settings");\n'
+            'crypto.generateKeyPairSync("rsa", { modulusLength: c.tls.bits });\n',
+        }
+        found = self.found(files)
+        self.assertEqual(found["keys.js", 2], [("RSA", 1024, SHORT)])
+
+    def test_go(self):
+        files = {
+            "go.mod": "module fictional.example/app\n",
+            "config/config.go": "package config\nconst Bits = 1024\n",
+            "keys/keys.go": 'package keys\nimport ("crypto/rand"; "crypto/rsa")\n'
+            "func New(bits int) (*rsa.PrivateKey, error) {\n"
+            "return rsa.GenerateKey(rand.Reader, bits) }\n",
+            "keys/more.go": 'package keys\nimport "fictional.example/app/config"\n'
+            "func Usual() { New(config.Bits) }\n",
+        }
+        found = self.found(files)
+        self.assertEqual(found, {("keys/keys.go", 4): [("RSA", 1024, SHORT)]})
+
+    def test_java(self):
+        files = {
+            "app/Kind.java": "package app;\nenum Kind { SMALL(1024), LARGE(3072);\n"
+            "final int bits; Kind(int b) { bits = b; }\nint bits() { return bits; } }\n",
+            "app/Maker.java": JAVA
+            + "class Maker { static KeyPair make(int bits) throws Exception {\n"
+            + 'KeyPairGenerator g = KeyPairGenerator.getInstance("RSA");\n'
+            + "g.initialize(bits); return g.generateKeyPair(); } }\n",
+            "app/Main.java": "package app;\nclass Main { void f() throws Exception {\n"
+            "Maker.make(Kind.%s.bits()); } }\n",
+        }
+        for kind, expected in (("SMALL", (1024, SHORT)), ("LARGE", (3072, LONG))):
+            changed = files | {"app/Main.java": files["app/Main.java"] % kind}
+            found = self.found(changed)
+            self.assertEqual(found, {("app/Maker.java", 4): [("RSA", *expected)]})
+
+    def test_an_enum_whose_constants_answer_differently(self):
+        """What a method returns for one constant is not said of another one."""
+        files = {
+            "app/Kind.java": "package app;\nenum Kind {\n"
+            "EC { @Override boolean ec() { return true; } }, RSA { };\n"
+            "boolean ec() { return false; }\n"
+            'String label() { return ec() ? "EC" : "RSA"; } }\n',
+            "app/Maker.java": JAVA
+            + "class Maker { static void make(String name) throws Exception {\n"
+            + "KeyPairGenerator.getInstance(name); } }\n",
+            "app/Main.java": "package app;\nclass Main { void f() throws Exception {\n"
+            "Maker.make(Kind.RSA.label()); } }\n",
+        }
+        found = self.found(files)
+        self.assertEqual(
+            found, {("app/Maker.java", 4): [("unknown", None, ("unknown",))]}
+        )
+        note = self.result["entries"][0]["note"]
+        self.assertEqual(note, "Chosen at run time from: EC, RSA.")
+
+    def test_a_caller_with_an_unknown_value_is_not_hidden(self):
+        files = {
+            "make.py": RSA
+            + "def new(size): return rsa.generate_private_key(65537, size)\n",
+            "one.py": "from make import new\nnew(3072)\n",
+            "two.py": "import sys\nfrom make import new\nnew(int(sys.argv[1]))\n",
+        }
+        found = self.found(files)
+        self.assertEqual(found, {("make.py", 2): [("RSA", None, LONG)]})
+
+    def test_a_key_from_a_test_does_not_hide_what_the_program_does(self):
+        files = {
+            "seal.py": "from Crypto.Cipher import PKCS1_OAEP\n"
+            "def seal(key, data): return PKCS1_OAEP.new(key).encrypt(data)\n",
+            "tests/test_seal.py": "from Crypto.PublicKey import RSA\n"
+            "from seal import seal\nseal(RSA.generate(3072), b'')\n",
+        }
+        found = self.found(files)
+        self.assertEqual(found["seal.py", 2], [("RSA", None, LONG)])
+        self.assertEqual(found["tests/test_seal.py", 3], [("RSA", 3072, LONG)])
+
+    def test_files_that_are_not_part_of_the_project_are_never_read(self):
+        outside = self.home / "outside.py"
+        outside.write_text("BITS = 1024\n")
+        (self.code / "linked.py").symlink_to(outside)
+        files = {
+            "keys.py": RSA
+            + "from linked import BITS\nfrom ..outside import BITS as B\n"
+            "rsa.generate_private_key(65537, BITS)\nrsa.generate_private_key(65537, B)\n"
+        }
+        found = self.found(files)
+        self.assertEqual(
+            found,
+            {
+                ("keys.py", 4): [("RSA", None, LONG)],
+                ("keys.py", 5): [("RSA", None, LONG)],
+            },
+        )
+
+    def test_files_that_import_each_other_come_to_an_end(self):
+        files = {
+            f"m{n}.py": RSA + f"from m{(n + 1) % 4} import f as g, B as C\nB = C\n"
+            f"def f(n): g(n); g(B); rsa.generate_private_key(65537, n)\n"
+            for n in range(4)
+        }
+        files["m0.py"] += "f(1024)\n"
+        found = self.found(files)
+        self.assertEqual(
+            {k: v[0][0] for k, v in found.items()},
+            {(f"m{n}.py", 4): "RSA" for n in range(4)},
+        )
+        self.assertEqual(self.result["alone"], [])
+
+    def test_too_little_time_is_said(self):
+        files = {
+            "make.py": RSA
+            + "def new(size): return rsa.generate_private_key(65537, size)\n",
+            "use.py": "from make import new\nnew(1024)\n",
+        }
+        with patch.object(crypto_project, "MAX_SECONDS", -1):
+            found = self.found(files)
+            self.assertEqual(found, {("make.py", 2): [("RSA", None, LONG)]})
+            self.assertEqual(self.result["alone"], ["make.py", "use.py"])
+            for command in (("crypto", "scan"), ("check",)):
+                report = self.scan(command=command)
+                said = [t for t in report["limits"] if "2 files belong" in t]
+                self.assertEqual(len(said), 1, json.dumps(report["limits"]))
+        self.assertEqual(self.found(files), {("make.py", 2): [("RSA", 1024, SHORT)]})
+
+    def test_a_reader_that_fails_leaves_what_each_file_shows(self):
+        files = {
+            "make.py": RSA
+            + "def new(size): return rsa.generate_private_key(65537, size)\n",
+            "use.py": "from make import new\nnew(1024)\n",
+        }
+        for name in ("_project", "follow"):
+            with patch.object(crypto_project, name, side_effect=ValueError):
+                found = self.found(files)
+            self.assertEqual(found, {("make.py", 2): [("RSA", None, LONG)]})
+            self.assertIn("make.py", self.result["alone"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -57,7 +57,7 @@ ANY_OBJECT = (
 )
 # Kinds of facts, see Flow.facts.
 LOOSE, MADE, DOES, GOT, SEEN = "loose", "made", "does", "got", "seen"
-SETS = "sets"
+SETS, FILLED = "sets", "filled"
 
 
 @dataclass(slots=True, eq=False)
@@ -345,12 +345,14 @@ class Many:
 class Rows:
     """name: (value, node of the name). places: the calls that passed it, by their id.
 
-    default: the function and parameter that it is the default of.
+    default: the function and parameter that it is the default of. node: where it is
+    written.
     """
 
     values: dict
     places: dict = field(default_factory=dict)
     default: object = None
+    node: object = None
 
 
 @dataclass(slots=True, eq=False)
@@ -764,6 +766,15 @@ class Asked:
         """Leave out a use that this call says more about, if both are in one file."""
         if use.line // LINES == self.flow.site // LINES:
             use.absorbed = sure or use.loose
+
+    def near(self, *things):
+        """Whether the call that made one of these is reported in the file of this call.
+
+        If another file made it, this call counts as well. A test that passes a key must
+        not hide what the program does with keys.
+        """
+        here = self.flow.site // LINES
+        return any(use.line // LINES == here for each in things for use in each.uses)
 
     def hint(self, name, kind, note=None, *, place=None):
         """Say something that is not a result, such as a default of the library."""
@@ -2435,6 +2446,11 @@ class Flow:
         self.filled[path] = target
         if value is not None:
             self._sets(path, scope, value)
+        for option in options(self.value(target.base)) if self.linker else ():
+            # Another file can read the table before the one with this function comes.
+            other = isinstance(option, Rows) and option.node
+            if other and other.line // LINES != target.line // LINES and value:
+                self._learn((FILLED, other), name, value)
         return True
 
     def _store_field(self, rows, name, value, node, base, outer=False):
@@ -2671,7 +2687,14 @@ class Flow:
             self._mention(value, item)
             if isinstance(name, Lit) and isinstance(name.value, (str, int)):
                 rows[name.value] = value, key
-        return Rows(rows)
+        return self._rows(rows, node)
+
+    def _rows(self, rows, node):
+        """A table, with what functions of other files set in it."""
+        for name in self.known.get((FILLED, node), ()) if self.linker else ():
+            value = self._fact((FILLED, node), name)
+            rows[name] = joined([rows.get(name), (value, node)])
+        return Rows(rows, node=node)
 
     def _either(self, node):
         return merged(*[self.value(item) for item in node.items])

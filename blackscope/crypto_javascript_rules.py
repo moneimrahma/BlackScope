@@ -187,9 +187,9 @@ def operate(asked, value, purpose, *, algorithm=None, hashed=(), note=None, plac
     """
     keys = [key for key in keys_in(value) if key.algorithm]
     weak = next((name for name in hashed if name in WEAK_HASHES), None)
-    if any(key.uses for key in keys):
-        for key in keys:
-            used_for(key, purpose)
+    for key in keys:
+        used_for(key, purpose)
+    if asked.near(*keys):
         if weak:
             asked.report(weak, purpose, place=place)
         return None
@@ -574,9 +574,9 @@ def web_use(purpose, algorithm_index, key_index):
         found = web_algorithm(asked, value)
         keys = [k for k in keys_in(asked.value(key_index)) if k.algorithm and k.uses]
         hashed = hashes(asked, row(value, "hash")[0])
-        if keys:
-            for key in keys:
-                used_for(key, purpose)
+        for key in keys:
+            used_for(key, purpose)
+        if asked.near(*keys):
             weak = [name for name in hashed if name in WEAK_HASHES]
             if weak and purpose == SIGNATURE:
                 asked.report(weak[0], SIGNATURE)
@@ -852,9 +852,9 @@ def token(
         if key is not None and value is None and shared(asked, asked.value(key)):
             asked.report("AES" if purpose == EXCHANGE else "HMAC")
             return Thing(kind) if kind else None
-        if any(k.uses and k.algorithm for k in keys):
-            for each in keys:
-                used_for(each, purpose)
+        for each in keys:
+            used_for(each, purpose)
+        if asked.near(*(k for k in keys if k.algorithm)):
             return Thing(kind) if kind else None
         if not found:
             if value is None and not hidden and default:
