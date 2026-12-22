@@ -82,6 +82,7 @@ ASKED = {
 # units of all files is part of both.
 SECONDS = 54
 FIRST = 42  # for the first turn, after which the results so far are worked out again
+READING = 30  # for reading alone, so that time is left to follow what was read
 # With more functions than this, those that nothing asks for are left aside.
 MANY = 4000
 MEMORY = crypto_registry.MEMORY * 3 // 4
@@ -260,6 +261,9 @@ class Flow:
             if (whole := project.linked(language)) is not None:
                 self.linked[language] = whole.names
                 for path, code in whole.trees():
+                    if time.process_time() - self.start > READING:
+                        project.partial(path, "too-complex")
+                        continue
                     try:
                         self.files[path] = weakness_units.build(path, code)
                     except RecursionError:

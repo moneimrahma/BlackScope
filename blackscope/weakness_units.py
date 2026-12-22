@@ -963,7 +963,8 @@ class Body:
                 return
         before, left, out = self.env, len(self.leaving), len(self.exits)
         thrown = self.thrown
-        for turn in range(2 if node.loop else 1):
+        # Loops in loops in loops: what is read again is not read twice each time.
+        for turn in range(2 if node.loop and not self.builder.looped else 1):
             self.builder.looped += turn
             self.statements(node.body)
             self.builder.looped -= turn

@@ -7,6 +7,7 @@ from . import (
     weakness_java_units,
     weakness_registry,
 )
+from .crypto_analysis import COMPLEX
 from .weakness_java_calls import Calls
 from .weakness_java_names import Space
 from .weakness_java_routes import handlers
@@ -59,6 +60,8 @@ def connect(project):
     for detector in weakness_registry.DETECTORS:
         extra |= getattr(detector, "EXTRA", {})
     yield from fewer(space, Flow(project, space, handlers(space), extra).run())
+    for path in sorted(space.cut):
+        project.partial(path, COMPLEX)
 
 
 def fewer(space, found):

@@ -70,6 +70,12 @@ ENTITIES = (Sink("unsafe-deserialization", ("*",), XML, "java.XmlParser", cwe=61
 SPRING = "org.springframework."
 SERVLET = "javax.servlet."
 LOCATION = "java.Location"  # the header that sends a visitor on
+KIND = "servlet.ContentType"
+CHOSEN = Sink(
+    *("xss", (0,), "Input chooses as what kind of file the answer is shown", KIND),
+    check="Can the answer hold text that somebody else wrote? A visitor can have it shown "
+    "as a page, and scripts in it then run.",
+)
 KINDS = {
     **objects(
         "request",
@@ -571,6 +577,7 @@ SINKS = {
             (JAXRS + "Response.status().header", 1),
         )
     },
+    "response.setContentType": (CHOSEN,),
     # Objects from text or bytes
     **many(
         "objects", "readObject readUnshared", loads("java.ObjectInputStream", "this")

@@ -32,7 +32,9 @@ PART = re.compile(
 )
 HOST = re.compile(
     r"(?:\(\?i\))?\^(?:https\??:|\(\?:https\??\):|\(https\??\):)//"
-    r"[\w-]+(?:\\\.[\w-]+)*(?::\d+)?(?:/|\$)"
+    # In front of a name such as amazonaws\.com other names may stand: [a-z0-9-]+
+r"(?:(?:(?:[\w-]+|\[(?:a-z|A-Z|0-9|\\w|\\?-|_)+\][+*]?)\\\.)*[\w-]+\\\.[\w-]+|[\w-]+)"
+    r"(?:\(\\\.\w+\)\?)?(?::\d+)?(?:/|\$)"
 )
 DOTS = re.compile(r"(?:\\\.){2}(?:\\?/|\\\\|\[\\?/(?:\\\\)+\])?")
 LETTERS_ALIKE = re.compile(r"^\(\?i\)")
@@ -97,6 +99,16 @@ def bound(found):
         if part == "^" and kind == "mark" and number:
             return False
     return True
+
+
+def either(found):
+    """Whether an expression is made of several, of which one has to fit: ^a|^b"""
+    level = 0
+    for part, kind in found:
+        level += (kind == "group") - (part == ")" and kind == "mark")
+        if part == "|" and kind == "mark" and level == 0:
+            return True
+    return False
 
 
 def only_dots(found):
@@ -164,24 +176,27 @@ def proven(text):
     if not text or len(text) > MAX_LENGTH:
         return None
     text = LETTERS_ALIKE.sub("", text)
+    hosts = NOTHING
     try:
         found = parts(text)
+        if HOST.match(text) and not either(found):
+            hosts = frozenset(("ssrf", "open-redirect"))
         if bound(found):
             taken = set().union(*(fits(*one) for one in found))
             rules = settled(set(SIGNS) - taken, only_dots(found))
             first = next((one for one in found[1:] if one[1] != "group"), None)
             if first and "/" in fits(*first):
                 rules -= {"path-traversal"}  # it can be a path from the root
-            if rules:
-                return rules, True
+            if rules or hosts:
+                return rules | hosts, True
         elif DOTS.fullmatch(text):
             return frozenset(("path-traversal",)), False
         elif rules := settled(unwanted(text) or set()):
             return rules, False
     except (Unread, RecursionError):
         return None
-    if HOST.match(text):
-        return frozenset(("ssrf", "open-redirect")), True
+    if hosts:
+        return hosts, True
     if text.startswith("^"):
         return own_path(text[1:]), True
     return NOTHING, True

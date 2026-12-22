@@ -47,7 +47,7 @@ ASKS = re.compile(
     r"(?i)get(?:Attribute|Header|Session|Cookies?|UserPrincipal|RemoteUser|Subject|"
     r"Authentication|Principal|LoginUser|CurrentUser|LoginId\w*|Token)|verify\w*|"
     r"check(?:Login|Token|Permission)|validate\w*|parse(?:Token|Claims?\w*|Signed\w*)|"
-    r"is(?:Authenticated|Login|Permitted|Valid)"
+    r"is(?:Authenticated|Login|Permitted|Valid)|if(?:Login|Auth\w*)"
 )
 SHIRO = re.compile(r"(?i)filterChain|chainDefinition|filterMap|filterRule")
 XML = re.compile(
@@ -93,7 +93,7 @@ def read(body):
             values = _constants(node)
             for method in node.body:
                 if isinstance(method, Method):
-                    _method(method, values, found)
+                    _method(method, values, found, node.name or "")
     some = found.chains or found.installs or found.guards or found.resolvers
     return found if some else None
 
@@ -158,7 +158,7 @@ def _events(node):
         yield from _events(item)
 
 
-def _method(method, values, found):
+def _method(method, values, found, owner):
     kinds = {
         t.type.name.rpartition(".")[2]
         for _, t in method.parameters
@@ -173,7 +173,7 @@ def _method(method, values, found):
     if kinds & CHAINS:
         _chain(method, values, found, "WebSecurity" in kinds)
     if "InterceptorRegistry" in kinds:
-        _interceptors(method, values, found)
+        _interceptors(method, values, found, owner)
     _registered(method, values, found)
     _shiro(method, values, found)
 
@@ -190,7 +190,9 @@ def _simple(pattern):
     """A regular expression as an address with **, if it is that simple."""
     if pattern is None or not re.fullmatch(r"\^?(?:[\w/-]|\\[./-]|\.\*)*\$?", pattern):
         return None
-    return pattern.strip("^$").replace(".*", "**").replace("\\", "")
+    pattern = pattern.strip("^$").replace(".*", "**").replace("\\", "")
+    # An address that ends with /** also means the folder itself.
+    return pattern + "*" if pattern.endswith("/**") else pattern
 
 
 def _chain(method, values, found, ignoring):
@@ -225,14 +227,15 @@ def _chain(method, values, found, ignoring):
         found.chains.append((rules, scopes))
 
 
-def _interceptors(method, values, found):
+def _interceptors(method, values, found, owner):
     one = None
     for name, call in _events(method.body):
         if not isinstance(call, Call):
             continue
         texts = [text for item in call.args for text in _texts(item, values)]
         if name == "addInterceptor" and call.args:
-            one = _object(call.args[0], method), [], []
+            name = _object(call.args[0], method)
+            one = owner if name == "this" else name, [], []
             found.installs.append(one)
         elif one and name in ("addPathPatterns", "excludePathPatterns", "order"):
             if name != "order":
@@ -345,19 +348,33 @@ def matches(address, pattern):
     """Whether an address, which can have {names}, fits a pattern with * and **."""
     if pattern is None:
         return False
-    parts = [p for p in re.split(r"(\*\*|\*|\?|\{[^{}]*\})", pattern) if p]
-    text = ""
+    tail = r"/\*\*|" if pattern.endswith("/**") else ""
+    parts = [p for p in re.split(rf"({tail}\*\*|\*|\?|\{{[^{{}}]*\}})", pattern) if p]
+    if pattern.endswith("/*") and pattern.count("*") == 1:
+        parts[-1] = "**"  # servlet filters mean everything below
+    size, places = len(address), {0}  # where the parts so far can end
     for part in parts:
         if part == "**":
-            text += ".*"
+            places = {*range(min(places), size + 1)}
+        elif part == "/**":
+            deeper = [p for p in places if address.startswith("/", p)]
+            places |= {*range(min(deeper) + 1, size + 1)} if deeper else set()
         elif part == "*" or part.startswith("{"):
-            text += "[^/]*"
+            ends = set()
+            for place in sorted(places):
+                while place not in ends:
+                    ends.add(place)
+                    if place == size or address[place] == "/":
+                        break
+                    place += 1
+            places = ends
+        elif part == "?":
+            places = {p + 1 for p in places if p < size}
         else:
-            text += "." if part == "?" else re.escape(part)
-    text = text.replace(r"/.*", "(?:/.*)?") if pattern.endswith("/**") else text
-    if pattern.endswith("/*") and pattern.count("*") == 1:
-        text = text[: -len("[^/]*")] + ".*"  # servlet filters mean everything below
-    return re.fullmatch(text, address) is not None
+            places = {p + len(part) for p in places if address.startswith(part, p)}
+        if not places:
+            return False
+    return size in places
 
 
 class Gates:

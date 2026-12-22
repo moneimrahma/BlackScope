@@ -373,7 +373,7 @@ class Body:
         self.world = reader.world
         self.names, self.seen = {}, Seen()
         self.models = {}
-        self.tests = []
+        self.tests, self.behind = [], ()
         # The record that was asked for has been looked up as one of this user.
         self.looked = False
 
@@ -406,7 +406,8 @@ class Body:
     # Statements
 
     def block(self, nodes):
-        for node in nodes:
+        for number, node in enumerate(nodes):
+            self.behind = nodes[number + 1 :]
             self.statement(node)
 
     def statement(self, node):
@@ -488,10 +489,11 @@ class Body:
                     self.put(root.aim, labels)
 
     def condition(self, node):
+        behind = self.behind
         self.block(node.first)
         labels = self.labels(node.test)
         said = self.said([*node.first, node.test])
-        self.compared(node.test, node)
+        self.compared(node.test, node, behind)
         self.tests.append((labels, said))
         fixed = self.fixed(node.test)
         if fixed is not False:
@@ -500,14 +502,20 @@ class Body:
             self.block(node.orelse)
         self.tests.pop()
 
-    @staticmethod
-    def matters(node, same):
+    def matters(self, node, same, behind):
         """Whether a test keeps others away. same: whether the body is for the case that
-        both sides are the same. An answer is written in the other case as well, and the
-        function goes on behind it."""
+        both sides are the same. behind: what comes after the test for all who are not
+        sent away in it."""
+        own, others = (node.body, node.orelse) if same else (node.orelse, node.body)
+        if any(isinstance(i, (go.Return, go.Jump)) for i in go_routes.walk(others)):
+            return True
+        if any(isinstance(item, (go.Return, go.Jump)) for item in go_routes.walk(own)):
+            # if own { return nil }; return errForbidden
+            return bool(behind) and (
+                all(isinstance(item, (go.If, go.Return)) for item in behind)
+                or any(map(self.refusal, behind))
+            )
         for item in go_routes.walk([node.body, node.orelse]):
-            if isinstance(item, (go.Return, go.Jump)):
-                return True
             if isinstance(item, go.Assign):
                 kinds = [strip(target.type) for target in item.targets]
                 none = any(getattr(v, "name", "") == "nil" for v in item.values)
@@ -516,7 +524,7 @@ class Body:
             if isinstance(item, go.Call):
                 if tokens(getattr(item.func, "name", "") or "") & LEAVES:
                     return True
-        for item in go_routes.walk(node.body if same else node.orelse):
+        for item in go_routes.walk(own):
             if isinstance(item, go.Assign):
                 return True
             if isinstance(item, go.Call):
@@ -553,12 +561,12 @@ class Body:
                 found |= tokens(node.value)
         return found
 
-    def compared(self, test, node):
+    def compared(self, test, node, behind):
         """The signed-in user is compared with a record or with what was asked for."""
         turned = isinstance(test, go.Unary) and test.operator == "!"
         for item in go_routes.walk([test]):
             if isinstance(item, go.Binary) and item.operator in ("==", "!="):
-                if not self.matters(node, (item.operator == "==") != turned):
+                if not self.matters(node, (item.operator == "==") != turned, behind):
                     continue
                 left, right = (self.labels(i) for i in item.items[:2])
                 for one, other, there in (
