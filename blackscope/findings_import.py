@@ -450,9 +450,10 @@ class Rules:
         return [table for table in tables if isinstance(table, dict)]
 
     def find(self, result, pointer):
-        """Return the rule ID, its metadata and whether other rules share the ID.
+        """Return the rule ID, its metadata, the rules to compare and if one is missing.
 
-        Never borrow another rule's metadata.
+        Never borrow another rule's metadata. Rules are compared if different ones
+        share the ID: the one the result points to, or all if it points to none.
         """
         rule_id = result.get("ruleId")
         if rule_id is None:
@@ -473,8 +474,11 @@ class Rules:
                 found = self._by_id(rules, rule_id)
         if found is None and (rules is None or rules or index != -1):
             self.ignored["unresolved_rules"] += 1
-        shared = found is None or self._by_id(rules, found["id"]) is None
-        return rule_id, found, shared and self._listed(rules, rule_id)
+        if found is None:
+            shared = self._same(rules, rule_id)
+        else:
+            shared = [] if self._by_id(rules, found["id"]) else [found]
+        return rule_id, found, shared, bool(shared) and not found and index != -1
 
     @staticmethod
     def _names(rule, rule_id):
@@ -483,21 +487,19 @@ class Rules:
         )
 
     @staticmethod
-    def _listed(rules, rule_id):
-        names = rule_id, str(rule_id).rpartition("/")[0]
-        return any(rule["id"] in names for rule in rules or ())
+    def _same(rules, rule_id):
+        """Return all rules with this ID or, if there are none, with its parent's."""
+        if not rules or not isinstance(rule_id, str):
+            return []
+        same = [rule for rule in rules if rule["id"] == rule_id]
+        parent = rule_id.rpartition("/")[0]
+        return same or [rule for rule in rules if rule["id"] == parent]
 
-    @staticmethod
-    def _by_id(rules, rule_id):
+    def _by_id(self, rules, rule_id):
         """Several rules may share an ID. Use them only if they agree."""
-        if not isinstance(rule_id, str):
-            return None
-        for name in (rule_id, rule_id.rpartition("/")[0]):
-            same = [rule for rule in rules if rule["id"] == name]
-            if same:
-                kinds = {(rule["level"], rule["title"], rule["help"]) for rule in same}
-                return same[0] if len(kinds) == 1 else None
-        return None
+        same = self._same(rules, rule_id)
+        kinds = {(rule["level"], rule["title"], rule["help"]) for rule in same}
+        return same[0] if len(kinds) == 1 else None
 
 
 def remote(uri):
@@ -616,7 +618,7 @@ def _sarif(document, ignored, file):
             "tool version",
             required=False,
         )
-        rules, listed = Rules(tool, where, ignored), Listed(run, file)
+        rules, listed = Rules(tool, where, ignored), Listed(run, where, file)
         results = run.get("results")
         results = header.sequence(
             [] if results is None else results, "results", MAX_FINDINGS
@@ -685,11 +687,16 @@ class Listed:
     listed there is compared. Each entry is summed up once.
     """
 
-    def __init__(self, run, file):
+    def __init__(self, run, where, file):
         self.run, self.file, self.known, self.depth = run, file, {}, 0
         tool, taxonomies = run["tool"], run.get("taxonomies")
         self.driver, self.extensions = tool["driver"], tool.get("extensions") or []
-        self.taxonomies = taxonomies if isinstance(taxonomies, list) else []
+        header = Item(where)
+        self.taxonomies = header.sequence(
+            [] if taxonomies is None else taxonomies, "taxonomies", MAX_FINDINGS
+        )
+        for taxonomy in self.taxonomies:
+            header.known(taxonomy, "taxonomy")
 
     def once(self, key, read, kind=None, texts=()):
         """Sum up what read returns. None if there is nothing or it loops."""
@@ -760,7 +767,7 @@ class Listed:
                     copy[name] = seen.use(entry)
                 elif not (value.get("uri") or value.get("fullyQualifiedName")):
                     seen.lost = True
-            elif (kind, name) == ("artifacts", "location") and remote(str(part["uri"])):
+            elif (kind, name) == ("artifacts", "location") and _remote_file(part):
                 copy[name] = {k: v for k, v in part.items() if k != "uri"}
                 seen.unsure = True
             else:
@@ -788,6 +795,29 @@ class Listed:
             for table in found
         ]
         return [entry for entry in every if entry]
+
+    def rules(self, shared, message):
+        """Compare rules that share an ID by content, in any order."""
+        name = None if "text" in message else message.get("id")
+        name = name if isinstance(name, str) else None
+
+        def read():
+            texts = [_only(rule, "level", "title", "help") for rule in shared]
+            if len(texts) == 1:
+                return texts[0]
+            for text, rule in zip(texts, shared):
+                strings = rule["texts"]
+                if isinstance(strings, dict) and name in strings:
+                    text["message"] = strings[name]
+            return sorted(
+                texts,
+                key=lambda text: json.dumps(
+                    text, sort_keys=True, default=lambda number: number.text
+                ),
+            )
+
+        key = "rules", *map(id, shared[:1]), len(shared) > 1, name
+        return self.once(key, read) if shared else None
 
     def component(self, reference, seen, *lists):
         """Compare a tool component by name. Its position moves between scans."""
@@ -849,6 +879,11 @@ def _at(listed, index):
     return found if isinstance(found, dict) else {}
 
 
+def _remote_file(place):
+    uri = place.get("uri") if isinstance(place, dict) else None
+    return isinstance(uri, str) and remote(uri)
+
+
 def _only(value, *names):
     return {name: value[name] for name in names if name in value}
 
@@ -862,7 +897,7 @@ def _linked(result):
     )
 
 
-def _detail(result, rule_id, rule_text, listed, seen):
+def _detail(result, rule_id, shared, listed, seen):
     """Sum up everything that may tell results without a location apart.
 
     Whatever is not known to be bookkeeping of one run counts, so an unexpected
@@ -887,10 +922,8 @@ def _detail(result, rule_id, rule_text, listed, seen):
         reference = rule["toolComponent"]
         rule["toolComponent"] = listed.component(reference, seen, listed.extensions)
     left["rule"] = rule
-    if rule_text:
-        text = _only(rule_text, "level", "title", "help")
-        if entry := listed.once(("rule", id(rule_text)), lambda: text):
-            left["rule text"] = seen.use(entry)
+    if entry := listed.rules(shared, result.get("message", {})):
+        left["rule text"] = seen.use(entry)
     component = None
     for entry in left.get("locations", []):
         artifact = (entry.get("physicalLocation") or {}).get("artifactLocation", {})
@@ -910,7 +943,7 @@ def _result(item, result, rules, listed, ignored):
     _extra(result, RESULT, ignored)
     pointer = item.known(result.get("rule", {}), "rule reference")
     _extra(pointer, {"id", "index", "toolComponent"}, ignored)
-    rule_id, metadata, shared = rules.find(result, pointer)
+    rule_id, metadata, shared, missing = rules.find(result, pointer)
     unnamed = rule_id is None
     rule, unsure_rule = item.text(NO_RULE if unnamed else rule_id, "rule id")
     kind = result.get("kind")
@@ -969,10 +1002,9 @@ def _result(item, result, rules, listed, ignored):
     partial = _fingerprints(item, result, "partialFingerprints")
     detail, unsure_detail = None, False
     if place is None:
-        rule_text = metadata if shared else None
         seen = Seen(item.where, rules.texts(pointer), (metadata or {}).get("texts"))
-        seen.lost = shared and metadata is None
-        detail, unsure_detail = _detail(result, rule_id, rule_text, listed, seen)
+        seen.lost = missing
+        detail, unsure_detail = _detail(result, rule_id, shared, listed, seen)
     return {
         "source_id": None,
         "rule": rule,

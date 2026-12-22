@@ -131,6 +131,9 @@ what the list holds there is compared, because the next scan can list something
 else there. A position that leads to nothing equals no other, so such a result is
 a new suspected item in every new file, unless it also gives the name.
 
+If different rules share the rule ID and the result does not say which one it
+means, all of them are compared, in any order.
+
 Not compared, because they may change with every scan:
 
 - `guid`, `correlationGuid`, `occurrenceCount`, `provenance`, `hostedViewerUri`,
