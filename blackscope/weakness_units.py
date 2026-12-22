@@ -5,12 +5,14 @@ entries. An entry says where something sits in the value and where it comes from
 
     at      place inside the value: ("a", "b") for value.a.b, "*" for any entry
     base    ("param", unit, number), ("call", unit, number), ("name", dotted name),
-            ("var", unit, name), ("unit", unit), ("class", path, name), ("const", value)
+            ("var", unit, name), ("unit", unit), ("class", path, name), ("const", value),
+            ("pattern", text) for a regular expression
     path    what was read from the base, such as ("args",)
     exact   False if the entry is only part of a text or passed through something
     lead    the fixed text in front of it. "\0" stands for text that is not known
     clean   rules for which it is safe, and tests whose meaning is decided later:
-            ("test", unit, call, argument, result) and ("done", unit, call, argument)
+            ("test", unit, call, argument, result) and ("done", unit, call, argument).
+            ("not", key): the entry of this name was replaced
 """
 
 from dataclasses import dataclass, field
@@ -49,6 +51,7 @@ from .weakness_code import (
     Listing,
     Logic,
     Not,
+    Pattern,
     Spread,
     Tagged,
     children,
@@ -68,8 +71,9 @@ FILLS = frozenset(
     "append add push extend insert unshift update set setdefault appendleft".split()
 )
 NOTHING = frozenset()
+WRITTEN = ("const", "unit", "class", "pattern")
 # Fields of a parsed address, and what a test of them makes safe.
-HOSTS = frozenset(("netloc", "hostname", "host"))
+HOSTS = frozenset(("netloc", "hostname", "host", "origin"))
 HOSTED = frozenset(("ssrf", "open-redirect"))
 
 
@@ -90,10 +94,16 @@ def read(value, key):
     """The part of a value behind .key or [key]."""
     found = set()
     for at, base, path, exact, lead, clean in value:
+        if not at and any(label[0] == "not" for label in clean):
+            if ("not", key) in clean:
+                continue
+            clean = frozenset(label for label in clean if label[0] != "not")
         if at:
             if EVERY in (at[0], key) or at[0] == key:
                 found.add((at[1:], base, path, exact, lead, clean))
-        elif base[0] == "const":
+        elif base[0] in ("const", "pattern") and not (
+            base[0] == "pattern" and not path
+        ):
             continue
         elif exact and len(path) < MAX_PATH:
             found.add((at, base, (*path, key), exact, lead, clean))
@@ -105,6 +115,12 @@ def read(value, key):
 def put(value, key, item):
     """A value with item at key, instead of what was there."""
     kept = {e for e in value if not (e[0] and e[0][0] == key and key != EVERY)}
+    if key != EVERY:
+        # What is not known in detail does not have the old item any more.
+        kept = {
+            e if e[0] or e[1][0] in WRITTEN else (*e[:5], e[5] | {("not", key)})
+            for e in kept
+        }
     placed = {((key, *e[0])[:MAX_PATH], *e[1:]) for e in item}
     return union(kept, placed)
 
@@ -129,7 +145,7 @@ def flat(value):
     return frozenset(
         ((), base, path, False, UNKNOWN, clean)
         for _, base, path, _, _, clean in value
-        if base[0] not in ("const", "unit", "class")
+        if base[0] not in WRITTEN
     )
 
 
@@ -144,7 +160,7 @@ def join(parts):
         texts = {t for t in constants(value) if isinstance(t, (str, int))}
         others = [e for e in value if e[1][0] != "const"]
         for _, base, path, _, own, clean in others:
-            if base[0] in ("unit", "class"):
+            if base[0] in WRITTEN:
                 continue
             found.add(((), base, path, False, (lead + own)[:MAX_LEAD], clean))
         if len(texts) == 1 and not others:
@@ -171,6 +187,8 @@ class Site:
     named: dict
     aims: tuple = ()
     kind: str = "call"  # or "set" for a property, and "tag" for a template
+    before: frozenset | None = None  # the object before the dot
+    name: str | None = None  # the method behind it
 
 
 @dataclass(slots=True)
@@ -195,6 +213,9 @@ class Unit:
     done: dict = field(default_factory=dict)
     lines: dict = field(default_factory=dict)
     decorators: list = field(default_factory=list)
+    # {number of a parameter: values of its decorators}, as @Body() in NestJS.
+    marks: dict = field(default_factory=dict)
+    words: frozenset = NOTHING  # "use server" and "use client"
     again: bool = False  # whether a call can get the result of a later one
 
 
@@ -264,6 +285,11 @@ class Body:
 
     def run(self, body):
         self.hoist(body)
+        self.unit.words = frozenset(
+            node.value
+            for node in body
+            if isinstance(node, Const) and node.value in ("use server", "use client")
+        )
         self.statements(body)
         if self.env is not None:
             self.exits.append(self.env)
@@ -290,7 +316,7 @@ class Body:
                 return NOTHING
             for one in own:
                 found = one[5] if found is None else found & one[5]
-        return found or NOTHING
+        return frozenset(label for label in found or () if label[0] != "not")
 
     def hoist(self, body):
         """Functions are known in the whole body, also before their place."""
@@ -419,6 +445,9 @@ class Body:
         elif node.receiver and node.receiver not in names:
             names.insert(0, node.receiver)
         unit.params = names
+        for name, marks in builder.marks.get(id(node), {}).items():
+            if name in names:
+                unit.marks[names.index(name)] = [self.value(mark) for mark in marks]
         for name, default in node.parameters:
             number = names.index(name)
             if isinstance(default, Typed):
@@ -575,6 +604,11 @@ class Body:
         if found is None or self.env is None:
             return
         name, path = found
+        if path and path[-1] in HOSTS:
+            # url.hostname was tested, so the address as a whole is known.
+            self.label(
+                node.base, labels - {"*"} | (HOSTED if "*" in labels else labels), depth
+            )
         value = self.look(name)
         if path:
             inner = value
@@ -653,6 +687,7 @@ class Body:
                 self.about_host(left)
         elif operator in ("==", "!=", "is", "is not"):
             for one, other, value in ((left, right, known[1]), (right, left, known[0])):
+                self.type_of(self.test(one), value, holds)
                 if isinstance(self.test(one), Call):
                     self.call_result(self.test(one), value, holds)
                 if holds:
@@ -666,6 +701,15 @@ class Body:
         if len(fixed) == 1 and (one := next(iter(fixed))) in (True, False, None):
             self.assume(node, holds == bool(one))
 
+    def type_of(self, node, value, holds):
+        """typeof x === "string": then it is no object, and a number is harmless."""
+        if not (holds and isinstance(node, Call) and dotted(node.func) == "typeof"):
+            return
+        labels = {"string": ("text",), "number": ("*",), "boolean": ("*",)}
+        for one in constants(value):
+            for item in node.args[:1]:
+                self.label(item, frozenset(labels.get(one, ())))
+
     def about_host(self, node):
         if isinstance(node, Attr) and node.name in HOSTS:
             self.hosted(node)
@@ -676,9 +720,10 @@ class Body:
         bases = {e[1] for e in value}
         return bool(others) and not any(e[1] in bases for e in others)
 
-    @staticmethod
-    def fixed(value):
+    def fixed(self, value):
         """Whether nothing in a value comes from a parameter or a call."""
+        if self.builder.language != "python":
+            return all(e[1][0] != "param" for e in value)
         return all(e[1][0] in ("const", "name", "class", "unit", "var") for e in value)
 
     def quiet(self, node):
@@ -713,6 +758,8 @@ class Body:
             self.derived[target.name] = self.origins(node, target.name)
         elif isinstance(target, (Attr, Index)):
             self.set_field(target, value)
+            if self.builder.language != "python":
+                self.offer(target, value, node)
         elif isinstance(target, Group):
             for number, item in enumerate(target.items):
                 spread = isinstance(item, Spread)
@@ -730,6 +777,29 @@ class Body:
                 self.store(item, read(value, name), node)
         elif isinstance(target, Assign):
             self.store(target.target, union(value, self.value(target.value)), node)
+
+    def offer(self, target, value, node):
+        """exports.x = y and module.exports = {...} make names for other files."""
+        name = dotted(target) if isinstance(target, Attr) else None
+        if name == "module.exports":
+            pairs = [("default", value)]
+            if isinstance(node, Table):
+                pairs = [
+                    (key.value, read(value, key.value))
+                    for key, item in node.pairs
+                    if isinstance(key, Const) and isinstance(key.value, str)
+                ]
+        elif name and name.startswith(("exports.", "module.exports.")):
+            pairs = [(name.rpartition("exports.")[2], value)]
+        else:
+            return
+        unit = self.builder.units[0]
+        for name, some in pairs:
+            units = [e[1][1][1] for e in some if e[1][0] == "unit" and not e[0]]
+            if units:
+                self.builder.names.setdefault(name, units[0])
+            if len(units) < len(some):
+                unit.vars[name] = union(unit.vars.get(name, NOTHING), some)
 
     def origins(self, node, name):
         """Variables that a value is made from, so that a test of it counts for them."""
@@ -956,15 +1026,23 @@ class Body:
         return value
 
     def _element(self, node):
-        found = []
+        """A tag. A component is a function that gets the attributes as one object."""
+        given, component = NOTHING, isinstance(node.tag, (Name, Attr))
         for name, item in node.pairs:
-            spread = isinstance(item, Spread)
             value = self.value(item)
-            found.append(flat(value))
-            if name and not spread:
+            if isinstance(item, Spread):
+                given = union(given, value)
+                continue
+            given = put(given, name or "children", value)
+            if name:
                 base = frozenset((entry(("name", "<>")),))
                 self.site(node, base, [(value, False)], {}, kind="set", name=name)
+        if component:
+            self.site(node, self.value(node.tag), [(given, False)], {}, kind="element")
         return NOTHING
+
+    def _pattern(self, node):
+        return frozenset((entry(("pattern", node.text)),))
 
     def _tagged(self, node):
         func = self.value(node.tag)
@@ -982,7 +1060,8 @@ class Body:
         for name, item in node.named.items():
             named[name] = self.value(item)
         aims = node.targets if isinstance(node, Aimed) else ()
-        result = self.site(node, func, args, named, aims)
+        before = self.value(node.func.base) if isinstance(node.func, Attr) else None
+        result = self.site(node, func, args, named, aims, before=before)
         if isinstance(node.func, Attr) and node.func.name in FILLS:
             values = [v for v, _ in args] + [*named.values()]
             if node.func.name in ("extend", "update"):
@@ -993,7 +1072,9 @@ class Body:
                 self.fill(node.func.base, (EVERY,), value, base)
         return result
 
-    def site(self, node, func, args, named, aims=(), kind="call", name=None):
+    def site(
+        self, node, func, args, named, aims=(), kind="call", name=None, before=None
+    ):
         """Note a call and return its result. The same call is noted once."""
         unit = self.unit
         number = self.sites.get((id(node), name) if kind == "set" else id(node))
@@ -1007,10 +1088,15 @@ class Body:
             key = (id(node), name) if kind == "set" else id(node)
             self.sites[key] = number
             line, column = node.line or unit.line, node.column or 1
-            unit.sites.append(Site(line, column, func, args, named, aims, kind))
+            method = node.func.name if before is not None else None
+            unit.sites.append(
+                Site(line, column, func, args, named, aims, kind, before, method)
+            )
         else:
             known, unit.again = unit.sites[number], True
             known.func = union(known.func, func)
+            if before is not None:
+                known.before = union(known.before or NOTHING, before)
             for index, (value, _) in enumerate(args[: len(known.args)]):
                 known.args[index] = (
                     union(known.args[index][0], value),
@@ -1069,6 +1155,7 @@ VALUES = {
     Typed: Body._typed,
     Spread: Body._spread,
     Listing: Body._listing,
+    Pattern: Body._pattern,
     Function: Body._lambda,
     Class: Body._kind,
     Decorated: Body._wrapped,
