@@ -95,12 +95,17 @@ def check_report(case, key, report, text):
     controls, expected = SNAPSHOTS[case]
     header, *sections = text.split("\n### ")
     needs = "needs" if len(expected) == 1 else "need"
-    answers = "supplied answer" + "s" * (len(controls) != 1)
-    check(
-        f"{len(expected)} of the {len(controls)} {answers} {needs} a decision. "
-        "None has been confirmed as a security problem." in header.splitlines(),
-        case,
+    total = (
+        f"{len(expected)} of the {len(controls)} supplied answers {needs} a decision. "
+        "None has been confirmed as a security problem."
     )
+    if len(controls) == 1:
+        total = "The 1 supplied answer " + (
+            "needs a decision. It has not been confirmed as a security problem."
+            if expected
+            else "needs no decision. This does not show that the service is secure."
+        )
+    check(total in header.splitlines(), case)
     check(
         report["summary"]
         == f"{len(expected)} observations across {len(controls)} supplied controls. No verified findings.",

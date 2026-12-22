@@ -115,6 +115,18 @@ class Matching(Imported):
         self.assert_pair(second, third, "same-category-and-component")
         self.assertEqual(len(self.pairs()), 1)
 
+    def test_items_apart_stay_apart_despite_a_later_partial_fingerprint(self):
+        one, two = ({"partialFingerprints": {"line": value}} for value in "12")
+        items = self.load(sarif([result(**one), result(line=9, **two)]))
+        self.assertEqual(self.pairs(), {})
+        again = self.load(sarif([result(**two), result(line=9, **two)]))
+        self.assertEqual(again, items)
+        self.assertEqual(self.pairs(), {})
+        (third,) = self.load(sarif([result(line=20, **two)]))
+        for item in items:
+            self.assert_pair(item, third, "same-partial-fingerprint")
+        self.assertEqual(len(self.pairs()), 2)
+
     def test_native_shared_evidence_is_suspected_in_one_file(self):
         proof = {"reference": "notes/1.txt", "kind": "document"}
         blank = {"reference": " ", "kind": "document"}

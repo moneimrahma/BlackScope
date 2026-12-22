@@ -482,6 +482,11 @@ PATTERNS = tuple(
             "To change that decision: blackscope findings reopen {id} {item} --by NAME --reason TEXT",
         ),
         (
+            r"F-\S+ is confirmed\. (reject|reopen|needs-evidence|confirm) ",
+            "The item is already confirmed. This version cannot take a confirmation back.",
+            "If it was a mistake, say so to whoever reads the export. The history cannot be edited.",
+        ),
+        (
             r"(?P<item>F-\S+) is \S+\. ",
             "This step does not apply to an item in that state.",
             "blackscope findings show {id} {item}",
