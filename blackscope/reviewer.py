@@ -11,6 +11,7 @@ from .assessment import (
     reasoning,
     report_context,
 )
+from .guidance import OVERVIEW, detail, overview
 from .policy import digest, require, scope
 
 
@@ -35,7 +36,8 @@ def check_findings(context, evidence, result):
     require(
         type(result) is dict
         and "findings" in result
-        and {k: v for k, v in result.items() if k != "findings"} == expected_context,
+        and {k: v for k, v in result.items() if k not in ("findings", *OVERVIEW)}
+        == expected_context,
         "Unsupported report claims",
     )
     require(
@@ -93,8 +95,13 @@ def check_findings(context, evidence, result):
             "unknown": "Applicability, other safeguards and actual customer exposure were not verified.",
             "description": LIVE_GAPS.get(rule, LIVE_DEFAULT) if live else OFFLINE_GAP,
             "context": reasoning(evidence, rule),
+            **detail(rule, live=live),
         }
         require(
             item == expected and item["publication_approved"] is False,
             "Finding failed evidence review",
         )
+    require(
+        {k: result.get(k) for k in OVERVIEW} == overview(result, source),
+        "Unsupported report claims",
+    )

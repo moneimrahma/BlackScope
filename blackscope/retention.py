@@ -6,6 +6,7 @@ from hashlib import sha256
 
 from . import workflow
 from .assessment import demo, synthetic
+from .guidance import recorded
 from .policy import Denied, digest, exact, now, require, timestamp
 from .reporting import markdown, outline
 from .storage import LIMIT, RETIRED, load, locked, regular, workspace
@@ -104,7 +105,7 @@ def _check_records(folder, key, names):
             require(result["observations"] == synthetic()["controls"])
         expected.update(("evidence.json", "receipt.json"))
         if "report.json" in names:
-            require(load(folder / "report.json") == result)
+            result = recorded(result, load(folder / "report.json"))
             with regular(folder / "report.md", private=True) as stream:
                 require(stream.read(LIMIT + 1) == markdown(result).encode())
             expected.update(("report.json", "report.md"))
