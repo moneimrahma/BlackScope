@@ -137,11 +137,13 @@ class Sure(unittest.TestCase):
             ("isTrusted", "check"),
             ("checkPathTraversal", "check"),
             ("isNotSafePath", "check"),
+            ("isWithin", "check"),
+            ("allowedHost", "check"),
         ):
             with self.subTest(name=name):
                 got = self.route(
                     f"if (!com.other.Checks.{name}(q)) return null;\n"
-                    'return new FileInputStream("/data/" + q);'
+                    "return new FileInputStream(q);"
                 )
                 self.assertEqual([row[1] for row in got], [certainty])
 

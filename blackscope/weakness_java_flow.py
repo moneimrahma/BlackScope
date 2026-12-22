@@ -882,8 +882,10 @@ class Flow(weakness_flow.Flow):
         return found
 
     def doubts(self, target, rules, kind):
-        """Here tested() and settle() say which helpers leave a question."""
-        return None
+        """Those that CHECKING knows are left to tested()."""
+        name = super().doubts(target, rules, kind)
+        known = name and (CHECKING.match(name) or name.startswith(NOT_NULL))
+        return None if known else name
 
     def is_plain(self, unit, value):
         """Whether the method itself makes this path plain. This is known from the
