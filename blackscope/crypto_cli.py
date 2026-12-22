@@ -95,29 +95,15 @@ def private_store():
         return None
 
 
-def perform(
-    path,
-    start,
-    args,
-    *,
-    subject=None,
-    source=None,
-    left_out=None,
-    general=None,
-    before=None,
-):
-    """Scan, save one record and return its report. before gets the findings file."""
+def perform(path, start, args):
+    """Scan for cryptography only, save one record and return its report."""
     from . import crypto_brief, crypto_report, crypto_scan
 
     store(create=True)
-    result = crypto_scan.scan(
-        path, private=private_store(), left_out=left_out, progress=console.progress
-    )
-    report = crypto_scan.report(start, path, result, source=source, general=general)
+    result = crypto_scan.scan(path, private=private_store(), progress=console.progress)
+    report = crypto_scan.report(start, path, result)
     findings, report["findings_left_out"] = crypto_report.findings(report)
     document = encode(findings)
-    if before:
-        before(document if findings["findings"] else None)
 
     def build(key):
         report["record_id"] = key
@@ -131,9 +117,7 @@ def perform(
             crypto_store.FINDINGS: document,
         }
 
-    grant = crypto_store.grant(
-        subject or shown(str(path)), start, args.delete_by, copied=subject is not None
-    )
+    grant = crypto_store.grant(shown(str(path)), start, args.delete_by)
     args.created = crypto_store.create(grant, start, build)
     return report
 
@@ -168,10 +152,11 @@ def deliver(args, report):
 
 def run(args):
     if args.action == "show":
-        with crypto_store.opened(args.id) as report:
-            saved = report
-    else:
-        start = now()
-        crypto_store.deadline(args.delete_by, start)
-        saved = perform(root(args.directory), start, args)
-    deliver(args, saved)
+        from . import check
+
+        args.sarif = False
+        check.run_show(args)
+        return
+    start = now()
+    crypto_store.deadline(args.delete_by, start)
+    deliver(args, perform(root(args.directory), start, args))

@@ -4,8 +4,7 @@
 cryptography that is outdated today or that a large quantum computer would break, and
 recommends changes in order. It is offline, changes nothing and never runs the code.
 
-It looks for **cryptography only**. It does not look for other weaknesses, such as
-missing access checks or injection.
+It looks for **cryptography only**. For other weaknesses, use [`check`](check.md).
 
 **It misses most uses that reach cryptography through the project's own classes, constants
 or files.** That is what happened when it was tried on
@@ -37,9 +36,9 @@ blackscope crypto show ID
 it the scan is refused. The scan prints a short summary that starts with the record ID,
 which is `ID` in all commands here. `show` prints it again.
 
-`blackscope check DIRECTORY --confirm-permission` makes the same scan and the same files.
-Its summary also has the part "Other weaknesses", which says whether anything besides
-cryptography was checked.
+`blackscope check DIRECTORY --confirm-permission` makes the same scan as one part of a
+[wider check](check.md). Its files are called `check-report` and `check-findings`, and what this page says about results,
+recommendations and fix briefs holds for the part about cryptography there.
 
 These private files are in `~/.blackscope/ID/`:
 

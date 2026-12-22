@@ -110,7 +110,7 @@ def check_grant(record, at, source):
         require(start <= at < timestamp(record["expires"]), "Exercise expired")
     elif source == "findings":
         permit_findings(record, at)
-    elif source == "scan":
+    elif source in ("scan", "check"):
         permit_scan(record, at)
     else:
         require(source in ("https", "synthetic", "operator"))
@@ -181,7 +181,10 @@ def _review_record(key):
         context["source"] != "findings",
         "This command does not apply to imported findings",
     )
-    require(context["source"] != "scan", "This command does not apply to a code scan")
+    require(
+        context["source"] not in ("scan", "check"),
+        "This command does not apply to a code scan",
+    )
     return folder, context
 
 

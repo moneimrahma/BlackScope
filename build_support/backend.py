@@ -28,7 +28,10 @@ MODULES = {
         "advisory",
         "assessment",
         "check",
+        "check_brief",
+        "check_report",
         "cli",
+        "code_scan",
         "collection",
         "console",
         "crypto_analysis",
@@ -75,7 +78,6 @@ MODULES = {
         "findings_suggest",
         "findings_triage",
         "findings_words",
-        "general_check",
         "guidance",
         "interpretation",
         "laboratory",
@@ -137,6 +139,7 @@ MODULES = {
         "weakness_unsafe",
         "weakness_workflows",
         "weakness_yaml",
+        "workers",
         "workflow",
     )
 }

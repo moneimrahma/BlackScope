@@ -81,21 +81,11 @@ This page lists the important limits in one place. Each links to the detail.
   and trust the severity a source reported. "Nothing flagged" does not make a claim true.
 - Common model servers do not work without an adapter.
 
-## Other weaknesses
-
-- BlackScope has no rules for them. [Opengrep](general-check.md) runs only if you install
-  it and name rules. What it misses, BlackScope does not know.
-- In [one small trial](general-check.md#what-one-trial-found) it reported 12 of 23 planted
-  weaknesses and no missing access check.
-- Tests use a stand-in for the program. The real one was run by hand, version 2.2.0 only.
-- It is not a sandbox: the program can read what you can read. What it starts in a session
-  or process group of its own [keeps running](general-check.md#what-running-another-program-means)
-  after a stop or the time limit.
-
 ## GitHub repositories
 
 - Only github.com over HTTPS, one state of the files, within [limits](github.md#what-is-downloaded).
-  Submodules, Git LFS content, links and files over 1 MiB are counted, not checked.
+  Submodules, Git LFS content, links and files over 1 MiB
+  are counted, not checked. Lists of packages are read up to 32 MiB.
 - BlackScope relies on the installed git and cannot check what git's login helpers do.
 - Tests replace git's network part with a local stand-in. One real download, of
   BlackScope itself, was compared with a clone and was the same.
