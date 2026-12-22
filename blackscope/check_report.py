@@ -65,6 +65,7 @@ MOST_PLACES = 100
 UPDATE = "update-package"
 REJECTED = "false-positive"
 SOURCE = "BlackScope code check"
+WAY = " Way: "
 UNREAD = "Not all code and settings were read, so there may be more."
 
 
@@ -145,23 +146,40 @@ def _source_ids(items):
     return result
 
 
+def _described(item):
+    ask = f" Question: {item['question']}" if item["question"] else ""
+    kind = "Seen in the code" if item["certainty"] == FOUND else "To be checked"
+    return (
+        f"{item['what']}. {kind}{', in test code' if item['test_code'] else ''}. "
+        f"Observed by a code scan, not a confirmed vulnerability.{ask}"
+    )
+
+
 def _answered(items, tracked):
     """Questions that a person answered with: this is meant to be so.
 
     Results of one kind in one file are only told apart by their number. So all of
     them must have that answer, or one could hide another.
     """
-    known = {name: (state, text) for name, state, text in tracked}
+    known = {}
+    for name, state, text in tracked:
+        # The same text means that the same question was asked.
+        known.setdefault(name, set()).add((state, text.partition(WAY)[0]))
     names, groups = _source_ids(items), {}
     for item in items:
         groups.setdefault(_group(item), []).append(item)
     result = set()
     for held in groups.values():
         first = names[held[0]["id"]].removesuffix(" 1")
-        states = {s for name, (s, _) in known.items() if name.startswith(first)}
+        states = {
+            state
+            for name, told in known.items()
+            if name.startswith(first)
+            for state, _ in told
+        }
         if states == {REJECTED} and all(
             item["certainty"] == CHECK
-            and known.get(names[item["id"]], ("", ""))[1].startswith(f"{item['what']}.")
+            and known.get(names[item["id"]]) == {(REJECTED, _described(item))}
             for item in held
         ):
             result |= {item["id"] for item in held}
@@ -300,7 +318,7 @@ def headline(report):
         yield "No problem was found that the code itself shows."
     if total := sum(check.values()):
         yield f"{many(total, 'more point')} {'needs' if total == 1 else 'need'} an answer from a person."
-    if total := summary["answered"]:
+    if total := summary.get("answered"):  # Missing in older records.
         yield f"{many(total, 'question')} {'was' if total == 1 else 'were'} answered before in the findings record."
 
 
@@ -640,9 +658,7 @@ def findings(report):
     steps = {step["id"]: step for step in report["recommendations"]}
     names, result, size = _source_ids(report["items"]), [], 0
     for item in report["items"]:
-        ask = f" Question: {item['question']}" if item["question"] else ""
-        kind = "Seen in the code" if item["certainty"] == FOUND else "To be checked"
-        way = " Way: " + ", ".join(map(where, item["steps"])) if item["steps"] else ""
+        way = WAY + ", ".join(map(where, item["steps"])) if item["steps"] else ""
         subject = f" ({item['subject']})" if item["subject"] else ""
         advice = [steps[key] for key in item["recommendations"]]
         entry = {
@@ -651,10 +667,7 @@ def findings(report):
             "category": item["class"],
             "component": item["path"],
             "severity": "informational" if item["test_code"] else item["severity"],
-            "description": (
-                f"{item['what']}. {kind}{', in test code' if item['test_code'] else ''}. "
-                f"Observed by a code scan, not a confirmed vulnerability.{ask}{way}"
-            ),
+            "description": f"{_described(item)}{way}",
             "evidence": [
                 {
                     "reference": f"{item['path']}:{item['line']}:{item['column']}",
@@ -736,7 +749,7 @@ def sarif(report):
         level = "note" if asks else LEVELS[item["severity"]]
         result = _sarif_result(item, rule, level, text)
         result["properties"] = {"certainty": item["certainty"]}
-        if item["answered"]:
+        if item.get("answered"):
             result["suppressions"] = [{"kind": "external", "status": "accepted"}]
         if len(item["steps"]) > 1:
             way = [

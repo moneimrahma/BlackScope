@@ -56,6 +56,7 @@ class Lines:
     def connect(self, project):
         for path, lines in project.facts(self.NAME).items():
             for number, line in enumerate(lines, 1):
+                line, _, ask = line.partition("? ")
                 certainty, rule, subject = (line + "  ").split(" ", 2)
                 yield Weakness(
                     rule,
@@ -67,7 +68,9 @@ class Lines:
                         Step("in.fictional", 3, "Input: a field of the form"),
                         Step(path, number, "Input reaches the fictional place"),
                     ),
-                    question="Is that so on purpose?" if certainty == CHECK else None,
+                    question=(ask or "Is that so on purpose?")
+                    if certainty == CHECK
+                    else None,
                     subject=subject.strip() or None,
                     key=str(number),
                 )
@@ -421,6 +424,38 @@ class Tracking(Checked):
         self.assertEqual(sum(report["summary"]["to_check"].values()), 2)
         self.write("a.fictional", "check xss\n")
         self.assertEqual(self.scan("--track", key)["summary"]["answered"], 0)
+
+    def test_an_answer_counts_only_for_the_question_that_was_asked(self):
+        self.write("a.fictional", "check xss\n")
+        key = self.scan("--track", "new")["tracked_in"]
+        (item,) = (
+            i
+            for i in json.loads(self.call("findings", "list", key, "--json"))["items"]
+            if i["category"] == "xss"
+        )
+        words = ("--by", "Fictional Owner", "--reason", "It is meant to be so")
+        self.call("findings", "reject", key, item["id"], *words)
+        self.assertEqual(self.scan("--track", key)["summary"]["answered"], 1)
+        self.write("a.fictional", "check xss? Is this the same code?\n")
+        for _ in range(3):
+            report = self.scan("--track", key)
+            self.assertEqual(report["summary"]["answered"], 0)
+            self.assertIn("Is this the same code?", self.show(report))
+        self.call("findings", "reopen", key, item["id"], *words)
+        self.assertEqual(self.scan("--track", key)["summary"]["answered"], 0)
+        self.call("findings", "reject", key, item["id"], *words)
+        self.assertEqual(self.scan("--track", key)["summary"]["answered"], 1)
+
+    def test_a_record_from_before_answers_were_counted_is_still_shown(self):
+        self.write("a.fictional", "check xss\nfound sql-injection\n")
+        old = self.scan()
+        del old["summary"]["answered"]
+        for item in old["items"]:
+            del item["answered"]
+        with patch.object(crypto_store, "report", return_value=old):
+            self.assertIn("Is that so on purpose?", self.show(old))
+            (run,) = json.loads(self.show(old, "--sarif"))["runs"]
+        self.assertFalse(any("suppressions" in r for r in run["results"]))
 
     def test_the_words_of_the_report_are_not_taken_for_secrets(self):
         self.write("a.fictional", "found xss\ncheck missing-owner-check\n")
