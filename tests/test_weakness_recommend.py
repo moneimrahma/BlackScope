@@ -441,7 +441,7 @@ class RecommendTests(unittest.TestCase):
         only = recommend(found)[0][0]
         self.assertEqual([found[1]["id"]], only["check_items"])
         self.assertIn("1 of them needs an answer from you first.", only["found"])
-        self.assertTrue(only["first_step"].startswith("For each place under TO CHECK"))
+        self.assertTrue(only["first_step"].startswith("Where a place has a question"))
 
     def test_test_code_counts_only_for_secrets(self):
         path = "tests/test_app.py"

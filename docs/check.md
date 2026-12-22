@@ -59,6 +59,9 @@ blackscope check DIRECTORY --confirm-permission --track FINDINGS_ID
 ```
 
 A result that is gone from the newer check is shown as not present in it, never as fixed.
+A question that you rejected there with `findings reject` is not asked again. The report
+lists it under "Answered before". If a file gets another result of the same kind, all of
+them are asked again, because BlackScope cannot be sure which one you meant.
 
 ## Use it in CI
 

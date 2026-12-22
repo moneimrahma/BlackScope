@@ -191,6 +191,17 @@ def opened(key):
         require(_valid(key)[1] == context, "Authorization changed")
 
 
+def results(key, source):
+    """[(source ID, state, description)] of everything one source reported."""
+    with opened(key) as (record, _):
+        return [
+            (finding["source_id"], item["state"], finding["description"])
+            for item in record.items.values()
+            for finding in item["occurrences"]
+            if finding["source"] == source and finding["source_id"]
+        ]
+
+
 def _commit(folder, key, name, data):
     """Replace a file, but never one that names another record."""
     for old in (PARTIAL, name):
