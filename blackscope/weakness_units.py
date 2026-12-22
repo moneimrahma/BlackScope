@@ -183,9 +183,14 @@ ENDS = {
 }
 
 
+# What a host name stands for. A test of these addresses is one of the name.
+RESOLVES = frozenset(("getaddrinfo", "gethostbyname", "gethostbyname_ex"))
+
+
 def last_name(node):
     """relative_to for a.b(c).relative_to(d), also where a call stands before the dot"""
-    return node.func.name if isinstance(node.func, (Name, Attr)) else ""
+    func = node.func if isinstance(node, Call) else None
+    return func.name if isinstance(func, (Name, Attr)) else ""
 
 
 def entry(base, path=(), *, at=(), exact=True, lead="", clean=NOTHING):
@@ -1235,7 +1240,13 @@ class Body:
             for part in path:
                 inner = read(inner, part)
             self.env[name] = put_path(value, path, cleaned(inner, labels))
-            return  # url.scheme says nothing about the rest of the address
+            made = self.derived.get(name, ())
+            if script or not any(last_name(one) in RESOLVES for one in made):
+                return  # url.scheme says nothing about the rest of the address
+            for source in made if depth < 3 else ():
+                if not isinstance(source, Call):
+                    self.label(source, labels, depth + 1)
+            return
         self.env[name] = cleaned(value, labels)
         for source in self.derived.get(name, ()) if depth < 3 else ():
             self.label(source, labels, depth + 1)

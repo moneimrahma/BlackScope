@@ -1357,11 +1357,15 @@ class Flow:
 
     def tested(self, label, depth):
         kind, owner, number, argument, *holds = label
-        unit, found = self.units[owner], set()
+        unit, ways = self.units[owner], []
         site, rules = unit.sites[number], self.language(unit)
         for target, receiver in self.targets(unit, site, depth):
+            found = set()
+            ways.append(found)
             if target[0] == "unit":
                 callee = self.units[target[1]]
+                if receiver and receiver[1][0] == "param" and not callee.owner:
+                    receiver = None  # it was handed over, and has no object
                 if rules.proves:
                     found |= rules.proves(self, callee, kind, *holds)
                 if isinstance(argument, tuple):
@@ -1399,7 +1403,9 @@ class Flow:
                     if fits and guard.holds == holds[0]:
                         found |= guard.rules
                         break
-        return found
+        # Which of them it is depends on the caller, so all of them have to say it.
+        doubted = {DOUBTED} if any(DOUBTED in found for found in ways) else set()
+        return set.intersection(*ways) | doubted if ways else set()
 
     # Calls
 
