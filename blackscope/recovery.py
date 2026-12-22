@@ -53,7 +53,11 @@ _VALUE = rb"\s{0,64}:\s{0,64}\"([0-9a-f]{0,32})"
 _JSON_ID = rb'"(?:assessment_id|record_id|blackscope/recordId)"' + _VALUE + rb'("|\Z)'
 _APPROVAL_ID = rb'"finding"' + _VALUE + rb"(-|\Z)"
 _REPORT_ID = rb"\*\*Assessment:\*\* `([0-9a-f]{0,32})(`|\Z)"
-_EXPORT_ID = rb"\A# [^\n]*\n\nOrganization: [^\n]*\n\nRecord ([0-9a-f]{0,32})(,|\Z)"
+# A notice may stand between the title and the organization, whatever it says.
+_EXPORT_ID = (
+    rb"\A# [^\n]*\n(?:(?!Organization: )[^\n]*\n){1,20}"
+    rb"Organization: [^\n]*\n\nRecord ([0-9a-f]{0,32})(,|\Z)"
+)
 
 
 @contextmanager
@@ -116,7 +120,7 @@ def names_record(stream, name, key):
         data = tail + chunk
         if first:
             if name.endswith(".md") or data.startswith(b"#"):
-                pattern = _REPORT_ID if ours else _EXPORT_ID
+                pattern = _EXPORT_ID + (b"|" + _REPORT_ID if ours else b"")
             else:
                 pattern = _JSON_ID + (b"|" + _APPROVAL_ID if ours else b"")
                 if len(data) <= LIMIT:
@@ -311,15 +315,16 @@ def plan(key):
         names = names | {"revoked.json"} if withdraw else names
         step = _pair_step(folder, key, names)
         if step:
-            for name in infos.keys() - strays if step[2] else ():
-                with (folder / name).open("rb") as stream:
-                    names_record(stream, name, key)
             happened.append(step[0])
             effects.append(step[1])
             remove += step[2]
             fields.update(finish=step[3], irreversible=step[2])
         if not happened:
             return None
+    # A renamed folder or a misplaced file must not cost another record its files.
+    for name in infos if remove else ():
+        with (folder / name).open("rb") as stream:
+            names_record(stream, name, key)
     seen = {name: [str(i.st_ino), str(i.st_ctime_ns)] for name, i in infos.items()}
     fields.update(happened=" ".join(happened), effect=" ".join(effects), remove=remove)
     code = digest({"id": key, "plan": fields, "files": seen})[:12]

@@ -51,9 +51,10 @@ this with 0.2.0.dev0 (`5dd6e10`).
   extensions too.
 - A shortened findings history is refused. If the disk fails just after a change was saved,
   the message says so. Exports no longer hold the hash of an imported file.
-- An unfinished withdrawal blocks reviews and findings commands. `recover` and `delete`
-  never remove files that name another record, and a recovery that cannot finish names the
-  way to delete.
+- An unfinished withdrawal blocks reviews and findings commands. `recover`, `delete`,
+  `findings import` and `findings export` never remove or replace a file that names another
+  record, also after a folder was renamed. A recovery that cannot finish names the way to
+  delete.
 - A stop signal no longer hangs the rehearsal while it waits for its application.
 - A stop signal is remembered when Python loses its exception. The command then stops
   before its next request, step or save, and never reports plain success.

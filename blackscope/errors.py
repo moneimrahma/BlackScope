@@ -381,8 +381,8 @@ REASONS = {
         KEEP,
     ),
     "A file here names another record": (
-        "The folder and its files disagree about which record this is. Nothing can be deleted under this ID.",
-        "If you renamed the folder, give it back the ID its files name. Otherwise keep it private and unchanged.",
+        "The folder and its files disagree about which record this is. Nothing can be deleted or replaced under this ID.",
+        "If you renamed the folder, give it back the ID its files name. If you moved a file here, move it back. Otherwise keep all of it private and unchanged.",
     ),
     "Inspect inventory again": (
         "The record changed after you inspected it, or the fingerprint is wrong.",
