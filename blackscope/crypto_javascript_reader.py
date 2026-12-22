@@ -126,6 +126,7 @@ class Reader:
         self.calls = None  # brackets with the arguments of a call
         self.later, self.spilled, self.hoisted = [], [], []
         self.unclear = self.nested = False
+        self.made = 0  # compound assignments, such as +=
         self.inside, self.wide = 0, []  # inner blocks, and the var names in them
         self.cases = {}  # case and default by id: the node, whether it is default
         self.labels = {}  # of several labels for one statement, the last stands for all
@@ -1188,24 +1189,29 @@ class Reader:
                 self.height = 0
                 return Other()
             return self.assign(end)
+        made = self.made
         node = self.conditional(end)
         if what[self.i] not in SETS or self.i >= end:
             return node
         parts, height = [], self.height
         while what[self.i] in SETS and self.i < end:
-            parts.append((node, what[self.i]))
+            # The old value stands for itself, unless the target sets something as well:
+            # each level of x[x[0] += 1] += 1 would double the tree.
+            parts.append((node, what[self.i], node if self.made == made else Other()))
             self.i += 1
+            made = self.made
             if what[self.i] == "yield":
                 node = self.assign(end)
             else:
                 node = self.arrow(end) or self.conditional(end)
             height = max(height, self.height)
         self.height = height
-        for target, mark in reversed(parts):
+        self.made += 1
+        for target, mark, old in reversed(parts):
             if mark in ("||=", "??=", "&&="):
-                node = Either(items=[target, node])
+                node = Either(items=[old, node])
             elif mark != "=":
-                node = Join(0, 0, "+" if mark == "+=" else "?", [target, node])
+                node = Join(0, 0, "+" if mark == "+=" else "?", [old, node])
                 if mark != "+=":
                     node = Other(items=node.items)
             self.height += 1
