@@ -26,6 +26,36 @@ BASELINES = {
     "284694d667dde62eee7d67bce7503a94a9e1a160": SEALED,
 }
 OLDEST = next(iter(BASELINES))
+# Version 0.4 could run Opengrep. Its results are in records that must stay usable.
+WITH_SCANNER = "6499f1b"
+SCANNER = """
+import json, sys
+if sys.argv[1:] == ["--version"]:
+    sys.exit(print("2.2.0"))
+code = sys.argv[-1]
+place = {
+    "artifactLocation": {"uri": code + "/app.py"},
+    "region": {"startLine": 2, "startColumn": 1},
+}
+rule = {
+    "id": "fictional-rule",
+    "shortDescription": {"text": "A fictional weakness"},
+    "fullDescription": {"text": "Fictional advice"},
+}
+result = {
+    "ruleId": "fictional-rule",
+    "level": "error",
+    "message": {"text": "fictional"},
+    "locations": [{"physicalLocation": place}],
+}
+driver = {"name": "Opengrep", "rules": [rule]}
+report = {"runs": [{"tool": {"driver": driver}, "results": [result]}]}
+other = {"version": "2.2.0", "paths": {"scanned": [code + "/app.py"]}, "errors": []}
+for word in sys.argv:
+    for option, data in (("--output=", report), ("--json-output=", other)):
+        if word.startswith(option):
+            open(word.removeprefix(option), "w").write(json.dumps(data))
+"""
 ATTEST = (
     "--founder-notified",
     "--acknowledged",
@@ -406,6 +436,59 @@ def downgrade(folder, commit, old, new):
     )
 
 
+def project(store):
+    """A fictional project, and a stand-in for Opengrep with a folder for rules."""
+    code, rules = store.home / "app", store.home / "rules"
+    code.mkdir()
+    rules.mkdir()
+    (code / "app.py").write_text("import hashlib\nhashlib.md5(b'fictional')\n")
+    (rules / "one.yml").write_text("rules: []\n")
+    program = store.home / "opengrep"
+    program.write_text(f"#!{sys.executable} -I\n{SCANNER}")
+    program.chmod(0o700)
+    return code, ("--general-rules", rules, "--scanner", program)
+
+
+def scans(folder, commit, old, new):
+    """Records of code scans, also with results of Opengrep, across both versions."""
+    store = Store(folder)
+    store.install(old)
+    code, general = project(store)
+    words = "check", code, "--confirm-permission", "--json"
+    plain, both = (json.loads(store.ok(*words, *more)) for more in ((), general))
+    tracked = both["general"]["record_id"]
+    listed = store.ok("findings", "list", tracked, "--json")
+    check("Opengrep" in listed, "the older build kept no result of the scanner")
+    before = store.contents()
+    store.install(new)
+    for report in (plain, both):
+        key = report["record_id"]
+        shown = store.ok("show", key)
+        check(report["general"]["text"][0] in shown, "a text of the older scan is gone")
+        check(json.loads(store.ok("show", key, "--json")) == report, "a scan changed")
+        check(key in store.ok("status", key), "a scan is not listed")
+    check(store.ok("findings", "list", tracked, "--json") == listed, "findings changed")
+    check(store.contents() == before, "reading changed private records")
+    store.ok("findings", "export", tracked)
+    exported = (store.records / tracked / "findings.sarif").read_text()
+    check("A fictional weakness" in exported, "a result of the scanner is not exported")
+    newer = json.loads(store.ok(*words, "--track", tracked))["record_id"]
+    before = store.contents()
+    store.install(old)
+    store.refused("Denied", "crypto", "show", newer)
+    store.refused("Denied", "retention", newer)
+    check("other kind of record" in store.ok("status", newer), "misread a newer check")
+    check(store.contents() == before, "older build changed a newer record")
+    store.install(new)
+    for key in (plain["record_id"], both["record_id"], tracked, newer):
+        retire(store, key)
+    print(
+        f"{commit[:7]} to HEAD: code scans and results of Opengrep read the same, can be "
+        f"exported and removed. HEAD to {commit[:7]}: a newer check is refused, "
+        "nothing changed"
+    )
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
@@ -416,6 +499,8 @@ def main():
                 folder = root / f"{commit[:7]}-{number}"
                 step(folder, commit, old, head)
                 shutil.rmtree(folder)
+        old = make_wheel(WITH_SCANNER, root / WITH_SCANNER)
+        scans(root / "scans", WITH_SCANNER, old, head)
 
 
 if __name__ == "__main__":
