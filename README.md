@@ -96,7 +96,7 @@ blackscope check https://github.com/OWNER/REPO --confirm-permission --confirm-do
 - **For CI** it prints [SARIF or JSON](docs/check.md#use-it-in-ci).
 
 **What it does not do.** It never runs or changes your code, and it does not check whether a
-fix works. For cryptography it follows names from file to file, but
+fix works. For cryptography it follows names from file to file, but not in Go and
 [not through everything](docs/crypto-scan.md#from-file-to-file). It cannot tell you that
 your code is safe: no result means that nothing known was seen in the files it read.
 
@@ -131,8 +131,8 @@ The same AI model wrote the fictional code and the scanner, and no person checke
 labels. The set was kept apart by a rule, not by a lock. Expect less from your own code. The
 [evaluation of the code scan](docs/quantum-evaluation.md) has the details and the limits.
 
-**Next:** follow names across files and through a project's own classes, because that is
-where most uses in real projects were missed.
+**Next:** follow names through more of a project's own classes, and rules for more
+libraries, because that is where most uses in real projects were missed.
 
 ## What to expect
 

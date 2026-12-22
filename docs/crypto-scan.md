@@ -173,14 +173,16 @@ Two things can confuse here:
 
 ### From file to file
 
-In Python, JavaScript, TypeScript, Go and Java, a constant, a function or a class of one
-file is followed into the files of the same project that import it. If `settings.py` has
+In Python, JavaScript, TypeScript and Java, a constant, a function or a class of one file
+is followed into the files of the same project that import it. If `settings.py` has
 `BITS = 1024` and `keys.py` makes an RSA key with it, the result stands at the place in
 `keys.py`. It names the size, and it is the same whichever file is read first.
 
 - Imports are only looked up in the list of files that were read. Nothing is imported, run
   or read outside the folder. Other names for folders are known from `package.json`,
-  `tsconfig.json`, `jsconfig.json` and `go.mod`.
+  `tsconfig.json` and `jsconfig.json`.
+- Go is followed inside one file only. A size or an algorithm that comes from another file,
+  also from one of the same package, is reported without the size or as `unknown`.
 - If several places call a function with different sizes, the smallest one counts. If one of
   them passes a size that nobody can see, a key of 2048 bits or more is reported without a
   size.

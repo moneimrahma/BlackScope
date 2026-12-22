@@ -91,7 +91,7 @@ class Project(Code):
         found = self.found(files)
         self.assertEqual(found["keys.js", 2], [("RSA", 1024, SHORT)])
 
-    def test_go(self):
+    def test_go_is_followed_inside_a_file_only(self):
         files = {
             "go.mod": "module fictional.example/app\n",
             "config/config.go": "package config\nconst Bits = 1024\n",
@@ -102,7 +102,8 @@ class Project(Code):
             "func Usual() { New(config.Bits) }\n",
         }
         found = self.found(files)
-        self.assertEqual(found, {("keys/keys.go", 4): [("RSA", 1024, SHORT)]})
+        self.assertEqual(found, {("keys/keys.go", 4): [("RSA", None, LONG)]})
+        self.assertEqual(self.result["alone"], [])
 
     def test_java(self):
         files = {
@@ -213,13 +214,11 @@ class Project(Code):
     def test_zero_and_empty_text_stand_for_the_usual_value(self):
         found = self.found(
             {
-                "go.mod": "module club.example/club\n",
-                "keys/keys.go": 'package keys\nimport ("crypto/rand"; "crypto/rsa")\n'
+                "keys.go": 'package keys\nimport ("crypto/rand"; "crypto/rsa")\n'
                 "func New(bits int) {\nif bits == 0 { bits = 3072 }\n"
                 "rsa.GenerateKey(rand.Reader, bits)\n}\n"
-                "func Bare(bits int) { rsa.GenerateKey(rand.Reader, bits) }\n",
-                "use/use.go": 'package use\nimport "club.example/club/keys"\n'
-                "func All() {\nkeys.New(0)\nkeys.Bare(0)\n}\n",
+                "func Bare(bits int) { rsa.GenerateKey(rand.Reader, bits) }\n"
+                "func All() {\nNew(0)\nBare(0)\n}\n",
                 "name.py": "import hashlib\ndef digest(name):\n"
                 '    if not name:\n        name = "sha256"\n    hashlib.new(name)\n',
                 "call.py": 'from name import digest\ndigest("")\n',
@@ -228,9 +227,38 @@ class Project(Code):
         self.assertEqual(
             found,
             {
-                ("keys/keys.go", 5): [("RSA", 3072, LONG)],
-                ("keys/keys.go", 7): [("RSA", None, LONG)],
+                ("keys.go", 5): [("RSA", 3072, LONG)],
+                ("keys.go", 7): [("RSA", None, LONG)],
                 ("name.py", 5): [("SHA-2", None, ())],
+            },
+        )
+
+    def test_a_size_of_another_kind_of_key_does_not_count(self):
+        found = self.found(
+            {
+                "keys.py": RSA + "def new(kind, size):\n    if kind == 'rsa':\n"
+                "        return rsa.generate_private_key(65537, size)\n",
+                "use.py": "from keys import new\nnew('rsa', 3072)\nnew('ec', 256)\n",
+                "make.mjs": NODE + "export function make(kind, modulusLength) {\n"
+                'if (kind === "rsa") generateKeyPairSync("rsa", { modulusLength });\n}\n',
+                "call.mjs": 'import { make } from "./make.mjs";\n'
+                'make("rsa", 3072);\nmake("ec", 256);\n',
+                "app/Kind.java": "package app;\nenum Kind { RSA, CURVE }\n",
+                "app/Keys.java": JAVA
+                + "class Keys { static void make(Kind kind, int bits) throws Exception {\n"
+                "if (kind == Kind.RSA) {\n"
+                'KeyPairGenerator g = KeyPairGenerator.getInstance("RSA");\n'
+                "g.initialize(bits); } } }\n",
+                "app/Use.java": "package app;\nclass Use { void f() throws Exception {\n"
+                "Keys.make(Kind.RSA, 3072);\nKeys.make(Kind.CURVE, 256); } }\n",
+            }
+        )
+        self.assertEqual(
+            found,
+            {
+                ("keys.py", 4): [("RSA", 3072, LONG)],
+                ("make.mjs", 3): [("RSA", 3072, LONG)],
+                ("app/Keys.java", 5): [("RSA", 3072, LONG)],
             },
         )
 

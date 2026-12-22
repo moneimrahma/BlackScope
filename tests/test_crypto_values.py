@@ -198,6 +198,107 @@ class Values(unittest.TestCase):
             JAVA % (f"{made} %s g.initialize(c.get(0));", ""),
         )
 
+    def test_only_values_that_pass_the_conditions_count(self):
+        body = "def f(kind, n):\n%s\nf('rsa', 3072)\nf('ec', 256)\n"
+        self.check(
+            "a.py",
+            [
+                ("if", body % "    if kind == 'rsa':\n        gen(n)", 3072),
+                (
+                    "else",
+                    body % "    if kind == 'ec':\n        n\n    else: gen(n)",
+                    3072,
+                ),
+                (
+                    "return",
+                    body % "    if kind == 'ec':\n        return\n    gen(n)",
+                    3072,
+                ),
+                (
+                    "match",
+                    body % "    match kind:\n        case 'rsa': gen(n)\n"
+                    "        case 'ec': pass",
+                    3072,
+                ),
+                (
+                    "raise",
+                    "def f(n):\n    if n < 2048:\n        raise ValueError\n    gen(n)\n"
+                    "f(3072)\nf(1024)\n",
+                    3072,
+                ),
+                (
+                    "weak",
+                    body % "    if kind == 'rsa':\n        gen(n)" + "f('rsa', 1024)\n",
+                    1024,
+                ),
+                (
+                    "maybe",
+                    "def f(n, x):\n    if n < 2048 and x:\n        raise ValueError\n"
+                    "    gen(n)\nf(1024, g())\nf(3072, g())\n",
+                    1024,
+                ),
+            ],
+            PYTHON,
+        )
+        make = SIZE % "n"
+        ends = '\nf("rsa", 3072); f("ec", 256);'
+        self.check(
+            "a.mjs",
+            [
+                ("if", f'if (kind === "rsa") {make}', 3072),
+                (
+                    "switch",
+                    f'switch (kind) {{ case "ec": return; case "rsa": {make} }}',
+                    3072,
+                ),
+                ("falls", f'switch (kind) {{ case "ec": n; case "rsa": {make} }}', 256),
+            ],
+            NODE % ("function f(kind, n) { %s }" + ends),
+        )
+        make = "rsa.GenerateKey(rand.Reader, n)"
+        self.check(
+            "a.go",
+            [
+                ("iota", f"if k == RSA {{ {make} }}", 3072),
+                ("switch", f"switch k {{ case RSA: {make}\ncase EC: return }}", 3072),
+                (
+                    "falls",
+                    f"switch k {{ case EC: fallthrough\ncase RSA: {make} }}",
+                    256,
+                ),
+            ],
+            GO % "type K int\nconst ( RSA K = iota\nEC )\nfunc f(k K, n int) { %s }\n"
+            "func m() { f(RSA, 3072); f(EC, 256) }\n",
+        )
+        make = (
+            'KeyPairGenerator g = KeyPairGenerator.getInstance("RSA"); g.initialize(n);'
+        )
+        self.check(
+            "A.java",
+            [
+                ("if", f"if (k == Kind.RSA) {{ {make} }}", 3072),
+                (
+                    "arrow",
+                    f"switch (k) {{ case RSA -> {{ {make} }} default -> {{}} }}",
+                    3072,
+                ),
+                ("falls", f"switch (k) {{ case EC: m(); case RSA: {make} }}", 256),
+            ],
+            "import java.security.*;\nenum Kind { RSA, EC }\nclass A {\n"
+            "void f(Kind k, int n) throws Exception { %s }\n"
+            "void m() throws Exception { f(Kind.RSA, 3072); f(Kind.EC, 256); } }\n",
+        )
+
+    def test_a_list_that_is_put_into_itself(self):
+        code = "import hashlib\nhashlib.md5(b'a')\na = []\n"
+        for i in range(40):
+            code += f"def f{i}(l, n):\n    l.append(n)\n    f{(i + 1) % 40}(l, l)\n"
+            code += f"    hashlib.new(l[0])\nf{i}(a, 'md5')\n"
+        entries, _, problem = crypto_scan.examine("a.py", code.encode())
+        self.assertIsNone(problem)
+        self.assertIn(("MD5", 2), {(e["algorithm"], e["line"]) for e in entries})
+        self.assertIn(("MD5", 7), {(e["algorithm"], e["line"]) for e in entries})
+
     def test_a_long_list_does_not_stop_the_file(self):
         more = "".join(f"c.append('name{n}')\n" for n in range(2000))
         self.check("a.py", [("long", f"c = []\n{more}gen(1024)\n", 1024)], PYTHON)

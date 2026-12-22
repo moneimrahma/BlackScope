@@ -18,7 +18,8 @@ the newest one with 0.2.0.dev0 (`5dd6e10`).
   new they are, and which lists of packages could not be compared.
 - Lists of packages up to 32 MiB are read, also from GitHub.
 - The cryptography scan [follows names and values from file to file](docs/crypto-scan.md#from-file-to-file)
-  in Python, JavaScript, TypeScript, Go and Java. It takes longer than in 0.4.
+  in Python, JavaScript, TypeScript and Java. Go is still followed inside one file only. It
+  takes longer than in 0.4.
 
 **Changed**
 
