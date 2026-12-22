@@ -447,6 +447,10 @@ def _file_digest(asked):
         asked.report(algorithm)
 
 
+def copied(asked):
+    return asked.flow.duplicate(asked.value(0), asked.node, asked.named)
+
+
 def takes_hash(algorithm, *places):
     """HMAC and key derivation. The hash function inside is part of them."""
 
@@ -946,6 +950,9 @@ DSA_SIZES = ("44", "65", "87")
 
 CALLS = {
     "builtins.getattr": _getattr,
+    **dict.fromkeys(
+        ("copy.copy", "copy.deepcopy", "copy.replace", "dataclasses.replace"), copied
+    ),
     "functools.partial": bound,
     **{f"dict.{name}": _entries for name in ("keys", "values", "items")},
     "importlib.import_module": _module,
