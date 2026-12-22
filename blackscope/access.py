@@ -372,6 +372,10 @@ def _role(facts, near, owned):
         return _alone(facts, near, asks) if around and not facts.operations else None
     operation = min(acts, key=lambda o: ORDER[o.kind])
     writes = operation.kind != READ
+    if around and not writes:
+        # Members may often read what only a few may change.
+        reads = [f for f in near if f.method in ("GET", "PAGE")]
+        around = 2 * sum(f.role for f in reads) >= max(len(reads), 2)
     admin = "admin" in {*words(facts.pattern), *words(facts.name)}
     if not around and not (admin and (writes or private(operation.model, owned))):
         return None
