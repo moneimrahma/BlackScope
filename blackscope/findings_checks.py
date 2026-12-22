@@ -1,6 +1,9 @@
 """Describe what supports an item. Never change its state or severity."""
 
+from functools import lru_cache
+
 from .findings_import import SEVERITIES
+from .findings_redact import possible_secret
 
 CHECKS = (
     "no-evidence",
@@ -10,7 +13,9 @@ CHECKS = (
     "claim-without-evidence",
     "severity-without-evidence",
     "contradictory-claims",
+    "possible-secret",
 )
+_doubtful = lru_cache(maxsize=65536)(possible_secret)
 
 
 def claimed(finding):
@@ -26,6 +31,34 @@ def evidence(item):
                 seen.add(key)
                 result.append(proof)
     return result
+
+
+def _texts(item):
+    """Everything stored for an item that people wrote. Fingerprints and digests
+    look random by nature, so checking them would say nothing."""
+    names = (
+        "source",
+        "source_version",
+        "source_id",
+        "rule",
+        "title",
+        "category",
+        "component",
+        "description",
+        "remediation",
+    )
+    for finding in item["occurrences"]:
+        yield from (finding[name] for name in names)
+        if finding["location"]:
+            yield from (finding["location"]["uri"], finding["location"]["base"])
+        for proof in finding["evidence"]:
+            yield from (proof["reference"], proof["kind"])
+    for entry in item["history"]:
+        yield from (entry["by"], entry["reason"], *entry["evidence"])
+
+
+def may_hold_secret(item):
+    return any(text and _doubtful(text) for text in set(_texts(item)))
 
 
 def checks(item):
@@ -49,6 +82,7 @@ def checks(item):
             "false-positive" in values and values & {"verified", "fixed"}
             for values in claims
         ),
+        "possible-secret": may_hold_secret(item),
     }
     return [name for name in CHECKS if found[name]]
 

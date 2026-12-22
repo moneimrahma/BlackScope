@@ -39,6 +39,11 @@ GAPS = {
     "severity-without-evidence": "rated high or critical without evidence",
     "contradictory-claims": "the source contradicts itself",
 }
+CLEAN_SOURCE = (
+    "Read them. If a secret is there, clean the source file and import it into a new "
+    "record, then revoke and delete this one, because its history keeps the text."
+)
+NONE_FLAGGED = "No item was flagged. That does not mean the text is free of secrets."
 ADDRESS = re.compile("([A-Za-z0-9.+_-]+@[A-Za-z0-9._-]+)")
 NO_GAPS = "no gaps in the listed references (BlackScope did not open them)"
 OPEN = {
@@ -67,6 +72,16 @@ def urgency(item):
     )
 
 
+def attention(keys):
+    """What to say before anything else about text that may still hold a secret."""
+    if not keys:
+        return NONE_FLAGGED
+    shown = ", ".join(keys[:10]) + (", ..." if len(keys) > 10 else "")
+    return (
+        f"{many(len(keys), 'item')} may still contain a secret: {shown}. {CLEAN_SOURCE}"
+    )
+
+
 def views(record):
     return [view(record, key) for key in sorted(record.items)]
 
@@ -85,6 +100,9 @@ def summary(record, items=None, pairs=None):
         "checks": {check: checks[check] for check in CHECKS},
         "suspected_duplicates": len(pairs[0]),
         "suspected_truncated": pairs[1],
+        "possible_secrets": [
+            item["id"] for item in items if "possible-secret" in item["checks"]
+        ],
         "awaiting_independent_review": [
             item["id"] for item in items if item["state"] == "remediation-claimed"
         ],
@@ -125,14 +143,16 @@ def document(record, context):
     because they would confirm a guess about a redacted value."""
     items = views(record)
     pairs = suspected(record.items, record.distinct)
+    totals = summary(record, items, pairs)
     return {
+        "attention": attention(totals["possible_secrets"]),
         "schema": "blackscope-findings-report/1",
         "record_id": record.key,
         "generated": stamp(now()),
         "revision": record.sequence,
         "organization": context["authorization"]["organization"],
         "expires": context["authorization"]["expires"],
-        "summary": summary(record, items, pairs),
+        "summary": totals,
         "imports": [
             {
                 name: value
@@ -197,8 +217,10 @@ def _item(item):
     lines += [
         f"- Reported by: {', '.join(map(inline, sources))}, {many(len(item['occurrences']), 'time')}",
         f"- Source claims, not verified: {', '.join(item['source_claims']) or 'none'}",
-        f"- Missing information: {', '.join(GAPS[name] for name in item['checks']) or NO_GAPS}",
+        f"- Missing information: {', '.join(GAPS[name] for name in item['checks'] if name in GAPS) or NO_GAPS}",
     ]
+    if "possible-secret" in item["checks"]:
+        lines.insert(3, "- **May still contain a secret.** Read the text below.")
     if item["conflicts"]:
         lines.append(f"- Conflicts between reports: {', '.join(item['conflicts'])}")
     if not item["present_in_latest_import"]:
@@ -254,6 +276,11 @@ def markdown(report):
     lines = [
         "# BlackScope · Private review of imported findings",
         "",
+        *(
+            [f"> **Attention:** {report['attention']}", ""]
+            if totals["possible_secrets"]
+            else []
+        ),
         f"Organization: {inline(report['organization'])}",
         "",
         f"Record {report['record_id']}, generated {report['generated']}. Delete by {report['expires']}.",
@@ -283,7 +310,9 @@ def markdown(report):
         "",
     ]
     gaps = [
-        f"- {GAPS[name]}: {count}" for name, count in totals["checks"].items() if count
+        f"- {GAPS[name]}: {count}"
+        for name, count in totals["checks"].items()
+        if count and name in GAPS
     ]
     lines += gaps or [
         f"{NO_GAPS[0].upper()}{NO_GAPS[1:]}. This does not mean the findings are correct."
@@ -416,6 +445,7 @@ def sarif(report):
         "version": "2.1.0",
         "runs": output,
         "properties": {
+            "blackscope/attention": report["attention"],
             "blackscope/recordId": report["record_id"],
             "blackscope/generated": report["generated"],
             "blackscope/limits": report["limits"],

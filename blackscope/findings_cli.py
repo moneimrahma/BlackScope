@@ -210,18 +210,30 @@ def _counts(values):
 
 
 def _gaps(checks):
-    return {findings_export.GAPS[name]: count for name, count in checks.items()}
+    gaps = findings_export.GAPS
+    return {gaps[name]: count for name, count in checks.items() if name in gaps}
+
+
+def _attention(keys):
+    """The one warning that must not be missed, in lines that fit the terminal."""
+    columns = max(40, min(shutil.get_terminal_size().columns, 100)) - 1
+    return textwrap.wrap(findings_export.attention(keys), columns)
 
 
 def _import_text(result):
+    attention = _attention(result["possible_secrets"])
     if result["already_imported"]:
-        return ["This exact file is already the latest import. Nothing was changed."]
+        return [
+            "This exact file is already the latest import. Nothing was changed.",
+            *attention,
+        ]
     lines = [
         f"Imported {many(result['findings'], 'finding')}: "
         f"{many(result['new_items'], 'new item')}, "
         f"{result['existing_items']} already known, "
         f"{many(result['exact_duplicates'], 'exact duplicate')} collapsed.",
         f"Redacted before storage: {_counts(result['redactions'])}.",
+        *attention,
         f"Ignored input: {_counts(result['ignored']).replace('_', ' ')}.",
     ]
     if result["not_present_in_this_file"]:
@@ -242,6 +254,7 @@ def _status_text(result):
     more = "+" if result["suspected_truncated"] else ""
     return [
         *lines,
+        *_attention(result["possible_secrets"]),
         f"Missing information: {_counts(_gaps(result['checks']))}",
         f"Source claims, not verified: {_counts(result['source_claims'])}",
         f"Suspected duplicates awaiting a decision: {result['suspected_duplicates']}{more}",
@@ -290,7 +303,8 @@ def _heading(item):
 
 
 def _gaps_text(item):
-    return ", ".join(findings_export.GAPS[name] for name in item["checks"])
+    gaps = findings_export.GAPS
+    return ", ".join(gaps[name] for name in item["checks"] if name in gaps)
 
 
 COLUMNS = (
@@ -305,12 +319,16 @@ def _list_text(item):
         yield _line(item["title"])
     else:
         yield from _block(item["title"])
-    if item["checks"]:
-        yield f"    Missing: {_gaps_text(item)}"
+    if gaps := _gaps_text(item):
+        yield f"    Missing: {gaps}"
+    if "possible-secret" in item["checks"]:
+        yield "    May still contain a secret"
 
 
 def _show_text(item):
     lines = [_heading(item)]
+    if "possible-secret" in item["checks"]:
+        lines += _attention([item["id"]])
     if item["duplicate_of"]:
         lines.append(f"Duplicate of: {item['duplicate_of']}")
     if item["duplicates"]:
