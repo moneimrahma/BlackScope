@@ -177,7 +177,8 @@ OPENS = frozenset(
     "invitation password secret".split()
 )
 PROOFS = frozenset(
-    "password passwd otp mfa 2fa twofactor verification verify verified reset login".split()
+    "password passwd otp mfa 2fa twofactor verification verify verified reset login "
+    "activation activate confirmation".split()
 )
 PINNED = frozenset("fingerprint thumbprint pinned pinning".split())
 OBSCURES = frozenset("obscure obscured obfuscate obfuscation xor".split())
@@ -221,7 +222,7 @@ DRAWN = {("token",), ("secret",), ("password",), ("passwd",), ("otp",), ("passco
     ("session", "id"), ("verification", "code"), ("verify", "code"), ("reset", "code"),
     ("auth", "code"), ("login", "code"), ("recovery", "code"), ("backup", "code"),
     ("invite", "code"), ("access", "code"), ("otp", "code"), ("security", "code"),
-    ("confirmation", "code")}  # fmt: skip
+    ("confirmation", "code"), ("activation", "code"), ("activation", "key")}  # fmt: skip
 WEAK_DRAW = re.compile(
     r"random\.(?:random|randint|randrange|choice|choices|sample|getrandbits|uniform|shuffle|randbytes)"
     r"|numpy\.random\.\w+|Math\.random"
@@ -274,7 +275,8 @@ class Facts:
     """offered: {name of the module: Seen} for fixed texts that another file may use as
     a key. wanted: (name, line, column) of keys that come from another file. ignored:
     rules of a .gitignore. accepted: (name, line, column, function) of addresses that
-    may start with http, and sent: (name, line) of those that get a password or token.
+    may start with http, and sent: (name, line, whether it is a
+    password) of those that get a password or token.
     passed: (function, name, line) of addresses that a function gets, where the caller
     also has a password."""
 
@@ -309,6 +311,7 @@ class Look:
         self.loosened, self.optional, self.held = False, False, {}
         self.opted = False
         self.shown = bool(SHOWN_FILE.fullmatch(path))
+        self.debugs = "debug" in secrets.words(path.rpartition("/")[2])
         self.apart = self.shown or bool(
             DEVELOPMENT_FILE.fullmatch(path) or DEVELOPMENT_FOLDER.search(path)
         )
@@ -556,7 +559,7 @@ class Look:
         line, column = place(node)
         if line is None or self.test:
             return
-        if self.guarded and certainty == FOUND:
+        if (self.guarded or self.debugs) and certainty == FOUND:
             certainty, text = CHECK, CROSS
         if rule in ("certificate-check-off", "host-key-check-off"):
             if (rule, line - 1) in self.found:
@@ -1371,7 +1374,8 @@ class Look:
     # Cross-origin
 
     def origins(self, node, value):
-        for option in self.possible(value):
+        found = self.possible(value)
+        for option in found:
             items = option.items if isinstance(option, Group) else [option]
             for item in items:
                 if (
@@ -1379,9 +1383,13 @@ class Look:
                     if item is not None
                     else False
                 ):
+                    # One of two on purpose, as in ["*"] if debug else [address].
+                    chosen = CHOSEN in found
                     self.add(
                         "any-origin-with-credentials",
                         value if place(value)[0] else node,
+                        CHECK if chosen else FOUND,
+                        OPTIONAL_ORIGIN if chosen else "",
                     )
 
     def options(self, node):
@@ -1675,8 +1683,9 @@ class Look:
         """Whether the caller has a password or a key as well."""
         for node in walk(self.inside.body) if self.inside else self.all:
             name = node.value if isinstance(node, Const) else name_of(node)
-            if isinstance(name, str) and len(name) < 100 and secrets.meaning(name):
-                return True
+            if isinstance(name, str) and len(name) < 100:
+                if secrets.meaning(name) == "login":
+                    return True
         return False
 
     def pattern(self, call):
@@ -1749,7 +1758,7 @@ class Look:
         line = place(node)[0]
         name = self.subject(inner) if inner is not None else ""
         if name and line and self.carries(parts):
-            self.sent[line] = name, line
+            self.sent[line] = name, line, self.carries(parts, ("login",))
 
     def fills_in(self):
         """page.goto(address); page.fill("#login", user.password)"""
@@ -1759,17 +1768,20 @@ class Look:
                     return True
         return False
 
-    def carries(self, parts):
+    def carries(self, parts, kinds=()):
         """Whether a password or token is among these parts of a request."""
-        for part in walk(parts):
+        # const headers = { Authorization: x }
+        named = [p for p in walk(parts) if isinstance(p, Name)][:50]
+        tables = [
+            o for n in named for o in self.possible(n)[:4] if isinstance(o, Table)
+        ]
+        for part in walk([*parts, *tables]):
             names = [part.value] if isinstance(part, Const) else [name_of(part)]
-            if isinstance(part, Name):
-                # const headers = { Authorization: x }
-                names += [key for key in self.table(part)[0] or ()][:50]
             for name in names:
                 # fetch(url, { credentials: "include" }) is about cookies.
                 if isinstance(name, str) and len(name) < 200 and name != "credentials":
-                    if name.lower() == "authorization" or secrets.meaning(name):
+                    kind = secrets.meaning(name)
+                    if kind in kinds if kinds else kind or _authorizes(name):
                         return True
         return False
 
@@ -2026,6 +2038,8 @@ class Look:
         around = [self.outermost] if self.outermost else []
         for node in walk(around):
             name = node.name if isinstance(node, (Name, Attr, Function)) else None
+            if isinstance(node, Const) and isinstance(node.value, str):
+                name = node.value if len(node.value) < 40 else None  # a field
             if name and PROOFS & set(secrets.words(name)):
                 return True
         return False
@@ -2201,6 +2215,10 @@ PEER = ("getPeerCertificate", "getPeerX509Certificate", "fingerprint256", "autho
 WEB = {"http://", "https://"}
 
 
+def _authorizes(name):
+    return name.lower() == "authorization"
+
+
 def place(node):
     """The first place that a node or something in it has."""
     if node is None:
@@ -2278,6 +2296,10 @@ def texts(text, path=""):
     pairs, held = [*secrets.pairs(path, text)], {}
     for offset, _, name in pairs:
         held.setdefault(name, []).append(offset)
+    for offset in secrets.signed_in_go(text) if path.endswith(".go") else ():
+        line = bisect_right(starts, offset)
+        known.add(line)
+        yield Seen("signing-key-in-code", line, offset - starts[line - 1] + 1)
     # A search key of Algolia is public, and its name does not say so.
     unsure = "algolia" in text.lower()
     compose = COMPOSE_FILE.fullmatch(path)
@@ -2400,26 +2422,31 @@ def connect(project):
 
 def _plain(facts):
     """Addresses that may start with http and then get a password or token."""
-    everywhere, told = {}, set()
+    everywhere, logins, told = {}, {}, set()
     for path, found in facts.items():
-        for name, line in found.sent if not SHOWN_FILE.fullmatch(path) else ():
-            everywhere.setdefault(tuple(secrets.words(name)), []).append((path, line))
+        for name, line, login in found.sent if not SHOWN_FILE.fullmatch(path) else ():
+            words = tuple(secrets.words(name))
+            everywhere.setdefault(words, []).append((path, line))
+            if login:
+                logins.setdefault(words, (path, line))
     # check(input.url) stands beside a password, and url gets one somewhere.
     given = {}
     for found in facts.values():
         for function, name, _ in found.passed:
             given.setdefault(function, []).append(tuple(secrets.words(name)))
     for path, found in facts.items():
-        here = {tuple(secrets.words(name)): (path, line) for name, line in found.sent}
+        here = {
+            tuple(secrets.words(name)): (path, line) for name, line, _ in found.sent
+        }
         for name, line, column, function in found.accepted:
             words = tuple(secrets.words(name))
             place = here.get(words)
             stored = next(
-                (everywhere[w] for w in given.get(function, ()) if w in everywhere),
+                (logins[w] for w in given.get(function, ()) if w in logins),
                 None,
             )
             if stored:
-                place = stored[0]
+                place = stored
             elif not words or set(words) <= ANY_ADDRESS:
                 # url is many things in one file. Close by it is the same one.
                 if place is None or not 0 <= place[1] - line <= MAX_APART:

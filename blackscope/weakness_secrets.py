@@ -356,6 +356,49 @@ def tests_of_rust(path, text):
     return at if at >= 0 else len(text)
 
 
+# manage.NewJWTAccessGenerate("", key, method) and token.SignedString(key)
+SIGNS_IN_GO = re.compile(
+    r"\bSignedString\(\s{0,9}(?P<a>[^()\n]{1,80}(?:\([^()\n]{0,200}\))?)\s{0,9}\)"
+    r"|\bNewJWTAccessGenerate\([^,\n]{0,80},\s{0,9}(?P<b>[^,()\n]{1,80}(?:\([^()\n]{0,200}\))?)\s{0,9},"
+)
+BYTES_IN_GO = re.compile(
+    r"\[\]byte\(\s{0,9}([\"`])(?P<text>[^\"`\n]{1,200})\1\s{0,9}\)"
+)
+SET_IN_GO = re.compile(
+    r"(?m)^[ \t]{0,40}(?:var |const )?[ \t]{0,40}(?P<name>\w{1,80})[ \t]{0,40}(?:\[\]byte[ \t]{0,9})?:?="
+    r"[ \t]{0,40}(?=\[\]byte\()"
+)
+
+
+def signed_in_go(text):
+    """The offsets of fixed texts that sign tokens in a file of Go."""
+    found = set()
+    used = {
+        m["a"] or m["b"]: m.start("a" if m["a"] else "b")
+        for m in SIGNS_IN_GO.finditer(text)
+    }
+    for value, at in used.items():
+        if BYTES_IN_GO.match(value):
+            found.add(at)
+    if used:
+        places = {}
+        for match in SET_IN_GO.finditer(text):
+            places.setdefault(match["name"], []).append(match.end())
+        for name in used:
+            # A name with two values has none that counts.
+            if len(places.get(name, ())) == 1 and BYTES_IN_GO.match(
+                text, places[name][0]
+            ):
+                if len(re.findall(rf"\b{re.escape(name)}\s{{0,9}}:?=[^=]", text)) == 1:
+                    found.add(places[name][0])
+    return sorted(o for o in found if not in_remark_of_go(text, o))
+
+
+def in_remark_of_go(text, offset):
+    start = text.rfind("\n", 0, offset) + 1
+    return "//" in text[start:offset]
+
+
 def exposed(name):
     """Whether a build puts this variable into the browser although it is a secret."""
     match = BROWSER.fullmatch(name)

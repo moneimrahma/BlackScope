@@ -284,6 +284,27 @@ class Secrets(Case):
         text = "from flask import Flask\napp = Flask(__name__)\napp.secret_key = {}"
         self.one(text.format('"dev key"'), "secret.signing-key", "check", "a.py")
 
+    def test_a_fixed_word_signs_tokens_in_go(self):
+        use = "\nfunc f(t *jwt.Token) { t.SignedString(key) }"
+        for text in (
+            'var key = []byte("secret")' + use,
+            "var key = []byte(`secret`)" + use,
+            'func f() { t.SignedString([]byte("secret")) }',
+            'var key = []byte("secret")\nvar g = generates.NewJWTAccessGenerate("", key, m)',
+        ):
+            with self.subTest(text=text):
+                self.one(text, "secret.signing-key", path="a.go", line=1)
+        for text in (
+            'var key = []byte(os.Getenv("KEY"))' + use,
+            'var key = []byte("secret")\nfunc f() { show(key) }',
+            'var key = []byte("")\nfunc g() { key = load() }' + use,
+            'var key = []byte("x")\nfunc g() { key = load() }' + use,
+            '// var key = []byte("secret")' + use,
+        ):
+            with self.subTest(text=text):
+                self.silent(text, "a.go")
+        self.silent('var key = []byte("secret")' + use, "a_test.go")
+
     def test_a_label_of_a_fingerprint_is_no_key(self):
         text = 'import { createHmac } from "node:crypto";\ncreateHmac("sha256", "{}");'
         self.silent(text.replace("{}", "shop-label"))
@@ -677,6 +698,8 @@ class Settings(Case):
             "cors.any-origin",
             path="a.py",
         )
+        chosen = "app.add_middleware(C, allow_credentials=True, allow_origins=['*'] if debug else [a])"
+        self.one(chosen, "cors.any-origin", "check", "a.py")
         echo = 'res.setHeader("Access-Control-Allow-Credentials", "true");\nres.setHeader("Access-Control-Allow-Origin", req.headers.origin);'
         self.one(echo, "cors.any-origin", "check", line=2)
         self.one(echo + "\nshow(req.session.user);", "cors.any-origin", line=2)
@@ -736,6 +759,7 @@ class Settings(Case):
         code = "function send(user) {{\n  const code = Math.floor(1e5 + Math.random() * 9e5);\n  {};\n}}"
         self.one(code.format("user.password = hash(code)"), "random")
         self.silent(code.format("user.colour = code"))
+        self.one(code.format("save({ activationCode: code })"), "random")
         self.silent("const token = `${Date.now()}-${Math.random()}`;")
         self.silent("const nonce = Math.random();")
         self.one("const nonce = Math.random();", "random", "check", "src/oauth/a.ts")
@@ -781,6 +805,10 @@ class Settings(Case):
         self.one(base + middle.format(""), "csrf", path="settings.py")
         both = ', "django.middleware.csrf.CsrfViewMiddleware"'
         self.silent(base + middle.format(both), "settings.py")
+
+    def test_a_file_for_debugging_is_a_question(self):
+        text = "res.status(500).json({ stack: err.stack });"
+        self.one(text, "error.stack", "check", "routes/debug.ts")
 
     def test_stack_traces(self):
         self.one("res.status(500).json({ stack: err.stack });", "error.stack")
