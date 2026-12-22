@@ -5,7 +5,7 @@ and the method. A name with > in it has more in it that go_link has seen in the 
 """
 
 from .go_checks import excused, proves
-from .weakness_rules import HOST, START, Clean, Guard, Rules, Sink, Source
+from .weakness_rules import FOLDER, HOST, START, Clean, Guard, Rules, Sink, Source
 
 QUERY = Source("Input: query of the request", "query")
 ROUTE = Source("Input: part of the address of the request", "path")
@@ -97,6 +97,17 @@ SOURCES = {
 }
 
 
+# Where one part of the address cannot hold a slash. See go_link.SEGMENTS.
+PART = Source(ROUTE.what, "segment")
+SOURCES |= {
+    f"{name}>segment()": PART
+    for name in (
+        *(f"{GIN}.Param", f"{FIBER}.Params", f"{ROUTER}.Params.ByName"),
+        *(f"{CHI}.URLParam", "github.com/gorilla/mux.Vars"),
+    )
+}
+
+
 def sinks(rule, what, part, *groups, **more):
     """Each group: the type with its library, the methods, positions of arguments."""
     found = {}
@@ -130,9 +141,9 @@ SHELLS = tuple(
 ) + ("cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh")
 FLAGS = ("-c", "/c", "/C", "-lc", "-ec", "-Command", "-command", "-xc", "-exc", "-euc")
 ARGUMENTS = tuple(range(2, 6))
-FILES = (
-    "Open OpenFile Create ReadFile WriteFile Remove RemoveAll Mkdir MkdirAll ReadDir"
-)
+# Every kind of input that can hold a slash.
+WHOLE_PATHS = ("query", "field", "body", "header", "cookie", "file", "path", "input")
+FILES = "Open OpenFile Create ReadFile WriteFile Remove Mkdir MkdirAll"
 
 
 def tables():
@@ -273,15 +284,25 @@ def tables():
             PATH,
             None,
             ("os", FILES, (0,)),
-            ("os", "Rename Symlink Link", (0, 1)),
-            ("os", "DirFS Chmod Truncate", (0,)),
-            ("io/ioutil", "ReadFile WriteFile ReadDir", (0,)),
-            ("path/filepath", "Walk WalkDir", (0,)),
+            ("os", "Symlink Link", (0, 1)),
+            ("os", "Chmod Truncate", (0,)),
+            ("io/ioutil", "ReadFile WriteFile", (0,)),
             (GIN, "SaveUploadedFile", (1,)),
             ("github.com/spf13/afero", "ReadFile WriteFile", ()),
             (ECHO, "File Attachment Inline", (0,)),
             (FIBER, "SendFile Download", (0,)),
             (FIBER, "SaveFile", (1,)),
+            kinds=WHOLE_PATHS,
+        ),
+        # Here two dots alone, as one part of the address, already do harm.
+        sinks(
+            "path-traversal",
+            PATH,
+            FOLDER,
+            ("os", "RemoveAll ReadDir DirFS", (0,)),
+            ("os", "Rename", (0, 1)),
+            ("io/ioutil", "ReadDir", (0,)),
+            ("path/filepath", "Walk WalkDir", (0,)),
         ),
         # ServeFile itself refuses an address with .. in it, but knows no other input.
         sinks(
@@ -355,7 +376,7 @@ def tables():
             ("io", "WriteString>net/http.ResponseWriter", (1,)),
             ("fmt", "Fprint>net/http.ResponseWriter", (1,)),
             ("fmt", "Fprintln>net/http.ResponseWriter", (1,)),
-            kinds=("query", "field", "path", "body"),
+            kinds=("query", "field", "path", "segment", "body"),
         ),
         sinks(
             "open-redirect",
@@ -378,6 +399,11 @@ def tables():
 ANY_PATH = Clean(frozenset(("path-traversal",)))
 NO_MARKUP = Clean(frozenset(("xss",)))
 NOT_INPUT = Clean()
+NO_SIGNS = Clean(
+    frozenset(
+        ("sql-injection", "command-injection", "xss", "code-injection", "segment")
+    )
+)
 ENCODED = Clean(frozenset(("path-traversal", "xss", "open-redirect", "ssrf")))
 CLEANERS = {
     "builtin.number": NOT_INPUT,
@@ -403,6 +429,8 @@ CLEANERS = {
     "github.com/microcosm-cc/bluemonday.Policy.SanitizeReader": NO_MARKUP,
     "regexp.Regexp.ReplaceAllString>negated": NOT_INPUT,
     "regexp.Regexp.ReplaceAllLiteralString>negated": NOT_INPUT,
+    "regexp.Regexp.ReplaceAllString>listed": NO_SIGNS,
+    "regexp.Regexp.ReplaceAllLiteralString>listed": NO_SIGNS,
     "github.com/gorilla/feeds.Feed.ToRss": NO_MARKUP,
     "github.com/gorilla/feeds.Feed.ToAtom": NO_MARKUP,
     "github.com/gorilla/feeds.Feed.ToJSON": NO_MARKUP,

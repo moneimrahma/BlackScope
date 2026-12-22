@@ -133,6 +133,7 @@ class World:
         }
         self.packages, self.types, self.folders = {}, {}, {}
         self.functions, self.busy = [], set()
+        self.wide = False  # filled by go_link when it is needed
         # Files that only help tests, whatever their names are.
         self.tests = {
             path
@@ -720,10 +721,11 @@ class Names:
         for entry in node.first:
             self.statement(entry)
         subject = self.expression(node.subject)
-        node.aim = []
+        node.aim, node.kinds = [], []
         for shapes, body in node.cases:
             self.scopes.append({})
-            kind = self.shape(shapes[0]) if shapes and len(shapes) == 1 else subject
+            node.kinds.append([self.shape(shape) for shape in shapes or ()])
+            kind = node.kinds[-1][0] if shapes and len(shapes) == 1 else subject
             node.aim.append(self.declare(node.name, kind))
             self.block(body)
             self.scopes.pop()

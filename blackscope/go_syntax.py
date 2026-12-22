@@ -242,6 +242,7 @@ class TypeSwitch(Node):
     name: str | None = None
     subject: Node = None
     cases: list = field(default_factory=list)
+    kinds: list = None  # the types of each case, from go_types
 
 
 @dataclass(slots=True, eq=False)

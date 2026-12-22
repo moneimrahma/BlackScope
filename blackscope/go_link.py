@@ -135,6 +135,30 @@ BUILDERS = (
     *("github.com/Masterminds/squirrel.", "xorm.io/", "github.com/go-xorm/xorm."),
     "github.com/doug-martin/goqu.",
 )
+# Sources that give one part of the address, which the router ends at a slash.
+SEGMENTS = {
+    "github.com/gin-gonic/gin.Context.Param": 0,
+    "github.com/gofiber/fiber.Ctx.Params": 0,
+    "github.com/julienschmidt/httprouter.Params.ByName": 0,
+    "github.com/go-chi/chi.URLParam": 1,
+    "github.com/gorilla/mux.Vars": None,
+}
+# In these routes a parameter can hold a slash: /files/*path and /{path:.*}
+WIDE = re.compile(r"/[*](\w+)|[{](\w+):[^{}]*(?:[./]|\[\^|\\[SDW])")
+# With these a slash can come in as %2F.
+DECODES = frozenset(
+    ("UseRawPath", "UseEncodedPath", "UnescapePath", "PathUnescape", "QueryUnescape")
+)
+# Functions of libraries that say that they write JSON.
+MAKES_JSON = re.compile(
+    r"\.(?:To|Marshal|Encode|Write|As)(?:Pretty)?(?i:json)\w{0,12}$"
+)
+# Methods of libraries whose names say that they give back a text, changed a little.
+CHANGES_TEXT = re.compile(
+    r"(?:Remove|Strip|Trim|Normali[sz]e|Unescape|Decode|Substr|Pad|Collapse)(?![a-z])|"
+    r"(?:To|As)(?:String|Text|Camel|Snake|Title)\w{0,8}$"
+)
+LISTED = re.compile(r"\(?\[\^(?:\\[-\w.*@#$: ]|[-\w.*@#$: ])+\][+*]?\)?$")
 NEGATED = re.compile(r"\(?\[\^[^\]./<>'\"\x60]+\][+*]?\)?$|\\W\+?$")
 MARKUP = re.compile(r"<(?:!doctype|/?[a-z][a-z0-9]*[\s>/])", re.I)
 TEMPLATES = {
@@ -190,6 +214,18 @@ class Linked:
     def trees(self):
         """Yield (path, Code) for every file."""
         return trees(self.world)
+
+
+def wide(known):
+    """Names of parameters that can hold a slash, or None if all of them can."""
+    found = set()
+    for function in known.functions:
+        for node in go_routes.walk(function.node.body or ()):
+            if isinstance(node, (go.Select, go.Ident)) and node.name in DECODES:
+                return None
+            if isinstance(node, go.Text) and "/" in (node.value or ""):
+                found |= {a or b for a, b in WIDE.findall(node.value)}
+    return found
 
 
 def trees(known):
@@ -475,9 +511,17 @@ class Lower:
         subject, before = self.apart(node.subject)
         paths, default = [], False
         numbers = node.aim or [None] * len(node.cases)
-        for (shapes, body), number in zip(node.cases, numbers, strict=True):
+        value, every = subject, node.kinds or [()] * len(node.cases)
+        text = any(go_types.STRING in kinds for kinds in every)
+        for (shapes, body), number, kinds in zip(
+            node.cases, numbers, every, strict=True
+        ):
             default = default or shapes is None
             found = []
+            # find(user or id): what is text goes into another case than this one.
+            subject = value
+            if text and self.objects(kinds):
+                subject = self.harmless(node, value)
             if node.name and number:
                 name = Name(node.line, 1, self.local(node.name, number))
                 found.append(Assign(node.line, 1, name, subject, declares=True))
@@ -485,6 +529,14 @@ class Lower:
         branch = Branch(node.line, 1, [], paths, complete=default)
         whole = Block(node.line, 1, [branch], scoped=True, always=True, leaves=True)
         return self.scoped(node.line, [*first, *before, whole])
+
+    def objects(self, kinds):
+        """Whether all types of a case are declared in the project."""
+        found = [strip(kind) for kind in kinds]
+        found = [strip(k[1]) if k and k[0] == "pointer" else k for k in found]
+        return bool(found) and all(
+            k and k[0] == "named" and k[1] in self.world.types for k in found
+        )
 
     def _Choose(self, node):
         paths = []
@@ -799,6 +851,10 @@ class Lower:
         return value
 
     def library(self, node, place, name, called, args, base):
+        if vague(name) and MAKES_JSON.search(name):
+            name = "encoding/json.Marshal"
+        elif vague(name) and CHANGES_TEXT.match(name.rpartition(".")[2]):
+            name = "?.Trim"
         name = self.special(node, name, args)
         if (data := TEMPLATES.get(name.partition(">")[0])) and len(args) > data:
             # A template can show every part of what it gets.
@@ -879,8 +935,24 @@ class Lower:
         if name in TEMPLATES and node.args:
             if full(node.args[0].type) in WRITERS:
                 return f"{name}>{self.page or 'net/http.ResponseWriter'}"
-        if name.startswith("regexp.Regexp.ReplaceAll") and self.negated(node.func.base):
-            return f"{name}>negated"
+        if name.startswith("regexp.Regexp.ReplaceAll"):
+            text = self.pattern(node.func.base)
+            if NEGATED.match(text):
+                return f"{name}>negated"
+            return f"{name}>listed" if LISTED.match(text) else name
+        if name in SEGMENTS:
+            if self.world.wide is False:
+                self.world.wide = wide(self.world)
+            found, position = self.world.wide, SEGMENTS[name]
+            if found is None or position is None:
+                return name if found is None or found else f"{name}>segment"
+            asked = node.args[position] if position < len(node.args) else None
+            said = asked.value if isinstance(asked, go.Text) else None
+            return (
+                f"{name}>segment"
+                if said and {said, "*"}.isdisjoint(found) and (said[0] not in "*+")
+                else name
+            )
         if name == "strings.HasPrefix" and self.said(node.args[-1])[:2] == "..":
             first = self.once.get(getattr(node.args[0], "aim", None), node.args[0])
             whole = isinstance(first, go.Call) and first.aim[:1] in RESOLVED
@@ -923,8 +995,8 @@ class Lower:
         return "bare"
 
     @staticmethod
-    def negated(node):
-        """A pattern that takes away every sign outside a list."""
+    def pattern(node):
+        """The text of a regular expression that is compiled once."""
         aim = getattr(node, "aim", None)
         if isinstance(aim, Global) and aim.index < len(aim.node.values):
             node = aim.node.values[aim.index]
@@ -933,8 +1005,8 @@ class Lower:
             and node.args
             and isinstance(node.args[0], go.Text)
         ):
-            return bool(NEGATED.match(node.args[0].value or ""))
-        return False
+            return node.args[0].value or ""
+        return ""
 
     def x_Index(self, node):
         if isinstance(node.aim, tuple) and isinstance(node.aim[0], Func):
