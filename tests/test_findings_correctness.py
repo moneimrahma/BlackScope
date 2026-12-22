@@ -270,9 +270,10 @@ class History(Findings):
         grant = self.private(self.grant, "permission")
         root = self.folder.parent
         known = set(root.iterdir())
-        with patch("blackscope.findings_store.commit", side_effect=OSError):
-            self.denied("init", "--authorization", grant)
-        self.assertEqual(set(root.iterdir()), known)
+        for broken in ("commit", "_valid"):
+            with patch(f"blackscope.findings_store.{broken}", side_effect=OSError):
+                self.denied("init", "--authorization", grant)
+            self.assertEqual(set(root.iterdir()), known)
         (self.folder / "findings-head.json").unlink()
         self.denied("status", self.key)
         code, out, _ = self.raw("retention", self.key)
@@ -323,7 +324,7 @@ class Export(Findings):
             "C": {"title": "Gamma"},
         }
         self.start(native(*({"source_id": k} | v for k, v in texts.items())))
-        ((run),) = self.exported()
+        (run,) = self.exported()
         self.assertEqual(run["tool"]["driver"]["rules"], [{"id": "access-control"}])
         found = {
             entry["properties"]["source/title"]: entry["message"]["text"]
@@ -334,13 +335,28 @@ class Export(Findings):
             {"Alpha": "Alpha\n\nfirst", "Beta": "Beta\n\nsecond", "Gamma": "Gamma"},
         )
 
+    def test_a_rule_described_in_two_ways_gets_no_description(self):
+        def described(line, title):
+            document = sarif([result(line=line)])
+            rule = {"id": "rule-a", "shortDescription": {"text": title}}
+            document["runs"][0]["tool"]["driver"]["rules"] = [rule]
+            return document
+
+        self.start(described(1, "Old words"))
+        (run,) = self.exported()
+        rule = {"id": "rule-a", "shortDescription": {"text": "Old words"}}
+        self.assertEqual(run["tool"]["driver"]["rules"], [rule])
+        self.start(described(1, "Old words"), described(2, "New words"))
+        (run,) = self.exported()
+        self.assertEqual(run["tool"]["driver"]["rules"], [{"id": "rule-a"}])
+
     def test_kind_and_version_are_those_of_the_source(self):
         passed = result(kind="pass")
         self.start(
             *(sarif([result(line=n)], version="1.0") for n in range(1, 5)),
             sarif([passed | {"ruleId": "rule-b"}], version="2.0"),
         )
-        ((run),) = self.exported()
+        (run,) = self.exported()
         self.assertEqual(run["tool"]["driver"]["version"], "2.0")
         kinds = {entry["ruleId"]: entry.get("kind") for entry in run["results"]}
         self.assertEqual(kinds, {"rule-a": None, "rule-b": "pass"})

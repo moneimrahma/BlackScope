@@ -12,7 +12,7 @@ from .findings_dedup import Matcher
 from .findings_import import MAX_BYTES, read
 from .findings_state import INCONSISTENT, Record, attest
 from .policy import Denied, decode, encode, exact, now, require, timestamp
-from .storage import LIMIT, commit, locked, regular
+from .storage import LIMIT, commit, locked, regular, workspace
 
 HEAD = "findings-head.json"
 PARTIAL = "findings.partial"
@@ -61,8 +61,9 @@ def initialize(path):
     except (ValueError, RecursionError):
         raise Denied("The permission file is not valid JSON") from None
     key = workflow.begin(grant, "findings", now())
-    folder, _ = _valid(key)
+    folder = workspace(key)
     try:
+        _valid(key)
         with locked(folder, exclusive=True):
             _head(folder, key, 0, None)
     except BaseException:
