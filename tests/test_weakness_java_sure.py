@@ -4,7 +4,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from blackscope import weakness_java_flow, weakness_java_sure
+from blackscope import weakness_flow, weakness_java_flow, weakness_java_sure
 from blackscope.weakness import Step, Weakness
 from tests.test_weakness_flow import found
 
@@ -159,6 +159,19 @@ class Sure(unittest.TestCase):
             result = self.route(reads + "return null;")
         self.assertEqual(len(result), 150)
         self.assertLess(first.call_count, 5)
+
+    def test_a_large_project(self):
+        """Its methods are worked on in another order, with the same results."""
+        body = "this.kept = q; return load();"
+        more = "String kept; Object load() throws Exception { return load(1); }\n"
+        more += "void alone() {} void alone(int n) {}\n"  # nothing calls these
+        more += (
+            "Object load(int n) throws Exception { return new FileInputStream(kept); }"
+        )
+        small = self.route(body, more)
+        self.assertEqual([row[0] for row in small], ["path-traversal"])
+        with mock.patch.object(weakness_flow, "MANY", 0):
+            self.assertEqual(self.route(body, more), small)
 
     def test_methods_with_the_name_of_a_view(self):
         """In Python these answer a request. In Java they are methods like others."""

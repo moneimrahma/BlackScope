@@ -278,9 +278,14 @@ class Flow(weakness_flow.Flow):
         """Only methods that lie behind a known input are looked at here."""
         return ()
 
-    def first_needed(self):
+    def reached(self):
         """Nothing is left aside here: wanted already says which methods matter."""
         return {*self.units}
+
+    first_needed = reached
+
+    def wake_for(self, key):
+        """Only tests wait, and their turn comes when all others are done."""
 
     def language(self, unit):
         return self.table
