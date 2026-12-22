@@ -3,16 +3,18 @@
 import json
 import pickle
 import random
+import tempfile
 import time
 import unittest
 from datetime import date
+from pathlib import Path
 from unittest import mock
 
 from blackscope import weakness_settings as settings
 from blackscope.crypto_scan import is_test
 from blackscope.weakness import RULES, File
 from blackscope.weakness_code import language
-from blackscope.weakness_scan import Project
+from blackscope.weakness_scan import Project, scan
 from blackscope.weakness_settings_words import KINDS, REASONS
 from blackscope.weakness_yaml import Map, Scalar, items, pairs, read, read_json
 
@@ -997,6 +999,22 @@ class HeaderTests(unittest.TestCase):
             self.assertEqual(results({"examples/" + path: code}), set())
         bundle = {"app.py": flask, "static/js/all.js": "x('X-Frame-Options')"}
         self.assertEqual(results(bundle), found)
+        inside = {"web/" + path: text for path, text in bundle.items()}
+        self.assertEqual(results(inside), found)
+        built = express + "app.use((q, r, n) => r.set('X-Frame-Options', 'DENY'));\n"
+        self.assertEqual(
+            results({"package.json": "{}", "dist/server.js": built}), set()
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("a", "b"):
+                (Path(folder) / name).mkdir()
+                (Path(folder) / name / "Pipfile").write_text(
+                    "[packages]\nflask = '*'\n"
+                )
+                (Path(folder) / name / "app.py").write_text(flask)
+            entries = scan(Path(folder))["entries"]
+        kept = [e["path"] for e in entries if e["api"] == "headers.no-frame-rule"]
+        self.assertEqual(kept, ["a/app.py", "b/app.py"])
         own = {"app.py": flask.replace("= Flask(", "= ShopFlask(")}
         self.assertEqual(look(own)[0][0].framework, "flask")
         only_data = flask.replace("render_template('a.html')", "{'a': 1}")

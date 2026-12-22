@@ -119,11 +119,15 @@ class Headers:
 
 def wants_sign(path):
     name = path.rpartition("/")[2].lower()
-    return name.endswith(SETTINGS + OTHERS) or name in ("gemfile", "index.html")
+    return name.endswith(SETTINGS + OTHERS) or name in (
+        "gemfile",
+        "pipfile",
+        "index.html",
+    )
 
 
 # Code that is sent to the browser. It cannot set a header.
-SENT = re.compile(r"(?i)(?:^|/)(?:static|assets|vendor|dist)/.*\.[cm]?js")
+SENT = re.compile(r"(?i)(?:^|/)(?:static|assets|vendor)/.*\.[cm]?js\Z")
 # Servers that set no rule for frames by themselves. Django and Rails do.
 SERVER = {
     "python": re.compile(

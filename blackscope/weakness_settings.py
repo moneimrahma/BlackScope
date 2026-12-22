@@ -77,7 +77,7 @@ def read(file):
     facts = Facts()
     if headers.wants_sign(path) and name != "package.json":
         facts.frame = headers.Headers(
-            not headers.SENT.fullmatch(path) and headers.frame_sign(file.content),
+            not headers.SENT.search(path) and headers.frame_sign(file.content),
             signs_in=bool(headers.SIGN_IN.search(file.content)),
         )
         if name == "index.html":
