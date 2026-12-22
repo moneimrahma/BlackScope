@@ -591,6 +591,7 @@ class Flow:
         self.reads = {}  # {function: names that are read in it}
         self.done = {}  # calls that were followed: what was seen, and the result
         self.unread = set()  # names from files that could not be read
+        self.absent = {}  # {(file, name): steps after which it was not found there}
         self.classes = {}  # classes by their names, for those that others are built on
         self.owned = set()  # models with a field for an owner
         self.seen = Seen()
@@ -638,12 +639,16 @@ class Flow:
                     return value.table[name]
             if name in unit.names and not unit.exports:
                 return self.named(unit, name, hops)
+        if hops >= self.absent.get((unit.path, name), MAX_HOPS + 1):
+            return EMPTY
         for module in unit.stars:
             other = self.project.find(unit, module)
             if other is not None and other is not unit:
                 value = self.member(other, name, hops + 1)
                 if value is not EMPTY:
                     return value
+        if unit.stars:
+            self.absent[unit.path, name] = hops
         return EMPTY
 
     def imported(self, unit, node, hops=0):
