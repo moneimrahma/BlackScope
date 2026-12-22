@@ -622,9 +622,11 @@ def _beside(facts, near):
         or is_public(facts)
     ):
         return None
-    # All others have the same check in front, and nothing here says what this one does.
-    checked = [f for f in near if f.signed or f.role or f.secret]
-    if len(checked) < 3 or len(checked) < len(near) or facts.operations or facts.handed:
+    # All others that are not meant for everybody have the same check in front, and
+    # nothing here says what this one does.
+    near = [f for f in near if not is_public(f)]
+    asks = all(f.signed or f.role or f.secret for f in near)
+    if len(near) < 3 or not asks or facts.operations or facts.handed:
         return None
     fronts = [set(f.before) for f in near]
     if any(fronts) and not set.intersection(*fronts) - set(facts.before):
