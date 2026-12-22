@@ -238,6 +238,18 @@ class Reading(Checked):
         self.assertEqual(places, sorted(places))
         self.assertIn("Severity high: Other routes ask before", self.text(report))
 
+    def test_a_question_of_several_causes_shows_its_strongest_place(self):
+        self.write(
+            "a.fictional",
+            "check+ missing-owner-check? Whose is it?\n"
+            "check missing-owner-check? Is it open?\n"
+            "check missing-sign-in-check? Is it open?\n",
+        )
+        shown = self.show(self.scan())
+        self.assertIn(
+            "2. MEDIUM: Is it open?\n     a.fictional:3, a.fictional:2", shown
+        )
+
     def test_many_packages_are_one_line(self):
         rule = "known-vulnerable-dependency"
         lines = [f"found {rule} package-{number} 1.0" for number in range(90)]

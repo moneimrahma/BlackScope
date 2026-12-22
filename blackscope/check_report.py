@@ -280,7 +280,9 @@ def questions(report):
     for _, held in causes(report, CHECK):
         for item in held:
             result.setdefault(item["question"], []).append(item)
-    return sorted(result.items(), key=lambda entry: min(map(_rank, entry[1])))
+    for some in result.values():
+        some.sort(key=_rank)
+    return sorted(result.items(), key=lambda entry: _rank(entry[1][0]))
 
 
 def _count(levels):
