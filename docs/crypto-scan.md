@@ -71,7 +71,7 @@ default of the library.
 | 4 | Other signatures and certificates | They are at risk only once a large quantum computer exists |
 | 5 | No rank | Something must be found out first, or a draft algorithm should move to the final one |
 
-The readable report counts only the ranks that occur, so its "Step 2" can be `order` 4.
+The number of a step in the readable report is not its `order`, because ranks can be missing.
 Entries with the same `order` are ties, listed in `tied_with`. Their sequence in the
 report means nothing. One place can be in two recommendations: RSA with 1024 bits is too
 short today and also needs a post-quantum replacement.
