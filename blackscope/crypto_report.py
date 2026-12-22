@@ -29,7 +29,7 @@ REASON_TEXT = {
     "changed-during-scan": "changed during the scan",
     "broken-syntax": "with broken syntax",
     "nested-too-deeply": "nested too deeply",
-    "too-complex": "too complex",
+    "too-complex": "too complex to read within the limits",
     "examination-failed": "on which BlackScope itself failed",
     "binary": "binary content",
     "too-deep": "in folders that are too deep",

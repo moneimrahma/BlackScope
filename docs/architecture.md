@@ -104,6 +104,7 @@ Each rule below was broken on purpose, one at a time. The named test then failed
 | Imported text cannot format an export | `findings_export.escape` | `test_findings`: `test_hostile_text_is_inert` |
 | Scanned code is read, never run, and links in it are not followed | `crypto_walk` | `test_crypto_check`: `test_links_and_special_files_are_not_opened` |
 | Every file is examined, partly examined or skipped with a reason | `crypto_walk` | `test_crypto_check`: `test_every_file_is_counted_once` |
+| One file cannot hold up the scan | `crypto_registry.analyze` | `test_crypto_limits`: `test_a_file_that_takes_too_long_is_skipped_and_the_rest_is_not`<br>`test_crypto_limits`: `test_a_file_that_takes_too_much_memory_is_skipped` |
 | File names cannot format a report or act on a terminal | `crypto_walk.shown` | `test_crypto_check`: `test_names_cannot_act_on_a_terminal_or_in_markdown` |
 | A changed code scan is not shown or deleted without notice | `crypto_store.verify` | `test_crypto_check`: `test_a_changed_file_is_noticed` |
 | Suggestions use no model or network and change nothing | `findings_suggest` | `test_findings_suggest`: `test_works_without_a_model_and_opens_no_socket` |
