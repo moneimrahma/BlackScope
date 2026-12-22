@@ -8,7 +8,7 @@ import errno
 import os
 import re
 
-from . import status
+from . import crypto_store, status
 from .assessment import RULES, demo
 from .findings_store import EXPORTS, is_event
 from .policy import Denied, authorize, decode, now, permit_findings
@@ -158,12 +158,56 @@ REASONS = {
         "The owner must agree to it. See blackscope findings init --help",
     ),
     "This record does not permit holding imported findings": (
-        "This record is for a configuration review. Findings need their own record and permission.",
+        "This record is for something else. Findings need their own record and permission.",
         "Start one with: blackscope findings init --authorization FILE",
     ),
     "This command does not apply to imported findings": (
         "This record holds findings that somebody else prepared. This command works on configuration reviews.",
         "blackscope findings status {id}",
+    ),
+    "This command does not apply to a code scan": (
+        "This record holds a scan of source code. This command works on configuration reviews.",
+        "blackscope crypto show {id}",
+    ),
+    "This record is not a code scan": (
+        "crypto show reads the records that check and crypto scan make.",
+        "Copy the ID of a code scan from: blackscope status",
+    ),
+    "This permission does not cover a code scan": (
+        "The stored permission is for something else.",
+        KEEP,
+    ),
+    "The saved code scan was changed": (
+        "A file of this scan is missing or is not the one BlackScope wrote.",
+        KEEP,
+    ),
+    "The directory is missing or cannot be read": (
+        "There is no directory you can open at the path you gave.",
+        "Check the path, then repeat the command.",
+    ),
+    "That is not a directory you can read": (
+        "A scan needs a directory, not a single file.",
+        "Give the directory that holds the code.",
+    ),
+    "Private records are not scanned": (
+        "The path is inside ~/.blackscope, which holds your private records.",
+        "Give the directory that holds your code.",
+    ),
+    "The deletion time is not accepted": (
+        "--delete-by must be a future UTC time within one year.",
+        "Write it like 2030-01-31T18:00:00Z, or leave it out for 30 days.",
+    ),
+    "The deletion time passed during the scan": (
+        "The scan took longer than the time you allowed, so nothing was saved.",
+        "Repeat the command with a later --delete-by, or leave it out.",
+    ),
+    "The scan report is too large": (
+        "One file of a scan is limited to 128 MiB.",
+        "Scan one part of the code at a time.",
+    ),
+    "Repository addresses are not supported yet": (
+        "This version scans directories on this computer only.",
+        "Give the directory that holds the code.",
     ),
     "The permission file is not valid JSON": (
         "The file could not be read as one JSON object.",
@@ -602,6 +646,7 @@ def snapshot(key=None):
             if name in FILES
             or name == RETIRED
             or name in EXPORTS.values()
+            or crypto_store.FILES.fullmatch(name)
             # A numbered event is one whole change. Its index is not worth naming.
             or is_event(name)
         }
@@ -628,6 +673,7 @@ WRITERS = (
     "recover",
     "revoke",
     "delete",
+    "check",
 )
 REVIEW_ONLY = (
     "assess",
@@ -644,6 +690,8 @@ READERS = ("status", "list", "show", "duplicates", "suggest")
 def changes(args, before):
     """One line for commands that write. Read-only commands change nothing."""
     writes = args.command in WRITERS
+    if args.command == "crypto":
+        writes = args.action == "scan"
     if args.command == "findings":
         writes = args.action == "init" or args.action not in READERS and "id" in args
     if before is None or not writes:
@@ -782,6 +830,8 @@ def _record_problem(args, record):
         return None
     if record["source"] == "findings" and args.command in REVIEW_ONLY:
         return guidance("This command does not apply to imported findings")
+    if record["source"] == crypto_store.SOURCE and args.command in REVIEW_ONLY:
+        return guidance("This command does not apply to a code scan")
     if record["condition"] != "normal":
         return record["detail"], record["next"][0]["command"] if record[
             "next"

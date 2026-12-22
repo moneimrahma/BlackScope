@@ -15,7 +15,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-from . import stopping, workflow
+from . import crypto_store, stopping, workflow
 from .guidance import recorded
 from .policy import Denied, digest, encode, now, require, timestamp
 from .reporting import markdown
@@ -43,7 +43,10 @@ FILES = {
     *(name for pair in PAIRS for name in pair),
 }
 # File names used by other command groups, as compiled patterns.
-OTHER_FILES = [re.compile(r"findings(-event-[0-9]{6}|-head)?\.(json|md|sarif|partial)")]
+OTHER_FILES = [
+    re.compile(r"findings(-event-[0-9]{6}|-head)?\.(json|md|sarif|partial)"),
+    crypto_store.FILES,
+]
 BUSY = "Another BlackScope command is running"
 CHUNK = 1024 * 1024
 # Where BlackScope writes a record's own ID. A file cut short may end inside it.
@@ -57,6 +60,7 @@ _EXPORT_ID = (
     rb"\A# [^\n]*\n(?:(?!Organization: )[^\n]*\n){1,20}"
     rb"Organization: [^\n]*\n\nRecord ([0-9a-f]{0,32})(,|\Z)"
 )
+_SCAN_ID = rb"\A# [^\n]*\n\nRecord ([0-9a-f]{0,32})(,|\Z)"
 
 
 class Foreign(Denied):
@@ -127,7 +131,9 @@ def names_record(stream, name, key):
         data = tail + chunk
         if first:
             if name.endswith(".md") or data.startswith(b"#"):
-                pattern = _EXPORT_ID + (b"|" + _REPORT_ID if ours else b"")
+                pattern = (
+                    _EXPORT_ID + b"|" + _SCAN_ID + (b"|" + _REPORT_ID if ours else b"")
+                )
             else:
                 pattern = _JSON_ID + (b"|" + _APPROVAL_ID if ours else b"")
                 if len(data) <= LIMIT:
@@ -274,6 +280,11 @@ def _unopened(folder, names):
         return stream.read() == encode(first)
 
 
+def _unsaved_scan(names):
+    """True if a code scan was stopped while its files were written."""
+    return bool(names) and all(map(crypto_store.FILES.fullmatch, names))
+
+
 def plan(key):
     """Describe the one safe way to settle a record, or None. Changes nothing."""
     folder = workspace(key)
@@ -291,6 +302,12 @@ def plan(key):
             "Removes the remaining files for good. The retired ID stays reserved. This is not secure erasure."
         )
         fields["irreversible"] = tuple(sorted(names - {RETIRED}))
+    elif "authorization.json" not in names and _unsaved_scan(names):
+        remove = tuple(sorted(infos))
+        happened.append("A code scan was stopped before its record was complete.")
+        effects.append("Removes the unfinished report. Run the scan again.")
+        fields["irreversible"] = tuple(sorted(names))
+        fields["drop_folder"] = True
     elif "authorization.json" not in names:
         require(_unopened(folder, names), "Record files are missing")
         remove = tuple(sorted(infos))

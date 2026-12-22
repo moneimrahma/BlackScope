@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from .crypto_catalog import (
     ALGORITHMS,
     CERTIFICATE,
-    POST_QUANTUM,
+    EXCHANGE,
     SIGNATURE,
     UNKNOWN,
     classify,
@@ -32,7 +32,15 @@ UNSUPPORTED = "unsupported-language"
 PROBLEMS = (BROKEN, NESTED, COMPLEX, KEY_STORE, UNSUPPORTED)
 # Allowed keys of Use.parameters.
 PARAMETERS = ("key_bits", "curve", "set", "signature_hash", "mode", "long_lived")
-COMBINED = "Combined with ML-KEM in the same code, so it is one half of a hybrid."
+BESIDE = "ML-KEM is used in the same file. If the two are combined by hand, prefer a standard hybrid."
+# Why something is a hint and not a result.
+DEPENDENCY = "dependency"
+IMPORT = "import"
+LOADED_KEY = "loaded-key"
+DEFAULT = "library-default"
+PROGRAM = "openssl-program"
+UNUSED = "unused-name"
+HINTS = (DEPENDENCY, IMPORT, LOADED_KEY, DEFAULT, PROGRAM, UNUSED)
 
 
 @dataclass(slots=True, eq=False)
@@ -49,8 +57,8 @@ class Use:
     # Only crypto_flow uses the rest.
     loose: bool = False
     absorbed: bool = False
-    hybrid: bool = False
     purposes: set = field(default_factory=set)
+    possible: dict = field(default_factory=dict)
 
     def settled(self):
         """The purpose, if the algorithm, the call or all later calls show one."""
@@ -61,20 +69,25 @@ class Use:
             (purpose,) = self.purposes
         return purpose or UNKNOWN
 
+    def shown(self):
+        """The algorithm. A curve key is named by its purpose once that is known."""
+        if self.algorithm != "EC" or self.settled() == UNKNOWN:
+            return self.algorithm
+        return "ECDH" if self.settled() == EXCHANGE else "ECDSA"
+
     def classes(self):
         """The contract's classes. Empty means inventory only, not a finding."""
-        if self.hybrid:
-            return [POST_QUANTUM]
         return classify(self.algorithm, self.parameters)
 
 
 @dataclass(slots=True, frozen=True)
 class Hint:
-    """A dependency, or an import without a use. name is a known package name."""
+    """Something that is not a result. name is a fixed name, kind one of HINTS."""
 
     name: str
-    kind: str  # "dependency" or "import"
+    kind: str
     line: int = 1
+    note: str | None = None
 
 
 @dataclass(slots=True)

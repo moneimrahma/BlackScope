@@ -4,7 +4,7 @@ import os
 import re
 import stat
 
-from . import findings_store, recovery, retention, workflow
+from . import crypto_store, findings_store, recovery, retention, workflow
 from .guidance import many, recorded
 from .policy import Denied, digest, now, require, stamp, timestamp
 from .reporting import markdown
@@ -174,9 +174,44 @@ def _findings(folder, record):
     return record | {"next": steps}
 
 
+def _scan(folder, record):
+    """Describe a code scan by counts only."""
+    key = record["assessment_id"]
+    plan = recovery.plan(key)
+    context = workflow._stored_context(folder, key)
+    permission = _permission(context, set(os.listdir(folder)), now())
+    due = permission["state"] in ("withdrawn", "ended")
+    record = {
+        "source": crypto_store.SOURCE,
+        "opened": context["opened"],
+        "permission": permission,
+        **dict.fromkeys(("attempt", "evidence", "report", "draft"), "not used"),
+        "retention": {"delete_by": permission["expires"], "due": due},
+    }
+    if plan is not None:
+        return record | _interrupted(key, plan)
+    crypto_store.verify(folder, context)
+    report = crypto_store.report(folder)
+    if due:
+        steps = [_housekeeping(key)]
+    elif permission["state"] == "not started":
+        steps = [CLOCK]
+    else:
+        steps = [_step(f"blackscope crypto show {key}", "see what to change, in order")]
+    return record | {
+        "condition": "normal",
+        "scan": {
+            "findings": report["summary"]["findings"],
+            "unknown": report["summary"]["classes"]["unknown"],
+            "complete": report["complete"],
+        },
+        "next": steps,
+    }
+
+
 # Records kept by other command groups, by source. Each function takes the
 # folder and a blank record, and returns the fields it knows, read-only.
-OTHER_KINDS = {"findings": _findings}
+OTHER_KINDS = {"findings": _findings, crypto_store.SOURCE: _scan}
 
 
 def _pair_state(names, pair):
@@ -442,6 +477,13 @@ def headline(record):
         if held["open"]:
             return many(held["open"], "open finding"), "bold"
         return "no open findings", "green"
+    if record["source"] == crypto_store.SOURCE:
+        held = record["scan"]
+        if held["findings"]:
+            return many(held["findings"], "place") + " to change", "bold"
+        if held["unknown"]:
+            return many(held["unknown"], "place") + " to look at", "bold"
+        return "scan saved, nothing to change found", None
     if record["evidence"] == "none":
         if record["attempt"] == "spent":
             return "no result, attempt spent", "yellow"
@@ -458,7 +500,7 @@ def headline(record):
 def lines(record, at):
     """Text for one record as (text, style) pairs."""
     title, style = headline(record)
-    kind = (KINDS | {"findings": "imported findings"}).get(
+    kind = (KINDS | {"findings": "imported findings", "scan": "code scan"}).get(
         record["source"], "kind unknown"
     )
     yield f"{record['assessment_id']}  {title}", style
@@ -486,6 +528,12 @@ def lines(record, at):
         held = record["findings"]
         yield (
             f"  Findings:   {many(held['items'], 'item')} from {many(held['imports'], 'file')}, {held['open']} open",
+            None,
+        )
+    elif "scan" in record:
+        ended = "" if record["scan"]["complete"] else ", stopped at a limit"
+        yield (
+            f"  Scan:       {many(record['scan']['findings'], 'finding')}, {record['scan']['unknown']} to find out first{ended}",
             None,
         )
     elif record["evidence"] not in ("unknown", "not used"):
