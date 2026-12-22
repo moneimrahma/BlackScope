@@ -27,7 +27,6 @@ MAX_LINE = 65536
 TOO_LONG = "$"
 OPEN, CLOSE, SET, GAP, ENTER = "open", "close", "set", "gap", "enter"
 ALL_WORD = "The word all includes this version unless OpenSSL was built without it."
-NEWER = "Newer outdated versions are allowed too."
 DATAGRAM = "DTLS 1.0 is based on TLS 1.1."
 NO_PARAMETERS = "nginx uses DHE ciphers only with ssl_dhparam, which is not set here."
 GROUPS, CIPHERS = "OpenSSL default groups", "OpenSSL default cipher list"
@@ -216,7 +215,7 @@ def _lowest(value, top):
         return Listed([Named(low, EXCHANGE, {}, DATAGRAM)])
     following = catalog.ORDER[catalog.ORDER.index(low) + 1]
     more = following in OLD and _bound(top)[0] != low
-    return Listed([Named(low, EXCHANGE, {}, NEWER if more else None)])
+    return Listed([Named(low, EXCHANGE, {}, catalog.NEWER_TOO if more else None)])
 
 
 def _enabled(value):
