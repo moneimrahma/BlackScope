@@ -743,7 +743,7 @@ class Look:
                 text = self.fixed(default)
                 if (
                     isinstance(text, str)
-                    and secrets.meaning(name)
+                    and secrets.meaning(name) in ("login", "key")
                     and secrets.chosen(text)
                 ):
                     self.hold(name, default)

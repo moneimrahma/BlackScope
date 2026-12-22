@@ -360,6 +360,11 @@ class Secrets(Case):
             for word in ("", "password", "changeme", "your-password"):
                 self.silent(text.format(word), path)
 
+    def test_a_signing_key_as_the_default_of_a_parameter(self):
+        text = "export function sign(data: string, jwtSecret = '{}') {{}}"
+        for value in ("Abc!" + "defghij", "@RANDOM@"):
+            self.one(text.format(value), "secret.fallback", "check")
+
     def test_which_side_of_a_choice_every_site_may_use(self):
         read = "read(req.cookies);\nconst live = process.env.NODE_ENV;\n"
         text = read + "cors({{ origin: {}, credentials: true }});"
