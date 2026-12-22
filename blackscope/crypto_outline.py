@@ -52,7 +52,8 @@ class Part:
     themselves only. stores: it is a method that sets a field. offers: names of
     functions in an object literal. writes: names of fields that it sets, such as BITS
     for config.BITS = 1024. outward: names that it sets and does not declare. fields:
-    what the body of a class or an object sets.
+    what the body of a class or an object sets. gives: names that it exports without a
+    name in the file. renames: whether it only gives something another name.
     """
 
     names: tuple = ()
@@ -67,6 +68,8 @@ class Part:
     writes: tuple = ()
     outward: tuple = ()
     fields: tuple = ()
+    gives: tuple = ()
+    renames: bool = False
 
 
 @dataclass(slots=True)
@@ -93,7 +96,10 @@ def outline(body, package=None, words=(), outward=True):
             name = method(item)
             if name and not _always(name):
                 methods[id(item)] = name
+        known = len(found.exports)
         part = _part(found, statement, methods, words, outward)
+        part.gives = tuple(n for n, *rest in found.exports[known:] if not any(rest))
+        part.renames = _renames(statement)
         part.names = tuple(set_by(statement))
         inner = (n for i in whole.body for n in set_by(i)) if whole else keys(statement)
         part.fields = tuple(dict.fromkeys(inner))
@@ -104,6 +110,17 @@ def outline(body, package=None, words=(), outward=True):
                 part.members.append(inner)
         found.parts.append(part)
     return found
+
+
+def _renames(statement):
+    waiting = [statement]
+    while waiting:
+        node = waiting.pop()
+        if isinstance(node, (Export, Assign)) and isinstance(node.value, (Attr, Name)):
+            return True
+        if isinstance(node, (Block, Other)):
+            waiting += children(node)
+    return False
 
 
 def plain(name):
@@ -195,6 +212,8 @@ def around(node, names):
         kind = type(node)
         if kind is Call:
             used, func = _words(node), node.func
+            # Java: a method of this class, or one that is imported.
+            func = func.items[0] if isinstance(func, Either) and func.items else func
             called = plain(func.name) if isinstance(func, (Name, Attr)) else None
             first = {_root(func.base)} if isinstance(func, Attr) else set()
             passed = {_root(arg) for arg in (*node.args, *node.named.values())}

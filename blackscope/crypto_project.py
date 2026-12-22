@@ -20,6 +20,7 @@ from . import crypto_go, crypto_java, crypto_javascript, crypto_python, weakness
 from .crypto_analysis import COMPLEX, UNUSED
 from .crypto_catalog import UNKNOWN
 from .crypto_flow import (
+    ENOUGH,
     LINES,
     Module,
     Type,
@@ -335,6 +336,28 @@ class Project:
     def knows(self, number, file):
         """Whether a file imports from this one, without others in between."""
         return number == file.number or number in self.importers.get(file.number, ())
+
+    def renamed_in(self, file, names):
+        """[(1, place, name)] of what uses something of this file under another name."""
+        keys = {name: None for name in names}
+        for name, (local, target) in file.exports.items():
+            if local in keys and not target:
+                keys[name] = None
+        for name in names:
+            first, _, last = name.partition(".")
+            if first in ("module", "exports"):
+                last = "" if last in ("", "exports") else last.rpartition(".")[2]
+                keys |= {last: None, ALL: None}
+        found = {}
+        for key in keys:
+            for number, own in self.takers.get((file.number, key), {}).items():
+                other = self.files[number] if number != file.number else None
+                for word in own - {key, "", ALL} if other else ():
+                    for index, part in enumerate(other.outline.parts):
+                        for inner, item in ((None, part), *enumerate(part.members)):
+                            if word in item.words:
+                                found[1, (number, index, inner), word] = None
+        return [*found]
 
     def renamed(self, number, file, words):
         """Whether a file has something of this one under one of these names, as with
@@ -800,21 +823,27 @@ class Group:
                 for method in part.members:
                     if method.stores:
                         names.update(dict.fromkeys(method.names))
+            found = []
             for name in names:
                 near = self.project.users(file, name)
-                found = self.project.index.get(name.rpartition(".")[2], ())
                 last = name.rpartition(".")[2]
                 far = 1 if last in self.project.common else MAX_FAR
-                found = [
-                    p for p in found if near.get(p[0], far + 1) <= far and p != item
+                some = [
+                    (near[p[0]], p, last)
+                    for p in self.project.index.get(last, ())
+                    if near.get(p[0], far + 1) <= far and p != item
                 ]
-                if len(found) > MAX_CALLERS:
+                found.append(some)
+            found.append(self.project.renamed_in(file, [*names, *part.gives]))
+            for some in found:
+                if len(some) > MAX_CALLERS:
                     self.cut = True
-                found.sort(
-                    key=lambda p: (near[p[0]], *p[:2], -1 if p[2] is None else p[2])
+                some.sort(
+                    key=lambda p: (p[0], *p[1][:2], -1 if p[1][2] is None else p[1][2])
                 )
-                for place in found[:MAX_CALLERS]:
-                    if place[0] == number:
+                for _, place, last in some[:MAX_CALLERS]:
+                    other = files[place[0]].outline.parts[place[1]]
+                    if place[0] == number or place[2] is None and other.renames:
                         waiting.append((place, last))
                     if place not in self.seen or place in self.partly:
                         self.include(place, 2, last)
@@ -1285,6 +1314,10 @@ def _more(uses, changed, use):
         use.line = line
         uses[other][line, use.column, use.api, use.algorithm] = use
         changed.add(other)
+    if known is not None and _weaker(known, use) is use:
+        # Such as a caller that has the function under a name nobody could follow.
+        known.parameters["key_bits"] = use.parameters["key_bits"]
+        changed.add(other)
 
 
 def _weaker(known, use):
@@ -1292,6 +1325,6 @@ def _weaker(known, use):
     if known is None:
         return use
     sizes = [u.parameters.get("key_bits") for u in (known, use)]
-    if None not in sizes and sizes[1] < sizes[0]:
+    if sizes[1] is not None and sizes[1] < (sizes[0] or ENOUGH):
         return use
     return known

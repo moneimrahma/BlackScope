@@ -101,6 +101,7 @@ class JavaScriptFlow(Flow):
         super().run(body)
         for value, node in self.settings.values():
             if id(node) not in self.settled:
+                self.site = node.line
                 loose_setting(
                     Asked(self, node, "tls", None, [value], {}, {}), node.name
                 )

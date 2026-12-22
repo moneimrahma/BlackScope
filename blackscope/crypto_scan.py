@@ -159,12 +159,31 @@ def inventory(entries):
     return [result[name] for name in sorted(result)]
 
 
+class Hints:
+    """The hints of each file. All are counted, but only MAX_HINTS are kept."""
+
+    def __init__(self):
+        self.kept, self.told, self.held = {}, {}, 0
+
+    def set(self, path, hints):
+        self.held -= len(self.kept.get(path, ()))
+        self.kept[path] = hints[: MAX_HINTS - self.held]
+        self.held += len(self.kept[path])
+        self.told[path] = len(hints)
+
+    def all(self):
+        return [hint for kept in self.kept.values() for hint in kept]
+
+    def count(self):
+        return sum(self.told.values())
+
+
 class _Results:
     """What was found so far. A file that would make it too large is cut and said so."""
 
     def __init__(self, walk):
         self.walk, self.size, self.count = walk, 0, 0
-        self.entries, self.hints = {}, {}
+        self.entries, self.hints = {}, Hints()
 
     def add(self, path, analysis):
         walk = self.walk
@@ -176,7 +195,8 @@ class _Results:
         else:
             walk.found += 1
             walk.examined += 1
-        self.entries[path], self.hints[path] = found, hints
+        self.entries[path] = found
+        self.hints.set(path, hints)
 
     def _kept(self, found, hints, problem):
         for count, entry in enumerate(found):
@@ -195,7 +215,8 @@ class _Results:
         old = self.entries.get(path, ())
         self.count -= len(old)
         self.size -= sum(len(json.dumps(entry)) + 200 for entry in old)
-        self.entries[path], self.hints[path], _ = self._kept(found, hints, None)
+        self.entries[path], *_ = self._kept(found, hints, None)
+        self.hints.set(path, hints)
 
 
 class Links:
@@ -248,14 +269,6 @@ def scan(directory, *, private=None, left_out=None, progress=lambda text: None):
             links.alone.append(path)
         if count % 500 == 0:
             progress(f"Read {count} files of code and settings")
-    for analyzer, analyses in together.items():
-        try:
-            analyzer.connect(analyses)
-        except Exception:
-            for analysis in analyses.values():
-                analysis.problem = analysis.problem or FAILED
-        for path, analysis in analyses.items():
-            results.add(path, analysis)
     for language in links.languages():
         changed, cut = crypto_project.connect(
             language,
@@ -268,14 +281,21 @@ def scan(directory, *, private=None, left_out=None, progress=lambda text: None):
         links.alone += cut
         for file in changed:
             results.change(file.path, file.analysis)
+    for analyzer, analyses in together.items():
+        try:
+            analyzer.connect(analyses)
+        except Exception:
+            for analysis in analyses.values():
+                analysis.problem = analysis.problem or FAILED
+        for path, analysis in analyses.items():
+            results.add(path, analysis)
     entries = [entry for found in results.entries.values() for entry in found]
     entries.sort(key=lambda e: (e["path"], e["line"], e["column"]))
-    hints = [hint for found in results.hints.values() for hint in found]
     return {
         "complete": walk.complete,
         "entries": entries,
-        "hints": hints[:MAX_HINTS],
-        "hint_count": len(hints),
+        "hints": results.hints.all(),
+        "hint_count": results.hints.count(),
         "alone": sorted(links.alone),
         "files": {
             "found": walk.found,

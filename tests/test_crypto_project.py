@@ -150,6 +150,73 @@ class Project(Code):
         found = self.found(files)
         self.assertEqual(found, {("make.py", 2): [("RSA", None, LONG)]})
 
+    def test_a_caller_that_gives_the_function_another_name_counts(self):
+        python = RSA + "def new(size): return rsa.generate_private_key(65537, size)\n"
+        found = self.found(
+            {
+                "a/make.py": python,
+                "a/large.py": "from a.make import new\nnew(3072)\n",
+                "a/small.py": "from a.make import new as small\nsmall(1024)\n",
+                "b/__init__.py": "from .make import new as made\n",
+                "b/make.py": python,
+                "b/large.py": "from b.make import new\nnew(3072)\n",
+                "b/small.py": "from b import made\nmade(1024)\n",
+                "c/make.mjs": NODE + "export default function (modulusLength) {\n"
+                'return generateKeyPairSync("rsa", { modulusLength });\n}\n',
+                "c/large.mjs": 'import make from "./make.mjs";\nmake(3072);\n',
+                "c/small.mjs": 'import little from "./make.mjs";\nlittle(1024);\n',
+                "app/Keys.java": JAVA + "class Keys {\nstatic KeyPair make(int size)"
+                " throws Exception {\n"
+                'var made = KeyPairGenerator.getInstance("RSA");\n'
+                "made.initialize(size);\nreturn made.generateKeyPair();\n}\n}\n",
+                "app/Large.java": JAVA
+                + "class Large { Object k = Keys.make(3072); }\n",
+                "app/Small.java": JAVA + "import static app.Keys.make;\n"
+                "class Small { Object f() throws Exception { return make(1024); } }\n",
+            }
+        )
+        self.assertEqual(
+            found,
+            {
+                ("a/make.py", 2): [("RSA", 1024, SHORT)],
+                ("b/make.py", 2): [("RSA", 1024, SHORT)],
+                ("c/make.mjs", 3): [("RSA", 1024, SHORT)],
+                ("app/Keys.java", 5): [("RSA", 1024, SHORT)],
+            },
+        )
+
+    def test_a_setting_stays_after_a_function_of_another_file_was_followed(self):
+        found = self.found(
+            {
+                "a.mjs": 'import { createHash } from "node:crypto";\n'
+                "export function digest(name, text) {\n"
+                "return createHash(name).update(text).digest();\n}\n",
+                "b.mjs": 'import tls from "node:tls";\n'
+                'import { digest } from "./a.mjs";\n'
+                'export const settings = { minVersion: "TLSv1" };\n'
+                'export const same = digest("sha256", "x");\n',
+            }
+        )
+        self.assertIn(("TLS 1.0", None, ("outdated",)), found["b.mjs", 3])
+
+    def test_only_so_many_hints_are_kept_and_all_are_counted(self):
+        files = {
+            f"m{n}.py": 'import hashlib\nONE = "md5"\nTWO = "sha1"\n' for n in range(4)
+        }
+        self.found(files)
+        every = self.result["hints"]
+        self.assertEqual((len(every), self.result["hint_count"]), (12, 12))
+        with patch.object(crypto_scan, "MAX_HINTS", 3):
+            self.found(files)
+            both = code_scan.scan(self.code, jobs=2)
+        self.assertEqual(self.result["hints"], every[:3])
+        self.assertEqual((self.result["hint_count"], both["hint_count"]), (12, 12))
+        with patch.object(crypto_scan, "MAX_HINTS", 3):
+            hints = crypto_scan.Hints()
+            for path, some in (("a", [1, 2]), ("b", [3, 4]), ("a", [5]), ("c", [6])):
+                hints.set(path, some)
+        self.assertEqual((hints.all(), hints.count()), ([5, 3, 6], 4))
+
     def test_a_key_from_a_test_does_not_hide_what_the_program_does(self):
         files = {
             "seal.py": "from Crypto.Cipher import PKCS1_OAEP\n"

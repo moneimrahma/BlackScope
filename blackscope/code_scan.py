@@ -22,7 +22,7 @@ from . import (
     workers,
 )
 from .crypto_analysis import FAILED, MAX_SOURCE, UNSUPPORTED
-from .crypto_scan import MAX_HINTS, MAX_USES, Links, is_test, written
+from .crypto_scan import MAX_USES, Hints, Links, is_test, written
 from .crypto_walk import LANGUAGES, OTHER, Walk
 
 LIMIT = "result-limit"
@@ -130,19 +130,17 @@ class _Outcome:
 
     def __init__(self):
         self.problems, self.learned, self.parts = {}, set(), Counter()
-        self.entries, self.hints, self.told, self.full = [], [], 0, False
+        self.entries, self.hints, self.full = [], Hints(), False
 
     def problem(self, path, reason):
         if reason:
             self.problems.setdefault(path, reason)
 
-    def cryptography(self, path, found, hints, problem):
+    def cryptography(self, path, found, problem):
         room = MAX_USES - len(self.entries)
         if len(found) > room:
             found, problem, self.full = found[:room], LIMIT, True
         self.entries += found
-        self.hints += hints[: MAX_HINTS - len(self.hints)]
-        self.told += len(hints)
         if found:
             self.learned.add(path)
         self.problem(path, problem)
@@ -185,11 +183,13 @@ def _read(walk, jobs, progress):
             if analysis is not None:
                 together.setdefault(analyzer, {})[path] = analysis
             elif found is not None:
-                alone[path] = found
-                held += len(found[0])
-                if held > MAX_USES:
-                    alone[path] = [], [], LIMIT
-    alone |= _connect(links, jobs)
+                some, hints, problem = found
+                held += len(some)
+                alone[path] = ([], LIMIT) if held > MAX_USES else (some, problem)
+                outcome.hints.set(path, [] if held > MAX_USES else hints)
+    for path, (found, hints, problem) in _connect(links, jobs):
+        alone[path] = found, problem
+        outcome.hints.set(path, hints)
     for path, found in alone.items():
         outcome.cryptography(path, *found)
     for number, analyses in together.items():
@@ -201,7 +201,9 @@ def _read(walk, jobs, progress):
         for path, analysis in analyses.items():
             if wrong:
                 analysis.problem = analysis.problem or wrong
-            outcome.cryptography(path, *written(path, analysis))
+            found, hints, problem = written(path, analysis)
+            outcome.hints.set(path, hints)
+            outcome.cryptography(path, found, problem)
     return outcome, facts, paths, languages, links.alone
 
 
@@ -241,9 +243,8 @@ def _spread(jobs):
 
 
 def _connect(links, jobs):
-    """Follow cryptography from file to file. Return what that changed, by path. Files
-    that were not followed with all that belongs to them are added to links.alone."""
-    changed = {}
+    """Follow cryptography from file to file. Yield (path, written results) of what that
+    changed. Files not followed with all that belongs to them go to links.alone."""
     for language in links.languages():
         packed = links.held.pop(language)
         files = [workers.plain(data) for data in packed.values()]
@@ -256,8 +257,7 @@ def _connect(links, jobs):
         for file in some:
             found = written(file.path, file.analysis)
             if found[2] != FAILED:
-                changed[file.path] = found
-    return changed
+                yield file.path, found
 
 
 def _judge(facts, paths, unread, jobs):
@@ -323,8 +323,8 @@ def scan(directory, *, private=None, left_out=None, jobs=1, progress=lambda text
         "cryptography_only": dict(sorted(only.items())),
         "advisories": dependency_check.ages(facts.get(dependency_check.NAME, ())),
         "entries": outcome.entries,
-        "hints": outcome.hints,
-        "hint_count": outcome.told,
+        "hints": outcome.hints.all(),
+        "hint_count": outcome.hints.count(),
         "alone": sorted(alone),
         "read_in_part": dict(sorted(outcome.parts.items())),
         "files": {
