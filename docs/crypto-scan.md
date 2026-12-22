@@ -189,8 +189,8 @@ A weak value **can be reported although it is not used** when:
 
 - a loop goes through a list of objects. The values of all of them count, also of those that
   the loop skips.
-- a separate builder object collects the settings and then makes the real object from them.
-  The first setting of the builder can be reported, even if your code replaced it.
+- a value passes through a chain of several functions and objects before it is used. An
+  earlier setting can be reported, even if your code replaced it at the start of the chain.
 - a value is shared by the whole file. A function sets it and then calls another function
   that sets it again. The earlier value can be reported.
 - a JavaScript class adds its own defaults to the options it gets, as in
