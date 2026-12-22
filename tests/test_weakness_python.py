@@ -599,10 +599,11 @@ def both():
 
 ROUND = """import os
 import re
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit, urlunsplit
 
 import requests
 from flask import Flask, redirect, request
+from werkzeug.utils import safe_join
 
 app = Flask(__name__)
 
@@ -621,6 +622,26 @@ def sent(text, box):
 def referred():
     os.system(request.referrer)  # problem
     return redirect(request.referrer or "/")  # fine
+
+
+@app.get("/length")
+def length():
+    parts = request.args.getlist("part")
+    parts = len(parts)
+    if not parts:
+        return "none"
+    n = m = "x"
+    while n:
+        n = len(m)
+        m = len(n)
+    return str(parts)
+
+
+@app.get("/joined/<path:name>")
+def joined(name):
+    for place in (safe_join("/srv", one, name) for one in ("a", "b")):
+        if place is not None:
+            open(place)  # fine
 
 
 @app.get("/files/<group>")
@@ -691,6 +712,17 @@ def begins():
         requests.get(url)  # problem
     if url.startswith("https://files.shop.example/"):
         requests.get(url)  # fine
+    if url.startswith("//"):
+        return redirect(url)  # problem
+    if url.startswith("//files.shop.example"):
+        return redirect(url)  # problem
+    if url.startswith("//files.shop.example/"):
+        return redirect(url)  # fine
+    parts = list(urlsplit(url))
+    parts[0] = parts[1] = ""
+    if url:
+        requests.get(urlunsplit(parts))  # fine
+    return redirect(urlunsplit(parts))  # problem
 
 
 LAST = re.compile(r"[a-z]+$")

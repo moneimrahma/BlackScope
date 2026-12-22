@@ -1,10 +1,16 @@
 """Which detectors look at which file. Each file is given to all that want it."""
 
-from . import weakness_code, weakness_flow, weakness_names, weakness_settings
+from . import (
+    dependency_check,
+    weakness_code,
+    weakness_flow,
+    weakness_names,
+    weakness_settings,
+)
 from .crypto_analysis import MAX_SOURCE
 
 # Every detector stands here. names comes first, and the others can use it.
-DETECTORS = (weakness_names, weakness_flow, weakness_settings)
+DETECTORS = (weakness_names, weakness_flow, weakness_settings, dependency_check)
 # The module whose routes(project) lists the Routes. It is a detector as well.
 ROUTES = None
 GENERATED = True  # read files that say a program wrote them

@@ -17,6 +17,7 @@ entries. An entry says where something sits in the value and where it comes from
 
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 from .crypto_flow import (
     Adjust,
@@ -138,6 +139,7 @@ def entry(base, path=(), *, at=(), exact=True, lead="", clean=NOTHING):
     return at, base, path, exact, lead, clean
 
 
+@lru_cache(maxsize=20_000)
 def place(e):
     """An order that is the same in every run."""
     return e[1][0] == "const", len(e[0]), repr(e[:5]), sorted(map(repr, e[5]))
@@ -418,6 +420,7 @@ class Body:
         self.owner = None
         self.sites = {}
         self.nexts = {}
+        self.counted = False  # whether the test of a length is looked at
         self.local = set(env)
 
     def run(self, body):
@@ -981,7 +984,13 @@ class Body:
             if isinstance(node.func, Attr) and node.func.name in ("some", "every"):
                 self.each(node, holds)
             if dotted(node.func) == "len" and len(node.args) == 1:
-                self.assume(node.args[0], holds)
+                inner = node.args[0]
+                if not isinstance(inner, Name) or inner.name not in self.derived:
+                    self.assume(inner, holds)
+                elif not self.counted:  # n = len(n) would never end
+                    self.counted = True
+                    self.assume(inner, holds)
+                    self.counted = False
             if number is None:
                 return
             name = (dotted(node.func) or "").rpartition(".")[2]

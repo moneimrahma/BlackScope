@@ -417,6 +417,16 @@ CLEANERS = {
         ),
         Clean(frozenset(("xss",))),
     ),
+    **dict.fromkeys(
+        (
+            "werkzeug.utils.safe_join",
+            "werkzeug.security.safe_join",
+            "flask.safe_join",
+            "flask.helpers.safe_join",
+            "django.utils._os.safe_join",
+        ),
+        Clean(FILES),
+    ),
     "shlex.quote": Clean(frozenset(("command-injection",))),
     **dict.fromkeys(
         ("werkzeug.utils.secure_filename", "os.path.basename"), Clean(FILES)
