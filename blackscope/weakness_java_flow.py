@@ -7,7 +7,7 @@ from . import weakness_flow, weakness_units
 from .weakness import Step
 from .weakness_flow import HOST, PASSED, add, longer
 from .weakness_java_calls import Calls, between
-from .weakness_java_rules import MARKUP, RULES, SENT
+from .weakness_java_rules import KINDS, MARKUP, RULES, SENT
 from .weakness_java_units import EQUAL, plain
 from .weakness_rules import Sink
 from .weakness_units import EVERY, NOTHING, UNKNOWN, entry
@@ -35,11 +35,22 @@ ABOUT = (
     )
     | EQUAL
 )
+SLASHED = ("", "/", "\\", UNKNOWN)
 # Calls that look something up. What they return is not what they were asked with.
 ASKING = (
     *("find", "select", "query", "get", "load", "list", "count", "exists", "is", "has"),
     *("save", "insert", "update", "delete", "remove", "contains", "search", "fetch"),
-    *("read", "create", "execute", "send", "authenticate", "log", "info", "debug"),
+    *(
+        "compute",
+        "read",
+        "create",
+        "execute",
+        "send",
+        "authenticate",
+        "log",
+        "info",
+        "debug",
+    ),
 )
 # What they get does not stand at the beginning of the result.
 INSIDE = frozenset(
@@ -57,6 +68,12 @@ SILENT = (
     "org.apache.log4j",
     "org.apache.commons.logging",
 )
+# Short names of rules for objects that send, store or run something.
+LOOKS_UP = frozenset(KINDS.values()) - {"file", "archive", "upload", "wrapper", "page"}
+FOREIGN = ("?", "java.util.", "java.lang.reflect.", "reactor.core.")
+FOREIGN += tuple(name + "." for name in LOOKS_UP)
+# Texts made of an object with all its fields.
+WHOLE_TEXT = re.compile(r"(?i)json|xml|valueOf|^format$|^to(?:String|Bytes)$|^write")
 # A path that was made plain, so that a comparison of its beginning means something.
 MADE_PLAIN = frozenset(
     "normalize getCanonicalPath getCanonicalFile toRealPath cleanPath".split()
@@ -73,13 +90,18 @@ STREAMS = (
     "OutputStream()",
 )
 # Browsers write these with %, so no markup arrives, and the host is the own one.
-ADDRESS = ("getRequestURL()", "getRequestURI()")
+ADDRESS = ("getRequestURL()", "getRequestURI()", "getQueryString()")
 QUIET_PAGES = ("json", "plain", "csv", "octet", "image", "pdf", "zip", "excel", "xml")
 QUIET_PAGES += ("javascript", "css", "audio", "video", "download", "event-stream")
 SHELLS = frozenset("sh bash zsh cmd cmd.exe powershell powershell.exe pwsh ksh".split())
 WORDS_QUESTION = "Can more words in this command make the program do harm?"
 PATH_QUESTION = "Can this part of the address contain a slash or two dots here?"
+FRONT_QUESTION = (
+    "The name begins with fixed text. Is the path made plain before it is used, or "
+    "does this run on Windows?"
+)
 HEADER_QUESTION = "Can another site make a visitor send this header or cookie?"
+KIND_QUESTION = "Can the type of this answer be HTML?"
 VIEW = Sink("open-redirect", (0,), SENT, "spring.redirect", HOST)
 ANSWER = Sink("xss", (0,), MARKUP, "spring.ResponseBody")
 
@@ -258,7 +280,10 @@ class Flow(weakness_flow.Flow):
                 found[base] = None
             elif base[0] == "name":
                 found[base] = None
-        sure = [t for t in found if t[0] != "name" or not t[1].startswith("?")]
+        own = any(t[0] != "name" for t in found)
+        # The project has this method, so it is not one of a collection or a query.
+        weak = FOREIGN if own else ("?",)
+        sure = [t for t in found if t[0] != "name" or not t[1].startswith(weak)]
         if sure:
             found = {t: found[t] for t in sure}
         return [*found.items()][: weakness_flow.MAX_TARGETS]
@@ -335,13 +360,8 @@ class Flow(weakness_flow.Flow):
             taken = "input", "param"
             found = {i: t for i, t in found.items() if i[1][0] in taken}
             if len(found) > MANY:
-                found = {self.shorter(i): t for i, t in found.items()}
+                found = {i: t for i, t in found.items() if len(i[2]) < 3}
         return found
-
-    @staticmethod
-    def shorter(item):
-        at, base, path, exact, *rest = item
-        return (at[:1], base, path[:1], exact and len(path) < 2, *rest)
 
     def got(self, before, target):
         """A field, read by a method that is not written in the file."""
@@ -373,11 +393,12 @@ class Flow(weakness_flow.Flow):
         """Values that a call puts into an object, for everybody who has the object."""
         for base, inner in places:
             for path, value in values.items():
-                place = (*inner, *path)[: weakness_units.MAX_PATH]
+                place = (*inner, *path)
                 new = {
-                    ((*place, *e[0])[: weakness_units.MAX_PATH], *e[1:]): t
+                    ((*place, *e[0]), *e[1:]): t
                     for e, t in value.items()
                     if e[1][0] in ("input", "param", "unit")
+                    and len(place) + len(e[0]) <= weakness_units.MAX_PATH
                 }
                 if base[0] == "call":
                     key = base[1], base[2]
@@ -475,7 +496,7 @@ class Flow(weakness_flow.Flow):
 
     @staticmethod
     def compose(outer, inner):
-        """The same as in the engine, without sets, as this runs millions of times."""
+        """As in the engine, but without sets, as this runs millions of times."""
         at, _, path, exact, lead, clean = outer
         at2, base, path2, exact2, lead2, clean2 = inner
         kind = base[0]
@@ -496,10 +517,23 @@ class Flow(weakness_flow.Flow):
                 exact2 = False
         if not exact and kind in ("unit", "class"):
             return ()
-        place = (*at, *at2)[: weakness_units.MAX_PATH] if exact else at
+        if not exact and at2 and (at2[0] == EVERY or at2[0].isdigit()):
+            at2 = ()
+        # A field stays a field, also if it is not known what happened to the object.
+        place = *at, *at2
+        if len(place) > weakness_units.MAX_PATH:
+            return ()  # not known in such detail, and the whole object is not input
         lead = (lead + lead2)[: weakness_units.MAX_LEAD]
         clean = clean | clean2 if clean and clean2 else clean or clean2
         return ((place, base, path2, exact and exact2, lead, clean),)
+
+    def bind(self, callee, receiver, args, named):
+        """No text gets into a parameter that is a number."""
+        found = super().bind(callee, receiver, args, named)
+        for number, kinds in callee.types.items():
+            if number in found and all(plain(kind) for kind in kinds):
+                del found[number]
+        return found
 
     def replaced(self, target, item, bound):
         base = item[1]
@@ -547,6 +581,8 @@ class Flow(weakness_flow.Flow):
     def library(self, unit, site, name, receiver, args, named, rules):
         front, _, last = name.rpartition(".")
         self.passing = self.hands_on(front, last)
+        if last.endswith(("Exception", "Error")) or last == "error":
+            return {}  # a message about the input
         if last in ABOUT:
             sinks = self.first(rules.sinks, [name])
             self.sink(unit, site, sinks, args, named)
@@ -566,7 +602,7 @@ class Flow(weakness_flow.Flow):
     @staticmethod
     def hands_on(front, last):
         """Whether what goes into a library call comes out of it again."""
-        if front.startswith(SILENT):
+        if front.startswith(SILENT) or front.partition(".")[0] in LOOKS_UP:
             return False
         if "()" in front or front == "?":
             if last.lower().startswith(ASKING):
@@ -578,19 +614,37 @@ class Flow(weakness_flow.Flow):
     def through(
         self, unit, site, last, receiver, args, named, labels, result, unknown=False
     ):
-        given = (
-            args
-            if self.passing
-            else [
-                ({i: t for i, t in v.items() if i[1][0] == "unit"}, s) for v, s in args
-            ]
-        )
-        if last in INSIDE:
-            given = [
-                ({(*i[:4], UNKNOWN + i[4], i[5]): t for i, t in v.items()}, s)
-                for v, s in given
-            ]
-        super().through(unit, site, last, receiver, given, named, labels, result)
+        """What goes into a call of a library comes out of it, if hands_on says so.
+
+        A field of an object stays a field of it, unless a text is made of the whole.
+        """
+        before, whole = self.receiver, WHOLE_TEXT.search(last)
+        for item, trail in before.items():
+            at, base, path, exact, lead, clean = item
+            if base[0] not in ("input", "param"):
+                continue
+            if self.is_field(item) and not whole:
+                add(result, (at, base, path, False, lead, clean | labels), trail)
+                continue
+            keeps = exact and last in weakness_flow.READS
+            place = at[1:] if keeps else ()
+            add(result, (place, base, path, keeps, lead, clean | labels), trail)
+        given = [value for value, _ in args]
+        if not self.passing:
+            given = [{i: t for i, t in v.items() if i[1][0] == "unit"} for v in given]
+        front = UNKNOWN if last in INSIDE else ""
+        for value in given:
+            for item, trail in value.items():
+                at, base, path, _, lead, clean = item
+                if base[0] in ("input", "param"):
+                    place = at if self.is_field(item) and not whole else ()
+                    new = place, base, path, False, front + lead, clean | labels
+                    add(result, new, trail)
+        self.callbacks(unit, site, before, given, result)
+
+    @staticmethod
+    def is_field(item):
+        return bool(item[0]) and item[0][0] != EVERY and not item[0][0].isdigit()
 
     # Tests
 
@@ -658,8 +712,12 @@ class Flow(weakness_flow.Flow):
         return base[0] == "name" and ".".join((base[1], *path)).endswith(STREAMS)
 
     def sink(self, unit, site, sinks, args, named, sure=False):
-        if sinks and sinks[0].api == "servlet.Writer" and self.no_page(unit):
-            return
+        if sinks and sinks[0].api == "servlet.Writer":
+            quiet = self.no_page(unit)
+            if quiet:
+                return
+            if quiet is None:
+                sinks = tuple(replace(sink, check=KIND_QUESTION) for sink in sinks)
         if sinks and sinks[0].rule == "command-injection":
             self.command(unit, site, sinks[0], args)
             return
@@ -700,15 +758,20 @@ class Flow(weakness_flow.Flow):
             self.hit(((), *item[1:]), one, (place, site.column), trail, (place,))
 
     def no_page(self, unit):
-        """Whether the method says that its answer is not a page."""
-        said = []
+        """Whether the method says that its answer is not a page. None: it says
+        something that is not known here."""
+        said, unknown = [], False
         for site in unit.sites:
             names = {e[2][-1] for e in site.func if e[2]}
             if names & {"setContentType", "setHeader", "addHeader"} and site.args:
+                before = len(said)
                 for item in self.solve(unit, site.args[-1][0]):
                     if item[1][0] in ("const", "name"):
                         said.append(str(item[1][1]).lower())
-        return any(word in text for text in said for word in QUIET_PAGES)
+                unknown |= "setContentType" in names and len(said) == before
+        if any(word in text for text in said for word in QUIET_PAGES):
+            return True
+        return None if unknown else False
 
     def answered(self, unit, site):
         """What the method of a route returns."""
@@ -750,6 +813,9 @@ class Flow(weakness_flow.Flow):
                 sink = replace(sink, check=CHECKED_QUESTION)
             elif sink.rule == "path-traversal" and base[1] == "path":
                 sink = replace(sink, check=PATH_QUESTION)
+            elif sink.rule == "path-traversal" and item[4][-1:] not in SLASHED:
+                # There is no folder "copy_..", so the system does not find the way up.
+                sink = replace(sink, check=FRONT_QUESTION)
             if sink.rule == "xss" and base[1] in ("header", "cookie"):
                 sink = replace(sink, check=HEADER_QUESTION)
         super().hit(item, sink, place, trail, steps)

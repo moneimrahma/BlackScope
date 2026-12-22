@@ -3,9 +3,10 @@
 from bisect import bisect_right
 
 from . import weakness_code, weakness_java_code, weakness_java_units, weakness_registry
+from .weakness_java_calls import Calls
 from .weakness_java_names import Space
 from .weakness_java_routes import handlers
-from .weakness_java_rules import types
+from .weakness_java_rules import RULES, types
 
 NAME = "java"
 
@@ -18,13 +19,27 @@ def read(file):
     return weakness_java_units.build(file.path, file.code())
 
 
+def classes(project):
+    """The classes of a project, for all detectors of Java. Tests are left out."""
+    space = getattr(project, "java", None)
+    if space is None:
+        facts = project.facts(NAME)
+        files = {p: f for p, f in facts.items() if not project.is_test(p)}
+        space = project.java = Space(files, types())
+    return space
+
+
+def calls(project):
+    """What each call reaches, for detectors that follow no input."""
+    return Calls(classes(project), RULES)
+
+
 def connect(project):
     from .weakness_java_flow import Flow  # which needs the registry of detectors
 
-    files = {p: f for p, f in project.facts(NAME).items() if not project.is_test(p)}
-    if not files:
+    space = classes(project)
+    if not space.files:
         return
-    space = Space(files, types())
     extra = {}
     for detector in weakness_registry.DETECTORS:
         extra |= getattr(detector, "EXTRA", {})

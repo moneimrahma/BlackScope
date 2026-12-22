@@ -93,6 +93,7 @@ MODULES = {
         "weakness_java_names",
         "weakness_java_routes",
         "weakness_java_rules",
+        "weakness_java_settings",
         "weakness_java_units",
         "weakness_javascript",
         "weakness_javascript_rules",

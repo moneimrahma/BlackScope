@@ -94,6 +94,8 @@ DOTS = frozenset(("..", "/", "../", "..\\", "\\"))
 # Where a name with dots can begin that is a package and not a variable.
 PACKAGES = frozenset("java javax jakarta org com net io cn edu de dev me sun".split())
 MAX_MARK = 400
+# Before the name of a getter, among the variables of a method.
+GETTER = "\0"
 
 
 def written(kind):
@@ -390,6 +392,11 @@ class Body(weakness_units.Body):
     def member(self, name, table):
         """A field or method that is written without a dot."""
         home = self.around(name, table)
+        if home and table == "fields":
+            flags = self.builder.classes[home].fields[name][2]
+            if "static" in flags:
+                base = entry(("class", self.builder.path, home))
+                return read(frozenset((base,)), name)
         if home is None or home == self.home:
             return read(self.own(), name)
         base = entry(("new", self.builder.path, home))
@@ -487,6 +494,7 @@ class Body(weakness_units.Body):
         self.fill(target.base, (key,), value, self.value(target.base))
 
     def set_name(self, name, value):
+        self.forget(name)
         super().set_name(name, value)
 
     def _return(self, node):
@@ -503,6 +511,48 @@ class Body(weakness_units.Body):
                 site.kind = "return"
                 self.unit.sites.append(site)
 
+    # Getters. What order.getName() was tested for holds when it is called again.
+
+    def getter(self, node):
+        """A name for a chain of calls without arguments, such as order.getName()."""
+        text, called = [], False
+        while True:
+            if isinstance(node, Call) and not node.args and isinstance(node.func, Attr):
+                text.append(node.func.name + "()")
+                node, called = node.func.base, True
+            elif isinstance(node, Attr):
+                text.append(node.name)
+                node = node.base
+            else:
+                break
+        if not called or not isinstance(node, Name) or len(text) > 6:
+            return None
+        return ".".join((GETTER + node.name, *reversed(text)))
+
+    def forget(self, name):
+        """The object is another one now, or something was put into it."""
+        front = f"{GETTER}{name}."
+        for known in [k for k in self.env or () if k.startswith(front)]:
+            del self.env[known]
+
+    @staticmethod
+    def met(*paths):
+        paths = [path for path in paths if path is not None]
+        found = weakness_units.Body.met(*paths)
+        for name in [n for n in found or () if n[:1] == GETTER]:
+            if not all(name in path for path in paths):
+                del found[name]
+        return found
+
+    def checked(self, node):
+        super().checked(node)
+        number = self.sites.get(id(node))
+        if not isinstance(number, int):
+            return
+        for index, item in enumerate(node.args):
+            if self.getter(item):
+                self.label(item, frozenset((("done", self.unit.id, number, index),)))
+
     # Tests
 
     def label(self, node, labels, depth=0):
@@ -512,6 +562,10 @@ class Body(weakness_units.Body):
             return
         if depth > 4:
             return
+        known = self.getter(node)
+        if known and self.env is not None:
+            value = self.value(node)
+            self.env[known] = weakness_units.cleaned(value, labels)
         if isinstance(node, Call):
             if isinstance(node.func, Attr) and node.func.name in HOSTS:
                 labels = WEB if labels == ALL else labels
@@ -584,6 +638,9 @@ class Body(weakness_units.Body):
         for one, other in ((left, right), (right, left)):
             if isinstance(other, Const) and other.value == ".." and not same:
                 self.no_folder(one)
+            if isinstance(one, Name) and holds == (operator == "=="):
+                for base in self.searched(one) if self.is_number(other) else ():
+                    self.no_folder(base)
             if isinstance(one, Call) and isinstance(one.func, Attr):
                 name = one.func.name
                 if same and name in ("getParent", "getParentFile"):
@@ -597,6 +654,22 @@ class Body(weakness_units.Body):
                     ):
                         self.no_folder(one.func.base)
         super().compared(node, holds)
+
+    @staticmethod
+    def is_number(node):
+        node = node.items[0] if isinstance(node, Other) and node.items else node
+        return isinstance(node, Const) and type(node.value) is int
+
+    def searched(self, node, depth=0):
+        """The texts in which a place was looked for, as in x.lastIndexOf("/")."""
+        if isinstance(node, Name) and depth < 4:
+            for origin in self.derived.get(node.name, ()):
+                yield from self.searched(origin, depth + 1)
+        elif isinstance(node, Call) and isinstance(node.func, Attr) and node.args:
+            if node.func.name in ("indexOf", "lastIndexOf") and self.after_last(
+                node, name=node.func.name
+            ):
+                yield node.func.base
 
     def contained(self, base, args, holds):
         """text.contains("..") and list.contains(value)."""
@@ -695,6 +768,10 @@ class Body(weakness_units.Body):
         if not isinstance(func, Attr):
             return super()._call(node)
         name, count = func.name, len(node.args)
+        if not count and (known := self.getter(node)) in self.env:
+            return self.env[known]
+        if name.startswith("set") and isinstance(func.base, Name):
+            self.forget(func.base.name)
         if name in SAME and not count:
             return self.value(func.base)
         if name in ("append", "concat", "insert") and count and self.is_text(func.base):
@@ -719,7 +796,7 @@ class Body(weakness_units.Body):
         kind = (kind or "").rpartition(".")[2]
         if not key:
             pass
-        elif name in PUTS and count == 2:
+        elif name in PUTS and count == 2 and (name != "replace" or kind in MAPS):
             self.put(node, func)
         elif name in ADDS and count and (kind in LISTS or not kind):
             value = self.value(node.args[-1])
@@ -734,10 +811,11 @@ class Body(weakness_units.Body):
                 return self.taken(self.value(func.base), str(node.args[0].value))
         return self.asked(node, func)
 
-    def after_last(self, node, depth=0):
+    def after_last(self, node, depth=0, name="lastIndexOf"):
         """x.lastIndexOf("."), also with + 1: what follows holds no folder."""
-        if isinstance(node, Name) and depth < 2:
-            return any(self.after_last(o, 2) for o in self.derived.get(node.name, ()))
+        if isinstance(node, Name) and depth < 4:
+            origins = self.derived.get(node.name, ())
+            return any(self.after_last(o, depth + 1) for o in origins)
         if isinstance(node, Join):
             return any(self.after_last(item, depth) for item in node.items)
         if isinstance(node, Call) and isinstance(node.func, Attr) and node.args:
@@ -748,7 +826,7 @@ class Body(weakness_units.Body):
                 and e[2] in (("separator",), ("separatorChar",))
                 for e in wanted
             )
-            return node.func.name == "lastIndexOf" and (
+            return node.func.name == name and (
                 separator or bool(marks & {".", "/", "\\"})
             )
         return False
@@ -912,6 +990,10 @@ def _statement(self, node):
         method(self, node)
     elif isinstance(node, Assign):
         self._assign(node)
+    elif isinstance(node, Call):
+        self.value(node)
+        if self.env is not None:
+            self.checked(node)  # also when a loop runs again
     else:
         weakness_units.Body.statement(self, node)
 

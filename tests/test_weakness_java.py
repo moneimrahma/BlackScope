@@ -35,6 +35,46 @@ class Java(unittest.TestCase):
             text, *((rule, "A.java", 1 + line, *rest) for rule, line, *rest in expected)
         )
 
+    def test_getters_that_were_checked(self):
+        """What order.getFile() was tested for holds when it is called again."""
+        more = "static class Order { private String file; public String getFile() { return file; }"
+        more += " public void setFile(String f) { file = f; } }"
+        given = "@RequestBody Order o, @RequestParam String q"
+        self.route(
+            """if (o.getFile().contains("..")) { throw new IllegalArgumentException(); }
+return new FileInputStream("/data/" + o.getFile());""",
+            given=given,
+            more=more,
+        )
+        self.route(
+            """if (q.isEmpty()) { if (o.getFile().contains("..")) { throw new IllegalArgumentException(); } }
+return new FileInputStream("/data/" + o.getFile());""",
+            ("path-traversal", 2),
+            given=given,
+            more=more,
+        )
+        self.route(
+            """if (o.getFile().contains("..")) { throw new IllegalArgumentException(); }
+o.setFile(q);
+return new FileInputStream("/data/" + o.getFile());""",
+            ("path-traversal", 3),
+            given=given,
+            more=more,
+        )
+
+    def test_last_part_of_a_name(self):
+        more = """static String last(String name) {
+  int one = name.lastIndexOf('/'); int two = name.lastIndexOf('\\\\');
+  int at = (two > one ? two : one);
+  if (at != -1) { name = name.substring(at + 1); }
+  name = name.replace("=", "").replaceAll("\\\\s", "");
+  return name; }"""
+        text = '%s; return new FileInputStream("/data/" + q);'
+        self.route(text % "q = last(q)", more=more.replace("\n", " "))
+        self.route(
+            text % 'if (q.indexOf("/") > 3) { q = q.trim(); }', ("path-traversal", 1)
+        )
+
     def test_part_of_the_address(self):
         """It has no slash in it, but it can still be SQL."""
         body = """new FileInputStream("/data/" + id);
