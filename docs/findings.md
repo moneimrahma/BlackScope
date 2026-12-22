@@ -129,7 +129,7 @@ a file named only by its position. A field BlackScope does not know counts too.
 If a result names a file, a request or something else by its position in a list,
 what the list holds there is compared, because the next scan can list something
 else there. A position that leads to nothing equals no other, so such a result is
-a new suspected item in every new file.
+a new suspected item in every new file, unless it also gives the name.
 
 Not compared, because they may change with every scan:
 
