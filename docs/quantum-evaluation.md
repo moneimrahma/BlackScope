@@ -1,0 +1,116 @@
+# Quantum-readiness scan evaluation
+
+This measures how well a scan finds cryptography in source code, certificates and
+settings, and whether it recommends the right kind of replacement. It says
+nothing about other vulnerabilities. **No scan has been scored yet.**
+
+The labels follow the scan contract, version 1.1 (its SHA-256 is in every label
+file). They were written without reading the scanner, its tests or its reports.
+
+## Two sets
+
+| | Development | Held out |
+| --- | ---: | ---: |
+| Fictional projects | 5 | 10 |
+| Uses of cryptography to report | 75 | 207 |
+| Uses that belong in the inventory only | 20 | 32 |
+| Dependencies and unused imports, hints only | 8 | 17 |
+| Look-alikes: comments, strings, names, marked as not for security | 29 | 61 |
+| Files that must not pass as clean | 12 | 32 |
+| Lines the contract does not settle, not scored | 14 | 57 |
+
+Held-out uses by language and class:
+
+| | Quantum-vulnerable | Outdated | Both | Post-quantum | Unknown |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python | 24 | 17 | 3 | 2 | 2 |
+| JavaScript and TypeScript | 24 | 9 | 4 | 6 | 2 |
+| Go | 14 | 9 | 3 | 5 | 1 |
+| Java | 16 | 11 | 4 | 5 | 3 |
+| Certificates and keys | 12 | 0 | 4 | 2 | 0 |
+| TLS and SSH settings | 8 | 9 | 3 | 5 | 0 |
+
+Many cells are small. One mistake in a cell of 5 changes it by 20 points, so read
+the counts, not the percentages.
+
+The projects contain aliases, wrappers, names in variables, vendored and generated
+code, broken syntax, hybrids, migrated code, instructions aimed at a scanner, deep
+nesting, odd encodings and links that leave the folder.
+
+[`evaluation/quantum/held-out.sha256`](../evaluation/quantum/held-out.sha256) has the
+SHA-256 values of the held-out set. The scorer refuses other files. The labels do
+not change. A mistake is listed here as an erratum, with the score before and after.
+None so far. Whoever builds the scanner must not open the held-out folder. It is in
+the repository, so this is a rule and not a lock.
+
+## Files
+
+Each project is one text file, `NAME.txt`, with its labels in `NAME.json`. This keeps
+the fictional code out of linters, dependency alerts and secret scans. The start of
+[`projects.py`](../evaluation/quantum/projects.py) describes the format.
+
+No private key is stored. Private keys are made with OpenSSL and OpenSSH each time
+the projects are written. Certificates and public keys were made once from throwaway
+keys that were deleted.
+
+A label has the file, the line, other lines that are also accepted (the rest of a
+call, or the constant with the name), classes, accepted purposes, whether it is a
+finding, the recommendation, the step in the order, and whether it is test code.
+`finding` is `null` for post-quantum and unknown uses, because the contract does
+not say. The scorer checks their class only.
+
+[`questions.json`](../evaluation/quantum/questions.json) lists what the contract
+leaves open. Those lines are marked and never count for or against a scan.
+
+## Run it
+
+```sh
+python -m evaluation.quantum.adapter development results.json --commit FULL_ID
+python -m evaluation.quantum.score development results.json
+```
+
+The adapter refuses to run if the installed package differs from the commit. It
+was written from the draft interface `blackscope-crypto/1` and tested with a small
+stand-in, **not** with BlackScope. The start of
+[`score.py`](../evaluation/quantum/score.py) describes the neutral result format, so
+another scanner needs only its own adapter.
+
+## What is counted
+
+| Result | Meaning |
+| --- | --- |
+| Found | An accepted line and exactly the right classes |
+| Wrong class | An accepted line and other classes. One of two classes is wrong. |
+| Wrong line | The right classes, at most 10 lines away or without a line |
+| Missed | None of these |
+| False alarm | An item that no label explains, by what it really was |
+| Purpose, recommendation, order | Checked for found items only |
+| Skipped files reported | The file, or a folder that holds it, is listed as skipped |
+
+A file with broken syntax may be listed as skipped or read. If it is listed, its
+uses are not counted. If it is not listed, every use in it must be found. A second
+item with the same class on the same line is a repeat, not a false alarm.
+
+A use whose algorithm is in a constant may be answered with the algorithm or with
+unknown. The second answer is counted apart. Intervals are 95% Wilson intervals,
+from 20 cases. There is no combined score.
+
+The scorer is tested on both sets with scanners that are broken on purpose: nothing
+found, no result, everything flagged, wrong class, one of two classes, wrong line,
+silent skips, everything skipped, comments counted, wrong details, inventory and
+hints raised, and items from dependency folders. Each one changes the figure
+that it should.
+
+## Limits
+
+- The same model wrote the labels and the code of the scanner. No person checked the
+  labels, so both can share a mistake.
+- All code is fictional, small and tidy. Results on real code will differ.
+- Both sets have one author, so they resemble each other more than real projects do.
+- Java code that needs only the JDK was compiled, and Go code that needs only the
+  standard library was checked with `go vet`. Other files were checked for syntax
+  only, and settings not at all.
+- Whether secrets stay out of the output, whether the scan opens a connection or
+  changes a file, repeated scans, the wording of recommendations and
+  speed on large projects are not measured here.
+- One file has no read permission. Run the adapter as a normal user, not as root.
