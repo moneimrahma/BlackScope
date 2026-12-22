@@ -144,7 +144,7 @@ class Advice(NamedTuple):
 OWN_DATA = "Test only your own copy, with made-up data. Never try this on a system of somebody else."
 LOGS = "Look in the logs for signs that somebody already used it. Keep the logs before you change anything."
 NO_BLOCKLIST = "Do not remove or replace single characters in the input instead. Such lists always miss something."
-ANSWER = "For each place under TO CHECK, answer the question printed there first. If the answer is that it is meant to be so, change nothing and write the reason next to the code."
+ANSWER = "Where a place has a question, answer it first. If the answer is that it is meant to be so, change nothing and write the reason next to the code."
 
 # The order of this table decides between results of equal severity.
 ADVICE = {
