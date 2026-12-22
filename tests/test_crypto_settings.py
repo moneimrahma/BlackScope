@@ -1217,6 +1217,20 @@ class Manifests(unittest.TestCase):
         text = "packages:\n\n  tweetnacl@1.0.3:\n    dev: true\nother:\n  jose@4:\n"
         self.assertEqual(self.hints("pnpm-lock.yaml", text), {(3, "tweetnacl")})
 
+    def test_packages_that_encrypt_a_database(self):
+        names = (
+            *("@journeyapps/sqlcipher", "@signalapp/sqlcipher", "sqlcipher"),
+            *("better-sqlite3-multiple-ciphers", "better-sqlite3-sqlcipher"),
+            *("cordova-sqlcipher-adapter", "react-native-sqlcipher"),
+            *("react-native-sqlcipher-2", "react-native-sqlcipher-storage"),
+        )
+        plain = ("better-sqlite3", "sqlite3", "sqlcipher-helper", "@other/sqlcipher")
+        text = json.dumps({"dependencies": dict.fromkeys(names + plain, "1")}, indent=1)
+        self.assertEqual(scan("package.json", text)[0], set())
+        self.assertEqual({n for _, n in self.hints("package.json", text)}, set(names))
+        text = "\n".join(f'"{name}@^1":\n  version "1"' for name in names + plain)
+        self.assertEqual({n for _, n in self.hints("yarn.lock", text)}, set(names))
+
     def test_go_and_java(self):
         text = (
             "module golang.org/x/crypto\n// github.com/cloudflare/circl v1.6\n"

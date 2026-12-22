@@ -463,7 +463,7 @@ RULES = {
         ),
         {
             "python": (
-                "hashlib.sha256(data). With a secret: hmac.new(secret, data, hashlib.sha256), compared with hmac.compare_digest. Secret and data are bytes. For passwords: hashlib.scrypt(password.encode(), salt=os.urandom(16), n=2**14, r=8, p=1) with a new salt for each password. Store the salt, n, r and p with the value. Choose n as high as your server can bear. Above 2**14 it needs more memory: maxmem=2 * 128 * n * r. If the value is truly not for security, usedforsecurity=False says so in the code.",
+                "hashlib.sha256(data). With a secret: hmac.new(secret, data, hashlib.sha256), compared with hmac.compare_digest. Secret, data and both compared values are bytes: compare_digest raises an error for text with characters outside ASCII. For passwords: hashlib.scrypt(password.encode(), salt=os.urandom(16), n=2**14, r=8, p=1) with a new salt for each password. Store the salt, n, r and p with the value. Choose n as high as your server can bear. Above 2**14 it needs more memory: maxmem=min(2 * 128 * n * r, 2**31 - 1). If the value is truly not for security, usedforsecurity=False says so in the code.",
                 ("python-hashlib", "python-hmac"),
             ),
             "javascript": (
