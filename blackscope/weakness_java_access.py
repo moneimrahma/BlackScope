@@ -99,6 +99,8 @@ SELF = re.compile(
 SELF_SHORT = re.compile(
     r"get(?:User|Member|Customer|Account|Admin|LoginUser)(?:Id|Name|Info|Dto|DTO)?"
 )
+# A look-up of the owner of a pet or a house says nothing about who asks.
+OWNERS = re.compile(r"(?i)(?:get|find|load|obtain|resolve|fetch|parse)\w*owner\w*")
 LOGS = re.compile(r"trace|debug|info|warn|error|log|println|printf")
 SESSION = frozenset(("getAttribute", "getValue"))
 USER_TYPES = frozenset(
@@ -111,6 +113,7 @@ ASKS = re.compile(
     r"(?![a-z])|validate"
 )
 STAFF = "Routes beside this one look at who asks for such records. May everybody who is signed in do this?"
+HIDDEN = "Not everything in front of this route or behind it was understood. Is there a check that is not seen here?"
 REFUSED = "The project opens this address to everybody on purpose. Is that right for what it does?"
 
 
@@ -148,6 +151,7 @@ class Finder:
         self.stores = {}
         self.end = monotonic() + SECONDS
         self.owned = {*self.owners()}
+        self.hidden = set()  # routes that something unknown can protect
 
     def owners(self):
         """Records with a field for the one they belong to."""
@@ -404,7 +408,7 @@ class Finder:
             found.role = True
         elif name in ("checkRole", "checkPermission", "checkPermissions", "checkRoles"):
             found.role = True
-        elif SELF.fullmatch(name):
+        elif SELF.fullmatch(name) and not OWNERS.fullmatch(name):
             found.identity = True
         if re.search(
             r"(?i)verify\w*sign|valid\w*sign|check\w*sign|constructEvent", name
@@ -416,6 +420,11 @@ class Finder:
         kind = marked(marks)
         found.role |= kind == ROLE
         found.signed |= kind == SIGNED
+
+    def is_unknown(self, path, name):
+        """Whether the project itself makes this annotation, and it can be a check."""
+        known = MARKS_ELSE.search(last(name))
+        return not known and self.space.kind_of(path, name) == "@"
 
     def route(self, one):
         unit = one.unit
@@ -447,6 +456,14 @@ class Finder:
         self.look(unit, params, one.method, look)
         if look.cut:
             self.project.partial(unit.id[0], COMPLEX)
+        behind = {self.calls.units[key].id[0] for key, _ in look.seen}
+        if (
+            self.gates.veiled
+            or look.cut
+            or not behind.isdisjoint(self.project.parts)
+            or any(self.is_unknown(unit.id[0], n) for n, _ in (*one.marks, *one.above))
+        ):
+            self.hidden.add(facts.place)
         known = False
         for number, name in enumerate(unit.params):
             kind = last(unit.types.get(number, ("",))[0])
@@ -512,6 +529,14 @@ def connect(project):
     known = any(f.signed or f.role for f in every) or bool(finder.gates.chains)
     known = known or any(kind == SIGNED for kind, *_ in guards)
     models = {o.place: o.model for f in every for o in f.operations}
+    # Making a user without a sign-in is how people join.
+    joins = {
+        o.place
+        for f in every
+        if access.signs_up(f)
+        for o in f.operations
+        if o.kind in (CREATE, UPDATE)
+    }
     # Records that a route beside this one looks at with the user in mind.
     personal = {(f.place.path, o.model) for f in every if f.owner for o in f.operations}
     roles = sum(f.role for f in every) > 2
@@ -520,6 +545,8 @@ def connect(project):
             continue
         if len(result.steps) < 2 and ASKS.match(names.get(result.place, "")):
             continue  # nothing is known of it but its name, and that only asks
+        if result.rule == access.SIGN_IN and result.steps[-1][0] in joins:
+            continue
         certainty, question = result.certainty, result.question
         if result.rule == access.OWNER and roles:
             # Here roles decide who may do what, and staff see the records of others.
@@ -531,6 +558,8 @@ def connect(project):
             certainty, question = CHECK, STAFF
         if result.rule == access.SIGN_IN and result.place in opened:
             certainty, question = CHECK, REFUSED
+        elif certainty == access.FOUND and result.place in finder.hidden:
+            certainty, question = CHECK, HIDDEN
         facts = []
         if result.rule in (access.OWNER, access.ROLE):
             facts.append("needs-sign-in")

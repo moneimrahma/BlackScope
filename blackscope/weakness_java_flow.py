@@ -10,6 +10,7 @@ from .weakness import Step
 from .weakness_flow import HOST, PASSED, add, longer
 from .weakness_java_calls import Calls, between
 from .weakness_java_rules import CHOSEN, KIND, KINDS, LOCATION, MARKUP, RULES, SENT, SQL
+from .weakness_java_sure import Ways
 from .weakness_java_units import EQUAL, plain, textual
 from .weakness_rules import Sink
 from .weakness_units import EVERY, NOTHING, UNKNOWN, entry
@@ -24,6 +25,13 @@ CHECKING = re.compile(
     re.IGNORECASE,
 )
 CHECKED = frozenset(("checked",))
+# Names that say that the helper looks for just this kind of harm.
+MEANT = re.compile(
+    r"(?i)ssrf|safe|trust|allow|permit|white|black|travers|inject|sql|xss|sanit|"
+    r"redirect|legal|inner|internal|intranet|private|loopback"
+)
+DENIES = re.compile(r"(?i)is_?not")
+VOUCHED = frozenset(("*",))
 FITS = frozenset(("matches", "find", "lookingAt"))
 COMPILE = "java.util.regex.Pattern.compile"
 CHECKED_QUESTION = "A helper looks at this value first. Does it stop harmful input?"
@@ -67,6 +75,15 @@ HANDS_ON = ("java.lang.", "java.util.", "java.io.", "java.net.", "java.nio.")
 HANDS_ON += ("java.text.", "file.", "org.springframework.web.util.")
 HANDS_ON += ("javax.ws.rs.core.UriBuilder", "org.json.", "com.alibaba.fastjson")
 HANDS_ON += ("com.google.gson.", "com.fasterxml.jackson.", "cn.hutool.core.")
+# Libraries that hand a text on as it is, apart from calls that the rules name.
+KNOWN = (*HANDS_ON, "javax.", "jakarta.", "org.apache.commons.")
+KNOWN += tuple(
+    f"org.springframework.{part}."
+    for part in ("web", "util", "http", "core", "beans", "ui", "jdbc", "data")
+)
+KNOWN += ("com.google.common.", "cn.hutool.", "org.apache.http.", "okhttp3.")
+PACKAGE = re.compile(r"[a-z]\w*(?:\.\w+)+")
+READS = re.compile(r"(?:get|is|as|to|read|value|trim|sub|name|file|path|url)(?![a-z])")
 SILENT = (
     "java.util.logging",
     "org.slf4j",
@@ -75,8 +92,6 @@ SILENT = (
 )
 # Short names of rules for objects that send, store or run something.
 LOOKS_UP = frozenset(KINDS.values()) - {"file", "archive", "upload", "wrapper", "page"}
-FOREIGN = ("?", "java.util.", "java.lang.reflect.", "reactor.core.")
-FOREIGN += tuple(name + "." for name in LOOKS_UP)
 # Texts made of an object with all its fields.
 WHOLE_TEXT = re.compile(r"(?i)json|xml|valueOf|^format$|^to(?:String|Bytes)$|^write")
 # A path that was made plain, so that a comparison of its beginning means something.
@@ -122,15 +137,14 @@ LIMITS = re.compile(r"allowType|addPermission$|denyPermission$|setup\w*Security"
 SHELLS = frozenset("sh bash zsh cmd cmd.exe powershell powershell.exe pwsh ksh".split())
 WORDS_QUESTION = "Can more words in this command make the program do harm?"
 PATH_QUESTION = "Can this part of the address contain a slash or two dots here?"
-FRONT_QUESTION = (
-    "The name begins with fixed text. Is the path made plain before it is used, or "
-    "does this run on Windows?"
-)
 OWN_COMMAND = (
     "The visitor writes the whole command. Is this a tool that is meant for that, and "
     "who can use it?"
 )
-HEADER_QUESTION = "Can another site make a visitor send this header or cookie?"
+FOREIGN_QUESTION = "A library that is not known here handles this value. Does harmful input still arrive?"
+CLASS_QUESTION = (
+    "Can the caller name any class? A fixed list of allowed classes is safe."
+)
 BESIDE_QUESTION = (
     "The test also lets through a folder beside this one whose name begins with the same "
     "letters. Is there one? A slash at the end of the compared text closes this."
@@ -169,7 +183,7 @@ class Flow(weakness_flow.Flow):
     def __init__(self, project, space, handlers, extra=None):
         self.space = space
         self.handlers = {one.unit.id: one for one in handlers}
-        self.valid = {}
+        self.valid, self.ways = {}, None
         for one in handlers:
             place = one.unit.id[0], one.unit.line
             for number in one.inputs:
@@ -354,7 +368,8 @@ class Flow(weakness_flow.Flow):
             at, base, path, exact, lead, clean = item
             if at:
                 continue
-            last = path[-1] if path else self.last(site)
+            # What was made from something else does not say what is called on it.
+            last = path[-1] if path and exact else self.last(site)
             if not exact or base[0] in ("input", "param"):
                 if base[0] in ("input", "param", "name"):
                     found.setdefault(("name", "?." + last), item)
@@ -379,8 +394,7 @@ class Flow(weakness_flow.Flow):
                 found[base] = None
         own = any(t[0] != "name" for t in found)
         # The project has this method, so it is not one of a collection or a query.
-        weak = FOREIGN if own else ("?",)
-        sure = [t for t in found if t[0] != "name" or not t[1].startswith(weak)]
+        sure = [t for t in found if t[0] != "name" or not own and t[1][0] != "?"]
         if sure:
             found = {t: found[t] for t in sure}
         if len(found) > weakness_flow.MAX_TARGETS:
@@ -740,8 +754,10 @@ class Flow(weakness_flow.Flow):
 
         A field of an object stays a field of it, unless a text is made of the whole.
         """
-        last = name.rpartition(".")[2]
+        front, _, last = name.rpartition(".")
         before, whole = self.receiver, WHOLE_TEXT.search(last)
+        if PACKAGE.match(front) and not (name.startswith(KNOWN) or READS.match(last)):
+            labels = labels | {"foreign"}
         if last in ("getKey", "keySet"):
             labels = labels | {"key"}
         if last in AFTER:
@@ -812,8 +828,11 @@ class Flow(weakness_flow.Flow):
             if all(t[0] == "name" for t, _ in targets):
                 return NOTHING
         found = super().tested(label, depth)
-        if not found and CHECKING.match(self.name_of(unit, site)):
-            return CHECKED
+        name = self.name_of(unit, site)
+        if not found and CHECKING.match(name):
+            seen = any(t[0] == "unit" for t, _ in self.targets(unit, site, depth))
+            clear = MEANT.search(name) and not DENIES.match(name) and not seen
+            return VOUCHED if clear else CHECKED
         return found
 
     def is_plain(self, unit, value):
@@ -1254,10 +1273,22 @@ class Flow(weakness_flow.Flow):
                 return
             if source.endswith(ADDRESS) and sink.rule in ("xss", "open-redirect"):
                 return
-            if sink.rule == "xss" and base[1] in ("file", "body"):
-                return
-            if sink.api == KIND and (item[4] or base[1] == "header"):
+            if sink.rule == "xss" and base[1] in ("file", "body", "header", "cookie"):
+                return  # another site cannot make a visitor send these
+            if sink.api == KIND and (item[4] or base[1] == "header" or steps[1:]):
                 return  # the kind begins with fixed text, or is what a browser asks for
+            if sink.rule == "xss" and sink.api != KIND:
+                if "foreign" in item[5]:
+                    return  # what a library makes of it is not known
+                if self.ways is None:
+                    self.ways = Ways(self.project, self)
+                said = {
+                    self.no_page(self.units[k]) for k in self.ways.of((*trail, *steps))
+                }
+                if True in said:
+                    return
+                if None in said and not sink.check:
+                    sink = replace(sink, check=KIND_QUESTION)
             if "checked" in item[5]:
                 sink = replace(sink, check=CHECKED_QUESTION)
             elif sink.rule == "path-traversal" and "beside" in item[5]:
@@ -1265,12 +1296,13 @@ class Flow(weakness_flow.Flow):
             elif sink.rule == "path-traversal" and base[1] == "path":
                 sink = replace(sink, check=PATH_QUESTION)
             elif sink.rule == "path-traversal" and item[4][-1:] not in SLASHED:
-                # There is no folder "copy_..", so the system does not find the way up.
-                sink = replace(sink, check=FRONT_QUESTION)
+                return  # there is no folder "copy_..", so the way up is not found
             if sink.rule == "xss" and "json" in item[5]:
                 sink = replace(sink, check=JSON_QUESTION)
-            if sink.rule == "xss" and base[1] in ("header", "cookie"):
-                sink = replace(sink, check=HEADER_QUESTION)
+            if "foreign" in item[5] and not sink.check:
+                sink = replace(sink, check=FOREIGN_QUESTION)
+            if sink.api == "java.Class.forName" and not sink.check:
+                sink = replace(sink, check=CLASS_QUESTION)
         super().hit(item, sink, place, trail, steps)
 
 

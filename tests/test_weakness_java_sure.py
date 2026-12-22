@@ -1,0 +1,161 @@
+"""Which results of the Java flow are found, and which are only a question."""
+
+import unittest
+from unittest import mock
+
+from blackscope import weakness_java_flow, weakness_java_sure
+from tests.test_weakness_flow import found
+
+HEAD = """import org.springframework.web.bind.annotation.*; import java.io.*; import java.util.*;
+import javax.servlet.http.*; import org.springframework.web.client.RestTemplate;
+"""
+
+
+def told(text):
+    """(class, certainty, question) of each result. Lines are not looked at."""
+    entries = found({"A.java": HEAD + text})
+    return [(e["class"], e["certainty"], e["question"]) for e in entries]
+
+
+class Sure(unittest.TestCase):
+    def route(self, body, more=""):
+        return told(
+            "@RestController class A { Settings settings; Guard guard;\n"
+            '@GetMapping("/x") Object x(@RequestParam String q, HttpServletResponse r)'
+            " throws Exception {\n" + body + "\n}\n" + more + "\n}"
+        )
+
+    def test_nothing_on_the_way(self):
+        self.assertEqual(
+            self.route("return new FileInputStream(q);"),
+            [("path-traversal", "found", None)],
+        )
+
+    def test_a_helper_on_the_way(self):
+        for call, question in (
+            ("guard.checkAccess(q.length());", weakness_java_sure.HELPED),
+            ("ensureMember(r);", weakness_java_sure.HELPED),
+            ("Objects.requireNonNull(q);", None),
+            ("guard.isEmpty(r);", None),
+        ):
+            with self.subTest(call=call):
+                got = self.route(
+                    call + "\nreturn new FileInputStream(q);",
+                    "void ensureMember(Object o) {}",
+                )
+                certainty = "check" if question else "found"
+                self.assertEqual(got, [("path-traversal", certainty, question)])
+
+    def test_a_helper_behind_the_place(self):
+        got = self.route("Object o = new FileInputStream(q);\nguard.checkAccess(o);")
+        self.assertEqual(got, [("path-traversal", "found", None)])
+
+    def test_a_secret_that_a_partner_has(self):
+        got = self.route(
+            "if (!settings.token.equals(r.getHeader(q))) { return null; }\n"
+            "return new FileInputStream(q);"
+        )
+        self.assertEqual([row[:2] for row in got], [("path-traversal", "check")])
+
+    def test_a_long_way(self):
+        steps = "".join(
+            f"Object s{n}(String t) throws Exception {{ return s{n + 1}(t); }}\n"
+            for n in range(8)
+        )
+        last = "Object s8(String t) throws Exception { return new FileInputStream(t); }"
+        got = self.route("return s0(q);", steps + last)
+        self.assertEqual(got, [("path-traversal", "check", weakness_java_sure.FAR)])
+
+    def test_a_file_that_was_not_read_in_full(self):
+        with mock.patch.object(weakness_java_flow.Flow, "run", autospec=True) as run:
+            real = run.temp_original
+
+            def cut(flow):
+                flow.project.partial("A.java", "too-complex")
+                return real(flow)
+
+            run.side_effect = cut
+            got = self.route("return new FileInputStream(q);")
+        self.assertEqual(got, [("path-traversal", "check", weakness_java_sure.UNREAD)])
+
+    def test_a_library_that_is_not_known(self):
+        for call, certainty in (
+            ("com.other.Text.make(q)", "check"),
+            ("org.apache.commons.lang3.StringUtils.lowerCase(q)", "found"),
+            ("com.other.Text.trim(q)", "found"),
+        ):
+            with self.subTest(call=call):
+                got = self.route(f"return new FileInputStream({call});")
+                self.assertEqual([row[1] for row in got], [certainty])
+
+    def test_an_answer_of_a_model_is_no_echo(self):
+        got = self.route(
+            "String t = org.springframework.ai.chat.client.ChatClient.create(m)"
+            ".prompt(q).call().content();\nr.getWriter().write(t); return null;"
+        )
+        self.assertEqual(got, [])
+
+
+class Pages(unittest.TestCase):
+    def test_another_method_says_what_the_answer_is(self):
+        text = """@RestController class A extends B {
+@GetMapping("/a") void a(@RequestParam String q, HttpServletResponse r) throws Exception {
+  %s send(r, q); } }
+class B { void send(HttpServletResponse r, String t) throws Exception { r.getWriter().write(t); } }"""
+        for said, expected in (
+            ("", ["found"]),
+            ("r.setContentType(MediaType.APPLICATION_JSON_VALUE);", []),
+            ('r.setHeader("Content-Type", "text/plain");', []),
+            ("r.setContentType(Kinds.of(r));", ["check"]),
+        ):
+            with self.subTest(said=said):
+                self.assertEqual([row[1] for row in told(text % said)], expected)
+
+    def test_what_another_site_cannot_send(self):
+        text = """@RestController class A {
+@GetMapping("/a") String a(@RequestHeader("X-Name") String q) { return "Hello " + q; } }"""
+        self.assertEqual(told(text), [])
+
+
+class Hosts(unittest.TestCase):
+    def test_a_fixed_host_with_many_types(self):
+        """What a value was made from does not name the method that is called on it."""
+        text = """@RestController class A { RestTemplate rest; Settings settings;
+@GetMapping("/a") Object a(@RequestParam String path) throws Exception {
+  String base = base();
+  var b = org.springframework.web.util.UriComponentsBuilder.fromUriString(base).path(path);
+  return rest.exchange(b.build(false).toUri(), null, null, byte[].class); }
+String base() { return Optional.ofNullable(settings.find()).map(this::tidy).orElseThrow(); }
+String tidy(String t) { return t.trim(); } }
+interface Settings { String find(); }"""
+        for many in (0, 1, 40):
+            with mock.patch.object(weakness_java_flow, "MANY", many):
+                self.assertEqual(told(text), [])
+
+
+class Randoms(unittest.TestCase):
+    USER = """class Setup { PasswordEncoder encoder; Users users;
+  void run() { String first = %s; users.save(new User("admin", encoder.encode(first))); } }
+"""
+    MAKER = """class %s { static String %s() { Random r = new Random(); String b = "";
+  for (int i = 0; i < 9; i++) b += r.nextInt(10); return b; } }"""
+
+    def test_a_first_password(self):
+        for home, name in (("Texts", "some"), ("Passwords", "random")):
+            with self.subTest(home=home):
+                got = told(self.USER % f"{home}.{name}()" + self.MAKER % (home, name))
+                self.assertEqual(got, [("weak-random", "found", None)])
+
+    def test_a_maker_that_nobody_uses_for_a_password(self):
+        got = told(self.MAKER % ("Passwords", "random"))
+        self.assertEqual([row[:2] for row in got], [("weak-random", "check")])
+        self.assertEqual(told(self.MAKER % ("Texts", "some")), [])
+
+    def test_another_encoder(self):
+        user = self.USER.replace("PasswordEncoder encoder", "Encoder encoder")
+        got = told(user % "Texts.some()" + self.MAKER % ("Texts", "some"))
+        self.assertEqual(got, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
