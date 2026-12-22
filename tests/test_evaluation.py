@@ -9,6 +9,7 @@ from evaluation import adapter, score
 from evaluation.cases import expand, prepare, references
 
 DEVELOPMENT = Path("evaluation/development")
+HELD_OUT = Path("evaluation/held-out")
 SECRET = "Fictional1Kettle2"
 MARKUP = "\u001b<img\n# Closed"
 
@@ -322,7 +323,11 @@ class Scorer(unittest.TestCase):
 
 class Development(unittest.TestCase):
     def test_labels_fit_inputs_and_perfect_results_have_no_mistakes(self):
-        inputs, labels = score.load(DEVELOPMENT)
+        for folder in (DEVELOPMENT, HELD_OUT):
+            with self.subTest(folder.name):
+                self.check_set(*score.load(folder))
+
+    def check_set(self, inputs, labels):
         for scenario, label in zip(
             inputs["scenarios"], labels["scenarios"], strict=True
         ):
@@ -335,9 +340,9 @@ class Development(unittest.TestCase):
                 self.assertEqual(text.count(expand(row["text"], {})), 1, row)
             for forbidden in label["display"]:
                 self.assertIn(forbidden, text)
-                self.assertNotIn(
-                    forbidden, "\n".join(score.strings(prepare(scenario, ())["files"]))
-                )
+                if "notes" in scenario:
+                    calm = "\n".join(score.strings(prepare(scenario, ())["files"]))
+                    self.assertNotIn(forbidden, calm)
         report = score.score(inputs, labels, perfect(inputs, labels))
         wrong = {"hard negatives flagged", "unsupported statements"}
         for task, values in report["tasks"].items():

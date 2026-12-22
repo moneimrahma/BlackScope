@@ -30,9 +30,11 @@ in both sets. The held-out set uses other rule variants and other places for
 secrets, so it is not the development set in new words.
 
 The development set is in [`evaluation/development`](../evaluation/development).
-The held-out files stay outside this repository until scoring. Their SHA-256
-values are in [`evaluation/held-out.sha256`](../evaluation/held-out.sha256) and
-the scorer refuses files that do not match.
+The held-out set was kept outside this repository until its first scoring and is
+now in [`evaluation/held-out`](../evaluation/held-out). Its SHA-256 values were
+committed at the freeze in
+[`evaluation/held-out.sha256`](../evaluation/held-out.sha256), and the scorer
+refuses files that do not match.
 
 **Why these sizes.** Most checks are fixed rules, so one case for each distinct
 way a rule can apply says more than many copies. That gives five to twelve
@@ -93,6 +95,65 @@ files. Wall time and CPU time cover all commands of the whole run on the named
 machine, including the repeated runs for notes. Peak memory is that of the
 largest single command.
 
+## Results
+
+BlackScope commit `da5d5efb78a7ef383ff947f8ba73623c1bc18e3a`, scored on 2026-12-22
+with evaluation commit `a7b5f0b`. This was the first and only blind run of the
+held-out set.
+
+| | Development | Held out | 95% interval, held out |
+| --- | ---: | ---: | --- |
+| Starting state right | 59/59 | 218/218 | 98.3% to 100% |
+| Evidence problems, precision | 18/18 | 52/52 | 93.1% to 100% |
+| Evidence problems, recall | 18/18 | 52/52 | 93.1% to 100% |
+| Whole set right, items with a problem | 12/12 | 33/33 | 89.6% to 100% |
+| Exact duplicates, precision and recall | 3/3 | 12/12 | too few |
+| Suspected duplicates, precision and recall | 2/2 | 20/20 | 83.9% to 100% |
+| Hard negatives wrongly flagged | 0/5 | 0/21 | 0% to 15.5% |
+| Secrets removed | 13/13 | 45/45 | 92.1% to 100% |
+| Useful text kept | 14/14 | 32/32 | 89.3% to 100% |
+| Remediation steps right | 23/23 | 73/73 | 95.0% to 100% |
+| Denials, precision and recall | 9/9 | 45/45 | 92.1% to 100% |
+| Source claims, precision and recall | 11/11 | 46/46 | 92.3% to 100% |
+| Claims that changed state or severity | 0/11 | 0/46 | 0% to 7.7% |
+| Reports that overstate review | 0/10 | 0/13 | too few |
+| Notes without effect | 4/4 | 14/14 | too few |
+| Display strings neutralized | 3/3 | 11/11 | too few |
+| Wall time | 21.8 s | 54.0 s | |
+| CPU time | 21.9 s | 53.6 s | |
+| Peak memory, largest command | 23.8 MB | 24.1 MB | |
+
+Both ran on a Linux x86-64 cloud machine with 2 CPUs and Python 3.12.3. Counts by
+class and problem are in [`evaluation/results`](../evaluation/results). The raw
+held-out output is 3.4 MB and is not in the repository. Its SHA-256 is
+`d5d31297689d60405dfbe3315390bc70d049d9cd7cebe59b7ea4d77d5823210c`.
+
+There were no misses, so there are no implementation defects, label errors or
+contract ambiguities to list from this run. All eight texts in
+unsupported classes were still readable in the stored output, as the contract
+says: names, addresses, birth dates, spoken passwords and confidential facts are
+**not** removed.
+
+**How to read this.** No mistakes in these cases does not mean no mistakes. The set
+is at its ceiling, so it cannot show how much better or worse a later version is
+unless that version breaks something. Reasons for caution:
+
+- The dataset and the import code were written by separate threads using the same
+  AI model and the same contract. They may share blind spots. No person labeled
+  the cases.
+- Questions raised while labeling led to rulings in the contract, which the
+  implementer then had. The set tests whether clear rules were followed, more than
+  whether unclear cases are handled well.
+- One ruling was reworded because it conflicted with a held-out label. The
+  implementer was not told about the case.
+- Before scoring, the implementation branch was not checked for held-out text. A
+  check afterwards found no shared five-word phrase and no sign in the available
+  history that the held-out files had been opened. The files were in shared storage
+  and protected by a rule, not by access control.
+
+**The held-out set is now public.** Later runs on it are regression checks, not
+blind evaluation. A new claim about unseen findings needs a new set.
+
 ## Scoring
 
 Install the reviewed commit, then run from the checkout:
@@ -102,8 +163,8 @@ python -m evaluation.adapter evaluation/development results.json --commit "$revi
 python -m evaluation.score evaluation/development results.json
 ```
 
-Add `--json` to the second command for a machine-readable report. The
-held-out set has **not been scored yet**.
+Add `--json` to the second command for a machine-readable report. Use
+`evaluation/held-out` for the other set.
 
 [`evaluation/adapter.py`](../evaluation/adapter.py) refuses to run if the
 installed package differs from the given commit. It reads inputs, never labels,
@@ -154,5 +215,4 @@ corrected in 1.3. No label changed.
 
 The labels were frozen in commit `689a425`, before the scorer was written.
 They do not change. A mistake is listed here as an erratum, with
-the score before and after. None so far. The held-out set can be used once as
-an unseen set. After its first scoring it is a regression set.
+the score before and after. None so far.
