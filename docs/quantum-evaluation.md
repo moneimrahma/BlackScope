@@ -39,6 +39,7 @@ The development set was run first on the same commit. Nothing was changed after 
 | Inventory entries listed | 18/20 | 31/32 | 84.3% to 99.4% |
 | Hints listed | 7/8 | 15/17 | too few |
 | Look-alikes raised | 0/29 | 0/61 | 0.0% to 5.9% |
+
 Held-out uses found, by language and class:
 
 | | Quantum-vulnerable | Outdated | Both | Post-quantum | Unknown | Missed | Wrong class |
@@ -50,13 +51,13 @@ Held-out uses found, by language and class:
 | Certificates and keys | 12/12 | - | 4/4 | 2/2 | - | 0 | 0 |
 | TLS and SSH settings | 8/8 | 9/9 | 3/3 | 5/5 | - | 0 | 0 |
 
-In both sets some uses are in files with broken syntax that the scan listed as
-skipped. They are not scored: 3 in development and 9 held out.
+In both sets some uses are in files with broken syntax or extreme nesting that the scan
+listed as skipped. They are not scored: 3 in development and 9 held out.
 
 **The 8 uses that were not found with the right class:**
 
 - Three are labels that a later ruling contradicts. The list was frozen before the run.
-- Three are signing or key agreement calls with a key that the project made elsewhere.
+- Three are signing or key agreement calls with a key that the project already made.
   The scan reports the key and its purpose once, not each call. That can be read from
   ruling 9, but they were not on the frozen list, so they stay mistakes without that
   excuse. In one of them the scan reported the call for its old hash only.
@@ -92,7 +93,7 @@ show it.
 The [figures](../evaluation/quantum/results/5c75277-held-out.json) and the
 [converted output](../evaluation/quantum/results/5c75277-held-out-output.json) are in the
 repository. The raw reports are not, because the privacy check refuses BlackScope
-records. A later commit can only be scored as a second run that is no longer blind.
+records. They are kept unchanged outside it. A later commit can only be scored as a second run that is no longer blind.
 
 ## Two sets
 
