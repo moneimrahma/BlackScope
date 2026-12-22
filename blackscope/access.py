@@ -345,9 +345,9 @@ def _worth(facts, operation, level, asked, most):
     clear = named == 2 or telling
     own = clear or bool(PERSONAL.intersection(operation.model.split("_")))
     if operation.kind == READ:
-        if operation.shown or operation.by_name or not (level or telling):
+        if operation.shown or operation.by_name or facts.handed:
             return False
-        if facts.handed and not telling:
+        if not (level or telling):
             return False
         # A page is often behind a check that stands elsewhere.
         if clear:
