@@ -1,10 +1,10 @@
 """Which detectors look at which file. Each file is given to all that want it."""
 
-from . import weakness_code, weakness_names
+from . import weakness_code, weakness_flow, weakness_names
 from .crypto_analysis import MAX_SOURCE
 
 # Every detector stands here. names comes first, and the others can use it.
-DETECTORS = (weakness_names,)
+DETECTORS = (weakness_names, weakness_flow)
 # The module whose routes(project) lists the Routes. It is a detector as well.
 ROUTES = None
 MAX_DATA = 32 * 1024 * 1024
@@ -17,7 +17,8 @@ def choose(path, head):
     code = weakness_code.language(path, head)
     for detector in DETECTORS:
         try:
-            wanted = detector is weakness_names and code or detector.wants(path, head)
+            every = detector in (weakness_names, weakness_flow)
+            wanted = every and code or detector.wants(path, head)
         except Exception:
             wanted = True
         if wanted:
@@ -35,4 +36,5 @@ def largest(path, detectors):
 
 def raw(path, detectors):
     """Lock files are made by a program and still count. Code like that does not."""
-    return not weakness_code.language(path)
+    ending = path[path.rfind(".") :].lower()
+    return not weakness_code.language(path) or ending in weakness_code.MADE
