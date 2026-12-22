@@ -82,7 +82,8 @@ HOST_WHOLE = re.compile(
 WATCHERS = frozenset(
     "node-exporter cadvisor traefik portainer portainer-ce portainer-agent agent watchtower "
     "promtail alloy datadog-agent dozzle autoheal nginx-proxy docker-gen vector fluent-bit "
-    "fluentd filebeat metricbeat telegraf netdata glances docker-socket-proxy".split()
+    "fluentd filebeat metricbeat telegraf netdata glances docker-socket-proxy ofelia diun "
+    "wud".split()
 )
 
 
@@ -380,7 +381,8 @@ def _service(path, service):
             yield _power("powerful-capability", entry, dev)
     for entry in listed(service.get("security_opt")):
         if re.fullmatch(r"(?:seccomp|apparmor)[:=]\s*unconfined", text(entry)):
-            yield Spot("container-guard-off", *_place(entry), FOUND, "hardening")
+            certainty = CHECK if dev else FOUND
+            yield Spot("container-guard-off", *_place(entry), certainty, "hardening")
     for name in ("network_mode", "pid", "ipc"):
         if text(service.get(name)) == "host" and not dev:
             yield Spot("host-namespace", *_place(service.key(name)), CHECK, "hardening")
@@ -402,7 +404,9 @@ def _service(path, service):
         elif kind and not dev:
             yield Spot(kind, *_place(place), CHECK, "shows-internals")
         elif secret_name(name) and real_value(value):
-            yield Spot("secret-in-settings", *_place(place), FOUND, "code-readers")
+            # Tests often start the app with a made-up key.
+            certainty = CHECK if dev else FOUND
+            yield Spot("secret-in-settings", *_place(place), certainty, "code-readers")
     for name in ("command", "entrypoint"):
         for entry in listed(service.get(name)):
             yield from _sandbox(

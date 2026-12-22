@@ -195,6 +195,7 @@ class Database:
     def __init__(self, exposed=("public",), budget=None):
         self.budget = budget or Budget()
         self.closed = {}  # schema to the roles that get nothing from its new tables
+        self.opened = frozenset()  # roles that get rights from every new table
         self.exposed = frozenset(exposed)
         self.tables, self.views, self.buckets = {}, {}, []
         self.schema, self.automatic, self.loops = "public", False, False
@@ -296,12 +297,13 @@ class Database:
             table = self.tables.get(name)
             if table is None or table.dropped:
                 if index < len(parts):
+                    closed = self.closed.get(name.partition(".")[0], frozenset())
                     self.tables[name] = Table(
                         self.at(parts[0]),
                         secured=self.automatic,
                         personal=self._personal(parts),
-                        unread=self.closed.get(name.partition(".")[0], frozenset()),
-                        kept_from=self.closed.get(name.partition(".")[0], frozenset()),
+                        unread=closed - self.opened,
+                        kept_from=closed - self.opened,
                     )
         elif kind == "policy":
             self._policy(parts, index)
@@ -420,9 +422,17 @@ class Database:
         """
         word = next((w for w in parts if w in ("revoke", "grant")), None)
         head = parts[: parts.index(word)] if word else []
-        if "schema" not in head:
+        end = "to" if word == "grant" else "from"
+        if end not in parts:
             return
-        if "for" in head and "postgres" not in head[head.index("for") :]:
+        if not word or "for" in head and "postgres" not in head[head.index("for") :]:
+            return
+        if "schema" not in head:
+            # Rights for all schemas add to those of one schema.
+            named = set(parts[max(i for i, w in enumerate(parts) if w == end) :])
+            roles = VISITORS if "public" in named else VISITORS & named
+            both = self.opened | roles
+            self.opened = both if word == "grant" else self.opened - roles
             return
         names = head[head.index("schema") + 1 :]
         if "for" in names:
