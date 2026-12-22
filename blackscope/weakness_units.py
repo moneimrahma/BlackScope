@@ -989,7 +989,9 @@ class Body:
         base = node.base
         sources = [base] if self.key(base) else self.origins(base, None)
         for source in sources:
-            self.label(source, HOSTED)
+            # entry[4][0] was tested, and entry was made from the address.
+            found = self.key(source)
+            self.label(Name(name=found[0]) if found else source, HOSTED)
 
     def tested(self, number, index, holds):
         return frozenset((("test", self.unit.id, number, index, holds),))

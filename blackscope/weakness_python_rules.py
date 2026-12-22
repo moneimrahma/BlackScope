@@ -511,7 +511,7 @@ RULES = Rules(
             ),
             *("*.get_or_404", "*.first_or_404", "*.objects.filter"),
             "*.query",
-            *("*.connect", "*.cursor"),
+            *("*.connect", "*.cursor", "*.temporary_file_path"),
             "*.commit",
             "print",
             "flask.jsonify",

@@ -394,6 +394,53 @@ class Marked(unittest.TestCase):
         self.check({"shop.py": DJANGO, "util.py": CHECKS})
 
 
+UNSEEN = """import subprocess
+import sqlite3
+from markupsafe import Markup
+
+db = sqlite3.connect("x.db")
+
+
+def serve(model):
+    subprocess.run(["bash", "-c", f"serve start {model}"])
+
+
+def names(keys):
+    db.execute("SELECT a FROM t WHERE id IN ('" + "','".join(keys) + "')")
+
+
+def tree(plans):
+    text = ""
+    for plan in plans:
+        text += f"<li>{plan.name}</li>"
+    return Markup(text)
+
+
+def quiet(count: int, table):
+    db.execute(f"SELECT a FROM t LIMIT {count}")
+    subprocess.run(["serve", "start", table])
+
+
+def one(table):
+    db.execute(f"SELECT a FROM {table}")
+
+
+def both():
+    one("a")
+    one("b")
+"""
+
+
+class Unseen(unittest.TestCase):
+    def test_a_value_whose_origin_is_not_visible_is_a_question(self):
+        entries = scan({"app.py": UNSEEN})["entries"]
+        self.assertEqual({e["certainty"] for e in entries}, {"check"})
+        self.assertEqual(
+            sorted((e["class"], e["line"]) for e in entries),
+            [("command-injection", 9), ("sql-injection", 13), ("xss", 20)],
+        )
+
+
 class Limits(unittest.TestCase):
     def test_values_settle(self):
         result = scan({"store.py": CIRCLE})

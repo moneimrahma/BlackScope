@@ -44,6 +44,23 @@ def replaced(number):
     return give
 
 
+def rejoined(flow, unit, site, receiver, args, named):
+    """urlunsplit(["", "", ...]): scheme and host are fixed, whatever stands behind."""
+    value = args[0][0] if args else {}
+    fixed = {e[0][:1] for e in value if e[1][0] == "const"}
+    free = [e for e in value if e[1][0] in ("input", "param")]
+    for number in ("0", "1"):
+        if (number,) not in fixed or any(
+            e[0][:1] in ((number,), ("*",)) or not e[0] and ("not", number) not in e[5]
+            for e in free
+        ):
+            return None
+    result = {}
+    labels = frozenset(("ssrf", "open-redirect"))
+    flow.through(unit, site, "urlunsplit", None, args, named, labels, result)
+    return result
+
+
 def swapped(flow, unit, site, receiver, args, named):
     """name.replace("/", "_") leaves one part of a path."""
     texts = [constants(value) for value, _ in args[:2]]
@@ -165,6 +182,8 @@ SPECIAL = {
     "re.compile().sub": replaced(0),
     "enumerate": counted,
     "*.replace": swapped,
+    "urllib.parse.urlunsplit": rejoined,
+    "urllib.parse.urlunparse": rejoined,
     "*.get": typed,
     "*.getlist": typed,
     "zip": paired,
