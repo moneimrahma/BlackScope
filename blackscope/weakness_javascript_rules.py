@@ -999,6 +999,8 @@ DROPS = frozenset(
             "react-query.useQuery",
             "@tanstack/react-query.useMutation",
             "ts-pattern.match",
+            "child_process.spawn",
+            "child_process.fork",
         ),
         *(
             "*.length",

@@ -1891,7 +1891,8 @@ class Flow:
         if rules.says:
             labels = labels | rules.says(last)
         kept = rules.passes and last not in rules.passes
-        kept = kept and (site.awaited or "()" in name or name[:1] in "~?")
+        stored = name.startswith(("globalThis.", "global."))  # by the app itself
+        kept = kept and (site.awaited or "()" in name or name[:1] in "~?" or stored)
         before = dict(self.solve(unit, self.object(site)))
         if last == "toString":
             before = self.whole(before)

@@ -952,7 +952,8 @@ ADDRESSED = re.compile(
     r"(?:url|uri|host|ssrf|domain|origin|redirect|private|internal|public|callback)"
 )
 PLACED = re.compile(
-    r"(?i)(?:is|assert|validate|check|ensure|verify|guard).*(?:path|file|inside|within|traversal)"
+    r"(?i)(?:is|assert|validate|check|ensure|verify|guard).*"
+    r"(?:path|file|inside|within|traversal|under|root|contained)"
 )
 
 
@@ -968,7 +969,8 @@ AWAY = frozenset(("ssrf", "open-redirect"))
 
 # What is looked up by a value is there, so the value is one that somebody stored.
 FINDS = re.compile(
-    r"(?i)(?:find|get|load|fetch|look_?up|select|query)"
+    r"(?i)(?:find|look_?up|select|query)(?!.*(?:file|path))."
+    r"|(?:get|load|fetch)"
     r"(?!.*(?:file|path|ur[il]|page|content|html|template|image|asset|doc))."
 )
 
@@ -1003,7 +1005,7 @@ def proves(flow, unit, kind, holds=None):
             return NOTHING
     if not kind:
         return says(name)
-    if holds and FINDS.match(name):
+    if FINDS.match(name) and (holds or kind == "done" and "Throw" in name):
         return frozenset((DOUBT,))
     if ADDRESSED.match(name):
         return NOTHING if anywhere(flow, unit) else AWAY
@@ -1273,9 +1275,7 @@ SECRET = re.compile(
     r"\w*(?:key|code|hash|id|link|string)$|(?<![a-z])(?:code|key)$"
 )
 # Fields that say who somebody is
-PERSON = re.compile(
-    r"(?i)(?:mail|user_?name|login|phone|mobile|nick(?:name)?|handle|user)$"
-)
+PERSON = re.compile(r"(?i)(?:mail|user_?name|login|phone|mobile|nick(?:name)?|handle)$")
 OWNED = re.compile(
     r"(?i)(?:^|[a-z_])_?id$|author|owner|creator|customer|member|sender|receiver"
 )

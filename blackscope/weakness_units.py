@@ -84,6 +84,7 @@ EVERY = "*"
 FILLS = frozenset(
     "append add push extend insert unshift update set setdefault appendleft".split()
 )
+KEYED = frozenset(("insert", "set", "setdefault"))  # the first argument is the place
 NOTHING = frozenset()
 WRITTEN = ("const", "unit", "class", "pattern")
 # Fields of a parsed address, and what a test of them makes safe.
@@ -145,6 +146,10 @@ WRAPS = frozenset("str Path PurePath realpath abspath normpath String".split())
 TEXTUAL = frozenset(
     "toLowerCase toUpperCase trim trimStart trimEnd split startsWith endsWith replace "
     "replaceAll padStart padEnd localeCompare charAt charCodeAt substring normalize".split()
+)
+# Functions that often refuse what they get, although their result is used.
+REFUSES = re.compile(
+    r"(?:assert|ensure|validate|check|verify|require|must|find|get|load|fetch|resolve)[A-Z]"
 )
 # Behind the name of a parameter: what the caller gave, before url = url.strip().
 FIRST = " at first"
@@ -1871,6 +1876,8 @@ class Body:
         if isinstance(node, Awaited):
             self.unit.sites[next(iter(result))[1][2]].awaited = True
         self.handed(node, args, result)
+        if REFUSES.match((dotted(node.func) or "").rpartition(".")[2]):
+            self.returned(node, next(iter(result), None))
         if self.repeats and (same := self.repeated(node)) in self.env:
             return self.env[same]
         if (
@@ -1878,7 +1885,8 @@ class Body:
             and node.func.name in FILLS
             and not self.hashes(node.func.base)
         ):
-            values = [v for v, _ in args] + [*named.values()]
+            put = args[1:] if node.func.name in KEYED and len(args) > 1 else args
+            values = [v for v, _ in put] + [*named.values()]
             if node.func.name in ("extend", "update"):
                 values = [read(v, EVERY) for v in values]
             value = union(*values) if values else NOTHING
@@ -1895,6 +1903,15 @@ class Body:
             places = [int(e[0][0]) for e in base if e[0] and e[0][0].isdecimal()]
             self.nexts[id(node)] = str(max(places) + 1) if places else EVERY
         return self.nexts[id(node)]
+
+    def returned(self, node, result):
+        """const row = findRow(id) ends here, too, if the function refuses the id."""
+        if self.env is None or result is None:
+            return
+        for index, item in enumerate(node.args):
+            if self.key(item):
+                label = "done", self.unit.id, result[1][2], index
+                self.label(item, frozenset((label,)))
 
     def handed(self, node, args, result):
         """fill(box, x): what the function puts into a list or an object made here."""

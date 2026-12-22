@@ -379,6 +379,40 @@ class Express(Flow):
             ("found", "app.js", 10),
         )
 
+    def test_a_look_up_that_refuses(self):
+        self.check(
+            {
+                "a.ts": (
+                    "import fs from 'fs'\nimport { spawn, exec } from 'child_process'\n"
+                    "import express from 'express'\nconst app = express()\n"
+                    "const findKnown = async (id: string) => {\n"
+                    "  const row = (await rows()).find((one) => one.id === id)\n"
+                    "  if (!row) throw new Error('No')\n  return row\n}\n"
+                    "async function loadRow(id: string) { return await findKnown(id) }\n"
+                    "app.post('/a', async (req, res) => {\n"
+                    "  const row = await loadRow(req.body.id)\n"
+                    "  fs.rmSync('/a/' + req.body.id)\n"
+                    "  fs.rmSync('/a/' + req.body.other)\n})\n"
+                    "const running = globalThis.all ?? (globalThis.all = new Map())\n"
+                    "app.post('/b', (req, res) => {\n"
+                    "  const child = spawn('a', ['b', req.body.c])\n"
+                    "  running.set(req.body.id, { child, pid: child.pid })\n"
+                    "  exec(`kill ${running.get(req.body.id).pid}`)\n})\n"
+                )
+            },
+            ("path-traversal", "a.ts", 14),
+        )
+
+    def test_the_key_in_a_map_is_not_its_value(self):
+        self.handler(
+            "const { id, name } = req.body\n"
+            "running.set(id, { pid: start().pid, name })\n"
+            "exec(`kill ${running.get(id).pid}`)\n"
+            "exec(`kill ${running.get(id).name}`)",
+            ("command-injection", 4),
+            head="const { exec } = require('child_process')\nconst running = new Map()",
+        )
+
     def test_patterns_with_a_choice_or_a_length(self):
         self.handler(
             "const { host, disk, any } = req.body\n"
