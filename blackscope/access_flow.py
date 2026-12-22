@@ -105,7 +105,8 @@ DB_SESSION = re.compile(
     r"(?i)(?:get|make|create|use|with|start)?_?(?:db|async|sync|sql|database)?_?session(?:_?(?:maker|local|factory))?|start_?session|session"
 )
 NO_CHECK = re.compile(
-    r"(?i)(?:initialize|session|start_?session|create_?session|destroy_?session|cookie_?session|"
+    r"(?i)(?:.*(?:csrf|xsrf|frame_?guard|throttl|rate_?limit|captcha|turnstile|_?schema|_?input|_?dto).*|"
+    r"initialize|session|start_?session|create_?session|destroy_?session|cookie_?session|"
     r"clerk_?middleware|clerk_?express_?with_?auth|next_?auth|better_?auth|to_?next_?js_?handler|"
     r"to_?node_?handler|create_?auth.*|.*oauth.*(?:scheme|bearer|client).*|o_?auth.*|sign_?(?:in|up|out)|"
     r"log_?(?:in|out)(?:_?user)?|http_?bearer|api_?key_?(?:header|query|cookie)|http_?basic|"
@@ -124,9 +125,10 @@ ALLOWS = re.compile(
     r"contains|has_perm|has_object_permission|check_object_permissions|enforce"
 )
 VERIFIES = re.compile(
-    r"(?i)construct_?event(?:async)?|.*(?:verify|validate|check|valid|compare).*(?:signature|webhook|hmac|"
-    r"request|payload|event|headers?).*|.*signature.*(?:valid|verify|check|match).*|create_?hmac|"
-    r"compare_?digest|timing_?safe_?equal|verify_?header|unwrap|verify_?key|parse_?event|unsign.*|.*unsign"
+    r"(?i)construct_?event(?:async)?|.*(?:verify|validate|check|valid|compare).*(?:signature|"
+    r"webhook|hmac).*|(?:verify|validate)_?(?:request|payload|event|headers?|message)|"
+    r".*signature.*(?:valid|verify|check|match).*|create_?hmac|compare_?digest|"
+    r"timing_?safe_?equal|unwrap|verify_?key|parse_?event|unsign.*|.*unsign"
 )
 STRINGS = frozenset(
     "replace split trim slice substring strip lstrip rstrip lower upper toLowerCase toString "
@@ -152,6 +154,7 @@ ONLY_ROOT = re.compile(
     r"\w*client|session|repo|repository|default|supabase\w*|req|app|locals|state|store|with|\$extends|c|"
     r"payload|server|fastify|instance|datasource|data_?source|globalthis|global|cursor|engine)"
 )
+CLIENT = re.compile(r"(?i)\w*prisma\w*|_?db|database|tx|trx|orm|query|\(\)")
 READS = frozenset(
     "findUnique findUniqueOrThrow findFirst findFirstOrThrow findMany groupBy findOne findById "
     "findByPk findAll findAndCountAll findOneBy findOneOrFail findBy findAndCount "
@@ -250,6 +253,7 @@ class Query:
     marks: frozenset = NOBODY
     by_request: bool = False
     governed: bool = False
+    memory: bool = False
 
 
 @dataclass(slots=True, eq=False)
@@ -301,7 +305,10 @@ REFUSES = re.compile(
     r"unauthori[sz]ed|forbidden|deny"
 )
 ON_REQUEST = ("request", "session")
-FLAGS = ("signed", "role", "secret", "owner", "unsure", "verified", "identified")
+FLAGS = (
+    *("signed", "role", "secret", "owner", "unsure", "verified", "identified"),
+    "proved",
+)
 
 
 class Seen:
@@ -313,6 +320,7 @@ class Seen:
         self.unsure = self.verified = self.identified = False
         self.tokens, self.addresses = {}, {}
         self.refused = False  # something here can end the request
+        self.proved = False  # the signature of a token is checked
         self.placed = {}  # what the server itself put on the request
         self.steps = 0
         self.testing, self.touched = 0, None
@@ -323,7 +331,6 @@ class Seen:
         """Add what was seen somewhere in front of this route."""
         for name in FLAGS:
             setattr(self, name, getattr(self, name) or getattr(other, name))
-        self.queries += other.queries
         self.guards |= other.guards
         self.placed |= other.placed
         self.tokens |= other.tokens
@@ -360,7 +367,7 @@ def merged(values):
     values = [value for value in values if value is not None and value is not EMPTY]
     if len(values) < 2:
         return values[0] if values else EMPTY
-    first = next(
+    first = next((v for v in values if v.kind == "request"), None) or next(
         (v for v in values if v.made or v.query or v.kind or v.table), values[0]
     )
     known = frozenset().union(*map(marks, values))
@@ -379,7 +386,11 @@ def by_request(value, name=None, depth=0):
         return any(by_request(v, k, depth + 1) for k, v in value.table.items())
     if REQ not in marks(value) or USER in marks(value):
         return False
-    return name is None or name.isdigit() or bool(IDS.fullmatch(name.split("__")[-1]))
+    if name is None or name.isdigit():
+        return True
+    name = name.split("__")[-1]
+    # The id of an app that asks for a sign-in is no secret and no record of a person.
+    return bool(IDS.fullmatch(name)) and not re.fullmatch("(?i)client_?id", name)
 
 
 def everything(value, depth=0):
@@ -507,7 +518,9 @@ class Flow:
             spelled = model(name)
             kept = single(words(name)[-1]) if words(name) else ""
             if private(kept) and value.query is None and records(node):
-                value = replace(value, query=Query(spelled, self.place(node, unit)))
+                value = replace(
+                    value, query=Query(spelled, self.place(node, unit), memory=True)
+                )
         if not value.path or value.path[-1] == "()":
             value = replace(value, path=(*value.path, name)[-MAX_PATH:])
         return value
@@ -623,6 +636,8 @@ class Flow:
                 return value
         path = (*base.path, name)[-MAX_PATH:]
         found = marks(base)
+        if name in ("headers", "cookies") and REQ in found and base.query is None:
+            return Value(marks=frozenset((CRED,)), path=path)
         if name in ("query", "objects") and made is None and names_class(base):
             return Value(query=Query(model(base.path[-1]), Place("", 1)), path=path)
         if name in ("env", "environ") or ENV in found:
@@ -821,6 +836,13 @@ class Flow:
         key = self.value(node.key, names) if node.key is not None else EMPTY
         if {ADDR, PEER} & marks(key):
             self.limited("", base, [key], node)
+        if (
+            CRED in marks(key)
+            and base.kind not in ON_REQUEST
+            and CRED not in marks(base)
+        ):
+            # sessions[token] is whoever has that token.
+            return Value(marks=frozenset((USER,)), path=base.path)
         if node.key is None:
             return replace(base, table=None) if base.query or base.marks else EMPTY
         if base.query is not None and base.query.kind is None and base.table is None:
@@ -1159,6 +1181,8 @@ class Flow:
             return Value(marks=frozenset((ENV,)), text=args[0].text if args else None)
         if self.is_check(target, name):
             return self.checked(target, name, args, everyone, node, names)
+        if name in ("get", "find", "lookup") and CRED in known and CRED not in around:
+            return Value(marks=frozenset((USER,)), path=target.path)
         for value in everyone:
             for function in (value, *value.inner):
                 if isinstance(function.made, Function):
@@ -1184,6 +1208,10 @@ class Flow:
         ):
             # Somebody else gets what shows who the visitor is, and may check it.
             self.seen.unsure = True
+        if any(v.kind == "request" for v in everyone):
+            # A library reads something from the request, such as a cookie.
+            if re.search("(?i)cookie|token|header|bearer", name):
+                return Value(marks=frozenset((CRED,)), path=target.path)
         if name in ("cookies", "headers") and not known:
             return Value(marks=frozenset((CRED,)), path=target.path)
         inner = tuple(v for v in everyone if isinstance(v.made, Function))
@@ -1358,6 +1386,7 @@ class Flow:
         else:
             return None
         self.seen.identified = True
+        self.seen.proved |= word is None
         if word:
             self.seen.tokens.setdefault(self.place(node), word)
         return user
@@ -1628,6 +1657,9 @@ class Flow:
     def on_model(self, base, path, name, args, named, node):
         """prisma.note.findMany(...), Note.findById(...), noteRepository.save(...)"""
         spelled = next((p for p in reversed(path) if not ONLY_ROOT.fullmatch(p)), "")
+        if len(path) > 1 and path[-1] in ("session", "event", "app", "store", "state"):
+            if CLIENT.fullmatch(path[-2]):
+                spelled = path[-1]  # prisma.session
         made = isinstance(base.made, Class)
         looks = (
             made

@@ -5,6 +5,7 @@ followed with access_flow, and access.judge says what is missing.
 """
 
 import re
+import time
 import zlib
 from dataclasses import dataclass, field
 
@@ -15,6 +16,7 @@ from .access import (
     FORWARDED,
     READ,
     SHARED,
+    UNSIGNED,
     UPDATE,
     Facts,
     Operation,
@@ -149,7 +151,7 @@ PLACED = frozenset(
 MAX_ROUTES = 5000
 MAX_DEPTH = 40
 MAX_PARENTS = 3
-TOTAL_STEPS = 6_000_000
+SECONDS = 40  # of CPU time for the routes of one project
 
 
 @dataclass(slots=True)
@@ -1624,7 +1626,12 @@ class App:
                 flow.seen.role = True
         elif re.fullmatch("(?i)jwt|express_?jwt|session_?auth", name) and called:
             flow.signed(self.at)
-        elif name and not HARMLESS.fullmatch(name) and value.path[:1] != ("res",):
+        elif (
+            name
+            and not HARMLESS.fullmatch(name)
+            and not NO_CHECK.fullmatch(name)
+            and value.path[:1] != ("res",)
+        ):
             if value.inner or re.search(
                 "(?i)with|guard|check|user|middleware|secure|private|only", name
             ):
@@ -1769,6 +1776,8 @@ class App:
         except (TooLong, RecursionError):
             seen.unsure = True
         for query in (*entry.extra, *seen.queries):
+            if query.memory and query.kind == READ and not query.by_request:
+                continue  # a list in memory is read all the time
             if query.kind in (READ, CREATE, UPDATE, DELETE) and query.model:
                 facts.operations.append(
                     Operation(
@@ -1790,7 +1799,11 @@ class App:
         facts.secret, facts.owner = seen.secret, seen.owner or entry.owner
         facts.unsure = seen.unsure or entry.unsure
         facts.verified, facts.ignored = seen.verified, entry.ignored
-        facts.tokens = [*seen.tokens.items()]
+        facts.tokens = [
+            (place, word)
+            for place, word in seen.tokens.items()
+            if word != UNSIGNED or not seen.proved
+        ]
         facts.addresses = [*seen.addresses.items()]
         facts.guards = [*seen.guards]
         home = self.homes.get(id(entry), (None,))[0]
@@ -1852,14 +1865,14 @@ class App:
 
     def facts(self, is_test=lambda path: False):
         """The Facts of every route, and at the end one for what stands outside."""
+        start = time.process_time()
         self.collect()
-        found, steps = [], 0
+        found = []
         for entry in self.entries:
             facts = self.follow(entry)
             facts.test = is_test(facts.place.path)
             found.append(facts)
-            steps += self.flow.seen.steps
-            if steps > TOTAL_STEPS:
+            if time.process_time() - start > SECONDS:
                 self.stopped = True
                 break
         known = {place for facts in found for place, _ in facts.addresses}

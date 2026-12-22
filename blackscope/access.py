@@ -41,6 +41,7 @@ OFTEN_PUBLIC = frozenset(
     "thread entry setting log contact address application report member chat task todo note "
     "webhook key token policy".split()
 )
+KEPT = frozenset("session token log audit event migration".split())
 # One person's, as soon as people sign in.
 PERSONAL = frozenset(
     "note document doc file attachment upload task todo chat address entry report key "
@@ -253,6 +254,8 @@ def _sign_in(facts, owned, has_sign_in):
     for operation in facts.operations:
         if operation.governed or operation.tied:
             continue
+        if not operation.by_request and KEPT.intersection(operation.model.split("_")):
+            continue  # part of signing in, or of keeping track
         level = private(operation.model, owned)
         if operation.kind == READ:
             # An author is no reason to hide what was written.
@@ -339,12 +342,12 @@ def _role(facts, near, owned):
     admin = "admin" in {*words(facts.pattern), *words(facts.name)}
     if not around and not (admin and (writes or private(operation.model, owned))):
         return None
-    if not writes and not admin and not private(operation.model):
+    if not writes and not private(operation.model):
         return None
     strong = {"user", "account", "role", "permission", "setting", "member", "config"}
     return _result(
         ROLE,
-        FOUND if around and writes else CHECK,
+        FOUND if around and (writes or private(operation.model) == 2) else CHECK,
         HIGH if writes and strong.intersection(operation.model.split("_")) else MEDIUM,
         facts,
         "neighbours-need-role" if around else "admin-without-role",
