@@ -1231,6 +1231,8 @@ def assigned(asked):
                 values.update(flow.some(option.values.items()))
     for target in options(asked.value(0)):
         if isinstance(target, Rows):
+            for name in values:
+                flow.replaced(target.values, name)
             target.values.update(values)
         else:
             for name, (value, place) in values.items():

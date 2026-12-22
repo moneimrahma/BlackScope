@@ -371,9 +371,10 @@ class Reader:
                 if kind:
                     value = Typed(value=value, type=kind)
                 items.append(self.set(target, value, declares=True))
-            elif (
-                target is not None and not each and (kind or not (wide and self.inside))
-            ):
+            elif wide and not each and not kind:
+                # "var x;" changes nothing if the function knows x already.
+                self.widen(Assign(target=target))
+            elif target is not None and not each:
                 value = Typed(type=kind) if kind else None
                 items.append(self.set(target, value, declares=True))
             height = max(height, self.height)
@@ -802,19 +803,29 @@ class Reader:
         return self.type_name(start, self.i)
 
     def type_name(self, i, end):
-        """The name of a type such as A, a.B, A<T> or A | undefined."""
-        what, start = self.what, i
-        node = Name(*self.at(i), what[i]) if is_name(what[i]) else None
-        i += 1
-        while node and i + 1 < end and what[i] == "." and i < start + 12:
-            node = Attr(node.line, node.column, node, what[i + 1])
-            i += 2
-        if i < end and what[i] == "<":
-            i = self.angle_end(i)
-        while i + 1 < end and what[i] == "|" and what[i + 1] in ("undefined", "null"):
-            i += 2
-        name = what[start] if isinstance(node, Name) else ""
-        return node if node and i >= end and not name[:1].islower() else None
+        """The names in a type such as A, a.B, A<T> or A | B | undefined."""
+        what, found = self.what, []
+        i += what[i] == "|"
+        while i < end and len(found) < 10:
+            if not is_name(what[i]) and what[i] != STRING:
+                return None
+            start, node = i, Name(*self.at(i), what[i])
+            i += 1
+            while i + 1 < end and what[i] == "." and i < start + 12:
+                node = Attr(node.line, node.column, node, what[i + 1])
+                i += 2
+            if i < end and what[i] == "<":
+                i = self.angle_end(i)
+            if isinstance(node, Attr) or not what[start][:1].islower():
+                found += [node] if what[start] != STRING else []
+            while i + 1 < end and what[i] == "[" and self.match.get(i) == i + 1:
+                found, i = [], i + 2
+            if i < end and what[i] != "|":
+                return None
+            i += 1
+        if len(found) < 2:
+            return found[0] if found and i > end else None
+        return Either(items=found) if i > end else None
 
     # Expressions
 

@@ -485,10 +485,13 @@ FOUND = (
         }
         { let hidden = "md5"; }
         c.createHash(hidden);
+        if (ready) { var late; late = require("crypto"); }
+        late.createHash("sha1");
         """,
         "3 MD5 O unknown",
         "7 MD4 O unknown",
         "10 unknown ? unknown",
+        "12 SHA-1 O unknown",
     ),
     (
         "Object.assign changes its target",
@@ -551,6 +554,8 @@ FOUND = (
         load().sign(text);
         const read = (): crypto.ECDH => cache.get("b");
         read().computeSecret(theirs);
+        const either = (one: NodeRSA | crypto.ECDH | null) => one.sign(text) || one.computeSecret(theirs);
+        const several = (keys: NodeRSA[], one: string | NodeRSA) => one.encrypt(keys);
         """,
         "8 RSA Q signature",
         "9 RSA Q key-exchange-or-encryption",
@@ -561,6 +566,9 @@ FOUND = (
         "16 ECDSA Q signature",
         "19 RSA Q signature",
         "21 ECDH Q key-exchange-or-encryption",
+        "22 RSA Q signature",
+        "22 ECDH Q key-exchange-or-encryption",
+        "23 RSA Q key-exchange-or-encryption",
     ),
     (
         "code between other syntax",
@@ -788,6 +796,10 @@ NOTHING = (
         const game = { minVersion: "1.0", ciphers: ["rot13"], maxVersion: 1 };
         app.minVersion = "1.1"; puzzle.ciphers = "RSA"; plot.ecdhCurve = "smooth";
         const safe = { minVersion: "TLSv1.2" };
+        const raised = { minVersion: "TLSv1", maxVersion: "TLSv1.1" };
+        raised.minVersion = "TLSv1.2";
+        Object.assign(raised, { maxVersion: "TLSv1.3" });
+        const last = { minVersion: "TLSv1", ...safe };
         """,
     ),
     (
