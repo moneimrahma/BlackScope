@@ -187,9 +187,9 @@ def operate(asked, value, purpose, *, algorithm=None, hashed=(), note=None, plac
     """
     keys = [key for key in keys_in(value) if key.algorithm]
     weak = next((name for name in hashed if name in WEAK_HASHES), None)
-    if any(key.uses for key in keys):
-        for key in keys:
-            used_for(key, purpose)
+    for key in keys:
+        used_for(key, purpose)
+    if asked.near(*keys):
         if weak:
             asked.report(weak, purpose, place=place)
         return None
@@ -401,7 +401,7 @@ def finish_signature(asked):
     if not known and not algorithm:
         return
     for use in owner.uses:
-        use.absorbed = True
+        asked.absorb(use, True)
     asked.api, hashed, place = owner.data[INSIDE]
     operate(
         asked,
@@ -474,7 +474,7 @@ def loaded(name):
 
 def nothing(asked):
     """A use of the library that says nothing about an algorithm."""
-    asked.flow.reached.add(asked.api)
+    asked.flow.reach(asked.api)
 
 
 def built_in(asked):
@@ -574,9 +574,9 @@ def web_use(purpose, algorithm_index, key_index):
         found = web_algorithm(asked, value)
         keys = [k for k in keys_in(asked.value(key_index)) if k.algorithm and k.uses]
         hashed = hashes(asked, row(value, "hash")[0])
-        if keys:
-            for key in keys:
-                used_for(key, purpose)
+        for key in keys:
+            used_for(key, purpose)
+        if asked.near(*keys):
             weak = [name for name in hashed if name in WEAK_HASHES]
             if weak and purpose == SIGNATURE:
                 asked.report(weak[0], SIGNATURE)
@@ -852,9 +852,9 @@ def token(
         if key is not None and value is None and shared(asked, asked.value(key)):
             asked.report("AES" if purpose == EXCHANGE else "HMAC")
             return Thing(kind) if kind else None
-        if any(k.uses and k.algorithm for k in keys):
-            for each in keys:
-                used_for(each, purpose)
+        for each in keys:
+            used_for(each, purpose)
+        if asked.near(*(k for k in keys if k.algorithm)):
             return Thing(kind) if kind else None
         if not found:
             if value is None and not hidden and default:
@@ -923,7 +923,7 @@ def finish_token(purpose):
             used_for(key, purpose)
             for use in owner.uses if isinstance(owner, Thing) else ():
                 if use.algorithm in (key.algorithm, UNKNOWN) or key.algorithm == "EC":
-                    use.absorbed = True
+                    asked.absorb(use, True)
 
     return rule
 
@@ -1165,7 +1165,9 @@ def module(asked):
     if not texts:
         return None
     asked.flow.required(texts[0], asked.node)
-    return Ref(RULES.proper(texts[0]))
+    linker = asked.flow.linker
+    found = linker.required(asked.flow, texts[0], asked.node) if linker else None
+    return Ref(RULES.proper(texts[0])) if found is None else found
 
 
 def first(asked):
@@ -2151,6 +2153,11 @@ class JavaScriptRules(Rules):
 RULES = JavaScriptRules(
     calls=CALLS,
     names=NAMES,
+    grows={
+        "push": (0, False, False),
+        "unshift": (0, True, False),
+        "splice": (2, True, False),
+    },
     bare={
         name: Named(algorithm)
         for name, algorithm in {**HASH_PACKAGES, **NOBLE_HASH}.items()

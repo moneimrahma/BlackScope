@@ -62,6 +62,10 @@ class Use:
     absorbed: bool = False
     purposes: set = field(default_factory=set)
     possible: dict = field(default_factory=dict)
+    # The call that passed the name of the algorithm to a function, if one did.
+    caller: object = None
+    # The numbers of the files whose calls showed this use, if several are followed.
+    sites: set = field(default_factory=set)
 
     def settled(self):
         """The purpose, if the algorithm, the call or a later call shows one.
@@ -114,3 +118,9 @@ class Analysis:
     uses: list = field(default_factory=list)
     hints: list = field(default_factory=list)
     problem: str | None = None
+    # What other files need to know about this one, see crypto_project.
+    outline: object = None
+    # The lines of calls that need a value which other files may decide.
+    wanting: tuple = ()
+    # The names of the module that hold something of a library, see Flow.carried.
+    carried: dict = field(default_factory=dict)
