@@ -297,6 +297,8 @@ def add(found, key, trail):
     """Keep the shortest way for each entry."""
     known = found.get(key)
     if known is None:
+        if key[5] and fewer(found, key):
+            return
         most = MAX_VALUE if key[1][0] in ("input", "param") else MAX_KNOWN
         if len(found) >= most:
             # Room for input is worth more than one more thing a value can be. The
@@ -306,6 +308,12 @@ def add(found, key, trail):
         found[key] = trail
     elif len(trail) < len(known):
         found[key] = trail
+
+
+def fewer(found, key):
+    """Whether the same is there already with fewer checks. It can do all this can."""
+    same, clean = key[:5], key[5]
+    return any(k[5] < clean and k[:5] == same for k in found)
 
 
 def bundled(path, found):
@@ -410,7 +418,7 @@ class Flow:
             done = self.settle(rest)
         else:
             for path in sorted({unit[0] for unit in rest}):
-                self.project.partial(path, "too-complex")
+                self.partial(path, "too-complex")
         self.limit, self.aside = SECONDS, set()
         if done and ASKS_UNSEEN:
             self.reporters |= {entry[0].id for entry in self.unclear()}
@@ -446,7 +454,8 @@ class Flow:
         """One question for each stored value, check or library that is not known."""
         kept, same = [], defaultdict(list)
         for one in found:
-            (same[one.rule, one.subject] if one.subject else kept).append(one)
+            key = one.rule, one.subject, one.question
+            (same[key] if one.subject else kept).append(one)
         for entries in same.values():
             first = min(entries, key=lambda e: (len(e.steps), e.path, e.line, e.column))
             more = len({(e.path, e.line) for e in entries}) - 1
@@ -1230,7 +1239,7 @@ class Flow:
         known = facts.classes.get(target.name) if facts else None
         self.models = self.models + 1 if depth else 0
         if self.models > MAX_SHAPED:
-            self.project.partial(unit.id[0], "too-complex")
+            self.partial(unit.id[0], "too-complex")
             return value
         if depth > 8 or facts is None:
             return value
@@ -1655,7 +1664,7 @@ class Flow:
                 made[own] = None
             waiting += self.inherit(one)
         if waiting:
-            self.project.partial(kind[0], "too-complex")
+            self.partial(kind[0], "too-complex")
         return [*made]
 
     def inherit(self, kind):
