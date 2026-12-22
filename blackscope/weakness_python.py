@@ -555,7 +555,7 @@ def decoded(labels):
             known = "*" in clean or WORKED_OUT in clean
             if "path-traversal" in clean & labels and not known:
                 # Perhaps by a pattern without %, and then nothing is left to decode.
-                some |= {UNSURE + "unquote"}
+                some |= {doubted(UNSURE, "unquote")}
             found[(), base, path, False, lead, frozenset(some)] = trail
         return found or None
 

@@ -355,11 +355,28 @@ def add(found, key, trail):
         if len(found) >= most:
             # Room for input is worth more than one more thing a value can be. The
             # fields of an object do not take the room of what the value itself can be.
-            if key[0] or sum(not at for at, *_ in found) >= most:
+            if key[0]:
+                return
+            kept = type(found) is Value
+            if kept and found.full >= most:
+                return
+            plain = sum(not at for at, *_ in found)
+            if plain >= most:
+                if kept:
+                    found.full = plain
                 return
         found[key] = trail
     elif len(trail) < len(known):
         found[key] = trail
+
+
+class Value(dict):
+    """What a value can be, while it is worked out. Nothing is taken out of it."""
+
+    __slots__ = ("full",)
+
+    def __init__(self):
+        self.full = 0  # entries that are no fields, once there is no room for more
 
 
 class Table(dict):
@@ -1293,7 +1310,7 @@ class Flow:
 
     def solve(self, unit, value, depth=0):
         """{entry: trail} with calls, variables and names replaced by what they are."""
-        found = {}
+        found = Value()
         if depth > MAX_DEPTH:
             self.short = True
             return found
@@ -1320,7 +1337,7 @@ class Flow:
         # The results of this unit can still grow. Everything else stays as it is.
         if self.open:
             # A variable for several units notes what it depends on.
-            found = {}
+            found = Value()
             self.read_base(unit, base, path, depth, found)
             return found
         if base[0] == "call" and base[1] == self.unit:
@@ -1343,7 +1360,7 @@ class Flow:
             self.short = True
             return dict(self.partly[key])
         first, before, self.short = not self.partly, self.short, False
-        self.partly[key] = found = {}
+        self.partly[key] = found = Value()
         outside = self.trace, self.since
         self.trace, self.since = set(), self.clock
         try:
@@ -2110,6 +2127,9 @@ class Flow:
             self.look(looked, "handler", partial(self.handler, unit, rules))
         for _ in range(2 if unit.again else 1):
             for number, site in enumerate(unit.sites):
+                if number % 16 == 15 and self.spent():
+                    self.partial(unit.id[0], "too-complex")
+                    return
                 if self.stale(looked, number):
                     make = partial(self.call, unit, number, site, rules)
                     self.look(looked, number, make)
@@ -2201,7 +2221,7 @@ class Flow:
             return
         args = [(self.solve(unit, value), spread) for value, spread in site.args]
         named = {name: self.solve(unit, value) for name, value in site.named.items()}
-        result = {}
+        result = Value()
         for target, receiver in self.targets(unit, site):
             if target[0] == "unit":
                 known = self.callers[target[1]]
@@ -2487,7 +2507,7 @@ class Flow:
         base = item[1]
         if base[0] != "param" or base[1] != target:
             return {item: ()}
-        found = {}
+        found = Value()
         for inner, trail in bound.get(base[2], {}).items():
             for one, way in self.opened(item, inner):
                 for last in self.normal_name(one):
@@ -2550,7 +2570,7 @@ class Flow:
         own = None if unknown else rules.kinds.get(name + "()", name + "()")
         if own and own.count("()") > MAX_CHAIN and own not in rules.kinds.values():
             own = None  # x.a().b().c() would get longer with every turn
-        result = {}
+        result = Value()
         if own:
             base = self.source(rules, own, unit)
             trail = ()
