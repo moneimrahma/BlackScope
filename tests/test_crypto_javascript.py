@@ -1265,17 +1265,19 @@ class Details(unittest.TestCase):
         self.assertEqual([e["algorithm"] for e in entries], ["SHA-2"])
 
     def test_the_fields_of_two_possible_objects_do_not_mix(self):
-        entries, _, _ = scan(
-            """
-            crypto.subtle.generateKey(ready
-              ? { name: "RSASSA-PKCS1-v1_5", modulusLength: 3072, hash: "SHA-256" }
-              : { name: "ECDSA", namedCurve: "P-256", hash: "SHA-1" }, true, ["sign"]);
-            """,
-            "src/app.ts",
-        )
-        found = {e["algorithm"]: e["parameters"] for e in entries}
-        self.assertEqual(found["RSA"].get("key_bits"), 3072)
-        self.assertNotEqual(found["RSA"].get("signature_hash"), "SHA-1")
+        keys = """ready
+          ? { name: "RSASSA-PKCS1-v1_5", modulusLength: 3072, hash: "SHA-256" }
+          : { name: "ECDSA", namedCurve: "P-256", hash: "SHA-1" }"""
+        by = 'old ? { name: "RSA-OAEP" } : { name: "AES-KW" }'
+        for code in (
+            f'crypto.subtle.generateKey({keys}, true, ["sign"]);',
+            f'crypto.subtle.unwrapKey("raw", data, key, {by}, {keys}, true, ["sign"]);',
+        ):
+            with self.subTest(code[:24]):
+                entries, _, _ = scan(code, "src/app.ts")
+                found = {e["algorithm"]: e["parameters"] for e in entries}
+                self.assertEqual(found["RSA"].get("key_bits"), 3072)
+                self.assertNotEqual(found["RSA"].get("signature_hash"), "SHA-1")
 
     def test_a_setting_that_came_through_a_call_keeps_its_place(self):
         code = """

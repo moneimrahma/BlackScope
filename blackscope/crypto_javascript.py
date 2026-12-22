@@ -98,9 +98,9 @@ class JavaScriptFlow(Flow):
                 )
         return [use for use in self.uses.values() if not use.absorbed]
 
-    def report(self, api, named, place, *, picked=False):
+    def report(self, api, named, place, **more):
         """One call can get several option objects. The weakest size and hash count."""
-        use = super().report(api, named, place, picked=picked)
+        use = super().report(api, named, place, **more)
         if use.algorithm == named.algorithm:
             size, known = (
                 p.get("key_bits") for p in (named.parameters, use.parameters)
@@ -169,33 +169,25 @@ class JavaScriptFlow(Flow):
 
     def _passed(self, args, named):
         """Look at each of several option objects alone, so that they do not mix."""
-        self.unsure = self.unsure or any(self.mixed) and self.foreign(args)
         found = super()._passed(args, named)
         if self.whole:
             return found
         return [(call, one, rest) for call, a, rest in found for one in self.alone(a)]
 
-    def foreign(self, args):
-        """Whether an options object has a value of some object nobody knows."""
-        rows = [o for value in args for o in options(value) if isinstance(o, Rows)]
-        self.steps += sum(len(option.values) for option in rows)
-        return any(
-            isinstance(choice, Lit) and any(id(choice) in found for found in self.mixed)
-            for option in rows
-            for value, _ in option.values.values()
-            if isinstance(value, Many)
-            for choice in value.options
-        )
-
     def alone(self, args):
+        found = [args]
         for index, value in enumerate(args):
             rows = [o for o in options(value) if isinstance(o, Rows)]
-            if 1 < len(rows) <= MAX_APART:
-                self.steps += len(rows) * len(args)
+            if len(rows) > 1 and len(rows) * len(found) <= MAX_APART:
                 rest = merged(*(o for o in options(value) if not isinstance(o, Rows)))
                 each = rows if rest is None else [*rows, rest]
-                return [[*args[:index], one, *args[index + 1 :]] for one in each]
-        return [args]
+                self.steps += len(each) * len(found) * len(args)
+                found = [
+                    [*some[:index], one, *some[index + 1 :]]
+                    for some in found
+                    for one in each
+                ]
+        return found
 
     def _library(self, function, node, args, named, places):
         # The first object of Object.assign changes, whichever it is.
