@@ -80,8 +80,11 @@ have the level `note` and rule names that end in `/check`.
 ## Speed and limits
 
 Files are read by several processes: as many as there are free processors, at most 8, and
-fewer if little memory is free. `--jobs NUMBER` sets it. The number changes the time, not the
-result. Ctrl-C ends all of them.
+fewer if little memory is free. `--jobs NUMBER` sets it. Ctrl-C ends all of them.
+
+The same code gives the same result, with any number of processes, as long as no part meets a
+time limit. On very large projects some do. What they still finish depends on the speed of the
+computer, so two runs can then differ in a few results.
 
 | Limit | Value |
 | --- | --- |
