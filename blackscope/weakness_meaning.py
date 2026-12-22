@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, replace
 from . import weakness_models as models
 
 MAX_CALLS = 7  # functions of the project inside each other
-MAX_STEPS = 4_000_000  # for the whole project
+MAX_STEPS = 40_000_000  # for the whole project
 MAX_EACH = 40_000  # for one function and all that it calls
 EACH_SECONDS = 10  # for the same, where single steps are slow
 MAX_PARTS = 60
@@ -80,6 +80,7 @@ SAME = frozenset(
     "clone cast refresh reload fresh".split()
 )
 READS_BODY = frozenset(("json", "formData", "form", "text", "parseBody"))
+CONNECTION = re.compile(r"_*(?:db|database|conn|connection|cur|cursor|pool|engine)")
 PATH_WRITES = frozenset(("write_bytes", "write_text", "open"))
 # In JavaScript, req.data is the job of a queue or the answer of another server.
 PYTHON_ONLY = frozenset(
@@ -415,6 +416,7 @@ class Reader:
         self.end = time.process_time() + EACH_SECONDS
         self.results, self.stopped = {}, 0  # of functions, and how many were cut off
         self.modules, self.running = {}, set()
+        self.g, self.g_records = None, {}  # what Flask keeps for one request
         self.signs = {}  # {(id of a value, depth): (the value, its sign)}
         self.classes = {}
         self.declared, self.held = declared or {}, held or {}
@@ -422,16 +424,17 @@ class Reader:
             for name, kind in found.classes.items():
                 self.classes.setdefault(name, []).append(Cls(path, kind))
         self.touched = set()  # places of a body from which a password is read
+        self.proves = None  # tells whether a test leaves only people with rights
         self.signed = set()  # functions that use the signed-in user
         self.resolved = {}
         self.entries = {}  # with the object and the frame, so that no id is used again
 
-    def fresh(self):
+    def fresh(self, each=MAX_EACH):
         """Begin with a new function, which gets its own share of the steps."""
         self.entries.clear()
         self.signs.clear()
         self.cut = self.steps >= MAX_STEPS
-        self.until = min(self.steps + MAX_EACH, MAX_STEPS)
+        self.until = min(self.steps + each, MAX_STEPS)
         self.end = time.process_time() + EACH_SECONDS
 
     def spent(self):
@@ -537,6 +540,13 @@ class Reader:
         if not self.cut:
             frame.cache[key] = value, found
         return found
+
+    def _when(self, value, frame):
+        """What only somebody with a right puts into an object."""
+        for test, holds in value[2]:
+            if self.proves is not None and self.proves(self.read(test, frame), holds):
+                return Lib("chosen by somebody with a right")
+        return self.read(value[1], frame)
 
     def _name(self, value, frame):
         return self.named(frame.file, value[1], value[2])
@@ -689,7 +699,7 @@ class Reader:
         return Of(base, "[]") if base is not None else None
 
     def attr(self, base, name, line, frame):
-        if base is None:
+        if base is None or isinstance(base, Lit) and base.value is None:
             return None
         if isinstance(base, Many):
             if base.kind == "mix":
@@ -772,7 +782,7 @@ class Reader:
         if name == "length" or not base.allows(name) and name not in COPIES:
             return None
         if models.protects(name) == models.SECRET:
-            self.touched.add((base.file, base.line))
+            self.touched.add((base.file, base.line, base.label))
         return replace(
             base,
             base=base,
@@ -855,11 +865,38 @@ class Reader:
                 return In(kind.get(name, "cookie"), frame.file, line)
         if base.name == "trpc.ctx" and name in ("session", "user", "auth", "userId"):
             return Session(name)
-        if base.name in ("flask_login.current_user", "flask.session", "flask.g"):
+        if base.name == "flask.g":
+            if CONNECTION.fullmatch(name):
+                return Of(base, name, line)
+            return self.in_g(name)
+        if base.name in ("flask_login.current_user", "flask.session"):
             return Session(name)
         if base.name == "flask_login.current_user" or base.name == "flask.current_user":
             return Session(name)
         return Lib(full)
+
+    def in_g(self, name):
+        """What g.name = ... keeps for one request: often the record of who signed in."""
+        if self.g is None:
+            self.g = {}
+            for path, values in self.values.items():
+                for body in values.bodies:
+                    for does in body.does:
+                        if does.kind == "set" and does.name and does.value:
+                            kept = self.read(does.value, self.module(path))
+                            if isinstance(kept, Lib) and kept.name == "flask.g":
+                                self.g.setdefault(does.name, []).append((path, does))
+        if name not in self.g_records:
+            self.g_records[name] = None  # g.a = g.a or ...
+            some = (
+                one(self.read(does.new, Frame(path)), Rec)
+                for path, does in self.g.get(name, ())[:8]
+            )
+            self.g_records[name] = next((rec for rec in some if rec), None)
+        rec = self.g_records[name]
+        if rec is None:
+            return Session(name)
+        return Session("", rec) if models.person(rec.model) else rec
 
     def member(self, base, name, line, frame):
         """A method, or a field that the class gives to its objects."""
@@ -991,7 +1028,11 @@ class Reader:
         self.running.add(key)
         self.depth += 1
         try:
-            found = [self.read(d.value, frame) for d in body.does if d.kind == "return"]
+            found = [
+                self.read(d.value, frame)
+                for d in body.does
+                if d.kind == "return" and not nothing(d.value, d.guards)
+            ]
         finally:
             self.running.discard(key)
             self.depth -= 1
@@ -1198,6 +1239,8 @@ class Reader:
                 return self.item(base)
             if name in SAME or name == "concat":
                 return base
+        if name == "slice" and isinstance(base, (Lib, FieldOf, Session)):
+            return Of(plain, "part")  # key.slice(0, 4) does not give the key away.
         if isinstance(base, Obj) and name in SAME:
             return base
         found = self.database(plain, file, line)
@@ -1734,6 +1777,8 @@ class Reader:
             if name in GIVES_RECORD
             else None
         )
+        if name == "save" and holds_record(data):
+            record = data  # save(user) gives back what was loaded, and not more.
         return record, write
 
     def queried(self, root, parts, file, line):
@@ -1826,7 +1871,10 @@ class Reader:
                     name in ("insert", "upsert", "update", "insertOne", "updateOne")
                     and args
                 ):
-                    data = args[1] if name == "updateOne" and len(args) > 1 else args[0]
+                    # update(id, {...}) of PocketBase and update(filter, {...}) of MongoDB
+                    second = name == "updateOne" or step == "collection"
+                    second = second and name.startswith("update") and len(args) > 1
+                    data = args[1] if second else args[0]
                     op = "update" if name.startswith("update") else "create"
                     api = ("supabase." if supabase else "database.") + name
                     if after[-1][0] == name:
@@ -1995,6 +2043,18 @@ class Reader:
             find(found["table"]), (Obj(tuple(pairs)),), op, "sql." + op, line, file
         )
         return None, write
+
+
+def nothing(value, guards):
+    """Whether a value is known to be empty: if (!found) return found"""
+    for test, holds in guards:
+        while test and test[0] == "mix" and len(test[1]) == 1:
+            test = test[1][0]
+        while test and test[0] == "test" and test[1] == "not":
+            test, holds = test[2][0], not holds
+        if test and test == value and not holds:
+            return True
+    return False
 
 
 INSERTED = re.compile("\x01([0-9]+)\x01")

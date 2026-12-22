@@ -11,6 +11,7 @@ from blackscope import (
     weakness_registry,
     weakness_rules,
     weakness_scan,
+    weakness_units,
 )
 from blackscope.crypto_flow import Assign, Const, Function, Group, Name, Return
 from blackscope.weakness_code import Aimed, Code, Results
@@ -219,6 +220,17 @@ class Unsure(unittest.TestCase):
             with self.subTest(call):
                 entries = self.certainty(f"return open({call}).read()", head)
                 self.assertEqual([kind for kind, _ in entries], [expected])
+
+    def test_labels_leave_room_for_other_input(self):
+        entry, known = weakness_units.entry, {}
+        body, query = ("input", "body", "", ""), ("input", "query", "", "")
+        weakness_flow.add(known, entry(body), ())
+        for number in range(weakness_flow.MAX_VALUE * 2):
+            checked = entry(body, clean=frozenset((f"unsure {number}",)))
+            weakness_flow.add(known, checked, ())
+        weakness_flow.add(known, entry(query), ())
+        self.assertEqual({key[1] for key in known}, {body, query})
+        self.assertEqual(len(known), 2)
 
     def test_one_question_for_each_function(self):
         body = "address_ok(u)\n" + "\n".join(

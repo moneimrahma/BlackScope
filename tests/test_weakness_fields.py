@@ -1632,7 +1632,7 @@ class Django(Case):
                 return JsonResponse({"all": list(Member.objects.values())})
             """,
             (DECIDES, "found", 12),
-            (DECIDES, "found", 18),
+            (DECIDES, "check", 18),
             (EXPOSED, "found", 23),
         )
 
@@ -2421,13 +2421,17 @@ export async function GET(request, { params }) {
         self.assertLessEqual({("app/route.ts", 6), ("app/a/route.ts", 6)}, places)
 
     def test_trpc_that_only_counts_who_is_signed_in(self):
-        for before, certainty in (
-            ("if (ctx.user) count(ctx.user);", "found"),
-            ("if (!ctx.user) throw new Error();", "check"),
-            ("if (!ctx.session || !ctx.user) throw new Error();", "check"),
-            ("if (ctx.user === null) throw new Error();", "check"),
-            ('if (ctx.user?.role !== "member") throw new Error();', "check"),
-            ('if (ctx.user?.role === "guest") throw new Error();', "found"),
+        for before, expected in (
+            ("if (ctx.user) count(ctx.user);", ((EXPOSED, "check", 11),)),
+            ("if (!ctx.user) throw new Error();", ()),
+            ("if (!ctx.session || !ctx.user) throw new Error();", ()),
+            ("if (ctx.user === null) throw new Error();", ()),
+            ('if (ctx.user?.role !== "member") throw new Error();', ()),
+            (
+                'if (ctx.user?.role === "guest") throw new Error();',
+                ((EXPOSED, "check", 11),),
+            ),
+            ('if (ctx.mode !== "auth") throw new Error();', ((EXPOSED, "check", 11),)),
         ):
             with self.subTest(before):
                 self.found(
@@ -2444,11 +2448,11 @@ export async function GET(request, { params }) {
                     export const harbours = t.router({{
                       all: some.query(async () => {{
                         const rows = await db.harbour.findMany();
-                        return rows;
+                        return {{ password: rows[0].password }};
                       }}),
                     }});
                     """,
-                    (EXPOSED, certainty, 11),
+                    *expected,
                 )
 
     def test_trpc_that_asks_for_a_sign_in(self):
@@ -2478,6 +2482,66 @@ export async function GET(request, { params }) {
         )
 
 
+class Logs(Case):
+    HELPER = """
+    export async function quietly(what: string, id: string, work: () => Promise<void>) {
+      try {
+        await work();
+      } catch (e) {
+        console.error("Not sent", what, id, e instanceof Error ? e.message : "unknown");
+      }
+    }
+    """
+
+    def test_helper_that_logs_an_id_and_the_text_of_an_error(self):
+        text = """
+        "use server";
+        import { hash } from "bcryptjs";
+        import { db } from "../lib/db";
+        import { quietly } from "../lib/quietly";
+        export async function change(personId: string, form: FormData) {
+          const passwordHash = await hash(form.get("password"), 12);
+          const person = await db.user.update({ where: { id: personId }, data: { passwordHash } });
+          await quietly("mail", personId, async () => {
+            await fetch("https://mail.example", { body: JSON.stringify(person.email) });
+          });
+        }
+        """
+        self.found({**NEXT, "lib/quietly.ts": self.HELPER}, "app/actions.ts", text)
+
+    def test_what_is_logged(self):
+        text = """
+        import { db } from "../lib/db";
+        import { note } from "../lib/note";
+        export async function POST(request) {
+          const body = await request.json();
+          const user = await db.user.findUnique({ where: { email: body.email } });
+          if (!check(body.password, user.passwordHash)) return new Response(null);
+          WRITES;
+          return new Response(null);
+        }
+        """
+        note = "export function note(what) { console.log(what); }\n"
+        for writes, expected in (
+            ("console.log(body)", ((EXPOSED, "found", 7),)),
+            ("console.log(body.password)", ((EXPOSED, "found", 7),)),
+            ("console.log(user)", ((EXPOSED, "found", 7),)),
+            ("console.log(user.passwordHash)", ((EXPOSED, "found", 7),)),
+            ("console.log(body.refreshToken)", ((EXPOSED, "check", 7),)),
+            ("console.log(user.passwordHash.slice(0, 3))", ()),
+            ("console.log(user.id, body.email)", ()),
+            ("note(user)", ((EXPOSED, "check", 1),)),
+            ("note(user.id)", ()),
+        ):
+            with self.subTest(writes):
+                self.found(
+                    {**NEXT, "lib/note.ts": note},
+                    "app/route.ts",
+                    text.replace("WRITES", writes),
+                    *expected,
+                )
+
+
 class Robust(Case):
     APP = """
     const app = require("express")();
@@ -2502,6 +2566,24 @@ class Robust(Case):
             """,
             (DECIDES, "found", 4),
         )
+
+    def test_function_with_much_to_follow_gets_a_second_turn(self):
+        calls = "".join(
+            f"  use({{ a: {i}, b: [x, {i}] }}, y.z[{i}]);\n" for i in range(90)
+        )
+        text = f"""
+const app = require("express")();
+const User = require("./models/user");
+app.post("/users", async (req, res) => {{
+  const x = req.body.x, y = req.query;
+{calls}  await User.create(req.body);
+}});
+"""
+        base = {"models/user.js": MONGOOSE_USER}
+        with mock.patch.object(weakness_fields, "MAX_EACH", 200):
+            result = scan({**base, "app.js": text})
+        self.assertTrue(result["complete"], result["skipped"])
+        self.assertEqual([e["class"] for e in result["entries"]], [DECIDES])
 
     def test_entry_with_an_empty_name(self):
         old = "function P() { this.kept = []; this.kept[''] = { a: 1 }; this.kept['*'] = 1; }\n"
@@ -2541,7 +2623,7 @@ class Robust(Case):
               res.sendStatus(204);
             });
             """,
-            (DECIDES, "found", 9),
+            (DECIDES, "check", 9),
         )
 
     def test_a_function_that_cannot_be_read_costs_only_its_file(self):
@@ -2559,6 +2641,354 @@ class Robust(Case):
         self.assertEqual([e["path"] for e in result["entries"]], ["app.js"])
         self.assertFalse(result["complete"])
         self.assertEqual(result["files"]["partly_examined"], 1)
+
+
+class Kept(Case):
+    """What is kept for later: one client for the server, one record for a request."""
+
+    def test_prisma_client_that_is_kept_between_reloads(self):
+        kept = """
+        import { PrismaClient } from "@prisma/client";
+        const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
+        export const db = globalForPrisma.prisma ?? new PrismaClient();
+        if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = db;
+        """
+        self.found(
+            {**NEXT, "lib/db.ts": kept},
+            "app/api/people/route.ts",
+            """
+            import { db } from "../../../lib/db";
+            export async function POST(request: Request) {
+              const data = await request.json();
+              await db.user.create({ data });
+              return Response.json({ ok: true });
+            }
+            """,
+            (DECIDES, "found", 4),
+        )
+
+    FLASK = """
+    import sqlite3
+    from functools import wraps
+    from flask import Flask, abort, g, jsonify, session
+    app = Flask(__name__)
+    SCHEMA = "CREATE TABLE members (id INTEGER, email TEXT, name TEXT, password_hash TEXT)"
+    def get_db():
+        if "db" not in g:
+            g.db = sqlite3.connect("a.db")
+        return g.db
+    def one(sql, args=()):
+        return get_db().execute(sql, args).fetchone()
+    def login_required(view):
+        @wraps(view)
+        def wrapped(*args, **kwargs):
+            member = one("SELECT COLUMNS FROM members WHERE id = ?", (session["id"],))
+            if member is None:
+                abort(401)
+            g.member = member
+            return view(*args, **kwargs)
+        return wrapped
+    @app.get("/me")
+    @login_required
+    def me():
+        return jsonify(dict(g.member))
+    @app.get("/name")
+    @login_required
+    def name():
+        return jsonify(name=g.member["name"], id=g.member_id)
+    """
+
+    def test_record_that_flask_keeps_for_a_request(self):
+        for columns, expected in (("*", ((EXPOSED, "found", 24),)), ("id, name", ())):
+            with self.subTest(columns):
+                self.found(
+                    {}, "app.py", self.FLASK.replace("COLUMNS", columns), *expected
+                )
+
+
+class Decided(Case):
+    """The server hides the secret, or decides itself who may set a field."""
+
+    def test_secret_that_a_helper_hides(self):
+        prisma = """
+        model Relay {
+          id       Int     @id
+          host     String?
+          password String?
+        }
+        """
+        text = """
+        import Fastify from "fastify";
+        import { db } from "./lib/db";
+        const app = Fastify();
+        function shown(relay) {
+          if (!relay) return relay;
+          const view = { ...relay, password: relay.password ? "****" : null };
+          return without(view, ["host"]);
+        }
+        function without(view, names) {
+          if (!process.env.DEMO) return view;
+          const copy = { ...view };
+          for (const name of names) copy[name] = null;
+          return copy;
+        }
+        app.get("/relay", async () => {
+          const relay = await db.relay.findUnique({ where: { id: 1 } });
+          return HOW;
+        });
+        """
+        for how, expected in (
+            ("shown(relay)", ()),
+            ("relay", ((EXPOSED, "check", 17),)),
+        ):
+            with self.subTest(how):
+                self.found(
+                    {"prisma/schema.prisma": prisma, "lib/db.ts": PRISMA_CLIENT},
+                    "server.ts",
+                    text.replace("HOW", how),
+                    *expected,
+                )
+
+    def test_field_that_only_an_administrator_changes(self):
+        session = """
+        import { jwtVerify } from "jose";
+        export async function getSession(token) {
+          if (!token) return null;
+          const { payload } = await jwtVerify(token, process.env.KEY);
+          return payload;
+        }
+        """
+        text = """
+        import { db } from "../lib/db";
+        import { getSession } from "../lib/session";
+        export async function PATCH(request) {
+          const session = await getSession(request.headers.get("x"));
+          if (!session) return new Response(null, { status: 401 });
+          const { role, name } = await request.json();
+          const changes = {};
+          if (TEST) changes.role = role;
+          if (name) changes.name = name;
+          await db.user.update({ where: { id: session.id }, data: changes });
+          return new Response(null);
+        }
+        """
+        for test, expected in (
+            ('role && session.role === "admin"', ()),
+            ("role", ((DECIDES, "found", 10),)),
+        ):
+            with self.subTest(test):
+                self.found(
+                    {**NEXT, "lib/session.ts": session},
+                    "app/route.ts",
+                    text.replace("TEST", test),
+                    *expected,
+                )
+
+    def test_other_writes_of_the_same_field_still_count(self):
+        self.found(
+            NEXT,
+            "app/route.ts",
+            """
+            import { getServerSession } from "next-auth";
+            import { db } from "../lib/db";
+            export async function PATCH(request) {
+              const { user } = await getServerSession();
+              const body = await request.json();
+              const changes = {};
+              if (user.role === "admin") changes.role = body.role;
+              await db.user.update({ where: { id: user.id }, data: changes });
+              await db.user.update({ where: { id: user.id }, data: { role: body.role } });
+              return new Response(null);
+            }
+            """,
+            (DECIDES, "found", 9),
+        )
+
+    def test_middleware_is_read_and_not_only_its_name(self):
+        text = """
+        const app = require("express")();
+        const User = require("./models/user");
+        const { first } = require("./first");
+        app.patch("/people/:id", first, async (req, res) => {
+          await User.findByIdAndUpdate(req.params.id, { isAdmin: req.body.isAdmin });
+          res.sendStatus(204);
+        });
+        """
+        chief = """
+        exports.first = (req, res, next) => {
+          if (req.user.role !== "admin") return res.sendStatus(403);
+          next();
+        };
+        """
+        counts = """
+        exports.first = (req, res, next) => {
+          if (req.user.role === "admin") console.log("one of us");
+          next();
+        };
+        """
+        nobody = """
+        exports.first = (req, res, next) => {
+          if (req.user.role === "admin") return next();
+          return next(NEXT);
+        };
+        """
+        for files, expected in (
+            ({"first.js": nobody.replace("NEXT", "null")}, ((DECIDES, "found", 5),)),
+            ({"first.js": nobody.replace("NEXT", "new Error('no')")}, ()),
+            ({"first.js": chief}, ()),
+            ({"first.js": counts}, ((DECIDES, "found", 5),)),
+            ({}, ((DECIDES, "check", 5),)),
+        ):
+            with self.subTest(files):
+                base = {"models/user.js": MONGOOSE_USER, **files}
+                self.found(base, "app.js", text, *expected)
+
+    def test_decorator_is_read_and_not_only_its_name(self):
+        text = """
+        from functools import wraps
+        from flask import Flask, abort, request
+        from flask_login import current_user
+        from models import User, db
+        app = Flask(__name__)
+        def first(view):
+            @wraps(view)
+            def inner(*args, **kwargs):
+                if current_user.role WRONG "admin":
+                    abort(403)
+                return view(*args, **kwargs)
+            return inner
+        @app.post("/people/<int:key>")
+        @first
+        def change(key):
+            person = db.session.get(User, key)
+            person.is_admin = request.get_json()["is_admin"]
+            db.session.commit()
+            return "", 204
+        """
+        made = "\nfrom flask_sqlalchemy import SQLAlchemy\ndb = SQLAlchemy()\n"
+        for wrong, expected in (("!=", ()), ("==", ((DECIDES, "found", 17),))):
+            with self.subTest(wrong):
+                self.found(
+                    {"models.py": SQLALCHEMY + made},
+                    "app.py",
+                    text.replace("WRONG", wrong),
+                    *expected,
+                )
+
+    def test_amount_without_a_stored_price(self):
+        text = """
+        const app = require("express")();
+        const stripe = require("stripe")(process.env.KEY);
+        app.post("/pay", async (req, res) => {
+          const made = await stripe.paymentIntents.create({ amount: req.body.amount });
+          res.json({ secret: made.client_secret });
+        });
+        """
+        item = """
+        const mongoose = require("mongoose");
+        module.exports = mongoose.model("Item", new mongoose.Schema({ price: Number }));
+        """
+        self.found({}, "app.js", text, (DECIDES, "check", 4))
+        self.found({"models/item.js": item}, "app.js", text, (DECIDES, "found", 4))
+
+    def test_price_that_is_only_offered(self):
+        base = {
+            "models.js": """
+            const mongoose = require("mongoose");
+            exports.Item = mongoose.model("Item", new mongoose.Schema({ price: Number }));
+            exports.Order = mongoose.model("Order", new mongoose.Schema({
+              item: String, total: Number, offeredPrice: Number,
+            }));
+            """
+        }
+        text = """
+        const app = require("express")();
+        const { Order } = require("./models");
+        app.post("/orders", async (req, res) => {
+          await Order.create({ item: req.body.item, FIELD: req.body.price });
+          res.sendStatus(204);
+        });
+        """
+        for name, expected in (
+            ("offeredPrice", ((DECIDES, "check", 4),)),
+            ("total", ((DECIDES, "found", 4),)),
+        ):
+            with self.subTest(name):
+                self.found(base, "app.js", text.replace("FIELD", name), *expected)
+
+    def test_update_of_a_collection_by_its_id(self):
+        self.found(
+            {},
+            "app.js",
+            """
+            const app = require("express")();
+            const PocketBase = require("pocketbase");
+            const db = new PocketBase(process.env.HOST);
+            app.post("/people", async (req, res) => {
+              await db.collection("people").update(req.body, { news: true });
+              await db.collection("people").update(req.body.id, req.body);
+              res.sendStatus(204);
+            });
+            """,
+            (DECIDES, "check", 6),
+        )
+
+    def test_field_that_is_not_loaded(self):
+        text = """
+        import { Controller, Patch, Req } from "@nestjs/common";
+        import { InjectRepository } from "@nestjs/typeorm";
+        import { Column, Entity, PrimaryGeneratedColumn, Repository } from "typeorm";
+        @Entity()
+        export class User {
+          @PrimaryGeneratedColumn("uuid") id: string;
+          @Column() name: string;
+          @Column({ HIDDEN }) passwordHash: string;
+        }
+        @Controller("users")
+        export class UsersController {
+          constructor(@InjectRepository(User) private readonly users: Repository<User>) {}
+          @Patch("me")
+          async rename(@Req() req: any) {
+            const user = await this.users.findOneOrFail({ where: { id: req.user.id } });
+            user.name = "x";
+            return this.users.save(user);
+          }
+        }
+        """
+        for hidden, expected in (
+            ("select: false", ()),
+            ("nullable: true", ((EXPOSED, "found", 17),)),
+        ):
+            with self.subTest(hidden):
+                self.found(
+                    {}, "src/users.ts", text.replace("HIDDEN", hidden), *expected
+                )
+
+    def test_balance_that_somebody_keeps_for_himself(self):
+        self.found(
+            {},
+            "app.py",
+            """
+            from flask import Flask, request
+            from flask_login import current_user, login_required
+            from flask_sqlalchemy import SQLAlchemy
+            app = Flask(__name__)
+            db = SQLAlchemy(app)
+            class Account(db.Model):
+                id = db.Column(db.Integer, primary_key=True)
+                user_id = db.Column(db.Integer)
+                label = db.Column(db.String)
+                balance = db.Column(db.Float)
+            @app.post("/accounts")
+            @login_required
+            def add():
+                data = request.get_json()
+                account = Account(balance=data["balance"], user_id=current_user.id)
+                db.session.add(account)
+                db.session.commit()
+                return "", 204
+            """,
+        )
 
 
 if __name__ == "__main__":

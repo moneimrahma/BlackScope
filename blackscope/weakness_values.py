@@ -51,7 +51,8 @@ from .crypto_flow import (
     Typed,
 )
 
-MAX_WEIGHT = 20_000
+RIGHTS = re.compile(r"(?i)role|admin|permission|owner|staff|superuser|\bcan[A-Z_]")
+MAX_WEIGHT = 100_000
 MAX_DEPTH = 60
 MAX_ENTRIES = 300
 MAX_TEXT = 300
@@ -228,6 +229,7 @@ class Lowering:
         self.python = tree.language == code.PYTHON
         self.weights = {}
         self.kept = []
+        self.rights = {}  # {id of a test: (the test, whether it is about rights)}
         self.effects = 0
         self.assigned = {}  # id of an assignment inside an expression: its value
         self.line = 1
@@ -324,6 +326,21 @@ class Lowering:
         pairs = tuple(p for p in pairs if p[0] != name)
         pairs = (*pairs, (name, value))[:MAX_ENTRIES]
         return self.made(("obj", pairs), [v for _, v in pairs])
+
+    def about_rights(self, test):
+        """Whether a test has the name of a role or a right in it."""
+        key = id(test)
+        if key not in self.rights:
+            waiting, found = [test], False
+            for _ in range(200):
+                if not waiting or found:
+                    break
+                item = waiting.pop()
+                if isinstance(item, tuple):
+                    waiting += item
+                found = isinstance(item, str) and bool(RIGHTS.search(item))
+            self.rights[key] = test, found
+        return self.rights[key][1]
 
     def without(self, base, names):
         if base is None or not names:
@@ -724,6 +741,10 @@ class Lowering:
                 )
             if base and base[0] == "name":
                 base = state.names.get(base[1], base)  # It must not contain itself.
+            rights = tuple(g for g in state.guards if self.about_rights(g[0]))
+            if rights and value and name != "*":
+                # if (user.role === "admin") changes.role = body.role
+                value = self.made(("when", value, rights), (value,))
             self.put(target.base, self.changed(base, name, value), state)
         elif isinstance(target, Typed):
             self.store(target.value, value, state, outer)

@@ -385,7 +385,7 @@ class Flow(weakness_flow.Flow):
         if sure:
             found = {t: found[t] for t in sure}
         if len(found) > weakness_flow.MAX_TARGETS:
-            self.project.partial(unit.id[0], "too-complex")
+            self.partial(unit.id[0], "too-complex")
         return [*found.items()][: weakness_flow.MAX_TARGETS]
 
     def fitting(self, unit, site, targets, depth):
