@@ -170,7 +170,7 @@ class Matching(Imported):
         for name in ("One", "Two"):
             for key in self.load(native(*many, name=name)):
                 self.record.items[key]["state"] = "false-positive"
-        (new,) = self.load(native({}, name="Three"))
+        (new,) = self.load(native({"source_id": "B"}, name="Two"))
         found, truncated = suspected(self.record.items, self.record.distinct)
         self.assertFalse(truncated)
         self.assertEqual(len(found), 1000)
