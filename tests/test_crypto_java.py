@@ -946,6 +946,91 @@ class Rulings(Case):
         entries, _, _ = scan(code)
         self.assertEqual([e["parameters"] for e in entries], [{"key_bits": 1024}])
 
+    def test_endless_loops(self):
+        for loop, bits in (
+            ("while (true) { s = 4096; break; }", 4096),
+            ("while (true) { if (b) { s = 4096; break; } }", 4096),
+            ("for (;;) { if (b) { s = 4096; break; } }", 4096),
+            ("for (int i = 0; true; i++) { if (b) { s = 4096; break; } }", 4096),
+            ("do { if (b) { s = 4096; break; } } while (true);", 4096),
+            ("while (true) { s = 2048; if (b) break; s = 4096; }", 2048),
+            ("while (b) { s = 4096; }", 1024),
+            ("for (int i = 0; i < 3; i++) { s = 4096; }", 1024),
+            ("for (int i : list) { s = 4096; }", 1024),
+            # A jump to a label leaves a loop at a place that is not followed.
+            ("o: while (true) { while (true) { s = 512; break o; } }", 512),
+            ("o: while (b) { while (true) { s = 512; continue o; } }", 512),
+        ):
+            use = 'KeyPairGenerator.getInstance("RSA").initialize(s);'
+            entry = self.one(f"int s = 1024; {loop} {use}")
+            self.assertEqual(entry["parameters"], {"key_bits": bits}, loop)
+
+    def test_finally_sees_every_way_out(self):
+        use = "MessageDigest.getInstance(n);"
+        for body, expected in (
+            (
+                'try { n = "MD5"; if (b) return; n = "SHA3-256"; } finally { %s }',
+                ["MD5", "SHA-2", "SHA-3"],
+            ),
+            (
+                'try { n = "MD5"; throw new Exception(); } finally { %s }',
+                ["MD5", "SHA-2"],
+            ),
+            (
+                'try { load(); } catch (Exception e) { n = "MD5"; return; } '
+                "finally { %s }",
+                ["MD5", "SHA-2"],
+            ),
+            ('try { if (b) return; } finally { n = "SHA3-256"; } %s', ["SHA-3"]),
+            (
+                'try { n = "MD5"; if (b) return; n = "SHA3-256"; } '
+                "finally { k = 1; } %s",
+                ["SHA-3"],
+            ),
+        ):
+            entries, _, problem = scan(
+                inside('String n = "SHA-256"; ' + body.replace("%s", use))
+            )
+            self.assertIsNone(problem, body)
+            self.assertEqual(sorted(e["algorithm"] for e in entries), expected, body)
+
+    def test_key_setting_on_a_path_that_returned(self):
+        made = 'KeyPairGenerator g = KeyPairGenerator.getInstance("RSA"); '
+        end = " g.initialize(4096); return g.generateKeyPair();"
+        for body, bits in (
+            (made + "if (b) { g.initialize(1024); return null; }", 4096),
+            (made + "if (b) { g.initialize(1024); throw new Error(); }", 4096),
+            (made + "if (b) { g.initialize(1024); return g; }", 1024),
+            (made + "if (b) { g.initialize(1024); x.use(g); return null; }", 1024),
+            (made + "this.h = g; if (b) { g.initialize(1024); return null; }", 1024),
+            ("if (b) { h.initialize(1024); return null; } var g = h;", 1024),
+            (
+                made + "while (b) { if (c) { g.initialize(1024); break; } "
+                "g.initialize(4096); } if (b) return g.generateKeyPair();",
+                1024,
+            ),
+        ):
+            code = (
+                "import java.security.*;\nclass A {\nKeyPairGenerator h"
+                + ("" if made in body else ' = KeyPairGenerator.getInstance("RSA")')
+                + f";\nObject f(boolean b, boolean c) {{ {body}{end} }}\n}}"
+            )
+            entries, _, problem = scan(code)
+            self.assertIsNone(problem, body)
+            self.assertEqual(
+                [e["parameters"] for e in entries], [{"key_bits": bits}], body
+            )
+
+    def test_record_made_after_its_accessors(self):
+        code = (
+            "import java.security.*;\nclass A {\n"
+            "record Plan(int bits, String hash) {}\nvoid f() throws Exception {\n"
+            'Plan p = new Plan(3072, "SHA-384");\n'
+            "MessageDigest.getInstance(p.hash());\n}\n}"
+        )
+        entries, _, _ = scan(code)
+        self.assertEqual([e["algorithm"] for e in entries], ["SHA-2"])
+
     def test_too_many_key_settings(self):
         start = 'var g = KeyPairGenerator.getInstance("RSA"); '
         for body, partial in (

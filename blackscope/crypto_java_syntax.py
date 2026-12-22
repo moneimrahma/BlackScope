@@ -271,7 +271,7 @@ class Reader:
         self.close, self.angle = tokens.close, tokens.angle
         self.packages, self.known = packages, known
         self.size = len(self.texts)
-        self.at = self.depth = self.count = 0
+        self.at = self.depth = self.count = self.far = 0
         self.broken, self.nested, self.cut = tokens.broken, False, False
         self.frames, self.classes = [], defaultdict(list)
         self.qualified, self.returns, self.called = [], [], set()
@@ -698,15 +698,6 @@ class Reader:
         if self.text() != "{" or self.at >= end:
             self.fail()
             return node
-        for field, _ in parameters:
-            frame.fields.append(field)
-            known = f"{field}()0"
-            frame.methods[field, 0] = known
-            own = Attr(base=Name(name="this"), name=field)
-            frame.first[known] = Function(
-                name=known, body=[Return(value=own)], method=True
-            )
-            node.body.append(frame.first[known])
         if parameters:
             frame.methods["<init>", len(parameters)] = known = (
                 f"<init>(){len(parameters)}"
@@ -717,6 +708,15 @@ class Reader:
             ]
             frame.first[known] = Function(
                 name=known, parameters=parameters, body=body, method=True
+            )
+            node.body.append(frame.first[known])
+        for field, _ in parameters:
+            frame.fields.append(field)
+            known = f"{field}()0"
+            frame.methods[field, 0] = known
+            own = Attr(base=Name(name="this"), name=field)
+            frame.first[known] = Function(
+                name=known, body=[Return(value=own)], method=True
             )
             node.body.append(frame.first[known])
         close = self.closing(self.at, end)
@@ -1040,17 +1040,29 @@ class Reader:
 
     def _while(self, end):
         self.at += 1
+        far, endless = self.far, self.is_true(self.at + 1, ")")
         body = self.condition(end)
         body += self.body(end)
-        return [Block(body=body, scoped=True, loop=True)]
+        return [self.loop(body, far, endless)]
 
     def _do(self, end):
         self.at += 1
+        far, endless = self.far, False
         body = self.body(end)
         if self.accept("while", end):
+            endless = self.is_true(self.at + 1, ")")
             body += self.condition(end)
         self.semicolon(end)
-        return [Block(body=body, scoped=True, always=True, loop=True)]
+        return [self.loop(body, far, endless, always=True)]
+
+    def is_true(self, index, last):
+        return self.text(index) == "true" and self.text(index + 1) == last
+
+    def loop(self, body, far, endless, always=False):
+        """far: how many jumps to a label came before. One in this loop can leave it at
+        a place that its own breaks do not show."""
+        endless = endless and far == self.far
+        return Block(body=body, scoped=True, always=always, loop=True, endless=endless)
 
     def _for(self, end):
         self.at += 1
@@ -1063,6 +1075,7 @@ class Reader:
         start = self.at
         after = self.type_at(start, close)
         found, repeated = [], []
+        far, test = self.far, None
         if after is not None and self.word(after) and self.text(after + 1) == ":":
             self.at = after + 2
             each = Index(base=self.expression(close))
@@ -1081,16 +1094,21 @@ class Reader:
             ):
                 self.at = after
                 found += self.declarators(start, after, close)
+                test = self.at
             while self.at < close:
                 start = self.at
-                if self.accept(";", close) or self.accept(",", close):
+                if self.accept(";", close):
+                    test = test or self.at
+                    continue
+                if self.accept(",", close):
                     continue
                 node = self.expression(close)
                 repeated += [node] if node else []
                 self.at += self.at == start
         self.at = min(close + 1, end)
         repeated += self.body(end)
-        found.append(Block(body=repeated, scoped=True, loop=True))
+        endless = test and (self.text(test) == ";" or self.is_true(test, ";"))
+        found.append(self.loop(repeated, far, bool(endless)))
         return [Block(body=found, scoped=True, always=True)]
 
     def _try(self, end):
@@ -1108,7 +1126,6 @@ class Reader:
             self.at = min(close + 1, end)
         body = [*found, *self.braces(end)]
         node = Try(body=[Block(body=body, scoped=True, always=True)])
-        found = [node]
         while self.at < end and self.text() == "catch":
             self.at += 1
             if self.text() == "(":
@@ -1117,8 +1134,11 @@ class Reader:
                 self.fail()
             node.handlers.append(self.braces(end))
         if self.accept("finally", end):
-            found += self.braces(end)
-        return found
+            # It also runs when the rest is left early, and then nothing follows it.
+            last = self.braces(end)
+            whole = Try(body=[node], handlers=[[*last, Exit()]])
+            return [Block(body=[whole, *last], always=True)]
+        return [node]
 
     def braces(self, end):
         if self.at < end and self.text() == "{":
@@ -1150,7 +1170,9 @@ class Reader:
     def _jump(self, end):
         node = Exit(loop=True, again=self.text() == "continue")
         self.at += 1
-        self.at += self.word(self.at) and self.at < end
+        if self.word(self.at) and self.at < end:
+            self.at += 1
+            self.far += 1
         self.semicolon(end)
         return [node]
 

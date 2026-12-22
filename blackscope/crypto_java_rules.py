@@ -511,7 +511,9 @@ def initialize(asked):
         new = Setting(spec(asked, asked.args[0]), paths)
         now, kept, dropped = options(owner.data.get("now")), [], []
         for old in owner.data.get("settings", ()):
-            gone = old in now and not old.used and old.before(paths)
+            gone = not old.used and old.before(paths)
+            # A path that returned without a use is of no matter, if no field has it.
+            gone = gone and (old in now or _only_here(flow, owner))
             (dropped if gone else kept).append(old)
         if len(kept) >= MAX_SETTINGS:
             flow.problem = COMPLEX
@@ -522,11 +524,31 @@ def initialize(asked):
     return owner
 
 
+def _only_here(flow, thing):
+    """Whether a variable of this function has the object, and no field."""
+    fields = flow.type.names if flow.type else {}
+    flow.steps += sum(map(len, (fields, *flow.scopes[flow.base :])))
+    return any(
+        thing in options(value)
+        for scope in flow.scopes[flow.base :]
+        for value in scope.values()
+    ) and not any(thing in options(value) for value in fields.values())
+
+
+def handed(owner):
+    """A key is made, or something else gets the generator: its settings count now."""
+    fresh = [s for s in options(owner.data.get("now")) if not s.used]
+    known = owner.data.get("settings", ())
+    for setting in fresh:
+        setting.used = True
+    if missing := [s for s in fresh if s not in known]:
+        owner.data["settings"] = [*known, *missing]
+        settle(owner.uses, [s.data for s in owner.data["settings"]])
+
+
 def generates(asked):
-    """The key that is made has the settings of this moment."""
     if isinstance(asked.owner, Thing):
-        for setting in options(asked.owner.data.get("now")):
-            setting.used = True
+        handed(asked.owner)
     return same(PAIR)(asked)
 
 
