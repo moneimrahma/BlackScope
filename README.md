@@ -13,7 +13,7 @@ It is a command-line tool that does two jobs, privately and offline:
    report: what is missing, why it may matter, what to do first and what is unknown.
 2. **Manages findings that others prepared.** It imports results from a manual
    review or a scanner, shows which ones name evidence, helps you merge
-   duplicates, and tracks each one until a second reviewer signs off the fix.
+   duplicates, and tracks each one until the fix is reviewed under a second name.
 
 A missing setting in a report is a point to decide on, not a proven weakness.
 

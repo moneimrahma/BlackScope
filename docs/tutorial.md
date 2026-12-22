@@ -63,8 +63,9 @@ comparison for them unknown, not fixed.
 ## 4. Read the findings report
 
 Open `findings.md` from the end of the list, or the
-[checked-in copy](../examples/reports/findings.md). The two input files listed five
-results. They became four items:
+[checked-in copy](../examples/reports/findings.md). It begins with the first action
+to take and what is still open. The two input files listed five results. They became
+four items:
 
 | Item | What happened | State |
 | --- | --- | --- |
