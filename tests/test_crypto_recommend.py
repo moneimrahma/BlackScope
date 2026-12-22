@@ -593,7 +593,9 @@ class Briefs(unittest.TestCase):
         texts = crypto_brief.briefs(report([], complete=False))
         self.assertEqual(set(texts), {"brief.txt"})
         self.assertIn("The scan has no recommendation.", texts["brief.txt"])
-        self.assertIn("The scan ended early", texts["brief.txt"])
+        self.assertIn(crypto_report.UNREAD, texts["brief.txt"])
+        complete = crypto_brief.briefs(report([]))["brief.txt"]
+        self.assertNotIn(crypto_report.UNREAD, complete)
 
 
 class PrintedLines(unittest.TestCase):

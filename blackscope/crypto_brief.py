@@ -10,7 +10,7 @@ import json
 import re
 
 from .crypto_catalog import UNKNOWN
-from .crypto_report import not_examined
+from .crypto_report import UNREAD, not_examined
 
 PLAN = "brief.txt"
 MOST_IN_PLAN = 50
@@ -146,7 +146,7 @@ def _limits(report):
     if reasons:
         text += f"Not read, or only in part:\n{_bullets(reasons)}\n"
     if not report["complete"]:
-        text += "The scan ended early, so more places may exist.\n"
+        text += f"{UNREAD}\n"
     return text
 
 
