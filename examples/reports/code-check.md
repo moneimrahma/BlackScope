@@ -12,7 +12,7 @@ Private. This report says where your code may be weak.
 
 **Cryptography:** 8 quantum-vulnerable, 3 outdated. Also 1 with a post-quantum name.
 
-**Coverage:** Examined 7 of 8 files.
+**Coverage:** Examined 6 of 8 files, and 1 only in part. Not all code and settings were read, so there may be more.
 
 ## Fix, the most serious first
 
@@ -364,7 +364,10 @@ Worth a look, but not results, because no use or no algorithm was visible.
 
 ## Not read, or not judged
 
+- Packages not checked for known weaknesses in 1 file: nothing says which exact versions are used
 - 1 file left out on purpose: neither code nor known settings
+
+- package.json: lists of packages that do not say which exact versions are used
 
 ## Limits
 

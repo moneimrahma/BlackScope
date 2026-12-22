@@ -11,6 +11,7 @@ from collections import Counter
 from . import (
     crypto_registry,
     crypto_settings,
+    dependency_check,
     stopping,
     weakness_registry,
     weakness_scan,
@@ -238,6 +239,7 @@ def scan(directory, *, private=None, left_out=None, jobs=1, progress=lambda text
         "not_kept": len(results) - len(kept),
         "failed": sorted(failed),
         "cryptography_only": dict(sorted(only.items())),
+        "advisories": dependency_check.ages(facts.get(dependency_check.NAME, ())),
         "entries": outcome.entries,
         "hints": outcome.hints,
         "hint_count": outcome.told,

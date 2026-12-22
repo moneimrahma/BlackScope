@@ -95,6 +95,7 @@ def report(at, directory, result, *, source=None):
         "items": items,
         "cryptography": crypto,
         "read_in_part": result["read_in_part"],
+        "advisories": result["advisories"],
         "skipped": result["skipped"],
         "sources": [*sources, *(e for e in more if e["id"] not in known)],
         "limits": list(LIMITS),
@@ -377,6 +378,14 @@ def _not_read(report):
         yield f"  And {many(left, 'more reason')}, in the report."
 
 
+def compared(report):
+    """How new the advisories are that packages were compared with, or nothing."""
+    if "dependencies" in report["summary"]["failed"] or not report["advisories"]:
+        return ""
+    days = ", ".join(f"{day} ({name})" for name, day in report["advisories"].items())
+    return f"Packages compared with advisories published until {days}."
+
+
 def terminal(report):
     """The summary for a person with one minute."""
     summary = report["summary"]
@@ -385,6 +394,8 @@ def terminal(report):
         "bold",
     )
     yield crypto_report.coverage(report)
+    if text := compared(report):
+        yield text
     bad = summary["found"]["high"] or summary["found"]["medium"]
     first, *more = headline(report)
     yield (first, "red") if bad else first
@@ -517,6 +528,8 @@ Private. This report says where your code may be weak.
 
 **Coverage:** {crypto_report.coverage(report)}{limit}
 """
+    if days := compared(report):
+        text += f"\n**Packages:** {days}\n"
     text += _fixes(report) + _asked(report)
     text += "\n## Cryptography\n" + crypto_report.body(part)
     tests = [item for item in report["items"] if item["test_code"]]

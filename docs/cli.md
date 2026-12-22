@@ -31,6 +31,10 @@ again. The exit code is 0 for a finished check, whatever it found.
 `crypto scan` is the cryptography part of `check` alone, and `crypto show` is the same as
 `show`.
 
+`advisories` keeps public advisories, so that lock files can be compared with them. Only
+`advisories update` with a confirmed address downloads anything. See
+[Packages with known advisories](dependencies.md).
+
 ## Find your place
 
 ```sh

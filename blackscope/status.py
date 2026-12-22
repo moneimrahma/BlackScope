@@ -6,6 +6,7 @@ import shlex
 import stat
 
 from . import crypto_store, findings_store, recovery, retention, workflow
+from .dependency_advisories import FOLDER
 from .guidance import many, recorded
 from .policy import Denied, digest, now, require, stamp, timestamp
 from .reporting import markdown
@@ -435,7 +436,7 @@ def survey(key=None):
                     records.append(describe(name))
                 except FileNotFoundError:
                     continue
-            else:
+            elif name != FOLDER:
                 other += 1
         records.sort(key=lambda r: r["opened"] or "", reverse=True)
         records.sort(key=_order)

@@ -1,4 +1,5 @@
 {
+  "advisories": {},
   "briefs": [
     "brief-find-out-purpose.txt",
     "brief-hybrid-encryption-in-code.txt",
@@ -10,7 +11,7 @@
     "brief-replace-old-tls-version.txt",
     "brief.txt"
   ],
-  "complete": true,
+  "complete": false,
   "cryptography": {
     "hints": [
       {
@@ -819,7 +820,9 @@
     "Code that calls cryptography through a library or a framework without a rule here is not seen.",
     "Hints are packages and imports without a visible use. They are not results."
   ],
-  "read_in_part": {},
+  "read_in_part": {
+    "no-lock-file": 1
+  },
   "recommendations": [],
   "record_id": "00000000000000000000000000000001",
   "schema": "blackscope-check/1",
@@ -828,6 +831,11 @@
       "not-code-or-settings": 1
     },
     "entries": [
+      {
+        "files": 1,
+        "path": "package.json",
+        "reason": "no-lock-file"
+      },
       {
         "files": 1,
         "path": "README.md",
@@ -1030,9 +1038,9 @@
     "cryptography_only": {},
     "failed": [],
     "files": {
-      "examined": 7,
+      "examined": 6,
       "found": 8,
-      "partly_examined": 0,
+      "partly_examined": 1,
       "skipped": 1
     },
     "found": {

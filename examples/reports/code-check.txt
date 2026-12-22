@@ -1,6 +1,7 @@
 00000000000000000000000000000001  code check of code_check
-Examined 7 of 8 files.
+Examined 6 of 8 files, and 1 only in part.
 No problem was found that the code itself shows.
+Not all code and settings were read, so there may be more.
 
 Cryptography:
   8 quantum-vulnerable, 3 outdated. Also 1 with a post-quantum name.
@@ -9,6 +10,7 @@ Cryptography:
   And 7 more steps, in the report.
 
 Not read, or not judged:
+  Packages not checked for known weaknesses in 1 file: nothing says which exact versions are used
   1 file left out on purpose: neither code nor known settings
 
 Private files, for you only:

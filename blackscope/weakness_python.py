@@ -45,7 +45,8 @@ def replaced(number):
 
 
 def rejoined(flow, unit, site, receiver, args, named):
-    """urlunsplit(["", "", ...]): scheme and host are fixed, whatever stands behind."""
+    """urlunsplit(["", "", ...]): a request with this address goes nowhere. A browser
+    still follows it to another host, because the path itself can be //evil.example."""
     value = args[0][0] if args else {}
     fixed = {e[0][:1] for e in value if e[1][0] == "const"}
     free = [e for e in value if e[1][0] in ("input", "param")]
@@ -56,8 +57,8 @@ def rejoined(flow, unit, site, receiver, args, named):
         ):
             return None
     result = {}
-    labels = frozenset(("ssrf", "open-redirect"))
-    flow.through(unit, site, "urlunsplit", None, args, named, labels, result)
+    name, labels = "urllib.parse.urlunsplit", frozenset(("ssrf",))
+    flow.through(unit, site, name, None, args, named, labels, result)
     return result
 
 
@@ -179,7 +180,7 @@ def begins(flow, unit, site, argument, holds, depth):
         return NOTHING
     if texts == ["/"]:
         return frozenset(("begins with /",))
-    if any(re.match(r"https?:?/?/?[^/?#]*$", text) for text in texts):
+    if any(re.match(r"(?:https?:?/?/?|//)[^/?#]*$", text) for text in texts):
         return NOTHING  # https://a.example.evil.example/ begins like that, too
     return frozenset(("path-traversal", "ssrf", "open-redirect"))
 
