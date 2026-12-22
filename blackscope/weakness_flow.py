@@ -515,7 +515,7 @@ class Flow:
         self.trace, self.since, self.memo_from, self.tests_from = set(), 0, {}, {}
         # When entries of the tables changed, and {unit: {call: (when, what it read)}}.
         self.clock, self.when, self.looked = 0, {}, {}
-        self.ahead = None  # (call under work, value before its dot)
+        self.received = None  # (call under work, value before its dot)
         self.sets, self.sets_from, self.testing = {}, {}, 0  # what labels say together
         self.partly = {}  # the same, while a value that needs them is worked out
         self.short = False  # whether something was left out of the last value
@@ -2174,7 +2174,7 @@ class Flow:
         return any(self.when.get(key, 0) > time for key in read)
 
     def look(self, looked, part, make):
-        self.trace, self.since, self.ahead = set(), self.clock, None
+        self.trace, self.since, self.received = set(), self.clock, None
         make()
         looked[part] = self.since, self.trace
 
@@ -2751,9 +2751,9 @@ class Flow:
 
     def receiving(self, unit, site):
         """The value before the dot. All targets of a call ask for it."""
-        if self.ahead is None or self.ahead[0] is not site:
-            self.ahead = site, self.solve(unit, self.object(site))
-        return self.ahead[1]
+        if self.received is None or self.received[0] is not site:
+            self.received = site, self.solve(unit, self.object(site))
+        return self.received[1]
 
     @staticmethod
     def object(site):
