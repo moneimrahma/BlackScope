@@ -5,12 +5,13 @@ the file are only looked up in crypto_catalog and in the tables here.
 """
 
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from . import crypto_catalog as catalog
 from .crypto_analysis import COMPLEX, DEFAULT, LOADED_KEY
 from .crypto_catalog import CERTIFICATE, EXCHANGE, SIGNATURE, UNKNOWN, Named
 from .crypto_flow import (
+    ANY_OBJECT,
     Attr,
     Lit,
     Many,
@@ -391,6 +392,12 @@ def whole(value):
     )
 
 
+def smallest(asked, value):
+    """The smallest size a value can be. Say so if some of them were left out."""
+    asked.flow.cut(value)
+    return asked.number(value)
+
+
 def make(kind, uses):
     """The object that a call returns, or None if no rule looks at it."""
     return (
@@ -474,7 +481,7 @@ def settle(uses, found, dropped=()):
 def spec(asked, value):
     """A size, or an object that describes a key."""
     data = {}
-    size = asked.number(value)
+    size = smallest(asked, value)
     if size is not None:
         data = {"key_bits": size}
         if size in CURVE_SIZES:
@@ -494,6 +501,8 @@ class Setting:
 
     data: dict
     paths: list
+    # The value may belong to another object of the same class.
+    unsure: bool = False
     used: bool = False
 
     def before(self, paths):
@@ -508,39 +517,93 @@ def initialize(asked):
     owner, flow = asked.owner, asked.flow
     if isinstance(owner, Thing) and asked.args:
         paths = [flow.scopes[flow.base], *flow.changes]
-        new = Setting(spec(asked, asked.args[0]), paths)
+        data = spec(asked, asked.args[0])
+        new = Setting(data, paths, asked.unsure or data.get("unsure", False))
         now, kept, dropped = options(owner.data.get("now")), [], []
         for old in owner.data.get("settings", ()):
-            gone = old in now and not old.used and old.before(paths)
+            gone = not old.used and old.before(paths)
+            # A path that returned without a use is of no matter, if no field has it.
+            gone = gone and (old in now or _only_here(flow, owner))
             (dropped if gone else kept).append(old)
         if len(kept) >= MAX_SETTINGS:
             flow.problem = COMPLEX
             return owner
         owner.data["settings"] = [*kept, new]
         flow._put(owner.data, "now", new)
-        settle(owner.uses, [s.data for s in (*kept, new)], [s.data for s in dropped])
+        _settle(owner, dropped)
     return owner
 
 
+def _settle(owner, dropped=()):
+    """Give the uses of a generator what its settings say, and say if one is unsure."""
+    settings, noted = owner.data["settings"], owner.data.get("noted")
+    for use in owner.uses if noted else ():
+        use.note = (use.note or "").removesuffix(ANY_OBJECT).rstrip() or None
+    settle(owner.uses, [s.data for s in settings], [s.data for s in dropped])
+    owner.data["noted"] = any(setting.unsure for setting in settings)
+    for use in owner.uses if owner.data["noted"] else ():
+        if not (use.note or "").endswith(ANY_OBJECT):
+            use.note = f"{use.note} {ANY_OBJECT}" if use.note else ANY_OBJECT
+
+
+def _only_here(flow, thing):
+    """Whether a variable of this function has the object, and no field."""
+    flow.steps += sum(map(len, flow.scopes))
+    here = [
+        any(thing in options(value) for value in scope.values())
+        for scope in flow.scopes
+    ]
+    outside = any(here[: flow.base]) or "kept" in thing.data
+    return any(here) and not outside
+
+
+def generators(flow, value):
+    """The generators that are in a value, also in lists and maps."""
+    found, seen, waiting = [], set(), [value]
+    while waiting:
+        for option in options(waiting.pop()):
+            if id(option) in seen:
+                continue
+            seen.add(id(option))
+            if isinstance(option, Seq):
+                waiting += option.values
+            elif isinstance(option, Thing) and option.kind == GENERATOR:
+                found.append(option)
+            elif isinstance(option, Thing) and option.kind == MAP:
+                waiting += option.data.values()
+    flow.steps += len(seen)
+    return found
+
+
+def handed(owner):
+    """A key is made, or something else gets the generator: its settings count now."""
+    fresh = [s for s in options(owner.data.get("now")) if not s.used]
+    known = owner.data.get("settings", ())
+    for setting in fresh:
+        setting.used = True
+    if missing := [s for s in fresh if s not in known]:
+        owner.data["settings"] = [*known, *missing]
+        _settle(owner)
+
+
 def generates(asked):
-    """The key that is made has the settings of this moment."""
     if isinstance(asked.owner, Thing):
-        for setting in options(asked.owner.data.get("now")):
-            setting.used = True
+        handed(asked.owner)
     return same(PAIR)(asked)
 
 
 def named_spec(asked):
     for text in names(asked, asked.value(0)):
         if data := describe(text):
-            return Thing(SPEC, data=data)
+            return Thing(SPEC, data=data | {"unsure": asked.unsure})
     return Thing(SPEC)
 
 
 def sized_spec(index):
     def rule(asked):
-        size = whole(asked.value(index))
-        return Thing(SPEC, data={"key_bits": size} if size else {})
+        size = smallest(asked, asked.value(index))
+        data = {"key_bits": size, "unsure": asked.unsure}
+        return Thing(SPEC, data=data if size else {})
 
     return rule
 
@@ -624,31 +687,72 @@ def _taken(asked):
         asked.flow.taken.update((id(o), o) for o in options(value))
 
 
+@dataclass(slots=True, frozen=True, eq=False)
+class Made(Lit):
+    """A text or number that was put together. It equals a Made with the same value.
+
+    places: how often each place in the code has had a part in it.
+    """
+
+    places: dict = field(default_factory=dict)
+
+
 def _pieces(asked, value):
     """The texts and numbers a value can be, with a gap for anything else."""
     found = [
-        option.value
+        option
         if isinstance(option, Lit) and type(option.value) in (str, int)
-        else GAP
+        else Lit(GAP)
         for option in options(value) or (None,)
     ]
-    if any(isinstance(piece, str) for piece in found):
+    if any(isinstance(piece.value, str) for piece in found):
         asked.read(value)
     return found
 
 
+def _again(asked, parts):
+    """Leave a gap for what this place has made longer twice, as in s = s + "_".
+
+    Without this a text or number grows for as long as anyone looks.
+    """
+    here = id(asked.node)
+    adds = [any(piece.value not in ("", 0) for piece in part) for part in parts]
+    longer, gap = sum(adds), Made(GAP, places={here: 2})
+    return [
+        [
+            gap
+            if longer > own and isinstance(p, Made) and p.places.get(here, 0) > 1
+            else p
+            for p in part
+        ]
+        for own, part in zip(adds, parts, strict=True)
+    ]
+
+
+def _places(asked, parts):
+    """The places of all parts, and this one."""
+    found, here = {}, id(asked.node)
+    for piece in (piece for part in parts for piece in part):
+        if isinstance(piece, Made) and len(found) < MAX_CHOICES:
+            for place, count in piece.places.items():
+                found[place] = max(count, found.get(place, 0))
+    return found | {here: found.get(here, 0) + 1}
+
+
 def _joined(asked, parts):
     """Every text that the parts can form together, in order."""
-    found = [""]
+    found, parts = [""], _again(asked, parts)
     for part in parts:
-        found = [f"{old}{new}" for old in found for new in part]
+        found = [f"{old}{new.value}" for old in found for new in part]
         if len(found) > MAX_CHOICES:
             # If a rule reads this, what was left out is an unknown algorithm.
             found[MAX_CHOICES:] = [GAP]
         if max(map(len, found)) > MAX_TEXT:
             return None
+    places = _places(asked, parts)
+    found = [re.sub(f"{GAP}+", GAP, text) for text in found]
     # The place that passed a part to this function stays the place to report.
-    value = merged(*[Lit(text, asked.passed) for text in found])
+    value = merged(*[Made(text, asked.passed, places=places) for text in found])
     return replace(value, picked=asked.picked) if isinstance(value, Many) else value
 
 
@@ -656,9 +760,14 @@ def _concat(asked):
     """a + b, for numbers and for texts. An unknown part leaves a gap."""
     _taken(asked)
     parts = [_pieces(asked, value) for value in asked.args]
-    if all(len(part) == 1 and type(part[0]) is int for part in parts):
-        return Lit(min(sum(part[0] for part in parts), 1 << 32))
-    if any(isinstance(text, str) and text != GAP for part in parts for text in part):
+    if all(len(part) == 1 and type(part[0].value) is int for part in parts):
+        parts = _again(asked, parts)
+        if any(part[0].value == GAP for part in parts):
+            return None
+        total = min(sum(part[0].value for part in parts), 1 << 32)
+        return Made(total, places=_places(asked, parts))
+    pieces = [piece.value for part in parts for piece in part]
+    if any(isinstance(text, str) and text != GAP for text in pieces):
         return _joined(asked, parts)
     return None
 
@@ -680,7 +789,9 @@ def _on_text(change):
         except TypeError:
             return None
         place = owner.place or asked.passed
-        return Lit(changed, place) if len(changed) <= MAX_TEXT else None
+        places = owner.places if isinstance(owner, Made) else {}
+        made = Made(changed, place, places=places)
+        return made if len(changed) <= MAX_TEXT else None
 
     return rule
 
@@ -701,9 +812,9 @@ def _format(asked):
     pieces = re.split("%[sd]", template)
     if "%" in "".join(pieces) or len(pieces) - 1 != len(values):
         return None
-    parts = [[pieces[0]]]
+    parts = [[Lit(pieces[0])]]
     for value, piece in zip(values, pieces[1:], strict=True):
-        parts += (_pieces(asked, value), [piece])
+        parts += (_pieces(asked, value), [Lit(piece)])
     return _joined(asked, parts)
 
 
@@ -1218,7 +1329,7 @@ def _parsed(asked):
 
 def sized_key(algorithm, kind, purpose=None):
     def rule(asked):
-        use = asked.report(algorithm, purpose, key_bits=whole(asked.value(0)))
+        use = asked.report(algorithm, purpose, key_bits=smallest(asked, asked.value(0)))
         return Thing(kind, algorithm, (use,))
 
     return rule
@@ -2139,7 +2250,7 @@ RULES = Rules(
         "System": "java.lang.System",
     },
     own=("this",),
-    constructors=(),
+    constructors=("<init>(){count}",),
     implicit=True,
     assigns_outward=True,
 )
