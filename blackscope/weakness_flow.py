@@ -288,6 +288,7 @@ class Flow:
         self.half = {}  # {variable in a circle: (value so far, where it leads back to)}
         self.notes = {}  # what rules want to remember about a unit
         self.start = time.process_time()
+        self.later = None  # {units to work on after those that input can get to}
         self.inputs = self.entries()
         for start in {r.starts for r in self.rules.values() if r.starts}:
             self.inputs |= start(self)
@@ -303,15 +304,16 @@ class Flow:
         test = {path: self.project.is_test(path) for path in self.files}
         units = sorted(self.sorted(), key=lambda key: (test[key[0]], key[1] > 0))
         self.order = {key: number for number, key in enumerate(units)}
-        self.limit, near = FIRST, set()
+        self.limit, done, rest = FIRST, True, units
         if len(units) > MANY:
             near = {
                 u for u in self.reached() | {(p, 0) for p in test} if not test[u[0]]
             }
-        done = self.settle([unit for unit in units if unit in near])
-        if near:
-            self.aside = set(units) - self.first_needed() - near
-        rest = [u for u in units if u not in near and u not in self.aside]
+            self.later, self.aside = self.first_needed(), set(units) - near
+            done = self.settle([unit for unit in units if unit in near])
+            rest = [u for u in units if u in self.later and u in self.aside]
+            self.later = None
+            self.aside.difference_update(rest)
         if done:
             done = self.settle(rest)
         else:
@@ -474,7 +476,10 @@ class Flow:
         """A dangerous call depends on a parameter, so whoever calls this matters."""
         unit = self.units[key]
         for one in self.named_by.get(unit.name.rpartition(".")[2], ()):
-            self.wake(one)
+            if self.later is None:
+                self.wake(one)
+            else:
+                self.later.add(one)
 
     # Text for a dangerous call made of a value that nobody can see arrive
 
@@ -2002,7 +2007,8 @@ class Flow:
     def argument(self, sink, spec, args, named):
         """The entries of one argument that the rule is about."""
         if spec == EVERY:
-            values = [value for value, _ in args] + [*named.values()]
+            values = [self.inside(v) if spread else v for v, spread in args]
+            values += named.values()
             path = ()
         else:
             first, *path = spec.split(".") if isinstance(spec, str) else [spec]
