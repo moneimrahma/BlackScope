@@ -326,7 +326,9 @@ def _line(line):
             and "[" not in host
         ):
             continue
-        if password.startswith("$") or SPOKEN.search(password):
+        if match["user"].startswith("$") or password == "x-oauth-basic":  # noqa: S105
+            continue
+        if re.search(r"[${}]", password) or SPOKEN.search(password):
             continue
         if not sample(password) and len(password) > 3 and password != match["user"]:
             yield match.start(), "address-with-password", False
@@ -338,7 +340,7 @@ def _over(end):
 
 
 EXPLAINED = re.compile(
-    r"(?i)(?:#|//|\*|<!--).{0,200}\b(?:examples?|samples?|docs|fake|dummy|"
+    r"(?i)\b(?:test_?cases?|expected|inputs?)[\"']?\s{0,9}[:=]|(?:#|//|\*|<!--).{0,200}\b(?:examples?|samples?|docs|fake|dummy|"
     r"no actual|not (?:a )?real|not actual)\b"
 )
 
@@ -346,7 +348,7 @@ EXPLAINED = re.compile(
 def explained(text, offset):
     """Whether a remark in the lines above says that this is a sample."""
     start = max(0, offset - 600)
-    near = text[start:offset].split("\n")[-7:]
+    near = text[start:offset].split("\n")[-12:]
     return any(EXPLAINED.search(line) for line in near)
 
 
@@ -407,11 +409,13 @@ def exposed(name):
     inner = words(match[1])
     if (OPEN | SWITCHES) & set(inner):
         return False
-    pairs = set(zip(inner, inner[1:], strict=False))
+    pair = tuple(inner[-2:])
     return (
-        bool({"secret", "password", "passwd", "passphrase"} & set(inner))
-        or bool({("service", "role"), ("private", "key"), ("database", "url")} & pairs)
-        or ("api", "key") in pairs
+        inner[-1:] in (["secret"], ["password"], ["passwd"], ["passphrase"])
+        or pair in (("private", "key"), ("database", "url"), ("secret", "key"))
+        or inner[-2:] == ["service", "role"]
+        or inner[-3:] == ["service", "role", "key"]
+        or pair == ("api", "key")
         and bool(SERVER_ONLY & set(inner))
         or inner[-2:] == ["auth", "token"]
     )

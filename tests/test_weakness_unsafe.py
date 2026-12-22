@@ -318,6 +318,22 @@ class Secrets(Case):
         text = '# It holds no actual key, only one from the docs.\nX = {"k": "@AWS@"}'
         self.one(text, "secret.aws-access-key", "check", "a.py")
 
+    def test_keys_that_test_a_search_for_keys(self):
+        self.one(
+            f'const t = {{ input: "{STRIPE}" }};', "secret.stripe-live-key", "check"
+        )
+        kinds = (
+            STRIPE,
+            AWS,
+            "ghp_" + "q7Zt3Lm9Xc2Vb8Nk4Rw6Py1Ds5Gh0Jf2Ka3E",
+            "npm_" + "q7Zt3Lm9Xc2Vb8Nk4Rw6Py1Ds5Gh0Jf2Ka3E",
+            "glpat-" + "q7Zt3Lm9Xc2Vb8Nk4Rw6",
+        )
+        files = {f"a{i}.ts": f'f("{kind}");' for i, kind in enumerate(kinds)}
+        self.silent(files)
+        del files["a4.ts"]
+        self.assertEqual(len(found(files)), 4)
+
     def test_keys_that_nobody_can_use(self):
         old, new = (
             token(sub="u1", exp=1_600_000_000),
@@ -414,6 +430,7 @@ class Secrets(Case):
         self.silent("load(import.meta.env.VITE_GOOGLE_MAPS_API_KEY);")
         self.silent("ask(process.env.OPENAI_API_KEY);")
         self.silent("show(import.meta.env.VITE_DISABLE_LOGIN_WITH_PASSWORD);")
+        self.silent("show(process.env.NEXT_PUBLIC_PASSWORD_LOGIN_EMAILS);")
 
     def test_a_settings_file_that_git_leaves_out(self):
         def one(files, certainty):
@@ -654,6 +671,7 @@ class Settings(Case):
         self.silent('res.cookie("theme", "dark");')
         self.silent('res.cookie("token_state", "active");')
         self.silent('res.cookie("login_method", t);')
+        self.silent("document.cookie = `cf_turnstile_token=${t}; path=/`;")
         self.silent('res.cookie("session_public_key", t);')
         script = 'import Cookies from "js-cookie";\nCookies.set("{}", t);'
         self.one(script.format("session_id"), "cookie.httpOnly", "check")
@@ -682,27 +700,40 @@ class Settings(Case):
         self.silent(view.format("change(request.body)"), "a.py")
 
     def test_any_origin_with_cookies(self):
-        self.one("cors({ origin: true, credentials: true });", "cors.any-origin")
+        self.silent("cors({ origin: true, credentials: true });")
+        read = "read(req.cookies);\n"
+        self.one(read + "cors({ origin: true, credentials: true });", "cors.any-origin")
         self.one(
-            "cors({ origin: (o, done) => done(null, true), credentials: true });",
+            read + "cors({ origin: a || true, credentials: true });",
+            "cors.any-origin",
+            "check",
+        )
+        self.silent(read + "cors({ origin: isDev ? true : a, credentials: true });")
+        self.one(
+            read
+            + "cors({ origin: (o, done) => done(null, true), credentials: true });",
             "cors.any-origin",
         )
         self.one(
-            "const c = on ? { origin: true, credentials: true } : null;",
+            read + "const c = on ? { origin: true, credentials: true } : null;",
             "cors.any-origin",
             "check",
         )
         self.one('cors({ origin: "*", credentials: true });', "cors.star", "check")
         self.one(
-            'app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True)',
+            'read(request.cookies)\napp.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True)',
             "cors.any-origin",
             path="a.py",
         )
-        chosen = "app.add_middleware(C, allow_credentials=True, allow_origins=['*'] if debug else [a])"
-        self.one(chosen, "cors.any-origin", "check", "a.py")
-        echo = 'res.setHeader("Access-Control-Allow-Credentials", "true");\nres.setHeader("Access-Control-Allow-Origin", req.headers.origin);'
-        self.one(echo, "cors.any-origin", "check", line=2)
-        self.one(echo + "\nshow(req.session.user);", "cors.any-origin", line=2)
+        chosen = "app.add_middleware(C, allow_credentials=True, allow_origins=['*'] if {} else [a])\nread(request.cookies)"
+        self.silent(chosen.format("debug"), "a.py")
+        self.one(chosen.format("many"), "cors.any-origin", "check", "a.py")
+        echo = (
+            read
+            + 'res.setHeader("Access-Control-Allow-Credentials", "true");\nres.setHeader("Access-Control-Allow-Origin", req.headers.origin);'
+        )
+        self.one(echo, "cors.any-origin", "check", line=3)
+        self.one(echo + "\nshow(req.session.user);", "cors.any-origin", line=3)
         self.silent("if (allowed.includes(req.headers.origin)) {\n" + echo + "\n}")
         self.silent('cors({ origin: "https://shop.example", credentials: true });')
         self.silent('cors({ origin: "*" });')
@@ -769,6 +800,12 @@ class Settings(Case):
             "check",
         )
         self.silent("import random\napi_key = random.choice(api_keys)", "a.py")
+        self.silent(
+            "import random\nname = random.choice(A)\nt = submit_password(a, b, name)",
+            "a.py",
+        )
+        parts = "import random\npassword = (random.choice(A)\n + random.choice(B)\n + random.choice(C))"
+        self.one(parts, "random", path="a.py", line=2)
         self.silent("const colour = Math.random();")
         self.silent("function makeIdForToken() { return Math.random(); }")
         self.silent("const token = crypto.randomUUID();")
@@ -786,10 +823,17 @@ class Settings(Case):
         main = 'if __name__ == "__main__":\n    app.run({})'
         self.one(flask + main.format("debug=True"), "debug", "check", "a.py")
         host = 'debug=True, host="0.0.0.0"'
-        self.one(flask + main.format(host), "debug", path="a.py")
+        self.one(flask + main.format(host), "debug", "check", "a.py")
+        for path, text in (
+            ("Dockerfile", 'FROM x\nCMD ["python", "-u", "shop/a.py"]'),
+            ("Procfile", "web: python3 shop/a.py"),
+        ):
+            files = {"shop/a.py": flask + main.format(host), path: text}
+            result = [e for e in found(files) if e[0] == "shop/a.py"]
+            self.assertEqual(result, [("shop/a.py", 4, "debug", "found")])
         self.silent(flask + 'app.run(debug=True, host="127.0.0.1")', "a.py")
         made = "from shop import create_app\napp = create_app()\n"
-        self.one(made + f"app.run({host})", "debug", path="a.py")
+        self.one(made + f"app.run({host})", "debug", "check", "a.py")
         self.silent(f"import tasks\ntasks.run({host})", "a.py")
         self.silent(flask + 'app.run(debug=os.getenv("DEBUG") == "1")', "a.py")
 

@@ -72,6 +72,8 @@ OPTIONAL = "Is this choice off by default, and which servers get it?"
 OPTIONAL_ORIGIN = "Who chooses this setting, and is it off by default?"
 SHOWN = "Does this code also run for real, or is it only a sample?"
 LIVE_SETTING = "Is the setting always there when the program runs for real?"
+DEBUGGER = "The debugger can run code and listens on every address."
+STARTED = "Is this file started directly on the live server?"
 SAMPLE = "Is this value used, or is it only a sample?"
 READ_ONLY = "Is the answer trusted, for example as code or settings?"
 NEARBY = "Is this server always on the same computer?"
@@ -112,7 +114,9 @@ ANY_ADDRESS = frozenset(
     "url uri value v s x address addr link href input parsed u protocol scheme".split()
 )
 MAX_APART = 30  # lines
+MANY = "(many)"
 MAX_PASSED = 500
+MAX_KINDS = 4
 ADDRESS_LIKE = frozenset(
     "url uri host endpoint server address base origin site link".split()
 )
@@ -147,7 +151,7 @@ TEST_FILE = re.compile(
 )
 # Code that shows how something works, or fills an empty database.
 SHOWN_FILE = re.compile(
-    r"(?i)(?:^|.*/)(?:[\w-]*examples?|samples?|demos?|docs?|tutorials?|seeds?|seeders?|playgrounds?|benchmarks?|sandbox|\.devcontainer|\.ci|\.agents)/.*"
+    r"(?i)(?:^|.*/)(?:[\w-]*examples?(?:[-_]\w+)?|samples?|demos?|docs?|tutorials?|[^/]*(?:lecture|assignment|exercise|homework)[^/]*|courses?|lessons?|seeds?|seeders?|playgrounds?|benchmarks?|sandbox|\.devcontainer|\.ci|\.agents)/.*"
     r"|(?:.*/)?[^/]*(?:seed|populate|example|sample|placeholders|swagger|openapi|postman)[^/]*|.*\.mdx?"
 )
 # A tool that a person starts, which has its own copy of a key for local use.
@@ -208,7 +212,7 @@ SESSION = frozenset(
 )
 # A cookie about signing in that opens nothing.
 NO_SESSION = frozenset(
-    "csrf xsrf theme redirect method last status state hint return visitor public".split()
+    "captcha recaptcha hcaptcha turnstile csrf xsrf theme redirect method last status state hint return visitor public".split()
 )
 REQUESTS = frozenset(
     "get post put patch delete head options request stream client asyncclient session "
@@ -250,6 +254,12 @@ SIGNER_MORE = {
     "iron-session": ("password",),
 }
 BROWSER_PARTS = ("next-auth/", "better-auth/react", "better-auth/client")
+COOKIE_NAMES = frozenset("SessionMiddleware session login_user".split())
+COOKIE_MODULES = (
+    "express-session", "cookie-parser", "cookie-session", "next-auth", "better-auth",
+    "iron-session", "koa-session", "flask_login", "@fastify/cookie", "@fastify/session",
+    "@auth/", "@clerk/", "@supabase/ssr", "django.contrib.auth", "passport", "lucia",
+)  # fmt: skip
 SIGNER_MODULES = (
     "express-session", "cookie-session", "@fastify/jwt", "@fastify/session", "@fastify/cookie",
     "@fastify/secure-session", "@nestjs/jwt", "passport-jwt", "next-auth", "hono/jwt",
@@ -278,7 +288,8 @@ class Facts:
     may start with http, and sent: (name, line, whether it is a
     password) of those that get a password or token.
     passed: (function, name, line) of addresses that a function gets, where the caller
-    also has a password."""
+    also has a password. cookies: the program knows a visitor by a cookie. started:
+    files of Python that a Dockerfile or the like runs."""
 
     seen: list = field(default_factory=list)
     offered: dict = field(default_factory=dict)
@@ -287,6 +298,8 @@ class Facts:
     accepted: list = field(default_factory=list)
     sent: list = field(default_factory=list)
     passed: list = field(default_factory=list)
+    cookies: bool = False
+    started: list = field(default_factory=list)
 
 
 CHOSEN = Other()
@@ -306,7 +319,7 @@ class Look:
         self.outermost = None  # the one around all others
         self.inside_name = ""  # its own name, or that of the variable it is put into
         self.lines, self.accepted, self.sent = text.split("\n"), {}, {}
-        self.passed = {}
+        self.passed, self.drew = {}, {}
         self.around, self.guarded = [], False
         self.loosened, self.optional, self.held = False, False, {}
         self.opted = False
@@ -644,8 +657,10 @@ class Look:
             self.passes(node)
             self.call(node)
             self.visit(node.func)
+            # Among many arguments the name of a function says nothing about one.
+            called = name_of(node.func) if len(node.args) < 3 else MANY
             for value in node.args:
-                self.named(name_of(node.func), value)
+                self.named(called, value)
             self.around.append(name_of(node.func) or "")
             for name, value in node.named.items():
                 self.hold(name, value)
@@ -1213,18 +1228,13 @@ class Look:
         if host not in EVERYWHERE and secrets.LOCAL.fullmatch(str(host)):
             return
         if host in EVERYWHERE:
-            self.add(
-                "debug-on",
-                node.named["debug"],
-                FOUND,
-                "The debugger can run code and listens on every address.",
-            )
+            self.add("debug-on", node.named["debug"], FOUND, DEBUGGER)
         else:
             self.add(
                 "debug-on",
                 node.named["debug"],
                 CHECK,
-                "Is this file started directly on the live server?",
+                STARTED,
             )
 
     def python_cookie(self, node, value):
@@ -1366,6 +1376,19 @@ class Look:
                     "What keeps another site from sending requests with this cookie?",
                 )
 
+    def knows_by_cookie(self):
+        """Whether the file sets or reads a cookie, or uses a library that does."""
+        return any(
+            module.startswith(COOKIE_MODULES) for module in self.modules.values()
+        ) or any(
+            isinstance(node, (Name, Attr))
+            and (node.name in COOKIE_NAMES or "cookie" in node.name.lower())
+            or isinstance(node, Const)
+            and isinstance(node.value, str)
+            and node.value.lower() in ("set-cookie", "cookie")
+            for node in self.all
+        )
+
     def scripted(self, node, found):
         """js-cookie writes it in the browser, and only its name speaks for a session."""
         module = self.dotted(node.func).startswith(("js-cookie", "universal-cookie"))
@@ -1375,7 +1398,7 @@ class Look:
 
     def origins(self, node, value):
         found = self.possible(value)
-        for option in found:
+        for option in found if not self.only_debug(value) else ():
             items = option.items if isinstance(option, Group) else [option]
             for item in items:
                 if (
@@ -1398,14 +1421,15 @@ class Look:
         if not self.around or not PEOPLE & set(secrets.words(self.around[-1])):
             self.unsafe_option(rows)
         if "origin" in rows and self.fixed(rows.get("credentials")) is True:
-            for option in self.possible(rows["origin"]):
+            found = self.possible(rows["origin"])
+            for option in found if not self.only_debug(rows["origin"]) else ():
                 value = option.value if isinstance(option, Const) else None
                 if (
                     value is True
                     or isinstance(option, Function)
                     and self.lets_all(option)
                 ):
-                    if self.optional:
+                    if self.optional or len(found) > 1:
                         self.add(
                             "any-origin-with-credentials",
                             rows["origin"],
@@ -1424,6 +1448,15 @@ class Look:
         lower = {k.lower(): v for k, v in rows.items()}
         if "access-control-allow-origin" in lower:
             self.answered(lower["access-control-allow-origin"])
+
+    def only_debug(self, value):
+        """["*"] if debug else [address], also through a name."""
+        for _ in range(4):
+            if isinstance(value, Name):
+                value = self.single(value.name)
+            elif isinstance(value, Typed):
+                value = value.value
+        return isinstance(value, Choice) and self.live([value.test])
 
     @staticmethod
     def lets_all(function):
@@ -2093,6 +2126,8 @@ class Look:
         if any(SHOWS & set(secrets.words(name)) for name in self.around):
             return
         for name in reversed(self.around):
+            if name == MANY:
+                return
             found = secrets.words(name)
             if "for" in found:
                 found = found[: found.index("for")]  # generateIdForToken
@@ -2106,6 +2141,10 @@ class Look:
                 self.add("weak-random", node, FOUND)
                 return
             if tuple(found[-1:]) in DRAWN or tuple(found[-2:]) in DRAWN:
+                # A password of three parts is one result.
+                line = self.drew.setdefault((id(self.inside), name), node.line)
+                if line != node.line:
+                    return
                 if self.once(("marker", name), lambda n=name: self.marker(n)):
                     return
                 last = found[-1]
@@ -2283,6 +2322,8 @@ def texts(text, path=""):
             ):
                 continue
             asked.add(kind)
+        if kind == "address-with-password" and unsure:
+            continue
         if kind == "google-api-key" and firebase:
             continue  # The settings of a Firebase web app are meant to be public.
         question = "Is this token or key real, and does it still work?"
@@ -2327,13 +2368,24 @@ LISTS = re.compile(
 )
 
 
+STARTS_FILES = re.compile(
+    r"(?i)(?:.*/)?(?:[^/]*dockerfile[^/]*|procfile|[^/]*compose[^/]*\.ya?ml)"
+)
+# CMD ["python", "-u", "app/run.py"]
+STARTED_FILE = re.compile(
+    r"\bpython[0-9.]{0,5}[\"',\s]{1,9}(?:-[a-zA-Z]{1,3}[\"',\s]{1,9}){0,3}([\w./-]{1,200}\.py)\b"
+)
+
+
 def wants(path, head):
     name = path.rpartition("/")[2].lower()
     if b"\0" in head or LISTS.fullmatch(path):
         return False
     if secrets.PRIVATE.match(head[:200].decode("latin-1").lstrip()):
         return True  # id_rsa and others without an ending
-    if name in (".gitignore", "dockerfile") or name.startswith((".env", "dockerfile.")):
+    if name in (".gitignore", "dockerfile", "procfile") or name.startswith(
+        (".env", "dockerfile.")
+    ):
         return True
     ending = name.rpartition(".")[2] if "." in name else ""
     return ending in SETTINGS or ending in LANGUAGES or ending in CODE
@@ -2348,6 +2400,9 @@ def read(file):
     if b"\0" in file.content:
         return None
     facts, known = Facts(), [*texts(file.text(), file.path)]
+    if STARTS_FILES.fullmatch(file.path):
+        text = file.text()[:200_000]
+        facts.started = [m[1] for m in islice(STARTED_FILE.finditer(text), 100)]
     if file.language in (PYTHON, "javascript", "typescript"):
         look = Look(file.code().body, file.language, file.path, file.text())
         facts.seen = look.run()
@@ -2356,6 +2411,7 @@ def read(file):
         facts.accepted = [*look.accepted.values()]
         facts.sent = [*look.sent.values()]
         facts.passed = [*look.passed.values()]
+        facts.cookies = not look.test and look.knows_by_cookie()
     # One secret is one result. The format says more than the name.
     lines = {seen.line for seen in known}
     signed = {s.line for s in facts.seen if s.rule == "signing-key-in-code"}
@@ -2368,7 +2424,7 @@ def read(file):
     ]
     facts.seen = sorted({*kept, *known}, key=lambda s: (s.line, s.column, s.rule))
     kept = facts.seen, facts.offered, facts.wanted, facts.accepted, facts.sent
-    kept = *kept, facts.passed
+    kept = *kept, facts.passed, facts.cookies, facts.started
     return facts if any(kept) else None
 
 
@@ -2399,18 +2455,31 @@ def connect(project):
         if found.ignored and rules < MAX_RULES:
             ignored[path] = found.ignored
             rules += found.ignored.count("\n") + 1
-    told = set()
+    told, kinds = Counter(), {s.api for s in results.values() if s.certainty == FOUND}
+    kinds = {api for api in kinds if api and api.startswith("secret.")}
+    cookies = any(found.cookies for found in facts.values())
+    started = {
+        posixpath.basename(name) for found in facts.values() for name in found.started
+    }
     for key, seen in results.items():
         path = key[0]
+        api = seen.api or RULES[seen.rule][2]
+        if api == "cors.any-origin" and not cookies:
+            continue  # Without a cookie another site gets nothing of a visitor.
+        if seen.text == DEBUGGER and posixpath.basename(path) not in started:
+            seen = replace(seen, certainty=CHECK, text=STARTED)
+        if len(kinds) > MAX_KINDS and api in kinds:
+            continue  # Nobody has a key of every service. These test a search for keys.
         # The same question about a whole folder or project is asked once.
         group = {
             "secret.private-key": posixpath.dirname(path),
             "secret.browser-client": "",
-        }.get(seen.api or RULES[seen.rule][2])
+            "secret.address-with-password": "",
+        }.get(api)
         if group is not None and seen.certainty == CHECK:
-            if (seen.rule, group) in told:
+            told[api, group] += 1
+            if told[api, group] > (3 if api.endswith("password") else 1):
                 continue
-            told.add((seen.rule, group))
         if path not in left and SETTINGS_FILE.fullmatch(path) and len(left) < 500:
             left[path] = _kept_out(path, ignored)
         if left.get(path):
