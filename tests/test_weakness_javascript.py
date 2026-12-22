@@ -288,6 +288,19 @@ class Inside(Flow):
             ("xss", "words.ts", 5),
         )
 
+    def test_bundled_libraries_come_last(self):
+        """What is left out if the time ends is not the code of the project itself."""
+        text = "function show() { document.body.innerHTML = location.hash }\n"
+        late = lambda flow: flow.limit * 0.9  # noqa: E731
+        with patch.object(weakness_flow.Flow, "elapsed", late):
+            result = scan({"libs/a.js": text, "z.js": text})
+        entries = [(e["class"], e["path"]) for e in result["entries"]]
+        self.assertEqual(entries, [("xss", "z.js")])
+        self.assertEqual(
+            [(e["path"], e["reason"]) for e in result["skipped"]["entries"]],
+            [("libs/a.js", "too-complex")],
+        )
+
     def test_long_objects_leave_room_for_input(self):
         fields = ", ".join(f"n{n}: 'v{n}'" for n in range(60))
         self.check(

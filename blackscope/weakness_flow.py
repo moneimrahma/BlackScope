@@ -284,7 +284,7 @@ class Flow:
         self.aside = set()  # units that nothing needed yet
         self.nested, self.named_by = defaultdict(list), {}
         self.order, self.now = {}, (0, -1)
-        self.late = set()  # files whose functions wait until all others are done
+        self.bundled = set()  # files whose functions wait until all others are done
         self.found = {}
         self.callers = defaultdict(set)  # {unit: (unit, number) of each call}
         self.dependencies = set()  # units that a framework calls for a parameter
@@ -320,7 +320,9 @@ class Flow:
         test = {path: self.project.is_test(path) for path in self.files}
         units = sorted(self.sorted(), key=lambda key: (test[key[0]], key[1] > 0))
         self.order = {key: number for number, key in enumerate(units)}
-        self.late = {path for path, found in self.files.items() if bundled(path, found)}
+        self.bundled = {
+            path for path, found in self.files.items() if bundled(path, found)
+        }
         if len(units) > MANY:
             self.aside = set(units) - self.first_needed()
         self.limit = FIRST
@@ -664,7 +666,7 @@ class Flow:
             self.queued.add(key)
             turn, now = self.now
             number = self.order[key]
-            late = key[0] in self.late
+            late = key[0] in self.bundled
             heappush(self.queue, (late, turn + (number <= now), number, key))
 
     def use(self, *key):
