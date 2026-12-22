@@ -70,7 +70,8 @@ clean up. To look before you install, open the example reports:
   plain files only your account can read. They are not encrypted.
 - **Offline unless you say otherwise.** One optional command,
   [`collect`](docs/https.md), makes a single HTTPS request to one address, and only
-  with a separate permission. No AI model is included. An experimental option can
+  with a separate permission. [`check`](docs/github.md) uses the network only if you give
+  it a GitHub address and confirm that address. No AI model is included. An experimental option can
   [ask a local one](docs/prompt-injection-defenses.md#optional-local-selection) to
   choose between fixed explanations.
 

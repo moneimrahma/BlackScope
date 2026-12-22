@@ -8,6 +8,7 @@
 | Review findings that somebody else prepared | [Findings](findings.md) |
 | Find cryptography in your code that is outdated or that a quantum computer would break | [Cryptography scan](crypto-scan.md) |
 | Make one permitted HTTPS request | [HTTPS metadata](https.md), then the [pilot checklist](pilot.md) |
+| Check a GitHub repository instead of a local directory | [GitHub](github.md) |
 | Know what the fictional rehearsal does | [Rehearsal](rehearsal.md) |
 | Use the optional local model or file exchange, and see its limits | [Prompt injection defenses](prompt-injection-defenses.md) |
 | Decide whether it fits your need | [Limitations](limitations.md), [Capabilities](capabilities.md) |

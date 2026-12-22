@@ -60,6 +60,15 @@ This page lists the important limits in one place. Each links to the detail.
   and trust the severity a source reported. "Nothing flagged" does not make a claim true.
 - Common model servers do not work without an adapter.
 
+## GitHub repositories
+
+- Only github.com over HTTPS, one state of the files, within [limits](github.md#what-is-downloaded).
+  Submodules, Git LFS content, links and files over 1 MiB are counted, not checked.
+- BlackScope relies on the installed git and cannot check what git's login helpers do.
+- Tests replace git's network part with a local stand-in. One real download, of
+  BlackScope itself, was compared with a clone and was the same.
+- After `kill -9` or a power failure, the temporary copy stays until you remove it.
+
 ## Private data
 
 - Files are plain text, protected by file permissions only. Terminal output,
