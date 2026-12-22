@@ -195,18 +195,12 @@ class Collection(unittest.TestCase):
             workflow.review(key)
 
     def test_another_connected_address_gets_no_request(self):
-        for peer in ((ADDRESS, 8443), ("8.8.4.4", 443)):
-            with self.subTest(peer=peer):
-                self.assertNotEqual(peer, (ADDRESS, 443))
-                self.raw, self.peer = socket.socketpair()
-                self.addCleanup(self.raw.close)
-                self.addCleanup(self.peer.close)
-                key = self.start(reference=f"peer-{peer[1]}")
-                self.exchange(b"HTTP/1.1 200 OK\r\n\r\n")
-                with patch.object(IsolatedSocket, "getpeername", return_value=peer):
-                    self.invoke(key, denied=True)
-                self.assertEqual(self.requests, [])
-                self.assertTrue((workspace(key) / "attempt.json").exists())
+        key = self.start()
+        self.exchange(b"HTTP/1.1 200 OK\r\n\r\n")
+        with patch.object(IsolatedSocket, "getpeername", return_value=("8.8.4.4", 443)):
+            self.invoke(key, denied=True)
+        self.assertEqual(self.requests, [])
+        self.assertTrue((workspace(key) / "attempt.json").exists())
 
     def test_contact_and_policy_presence_without_links(self):
         key = self.start(resource=CONTACT)

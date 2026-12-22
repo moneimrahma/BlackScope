@@ -165,7 +165,11 @@ cover publication. No export includes the SHA-256 of an imported file, because i
 could confirm a guess about a value that was redacted. The private record keeps it
 to recognize a file imported twice.
 
-`blackscope revoke` stops all use, including export. `blackscope retention` and
+The exports hold the record ID, the names of your reviewers and their reasons. What
+you type after `--by` or `--reason` can also stay in your shell history.
+
+`blackscope revoke` stops all use, including export. If it is refused because another
+command is saving, the record is not withdrawn yet: repeat it. `blackscope retention` and
 `blackscope delete` then work [as for other records](assessment-workflow.md#private-retention)
 and remove the exports in the folder too. Your original input files and any copies
 you made are yours to remove.
