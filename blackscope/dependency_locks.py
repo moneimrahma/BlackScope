@@ -55,6 +55,8 @@ class Package:
     foreign: bool = False
     # go.sum also lists versions that are not used in the end.
     guess: bool = False
+    # Only a profile of pom.xml asks for it, and not in every build.
+    optional: bool = False
 
 
 @dataclass(slots=True)
@@ -181,6 +183,7 @@ class _Found:
         direct=None,
         patched=False,
         foreign=False,
+        optional=False,
     ):
         name, version = _text(name), _text(version)
         if not NAMES[self.ecosystem].fullmatch(name) or not VERSION.fullmatch(version):
@@ -201,6 +204,7 @@ class _Found:
                 direct,
                 patched,
                 foreign,
+                optional=optional,
             )
             self.known[name, version] = old, len(self.lock.packages)
             self.lock.packages.append(old)
@@ -213,6 +217,7 @@ class _Found:
         old.direct = old.direct or direct
         old.patched = old.patched and patched
         old.foreign = old.foreign and foreign
+        old.optional = old.optional and optional
         return place
 
 
@@ -1038,6 +1043,8 @@ def _pom_profiles(pom, profiles):
             for key, entry in profile.managed.items():
                 if pom.managed.get(key, {}).get("version") != entry.get("version"):
                     pom.managed[key] = entry if sure else {**entry, "version": None}
+        if not sure:
+            profile.active = profile.active and "maybe"
     for each in (pom, *profiles):
         each.unnamed = [
             (key, entry)
@@ -1132,6 +1139,7 @@ class _Poms:
                     development=build or entry.get("scope") == "test",
                     direct=True,
                     foreign=entry.get("scope") == "system",
+                    optional=bool(profile and profile.active != "default"),
                 )
         return found.lock
 

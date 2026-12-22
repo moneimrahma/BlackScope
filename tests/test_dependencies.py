@@ -792,6 +792,28 @@ require (
         fixed = f"<properties><v>2.14.0</v></properties><profiles>{maybe}</profiles>"
         self.assertEqual(self.found({"pom.xml": self.pom("${v}", fixed)}), {})
 
+    def test_a_package_that_only_a_profile_asks_for(self):
+        use = self.pom("2.14.1").partition("</artifactId>")[2].partition("</project>")
+        base = "<artifactId>app</artifactId><profiles>{}</profiles>"
+        for activation, more, certainty in (
+            ("", "", "check"),
+            ("<jdk>8</jdk>", "", "check"),
+            ("<activeByDefault>true</activeByDefault>", "", "found"),
+            ("<activeByDefault>true</activeByDefault>", "<jdk>8</jdk>", "check"),
+            ("", use[0], "found"),
+        ):
+            with self.subTest(activation, more=more):
+                other = f"<profile><activation>{more}</activation></profile>"
+                asks = f"<profile><activation>{activation}</activation>{use[0]}"
+                text = base.format(f"{asks}</profile>{other if 'jdk' in more else ''}")
+                text += more if "jdk" not in more else ""
+                (entry,) = self.scan({"pom.xml": f"<project>{text}</project>"})[
+                    "entries"
+                ]
+                self.assertEqual(entry["certainty"], certainty)
+                asked = "Only a profile" in (entry["question"] or "")
+                self.assertEqual(asked, certainty == "check")
+
     def test_names_in_dependency_management_are_filled_in_first(self):
         managed = (
             "<properties><g>shop.example</g></properties>"

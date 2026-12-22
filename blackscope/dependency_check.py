@@ -131,6 +131,9 @@ PATCHED = (
 )
 DISAGREE = "The advisory databases disagree about this version. Is it affected?"
 FOREIGN = "This package came from another address and not from the package index. Is it the same code as this version there?"
+PROFILE = (
+    "Only a profile in pom.xml asks for this package. Do you build with that profile?"
+)
 GUESSED = "Is this version part of the program? go list -m all shows it."
 NOT_COMPARED = "The advisory gives its versions in a form that Go cannot compare. Is this one affected?"
 
@@ -260,6 +263,8 @@ def _question(package, hits):
         return PATCHED
     if package.foreign:
         return FOREIGN
+    if package.optional:
+        return PROFILE
     if package.guess:
         return GUESSED
     if any(doubt is None for _, _, doubt in hits):

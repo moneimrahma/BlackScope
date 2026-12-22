@@ -46,7 +46,8 @@ or in `dependencyManagement`, in the same file or in a parent `pom.xml` of the p
 Versions from a parent or a list outside the project, ranges and everything that those
 packages bring along are not known, so the file is still listed as not fully read.
 Profiles count as in a build without `-P`. A version that depends on the Java version, the
-system or another condition of a profile is not known either.
+system or another condition of a profile is not known either. A package that only such a
+profile asks for is a question.
 
 ## What a result means
 
