@@ -9,6 +9,7 @@ Short names stand for objects that many libraries have in the same form:
 
 import re
 
+from . import weakness_units
 from .weakness_rules import HOST, START, WHOLE, Clean, Guard, Rules, Sink, Source
 
 QUERY = Source("Input: part of the address of the request", "query")
@@ -29,7 +30,7 @@ RAW = Source("Input: part of the address of the request", "raw")
 BROWSER = "browser"
 ADDRESS = Source("Input: part of the address of the page", BROWSER)
 OWN = Source("Input: part of the address of the page", "own")
-POSTED = Source("Input: message of another window", BROWSER)
+POSTED = Source(weakness_units.POSTED, BROWSER)
 SERVER = tuple(
     "body field query path place segment raw header cookie file input".split()
 )
@@ -253,8 +254,25 @@ SOURCES = {
     "react-router-dom.useSearchParams()": ADDRESS,
     "react-router-dom.useParams()": ADDRESS,
     "react-router.useSearchParams()": ADDRESS,
+    "react-router.useLocation().search": ADDRESS,
+    "react-router.useLocation().hash": ADDRESS,
+    "react-router-dom.useLocation().search": ADDRESS,
+    "react-router-dom.useLocation().hash": ADDRESS,
     "react-router.useParams()": ADDRESS,
     "browser.message.data": POSTED,
+    # Vue, Nuxt, Svelte and Astro
+    **{f"vue.route.{part}": ADDRESS for part in ("query", "params", "hash")},
+    "$route.query": ADDRESS,
+    "$route.params": ADDRESS,
+    "$route.hash": ADDRESS,
+    "svelte.page.url.searchParams": ADDRESS,
+    "svelte.page.url.hash": ADDRESS,
+    "svelte.page.params": ADDRESS,
+    "Astro.url.searchParams": QUERY,
+    "Astro.url.search": RAW,
+    "Astro.url.href": RAW,
+    "Astro.params": PATH_PART,
+    "Astro.cookies.get()": COOKIE,
 }
 
 QUERIES = (
@@ -447,6 +465,15 @@ KINDS = {
     "@supabase/auth-helpers-nextjs.createPagesServerClient()": "supabase",
     "@supabase/supabase-js.SupabaseClient()": "supabase",
     **{f"supabase.{name}()": "supabase" for name in QUERIES},
+    # Vue, Nuxt, Svelte and Astro
+    "vue-router.useRoute()": "vue.route",
+    "useRoute()": "vue.route",
+    "this.$route": "vue.route",
+    "#imports.useRoute()": "vue.route",
+    "#app.useRoute()": "vue.route",
+    "$app/stores.page": "svelte.page",
+    "$app/state.page": "svelte.page",
+    "Astro.request": "fetch.request",
     # Clients for requests
     "axios.create()": "axios",
     "got.extend()": "got",
@@ -716,6 +743,10 @@ SINKS = {
     "handlebars.SafeString": markup("handlebars.SafeString"),
     "*.bypassSecurityTrustHtml": markup("angular.bypassSecurityTrustHtml"),
     # Where a visitor is sent
+    "vHtml": markup("vue.v-html"),
+    "svelteHtml": markup("svelte.@html"),
+    "astroHtml": markup("astro.set:html"),
+    "Astro.redirect": sent("Astro.redirect"),
     "node.response.redirect": (
         *sent("express.redirect", 0, framework="express"),
         *sent("express.redirect", 1, framework="express"),
@@ -773,6 +804,7 @@ ASSIGNED = {
     "*.srcdoc": markup("srcdoc"),
     "<>.dangerouslySetInnerHTML": markup("react.dangerouslySetInnerHTML", "0.__html"),
     "<>.srcDoc": markup("react.srcDoc"),
+    "<>.href": sent("react.href"),
     "location.href": sent("location.href"),
     "location": sent("location"),
     "window.location": sent("location"),

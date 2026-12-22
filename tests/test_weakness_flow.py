@@ -24,7 +24,9 @@ def found(files):
         result = weakness_scan.scan(folder)
     assert not result["failed"], result["failed"]
     assert result["complete"], result["skipped"]
-    return result["entries"]
+    # These small apps have no sign-in, which is for the tests of access.
+    checks = "missing-sign-in-check", "missing-owner-check", "missing-role-check"
+    return [entry for entry in result["entries"] if entry["class"] not in checks]
 
 
 FLASK = "from flask import Flask, request, redirect\nimport os, sqlite3, requests, subprocess\napp = Flask(__name__)\n"

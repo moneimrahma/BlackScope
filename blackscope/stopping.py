@@ -52,6 +52,12 @@ def check():
         raise _current.interrupt()
 
 
+def forget():
+    """For a copy of this process that is ended from outside, never by itself."""
+    global _current
+    _current = Stop()
+
+
 @contextmanager
 def held():
     """Finish a short cleanup or the end of a save. Signals are only remembered."""

@@ -397,7 +397,11 @@ def scan(files):
         for name, text in files.items():
             Path(folder, name).parent.mkdir(exist_ok=True)
             Path(folder, name).write_text(text)
-        return weakness_scan.scan(folder)
+        result = weakness_scan.scan(folder)
+    # These small apps have no sign-in, which is for the tests of access.
+    checks = "missing-sign-in-check", "missing-owner-check", "missing-role-check"
+    result["entries"] = [e for e in result["entries"] if e["class"] not in checks]
+    return result
 
 
 class Marked(unittest.TestCase):
@@ -422,6 +426,20 @@ class Marked(unittest.TestCase):
 
     def test_what_a_dependency_gives(self):
         self.check({"api.py": DEPENDS, "pages.py": PAGE})
+
+    def test_static_methods_and_further_arguments(self):
+        self.check({"app.py": DISK})
+
+    def test_what_a_generator_gives(self):
+        self.check({"app.py": ROWS})
+
+    def test_a_helper_among_the_tests(self):
+        app = (
+            "from flask import Flask, request\nfrom shop.tests.run import run\n"
+            "app = Flask(__name__)\n@app.get('/')\ndef a():\n    run(request.args['x'])\n"
+        )
+        run = "import os\ndef run(x):\n    os.system(x)  # problem\n"
+        self.check({"shop/web.py": app, "shop/tests/run.py": run})
 
     def test_helpers_that_fill_and_checks_that_prove_too_little(self):
         self.check({"app.py": ROUND})
@@ -900,6 +918,95 @@ class Limits(unittest.TestCase):
         self.assertEqual(project.parts, {"a.py": "too-complex"})
 
 
+DISK = """import os
+import re
+import subprocess
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+class Disk:
+    @staticmethod
+    def put(content, name):
+        with open("/srv/files/" + name, "w") as out:  # fine
+            out.write(content)
+
+    @staticmethod
+    def drop(folder, name):
+        os.unlink(folder + name)  # problem
+
+
+def convert(*args):
+    subprocess.run(["ffmpeg", "-nostdin", *args])  # fine
+
+
+def start(*args):
+    subprocess.run([*args])  # problem
+
+
+def shell(name):
+    flags = ["-x", "-y"]
+    subprocess.run(["sh", *flags, "-c", name])  # problem
+    subprocess.run(["sh", "-c", *flags, name])  # problem
+    subprocess.run(["ffmpeg", *flags, name])  # fine
+    subprocess.run([*["ls", "-l"], name])  # fine
+    start = ["sh", "-x", "-c"] if len(name) > 9 else ["sh", "-c"]
+    subprocess.run([*start, name])  # problem
+
+
+@app.post("/a")
+def a():
+    name = request.form["name"]
+    disk = Disk()
+    disk.put(name, "a.txt")
+    disk.drop("/srv/files/", name)
+    convert("-i", name)
+    start(name)
+    shell(name)
+    if re.fullmatch(r"[\\w.-]+\\.sql(\\.gz)?", name):
+        os.unlink("/srv/backups/" + name)  # fine
+    if re.fullmatch(r"[\\w.-]+", name):
+        os.unlink("/srv/backups/" + name)  # problem
+    return "yes"
+"""
+
+ROWS = """import os
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+def one(text):
+    yield text
+
+
+def same(text):
+    yield from one(text)
+
+
+def rows(text):
+    yield {"id": 1, "name": text}
+
+
+def pairs(text):
+    yield "ls", text
+
+
+@app.get("/a")
+def a():
+    text = request.args["text"]
+    for row in rows(text):
+        os.system("ls " + str(row["id"]))  # fine
+        os.system("ls " + row["name"])  # problem
+    for first, second in pairs(text):
+        os.system(first)  # fine
+        os.system(second)  # problem
+    os.system(next(one(text)))  # problem
+    os.system(" ".join(same(text)))  # problem
+    return "yes"
+"""
+
 PAGE = """import subprocess
 from typing import ClassVar
 
@@ -979,6 +1086,22 @@ def b(one: Wanted, two: Annotated[str, Depends(deeper)]):
 def c(page: Page = Depends()):
     subprocess.run(f"ls {page.size}", shell=True)  # fine
     subprocess.run(f"ls {page.sort}", shell=True)  # problem
+
+
+async def streamed(host: str):
+    yield host
+
+
+class Column:
+    def __call__(self, name: str, size: int = 1):
+        return {"name": name, "size": size}
+
+
+@router.get("/f")
+def f(host: str = Depends(streamed), column: dict = Depends(Column())):
+    subprocess.run("ping " + host, shell=True)  # problem
+    subprocess.run(f"ls {column['name']}", shell=True)  # problem
+    subprocess.run(f"ls {column['size']}", shell=True)  # fine
 
 
 @router.get("/e")

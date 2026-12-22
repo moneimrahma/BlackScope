@@ -2,7 +2,15 @@
 
 import re
 
-from .weakness_units import AHEAD, EVERY, NAMES, NOTHING, entry, own_path
+from .weakness_units import (
+    AHEAD,
+    EVERY,
+    NAMES,
+    NOTHING,
+    entry,
+    more_than_dots,
+    own_path,
+)
 
 EVERYTHING = frozenset(("*",))
 FILES = frozenset(("path-traversal",))
@@ -176,7 +184,11 @@ def shown(texts, whole=False, begins=False):
     if not texts or not ends or not all(map(strict, texts)):
         return paths(texts, begins)
     # ".." fits [a-z.]+, but not [a-z][a-z.]+.
-    dots = any(map(FIRST_DOT.match, texts))
+    dots = any(
+        FIRST_DOT.match(text)
+        and not more_than_dots(re.sub(r"^\^|^\\A|\$$|\\Z$", "", text))
+        for text in texts
+    )
     return PLAIN | {"code-injection"} if dots else EVERYTHING
 
 

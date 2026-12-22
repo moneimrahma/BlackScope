@@ -23,10 +23,12 @@ from .dependency_advisories import (
     UNSURE,
     Advisories,
     TooMuch,
+    dates,
 )
 from .dependency_versions import major
 from .guidance import many
 from .weakness import CHECK, FOUND, MAX_SUBJECT, Weakness
+from .workers import plain
 
 NAME = "dependencies"
 RULE = "known-vulnerable-dependency"
@@ -111,6 +113,12 @@ TOOLS = {
 # npm puts this empty package in the place of a malicious one that it removed.
 HOLDING = re.compile(r"0\.0\.1-security(?:\.[0-9]+)?")
 NPM_TOOLS = ("npm", "pnpm", "yarn", "bun")
+INDEXES = {
+    **dict.fromkeys(NPM_TOOLS, locks.NPM),
+    "go": locks.GO,
+    "gradle": locks.MAVEN,
+    "maven": locks.MAVEN,
+}
 PYTHON_TOOLS = ("poetry", "uv", "pdm", "pipenv", "pip")
 # Which lock files answer for a manifest.
 ANSWERS = {
@@ -171,8 +179,7 @@ class Held:
     problem: str | None
 
     def lock(self):
-        # The bytes were made below, in this program, and never left it.
-        return pickle.loads(zlib.decompress(self.data))  # noqa: S301
+        return plain(zlib.decompress(self.data))
 
 
 @dataclass(slots=True)
@@ -210,6 +217,13 @@ def _held(lock):
         lock.whole,
         lock.problem,
     )
+
+
+def ages(paths):
+    """{package index: day of the newest advisory kept} for the lock files among paths."""
+    tools = {_tool(path) for path in paths if locks.reader(path) is not None}
+    wanted = {INDEXES.get(tool, locks.PYPI) for tool in tools}
+    return {name: day[:10] for name, day in dates().items() if name in wanted}
 
 
 def wants(path, head):

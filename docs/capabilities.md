@@ -21,8 +21,9 @@ was used in real life. Evaluation figures for findings are from the
 | Recommend a replacement and an order | No | Fixed rules with dated sources | [test_crypto_recommend](../tests/test_crypto_recommend.py) | Works. Does not know your partners, data or deadlines |
 | Fix briefs for a developer or a coding assistant | No | One for each recommendation and one for all | [test_crypto_recommend](../tests/test_crypto_recommend.py). Five were followed on a fictional shop and then corrected | Works in that trial. Not tried by founders |
 | Check a GitHub repository | No | One state of the files, after you confirm the address | [test_repository](../tests/test_repository.py), local stand-in | Works in tests. One real download compared |
-| Track results to a fix | No | Import into findings | [test_crypto_check](../tests/test_crypto_check.py) | Works. [Equal uses in one file](crypto-scan.md#track-a-fix) can change places |
-| Look for other weaknesses | No | Runs Opengrep if you install it and choose rules | [test_general_check](../tests/test_general_check.py), stand-in. [One trial](general-check.md#what-one-trial-found): 12 of 23 planted weaknesses, 1 of 14 look-alikes | Partial. The results are Opengrep's |
+| Track results to a fix | No | Import into findings, or `check --track` | [test_crypto_check](../tests/test_crypto_check.py) | Works. [Equal uses in one file](crypto-scan.md#track-a-fix) can change places |
+| Find common weaknesses of web applications | No | `check`, with rules of its own | [test_check](../tests/test_check.py). Real projects: not measured yet | New |
+| One result, most serious first, with questions for a person apart. Markdown, JSON and SARIF | No | Yes | [test_check](../tests/test_check.py) | Works. Not tried by founders |
 | **Findings from elsewhere** | | | | |
 | Import SARIF 2.1.0 or JSON | No | Yes, a [documented part](findings.md#prepare-your-own-files) of SARIF | [test_findings](../tests/test_findings.py), [evaluation](evaluation.md#results) | Works |
 | Remove secrets before storage | No | Nine classes in [listed formats](findings.md#removed). Some other text is [flagged](findings.md#only-flagged) | [test_findings_redaction](../tests/test_findings_redaction.py), evaluation 45/45, [harder reviews](#how-far-redaction-goes) | Partial. A safety net, not a cleaner |
@@ -49,7 +50,6 @@ was used in real life. Evaluation figures for findings are from the
 | Dependency list and advisories | PyPI metadata only | CycloneDX inventory and a dated OSV check | CI | Works for pinned Python tools |
 | Secret and workflow scan | Pattern check, optional scanners | Gitleaks and zizmor on every change | CI | Works. History not scanned |
 | **Not provided** | | | | |
-| Find vulnerabilities in general with rules of its own | No | No. Cryptography only, see "Your code" | None | Not supported, never measured |
 | Discovery, crawling, login, redirects | No | No | Redirect refusal: [test_collection](../tests/test_collection.py) | Not supported |
 | Verify identity, permission or a fix | No | No | None | Not supported. Recorded as statements |
 | Publish or send anything | No | No | None | Not supported |

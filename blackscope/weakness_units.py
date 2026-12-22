@@ -62,6 +62,7 @@ from .weakness_code import (
     Results,
     Spread,
     Tagged,
+    Yield,
     children,
     dotted,
     is_exports,
@@ -103,6 +104,8 @@ ADDRESSES = {
     **dict.fromkeys(("is_reserved", "is_unspecified", "is_multicast"), False),
 }
 HOSTED = frozenset(("ssrf", "open-redirect"))
+# Input that is safe for every rule once its origin was compared.
+POSTED = "Input: message of another window"
 SAME_TEXT = frozenset(
     "toLowerCase toUpperCase trim toString String resolve normalize join relative "
     "decodeURIComponent decodeURI URL parse basename dirname realpath realpathSync "
@@ -201,6 +204,10 @@ def tidy(unit, same):
     for table in (unit.vars, unit.defaults):
         for name, value in table.items():
             table[name] = ordered(value)
+    unit.words = one(unit.words)
+    for table in (unit.done, unit.holds):
+        for key, labels in table.items():
+            table[key] = one(labels)
     for number, values in unit.marks.items():
         unit.marks[number] = [ordered(value) for value in values]
     for name in ("defaults", "types", "vars", "holds", "done", "lines", "marks"):
@@ -236,6 +243,13 @@ def union(*values):
     return frozenset(kept[:MAX_ENTRIES])
 
 
+def later(place, key):
+    """Whether "+2", which is somewhere from position 2 on, can be this position."""
+    if place[:1] != "+" or not key.isdecimal() or not place[1:].isdecimal():
+        return False
+    return len(key) > 2 or int(key) >= int(place[1:])
+
+
 def read(value, key):
     """The part of a value behind .key or [key]."""
     found, last = set(), key[:1] == "-" and key[1:].isdecimal()
@@ -258,7 +272,7 @@ def read(value, key):
         if at and at[0] == NAMES:
             found |= read(((at[1:], base, path, exact, lead, clean),), key)
         elif at:
-            if EVERY in (at[0], key) or at[0] == key:
+            if EVERY in (at[0], key) or at[0] == key or later(at[0], key):
                 clean = clean - {WITHIN} if WITHIN in clean else clean
                 found.add((at[1:], base, path, exact, lead, clean))
         elif base[0] in ("const", "pattern") and not (
@@ -312,6 +326,19 @@ def own_path(pattern):
         if fits and (not optional or behind in ("$", "\\Z")):
             found |= HOSTED
     return frozenset(found)
+
+
+def more_than_dots(pattern):
+    """Whether what fits a regular expression, from its start to its end, holds a letter
+    or the like. Then it is not "..", which is made of dots alone."""
+    rest = re.sub(r"\[(?:[^\]\\]|\\.)*\](?:[*+?]|\{[^}]*\})?", "", pattern)
+    for _ in range(4):
+        rest = re.sub(r"(?<!\\)\([^()]*\)(?:[*+?]|\{[^}]*\})?", "", rest)
+    if re.search(r"[|()]", rest):
+        return False
+    rest = re.sub(r"(?:\\.|.)\{0[^}]*\}|\{[^}]*\}", "", rest)
+    rest = re.sub(r"\\.", lambda m: "a" if m[0] in ("\\w", "\\d") else "", rest)
+    return bool(re.search(r"[\w-](?![*?{])", rest))
 
 
 def crowded(labels):
@@ -410,7 +437,7 @@ class Unit:
     again: bool = False  # whether a call can get the result of a later one
     outer: tuple | None = None  # the id of the unit around it
     gives: tuple = ()  # names of the type that is written for its result
-    static: bool = False  # a method that does not get its object
+    plain: bool = False  # a static method, which does not get its object
 
 
 @dataclass(slots=True)
@@ -442,6 +469,8 @@ class Builder:
         # is made. The function sees that unless something else is put into it later.
         self.seen = {}  # {(unit id, name, value, time): name in vars}
         self.put, self.changed, self.time = set(), {}, 0
+        self.looped = 0  # whether a loop is read for the second time
+        self.setters = {}  # {(unit id, "setName"): "name"} of useState in React
         self.marks = marks or {}
         self.waiting = []
         self.cut = False
@@ -466,12 +495,12 @@ class Builder:
             tidy(unit, same)
         return Units(self.language, self.units, self.classes, self.names, self.cut)
 
-    def note(self, unit, name, value):
-        """Something is put into a variable. In a loop the same comes twice."""
+    def note(self, unit, name, value, node=None):
+        """Something is put into a variable. A loop is read twice, which is no change."""
         unit.vars[name] = union(unit.vars.get(name, NOTHING), value)
         place = unit.id, name
-        if (*place, value) not in self.put:
-            self.put.add((*place, value))
+        if not self.looped or (*place, value, id(node)) not in self.put:
+            self.put.add((*place, value, id(node)))
             self.time += 1
             self.changed[place] = self.time
 
@@ -504,7 +533,7 @@ class Body:
         self.repeats = set()  # what repeated() gave for calls that a test cleaned
         self.thrown = 0
         self.outward = set()
-        self.around = {}  # what functions inside see: [variables, time]
+        self.surroundings = {}  # what functions inside see: [variables, time]
         self.ahead = {}  # the same for those above their first use
         self.exits = []  # values of the parameters where the function returns
         self.results = {True: [], False: []}
@@ -517,11 +546,11 @@ class Body:
 
     def run(self, body):
         self.hoist(body)
-        self.unit.words = frozenset(
+        self.unit.words = NOTHING | {
             node.value
             for node in body
             if isinstance(node, Const) and node.value in ("use server", "use client")
-        )
+        }
         self.statements(body)
         if self.env is not None:
             self.exits.append(self.env)
@@ -600,7 +629,7 @@ class Body:
                 self.outward.update(node.names)
             if isinstance(node, Function) and node.name:
                 self.define(node)
-                seen = self.around.pop(id(node), None)
+                seen = self.surroundings.pop(id(node), None)
                 if seen:
                     seen[:] = {}, 0
                     self.ahead.setdefault(node.name, seen)
@@ -712,7 +741,10 @@ class Body:
             if isinstance(item, Decorated):
                 marks, inner = [self.value(m) for m in item.decorators], item.item
             if isinstance(inner, Function) and inner.name:
-                unit = self.closure(inner, owner=self.owner)
+                still = isinstance(item, Decorated) and "staticmethod" in map(
+                    dotted, item.decorators
+                )
+                unit = self.closure(inner, None if still else self.owner, still)
                 unit.decorators = marks
                 unit.name = f"{name}.{inner.name}"
                 found.methods.setdefault(inner.name, unit.id)
@@ -771,7 +803,7 @@ class Body:
         self.set_name(node.name, frozenset((entry(("unit", known.id)),)))
         return known
 
-    def closure(self, node, owner=None):
+    def closure(self, node, owner=None, plain=False):
         builder = self.builder
         known = self.sites.get(id(node))
         if isinstance(known, Unit):
@@ -779,9 +811,9 @@ class Body:
         unit = builder.unit(node.name or "", node.line)
         self.sites[id(node)] = unit
         unit.owner, unit.outer = owner, self.unit.id
-        unit.static = bool(owner) and builder.language == "python" and not node.method
         if isinstance(node.returns, Typed):
             unit.gives = tuple(self.types(node.returns.type))
+        unit.plain = plain
         names = [str(name) for name, _ in node.parameters]
         if owner and builder.language != "python":
             names.insert(0, "this")
@@ -810,7 +842,7 @@ class Body:
                 unit.defaults[number] = union(*(self.value(call) for call in calls))
             elif default is not None:
                 unit.defaults[number] = self.value(default)
-        seen = self.around[id(node)] = [{}, 0]
+        seen = self.surroundings[id(node)] = [{}, 0]
         self.sees(seen)
         scopes = ((self.unit, self.local, seen), *self.scopes)
         builder.waiting.append((unit, node, scopes))
@@ -836,6 +868,7 @@ class Body:
             value = self.value(node.value)
         self.title(node.value, (dotted(node.target) or "").rpartition(".")[2])
         self.store(node.target, value, node.value)
+        self.state(node)
         self.prototype(node, value)
         if isinstance(node.value, Call) and self.builder.language != "python":
             name = (dotted(node.value.func) or "").rpartition(".")[2]
@@ -843,6 +876,29 @@ class Body:
                 vouched = VERIFIES.search(name) and "construct" not in name
                 if not vouched:
                     self.checked(node.value)
+
+    def state(self, node):
+        """const [name, setName] = useState(x): name is also what setName gets."""
+        pair = node.target.items if isinstance(node.target, Group) else ()
+        if len(pair) != 2 or not all(isinstance(one, Name) for one in pair):
+            return
+        made = dotted(node.value.func) if isinstance(node.value, Call) else None
+        if (made or "").rpartition(".")[2] != "useState" or self.env is None:
+            return
+        name, setter = pair[0].name, pair[1].name
+        self.builder.setters[self.unit.id, setter] = name
+        later = frozenset((entry(("var", self.unit.id, f"{name}=")),))
+        self.set_name(name, union(self.env[name], later))
+
+    def sets(self, name, args):
+        """setName(x) in the component or in a function inside it."""
+        unit = self.unit
+        if name not in self.local:
+            unit = next((u for u, names, _ in self.scopes if name in names), None)
+        state = self.builder.setters.get((unit.id, name)) if unit else None
+        if state:
+            value = frozenset(e for e in args[0][0] if e[1][0] != "unit")
+            self.builder.note(unit, f"{state}=", known(value))
 
     def title(self, node, name):
         """The name of a function is that of what holds it, if it has none itself."""
@@ -923,8 +979,10 @@ class Body:
                 return
         before, left, out = self.env, len(self.leaving), len(self.exits)
         thrown = self.thrown
-        for _ in range(2 if node.loop else 1):
+        for turn in range(2 if node.loop else 1):
+            self.builder.looped += turn
             self.statements(node.body)
+            self.builder.looped -= turn
             if (
                 node.loop
                 and self.env
@@ -1315,7 +1373,7 @@ class Body:
             return None
         return ".".join((found[0], *found[1], f"({node.args[0].value!r})"))
 
-    def set_name(self, name, value):
+    def set_name(self, name, value, node=None):
         if self.env is None:
             return
         for same in self.repeats if self.repeats else ():
@@ -1326,7 +1384,7 @@ class Body:
         unit = self.unit
         if name in self.outward:
             unit = next((u for u, names, *_ in self.scopes if name in names), unit)
-        self.builder.note(unit, name, known(value))
+        self.builder.note(unit, name, known(value), node)
 
     def store(self, target, value, node=None):
         if isinstance(target, Typed):
@@ -1337,7 +1395,7 @@ class Body:
                 self.builder.itself.add(name)
             if self.env and name in self.unit.params:
                 old = self.env.get(name + FIRST, self.env.get(name))
-            self.set_name(name, value)
+            self.set_name(name, value, target)
             self.derived[name] = self.origins(node, name)
             if old and self.uses(node, name):
                 # url = url.strip(): what is learned about url counts for the old one.
@@ -1479,7 +1537,14 @@ class Body:
         if found is not None and self.env is not None:
             name, inner = found
             self.env[name] = put_path(self.look(name), (*inner, *path), value)
-            self.builder.note(self.unit, name, known(self.env[name]))
+            self.builder.note(self.unit, name, known(self.env[name]), node)
+            if name not in self.local and self.builder.language != "python":
+                # box.value = x in a function inside: the others see it as well.
+                for unit, names, _ in self.scopes:
+                    if name in names:
+                        put = put_path(NOTHING, (*inner, *path), known(value))
+                        self.builder.note(unit, name, put)
+                        break
         if value and any(e[1][0] != "const" for e in base):
             self.unit.effects.append((base, path, value))
 
@@ -1508,6 +1573,13 @@ class Body:
 
     def _name(self, node):
         return self.look(node.name)
+
+    def _yield(self, node):
+        for item in node.items:
+            value = {((EVERY, *e[0])[:MAX_PATH], *e[1:]) for e in self.value(item)}
+            self.unit.returns = union(self.unit.returns, value)
+            self.unit.lines.setdefault(self.unit.id, item.line or self.unit.line)
+        return NOTHING
 
     def _attr(self, node):
         return self.part(node, self.value(node.base))
@@ -1563,13 +1635,22 @@ class Body:
         return union(*found)
 
     def _group(self, node):
-        found, sure = set(), True
-        for number, item in enumerate(node.items):
+        found, sure, number = set(), True, 0
+        for item in node.items:
             if isinstance(item, Spread):
-                found |= self.value(item.value)
-                sure = False
+                value, sure = self.value(item.value), False
+                if number:
+                    # ["ls", *more]: what more holds never comes first.
+                    value = read(value, EVERY)
+                    key = f"+{min(number, 19)}"
+                    value = {((key, *e[0])[:MAX_PATH], *e[1:]) for e in value}
+                elif any(e[0][:1] == ("0",) for e in value):
+                    number = 1  # a list that is written out holds one at least
+                found |= value
                 continue
-            key = str(number) if sure and number < 20 else EVERY
+            key = f"{number}" if sure else f"+{number}" if number else EVERY
+            key = key if number < 20 else EVERY
+            number += 1
             found |= {((key, *e[0])[:MAX_PATH], *e[1:]) for e in self.value(item)}
         return union(found)
 
@@ -1779,6 +1860,8 @@ class Body:
             args.append((self.value(item), spread))
         for name, item in node.named.items():
             named[name] = self.value(item)
+        if self.builder.setters and args and isinstance(node.func, Name):
+            self.sets(node.func.name, args)
         aims = node.targets if isinstance(node, Aimed) else ()
         result = self.site(node, func, args, named, aims, before=before)
         if isinstance(node, Awaited):
@@ -1925,6 +2008,7 @@ STATEMENTS = {
     Import: _nothing,
     Outward: _nothing,
     Export: _export,
+    Yield: Body._yield,
 }
 VALUES = {
     Const: Body._const,
@@ -1954,6 +2038,7 @@ VALUES = {
     Call: Body._call,
     Aimed: Body._call,
     Awaited: Body._call,
+    Yield: Body._yield,
 }
 
 
