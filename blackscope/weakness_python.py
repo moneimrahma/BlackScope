@@ -6,6 +6,7 @@ from .weakness_units import (
     AHEAD,
     BEGINS,
     EVERY,
+    HANDLED,
     HOSTED,
     KEYS,
     LATER,
@@ -14,6 +15,7 @@ from .weakness_units import (
     NAMES,
     NO_DOTS,
     NOTHING,
+    OPAQUE,
     PLACES,
     UNSURE,
     WORKED_OUT,
@@ -61,6 +63,8 @@ GIVES_CLEAN = re.compile(
     r"(?i)^_*(?:sanit|escap|quot|clean|safe(?!_load|_dump|_eval|_exec|string|text)|"
     r"secure|neutral|purif|bleach|strip_(?:tags|html))"
 )
+# The questions about such a function, which are settled once its work is undone.
+ESCAPED = re.compile(rf"(?:{UNSURE}|{OPAQUE})_*(?i:escap|quot)")
 
 
 def constants(value):
@@ -387,8 +391,10 @@ def entries(names, values):
     """fields.keys(), fields.values() and fields.items()"""
 
     def give(flow, unit, site, receiver, args, named):
+        if named and not args:
+            return {}  # plants.update().values(title=x) is no text with x in it
         value = flow.solve(unit, flow.object(site))
-        if args or named or not value:
+        if args or not value:
             return None
         for at, base, *_ in value:
             if base[0] not in ("input", "param") and at[:1] in ((), (EVERY,)):
@@ -533,6 +539,28 @@ def said(flow, unit, site, receiver, args, named):
     return {(*i[:5], i[5] | text): t for i, t in args[0][0].items()} if args else {}
 
 
+def decoded(labels):
+    """unquote(path): %2e%2e was no .. when the path was checked."""
+
+    def give(flow, unit, site, receiver, args, named):
+        found = {}
+        for item, trail in args[0][0].items() if args else ():
+            _, base, path, _, lead, clean = item
+            if base[0] not in ("input", "param"):
+                continue
+            some = clean - labels - {HANDLED}  # it is a text again
+            if "xss" in clean & labels:
+                some = {label for label in some if not ESCAPED.match(str(label))}
+            known = "*" in clean or WORKED_OUT in clean
+            if "path-traversal" in clean & labels and not known:
+                # Perhaps by a pattern without %, and then nothing is left to decode.
+                some |= {UNSURE + "unquote"}
+            found[(), base, path, False, lead, frozenset(some)] = trail
+        return found or None
+
+    return give
+
+
 def typed(flow, unit, site, receiver, args, named):
     """request.args.get("page", type=int), and get("page", 1, int)"""
     given = named.get("type") or (args[2][0] if len(args) == 3 else ())
@@ -600,17 +628,22 @@ def routed(flow, unit, site, argument, holds, depth):
     return frozenset(("ssrf", "open-redirect")) if holds and argument == 0 else NOTHING
 
 
-def proves(flow, unit, kind, holds=None):
-    """find_room(x), clean_name(x): nobody knows what that says about x."""
-    name = unit.name.rpartition(".")[2]
-    if not kind:
-        return says(name)
+def idle(unit):
+    """def is_there(path): return Path(path).exists()"""
     asked = {
         site.name or str(path[-1] if path else base[-1]).rpartition(".")[2]
         for site in unit.sites
         for _, base, path, *_ in site.func
     }
-    if asked and asked <= THERE:
+    return bool(asked) and asked <= THERE
+
+
+def proves(flow, unit, kind, holds=None):
+    """find_room(x), clean_name(x): nobody knows what that says about x."""
+    name = unit.name.rpartition(".")[2]
+    if not kind:
+        return says(name)
+    if idle(unit):
         return NOTHING
     return doubts(name, holds)
 
@@ -670,6 +703,13 @@ SPECIAL = {
     "*.values": entries(None, ()),
     "*.items": entries(("0",), ("1",)),
     "str": said,
+    **{
+        f"urllib.parse.{n}": decoded(
+            FILES | SEGMENT | {BEGINS, WORKED_OUT, NO_DOTS, "xss"}
+        )
+        for n in ("unquote", "unquote_plus")
+    },
+    "html.unescape": decoded(frozenset(("xss",))),
     **{
         f"{n}.loads": parsed
         for n in ("json", "orjson", "simplejson", "ujson", "tomllib", "toml", "msgpack")
