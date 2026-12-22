@@ -66,6 +66,7 @@ from .weakness_code import (
 )
 
 MAX_ENTRIES = 48
+MAX_FIELDS = 256
 MAX_PATH = 5
 MAX_LEAD = 120
 MAX_CLEAN = 12
@@ -216,15 +217,35 @@ def union(*values):
     found = frozenset().union(*values)
     if len(found) <= MAX_ENTRIES:
         return found
+    # The fields of an object that is written out do not make it uncertain.
+    fields = {e for e in found if e[0]}
+    whole = reduced(found - fields, MAX_ENTRIES)
+    return whole | reduced(fields, MAX_FIELDS)
+
+
+def reduced(found, most):
+    if len(found) <= most:
+        return frozenset(found)
     # What was tested in some ways only is as if it was not tested.
     merged = {}
     for e in found:
         merged[e[:5]] = merged.get(e[:5], e[5]) & e[5]
     # Constants are left out first. The order does not depend on the run.
     kept = sorted(((*e, clean) for e, clean in merged.items()), key=place)
-    if any(entry[1][0] != "const" for entry in kept[MAX_ENTRIES:]):
+    if any(entry[1][0] != "const" for entry in kept[most:]):
         LEFT_OUT.add(True)
-    return frozenset(kept[:MAX_ENTRIES])
+    return frozenset(kept[:most])
+
+
+def led(lead, more):
+    """The text before a value: two unknown pieces in a row are one."""
+    if lead[-1:] == UNKNOWN == more[:1]:
+        more = more[1:]
+    lead += more
+    if lead.count(UNKNOWN) > 3:  # a text that is put together in a loop
+        pieces = lead.split(UNKNOWN)
+        lead = UNKNOWN.join(pieces[:2] + pieces[-2:])
+    return lead[:MAX_LEAD]
 
 
 def later(place, key):
@@ -363,12 +384,11 @@ def join(parts):
         for _, base, path, _, own, clean in others:
             if base[0] in WRITTEN:
                 continue
-            found.add(((), base, path, False, (lead + own)[:MAX_LEAD], clean))
+            found.add(((), base, path, False, led(lead, own), clean))
         if len(texts) == 1 and not others:
-            lead += str(next(iter(texts)))
+            lead = led(lead, str(next(iter(texts))))
         else:
-            lead += UNKNOWN
-        lead = lead[:MAX_LEAD]
+            lead = led(lead, UNKNOWN)
     if not found and UNKNOWN not in lead:
         return frozenset((entry(("const", lead[:MAX_TEXT])),))
     return union(found)

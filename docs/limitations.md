@@ -4,9 +4,9 @@ This page lists the important limits in one place. Each links to the detail.
 
 ## What it is not
 
-- It does not look for vulnerabilities in general. [`check`](crypto-scan.md) reads code
-  for its use of cryptography only. There is no discovery, login or exploit, and no
-  result shows that a service or its code is secure.
+- [`check`](check.md) reads code for the kinds of weakness it has rules for, and misses
+  others. It never tries them on a running service: there is no discovery, login or
+  exploit. No result shows that a service or its code is secure.
 - It cannot confirm who owns a service, whether permission is real, or whether a
   fix works. Those are your statements, and it records them as such.
 - Reviews and imported findings were developed and tested with fictional data only. The
@@ -28,7 +28,10 @@ This page lists the important limits in one place. Each links to the detail.
 
 ## Code scan
 
-- It misses most uses that go through a project's own classes, constants or files. In
+- Results can be wrong. On [public projects](../README.md#what-was-measured), 12 of 48 reported
+  problems were wrong and 6 unclear. Of the 17 that follow input through the code, 10 were
+  wrong. How much is missed was not measured.
+- It misses most uses of cryptography that go through a project's own classes, constants or files. In
   [real public projects](../README.md#what-was-measured) it found 0 of 41 uses in Python that
   a quantum computer could break, 40 of them in one project. A short report proves nothing.
 - [What is not found](crypto-scan.md#what-is-not-found) and
@@ -37,7 +40,9 @@ This page lists the important limits in one place. Each links to the detail.
   or whether a fix works.
 - One file may take about 20 seconds of processor time and 1 GiB of memory. BlackScope then
   gives up on it, lists it as `too-complex` and goes on. **A slow computer can give up on a
-  file that a fast one reads**, so two reports on the same code can differ. A file of 1 MiB
+  file that a fast one reads**, so two reports on the same code can differ. On
+  projects with thousands of files this [also happens between two runs](check.md#speed-and-limits)
+  on one computer. A file of 1 MiB
   that was written to be slow took up to 20 seconds.
 - Python cannot stop in the middle of one of its own steps, such as reading the syntax of a
   Python file. One step can go beyond these limits before BlackScope notices.

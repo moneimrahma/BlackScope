@@ -411,6 +411,8 @@ class Facts:
     after: tuple = ()  # the workflows that workflow_run waits for
     # Input name to (kind, line, column) where it is run.
     inputs: dict = field(default_factory=dict)
+    # (line, column) of an action from a branch to its path in its repository.
+    pins: dict = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -652,12 +654,13 @@ class Workflow:
         if name.startswith(("./", "docker://", "actions/", "github/")) or not version:
             return
         if version in ("main", "master", "develop", "dev", "HEAD", "latest"):
+            self.facts.pins[uses.line, uses.column] = "/".join(name.split("/")[2:])
             secret = any("secrets." in s.text for s in self.scalars(step))
             if secret:
-                risk = Risk(FOUND, "secrets")
+                risk = Risk(CHECK, "secrets")
                 self.add("action-from-a-branch-with-secrets", uses, risk)
             else:
-                self.add("action-from-a-branch", uses, Risk(FOUND, "hardening"))
+                self.add("action-from-a-branch", uses, Risk(CHECK, "hardening"))
 
     # Text
 
@@ -904,9 +907,26 @@ def _follow_events(files):
                 call.reason = ""
 
 
+def _own_pins(files):
+    """A project can name its own workflows and actions with its full address."""
+    for path, reading in files.items():
+        own = set()
+        for place, inner in reading.facts.pins.items():
+            target = _target(path, f"./{inner}", files) if inner else None
+            if target not in (None, path):
+                own.add(place)
+        reading.spots[:] = [
+            spot
+            for spot in reading.spots
+            if not spot.kind.startswith("action-from-a-branch")
+            or (spot.line, spot.column) not in own
+        ]
+
+
 def connect(files):
     """Follow text into workflows and actions of the project. files is {path: Reading}."""
     _follow_events(files)
+    _own_pins(files)
     waiting, seen = [], set()
     places = {
         path: {(s.kind, s.line, s.column) for s in reading.spots}
