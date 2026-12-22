@@ -290,14 +290,24 @@ def apart(flow, kind):
     return flow.method(kind, "__init__") not in flow.dependencies
 
 
-def in_memory(flow, unit, value):
-    """Whether each thing that this can be is a stream which this function made."""
+def in_memory(flow, unit, value, depth=0):
+    """Whether each thing that this can be is a stream, made here or by a function of
+    the project."""
     made = []
     for at, base, path, *_ in value:
-        if at or path or base[0] != "call" or base[1] != unit.id:
+        if base == ("const", None):
+            continue
+        if at or path or depth > 4 or base[0] not in ("call", "var"):
             return False
-        made += [target for target, _ in flow.targets(unit, unit.sites[base[2]])]
-    return bool(made) and all(target in IN_MEMORY for target in made)
+        owner = flow.units[base[1]]
+        if base[0] == "var":
+            made.append(in_memory(flow, owner, owner.vars.get(base[2], ()), depth + 1))
+            continue
+        for target, _ in flow.targets(owner, owner.sites[base[2]]):
+            inner = target[0] == "unit" and flow.units[target[1]]
+            some = inner and in_memory(flow, inner, inner.returns, depth + 1)
+            made.append(some or target in IN_MEMORY)
+    return bool(made) and all(made)
 
 
 def excused(flow, unit, site, sink):
