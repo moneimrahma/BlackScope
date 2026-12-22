@@ -202,7 +202,6 @@ class Facts:
     values: object = None
     declared: dict = field(default_factory=dict)
     held: dict = field(default_factory=dict)
-    problem: str | None = None
 
 
 @dataclass(slots=True)
@@ -249,9 +248,8 @@ def read(file):
         if tree is not None and file.language == weakness_code.PYTHON:
             weakness_values.annotated(values, tree)
     declared = weakness_models.declared(file.path, file.content)
-    problem = COMPLEX if values and values.cut else None
     held = weakness_models.held(file.path, file.content)
-    return Facts(found, values, declared, held, problem) if found or values else None
+    return Facts(found, values, declared, held) if found or values else None
 
 
 def connect(project):
@@ -266,6 +264,8 @@ class Judge:
         self.models = weakness_models.Models()
         tests = []
         for path, found in facts.items():
+            if found.values and found.values.cut:
+                project.partial(path, COMPLEX)
             if len(self.models.all) + len(found.models) > weakness_models.MAX_MODELS:
                 project.partial(path, COMPLEX)
             if project.is_test(path):

@@ -746,6 +746,10 @@ class Shapes(Case):
         for change, expected in (
             ("delete user.passwordHash; user.isAdmin = false;", ()),
             ("user.isAdmin = false;", ((EXPOSED, "found", 8),)),
+            (
+                "const { passwordHash, ...rest } = user; if (id) user = { ...rest };",
+                ((EXPOSED, "found", 8),),
+            ),
         ):
             with self.subTest(change):
                 self.found(

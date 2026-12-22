@@ -232,6 +232,7 @@ class Lowering:
         self.assigned = {}  # id of an assignment inside an expression: its value
         self.line = 1
         self.exports = {}
+        self.taken = set()  # ids of objects from which an entry was deleted in place
         self.own = None  # names that the file gets or makes, if they were needed
 
     # Building expressions with a limit on their size
@@ -310,7 +311,7 @@ class Lowering:
         for one in found:
             while one and one[0] == "obj" and one[1] and one[1][0][0] is None:
                 one = one[1][0][1]  # The same object after other entries were set
-            if one and one[0] == "without":
+            if one and id(one) in self.taken:
                 taken += one[1][1] if one[1][0] == "any" else (one[1],)
         found = [one for one in found if all(one is not old for old in taken)]
         if len(found) < 2:
@@ -469,6 +470,7 @@ class Lowering:
                 key = item.key if isinstance(item, Index) and name is None else None
                 name = name or self.read(key, state, outer) or "*"
                 left = self.without(base, (name,))
+                self.taken.add(id(left))
                 self.put(item.base, left, state)
                 self.note(outer, Does("take", left, self.line, state.guards))
             else:
