@@ -1,6 +1,7 @@
 """Which detectors look at which file. Each file is given to all that want it."""
 
 from . import (
+    dependency_check,
     weakness_code,
     weakness_flow,
     weakness_java,
@@ -17,6 +18,7 @@ DETECTORS = (
     weakness_java,
     weakness_java_settings,
     weakness_settings,
+    dependency_check,
 )
 # The module whose routes(project) lists the Routes. It is a detector as well.
 ROUTES = None

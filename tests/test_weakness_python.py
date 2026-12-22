@@ -397,6 +397,30 @@ class Marked(unittest.TestCase):
     def test_code_that_is_safe_in_another_way(self):
         self.check({"app.py": SAFE, "shop/addresses.py": ADDRESSES})
 
+    def test_a_method_of_the_request_is_not_what_a_field_holds(self):
+        text = """from django.shortcuts import redirect
+
+
+def again(request):
+    if "more" in request.POST:
+        return redirect(request.get_full_path())  # fine
+    return redirect(request.POST["next"])  # problem
+"""
+        self.check({"app.py": text})
+
+    def test_a_part_of_the_path_says_nothing_about_the_next_parameter(self):
+        text = """from fastapi import FastAPI
+
+app = FastAPI()
+
+
+@app.get("/{group}")
+def read(group: str, name: str):
+    open("/srv/" + group)  # fine
+    open("/srv/" + name)  # problem
+"""
+        self.check({"app.py": text})
+
     def test_django_with_checks_in_another_file(self):
         self.check({"shop.py": DJANGO, "util.py": CHECKS})
 
@@ -575,10 +599,11 @@ def both():
 
 ROUND = """import os
 import re
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit, urlunsplit
 
 import requests
-from flask import Flask, request
+from flask import Flask, redirect, request
+from werkzeug.utils import safe_join
 
 app = Flask(__name__)
 
@@ -591,6 +616,37 @@ def sent(text, box):
     if box["name"] not in ("red", "blue"):
         return False
     return True
+
+
+@app.get("/r")
+def referred():
+    os.system(request.referrer)  # problem
+    return redirect(request.referrer or "/")  # fine
+
+
+@app.get("/length")
+def length():
+    parts = request.args.getlist("part")
+    parts = len(parts)
+    if not parts:
+        return "none"
+    n = m = "x"
+    while n:
+        n = len(m)
+        m = len(n)
+    return str(parts)
+
+
+@app.get("/joined/<path:name>")
+def joined(name):
+    for place in (safe_join("/srv", one, name) for one in ("a", "b")):
+        if place is not None:
+            open(place)  # fine
+
+
+@app.get("/files/<group>")
+def opened(group, name=""):
+    open("/srv/shop/" + group)  # fine
 
 
 @app.get("/s")
@@ -656,6 +712,17 @@ def begins():
         requests.get(url)  # problem
     if url.startswith("https://files.shop.example/"):
         requests.get(url)  # fine
+    if url.startswith("//"):
+        return redirect(url)  # problem
+    if url.startswith("//files.shop.example"):
+        return redirect(url)  # problem
+    if url.startswith("//files.shop.example/"):
+        return redirect(url)  # fine
+    parts = list(urlsplit(url))
+    parts[0] = parts[1] = ""
+    if url:
+        requests.get(urlunsplit(parts))  # fine
+    return redirect(urlunsplit(parts))  # problem
 
 
 LAST = re.compile(r"[a-z]+$")
