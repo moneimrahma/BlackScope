@@ -56,5 +56,7 @@ off hooks, redirects and every protocol except HTTPS, also if your own settings 
 otherwise.
 
 What remains: git itself reads data from outside. Keep it up to date. If BlackScope is
-killed with `kill -9` or the power fails, the temporary folder stays behind. Its name
-starts with `blackscope-`, in the folder that `TMPDIR` names or in `/tmp`.
+killed with `kill -9` or for lack of memory, git ends with it, but the temporary folder
+with the copy stays behind, as after a power failure. `blackscope status` names such
+folders and the command that removes them. It leaves out folders that a running check
+uses. It looks in `/tmp`, `/var/tmp` and the folder that `TMPDIR` names at that moment.

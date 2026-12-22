@@ -14,6 +14,7 @@ from . import (
     crypto_store,
     findings_store,
     general_check,
+    recovery,
     repository,
     stopping,
 )
@@ -51,14 +52,17 @@ def register(commands):
 @contextmanager
 def workspace():
     """A private temporary folder that is removed again, also after a stop."""
-    folder = None
+    folder = mark = None
     try:
         with stopping.held():
-            folder = Path(tempfile.mkdtemp(prefix="blackscope-")).resolve()
+            folder = Path(tempfile.mkdtemp(prefix=recovery.PREFIX)).resolve()
+            mark = recovery.hold(folder)
         stopping.check()
         yield folder
     finally:
         with stopping.held():
+            if mark is not None:
+                os.close(mark)
             if folder:
                 shutil.rmtree(folder, ignore_errors=True)
                 if os.path.lexists(folder):
