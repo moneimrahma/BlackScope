@@ -54,12 +54,59 @@ def number(nodes, name):
     return None
 
 
+def mentions(nodes, given):
+    """Whether the whole text is in an expression, not only its length or one sign."""
+    waiting = [nodes]
+    while waiting:
+        node = waiting.pop()
+        if isinstance(node, (list, tuple)):
+            waiting += node
+        elif isinstance(node, go.Ident):
+            if isinstance(node.aim, int) and node.aim in given:
+                return True
+        elif isinstance(node, go.Call):
+            if node.aim not in (("builtin.len",), ("builtin.make",), ("strings.Map",)):
+                waiting += [node.func, node.args]
+        elif isinstance(node, (go.Slice, go.Unary, go.Binary, go.Composite)):
+            waiting += [getattr(node, n) for n in type(node).__slots__ if n != "aim"]
+    return False
+
+
+def holders(function):
+    """The variables that hold the text a function is given, also as a list of signs,
+    and those among them that hold only a part of it."""
+    body = function.node.body or ()
+    kinds = function.signature[1] if function.signature else ()
+    names = [name for name, _ in function.node.shape.parameters]
+    given = {
+        number(body, name)
+        for name, kind in zip(names, kinds, strict=False)
+        if strip(kind) in TEXT
+    } - {None}
+    parts = set()
+    for node in walk(body):
+        if isinstance(node, go.Assign):
+            for target, value in zip(node.targets, node.values, strict=False):
+                if isinstance(target, go.Ident) and isinstance(target.aim, int):
+                    if strip(target.type) in TEXT and mentions(value, given):
+                        given.add(target.aim)
+                        if mentions(value, parts) or sliced(value):
+                            parts.add(target.aim)
+    return given, parts
+
+
+def sliced(node):
+    return any(isinstance(item, go.Slice) for item in walk([node]))
+
+
 class Trial:
     """One sign goes through the body of a loop. A value is a number for a sign, True,
     False, or None if it is not known."""
 
-    def __init__(self, sign):
+    def __init__(self, sign, given=(), places=()):
         self.sign, self.steps, self.depth = ord(sign), 0, 0
+        self.given = given  # variables that hold the whole text
+        self.places = set(places)  # variables that hold the place of the sign
 
     # Values
 
@@ -75,7 +122,9 @@ class Trial:
         if isinstance(node, go.Number):
             return ord(node.rune) if node.rune else node.value
         if isinstance(node, go.Index):
-            return self.sign if strip(node.base.type) in TEXT else None
+            place = node.keys[0].aim if node.keys else None
+            here = isinstance(place, int) and place in self.places
+            return self.sign if here and mentions(node.base, self.given) else None
         if isinstance(node, go.Unary):
             found = self.value(node.value, known)
             if node.operator == "!":
@@ -169,7 +218,8 @@ class Trial:
         if isinstance(node, go.Switch):
             return self.switch(node, known, kept)
         if isinstance(node, go.Return):
-            return {("returns", self.answer(node.values, known), kept)}
+            answer = self.answer(node.values, known)
+            return {("returns", answer, kept or mentions(node.values, self.given))}
         if isinstance(node, go.Jump):
             if node.label or node.kind not in ("continue", "break"):
                 raise Unknown
@@ -181,6 +231,8 @@ class Trial:
                 if isinstance(target, go.Ident) and strip(target.type) in SIGN:
                     if isinstance(target.aim, int):
                         known[target.aim] = self.value(value, known)
+                elif isinstance(target, go.Index) and mentions(target.base, self.given):
+                    kept = self.holds(value, known)  # written over the old sign
                 else:
                     kept = kept or self.holds(value, known)
             return {(FALLS, None, kept)}
@@ -188,6 +240,13 @@ class Trial:
             return {(FALLS, None, kept or self.holds(node.args, known))}
         if isinstance(node, go.Declare):
             return {(FALLS, None, kept)}
+        if found := looped(node, self.given):
+            body, held, places = found
+            self.places |= places
+            ways = self.statements(body, {**known, **dict.fromkeys(held, self.sign)})
+            if any(how in ("returns", STOPS) for how, *_ in ways):
+                raise Unknown
+            return {(FALLS, None, kept or some) for *_, some in ways}
         raise Unknown
 
     def switch(self, node, known, kept):
@@ -213,7 +272,9 @@ class Trial:
         return {(FALLS if how == STOPS else how, v, kept) for how, v, kept in ways}
 
     def holds(self, nodes, known):
-        """Whether the sign itself is in an expression."""
+        """Whether the sign itself is in an expression, or a part of the text."""
+        if mentions(nodes, self.given):
+            return True
         for node in walk([nodes]):
             if strip(getattr(node, "type", None)) in SIGN:
                 found = self.value(node, known)
@@ -233,41 +294,90 @@ class Trial:
         return self.value(last, known)
 
 
-def loop(function):
-    """(statements, variables that hold the sign, whether it is a function for
-    strings.Map) of the one loop over a text, or None."""
-    found = []
+def looped(node, given):
+    """(statements, variables that hold the sign, those that hold its place) of a loop
+    over each sign of the text, or None."""
+    if isinstance(node, go.Range):
+        if strip(node.base.type) not in TEXT or not mentions(node.base, given):
+            return None
+        if sliced(node.base):
+            return None
+        aims = [getattr(target, "aim", None) for target in node.targets]
+        return node.body, aims[1:], set(aims[:1])
+    if not isinstance(node, go.For) or not isinstance(node.test, go.Binary):
+        return None
+    first, last = node.first, node.last
+    if len(first) != 1 or len(last) != 1 or node.test.operator != "<":
+        return None
+    if not isinstance(first[0], go.Assign) or not isinstance(last[0], go.Assign):
+        return None
+    if len(first[0].targets) != 1 or len(first[0].values) != 1:
+        return None
+    place, start = first[0].targets[0].aim, first[0].values[0]
+    left, right = node.test.items[0], node.test.items[-1]
+    if (
+        getattr(start, "value", None) != 0
+        or not isinstance(place, int)
+        or left.aim != place
+        or last[0].operator not in ("++", "+=")
+        or last[0].targets[0].aim != place
+        or any(getattr(v, "value", None) != 1 for v in last[0].values)
+        or right.aim != ("builtin.len",)
+        or not mentions(right.args, given)
+    ):
+        return None
+    for item in walk(node.body):
+        if isinstance(item, go.Assign) and any(t.aim == place for t in item.targets):
+            return None  # it steps over signs
+    return node.body, [], {place}
+
+
+def loop(function, given):
+    """(statements, variables that hold the sign, those that hold its place, the loop,
+    whether it is a function for strings.Map) of the one loop over a text, or None."""
+    found, inner = [], set()
     for node in walk(function.node.body or ()):
-        if isinstance(node, go.Range) and strip(node.base.type) in TEXT:
-            held = [t.aim for t in node.targets[1:] if isinstance(t, go.Ident)]
-            found.append((node.body, held, False))
-        elif isinstance(node, go.For) and node.test is not None:
-            if any(item.aim == ("builtin.len",) for item in walk([node.test])):
-                found.append((node.body, [], False))
+        if id(node) in inner:
+            continue
+        if one := looped(node, given):
+            found.append((*one, node, False))
+            inner |= {id(item) for item in walk(node.body)}
         elif isinstance(node, go.Call) and node.aim == ("strings.Map",) and node.args:
             maker = node.args[0]
-            aim = maker.aim[0] if isinstance(maker.aim, tuple) else None
+            aim = maker.aim[0] if isinstance(maker.aim, tuple) and maker.aim else None
             made = (
                 maker if isinstance(maker, go.Closure) else getattr(aim, "node", None)
             )
             if made is None or not made.body or not made.shape.parameters:
                 return None
             name = made.shape.parameters[0][0]
-            found.append((made.body, [number(made.body, name)], True))
+            found.append((made.body, [number(made.body, name)], set(), node, True))
     return found[0] if len(found) == 1 else None
+
+
+def written_over(body, given):
+    """Whether signs are changed where they stand, so that all others stay."""
+    return any(
+        isinstance(target, go.Index) and mentions(target.base, given)
+        for node in walk(body)
+        if isinstance(node, go.Assign)
+        for target in node.targets
+    )
 
 
 def trial(function):
     """{sign: ways} for each sign, or None if the function does something else."""
-    found = loop(function)
+    given, parts = holders(function)
+    found = loop(function, given - parts)
     if found is None:
         return None
-    body, held, maps = found
-    ways = {}
+    body, held, places, _, maps = found
+    kept, ways = written_over(body, given), {}
     try:
         for sign in SPECIAL + OTHERS + LETTERS:
             known = dict.fromkeys(held, ord(sign))
-            ways[sign] = Trial(sign).statements(body, known)
+            one = Trial(sign, given, places)
+            ways[sign] = one.statements(body, known, kept)
             if maps:
                 ways[sign] = {
                     ("continues", None, value is None or value == ord(sign))
@@ -277,6 +387,25 @@ def trial(function):
     except (Unknown, RecursionError):
         return None
     return ways
+
+
+def gives_old(function):
+    """Whether the text comes back as it was after the loop, and not a new one."""
+    given, parts = holders(function)
+    node = loop(function, given - parts)[3]
+    if written_over(getattr(node, "body", ()), given):
+        return False
+    for other in walk(function.node.body):
+        if isinstance(other, go.Assign) and other.line >= node.line:
+            for target, value in zip(other.targets, other.values, strict=False):
+                if isinstance(target, go.Ident) and not mentions(value, given):
+                    given.discard(target.aim)
+    return any(
+        isinstance(other, go.Return)
+        and other.line > node.line
+        and mentions(other.values, given)
+        for other in walk(function.node.body)
+    )
 
 
 def refused(function):
@@ -300,10 +429,21 @@ def removed(function):
     ways = trial(function)
     if not ways or any(way[0] == STOPS for some in ways.values() for way in some):
         return set()
-    if any(way[2] for way in ways["a"]):
-        return {s for s, some in ways.items() if not any(way[2] for way in some)}
-    found = refused(function)
     kinds = function.signature[2] if function.signature else ()
-    if found and len(kinds) > 1 and strip(kinds[-1]) == ("basic", "error"):
-        return found[0] if found[1] is True else set()
-    return set()
+    fails = len(kinds) > 1 and strip(kinds[-1]) == ("basic", "error")
+    # It puts a new text together, or it gives back the old one if nothing was wrong.
+    builds = any(how != "returns" and kept for how, _, kept in ways["a"])
+    if builds and gives_old(function):
+        return set()
+    return {
+        sign
+        for sign, some in ways.items()
+        if all(
+            how == "returns"
+            and fails
+            and answer is True
+            or not kept
+            and (builds or how == "returns")
+            for how, answer, kept in some
+        )
+    }

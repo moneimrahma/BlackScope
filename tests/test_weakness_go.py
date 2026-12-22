@@ -519,6 +519,94 @@ class Checks(Go):
                     more=more,
                 )
 
+    def test_a_text_that_is_only_built_again_if_something_is_wrong(self):
+        more = """
+            func token(text string) string {
+            \tfor i := 0; i < len(text); i++ {
+            \t\tb := text[i]
+            \t\tif (b < '0' || b > '9') && (b < 'a' || b > 'z') && b != '-' {
+            \t\t\tkept := make([]byte, 0, len(text))
+            \t\t\tfor j := 0; j < len(text); j++ {
+            \t\t\t\tc := text[j]
+            \t\t\t\tif (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || c == '-'EXTRA {
+            \t\t\t\t\tkept = append(kept, c)
+            \t\t\t\t}
+            \t\t\t}
+            \t\t\treturn GIVEN
+            \t\t}
+            \t}
+            \treturn text
+            }
+        """
+        more = textwrap.dedent(more)
+        for extra, given, sure in (
+            ("", "string(kept)", True),
+            (" || c == '/'", "string(kept)", False),
+            ("", "text", False),
+        ):
+            with self.subTest(given + extra):
+                expected = "path-traversal", "found", "os.Remove"
+                self.handler(
+                    'os.Remove("files/" + token(r.FormValue("a")))',
+                    *(() if sure else (expected,)),
+                    imports="os",
+                    more=more.replace("EXTRA", extra).replace("GIVEN", given),
+                )
+
+    def test_a_loop_that_does_not_see_or_change_each_sign(self):
+        checked = "if c < 'a' || c > 'z' { return false }"
+        for name, more in {
+            "case": """
+                func token(text string) string {
+                \tkept := []byte(text)
+                \tfor i, c := range kept {
+                \t\tif c >= 'A' && c <= 'Z' { kept[i] = c + 32 }
+                \t}
+                \treturn string(kept)
+                }
+            """,
+            "old": """
+                func token(text string) string {
+                \tkept := ""
+                \tfor _, c := range text {
+                \t\tif c >= 'a' && c <= 'z' { kept += string(c) }
+                \t}
+                \tprintln(kept)
+                \treturn text
+                }
+            """,
+            "steps": f"""
+                func plain(text string) bool {{
+                \tfor i := 0; i < len(text); i += 2 {{ c := text[i]; {checked} }}
+                \treturn true
+                }}
+            """,
+            "part": f"""
+                func plain(text string) bool {{
+                \trest := text[3:]
+                \tfor _, c := range rest {{ {checked} }}
+                \treturn true
+                }}
+            """,
+            "other": f"""
+                func plain(text string) bool {{
+                \tnames := "abc"
+                \tfor _, c := range names {{ {checked} }}
+                \treturn len(text) > 2
+                }}
+            """,
+        }.items():
+            with self.subTest(name):
+                body = 'os.Remove("files/" + token(r.FormValue("a")))'
+                if "plain" in more:
+                    body = 'if a := r.FormValue("a"); plain(a) { os.Remove(a) }'
+                self.handler(
+                    body,
+                    ("path-traversal", "found", "os.Remove"),
+                    imports="os",
+                    more=textwrap.dedent(more),
+                )
+
     def test_two_dots_behind_the_name_of_a_folder(self):
         body = """
             name := GIVEN
