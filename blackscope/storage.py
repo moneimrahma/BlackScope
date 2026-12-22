@@ -10,6 +10,7 @@ from .policy import Denied, decode, encode, require
 
 LIMIT = 65536
 RETIRED = ".retired"
+TEMPORARY = re.compile("tmp[a-z0-9_]{8}")
 
 
 def require_absent(path, reason, *, dir_fd=None):

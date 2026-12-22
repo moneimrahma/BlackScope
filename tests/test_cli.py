@@ -422,6 +422,27 @@ class Messages(Home):
         for words in ("attempt.json", "is used", "Do not try again"):
             self.assertIn(words, err)
 
+    def test_withdrawal_during_approval_leaves_no_draft(self):
+        key = self.demo()
+        fingerprint = workflow.write_report(key)
+        save = workflow.save
+
+        def late(path, value):
+            save(path, value)
+            if path.name == "education.md":
+                workflow.revoke(key)
+
+        flags = ["--" + name.replace("_", "-") for name in ATTEST]
+        with patch.object(workflow, "save", side_effect=late):
+            err = self.refused(
+                *("approve", key, "--rule", "hsts"),
+                *("--report-sha256", fingerprint, *flags),
+            )
+        self.assertIn("Denied: Authorization revoked", err)
+        names = {path.name for path in workspace(key).iterdir()}
+        self.assertFalse(names & {"approval.json", "education.md"})
+        self.assertEqual(self.call("retention", key)[0], 0)
+
     def test_faults_hide_details_and_use_their_own_exit_code(self):
         key = self.demo()
         with patch.object(workflow, "review", side_effect=KeyError(CANARY)):

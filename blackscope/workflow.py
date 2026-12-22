@@ -16,6 +16,7 @@ from .assessment import (
 from .collection import collect
 from .guidance import recorded
 from .policy import (
+    Denied,
     authorize,
     digest,
     exact,
@@ -27,7 +28,16 @@ from .policy import (
 )
 from .reporting import markdown, outline
 from .reviewer import check_findings
-from .storage import LIMIT, RETIRED, load, regular, require_absent, save, workspace
+from .storage import (
+    LIMIT,
+    RETIRED,
+    TEMPORARY,
+    load,
+    regular,
+    require_absent,
+    save,
+    workspace,
+)
 
 ATTESTATIONS = (
     "founder_notified",
@@ -120,14 +130,34 @@ def begin(record, source, current):
     return key
 
 
+def is_withdrawal(folder, name, key):
+    """A complete withdrawal that was never linked into place."""
+    try:
+        record = load(folder / name)
+        return record.keys() == {"assessment_id", "revoked"} and (
+            record["assessment_id"] == key
+        )
+    except (Denied, OSError, ValueError, RecursionError, AttributeError):
+        return False
+
+
+def _require_permitted(folder, key):
+    """An interrupted withdrawal blocks use until the operator settles it."""
+    pending = any(
+        TEMPORARY.fullmatch(name) and is_withdrawal(folder, name, key)
+        for name in os.listdir(folder)
+    )
+    require_absent(folder / RETIRED, "Assessment retired")
+    require_absent(folder / "revoked.json", "Authorization revoked")
+    require(not pending, "Withdrawal was started but not finished")
+
+
 def validate(key):
     folder = workspace(key)
-    require_absent(folder / RETIRED, "Assessment retired")
-    require_absent(folder / "revoked.json", "Authorization revoked")
+    _require_permitted(folder, key)
     context = _stored_context(folder, key)
     check_grant(context["authorization"], now(), context["source"])
-    require_absent(folder / RETIRED, "Assessment retired")
-    require_absent(folder / "revoked.json", "Authorization revoked")
+    _require_permitted(folder, key)
     return folder, context
 
 
@@ -478,3 +508,9 @@ def approve(key, rule, fingerprint, *, after=None, after_sha256=None, **attestat
         ),
         contexts=contexts,
     )
+    try:
+        revalidate(*contexts)
+    except Denied:
+        (folder / "education.md").unlink()
+        (folder / "approval.json").unlink()
+        raise
