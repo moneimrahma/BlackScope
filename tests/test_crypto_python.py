@@ -714,8 +714,8 @@ class Paths(unittest.TestCase):
                     body = "def f():\n" + textwrap.indent(body, " ")
                     shift = 1
                 with self.subTest(name, inside=inside):
-                    code = f"\nfrom hashlib import new\n{body}\n"
-                    _, entries, _, problem = scan(code)
+                    source = f"\nfrom hashlib import new\n{body}\n"
+                    _, entries, _, problem = scan(source)
                     self.assertIsNone(problem)
                     found = sorted((e["line"] - shift, e["algorithm"]) for e in entries)
                     text = ", ".join(f"{line} {name}" for line, name in found)

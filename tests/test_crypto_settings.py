@@ -808,7 +808,7 @@ class OpenSSH(unittest.TestCase):
     def test_sntrup_is_not_a_nist_standard(self):
         text = "KexAlgorithms sntrup761x25519-sha512@openssh.com"
         found, entries, _, _ = scan("sshd_config", text)
-        self.assertEqual(found, {(1, "sntrup761x25519", MODERN, EXCHANGE)})
+        self.assertEqual(found, {(1, "sntrup761x25519-sha512", MODERN, EXCHANGE)})
         self.assertIn("not a NIST standard", entries[0]["note"])
 
     def test_lists_that_change_the_default(self):
@@ -1007,7 +1007,7 @@ class Together(unittest.TestCase):
             self.scan(files),
             {
                 "ssh/sshd_config": {"3DES"},
-                "ssh/sshd_config.d/10-tls.conf": {"ML-KEM hybrid"},
+                "ssh/sshd_config.d/10-tls.conf": {"mlkem768x25519-sha256"},
             },
         )
 
@@ -1114,7 +1114,7 @@ class Together(unittest.TestCase):
             "b/1.conf": "KexAlgorithms diffie-hellman-group14-sha1\nInclude 2.conf",
             "b/2.conf": "KexAlgorithms diffie-hellman-group1-sha1\nPermitRootLogin no",
         }
-        expected = {"sshd_config": {"ML-KEM hybrid"}, "b/1.conf": set()}
+        expected = {"sshd_config": {"mlkem768x25519-sha256"}, "b/1.conf": set()}
         self.assertEqual(self.scan(files), expected | {"b/2.conf": set()})
 
     def test_two_folders_with_the_same_name_are_not_guessed(self):
