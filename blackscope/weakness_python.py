@@ -10,6 +10,7 @@ from .weakness_units import (
     entry,
     more_than_dots,
     own_path,
+    read,
 )
 
 EVERYTHING = frozenset(("*",))
@@ -30,6 +31,7 @@ PLAIN = frozenset(
 RISKY = re.compile(r"\\[SDW]|[/<>'\"`;:@&|$(){}\\]|\s")
 SET = re.compile(r"\[\^((?:[^\]\\]|\\.)+)\][+*]?")
 SLASHED = re.compile(r"\[(?!\^)[^\]]*/[^\]]*\][+*]?")
+QUOTES = re.compile(r"\[(?!\^)(?:[^\]\\]|\\.)*[\"'`](?:[^\]\\]|\\.)*\][+*]?")
 SEGMENT = frozenset(("segment",))  # no slash, but it can be two dots
 
 
@@ -52,6 +54,8 @@ def replaced(number):
             kept = re.sub(r"\\([-.\[\]_])", r"\1", listed[1].replace("\\w", "a"))
             if not RISKY.search(kept):
                 labels = PLAIN if "." in kept else EVERYTHING
+        if len(patterns) == 1 and QUOTES.fullmatch(patterns[0]):
+            labels = labels | {"sql-injection"}  # it stands between quotes later
         new = constants(args[number][0]) if len(args) > number else []
         if len(patterns) == 1 and SLASHED.fullmatch(str(patterns[0])):
             if new and not any("/" in str(text) for text in new):
@@ -156,6 +160,8 @@ def paths(texts, begins):
 
 
 FIRST_DOT = re.compile(r"(?:\^|\\A|\(|\?:|\?P<\w+>)*\[[^\]]*\.")
+MAX_PATTERN = 2000
+WITHOUT = re.compile(r"\[\^(?:[^\]\\]|\\.)*/(?:[^\]\\]|\\.)*\][+*]?")  # [^/]+
 PARENTHESES = re.compile(r"\([^()]*\)|\[[^\]]*\]")
 
 
@@ -190,6 +196,77 @@ def shown(texts, whole=False, begins=False):
         for text in texts
     )
     return PLAIN | {"code-injection"} if dots else EVERYTHING
+
+
+def groups(text):
+    """[(name or None, pattern)] for the groups of a pattern, in their order."""
+    found, opened, listed, at = [], [], False, 0
+    while at < len(text):
+        sign = text[at]
+        if sign == "\\":
+            at += 1
+        elif listed:
+            listed = sign != "]" or at == listed
+        elif sign == "[":
+            listed = at + (2 if text[at + 1 : at + 2] == "^" else 1)
+        elif sign == "(":
+            name = re.compile(r"\?P<(\w+)>").match(text, at + 1)
+            if text[at + 1 : at + 2] == "?" and not name:
+                opened.append(None)
+            else:
+                opened.append((len(found), name.end() if name else at + 1))
+                found.append((name and name[1], ""))
+        elif sign == ")" and opened and (one := opened.pop()):
+            found[one[0]] = found[one[0]][0], text[one[1] : at]
+        at += 1
+    return found
+
+
+def cut(number, listed=False):
+    """re.match("([0-9]+)/(.*)", x): each group has the characters its pattern allows."""
+
+    def give(flow, unit, site, receiver, args, named):
+        patterns = constants(args[0][0]) if number and args else []
+        if not number or not patterns:
+            patterns = compiled(flow, unit, site, number, 0)
+        if len(patterns) != 1 or not isinstance(patterns[0], str):
+            return None
+        some = groups(patterns[0][:MAX_PATTERN])
+        if len(args) <= number or listed and not some:
+            return None
+        result = {}
+        for item, trail in args[number][0].items():
+            at, base, path, _, _, clean = item
+            if at or base[0] not in ("input", "param"):
+                continue
+            if not listed:
+                result[("0",), base, path, False, "", clean] = trail
+            for place, (name, pattern) in enumerate(some, not listed):
+                labels = shown([pattern], True, True)
+                if WITHOUT.fullmatch(pattern):
+                    labels = SEGMENT
+                for key in {str(place), name or str(place)}:
+                    where = (key,) if not listed else (EVERY, key)[: len(some)]
+                    result[where, base, path, False, "", clean | labels] = trail
+        return result or None
+
+    return give
+
+
+def grouped(flow, unit, site, receiver, args, named):
+    """match.group(1), match.group("name")"""
+    value = flow.solve(unit, flow.object(site))
+    if not any(e[0] for e in value):
+        return None
+    keys = constants(args[0][0]) if args else [0]
+    if len(args) > 1 or not keys:
+        return None
+    found = {}
+    for key in keys:
+        for item, trail in value.items():
+            for one in read(frozenset((item,)), str(key)):
+                found[one] = trail
+    return found
 
 
 def described(flow, unit, site):
@@ -393,6 +470,11 @@ def routed(flow, unit, site, argument, holds, depth):
 SPECIAL = {
     "re.sub": replaced(1),
     "re.compile().sub": replaced(0),
+    **{f"re.{n}": cut(1) for n in ("match", "fullmatch", "search")},
+    **{f"re.compile().{n}": cut(0) for n in ("match", "fullmatch", "search")},
+    "re.findall": cut(1, True),
+    "re.compile().findall": cut(0, True),
+    "*.group": grouped,
     "enumerate": counted,
     "*.replace": swapped,
     **dict.fromkeys(

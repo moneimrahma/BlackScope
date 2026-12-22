@@ -282,6 +282,8 @@ def excused(flow, unit, site, sink):
         return False
     if any(spread for _, spread in site.args[:1]) or NAMES in site.named:
         return True
+    if any(e[1] == ("name", "super()") for e in flow.solve(unit, flow.object(site))):
+        return True
     return any(
         e[1][0] in ("new", "class") and not e[0]
         for e in flow.solve(unit, flow.object(site))
