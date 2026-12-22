@@ -84,7 +84,6 @@ class JavaScriptFlow(Flow):
         self.settings, self.settled, self.places = {}, set(), {}
         self.written = {}  # the scope in which a setting was written
         self.joins, self.growing = {}, set()  # how often a text went through each join
-        self.turn, self.handed = 0, {}  # the pass, and the last one for each parameter
         self.relevant = False  # whether a name or call has to do with known libraries
         self.whole = False  # whether a call takes several possible objects together
         self.others = {}  # places that write the same field of an object
@@ -170,12 +169,25 @@ class JavaScriptFlow(Flow):
 
     def _passed(self, args, named):
         """Look at each of several option objects alone, so that they do not mix."""
+        self.unsure = self.unsure or any(self.mixed) and self.foreign(args)
         found = super()._passed(args, named)
         if self.whole:
             return found
-        return [(call, one, rest) for call, a, rest in found for one in self.apart(a)]
+        return [(call, one, rest) for call, a, rest in found for one in self.alone(a)]
 
-    def apart(self, args):
+    def foreign(self, args):
+        """Whether an options object has a value of some object nobody knows."""
+        rows = [o for value in args for o in options(value) if isinstance(o, Rows)]
+        self.steps += sum(len(option.values) for option in rows)
+        return any(
+            isinstance(choice, Lit) and any(id(choice) in found for found in self.mixed)
+            for option in rows
+            for value, _ in option.values.values()
+            if isinstance(value, Many)
+            for choice in value.options
+        )
+
+    def alone(self, args):
         for index, value in enumerate(args):
             rows = [o for o in options(value) if isinstance(o, Rows)]
             if 1 < len(rows) <= MAX_APART:
@@ -189,10 +201,6 @@ class JavaScriptFlow(Flow):
         # The first object of Object.assign changes, whichever it is.
         self.whole = function.name == "Object.assign"
         return super()._library(function, node, args, named, places)
-
-    def _compare(self, number):
-        super()._compare(number)
-        self.turn += 1
 
     def replaced(self, rows, name, by, always=True):
         """A setting that is written again right after has no effect of its own."""
@@ -257,19 +265,11 @@ class JavaScriptFlow(Flow):
         names = [name for name, _ in local.node.parameters]
         for name, value in zip(names, values, strict=False):
             known = local.given.setdefault(name, {})
-            if self.handed.get(id(known)) != self.turn:
-                # Objects are made again in every pass. Those of older ones are gone.
-                self.handed[id(known)] = self.turn
-                self.steps += len(known)
-                for option, turn in [*known.items()]:
-                    if turn is not None and turn < self.turn - 1:
-                        del known[option]
             for option in self.some(options(value)):
                 self.mentioned.pop(id(option), None)
-                if len(known) < MAX_GIVEN:
-                    again = isinstance(option, (Rows, Seq, Thing))
-                    known[option] = self.turn if again else None
-                elif option not in known:
+                if len(known) < MAX_GIVEN or option in known:
+                    known[option] = None
+                else:
                     self.problem = COMPLEX
 
     def _function(self, node):

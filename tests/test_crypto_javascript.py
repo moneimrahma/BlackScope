@@ -1253,6 +1253,14 @@ class Details(unittest.TestCase):
         for value, size in (("good.bits", 3072), ("weak.bits", 1024)):
             with self.subTest(value):
                 self.assertEqual(self.sizes(plan + copied + use % value), [size])
+        for code, told in (
+            (f"function go(plan: Plan) {{ {use % 'plan.bits'} }}", True),
+            (use % "now.bits", False),
+            (use % "ready ? 1024 : 3072", False),
+        ):
+            with self.subTest(code):
+                note = self.one(plan + code)["note"]
+                self.assertEqual("which object is used" in str(note), told)
         entries, _, _ = scan(plan + "c.createHash(now.hash);", "src/app.ts")
         self.assertEqual([e["algorithm"] for e in entries], ["SHA-2"])
 
