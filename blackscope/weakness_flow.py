@@ -1198,15 +1198,17 @@ class Flow:
 
     def effect(self, unit, target, path, value, last=False):
         """Something was put into an object that others may see. last: the function ends
-        here, so that only its caller can still see it."""
+        here, so that only its caller can still see it, and those who see all objects of
+        a class."""
+        own = self.language(unit).apart
         for item in self.solve(unit, target):
             at, base, inner, exact, *_ = item
             if at or not exact:
                 continue
             place = (*inner, *path)[: weakness_units.MAX_PATH]
-            if base[0] in ("new", "class") and not last:
+            if base[0] in ("new", "class") and not (last and own):
                 key = base[1], base[2], place[0]
-                left = ("param", "input") if self.language(unit).apart else ("param",)
+                left = ("param", "input") if own else ("param",)
                 put = {
                     ((*place[1:], *e[0]), *e[1:]): trail
                     for e, trail in value.items()
