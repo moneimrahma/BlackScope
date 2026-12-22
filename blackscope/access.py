@@ -40,6 +40,11 @@ OFTEN_PUBLIC = frozenset(
     "thread entry setting log contact address application report member chat task todo note "
     "webhook key token policy".split()
 )
+# One person's, as soon as people sign in.
+PERSONAL = frozenset(
+    "note document doc file attachment upload task todo chat address entry report key "
+    "token thread".split()
+)
 # Never private, whatever else the name has.
 OPEN = frozenset(
     "product post article category tag blog page faq event menu recipe country currency "
@@ -280,9 +285,10 @@ def _owner(facts, owned):
             continue
         seen.add(operation.model)
         admin = "admin" in words(facts.pattern)
+        sure = level == 2 or PERSONAL.intersection(operation.model.split("_"))
         yield _result(
             OWNER,
-            FOUND if level == 2 and not admin else CHECK,
+            FOUND if sure and not admin else CHECK,
             MEDIUM,
             facts,
             "reads-record-of-others"
@@ -322,7 +328,7 @@ def _others(facts):
             place,
             ((place, "The token is read here without a check of its signature"),),
         )
-    for place, word in facts.addresses:
+    for place, word in sorted(facts.addresses, key=lambda a: a[1] != FORWARDED)[:1]:
         forwarded = word == FORWARDED
         yield _result(
             ADDRESS,

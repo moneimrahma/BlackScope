@@ -139,6 +139,7 @@ CLASS_METHODS = {
     "partial_update": "PATCH",
     "destroy": "DELETE",
 }
+SHAPE = re.compile("(?:Model|Generic|API|Api)?View(?:Set)?$|Resource$")
 MAX_ROUTES = 5000
 MAX_DEPTH = 40
 MAX_PARENTS = 3
@@ -1506,7 +1507,7 @@ class App:
                 names,
                 None,
                 [*front],
-                name=f"{node.name} {name}",
+                name=f"{SHAPE.sub('', node.name or '')} {name}",
             )
             if function is not None:
                 given = {key: chosen(key) for key, _ in function.parameters}
@@ -1532,7 +1533,7 @@ class App:
             elif spelled or looks:
                 kind = next(k for k in kinds if made[k] == name)
                 query = Query(
-                    spelled or model(node.name or ""),
+                    spelled,
                     Place(unit.path, node.line or 1, node.column or 1),
                     READ if kind == "list" else kind,
                 )

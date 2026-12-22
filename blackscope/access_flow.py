@@ -473,7 +473,7 @@ class Flow:
             spelled = model(name)
             if private(spelled, self.owned) and value.query is None:
                 value = replace(value, query=Query(spelled, self.place(node, unit)))
-        elif not value.path or value.path[-1] == "()":
+        if not value.path or value.path[-1] == "()":
             value = replace(value, path=(*value.path, name)[-MAX_PATH:])
         return value
 
@@ -644,6 +644,8 @@ class Flow:
     def of_class(self, base, name):
         """A method or field of a class of the project."""
         node, unit, hops = base.made, base.unit, 0
+        if base.kind == "object" and base.unit.python and name in ("request", "kwargs"):
+            return request() if name == "request" else chosen(name)
         while isinstance(node, Class) and hops < 6:
             for item in node.body:
                 if isinstance(item, Function) and item.name == name:
@@ -864,6 +866,9 @@ class Flow:
             if USER in side and {REC, REQ} & others:
                 self.seen.owner = True
                 self.tested(Value(marks=frozenset((USER,))), node)
+            owned = values[i - 1] if len(values) == 2 else EMPTY
+            if USER in side and owned.query and OWNERS.fullmatch(owned.column or ""):
+                self.owned.add(owned.query.model)
             if ROLE in side:
                 self.seen.role = True
             if CRED in side and (ENV in others or REC in others):
@@ -1286,6 +1291,8 @@ class Flow:
     def limited(self, name, base, everyone, node):
         """Whether a limit counts by an address that says little."""
         known = frozenset().union(*map(everything, everyone)) if everyone else NOBODY
+        if any(v.path[-1:] == ("get_remote_address",) for v in everyone):
+            known |= {PEER}
         if not {ADDR, PEER} & known:
             return False
         parts = [name, *(base.path if base is not None else ())]
