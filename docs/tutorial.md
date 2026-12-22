@@ -49,7 +49,7 @@ content with a fixed date and ID.
 | Part of the report | What it tells you |
 | --- | --- |
 | Executive summary | What matters, the first action and what was not checked |
-| Findings | Each missing setting: what was recorded, why it may matter, the next step, when it may not apply and how to check a change |
+| Observations to decide on | Each missing setting: what was recorded, why it may matter, the next step, when it may not apply and how to check a change |
 | Not recorded, so unknown | Settings this review says nothing about |
 | Recorded as present | An indicator was there. That does not prove it works |
 
@@ -63,8 +63,9 @@ comparison for them unknown, not fixed.
 ## 4. Read the findings report
 
 Open `findings.md` from the end of the list, or the
-[checked-in copy](../examples/reports/findings.md). The two input files listed five
-results. They became four items:
+[checked-in copy](../examples/reports/findings.md). It begins with the first action
+to take and what is still open. The two input files listed five results. They became
+four items:
 
 | Item | What happened | State |
 | --- | --- | --- |

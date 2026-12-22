@@ -1,11 +1,16 @@
+import io
+import json
 import os
 import tarfile
 import tempfile
 import unittest
 import zipfile
-from contextlib import chdir
+from contextlib import chdir, redirect_stdout
 from copy import deepcopy
+from importlib.util import find_spec
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from build_support import backend
 from scripts import upgrade_check
@@ -40,11 +45,69 @@ class Reproducible(unittest.TestCase):
 
 
 class Upgrade(unittest.TestCase):
+    def wheel(self, folder, text):
+        """A build that differs from the next one only in content."""
+        info = "blackscope-1.dist-info/"
+        files = {
+            "blackscope.py": text,
+            info + "METADATA": "Metadata-Version: 2.1\nName: blackscope\nVersion: 1\n",
+            info
+            + "WHEEL": "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+        }
+        folder.mkdir()
+        path = folder / "blackscope-1-py3-none-any.whl"
+        with zipfile.ZipFile(path, "w") as archive:
+            for name, data in files.items():
+                archive.writestr(name, data)
+            archive.writestr(
+                info + "RECORD",
+                "".join(f"{name},,\n" for name in (*files, info + "RECORD")),
+            )
+        return path
+
+    @unittest.skipUnless(find_spec("pip"), "pip is missing")
+    def test_a_build_with_the_same_version_replaces_the_old_one(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        store = upgrade_check.Store(root / "store")
+        for text in ("old", "new"):
+            store.install(self.wheel(root / text, f"print('{text}')"))
+            done = upgrade_check.run(store.python, "-I", "-m", "blackscope")
+            self.assertEqual(done.stdout, text + "\n")
+
+    def test_downgrade_compares_an_older_build_that_writes_the_same_schema(self):
+        added = dict.fromkeys(upgrade_check.ADDED, "x")
+        saved = added | {"schema": upgrade_check.SCHEMA, "findings": [], "a": 1}
+
+        class Store:
+            start = report = refused = install = contents = lambda *_: None
+
+            def __init__(self, _):
+                self.result = saved
+
+            def ok(self, *_):
+                return json.dumps(saved)
+
+            def call(self, *_):
+                return SimpleNamespace(returncode=0, stdout=json.dumps(older))
+
+        with (
+            patch.object(upgrade_check, "Store", Store),
+            patch.object(upgrade_check, "create", lambda *_: {"key": "assessed"}),
+            patch.object(upgrade_check, "retire", lambda *_: None),
+            redirect_stdout(io.StringIO()) as out,
+        ):
+            older = saved
+            upgrade_check.downgrade(None, "1234567", None, None)
+            self.assertIn("1 of 1 reviews the same", out.getvalue())
+            older = saved | {"a": 2}
+            with self.assertRaisesRegex(SystemExit, "misread a record"):
+                upgrade_check.downgrade(None, "1234567", None, None)
+
     def test_check_ignores_only_the_named_added_fields(self):
         old = {
             "summary": "One",
             "observations": {"hsts": False},
-            "findings": [{"rule": "hsts", "remediation": "Advice"}],
+            "findings": [{"id": "1", "rule": "hsts", "remediation": "Advice"}],
         }
 
         def new():

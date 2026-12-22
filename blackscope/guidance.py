@@ -140,6 +140,51 @@ def detail(rule, *, live):
     }
 
 
+def totals(report):
+    """The summary for people. The JSON field keeps its earlier wording."""
+    gaps, count = len(report["findings"]), len(report["observations"])
+    if "transport" in report:
+        text = (
+            f"{gaps} of the {many(count, 'setting')} we could read "
+            f"{'was' if gaps == 1 else 'were'} missing or incomplete in one HTTPS response."
+        )
+    else:
+        text = (
+            f"{gaps} of the {many(count, 'supplied answer')} "
+            f"{'needs' if gaps == 1 else 'need'} a decision."
+        )
+    return text + " None has been confirmed as a security problem."
+
+
+def _reason(item):
+    if item["rule"] in ("certificate_valid", "renewal_ready"):
+        return 0, "a certificate problem can block visitors from one day to the next"
+    if item["category"] == "transport" or item["rule"].startswith("hsts"):
+        return 1, "every visit depends on the connection"
+    return 2, None
+
+
+def urgency(item):
+    """By severity, then by what can break soonest. Not a ranking by risk."""
+    return item["severity"] != "low", _reason(item)[0], item["rule"]
+
+
+def _listed_first(items):
+    first = items[0]
+    if len(items) == 1:
+        return f"It is {first['title']}."
+    if first["severity"] != items[1]["severity"]:
+        why = "It has the highest severity here."
+    elif _reason(first)[0] < _reason(items[1])[0]:
+        why = f"The severity is the same as for the next one, but {_reason(first)[1]}."
+    else:
+        why = "Others are rated the same."
+    return (
+        f"Listed first: {first['title']}. {why} "
+        "The order is not a ranking by risk to your business."
+    )
+
+
 def overview(result, source):
     live = source in ("https", "lab")
     items = result["findings"]
@@ -157,7 +202,7 @@ def overview(result, source):
             if suspected
             else "None is a confirmed security issue. They are possible improvements. "
         )
-        matters += f"Start with {first['title']}. {first['risk_condition']}"
+        matters += f"{_listed_first(items)} {first['risk_condition']}"
         action = (
             f"Decide whether this applies to you. It may not apply if: {first['may_not_apply']} "
             f"If it does apply: {first['remediation']}"
@@ -203,12 +248,21 @@ def overview(result, source):
 
 
 def original(result):
-    """The unversioned form written before blackscope-report/2."""
+    """The unversioned form written before blackscope-report/2. Its order is
+    frozen, because saved copies are checked against it."""
+    items = sorted(
+        result["findings"],
+        key=lambda item: (
+            item["severity"] != "low",
+            not item["context"],
+            item["confidence"] != "medium",
+            item["rule"],
+        ),
+    )
     return {
         **{k: v for k, v in result.items() if k not in OVERVIEW},
         "findings": [
-            {k: v for k, v in item.items() if k not in DETAIL}
-            for item in result["findings"]
+            {k: v for k, v in item.items() if k not in DETAIL} for item in items
         ],
     }
 

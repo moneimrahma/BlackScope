@@ -49,10 +49,21 @@ def _step(command, why):
 
 
 def _unverified_step(key):
+    flags = removal(key)
+    if flags is None:
+        return KEEP
     return _step(
-        f"blackscope retention {key} --unverified",
-        "to delete it, although this version cannot check its content",
+        f"blackscope retention {key} {flags}",
+        "to delete it, although nothing in it says which record it is"
+        if "--unidentified" in flags
+        else "to delete it, although this version cannot check its content",
     )
+
+
+KEEP = _step(
+    "Keep the folder private and unchanged, and ask the person responsible for these records",
+    "it was changed outside BlackScope or written by another version",
+)
 
 
 def _housekeeping(key):
@@ -338,14 +349,10 @@ def describe(key, at=None):
 
 def _damaged(record, error):
     reason = str(error) if isinstance(error, Denied) else "A file cannot be read"
-    steps = [
-        _step(
-            "Keep the folder private and unchanged, and ask the person responsible for these records",
-            "it was changed outside BlackScope or written by another version",
-        )
-    ]
-    if removable(record["assessment_id"]):
-        steps.append(_unverified_step(record["assessment_id"]))
+    steps = [KEEP]
+    step = _unverified_step(record["assessment_id"])
+    if step is not KEEP:
+        steps.append(step)
     return record | {
         "condition": "damaged",
         "detail": f"{reason}. BlackScope will not use this record.",
@@ -353,14 +360,14 @@ def _damaged(record, error):
     }
 
 
-def removable(key):
-    """Whether the operator may delete a record that cannot be checked."""
+def removal(key):
+    """The options that let its owner delete a record that cannot be checked, or None."""
     try:
         folder = workspace(key)
-        retention.unverified(folder, key, set(os.listdir(folder)))
+        summary = retention.unverified(folder, key, set(os.listdir(folder)))
     except UNREADABLE:
-        return False
-    return True
+        return None
+    return "--unverified" + ("" if summary["identified"] else " --unidentified")
 
 
 def survey(key=None):

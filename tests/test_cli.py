@@ -4,6 +4,7 @@ import json
 import os
 import pty
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,7 +15,17 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from blackscope import cli, doctor, errors, guidance, policy, reporting, workflow
+from blackscope import (
+    cli,
+    doctor,
+    errors,
+    findings_suggest,
+    guidance,
+    policy,
+    recovery,
+    reporting,
+    workflow,
+)
 from blackscope.assessment import RULES, report
 from blackscope.storage import workspace
 
@@ -145,6 +156,46 @@ class Reports(Home):
                 )
                 self.assertIn(words, err)
                 self.assertEqual((workspace(key) / "report.json").read_bytes(), saved)
+
+    def test_listed_first_gives_its_reason_and_claims_no_ranking(self):
+        for gaps, first, reason in (
+            (("hsts", "renewal_ready", "same_site"), "renewal_ready", "can block"),
+            (("csp", "hsts", "same_site"), "hsts", "every visit"),
+            (("csp", "same_site"), "csp", "Others are rated the same"),
+            (("renewal_ready", "secure"), "secure", "highest severity"),
+        ):
+            with self.subTest(gaps=gaps):
+                record = evidence(False)
+                record["controls"] = dict.fromkeys(gaps, False)
+                result = report(record)
+                self.assertEqual(result["findings"][0]["rule"], first)
+                said = result["executive_summary"]["what_matters"]
+                self.assertIn(f"Listed first: {RULES[first][1]}. ", said)
+                self.assertIn(reason, said)
+                self.assertIn("not a ranking by risk", said)
+        record["controls"] = {"hsts": False}
+        said = report(record)["executive_summary"]["what_matters"]
+        self.assertIn("It is Strict Transport Security.", said)
+        self.assertNotIn("Listed first", said)
+
+    def test_supplied_answers_are_not_called_observed(self):
+        offline, live = (
+            reporting.markdown(
+                report(
+                    evidence(kind)
+                    | {"controls": evidence(kind)["controls"] | {"csp": True}}
+                )
+            )
+            for kind in (False, True)
+        )
+        self.assertIn("## Reported as in place", offline)
+        self.assertIn("BlackScope did not check them", offline)
+        self.assertNotIn("indicator was present", offline)
+        self.assertIn("## Recorded as present", live)
+        self.assertIn("settings we could read", live)
+        for text in (offline, live):
+            self.assertNotIn("Findings by severity", text)
+            self.assertIn("## Observations to decide on", text)
 
     def test_founder_reads_the_decision_first(self):
         self.assertEqual(guidance.GUIDANCE.keys(), RULES.keys())
@@ -295,6 +346,107 @@ class Removal(Home):
                 self.assertEqual(set(folder.iterdir()), names)
                 self.assertEqual(outside.read_text(), "mine")
 
+    def test_unverified_refuses_when_any_file_names_another_record(self):
+        def cut(path):
+            path.write_bytes(path.read_bytes()[:-20])
+
+        def number(path):
+            path.write_bytes(
+                path.read_bytes().replace(b'"source"', b'"n": 3, "source"')
+            )
+
+        flags = ["--" + name.replace("_", "-") for name in ATTEST]
+        for change in (cut, number, Path.unlink):
+            with self.subTest(change=change.__name__):
+                key, other = self.reported(), self.reported()
+                shutil.rmtree(workspace(key))
+                workspace(other).rename(workspace(other).with_name(key))
+                change(workspace(key) / "authorization.json")
+                before = self.files(key)
+                for extra in ([], ["--unidentified"]):
+                    err = self.refused("retention", key, "--unverified", *extra)
+                    self.assertIn("names another record", err)
+                    self.assertNotIn(other, err)
+                    self.delete(key, "0" * 64, "--unverified", *extra, code=2)
+                self.assertNotIn("--unverified", self.call("status", key)[1])
+                self.assertEqual(self.files(key), before)
+
+        approved = self.reported()
+        fingerprint = sha256(self.files(approved)["report.json"]).hexdigest()
+        self.call(
+            *("approve", approved, "--rule", "hsts"),
+            *("--report-sha256", fingerprint, *flags),
+        )
+        for name, data in self.files(approved).items():
+            with self.subTest(name=name):
+                key = self.reported()
+                folder = workspace(key)
+                (folder / "tmpabcdefgh").write_bytes(data)
+                (folder / "tmpabcdefgh").chmod(0o600)
+                (folder / "authorization.json").write_text("{")
+                args = ("retention", key, "--unverified")
+                if name in ("receipt.json", "education.md"):
+                    summary = json.loads(self.call(*args)[1])
+                    self.assertNotIn("tmpabcdefgh", summary["named_by"])
+                else:
+                    self.assertIn("names another record", self.refused(*args))
+                    place = data.index(approved.encode())
+                    (folder / "tmpabcdefgh").write_bytes(data[: place + 9])
+                    self.assertIn("names another record", self.refused(*args))
+
+    def test_files_that_name_no_record_need_their_own_confirmation(self):
+        key = self.reported()
+        folder = workspace(key)
+        for name in ("report.json", "report.md"):
+            (folder / name).unlink()
+        (folder / "evidence.json").write_text("{")
+        (folder / "authorization.json").write_text("{" + CANARY)
+        before = self.files(key)
+        self.assertIn("--unverified --unidentified", self.refused("retention", key))
+        self.assertIn("--unverified --unidentified", self.call("status", key)[1])
+        err = self.refused("retention", key, "--unverified")
+        for text in (*before, "None of them names a record", "--unidentified"):
+            self.assertIn(text, err)
+        code, out, err = self.call("retention", key, "--unverified", "--unidentified")
+        summary = json.loads(out)
+        self.assertEqual((code, summary["files"]), (0, sorted(before)))
+        self.assertIs(summary["identified"], False)
+        self.assertIn("Nothing in the folder says which record this is", err)
+        self.assertNotIn("checked the ID", err)
+        digest = summary["inventory_sha256"]
+        self.delete(key, digest, code=2)
+        self.delete(key, digest, "--unverified", code=2)
+        self.assertEqual(self.files(key), before)
+        self.delete(key, digest, "--unverified", "--unidentified")
+        self.assertEqual(self.files(key), {".retired": b""})
+
+    def test_the_message_names_only_files_that_were_found_to_match(self):
+        key = self.reported()
+        (workspace(key) / "authorization.json").write_text("{")
+        _, out, err = self.call("retention", key, "--unverified")
+        named = ["evidence.json", "report.json", "report.md"]
+        self.assertEqual(json.loads(out)["named_by"], named)
+        self.assertIn(f"This record's ID is in: {', '.join(named)}.", err)
+
+    def test_an_id_is_found_across_read_boundaries(self):
+        key = "a" * 32
+        text = f'"assessment_id": "{key}"'.encode()
+        for cut in range(len(text) + 1):
+            data = b" " * (recovery.CHUNK - cut) + text + b" "
+            args = "report.json", key
+            self.assertTrue(recovery.names_record(io.BytesIO(data), *args))
+            with self.assertRaises(policy.Denied):
+                data = data.replace(b"a" * 32, b"a" * 31 + b"b")
+                recovery.names_record(io.BytesIO(data), *args)
+
+    def test_a_file_over_the_usual_size_can_be_deleted(self):
+        key = self.reported()
+        path = workspace(key) / "report.md"
+        path.write_bytes(path.read_bytes() + b"note\n" * 14000)
+        self.assertIn("--unverified", self.refused("retention", key))
+        out = self.call("retention", key, "--unverified")[1]
+        self.delete(key, json.loads(out)["inventory_sha256"], "--unverified")
+
     def test_a_record_that_checks_out_ignores_the_flag(self):
         key = self.reported()
         self.assertEqual(
@@ -326,6 +478,16 @@ class Messages(Home):
         found.discard("Stopped")
         self.assertGreater(len(found), 40)
         self.assertEqual({r for r in found if errors.guidance(r) is None}, set())
+
+    def test_a_refusal_keeps_its_explanation_after_the_delivery_note(self):
+        delivery = findings_suggest.Delivery()
+        for sent in (None, SimpleNamespace(sent=False), SimpleNamespace(sent=True)):
+            delivery.request = sent
+            for reason in ("Authorization revoked", findings_suggest.UNCHECKED):
+                self.assertIsNotNone(errors.guidance(reason))
+                self.assertEqual(
+                    errors.guidance(delivery.after(reason)), errors.guidance(reason)
+                )
 
     def test_bad_arguments_are_explained_without_repeating_them(self):
         key = self.demo()

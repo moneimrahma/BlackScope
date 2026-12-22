@@ -339,7 +339,7 @@ class Review(unittest.TestCase):
         check_report("cookie", key, report, text)
         for old, new in (
             ("low confidence", "high confidence"),
-            ("No verified findings", "All independently verified"),
+            ("None has been confirmed", "All have been confirmed"),
             ("No live checks", "Live checks performed"),
             ("Offline operator review", "Live network assessment"),
             (

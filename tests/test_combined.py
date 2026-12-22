@@ -9,6 +9,7 @@ from blackscope import (
     cli,
     findings_cli,
     findings_store,
+    findings_suggest,
     policy,
     recovery,
     status,
@@ -40,8 +41,14 @@ def findings_commands(key, item, path):
         "confirm": (item, *person, "--evidence", "a"),
         "close": (item, *person, "--evidence", "a"),
     }
+    for task in findings_suggest.TASKS:
+        yield "findings", "suggest", key, task
+        yield (
+            *("findings", "suggest", key, task),
+            *("--provider", "local", "--include-text"),
+        )
     for name in findings_cli.COMMANDS:
-        if name != "init":
+        if name not in ("init", "suggest"):
             extra = (item, *person) if name in findings_cli.ACTIONS else ()
             yield "findings", name, key, *options.get(name, extra)
 
@@ -182,6 +189,23 @@ class Combined(Findings):
             + self.refused("retention", self.key),
         )
         self.delete(self.key, "--unverified")
+
+    def test_each_findings_file_can_say_which_record_it_is(self):
+        self.start(native({"title": f'Text "record_id": "{"b" * 32}" in a title'}))
+        self.ok("export", self.key)
+        (self.folder / "authorization.json").write_text("{")
+        view = json.loads(self.raw("retention", self.key, "--unverified")[1])
+        found = [name for name in view["files"] if name.startswith("findings")]
+        self.assertEqual(view["named_by"], found)
+        self.assertEqual(len(found), 5)
+        for name in found:
+            with self.subTest(name=name):
+                path = self.folder / name
+                data = path.read_bytes()
+                path.write_bytes(data.replace(self.key.encode(), b"c" * 32))
+                err = self.refused("retention", self.key, "--unverified")
+                self.assertIn("names another record", err)
+                path.write_bytes(data)
 
     def test_unknown_and_swapped_ids_are_explained(self):
         (item,) = self.start(native({}))
