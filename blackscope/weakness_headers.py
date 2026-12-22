@@ -41,20 +41,22 @@ PAGE_FOLDERS = ("", "src/", "public/", "app/", "client/")
 # A library with pages is not an app of its own.
 LIBRARY = ("peerDependencies",)
 FRAME = re.compile(
-    rb"(?i)x-frame-options|frame-ancestors|xframeoptionsmiddleware|\bframeoptions\b|\bframeguard\b|"
+    rb"(?i)x-frame-options|frame-ancestors|\bsecurity[-_]headers\b|xframeoptionsmiddleware|\bframeoptions\b|\bframeguard\b|"
     rb"[\"'](?:helmet|@fastify/helmet|koa-helmet|nuxt-security|@nosecone/[\w-]+|nosecone|next-safe|"
     rb"next-secure-headers|@next-safe/middleware|hono/secure-headers|flask-talisman|flask-security-headers)[\"']|"
     rb"\bflask_talisman\b|\bsecure_headers?\b|\bsecureHeaders\b"
 )
 # Without a sign-in, a click that another site steals does nothing.
-SIGN_IN = re.compile(
-    rb"\b(?:sign_?in\w*|sign_?out|log_?in|log_?out|get_?user|get_?session|getServerSession|"
-    rb"use_?session|use_?auth|use_?user|current_?user|on_?auth_?state_?changed?|"
-    rb"set_?cookie|authenticate)\s*\(|"
+ACCOUNTS = re.compile(
+    rb"\b(?:getServerSession|useSession|onAuthStateChanged?|signInWith\w+|signOut)\s*\(|"
     rb"[\"'](?:next-auth|better-auth|lucia|passport|iron-session|express-session|cookie-session|"
     rb"@auth/[\w-]+|@clerk/[\w-]+|@auth0/[\w-]+|@supabase/(?:ssr|auth-[\w-]+)|"
     rb"firebase/auth|@workos-inc/[\w-]+|@kinde-oss/[\w-]+)[\"']",
     re.I,
+)
+# Names that can belong to a sign-in.
+SIGN_IN = re.compile(
+    rb"\b(?:sign_?in\w*|log_?in|log_?out|use_?auth|authenticate)\s*\(", re.I
 )
 COMMENTED = re.compile(rb"\s*(?://|#|\*|/\*|<!--|--)")
 REMOVED = re.compile(
@@ -71,7 +73,8 @@ BROWSER_TESTS = re.compile(
 )
 NO_APP = re.compile(
     r"(?i)(?:^|/)(?:examples?|samples?|demos?|templates?|fixtures?|docs?|[^/]*extension|"
-    r"[^/]*\.lock|storybook|playground)/"
+    r"[^/]*\.lock|storybook|playground|scaffolds?|skeletons?|"
+    r"(?:[^/]*[-_])?(?:starters?|templates?|boilerplates?)(?:[-_][^/]*)?)/"
 )
 SETTINGS = (
     ".js",
@@ -110,7 +113,8 @@ class Headers:
     app: tuple | None = None
     top: bool = False  # the package.json of a workspace, not of an app
     framework: str | None = None
-    signs_in: bool = False
+    signs_in: str | None = None  # "sure" or "maybe"
+    desktop: bool = False  # settings of a program with a window of its own
     page: bool = False  # an index.html
     server: tuple | None = None  # line, column and name of a server that is made here
     sends: bool = False  # pages of its own
@@ -161,6 +165,13 @@ KEEPS = {
 }
 
 
+def signs(content):
+    """How sure it is that this file belongs to an app with accounts."""
+    if ACCOUNTS.search(content):
+        return "sure"
+    return "maybe" if SIGN_IN.search(content) else None
+
+
 def server(found, content, language):
     """Note a server that a code file makes, its pages and its cookies."""
     language = "python" if language == "python" else "javascript"
@@ -208,6 +219,9 @@ def package(source):
     node, _ = read_json(source)
     if not isinstance(node, Map):
         return None, False, None
+    for group in ("dependencies", "devDependencies"):
+        if node.get(group, "electron") is not None:
+            return None, node.get("workspaces") is not None, None
     for name in PAGES:
         for group in ("dependencies", "devDependencies"):
             found = node.get(group)
@@ -377,7 +391,21 @@ def servers(files, paths):
         made = [(path, found) for path, found in group if found.server]
         if made and any(f.sends for _, f in group) and any(f.keeps for _, f in group):
             path, found = made[0]
-            yield path, Spot("no-frame-rule", *found.server[:2], FOUND, "hardening")
+            yield path, Spot("no-frame-rule", *found.server[:2], CHECK, "hardening")
+
+
+def _accounts(files, folders):
+    """{app folder: "sure" or "maybe"} by what the app's own files say."""
+    seen = {}
+    for path, found in files.items():
+        if not found.signs_in:
+            continue
+        folder = path.rpartition("/")[0]
+        while folder and folder not in folders:
+            folder = folder.rpartition("/")[0]
+        if seen.get(folder) != "sure":
+            seen[folder] = found.signs_in
+    return seen
 
 
 def missing(files, paths=()):
@@ -411,13 +439,16 @@ def missing(files, paths=()):
         return  # A shared file or a server in front sets it for all.
     if not folders:
         yield from servers(files, paths)
-    accounts = _marked(files, owners | set(folders), "signs_in")
+    accounts = _accounts(files, owners | set(folders))
+    windows = [p.rpartition("/")[0] for p, f in files.items() if f.desktop]
+    windows = {w.removesuffix("src-tauri").rstrip("/") for w in windows}
     for folder, path in sorted(folders.items()):
         start = f"{folder}/" if folder else ""
         if any(other != folder and other.startswith(start) for other in folders):
             continue  # Tools of a project whose apps lie in the folders below.
-        if folder not in ruled:
-            sure = accounts is None or folder in accounts
-            reason = "hardening" if sure else "no-sign-in-seen"
-            place = files[path].app
-            yield path, Spot("no-frame-rule", *place, FOUND if sure else CHECK, reason)
+        if any(not w or f"{folder}/".startswith(f"{w}/") for w in windows):
+            continue
+        if folder not in ruled and folder in accounts:
+            sure = accounts[folder] == "sure"
+            reason = "hardening" if sure else "sign-in-maybe"
+            yield path, Spot("no-frame-rule", *files[path].app, CHECK, reason)
