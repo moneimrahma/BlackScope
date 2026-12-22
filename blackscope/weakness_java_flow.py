@@ -958,20 +958,35 @@ class Flow(weakness_flow.Flow):
         for key in dict.fromkeys(((unit.id[0], 0), unit.id, *near, *helpers)):
             other = self.units[key]
             for call in other.sites:
-                if LIMITS.match(self.name_of(other, call)) and self.lists(other, call):
-                    parts = [self.object(call), *(value for value, _ in call.args)]
-                    touched = set().union(*(self.made_from(other, p)[0] for p in parts))
-                    if key in helpers or not own.isdisjoint(touched):
-                        return True
+                if not self.limits(other, call):
+                    continue
+                parts = [self.object(call), *(value for value, _ in call.args)]
+                touched = set().union(*(self.made_from(other, p)[0] for p in parts))
+                if key in helpers or not own.isdisjoint(touched):
+                    return True
         if any(key[0] == "call" for key in own):
             return False
         # It was handed over, so whoever makes one for the project may have limited it.
         return any(
-            LIMITS.match(self.name_of(maker, call)) and self.lists(maker, call)
+            self.limits(maker, call)
             for maker in self.units.values()
             if (maker.result or "").rpartition(".")[2] == "XStream"
             for call in maker.sites
         )
+
+    def limits(self, unit, call, depth=0):
+        """Whether this call, or the method that it hands an XStream to, lists classes."""
+        if LIMITS.match(self.name_of(unit, call)):
+            return self.lists(unit, call)
+        if not call.args or depth > 2:
+            return False
+        for target, _ in self.targets(unit, call):
+            callee = self.units[target[1]] if target[0] == "unit" else None
+            if callee is None or "XStream" not in str(callee.types):
+                continue
+            if any(self.limits(callee, one, depth + 1) for one in callee.sites):
+                return True
+        return False
 
     def lists(self, unit, call):
         """Whether it allows some classes, and not all of them."""

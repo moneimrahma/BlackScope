@@ -71,6 +71,7 @@ return new FileInputStream("/data/" + o.getFile());""",
   return name; }"""
         text = '%s; return new FileInputStream("/data/" + q);'
         self.route(text % "q = last(q)", more=more.replace("\n", " "))
+        self.route(text % 'q = q.substring(q.lastIndexOf("/") + 1, q.length())')
         self.route(
             text % 'if (q.indexOf("/") > 3) { q = q.trim(); }', ("path-traversal", 1)
         )

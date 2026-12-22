@@ -817,7 +817,7 @@ class Body(weakness_units.Body):
                 self.value(node.args[0])
                 self.label(node.args[0], ALL)
                 return NOTHING
-        if name == "substring" and count == 1 and self.after_last(node.args[0]):
+        if name == "substring" and count and self.after_last(node.args[0]):
             value = self.asked(node, func)
             self.last_part = self.last_part or self.returning
             return weakness_units.cleaned(value, FILES)
