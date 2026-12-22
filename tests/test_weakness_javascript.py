@@ -41,6 +41,7 @@ class Express(Flow):
             head=head,
         )
 
+    @patch.object(weakness_flow, "ASKS_UNSEEN", True)
     def test_text_for_a_database_that_nobody_knows(self):
         self.handler(
             "db.sequelize.query(`SELECT * FROM a WHERE id = '${req.query.a}'`)\n"

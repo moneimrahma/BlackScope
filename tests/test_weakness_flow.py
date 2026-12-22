@@ -213,10 +213,24 @@ class Unsure(unittest.TestCase):
         for call, expected in (
             ("json.loads(u)['a']", "found"),
             ("somelib.convert(u)", "check"),
+            ("somelib.Tool().convert(u)", "check"),
+            ("u.strip()", "found"),
         ):
             with self.subTest(call):
                 entries = self.certainty(f"return open({call}).read()", head)
                 self.assertEqual([kind for kind, _ in entries], [expected])
+
+    def test_one_question_for_each_function(self):
+        body = "address_ok(u)\n" + "\n".join(
+            f"requests.get(u, timeout={n})" for n in range(3)
+        )
+        text = "from lists import address_ok\n@app.route('/x')\ndef x():\n    u = request.args['u']\n"
+        text += "".join(f"    {line}\n" for line in body.split("\n"))
+        (entry,) = found({"app.py": FLASK + text})
+        self.assertEqual(
+            (entry["certainty"], entry["subject"]), ("check", "address_ok")
+        )
+        self.assertIn("2 other places", entry["note"])
 
     def test_a_decorator_that_checks(self):
         head = (

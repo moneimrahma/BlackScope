@@ -11,7 +11,8 @@ the newest one with 0.2.0.dev0 (`5dd6e10`).
   of its own, the most serious first, then questions for a person, then cryptography, then
   what was not read. `--sarif` prints the results for CI, `--track` puts them into a findings
   record, and `--jobs` sets how many processes read files. `blackscope show` prints a saved
-  result again.
+  result again. [On real public projects](README.md#what-was-measured), 30 of 48 reported
+  problems were right.
 - `check` compares the versions in [lock files](docs/dependencies.md) with published
   advisories that `blackscope advisories update` keeps on your computer. The report says how
   new they are, and which lists of packages could not be compared.
