@@ -94,6 +94,8 @@ ADDRESSES = {
     **dict.fromkeys(("is_private", "is_loopback", "is_link_local"), False),
     **dict.fromkeys(("is_reserved", "is_unspecified", "is_multicast"), False),
 }
+WORKED_OUT = "no dots left"  # a label: path.join and the like took .. away
+OAUTH = "address of a client"  # a label for redirect_uri
 HOSTED = frozenset(("ssrf", "open-redirect"))
 # Input that is safe for every rule once its origin was compared.
 POSTED = "Input: message of another window"
@@ -303,6 +305,9 @@ def put_path(value, path, item):
 PIECE = re.compile(r"(\[(?:[^\]\\]|\\.)*\]|\\[wd]|[\w-])([*?]|\{0)?(.*)", re.DOTALL)
 
 
+AHEAD = re.compile(r"\(\?!(\[(?:[^\]\\]|\\.)*\]|/)\)")
+
+
 def own_path(pattern):
     """What a regular expression without its ^ says about an address: /[a-z]+ is a path
     of the same site. //host and /\\host are not, so the second character decides."""
@@ -311,7 +316,11 @@ def own_path(pattern):
     rest, found = pattern[1:], {"begins with /"}
     if rest in ("$", "\\Z"):
         return HOSTED
-    if piece := PIECE.match(rest):
+    if ahead := AHEAD.match(rest):  # /(?![/\\]), and nothing said about the rest
+        some = ahead[1].replace("\\\\", "\n")  # both signs, and not only a \\s
+        if "/" in some and "\n" in some and some[:2] != "[^":
+            found |= HOSTED
+    elif piece := PIECE.match(rest):
         some, optional, behind = piece.groups()
         if some.startswith("[^"):
             fits = "/" in some and "\\\\" in some
