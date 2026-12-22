@@ -2010,4 +2010,35 @@ app.get("/me", async (req, res) => {
   if (!session) return res.sendStatus(401);
   res.json(await prisma.invoice.findMany({ where: { userId: session.userId } }));
 });
+##### values in the order of the signs in a command|O O O
+=== app.js
+const app = require("express")();
+const { requireAuth } = require("./auth");
+app.patch("/me", requireAuth, async (req, res) => {
+  db.prepare("UPDATE invoices SET name = ? WHERE id = ?").run(req.body.name.slice(0, 100), req.user.id);
+  await pool.query("UPDATE invoices SET name = $2 WHERE id = $1", [req.user.id, req.body.name]);
+  res.end();
+});
+app.patch("/a/:id", requireAuth, async (req, res) => {
+  db.prepare("UPDATE invoices SET editor_name = ? WHERE id = ?").run(req.user.id, req.params.id);
+  res.end();
+});
+app.patch("/b/:id", requireAuth, async (req, res) => {
+  await pool.query("UPDATE invoices SET editor_name = $2 WHERE id = $1", [req.params.id, req.user.id]);
+  res.end();
+});
+=== app.py
+from flask import Flask, request
+from flask_login import current_user, login_required
+app = Flask(__name__)
+@app.route("/me", methods=["POST"])
+@login_required
+def me():
+    db.execute("UPDATE invoices SET name = %s WHERE id = %s", (request.form["name"], current_user.id))
+    return ""
+@app.route("/c/<id>", methods=["POST"])
+@login_required
+def other(id):
+    db.execute("UPDATE invoices SET editor = %s WHERE id = %s", (current_user.id, id))
+    return ""
 """

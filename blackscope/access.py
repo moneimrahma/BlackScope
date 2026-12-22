@@ -314,6 +314,10 @@ def _sign_in(facts, owned, has_sign_in, near=()):
         facts,
         "check-without-effect"
         if facts.ignored
+        else "starts-program-without-sign-in"
+        if operation.kind == PROGRAM
+        else "writes-file-without-sign-in"
+        if operation.kind == FILE
         else "changes-without-sign-in"
         if writes
         else "reads-without-sign-in",

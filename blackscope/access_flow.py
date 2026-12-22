@@ -269,6 +269,7 @@ SQL = re.compile(
     r"\s+(?:or\s+\w+\s+into\s+)?)[\"`\[]?(?:\w+[\"`]?\.[\"`]?)?([a-z_]\w*)"
 )
 WHERE = re.compile(r"(?i)\bwhere\b(.*)", re.S)
+SIGNS = re.compile(r"\?|%s|\$(\d{1,4})\b")
 COLUMN = re.compile(r"(?i)([a-z_]\w*)[\"`\])]*\s*(?:=|in\b|<@|~~|like\b)")
 SQL_KINDS = {
     "select": READ,
@@ -2132,6 +2133,10 @@ class Flow:
         """The values that an SQL command looks for."""
         known = frozenset().union(*map(everything, everyone))
         tail = WHERE.search(text)
+        if tail and (looked := after_where(text, tail.start(), everyone)):
+            # Which value stands where: UPDATE users SET name = ? WHERE id = ?
+            query.asked |= NOBODY.union(*map(asked, looked))
+            known = NOBODY.union(*map(everything, looked))
         if tail:
             columns = COLUMN.findall(tail[1][:1000])
             query.by_request = REQ in known and any(IDS.fullmatch(c) for c in columns)
@@ -2410,6 +2415,23 @@ def only_sets(paths):
         elif isinstance(node.value, Call):
             return False
     return True
+
+
+def after_where(text, start, everyone):
+    """The values for the signs behind WHERE, if every sign has one value."""
+    values = [value for value in everyone if value.text != text]
+    if len(values) == 1 and values[0].table and "0" in values[0].table:
+        values = [*values[0].table.values()]
+    signs = [*SIGNS.finditer(text)]
+    numbers = [int(sign[1]) for sign in signs if sign[1]]
+    if not signs or numbers and len(numbers) != len(signs):
+        return []
+    if len(values) != (max(numbers) if numbers else len(signs)):
+        return []
+    behind = [i for i, sign in enumerate(signs) if sign.start() > start]
+    if numbers:
+        return [values[numbers[i] - 1] for i in behind if numbers[i]]
+    return [values[i] for i in behind]
 
 
 def only_fields(nodes):
