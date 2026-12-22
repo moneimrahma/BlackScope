@@ -92,12 +92,20 @@ def subject(report):
     return f"{text}{between} {source['commit'][:12]}"
 
 
-def step(entry, report):
-    """Step 1, 2, 3 for the reader. The contract's order can have gaps."""
-    if entry["order"] == 5:
-        return "Not ranked"
-    orders = sorted({e["order"] for e in report["recommendations"]})
-    return f"Step {orders.index(entry['order']) + 1}"
+def rank(number, report):
+    """What the place of a step in the list means. The fix brief has the same numbers."""
+    steps = report["recommendations"]
+    order = steps[number - 1]["order"]
+    if order == 5:
+        return "Not ranked. Do it when it helps you with another step."
+    equal = [n for n, e in enumerate(steps, 1) if e["order"] == order and n != number]
+    if not equal:
+        return None
+    named = " and ".join(
+        filter(None, [", ".join(map(str, equal[:-1])), str(equal[-1])])
+    )
+    word = "step" if len(equal) == 1 else "steps"
+    return f"Equal rank with {word} {named}. The order among them says nothing."
 
 
 def terminal(report, *, places=2):
@@ -116,13 +124,13 @@ def terminal(report, *, places=2):
     if report["recommendations"]:
         yield ""
         yield "What to do, in this order:", "bold"
-    for entry in report["recommendations"]:
-        yield f"  {step(entry, report)}: {entry['title']}"
+    for number, entry in enumerate(report["recommendations"], 1):
+        yield f"  {number}. {entry['title']}"
         named = [where(items[key]) for key in entry["items"] if key in items]
         named = list(dict.fromkeys(named))
         rest = len(named) - places
         more = f" and {many(rest, 'more place')}" if rest > 0 else ""
-        yield f"    {', '.join(named[:places])}{more}"
+        yield f"     {', '.join(named[:places])}{more}"
     skipped = not_examined(report)
     if skipped:
         yield ""
@@ -160,10 +168,10 @@ def _entry(item):
     )
 
 
-def _recommendation(entry, report, items):
-    text = f"\n### {step(entry, report)}: {escape(entry['title'])}\n\n"
-    if entry["tied_with"] and entry["order"] != 5:
-        text += "Equal rank with the others of this step. The order among them says nothing.\n\n"
+def _recommendation(number, report, items):
+    entry, equal = report["recommendations"][number - 1], rank(number, report)
+    text = f"\n### Step {number}: {escape(entry['title'])}\n\n"
+    text += f"{equal}\n\n" if equal else ""
     for label, name in (
         ("Found", "found"),
         ("Why it matters", "why"),
@@ -181,7 +189,7 @@ def _recommendation(entry, report, items):
         if entry.get(name):
             text += f"**{label}:**\n\n{_bullets(entry[name])}\n"
     places = [
-        f"{items[key]['path']}, line {items[key]['line']}"
+        f"{items[key]['path']}, line {items[key]['line']}: {items[key]['algorithm']}"
         for key in entry["items"]
         if key in items
     ]
@@ -228,7 +236,7 @@ Private. This report says where weak cryptography is.
         text += "\nOutdated cryptography comes first, then what protects secrets, then signatures.\n"
     else:
         text += "\nNo recommendation.\n"
-    text += "".join(_recommendation(entry, report, items) for entry in steps)
+    text += "".join(_recommendation(n, report, items) for n in range(1, len(steps) + 1))
     if report["general"]:
         text += "\n## Other weaknesses\n\n" + _bullets(report["general"]["text"])
     text += "\n## Every result\n\n" + ("".join(map(_entry, main)) or "None.\n")

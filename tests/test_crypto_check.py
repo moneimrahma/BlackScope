@@ -104,6 +104,26 @@ class Records(Code):
             self.assertEqual(view["condition"], "normal")
             self.assertEqual(view["scan"]["findings"], 1)
 
+    def test_the_steps_have_the_same_numbers_everywhere(self):
+        self.write(
+            "keys.py",
+            "from cryptography.hazmat.primitives.asymmetric import rsa, x25519\n"
+            "x25519.X25519PrivateKey.generate()\n"
+            "rsa.generate_private_key(65537, 1024)\n",
+        )
+        report = self.scan()
+        folder = self.root / report["record_id"]
+        terminal = self.call("crypto", "show", report["record_id"])
+        readable = (folder / "crypto-report.md").read_text()
+        brief = (folder / "brief.txt").read_text()
+        steps = report["recommendations"]
+        self.assertGreater(len(steps), 2)
+        for number, entry in enumerate(steps, 1):
+            self.assertIn(f"  {number}. {entry['title']}\n", terminal)
+            self.assertIn(f"### Step {number}: ", readable)
+            self.assertIn(f"STEP {number}: {entry['title']} ", brief)
+        self.assertIn("Equal rank with step", readable)
+
     def test_permission_must_be_stated(self):
         self.assertEqual(self.call("check", self.code, code=2), "")
         self.assertIn("--confirm-permission", self.errors)
