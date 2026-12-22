@@ -26,13 +26,15 @@ from .crypto_flow import (
     Try,
     Typed,
 )
+from .crypto_javascript_reader import TypeImport
 from .weakness_code import PYTHON, Decorated, Export, names
 
 NAME = "names"
-SETTINGS = ("tsconfig.json", "jsconfig.json", "package.json")
+SETTINGS = re.compile(r"(?:package|[jt]sconfig(?:\.[\w.-]+)?)\.json")
 ENDINGS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
 MAX_HOPS = 20
 MAX_ALIASES = 200
+MAX_BASES = 8  # tsconfig files that extend each other
 # Comments and commas at the end, which JSON does not have but tsconfig files do.
 LOOSE = re.compile(
     r'("(?:[^"\\]|\\.)*+")|//[^\n]*|/\*(?:[^*]|\*(?!/))*+\*/|,(?=\s*[}\]])'
@@ -68,19 +70,27 @@ class Module:
     stars: list = field(default_factory=list)
     passed: list = field(default_factory=list)
     whole: bool = False  # module.exports is one value
+    types: dict = field(default_factory=dict)  # imported as a type only
 
 
 @dataclass(slots=True)
 class Settings:
-    """base: folder that names start from. aliases: {pattern: [paths]}. package: name."""
+    """base: folder that names start from. aliases: {pattern: [paths]}. package: name.
+
+    extends: other settings files. offers: {pattern: [paths]} of "exports" in a
+    package.json, and inner the same for "imports".
+    """
 
     base: str | None = None
     aliases: dict = field(default_factory=dict)
     package: str | None = None
+    extends: tuple = ()
+    offers: dict = field(default_factory=dict)
+    inner: dict = field(default_factory=dict)
 
 
 def wants(path, head):
-    return path.rpartition("/")[2] in SETTINGS
+    return bool(SETTINGS.fullmatch(path.rpartition("/")[2]))
 
 
 def read(file):
@@ -101,7 +111,11 @@ def _settings(file):
         return None
     if file.path.endswith("package.json"):
         name = data.get("name")
-        return Settings(package=name) if isinstance(name, str) else None
+        offers, inner = _offered(data.get("exports")), _offered(data.get("imports"))
+        if not isinstance(name, str) and not inner:
+            return None
+        name = name if isinstance(name, str) else ""
+        return Settings(package=name, offers=offers, inner=inner)
     options = data.get("compilerOptions")
     options = options if isinstance(options, dict) else {}
     base, paths = options.get("baseUrl"), options.get("paths")
@@ -111,7 +125,31 @@ def _settings(file):
     ):
         if isinstance(values, list):
             aliases[key] = [v for v in values[:8] if isinstance(v, str)]
-    return Settings(base if isinstance(base, str) else None, aliases)
+    more = data.get("extends")
+    more = [more] if isinstance(more, str) else more if isinstance(more, list) else []
+    more = tuple(m for m in more[:MAX_BASES] if isinstance(m, str))
+    return Settings(base if isinstance(base, str) else None, aliases, extends=more)
+
+
+def _offered(value):
+    """The files behind each name in "exports" or "imports", for every condition."""
+    if isinstance(value, dict) and all(str(k).startswith((".", "#")) for k in value):
+        pairs = [*value.items()][:MAX_ALIASES]
+    else:
+        pairs = [(".", value)]
+    found = {}
+    for key, inner in pairs:
+        waiting, places = [inner], []
+        while waiting and len(places) < 8:
+            item = waiting.pop(0)
+            if isinstance(item, str):
+                places.append(item)
+            elif isinstance(item, (dict, list)):
+                items = item.values() if isinstance(item, dict) else item
+                waiting += [*items][:8]
+        if places:
+            found[key] = places
+    return found
 
 
 def _statements(found, body, prefix):
@@ -127,6 +165,9 @@ def _statements(found, body, prefix):
                     _statements(found, node.body, node.name + ".")
         elif isinstance(node, Import):
             _imported(found, node)
+        elif isinstance(node, TypeImport):
+            module, dot, name = node.target.rpartition(".")
+            found.types.setdefault(node.name, (module, name))
         elif isinstance(node, Export):
             _exported(found, node, waiting)
         elif isinstance(node, Assign):
@@ -266,14 +307,20 @@ class Names:
 
     def __init__(self, facts):
         self.modules = {p: f for p, f in facts.items() if isinstance(f, Module)}
-        self.settings, self.packages = {}, {}
-        for path, found in facts.items():
-            if isinstance(found, Settings):
-                folder = posixpath.dirname(path)
-                if found.package:
-                    self.packages.setdefault(found.package, folder)
-                else:
-                    self.settings.setdefault(folder, found)
+        self.settings, self.packages, self.offers, self.inner = {}, {}, {}, {}
+        configs = {p: f for p, f in facts.items() if isinstance(f, Settings)}
+        for path, found in configs.items():
+            folder = posixpath.dirname(path)
+            if found.package is None:
+                continue
+            if found.package:
+                self.packages.setdefault(found.package, folder)
+            self.offers[folder], self.inner[folder] = found.offers, found.inner
+        # tsconfig.json comes first, then others next to it, such as tsconfig.app.json.
+        for path in sorted(configs, key=lambda p: (len(p), p)):
+            if configs[path].package is None:
+                known = self.settings.setdefault(posixpath.dirname(path), [])
+                known += self._extended(configs, path)
         self.found = {}
 
     def resolve(self, path, name):
@@ -298,12 +345,40 @@ class Names:
             return self.member(path, source, wanted, hops + 1)
         if first in module.defined:
             return self._own(path, module, name)
+        if first in module.types:
+            source, inner = module.types[first]
+            wanted = ".".join(part for part in (inner, rest) if part)
+            return self.member(path, source, wanted, hops + 1)
         for source in module.stars:
             if self.locate(path, source) is not None:
                 found = self.member(path, source, name, hops + 1)
                 if found is not None and found.line:
                     return found
         return None
+
+    def _extended(self, configs, path):
+        """(folder, Settings) of a tsconfig file, and of those that it extends."""
+        found, waiting, seen = [], [path], set()
+        while waiting and len(seen) < MAX_BASES:
+            path = waiting.pop(0)
+            if path in seen or path not in configs:
+                continue
+            seen.add(path)
+            folder, settings = posixpath.dirname(path), configs[path]
+            if settings.aliases or settings.base:
+                found.append((folder, settings))
+            for more in settings.extends:
+                if more.startswith("."):
+                    start = posixpath.normpath(posixpath.join(folder, more))
+                else:
+                    name = next(
+                        (n for n in self.packages if more.startswith(n + "/")), None
+                    )
+                    if name is None:
+                        continue
+                    start = self.packages[name] + more[len(name) :]
+                waiting += [start, start + ".json", start + "/tsconfig.json"]
+        return found
 
     @staticmethod
     def _own(path, module, name):
@@ -409,11 +484,12 @@ class Names:
             return self._script_at(posixpath.join(folder, source))
         here = folder
         while True:
-            settings = self.settings.get(here)
-            if settings is not None and (settings.aliases or settings.base):
-                found = self._aliased(here, settings, source)
+            for start, settings in self.settings.get(here, ()):
+                found = self._aliased(start, settings, source)
                 if found:
                     return found
+            if source.startswith("#") and here in self.inner:
+                return self._offered(here, self.inner[here], source)
             if not here:
                 break
             here = posixpath.dirname(here)
@@ -422,6 +498,10 @@ class Names:
             if name in self.packages:
                 inner = source[len(name) + 1 :]
                 start = self.packages[name]
+                wanted = "./" + inner if inner else "."
+                found = self._offered(start, self.offers[start], wanted)
+                if found:
+                    return found
                 for place in ("src", "", "lib"):
                     found = self._script_at(posixpath.join(start, place, inner))
                     if found:
@@ -438,9 +518,10 @@ class Names:
                 here = posixpath.dirname(here)
         return None
 
-    def _aliased(self, folder, settings, source):
-        base = posixpath.join(folder, settings.base or "")
-        for pattern, places in settings.aliases.items():
+    @staticmethod
+    def _fitting(patterns, source):
+        """The places for a name, with what the star stands for."""
+        for pattern, places in patterns.items():
             start, star, end = pattern.partition("*")
             if star:
                 inner = source[len(start) : len(source) - len(end)]
@@ -449,9 +530,29 @@ class Names:
             else:
                 inner, fits = "", source == pattern
             for place in places if fits else ():
-                found = self._script_at(posixpath.join(base, place.replace("*", inner)))
+                yield place.replace("*", inner)
+
+    def _offered(self, folder, patterns, source):
+        """A file that a package names. What is built is looked for in its source."""
+        for place in self._fitting(patterns, source):
+            place = place.removeprefix("./")
+            first, _, rest = place.partition("/")
+            places = [place]
+            if first in ("dist", "build", "lib", "out"):
+                places += ["src/" + rest, rest]
+            for place in places:
+                stem = place.removesuffix(".d.ts") if place.endswith(".d.ts") else place
+                found = self._script_at(posixpath.join(folder, stem))
                 if found:
                     return found
+        return None
+
+    def _aliased(self, folder, settings, source):
+        base = posixpath.join(folder, settings.base or "")
+        for place in self._fitting(settings.aliases, source):
+            found = self._script_at(posixpath.join(base, place))
+            if found:
+                return found
         return self._script_at(posixpath.join(base, source)) if settings.base else None
 
     def _script_at(self, start):
