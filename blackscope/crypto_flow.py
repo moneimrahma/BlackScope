@@ -24,6 +24,7 @@ from .crypto_catalog import (
 MAX_TEXT = 4096
 MAX_OPTIONS = 100
 MAX_GIVEN = 1000
+MAX_PASSES = 6
 MAX_SCOPES = 40
 MAX_NAME = 200
 MAX_NUMBER = 1 << 32
@@ -229,6 +230,16 @@ def merged(*values, limit=MAX_OPTIONS):
     return Many(tuple(found)[:limit], picked)
 
 
+def steady(value):
+    """Whether a value is the same in every pass, unlike an object that a call made."""
+    return all(
+        isinstance(option, Lit)
+        or isinstance(option, Ref)
+        and not isinstance(option.owner, Thing)
+        for option in options(value)
+    )
+
+
 class Asked:
     """One call or setting, as the rules see it."""
 
@@ -350,7 +361,10 @@ class Asked:
 
 
 class Flow:
-    """Go through one file twice: once to learn its names, once to report."""
+    """Go through one file to learn its names, and again until nothing new is learned.
+
+    The last pass reports.
+    """
 
     def __init__(self, rules):
         self.rules = rules
@@ -385,7 +399,10 @@ class Flow:
         }
 
     def run(self, body):
-        for _ in range(2):
+        for number in range(MAX_PASSES):
+            if number > 1 and not self.again:
+                break
+            self.again = False
             self.earlier, self.uses, self.later = self.uses, {}, deque()
             self.told, self.mentioned, self.picking = {}, {}, False
             self.loose = {}
@@ -513,7 +530,9 @@ class Flow:
         self.scopes = [*scopes, names]
         self.branch, self.returns = 0, []
         self.statements(local.node.body)
-        local.result = merged(*self.returns)
+        result = merged(*self.returns)
+        self.again |= steady(result) and result != local.result
+        local.result = result
 
     def _return(self, node):
         value = self.value(node.value)
@@ -847,9 +866,12 @@ class Flow:
                         value = replace(value, place=node)
                 known = local.given.setdefault(name, {})
                 for option in options(value):
+                    if option in known:
+                        continue
                     if len(known) < MAX_GIVEN:
                         known[option] = None
-                    elif option not in known:
+                        self.again |= steady(option)
+                    else:
                         self.problem = COMPLEX
 
 
