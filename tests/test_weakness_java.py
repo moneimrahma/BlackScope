@@ -273,7 +273,7 @@ return null;"""
 }
 """
         )
-        self.check(text, ("sql-injection", "A.java", 9))
+        self.check(text, ("sql-injection", "A.java", 9, "check"))
 
     def test_answers(self):
         head = "import org.springframework.web.bind.annotation.*;\n"
