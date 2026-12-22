@@ -423,6 +423,9 @@ class Marked(unittest.TestCase):
     def test_what_a_dependency_gives(self):
         self.check({"api.py": DEPENDS, "pages.py": PAGE})
 
+    def test_static_methods_and_further_arguments(self):
+        self.check({"app.py": DISK})
+
     def test_what_a_generator_gives(self):
         self.check({"app.py": ROWS})
 
@@ -910,6 +913,48 @@ class Limits(unittest.TestCase):
         self.assertIn(one, kept)
         self.assertEqual(project.parts, {"a.py": "too-complex"})
 
+
+DISK = """import os
+import re
+import subprocess
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+class Disk:
+    @staticmethod
+    def put(content, name):
+        with open("/srv/files/" + name, "w") as out:  # fine
+            out.write(content)
+
+    @staticmethod
+    def drop(folder, name):
+        os.unlink(folder + name)  # problem
+
+
+def convert(*args):
+    subprocess.run(["ffmpeg", "-nostdin", *args])  # fine
+
+
+def start(*args):
+    subprocess.run([*args])  # problem
+
+
+@app.post("/a")
+def a():
+    name = request.form["name"]
+    disk = Disk()
+    disk.put(name, "a.txt")
+    disk.drop("/srv/files/", name)
+    convert("-i", name)
+    start(name)
+    if re.fullmatch(r"[\\w.-]+\\.sql(\\.gz)?", name):
+        os.unlink("/srv/backups/" + name)  # fine
+    if re.fullmatch(r"[\\w.-]+", name):
+        os.unlink("/srv/backups/" + name)  # problem
+    return "yes"
+"""
 
 ROWS = """import os
 from flask import Flask, request
