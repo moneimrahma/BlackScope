@@ -1,0 +1,463 @@
+"""Python projects in which every dangerous call says whether it is a problem."""
+
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from blackscope import weakness_scan
+from blackscope.weakness import FOUND, Weakness
+
+SHOP = r"""import os
+import re
+import sqlite3
+import subprocess
+from urllib.parse import urljoin, urlparse, urlsplit
+
+import requests
+from flask import Flask, abort, redirect, request, send_from_directory
+
+app = Flask(__name__)
+db = sqlite3.connect("x.db")
+FOLDER = "/srv/data"
+SITE = "https://shop.example"
+SORTS = {"new": "created", "old": "created DESC"}
+PARTNERS = {"api.partner.example"}
+
+
+@app.get("/a/<int:number>")
+def number(number):
+    return str(db.execute(f"SELECT a FROM t WHERE id = {number}").fetchall())  # fine
+
+
+@app.get("/sort")
+def sort():
+    sort = SORTS.get(request.args.get("sort"), "created")
+    return str(db.execute(f"SELECT a FROM t ORDER BY {sort}").fetchall())  # fine
+
+
+@app.get("/file")
+def file():
+    full = os.path.realpath(os.path.join(FOLDER, request.args["name"]))
+    if not full.startswith(FOLDER + os.sep):
+        abort(404)
+    return {"text": open(full).read()}  # fine
+
+
+@app.get("/partner")
+def partner():
+    url = request.args["url"]
+    parts = urlsplit(url)
+    if parts.scheme != "https" or parts.netloc.lower() not in PARTNERS:
+        abort(400)
+    return requests.get(url, timeout=5).json()  # fine
+
+
+@app.get("/scheme")
+def scheme():
+    url = request.args["url"]
+    if urlparse(url).scheme != "https":
+        abort(400)
+    return requests.get(url, timeout=5).json()  # problem
+
+
+def own(target):
+    address = urljoin(SITE + "/", target or "/")
+    parts = urlsplit(address)
+    same = f"{parts.scheme}://{parts.netloc}" == SITE and "\\" not in address
+    return address if same else SITE + "/"
+
+
+@app.get("/own")
+def to_own():
+    return redirect(own(request.args.get("next")))  # fine
+
+
+def inside(url):
+    url = url.strip().replace("\\", "/")
+    for item in (url, url.lower()):
+        try:
+            parts = urlparse(item)
+        except ValueError:
+            return False
+        if parts.scheme or parts.netloc:
+            return False
+    return True
+
+
+@app.get("/inside")
+def to_inside():
+    if request.args.get("next") and inside(request.args.get("next")):
+        return redirect(request.args.get("next"))  # fine
+    if inside(request.args.get("other")):
+        return redirect(request.args.get("next"))  # problem
+    return "no"
+
+
+@app.get("/slash")
+def slash():
+    target = request.args["next"]
+    if not target.startswith("/"):
+        target = "/"
+    return redirect(target)  # problem
+
+
+@app.get("/kind")
+def kind():
+    from tools import checked as _checked
+
+    def checked(text):
+        return _checked(text)
+
+    name = request.args["name"]
+    if not checked(name):
+        return "no"
+    subprocess.run(f"id {name}", shell=True)  # fine
+    subprocess.run(["git", "log", request.args["file"]])  # fine
+    subprocess.run(["sh", "-c", "wc -l " + request.args["file"]])  # problem
+    return "ok"
+
+
+@app.post("/keep")
+def keep():
+    sent = request.files["f"]
+    sent.save(os.path.join(FOLDER, sent.filename))  # problem
+    return "ok"
+
+
+@app.get("/static/<group>/<name>")
+def static(group, name):
+    group = re.sub(r"[^\w.-]+", "", group)
+    return send_from_directory(f"static/{group}", name)  # problem
+"""
+TOOLS = r"""import re
+
+
+def checked(text):
+    return re.fullmatch(r"[a-z0-9-]{1,40}", text)
+"""
+WEB = r"""import json
+import os
+import subprocess
+from pathlib import Path
+from typing import Literal, Optional
+
+import markdown
+import sqlite3
+from fastapi import APIRouter, UploadFile
+from fastapi.responses import HTMLResponse
+from flask import Blueprint, Response, make_response, request, send_file
+from markupsafe import Markup
+from pydantic import BaseModel
+
+from tools import render, service
+
+bp = Blueprint("x", __name__)
+api = APIRouter()
+db = sqlite3.connect("x.db")
+ROOT = Path("/srv")
+
+
+class Inner(BaseModel):
+    size: Optional[int] = None
+
+
+class Page(Inner):
+    order: Literal["a", "b"]
+    ids: list[int] = []
+    word: str
+
+
+@bp.route("/a/<name>")
+def a(name):
+    return send_file(ROOT / f"{name}.pdf")  # fine
+
+
+@bp.route("/a2/<path:name>")
+def a2(name):
+    return send_file(ROOT / name)  # problem
+
+
+@bp.route("/b")
+def b():
+    size = request.args.get("size", type=int)
+    db.execute(f"SELECT a FROM t LIMIT {size}")  # fine
+    return render(request.args["name"])  # fine
+
+
+@bp.route("/c")
+def c():
+    return service.page(request.args["name"])  # fine
+
+
+@bp.route("/d")
+def d():
+    return Response("<p>" + request.args["name"], mimetype="text/html")  # problem
+
+
+@bp.route("/e")
+def e():
+    return Response(f"data: {request.args['name']}", mimetype="text/event-stream")  # fine
+
+
+@bp.route("/f")
+def f():
+    return f"<h1>No {request.args['name']}</h1>", 404  # problem
+
+
+@bp.route("/g")
+def g():
+    return {"name": request.args["name"]}  # fine
+
+
+@bp.route("/h")
+def h():
+    return make_response(str(request.args["name"]))  # problem
+
+
+@bp.route("/i")
+def i():
+    return Markup(markdown.markdown(request.args["text"]))  # problem
+
+
+@api.post("/j")
+def j(page: Page):
+    db.execute(f"SELECT {page.order} FROM t LIMIT {page.size}")  # fine
+    db.execute("SELECT a FROM t WHERE i IN (" + ",".join(str(i) for i in page.ids) + ")")  # fine
+    page.word = page.word.strip()
+    db.execute(f"SELECT a FROM t WHERE b = '{page.word}'")  # problem
+    return page.word  # fine
+
+
+@api.get("/k", response_class=HTMLResponse)
+def k(name: str):
+    return f"<p>{name}</p>"  # problem
+
+
+@api.get("/l", response_class=HTMLResponse)
+def l(kind: Literal["a", "b"], ids: list[int]):
+    return f"<p>{kind} {ids}</p>"  # fine
+
+
+@api.post("/m")
+def m(file: UploadFile):
+    with open(os.path.join("/srv", file.filename), "wb") as out:  # problem
+        out.write(file.file.read())
+
+
+@api.get("/n/{name}")
+def n(name: str):
+    text = json.dumps({"a": name})
+    subprocess.run(["bash", "-c", f"echo {text}"])  # problem
+    (ROOT / name / "x").open()  # fine
+    return {}
+"""
+CHECKS = r"""import hashlib
+import os
+import re
+
+HEX = re.compile(r"^[0-9a-f]{32}$")
+
+
+def is_md5(text):
+    found = HEX.match(text)
+    if not found:
+        print("no")
+    return found
+
+
+def is_safe(root, check, raw):
+    if ".." in raw:
+        return False
+    root = os.path.realpath(os.path.normpath(root))
+    check = os.path.realpath(os.path.normpath(check))
+    return check.startswith(root + os.sep) or check == root
+
+
+def digest(content):
+    made = hashlib.md5()
+    for chunk in content.chunks():
+        made.update(chunk)
+    return made.hexdigest()
+"""
+DJANGO = r"""import os
+import re
+import shutil
+from pathlib import Path
+
+from django.conf import settings
+from django.http import HttpResponse
+
+from util import HEX, digest, is_md5, is_safe
+
+
+def bad(request, api):
+    return HttpResponse("no")
+
+
+def one(request, api=False):
+    try:
+        sum = request.POST["hash"]
+        if not is_md5(sum):
+            return bad(request, api)
+        folder = os.path.join(settings.UP, sum + "/")
+        os.makedirs(folder)  # fine
+    except Exception:
+        print("x")
+
+
+def two(request, api=False):
+    try:
+        kind = request.POST["kind"]
+        sum = request.POST["hash"]
+        valid = is_md5(sum)
+        good = re.match(r"^[\w]+(\.[\w]+)*$", kind)
+        if not good or not valid:
+            return bad(request, api)
+        folder = os.path.join(settings.UP, sum + "/")
+        shutil.rmtree(folder)  # fine
+    except Exception:
+        print("x")
+
+
+def three(request):
+    if request.method == "POST":
+        sum = request.POST["hash"]
+        if not re.match(HEX, sum):
+            return bad(request, False)
+        folder = os.path.join(settings.UP, sum)
+        shutil.rmtree(folder)  # fine
+
+
+def four(request):
+    name = request.POST["file"]
+    root = Path(settings.UP) / "x"
+    file = root / name
+    root = root.as_posix()
+    if not is_safe(root, file.as_posix(), name):
+        return bad(request, False)
+    return HttpResponse(file.read_text(), content_type="text/plain")  # fine
+
+
+def five(request):
+    name = digest(request.FILES["file"])
+    os.makedirs(os.path.join(settings.UP, name))  # fine
+
+
+def six(request):
+    os.makedirs(os.path.join(settings.UP, request.POST["name"]))  # problem
+"""
+CIRCLE = """def slug(text):
+    return text.replace(" ", "_")
+
+
+def key(name):
+    return "k-" + slug(slug(name))
+
+
+def other():
+    return slug(str(int("7")))
+"""
+
+
+def scan(files):
+    with tempfile.TemporaryDirectory() as folder:
+        for name, text in files.items():
+            Path(folder, name).write_text(text)
+        return weakness_scan.scan(folder)
+
+
+class Marked(unittest.TestCase):
+    def check(self, files):
+        result = scan(files)
+        self.assertEqual(result["failed"], [])
+        self.assertTrue(result["complete"], result["skipped"])
+        places = {(e["path"], e["line"]) for e in result["entries"]}
+        for name, text in files.items():
+            for number, line in enumerate(text.split("\n"), 1):
+                with self.subTest(file=name, line=number, text=line.strip()):
+                    if mark := re.search(r"# (fine|problem)$", line):
+                        self.assertEqual((name, number) in places, mark[1] == "problem")
+                    else:
+                        self.assertNotIn((name, number), places)
+
+    def test_flask(self):
+        self.check({"app.py": SHOP, "tools.py": TOOLS})
+
+    def test_answers_and_models(self):
+        self.check({"web.py": WEB})
+
+    def test_django_with_checks_in_another_file(self):
+        self.check({"shop.py": DJANGO, "util.py": CHECKS})
+
+
+class Limits(unittest.TestCase):
+    def test_values_settle(self):
+        result = scan({"store.py": CIRCLE})
+        self.assertTrue(result["complete"], result["skipped"])
+
+    def test_variables_in_a_circle(self):
+        names = [f"v{n}" for n in range(40)]
+        lines = ["from flask import request", *(f"{n} = 1" for n in names)]
+        for number, name in enumerate(names):
+            others = " or ".join(names[(number + k) % 40] for k in range(1, 9))
+            lines += [
+                f"def f{number}():",
+                f"    global {name}",
+                f"    {name} = {others}",
+            ]
+        lines += ["def last():", "    open(v0 or request.args['x'])"]
+        result = scan({"app.py": "\n".join(lines) + "\n"})
+        self.assertTrue(result["complete"], result["skipped"])
+        self.assertEqual([e["class"] for e in result["entries"]], ["path-traversal"])
+
+    def test_every_run_gives_the_same(self):
+        code = (
+            "import sys, json; from blackscope import weakness_scan as s;"
+            "print(json.dumps(s.scan(sys.argv[1])['entries']))"
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "shop.py").write_text(DJANGO)
+            Path(folder, "util.py").write_text(CHECKS)
+            Path(folder, "web.py").write_text(WEB)
+            texts = {
+                subprocess.run(
+                    [sys.executable, "-c", code, folder],
+                    env={**os.environ, "PYTHONHASHSEED": str(seed)},
+                    cwd=Path(__file__).resolve().parents[1],
+                    capture_output=True,
+                    check=True,
+                ).stdout
+                for seed in (1, 2, 3)
+            }
+        self.assertEqual(len(texts), 1)
+
+    def test_a_file_that_says_it_is_generated_is_read(self):
+        text = "# Code generated by x. DO NOT EDIT.\n" + SHOP
+        result = scan({"app.py": text, "tools.py": TOOLS})
+        self.assertTrue(result["entries"])
+
+    def test_one_file_does_not_push_out_the_others(self):
+        class Project:
+            parts = {}
+
+            def partial(self, path, reason):
+                self.parts[path] = reason
+
+        many = [
+            Weakness("xss", "a.py", n, FOUND, "Input is sent", "a.b", steps=())
+            for n in range(1, 301)
+        ]
+        one = Weakness("xss", "b.py", 1, FOUND, "Input is sent", "a.b", steps=())
+        project = Project()
+        kept = weakness_scan.fewer(project, [*many, one])
+        self.assertEqual(len(kept), 201)
+        self.assertIn(one, kept)
+        self.assertEqual(project.parts, {"a.py": "too-complex"})
+
+
+if __name__ == "__main__":
+    unittest.main()

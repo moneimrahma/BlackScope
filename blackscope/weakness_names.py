@@ -102,7 +102,35 @@ def read(file):
     code = file.code()
     found = Module(file.language)
     _statements(found, code.body, "")
+    if code.language == PYTHON:
+        _inner(found, code.body)
     return found
+
+
+def _inner(found, body):
+    """Imports inside functions. They count for the whole file, after its own names."""
+    waiting = [(node, False) for node in reversed(body)]
+    while waiting:
+        node, inside = waiting.pop()
+        if isinstance(node, Import):
+            if inside and node.name not in found.defined:
+                _imported(found, node)
+            continue
+        items = []
+        if isinstance(node, Decorated):
+            items = [node.item]
+        elif isinstance(node, (Function, Class)):
+            items, inside = node.body, inside or isinstance(node, Function)
+        elif isinstance(node, Block):
+            items = node.body
+        elif isinstance(node, Other):
+            items = node.items
+        elif isinstance(node, Branch):
+            items = [item for path in node.paths for item in path]
+        elif isinstance(node, Try):
+            parts = [node.body, *node.handlers, node.orelse, node.last]
+            items = [item for part in parts for item in part]
+        waiting += [(item, inside) for item in reversed(items)]
 
 
 def _settings(file):
@@ -363,6 +391,8 @@ class Names:
         module = self.modules.get(path)
         if module is None or hops > MAX_HOPS:
             return None
+        if hops and self._again(hops, path, name):
+            return None
         first, _, rest = name.partition(".")
         if first in module.imported:
             source, inner = module.imported[first]
@@ -430,6 +460,8 @@ class Names:
         """A name that other files get from this JavaScript file."""
         module = self.modules.get(path)
         if module is None or hops > MAX_HOPS:
+            return None
+        if hops and self._again(hops, path, name, "exported"):
             return None
         first, _, rest = name.partition(".")
         if not first:
@@ -503,7 +535,8 @@ class Names:
 
     def _python_at(self, start):
         start = start.removeprefix("/")
-        places = (f"{start}.py", f"{start}/__init__.py" if start else "__init__.py")
+        # Python takes the package if there is also a file of that name.
+        places = (f"{start}/__init__.py" if start else "__init__.py", f"{start}.py")
         return next((p for p in places if p in self.modules), None)
 
     def _script_file(self, folder, source):

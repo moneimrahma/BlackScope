@@ -131,6 +131,8 @@ class Walk:
     def __init__(self, root, private=None, registry=crypto_registry):
         self.root = root
         self.registry = registry
+        # Such code runs like any other, and anybody can write that comment.
+        self.reads_generated = getattr(registry, "GENERATED", False)
         self.private = private
         self.found = self.examined = self.partly = self.total = 0
         self.counts = Counter()
@@ -338,7 +340,7 @@ class Walk:
             if minified(path, content):
                 self.skip(path, "minified")
                 return
-            if generated(content):
+            if generated(content) and not self.reads_generated:
                 self.skip(path, "generated")
                 return
         yield path, analyzer, content.removeprefix(b"\xef\xbb\xbf")
