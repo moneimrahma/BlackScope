@@ -3,6 +3,8 @@
 import gc
 import os
 import signal
+import subprocess
+import sys
 import threading
 import time
 import unittest
@@ -12,6 +14,19 @@ from unittest.mock import patch
 from blackscope import crypto_registry, crypto_walk, stopping
 from blackscope.crypto_analysis import Analysis, Use
 from tests import test_crypto_check
+
+# Ctrl-C comes when a file has been read, just before its limit is taken away.
+STOPPED = """
+import os, signal, sys
+from types import SimpleNamespace
+from blackscope import cli, crypto_registry, stopping
+def held():
+    os.kill(os.getpid(), signal.SIGINT)
+    return stopping.held()
+crypto_registry.stopping = SimpleNamespace(held=held)
+crypto_registry.EVERY = 0.001
+sys.exit(cli.main())
+"""
 
 
 def endless(path, content):
@@ -135,6 +150,17 @@ class OneFile(test_crypto_check.Code):
                 crypto_registry.analyze(reader(stopped), "a", b"")
             self.assertEqual(stop.received, [signal.SIGINT])
         self.assert_restored()
+
+    def test_a_stop_just_after_a_file_ends_as_a_stop(self):
+        command = ["check", str(self.code), "--confirm-permission"]
+        done = subprocess.run(
+            [sys.executable, "-B", "-c", STOPPED, *command],
+            env=os.environ | {"PYTHONPATH": str(test_crypto_check.CRASH.parents[1])},
+            capture_output=True,
+            timeout=60,
+        )
+        self.assertEqual(done.returncode, 128 + signal.SIGINT, done.stderr)
+        self.assertIn(b"No record was created", done.stderr)
 
     def test_what_was_there_before_is_put_back(self):
         calls = []

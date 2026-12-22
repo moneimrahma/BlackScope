@@ -82,6 +82,9 @@ def _bounded(work, used):
             return work()
         finally:
             running = False
+            # A stop signal may keep the rest from running, and a timer that is still on
+            # when Python ends would end it with a signal of its own.
+            signal.setitimer(signal.ITIMER_PROF, 0)
     finally:
         # Again, in case the signal came just before. The next one is far away.
         running = False
