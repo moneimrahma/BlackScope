@@ -200,6 +200,30 @@ REASONS = {
         "Actions are recorded in time order.",
         "Correct this computer's clock, then repeat the command.",
     ),
+    "The record could not be checked": (
+        "A file could not be read while permission was checked again, so the answer was withheld.",
+        "blackscope status {id}",
+    ),
+    "A withdrawal or another change to this record was not finished": (
+        "The record holds a file that no finished command leaves.",
+        "blackscope status {id}",
+    ),
+    "The request differs from the one you reviewed": (
+        "The record changed since you read the request, or the fingerprint was mistyped. Nothing was sent.",
+        "Read it again: repeat the command without --confirm-text.",
+    ),
+    "For this task facts alone add nothing to the fixed rules": (
+        "The local model would see only what the fixed rules already used.",
+        "Add --include-text to see a request with titles and descriptions. Nothing is sent yet.",
+    ),
+    "--confirm-local and --include-text need --provider local": (
+        "They only apply to the optional local model.",
+        "blackscope findings suggest --help",
+    ),
+    "--confirm-text needs --include-text": (
+        "It confirms the titles and descriptions you reviewed.",
+        "blackscope findings suggest --help",
+    ),
     "--stdout needs one --format": (
         "Only one document can be printed at a time.",
         "Add --format json, --format markdown or --format sarif.",
@@ -434,6 +458,11 @@ REASONS = {
     ),
 }
 
+# What findings suggest adds to a refusal once a request exists.
+DELIVERY = (
+    "The request was already sent to the local service, which may keep it",
+    "Nothing was sent to the local service",
+)
 FINDINGS_FORMATS = (
     "See the accepted formats in docs/findings.md, then import a corrected file."
 )
@@ -523,6 +552,7 @@ PATTERNS = tuple(
 
 def guidance(title):
     """Return (why, next step) for a reason, or None."""
+    title = re.sub(f"\\. ({'|'.join(DELIVERY)})$", "", title)
     if title in REASONS:
         return REASONS[title]
     for pattern, why, following in PATTERNS:
@@ -622,7 +652,7 @@ REVIEW_ONLY = (
     "explain",
     "approve",
 )
-READERS = ("status", "list", "show", "duplicates")
+READERS = ("status", "list", "show", "duplicates", "suggest")
 
 
 def changes(args, before):

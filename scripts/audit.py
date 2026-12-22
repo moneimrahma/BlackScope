@@ -20,6 +20,14 @@ SECRET = re.compile(
     rb"sk-[a-zA-Z0-9_-]{30,}|(?i:(?:password|api_key|token)['\"]?\s*[:=]\s*['\"][^'\"\n]{12,})"
 )
 DEMO_DIGEST = "8b0764a9da5fc5b3ccfd7377f7ba94d34114f0173ffec08dbf98ee10ab257a18"
+EXAMPLE_REPORTS = Path("examples/reports")
+EXAMPLE_DIGESTS = {
+    "configuration-review.json": "a6536d881a7f36e14d9b14fe8f7cc218409df273c8603bf81df7878455bacb14",
+    "configuration-review.md": "90ad753957c8c8d8bcc13d96c3e1e968f752553a84c10d8052df69a3bc83e577",
+    "findings.json": "ff495efa26355f3a75b9d0644c5500060d6af64f2bb08b20f764545bdb265cb6",
+    "findings.md": "685ddbb77b69ed705739544d3561662cc23ccc636981c4ebf89bbed983eab97b",
+    "findings.sarif": "6f05ab6977da18b773a7f57f273177ec34ebea895c3e694a3ef637a70ee29be1",
+}
 PRIVATE_FIELDS = (
     {"owner", "reference", "assets", "activities"},
     {"assessment_id", "authorization"},
@@ -50,6 +58,12 @@ def check_file(path, data):
         check(
             sha256(data).hexdigest() == DEMO_DIGEST,
             "Review changed demo authorization",
+        )
+        return
+    if path.parent == EXAMPLE_REPORTS and path.name != "README.md":
+        check(
+            sha256(data).hexdigest() == EXAMPLE_DIGESTS.get(path.name),
+            "Review changed example report",
         )
         return
     check(
