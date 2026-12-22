@@ -106,6 +106,7 @@ RANDOM = re.compile(
 )
 SESSION = re.compile(r"(?i)sess|token|auth|jwt|sid$|login")
 READABLE = "Scripts in the page can read the cookie of the sign-in"
+REFLECTED = "Every site may ask in the name of a visitor who is signed in"
 ANY_ORIGIN = "Pages of other sites can open this connection"
 TIMES = re.compile(r"time\.")
 MADE = "A predictable random number is made here"
@@ -142,6 +143,7 @@ class Places:
         for function, numbers, calls in inside:
             self.secrets(function, numbers, calls)
         for function in self.world.functions:
+            self.origins(function)
             self.connections(function, flat(function.node.body or ()), False)
         for package in self.world.packages.values():
             for source in package.sources:
@@ -293,7 +295,12 @@ class Places:
         if isinstance(node, go.Composite):
             rows = {getattr(key, "name", ""): value for key, value in node.rows}
             kind = named(node.type)
-            if kind == "github.com/gorilla/websocket.Upgrader":
+            if yes(rows.get("AllowCredentials")) and any(
+                agrees(rows.get(name))
+                for name in ("AllowOriginFunc", "AllowOriginRequestFunc")
+            ):
+                api, what = "cors.AllowOriginFunc", REFLECTED
+            elif kind == "github.com/gorilla/websocket.Upgrader":
                 if agrees(rows.get("CheckOrigin")):
                     api, what = "websocket.Upgrader.CheckOrigin", ANY_ORIGIN
                     question = "Do visitors sign in here with a cookie?"
@@ -329,8 +336,49 @@ class Places:
                     api=api,
                     steps=(Step(place.path, node.line, what),),
                     question=question,
-                    cwe=352 if question else 1004,
+                    cwe=352 if question else 942 if what == REFLECTED else 1004,
                     key=getattr(place, "name", ""),
+                )
+            )
+
+    def origins(self, function):
+        """An answer that allows whatever site asks, together with cookies."""
+        body, line, cookies, once = [*walk(function.node.body or ())], 0, False, {}
+        for node in body:
+            if isinstance(node, go.Assign) and len(node.targets) == len(node.values):
+                for target, value in zip(node.targets, node.values, strict=True):
+                    if isinstance(target, go.Ident) and target.aim:
+                        once[target.aim] = value
+            elif isinstance(node, go.If) and "origin" in go_access.Body.said(
+                [node.test]
+            ):
+                return
+            elif isinstance(node, go.Call) and len(node.args) == 2:
+                name, value = go_access.written(node.args[0]).lower(), node.args[1]
+                if name == "access-control-allow-credentials":
+                    cookies = cookies or go_access.written(value).lower() == "true"
+                elif name == "access-control-allow-origin":
+                    if isinstance(value, go.Ident) and value.aim in once:
+                        value = once[value.aim]
+                    if any(
+                        isinstance(item, go.Call)
+                        and item.args
+                        and go_access.written(item.args[0]).lower() == "origin"
+                        for item in walk([value])
+                    ):
+                        line = node.line
+        if line and cookies:
+            self.found.append(
+                Weakness(
+                    "unsafe-cookie-or-cors",
+                    function.path,
+                    line,
+                    FOUND,
+                    REFLECTED,
+                    api="net/http.Header.Set",
+                    steps=(Step(function.path, line, REFLECTED),),
+                    cwe=942,
+                    key=function.name,
                 )
             )
 

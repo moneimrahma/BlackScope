@@ -365,6 +365,16 @@ class Settings(Go):
             """,
             ("unsafe-cookie-or-cors", "found", '"a"'),
         )
+        allow = """
+            ORIGIN
+            w.Header().Set("Access-Control-Allow-Origin", origin)
+            w.Header().Set("Access-Control-Allow-Credentials", "true")
+        """
+        self.handler(
+            allow.replace("ORIGIN", 'origin := r.Header.Get("Origin")'),
+            ("unsafe-cookie-or-cors", "found", "Allow-Origin"),
+        )
+        self.handler(allow.replace("ORIGIN", 'origin := "https://shop.example"'))
         self.check(
             {
                 "live.go": """

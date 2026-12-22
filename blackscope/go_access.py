@@ -963,7 +963,9 @@ def roles(every):
             facts_ = one.facts
             if one.role or one.unsure or facts_.owner or facts_.secret:
                 continue
-            if not (facts_.signed or facts_.unsure) or is_public(facts_):
+            if not (facts_.signed or facts_.unsure or facts_.role):
+                continue
+            if is_public(facts_) and not facts_.role:
                 continue
             if OWN & {*words(facts_.pattern), *words(facts_.name)}:
                 continue

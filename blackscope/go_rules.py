@@ -458,6 +458,7 @@ DROPS = frozenset(
         *("context.Context.Value", f"{ECHO}.RealIP", f"{FIBER}.IP", f"{FIBER}.Locals"),
         *("net/http.Client.Do", "*.Open", "*.Stat", "net/http.Client.CheckRedirect"),
         *("golang.org/x/oauth2.Config.Exchange", "io/fs.ReadFile", "strings.Count"),
+        *("image.DecodeConfig", "image.Decode", "net/http.DetectContentType"),
         *("fmt.Errorf", "github.com/pkg/errors.New", "github.com/pkg/errors.Wrap"),
         *("net/http.Request.WithContext", "net/http.Request.Clone"),
     )

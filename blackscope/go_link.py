@@ -149,6 +149,8 @@ SQL = re.compile(
     r"create|pragma)\s",
     re.I,
 )
+# They change nothing that matters here, so a test of the result counts for the value.
+SLASHES = ("path/filepath.FromSlash", "path/filepath.ToSlash")
 SWAPPED = {"<=": "<", ">": "<", ">=": "<"}
 
 
@@ -710,6 +712,8 @@ class Lower:
         ]
         if base is not None and func.base.type == go_types.ERROR:
             return self.harmless(node, base)
+        if full_name in SLASHES and args:
+            return args[0]
         if full_name in FORMATS and len(args) > FORMATS[full_name]:
             position = FORMATS[full_name]
             text = self.formatted(node, position, args, place)
