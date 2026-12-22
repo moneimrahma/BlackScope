@@ -31,6 +31,7 @@ from .crypto_flow import (
     Table,
     Typed,
 )
+from .go_rules import vague
 from .go_types import BASIC, Func, Global, strip
 from .weakness_code import Aimed, Code, Compare, Logic, Not, Results
 from .weakness_names import Target
@@ -139,6 +140,15 @@ TEMPLATES = {
     "text/template.Template.Execute": 1,
     "text/template.Template.ExecuteTemplate": 2,
 }
+COMMANDS = frozenset(
+    "Query QueryRow Queryx QueryRowx Exec Raw Prepare NewRaw Select Get MustExec "
+    "QueryContext QueryRowContext ExecContext SelectContext GetContext".split()
+)
+SQL = re.compile(
+    r"\s*(?:select|insert\s+into|replace\s+into|update|delete\s+from|with|drop|alter|"
+    r"create|pragma)\s",
+    re.I,
+)
 SWAPPED = {"<=": "<", ">": "<", ">=": "<"}
 
 
@@ -665,7 +675,11 @@ class Lower:
             return self.converted(node, place)
         if not isinstance(aim, tuple) or not aim:
             args = [self.expression(arg) for arg in node.args]
-            return Call(*place, self.expression(func, plain=False), args)
+            called = self.expression(func, plain=False)
+            name = f"?.{func.name}" if isinstance(func, go.Select) else "?"
+            if (known := self.special(node, name, args)) != name:
+                return Aimed(*place, called, args, {}, (Target(None, known),))
+            return Call(*place, called, args)
         if aim[0] in ("builtin.make", "builtin.new"):
             return self.made(node, place)
         if aim[0] == "builtin.append":
@@ -786,10 +800,43 @@ class Lower:
         self.pending.append(Assign(*place, target, call))
         return Const(*place, None)
 
+    def said(self, node, depth=0):
+        """The text with which a value begins, as far as this function shows it."""
+        if depth > 6 or node is None:
+            return ""
+        if isinstance(node, go.Text):
+            return node.value or ""
+        if isinstance(node, go.Binary):
+            return self.said(node.items[0], depth + 1)
+        if isinstance(node, go.Call) and node.aim == ("fmt.Sprintf",) and node.args:
+            return self.said(node.args[0], depth + 1)
+        if isinstance(node, go.Ident) and node.aim in self.once:
+            return self.said(self.once[node.aim], depth + 1)
+        if isinstance(node, (go.Ident, go.Select)) and isinstance(node.aim, Global):
+            if node.aim.index < len(node.aim.node.values):
+                return self.said(node.aim.node.values[node.aim.index], depth + 1)
+        return ""
+
     def special(self, node, name, args):
         """A more exact name where the rules need to know more than the function."""
+        last = name.rpartition(".")[2]
+        if (last in COMMANDS or last == "Order") and vague(name):
+            # The type is not known, but the text says that this is a database.
+            for number, arg in enumerate(node.args[:2]):
+                if last in COMMANDS and SQL.match(self.said(arg)):
+                    return f"?.sql>{number}"
+            if last == "Order" and len(args) == 1:
+                if node.args[0].type in (None, go_types.STRING):
+                    return "?.Order>text"
+            return name
         if name in CLEANED and args:
             first = args[0]
+            spread = node.args[0]
+            if isinstance(spread, go.Call) and spread.aim == ("builtin.append",):
+                if isinstance(first, Group) and first.items:
+                    first = first.items[0]
+            if isinstance(first, Group) and first.items:
+                first = first.items[0]
             if isinstance(first, Join) and first.items:
                 first = first.items[0]
             if isinstance(first, Const) and str(first.value or "").startswith("/"):

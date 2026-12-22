@@ -27,6 +27,7 @@ PATH = "Input chooses the path of a file"
 FETCH = "Input chooses the address of a request that the server makes"
 MARKUP = "Input is marked as safe markup"
 PAGE = "Input is written into a page without escaping"
+DATABASE = "Is this the order of a database query?"
 SENT = "Input chooses where the visitor is sent"
 
 HTTP = "net/http.Request"
@@ -83,6 +84,11 @@ SOURCES = {
     f"{ROUTER}.Param.Value()": ROUTE,
     "github.com/gorilla/websocket.Conn.ReadMessage()": MESSAGE,
     "github.com/gorilla/websocket.Conn.ReadJSON()": MESSAGE,
+    "github.com/coder/websocket.Conn.Read()": MESSAGE,
+    "nhooyr.io/websocket.Conn.Read()": MESSAGE,
+    "golang.org/x/net/websocket.Conn.Read()": MESSAGE,
+    "github.com/manyminds/api2go.Request.QueryParams()": QUERY,
+    "github.com/artpar/api2go.Request.QueryParams()": QUERY,
     "archive/zip.File.Name()": ENTRY,
     "archive/zip.FileHeader.Name()": ENTRY,
     "archive/tar.Header.Name()": ENTRY,
@@ -200,6 +206,15 @@ def tables():
             ("github.com/pocketbase/dbx.Builder", "NewQuery", (0,)),
             cwe=89,
         ),
+        {
+            f"*.sql>{number}": (Sink("sql-injection", (number,), SQL, "sql", cwe=89),)
+            for number in (0, 1)
+        },
+        {
+            "*.Order>text": (
+                Sink("sql-injection", (0,), SQL, "sql", cwe=89, check=DATABASE),
+            )
+        },
         sinks(
             "sql-injection",
             CONDITION,
@@ -321,6 +336,14 @@ def tables():
             ("text/template.Template", "Execute>html", (1,)),
             ("text/template.Template", "ExecuteTemplate>html", (2,)),
             ("github.com/gin-gonic/gin.ResponseWriter", "WriteString>html", (0,)),
+        ),
+        sinks(
+            "xss",
+            PAGE,
+            None,
+            ("text/template.Template", "Execute>net/http.ResponseWriter", (1,)),
+            ("text/template.Template", "ExecuteTemplate>net/http.ResponseWriter", (2,)),
+            check="Does this template write a page? text/template does not escape.",
         ),
         # Without a content type Go looks at the first bytes to find out what it sends.
         sinks(

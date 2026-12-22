@@ -326,6 +326,20 @@ class Flow(Go):
             imports="fmt strconv",
         )
 
+    def test_a_database_of_an_unknown_type(self):
+        self.handler(
+            """
+            query := "SELECT id FROM items WHERE name = '" + r.FormValue("a") + "'"
+            store.Query(query)
+            store.Query("SELECT id FROM items WHERE name = $1", r.FormValue("b"))
+            store.Find().Order(r.FormValue("c"))
+            """,
+            ("sql-injection", "found", "store.Query(query)"),
+            ("sql-injection", "check", '"c"'),
+            imports="shop.example/other/database",
+            more="var store = database.Open()",
+        )
+
     def test_a_file_that_a_program_wrote_is_read(self):
         files = self.shop('query = "SELECT name FROM items ORDER BY " + order')
         path = "internal/store/store.go"
@@ -341,6 +355,38 @@ class Flow(Go):
 
 
 class Settings(Go):
+    def test_cookies_and_origins(self):
+        self.handler(
+            """
+            http.SetCookie(w, &http.Cookie{Name: "session", Value: r.FormValue("a")})
+            http.SetCookie(w, &http.Cookie{Name: "session", Value: "", MaxAge: -1})
+            http.SetCookie(w, &http.Cookie{Name: "color", Value: r.FormValue("b")})
+            http.SetCookie(w, &http.Cookie{Name: "session", Value: "x", HttpOnly: true})
+            """,
+            ("unsafe-cookie-or-cors", "found", '"a"'),
+        )
+        self.check(
+            {
+                "live.go": """
+                    package live
+
+                    import (
+                        "net/http"
+
+                        "github.com/gorilla/websocket"
+                    )
+
+                    var open = websocket.Upgrader{
+                        CheckOrigin: func(r *http.Request) bool { return true },
+                    }
+                    var checked = websocket.Upgrader{
+                        CheckOrigin: func(r *http.Request) bool { return r.Host == "a" },
+                    }
+                """
+            },
+            ("unsafe-cookie-or-cors", "check", "live.go", "var open"),
+        )
+
     def test_connections_that_accept_everybody(self):
         self.check(
             {
@@ -557,6 +603,57 @@ class Access(Go):
             ("missing-owner-check", "found", "DELETE FROM"),
         )
         self.assertTrue(all("needs-sign-in" in e["facts"] for e in entries))
+
+    def test_a_token_that_is_only_read(self):
+        text = """
+            package main
+
+            import (
+                "net/http"
+
+                "github.com/golang-jwt/jwt/v5"
+            )
+
+            func show(w http.ResponseWriter, r *http.Request) {
+                claims := jwt.MapClaims{}
+                jwt.NewParser().ParseUnverified(r.Header.Get("Authorization"), claims)
+            }
+
+            func main() { http.HandleFunc("/show", show) }
+        """
+        self.check(
+            {"main.go": text},
+            ("unverified-token-or-webhook", "found", "main.go", "ParseUnverified"),
+        )
+
+    def test_a_limit_by_an_address_that_visitors_choose(self):
+        text = """
+            package main
+
+            import "net/http"
+
+            type limiter struct{ seen map[string]int }
+
+            func (l *limiter) allow(address string) bool {
+                l.seen[address]++
+                return l.seen[address] < 5
+            }
+
+            var attempts = &limiter{seen: map[string]int{}}
+
+            func login(w http.ResponseWriter, r *http.Request) {
+                if !attempts.allow(ADDRESS) {
+                    http.Error(w, "later", http.StatusTooManyRequests)
+                }
+            }
+
+            func main() { http.HandleFunc("/login", login) }
+        """
+        self.check(
+            {"main.go": text.replace("ADDRESS", 'r.Header.Get("X-Forwarded-For")')},
+            ("spoofable-or-shared-client-address", "check", "main.go", "attempts.allow"),
+        )
+        self.check({"main.go": text.replace("ADDRESS", "r.Host")})
 
     def test_an_app_without_any_sign_in_is_a_question(self):
         self.routes(

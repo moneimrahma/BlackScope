@@ -9,7 +9,7 @@ import re
 
 from . import access, go_access, go_link, go_rules, weakness_code
 from . import go_syntax as go
-from .go_routes import children, flat
+from .go_routes import children, flat, walk
 from .go_types import Func, settings, strip
 from .weakness import CHECK, FOUND, Step, Weakness
 
@@ -104,6 +104,9 @@ RANDOM = re.compile(
     r"math/rand(?:/v2)?\.(?:Rand\.)?(?:Int|Intn|IntN|N|Int31|Int31n|Int32|Int32N|Int63|"
     r"Int63n|Int64|Int64N|Uint32|Uint32N|Uint64|Uint64N|UintN|Float64|Float32|Read|Perm)$"
 )
+SESSION = re.compile(r"(?i)sess|token|auth|jwt|sid$|login")
+READABLE = "Scripts in the page can read the cookie of the sign-in"
+ANY_ORIGIN = "Pages of other sites can open this connection"
 TIMES = re.compile(r"time\.")
 MADE = "A predictable random number is made here"
 USED = "It becomes a secret value here"
@@ -255,7 +258,8 @@ class Places:
 
     # Connections
 
-    def connections(self, place, nodes, asked):
+    def connections(self, place, nodes, asked, inside=None):
+        inside = inside or getattr(place, "node", None)
         for node in nodes:
             line = 0
             if (
@@ -277,10 +281,58 @@ class Places:
                     self.open(
                         place, node.line, "x/crypto/ssh.InsecureIgnoreHostKey", asked
                     )
+            self.browser(place, node, inside)
             if line:
                 self.open(place, line, "crypto/tls.Config.InsecureSkipVerify", asked)
             inner = asked or isinstance(node, (go.If, go.Switch))
-            self.connections(place, children(node), inner)
+            self.connections(place, children(node), inner, inside)
+
+    def browser(self, place, node, inside):
+        """Cookies that scripts can read, and connections open to pages of others."""
+        api = question = None
+        if isinstance(node, go.Composite):
+            rows = {getattr(key, "name", ""): value for key, value in node.rows}
+            kind = named(node.type)
+            if kind == "github.com/gorilla/websocket.Upgrader":
+                if agrees(rows.get("CheckOrigin")):
+                    api, what = "websocket.Upgrader.CheckOrigin", ANY_ORIGIN
+                    question = "Do visitors sign in here with a cookie?"
+            elif kind == "net/http.Cookie" and "HttpOnly" not in rows:
+                value = rows.get("Value")
+                name = go_access.written(rows.get("Name"))
+                later = any(
+                    getattr(target, "name", "") == "HttpOnly"
+                    for item in walk([inside] if inside else [])
+                    if isinstance(item, go.Assign)
+                    for target in item.targets
+                )
+                empty = value is None or isinstance(value, go.Text) and not value.value
+                if SESSION.search(name) and not empty and not later:
+                    api, what = "net/http.Cookie.HttpOnly", READABLE
+        elif isinstance(node, go.Call) and isinstance(node.aim, tuple) and node.aim:
+            if node.aim[0] == "github.com/gin-gonic/gin.Context.SetCookie":
+                if len(node.args) == 7 and SESSION.search(
+                    go_access.written(node.args[0])
+                ):
+                    last, value = node.args[6], node.args[1]
+                    empty = isinstance(value, go.Text) and not value.value
+                    if getattr(last, "name", "") == "false" and not empty:
+                        api, what = "gin.Context.SetCookie", READABLE
+        if api:
+            self.found.append(
+                Weakness(
+                    "unsafe-cookie-or-cors",
+                    place.path,
+                    node.line,
+                    CHECK if question else FOUND,
+                    what,
+                    api=api,
+                    steps=(Step(place.path, node.line, what),),
+                    question=question,
+                    cwe=352 if question else 1004,
+                    key=getattr(place, "name", ""),
+                )
+            )
 
     def open(self, place, line, api, asked):
         ssh = "ssh" in api
@@ -305,6 +357,17 @@ class Places:
                 key=getattr(place, "name", ""),
             )
         )
+
+
+def agrees(node):
+    """A function that says yes to everything."""
+    body = node.body if isinstance(node, go.Closure) else ()
+    return (
+        len(body) == 1
+        and isinstance(body[0], go.Return)
+        and len(body[0].values) == 1
+        and yes(body[0].values[0])
+    )
 
 
 def named(kind):

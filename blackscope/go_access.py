@@ -69,6 +69,8 @@ CHECKS = frozenset(
     "credential credentials apikey verify verified verifier access allowed signin token "
     "oidc oauth identity admin role".split()
 )
+STRONG = ROLES | {"owner", "manager", "editor", "operator", "super", "internal", "can"}
+WEAK = frozenset("user users auth authenticated login session token jwt signed".split())
 REFUSES = frozenset(
     "unauthorized forbidden unauthenticated unauthorised notauthorized accessdenied "
     "permissiondenied notloggedin".split()
@@ -99,6 +101,12 @@ PARSES = re.compile(r"/(?:jwt|jwt-go)\.(?:Parser\.)?Parse(?:WithClaims)?$")
 FORWARDED = frozenset(
     "x-forwarded-for x-real-ip x-client-ip true-client-ip x-forwarded forwarded".split()
 )
+# gin and echo believe the header of every visitor until the app names its proxies.
+ADDRESSES = (
+    "github.com/gin-gonic/gin.Context.ClientIP",
+    "github.com/labstack/echo.Context.RealIP",
+)
+NAMES_PROXIES = frozenset(("SetTrustedProxies", "TrustedPlatform", "IPExtractor"))
 LIMITS = frozenset(
     "limit limiter ratelimit throttle attempt attempts brute lockout ban banned block "
     "blocked bucket fail2ban failed allowlist".split()
@@ -222,7 +230,17 @@ def skipped(found, item):
 class Reader:
     def __init__(self, world):
         self.world, self.known, self.active = world, {}, set()
-        self.looks = 0
+        self.looks, self.named = 0, None
+
+    def trusts(self):
+        """Whether the app says which proxies may name the address of a visitor."""
+        if self.named is None:
+            self.named = any(
+                isinstance(node, go.Select) and node.name in NAMES_PROXIES
+                for function in self.world.functions
+                for node in go_routes.walk(function.node.body or ())
+            )
+        return self.named
 
     # One function
 
@@ -256,6 +274,8 @@ class Reader:
                 own = (NOTHING, *given) if function.node.receiver else given
                 found.join(self.look(function, own if any(given) else ()))
             skipped(found, item)
+            if found.role and not STRONG & named(item) and WEAK & named(item):
+                found.role = False  # "at least an ordinary user" is only a sign-in
             if not (found.signed or found.role):
                 self.doubt(found, tokens(item[0].name))
             return found
@@ -616,7 +636,12 @@ class Body:
         ):
             self.seen.named = True
             return frozenset((USER,))
-        if self.tests and ADDRESS in given and LIMITS & tokens(name):
+        near = tokens(name) | tokens(first.owner or "")
+        if self.function and not tokens(name) & {"log", "error", "warn", "info"}:
+            near |= tokens(self.function.name)
+        if isinstance(node.func, go.Select):
+            near |= tokens(getattr(node.func.base, "name", "") or "")
+        if ADDRESS in given and LIMITS & near:
             self.seen.addresses.append((self.place(node), "forwarded"))
         if ROLES & tokens(name) and USER in base | given:
             self.seen.role = self.seen.role or self.seen.signed
@@ -645,6 +670,8 @@ class Body:
                 if written(node.args[0]).lower() in FORWARDED:
                     return frozenset((ASKED, ADDRESS))
             return both | {ASKED}
+        if name in ADDRESSES and not self.reader.trusts():
+            return frozenset((ASKED, ADDRESS))
         text = written(node.args[0]) if node.args else ""
         key = text or (getattr(node.args[-1], "name", "") if node.args else "")
         if name == "net/http.Header.Get" and text.lower() in FORWARDED:
@@ -652,7 +679,7 @@ class Body:
         if called in KEEPERS and self.keeps(name) and IDENTITY.search(key or ""):
             self.seen.named = True
             return frozenset((USER,))
-        if name in PROVES:
+        if name in PROVES or called.startswith("Verify"):
             self.seen.verified = True
         if name.endswith(".ParseUnverified"):
             self.seen.tokens.append((self.place(node), "not-verified"))
@@ -882,6 +909,8 @@ def certain(every, results):
     }
     for result in results:
         one = places.get(result.steps[0][0]) if result.steps else None
+        if result.rule == SIGN_IN and one is not None and one.facts.verified:
+            continue  # a message of another server with a signature
         if result.rule == SIGN_IN and result.certainty == FOUND and one is not None:
             own = [
                 o
@@ -904,16 +933,31 @@ def top(router):
     return id(router.real()) if router else None
 
 
+LOOKS = frozenset("list get search find query fetch show count".split())
 READS = frozenset(("GET", "HEAD", "OPTIONS"))
 # Routes about the person who asks. They need no role.
 OWN = frozenset("me self my own mine current logout profile preferences".split())
 
 
+def above(router):
+    """The group around a group, if it is one of its kind and not the whole server."""
+    parent = router.parent.real() if router is not None and router.parent else None
+    return parent if parent is not None and parent.parent is not None else router
+
+
+def only_reads(facts_):
+    """Some apps ask with POST for a list. The name of the function says so."""
+    named_ = [w for w in words(facts_.name) if w not in ("admin", "handle", "api")]
+    return facts_.method in READS or bool(named_) and named_[0] in LOOKS
+
+
 def roles(every):
     """Routes that ask for no role although most others of their group do."""
-    groups = {}
+    groups, wider = {}, {}
     for one in every:
         groups.setdefault(id(one.group), []).append(one)
+        for router in {id(one.group), id(above(one.group))}:
+            wider.setdefault(router, []).append(one)
     for group in groups.values():
         for one in group:
             facts_ = one.facts
@@ -923,13 +967,15 @@ def roles(every):
                 continue
             if OWN & {*words(facts_.pattern), *words(facts_.name)}:
                 continue
-            reads = facts_.method in READS
-            near = [
-                other
-                for other in group
-                if other is not one and (other.facts.method in READS) == reads
-            ]
-            asked = [other for other in near if other.role]
+            reads = only_reads(facts_)
+            asked = []
+            for others in (group, wider[id(above(one.group))]):
+                near = [
+                    o for o in others if o is not one and only_reads(o.facts) == reads
+                ]
+                asked = [other for other in near if other.role]
+                if len(near) > 1:
+                    break
             if len(asked) < 2 or len(asked) * 3 < len(near) * 2:
                 continue
             kept = [o for o in facts_.operations if not o.tied and not o.governed]
