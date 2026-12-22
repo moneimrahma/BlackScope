@@ -464,6 +464,8 @@ class Flow:
         # When entries of the tables changed, and {unit: {call: (when, what it read)}}.
         self.clock, self.when, self.looked = 0, {}, {}
         self.ahead = None  # (call under work, value before its dot)
+        # {(unit under work, unit of the value): {value: [result, what it read, when]}}
+        self.solved = defaultdict(dict)
         self.sets, self.sets_from, self.testing = {}, {}, 0  # what labels say together
         self.partly = {}  # the same, while a value that needs them is worked out
         self.short = False  # whether something was left out of the last value
@@ -473,7 +475,7 @@ class Flow:
         self.open, self.deps, self.cycle = {}, set(), MAX_DEPTH * 99
         self.half = {}  # {variable in a circle: (value so far, where it leads back to)}
         self.notes = {}  # what rules want to remember about a unit
-        self.ancestry, self.heirs = {}, None
+        self.ancestry, self.heirs, self.inherited = {}, None, {}
         self.models = 0  # that were looked at for the value under way
         self.later = None  # {units to work on after those that input can get to}
         self.inputs = self.entries()
@@ -915,6 +917,7 @@ class Flow:
                     value.drop(item)
         self.sinks.clear()
         self.looked.clear()
+        self.solved.clear()
         self.fewest.clear()
         self.variables.clear()
         self.made_of.clear()
@@ -1182,6 +1185,8 @@ class Flow:
         self.dependencies.add(target)
         self.fed(unit, source, [], rules)
         self.looked.pop(target, None)
+        for key in [key for key in self.solved if target in key]:
+            del self.solved[key]
         self.enqueue(target)
 
     def given(self, unit, number, rules):
@@ -1237,6 +1242,29 @@ class Flow:
 
     def solve(self, unit, value, depth=0):
         """{entry: trail} with calls, variables and names replaced by what they are."""
+        if depth or self.open or self.partly or self.testing:
+            return self.solve_now(unit, value, depth)  # it can lack something
+        table = self.solved[self.unit, unit.id]
+        known = table.get(value)
+        if known is None or not self.holds(known):
+            make = partial(self.solve_now, unit, value, 0)
+            kept = {}
+            self.traced(kept, value, make, kept_values := {})
+            known = table[value] = [kept_values[value], kept[value], self.clock]
+        else:
+            self.again(known[1])
+        return dict(known[0])
+
+    def holds(self, known):
+        """Whether nothing changed of what a kept value was made from."""
+        _, (since, read), looked = known
+        if looked != self.clock:
+            if any(self.when.get(key, 0) > since for key in read):
+                return False
+            known[2] = self.clock
+        return True
+
+    def solve_now(self, unit, value, depth):
         found = {}
         if depth > MAX_DEPTH:
             self.short = True
@@ -1848,8 +1876,14 @@ class Flow:
 
     # Calls
 
-    def method(self, kind, name, depth=0):
+    def method(self, kind, name):
         """The unit of a method, also from a class that it is based on."""
+        key = kind, name
+        if key not in self.inherited:
+            self.inherited[key] = self.method_of(kind, name, 0)
+        return self.inherited[key]
+
+    def method_of(self, kind, name, depth):
         path, own = kind
         facts = self.files.get(path)
         known = facts.classes.get(own) if facts else None
@@ -1860,7 +1894,7 @@ class Flow:
         for base in known.bases:
             target = self.project.resolve(path, base)
             if target and target.path:
-                found = self.method((target.path, target.name), name, depth + 1)
+                found = self.method_of((target.path, target.name), name, depth + 1)
                 if found:
                     return found
         return None
