@@ -1,6 +1,8 @@
 """The findings command group: arguments and text for people. JSON is unchanged."""
 
-import sys
+import shutil
+import textwrap
+import unicodedata
 
 from . import console, findings_export, findings_store
 from .findings_checks import view
@@ -239,48 +241,84 @@ def _status_text(result):
     ]
 
 
-HEADER = f"{'Item':<18}  {'State':<19}  {'Severity':<13}  Title"
+def _wide(text):
+    """Columns on a terminal, where some letters take two."""
+    return sum(1 + (unicodedata.east_asian_width(c) in "WF") for c in text)
 
 
-def _row(item):
-    gaps = [findings_export.GAPS[name] for name in item["checks"]]
-    flags = f"  [{', '.join(gaps)}]" if gaps else ""
-    return f"{item['id']}  {item['state']:<19}  {item['severity']:<13}  {item['title']}{flags}"
+def _block(text, *, lines=None):
+    """Imported text on marked lines, so that none can pass for BlackScope's own."""
+    columns = max(40, min(shutil.get_terminal_size().columns, 100)) - 1
+    result = []
+    for paragraph in text.split("\n"):
+        paragraph = " ".join(paragraph.split())
+        width = columns if _wide(paragraph) == len(paragraph) else columns // 2
+        result += textwrap.wrap(
+            paragraph, width, initial_indent="  | ", subsequent_indent="  | "
+        )
+    if lines and len(result) > lines:
+        result = [*result[: lines - 1], result[lines - 1][: columns // 2] + "..."]
+    return result or ["  none given"]
+
+
+def _field(label, text):
+    lines = _block(text)
+    if len(lines) == 1 and len(label) < 20:
+        return [f"{label}: {lines[0].removeprefix('  | ').strip()}"]
+    return [f"{label}:", *lines]
+
+
+def _heading(item):
+    return f"{item['id']}  {item['state']}, reported as {item['severity']}", "bold"
+
+
+def _gaps_text(item):
+    return ", ".join(findings_export.GAPS[name] for name in item["checks"])
+
+
+def _list_text(item):
+    yield _heading(item)
+    yield from _block(item["title"], lines=1)
+    if item["checks"]:
+        yield f"    Missing: {_gaps_text(item)}"
 
 
 def _show_text(item):
-    def block(text):
-        return [f"  {line}" for line in text.split("\n")] if text else ["  none given"]
-
-    lines = [(_row(item), "bold")]
+    lines = [_heading(item)]
     if item["duplicate_of"]:
         lines.append(f"Duplicate of: {item['duplicate_of']}")
     if item["duplicates"]:
         lines.append(f"Marked as its duplicates: {', '.join(item['duplicates'])}")
     lines += [
-        f"Component: {item['component'] or 'not stated'}",
-        f"Location: {item['location'] or 'not stated'}",
+        "Title:",
+        *_block(item["title"]),
+        *_field("Component", item["component"] or "not stated"),
+        *_field("Location", item["location"] or "not stated"),
         f"Severity reported: {', '.join(item['severities'])}",
+        f"Missing information: {_gaps_text(item) or findings_export.NO_GAPS}",
         f"Source claims, not verified: {', '.join(item['source_claims']) or 'none'}",
         f"Conflicts between reports: {', '.join(item['conflicts']) or 'none'}",
         f"Times reported: {len(item['occurrences'])}",
         "Description:",
-        *block(item["description"]),
+        *_block(item["description"]),
         "Suggested fix:",
-        *block(item["remediation"]),
+        *_block(item["remediation"]),
         "Evidence listed by the source, not opened by BlackScope:",
-        *(
-            [f"  {p['reference'] or '(blank)'} ({p['kind']})" for p in item["evidence"]]
-            or ["  none given"]
-        ),
-        "History:",
     ]
+    for proof in item["evidence"]:
+        lines += _block(f"{proof['reference'] or '(blank)'} ({proof['kind']})")
+    if not item["evidence"]:
+        lines.append("  none given")
+    lines.append("History:")
     for entry in item["history"]:
-        who = f" by {entry['by']}" if entry["by"] else ""
-        lines.append(f"  {entry['at']}  {entry['action']}{who}: {entry['to']}")
-        if entry["reason"]:
-            lines.append("    " + " ".join(entry["reason"].split()))
-        lines += [f"    evidence: {value}" for value in entry["evidence"]]
+        lines.append(f"  {entry['at']}  {entry['action']}: {entry['to']}")
+        for label, text in (
+            ("by", entry["by"]),
+            ("reason", entry["reason"]),
+            *(("evidence", value) for value in entry["evidence"]),
+        ):
+            if text:
+                lines += _block(f"{label}: {text}")
     return lines
 
 
@@ -354,9 +392,11 @@ def _execute(args):
             if args.state in (None, item["state"])
         ]
         result = {"record_id": args.id, "items": items}
-        rows = [_row(item) for item in sorted(items, key=findings_export.urgency)]
-        if rows and console.terminal(sys.stdout):
-            rows.insert(0, (HEADER, "bold"))
+        rows = [
+            row
+            for item in sorted(items, key=findings_export.urgency)
+            for row in _list_text(item)
+        ]
         return result, rows or ["No items."]
 
 
