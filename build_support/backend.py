@@ -69,6 +69,7 @@ MODULES = {
         "findings_words",
         "general_check",
         "go_access",
+        "go_checks",
         "go_library",
         "go_link",
         "go_routes",

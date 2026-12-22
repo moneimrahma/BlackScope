@@ -38,6 +38,7 @@ SYSTEMS = re.compile(
     r"_(?:windows|darwin|freebsd|netbsd|openbsd|plan9|js|wasm|solaris|aix|android|ios|"
     r"dragonfly|illumos|arm|arm64|386)\.go"
 )
+TESTS = frozenset(("testing", "net/http/httptest"))
 MODULE = re.compile(r"(?m)^[ \t]*module[ \t]+\"?([^\s\"]{1,300})")
 REPLACE = re.compile(
     r"(?m)^[ \t]*(?:replace[ \t]+)?(\S{1,300})(?:[ \t]+v\S+)?[ \t]+=>[ \t]+(\.{1,2}/\S{0,300})"
@@ -132,6 +133,12 @@ class World:
         }
         self.packages, self.types, self.folders = {}, {}, {}
         self.functions, self.busy = [], set()
+        # Files that only help tests, whatever their names are.
+        self.tests = {
+            path
+            for path, file in files.items()
+            if TESTS.intersection(library for _, library in file.imports)
+        }
         for path, file in files.items():
             if path.endswith("_test.go"):
                 continue

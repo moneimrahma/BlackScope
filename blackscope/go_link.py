@@ -116,6 +116,7 @@ ENDINGS = frozenset(
         f"log.{kind}{form}" for kind in ("Fatal", "Panic") for form in ("", "f", "ln")
     )
 )
+REPLACES = ("strings.ReplaceAll", "strings.Replace")
 FORMATS = {"fmt.Sprintf": 0, "fmt.Fprintf": 1}
 VERB = re.compile(
     r"%(?:%|[-+# 0]*(?:[0-9]+|\*)?(?:\.[0-9*]*)?(?:\[[0-9]+\])?([a-zA-Z]))"
@@ -149,8 +150,9 @@ SQL = re.compile(
     r"create|pragma)\s",
     re.I,
 )
-# They change nothing that matters here, so a test of the result counts for the value.
-SLASHES = ("path/filepath.FromSlash", "path/filepath.ToSlash")
+# A test of the result counts for the value: their last argument in another form.
+SLASHES = tuple(f"path/filepath.{name}" for name in ("FromSlash", "ToSlash", "Rel"))
+RESOLVED = (("path/filepath.Rel",), ("path/filepath.Clean",), ("path.Clean",))
 SWAPPED = {"<=": "<", ">": "<", ">=": "<"}
 
 
@@ -194,6 +196,9 @@ def trees(known):
         by_path.setdefault(function.path, []).append(function)
     for package in known.packages.values():
         for source in package.sources:
+            if source.path in known.tests:
+                yield source.path, Code(LANGUAGE, [], None)
+                continue
             body = [Class(node.line, 1, node.name) for node in source.file.types]
             body += _values(known, source)
             for function in by_path.get(source.path, ()):
@@ -342,6 +347,8 @@ class Lower:
         numbers = [t.aim for t in node.targets if isinstance(t, go.Ident)]
         if declares and len(node.targets) == len(node.values):
             self.once.update(zip(numbers, node.values, strict=False))
+        elif declares and isinstance(node.targets[0], go.Ident):
+            self.once[node.targets[0].aim] = node.values[0]
         found = self.assigned(place, targets, values, declares)
         return [*found, *self.shared(numbers)]
 
@@ -696,7 +703,13 @@ class Lower:
             func.base.type and func.base.type[0] in ("package", "type")
         ):
             base = self.expression(func.base, plain=False)
-        args = [self.expression(arg) for arg in node.args]
+        # What an error says is made of input at most by accident.
+        args = [
+            self.harmless(arg, found) if arg.type == go_types.ERROR else found
+            for arg, found in zip(
+                node.args, map(self.expression, node.args), strict=True
+            )
+        ]
         targets = tuple(self.aimed(aim))
         if isinstance(aim[0], Func):
             if aim[0].owner is not None and base is not None:
@@ -705,15 +718,10 @@ class Lower:
             name = Name(*place, aim[0].name)
             return Aimed(*place, name, args, {}, targets)
         full_name = self.deep(func) if isinstance(func, go.Select) else aim[0]
-        # What an error says is made of input at most by accident.
-        args = [
-            self.harmless(arg, found) if arg.type == go_types.ERROR else found
-            for arg, found in zip(node.args, args, strict=True)
-        ]
         if base is not None and func.base.type == go_types.ERROR:
             return self.harmless(node, base)
         if full_name in SLASHES and args:
-            return args[0]
+            return args[-1]
         if full_name in FORMATS and len(args) > FORMATS[full_name]:
             position = FORMATS[full_name]
             text = self.formatted(node, position, args, place)
@@ -723,6 +731,13 @@ class Lower:
                 args = [*args[:position], text]
         name = func.name if isinstance(func, (go.Select, go.Ident)) else ""
         called = Name(*place, full_name)
+        if full_name in REPLACES and len(args) > 2 and not isinstance(args[2], Const):
+            # What is put in stands somewhere behind the beginning.
+            target = (Target(None, full_name),)
+            rest = [*args[:2], Const(*place, ""), *args[3:]]
+            return Join(
+                *place, "text", [Aimed(*place, called, rest, {}, target), args[2]]
+            )
         if base is not None and full_name == aim[0]:
             called = Attr(*place, base, name)
         return self.library(node, place, full_name, called, args, base)
@@ -862,6 +877,10 @@ class Lower:
                 return f"{name}>{self.page or 'net/http.ResponseWriter'}"
         if name.startswith("regexp.Regexp.ReplaceAll") and self.negated(node.func.base):
             return f"{name}>negated"
+        if name == "strings.HasPrefix" and self.said(node.args[-1])[:2] == "..":
+            first = self.once.get(getattr(node.args[0], "aim", None), node.args[0])
+            whole = isinstance(first, go.Call) and first.aim[:1] in RESOLVED
+            return f"{name}>.." if whole else f"{name}>..?"
         if name == "strings.HasPrefix" and len(node.args) == 2:
             if kind := self.folder(node.args[1]):
                 return f"{name}>{kind}"

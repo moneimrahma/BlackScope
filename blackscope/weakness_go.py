@@ -63,7 +63,9 @@ WHAT = {
 
 
 def routes(world):
-    every = go_access.facts(world)
+    every = [
+        one for one in go_access.facts(world) if one.facts.place.path not in world.tests
+    ]
     found = access.judge([one.facts for one in every], go_access.owned(world))
     names = {one.facts.place: one.facts.name for one in every}
     found = [*go_access.certain(every, found), *go_access.roles(every)]
@@ -122,6 +124,24 @@ def secret(name):
     return any(pair in PAIRS for pair in zip(parts, parts[1:], strict=False))
 
 
+def asks(function):
+    """Whether a function puts cookies into requests of its own, not into an answer."""
+    called = {
+        (
+            node.aim[0] if isinstance(node.aim, tuple) and node.aim else "",
+            node.func.name,
+        )
+        for node in walk([function] if function else [])
+        if isinstance(node, go.Call) and isinstance(node.func, go.Select)
+    }
+    if any(aim == "net/http.SetCookie" for aim, _ in called):
+        return False
+    return any(
+        name in ("AddCookie", "SetCookies") or "resty" in str(aim) and "Cookie" in name
+        for aim, name in called
+    )
+
+
 class Places:
     def __init__(self, world):
         self.world = world
@@ -129,7 +149,8 @@ class Places:
         self.found = []
 
     def find(self):
-        inside = [(f, *self.inside(f)) for f in self.world.functions]
+        functions = [f for f in self.world.functions if f.path not in self.world.tests]
+        inside = [(f, *self.inside(f)) for f in functions]
         for function, numbers, _ in inside:
             if numbers and self.gives(function):
                 self.random[function] = numbers[0].line, function.path
@@ -142,11 +163,13 @@ class Places:
                             self.random[function] = self.random[call.aim[0]]
         for function, numbers, calls in inside:
             self.secrets(function, numbers, calls)
-        for function in self.world.functions:
+        for function in functions:
             self.origins(function)
             self.connections(function, flat(function.node.body or ()), False)
         for package in self.world.packages.values():
             for source in package.sources:
+                if source.path in self.world.tests:
+                    continue
                 self.connections(source, flat(source.file.values), False)
         return self.found[:MAX_RESULTS]
 
@@ -313,8 +336,9 @@ class Places:
                     if isinstance(item, go.Assign)
                     for target in item.targets
                 )
-                empty = value is None or isinstance(value, go.Text) and not value.value
-                if SESSION.search(name) and not empty and not later:
+                fixed = value is None or go_access.written(value)
+                fixed = fixed or isinstance(value, go.Text)
+                if SESSION.search(name) and not (fixed or later or asks(inside)):
                     api, what = "net/http.Cookie.HttpOnly", READABLE
         elif isinstance(node, go.Call) and isinstance(node.aim, tuple) and node.aim:
             if node.aim[0] == "github.com/gin-gonic/gin.Context.SetCookie":
@@ -322,8 +346,8 @@ class Places:
                     go_access.written(node.args[0])
                 ):
                     last, value = node.args[6], node.args[1]
-                    empty = isinstance(value, go.Text) and not value.value
-                    if getattr(last, "name", "") == "false" and not empty:
+                    fixed = isinstance(value, go.Text) or go_access.written(value)
+                    if getattr(last, "name", "") == "false" and not fixed:
                         api, what = "gin.Context.SetCookie", READABLE
         if api:
             self.found.append(

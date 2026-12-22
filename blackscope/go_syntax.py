@@ -62,7 +62,10 @@ class Text(Node):
 
 @dataclass(slots=True, eq=False)
 class Number(Node):
+    """rune: the sign, if it is written as one."""
+
     value: int | None = None
+    rune: str | None = None
 
 
 @dataclass(slots=True, eq=False)
@@ -904,8 +907,10 @@ class Parser:
             node = Ident(line, value)
         elif kind == "text":
             node = Text(line, value)
-        elif kind in ("number", "rune"):
-            node = Number(line, value if kind == "number" else None)
+        elif kind == "number":
+            node = Number(line, value)
+        elif kind == "rune":
+            node = Number(line, None, text_of(value))
         elif kind == "(":
             header, self.header = self.header, False
             node = self.expression()

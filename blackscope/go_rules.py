@@ -4,6 +4,7 @@ Names are those that go_link writes: the import path without its major version, 
 and the method. A name with > in it has more in it that go_link has seen in the code.
 """
 
+from .go_checks import excused, proves
 from .weakness_rules import HOST, START, Clean, Guard, Rules, Sink, Source
 
 QUERY = Source("Input: query of the request", "query")
@@ -428,6 +429,8 @@ GUARDS = {
     "strings.HasPrefix>//": Guard(frozenset(("does not begin with //",)), 0, False),
     "strings.HasPrefix>host": Guard(FOR_HOSTS, 0, True),
     "strings.HasPrefix>..": Guard(FOR_PATHS, 0, False),
+    # "a/../../b" does not begin with two dots.
+    "strings.HasPrefix>..?": Guard(frozenset(("vague",)), 0, False),
     "net/url.URL.Host>is": Guard(FOR_HOSTS, 0, True),
     "builtin.has": Guard(arg=0),
     "path/filepath.IsLocal": Guard(FOR_PATHS, 0, True),
@@ -491,4 +494,8 @@ RULES = Rules(
     drops=DROPS,
     apart=True,
     vague=vague,
+    # What such a call gets as text is a sink of its own. The rest goes in as a value.
+    builders=(f"{SQUIRREL}.", "github.com/doug-martin/goqu.", "xorm.io/builder."),
+    proves=proves,
+    excused=excused,
 )

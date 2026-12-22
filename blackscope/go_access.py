@@ -262,8 +262,8 @@ class Reader:
             self.known[key] = body.seen
         return body.seen
 
-    def layer(self, item):
-        """Seen for one thing that a request passes."""
+    def layer(self, item, last=False):
+        """Seen for one thing that a request passes. last: it is the handler."""
         if isinstance(item, str):
             return self.outside(item)
         if isinstance(item[0], Func):
@@ -274,7 +274,8 @@ class Reader:
                 own = (NOTHING, *given) if function.node.receiver else given
                 found.join(self.look(function, own if any(given) else ()))
             skipped(found, item)
-            if found.role and not STRONG & named(item) and WEAK & named(item):
+            weak = WEAK & named(item) and not STRONG & named(item)
+            if found.role and weak and not last:
                 found.role = False  # "at least an ordinary user" is only a sign-in
             if not (found.signed or found.role):
                 self.doubt(found, tokens(item[0].name))
@@ -838,6 +839,18 @@ def named(item):
     return tokens(function.name.rpartition(".")[2]) if function else set()
 
 
+def refuses_others(handler):
+    """GET if a handler begins with a refusal of every other method."""
+    node = handler[0].node if isinstance(handler[0], Func) else handler[0]
+    for item in (node.body or ())[:3]:
+        if isinstance(item, go.If) and isinstance(item.test, go.Binary):
+            first, last = item.test.items[0], item.test.items[-1]
+            said = getattr(last, "name", "") or getattr(last, "value", "") or ""
+            if item.test.operator == "!=" and getattr(first, "name", "") == "Method":
+                return "GET" if str(said).upper() in ("GET", "METHODGET") else None
+    return None
+
+
 def facts(world, found=None):
     """One Asked for each route of the project."""
     reader, result = Reader(world), []
@@ -856,19 +869,21 @@ def facts(world, found=None):
             own.join(reader.layer(item), False)
             role = role or bool(ROLES & named(item))
         role = role or own.role
-        own.join(reader.layer(handler))
+        own.join(reader.layer(handler, True))
         whole.join(own)
         if route.method in ("POST", "PUT", "PATCH", "DELETE"):
             # Such a route looks a record up to change something, not to show it.
             for operation in whole.operations:
                 if operation.kind == "read":
                     operation.by_request = False
-        name = ""
+        name, method = "", route.method
         if not isinstance(handler, str) and isinstance(handler[0], Func):
             name = handler[0].name
+        if method == "ANY" and not isinstance(handler, str):
+            method = refuses_others(handler) or method
         one = Facts(
             framework=route.framework,
-            method=route.method,
+            method=method,
             place=Place(route.path or "?", max(1, route.line)),
             pattern=address,
             name=name,
@@ -936,6 +951,7 @@ def top(router):
 LOOKS = frozenset("list get search find query fetch show count".split())
 READS = frozenset(("GET", "HEAD", "OPTIONS"))
 # Routes about the person who asks. They need no role.
+SERVES = ROLES | {"manage", "management", "system", "settings", "config", "policy"}
 OWN = frozenset("me self my own mine current logout profile preferences".split())
 
 
@@ -970,6 +986,11 @@ def roles(every):
             if OWN & {*words(facts_.pattern), *words(facts_.name)}:
                 continue
             reads = only_reads(facts_)
+            if not facts_.operations and not SERVES & {
+                *words(facts_.pattern),
+                *words(facts_.name),
+            }:
+                continue  # nothing says that it does more than others may do
             asked = []
             for others in (group, wider[id(above(one.group))]):
                 near = [

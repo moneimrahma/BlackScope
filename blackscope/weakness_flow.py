@@ -956,8 +956,9 @@ class Flow:
                 elif len(path) == 1:
                     found["name", "?." + path[-1]] = before
             elif base[0] == "param":
+                # callback(x) has no object before the dot, callbacks.done(x) has one.
                 for target in self.handed(base, path):
-                    found.setdefault(target, before)
+                    found.setdefault(target, before if path else None)
                 name = "?." + path[-1] if path else "?"
                 found.setdefault(("name", name), before)
             elif base[0] == "input" and site.kind == "set" and len(base) > 3:
