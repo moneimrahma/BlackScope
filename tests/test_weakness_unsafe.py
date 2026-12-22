@@ -230,6 +230,10 @@ class Secrets(Case):
         text = 'import jwt from "jsonwebtoken";\njwt.sign(x, "abc");'
         self.one(text, "secret.signing-key", "check", "scripts/record.ts")
 
+    def test_a_key_that_says_that_it_is_for_development(self):
+        text = "from flask import Flask\napp = Flask(__name__)\napp.secret_key = {}"
+        self.one(text.format('"dev key"'), "secret.signing-key", "check", "a.py")
+
     def test_a_label_of_a_fingerprint_is_a_question(self):
         text = 'import { createHmac } from "node:crypto";\ncreateHmac("sha256", "abc");'
         self.one(text, "secret.signing-key", "check")
@@ -243,7 +247,7 @@ class Secrets(Case):
             ),
             (
                 "a.py",
-                'from flask import Flask\napp = Flask(__name__)\napp.secret_key = "dev"',
+                'from flask import Flask\napp = Flask(__name__)\napp.secret_key = "abc"',
             ),
             (
                 "a.py",
@@ -344,6 +348,15 @@ class Settings(Case):
         for path, text in (
             ("a.ts", "f(o.allowSelfSigned ? { rejectUnauthorized: false } : {});"),
             ("a.ts", "if (o.insecure) f({ rejectUnauthorized: false });"),
+            ("a.ts", "const insecureAgent = f({ rejectUnauthorized: false });"),
+            (
+                "a.py",
+                "import requests\ndef get_unverified():\n    requests.get(u, verify=False)",
+            ),
+            (
+                "a.py",
+                "import ssl\nc.check_hostname = False\nc.verify_mode = ssl.CERT_REQUIRED",
+            ),
             ("codegen.ts", 'process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";'),
         ):
             with self.subTest(text=text):
@@ -473,6 +486,7 @@ class Settings(Case):
                 self.one(text, "random", path=path)
         self.one("const token = `t-${Math.random()}`;", "random", "check")
         self.silent("const colour = Math.random();")
+        self.silent("function makeIdForToken() { return Math.random(); }")
         self.silent("const token = crypto.randomUUID();")
         self.silent("const tokenCount = Math.floor(Math.random() * 9);")
         self.silent(
@@ -482,7 +496,7 @@ class Settings(Case):
 
     def test_debug(self):
         flask = "from flask import Flask\napp = Flask(__name__)\n"
-        self.one(flask + "app.run(debug=True)", "debug", path="a.py")
+        self.one(flask + "app.run(debug=True)", "debug", "check", "a.py")
         main = 'if __name__ == "__main__":\n    app.run({})'
         self.one(flask + main.format("debug=True"), "debug", "check", "a.py")
         host = 'debug=True, host="0.0.0.0"'

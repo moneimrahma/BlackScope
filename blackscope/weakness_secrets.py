@@ -94,10 +94,14 @@ WEAK = frozenset(
 SPOKEN = re.compile(r"(?i)pass|token|secret|user|e-?mail|key")
 LOCAL = re.compile(
     r"(?i)localhost|127\.[0-9.]+|0\.0\.0\.0|\[?::1\]?|host\.docker\.internal|"
-    r"(?:.*\.)?(?:example|test|invalid|local|localhost)|(?:.*\.)?example\.(?:com|org|net)"
+    r"(?:.*\.)?(?:example|test|invalid|local|localhost|internal|lan|svc)|(?:.*\.)?example\.(?:com|org|net)"
 )
 # The usual first choice, which is mostly a default that a person replaces.
 COMMON = re.compile(r"(?i).*(?:pass|pswd|pwd|admin|user|demo|agent).*")
+# A key that says itself that it is not for a server that runs for real.
+DEVELOPMENT = re.compile(
+    r"(?i)(?:^|[^a-z])(?:dev|development|test|testing|local|dummy|insecure)(?:$|[^a-z])"
+)
 # What the last words of a name say about its value.
 LOGIN = {("password",), ("passwd",), ("pwd",), ("passphrase",), ("passcode",)}
 KEYS = {
@@ -272,7 +276,7 @@ def _line(line):
         elif kind == "google-api-key":
             # The key of a Firebase web app is meant to be public.
             sure = False
-        yield match.start(), kind, sure
+        yield match.start(), kind, sure and drawn(value)
     for match in ADDRESS.finditer(line):
         password, host = match["password"], match["host"]
         # A host without a dot is a neighbour in a compose file.

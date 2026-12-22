@@ -131,11 +131,12 @@ BUILD_FILE = re.compile(
     r"(?i)(?:.*/)?[^/]*(?:webpack|rollup|esbuild|codegen|gulpfile|gruntfile|vite\.config)[^/]*"
 )
 # A setting whose name says that it loosens a check.
+UNCHECKED = frozenset("insecure unverified no noverify".split())
 PEOPLE = frozenset("authentication authenticate permission middleware".split())
 TRACES = re.compile(r"(?i)stack_?trace|traceback|debug")
 LOOSENS = frozenset(
     "insecure unauthorized bypass skip ignore allow untrusted signed verify strict "
-    "validation validate loopback localhost local".split()
+    "validation validate loopback localhost local no".split()
 )
 SHOWS = frozenset("sample samples example examples preview mock dummy fixture".split())
 ANSWERS = re.compile(
@@ -241,7 +242,7 @@ class Look:
         self.wanted, self.exempt = {}, False
         self.inside = None  # the function that is looked at
         self.lines, self.accepted, self.sent = text.split("\n"), {}, {}
-        self.around, self.guarded, self.main = [], False, False
+        self.around, self.guarded = [], False
         self.loosened, self.optional, self.held = False, False, {}
         self.collect()
 
@@ -476,10 +477,14 @@ class Look:
             return
         if self.guarded and certainty == FOUND:
             certainty, text = CHECK, CROSS
-        if rule == "certificate-check-off":
+        if rule in ("certificate-check-off", "host-key-check-off"):
             if (rule, line - 1) in self.found:
                 return  # check_hostname and verify_mode belong together.
-            if self.loosened and certainty == FOUND:
+            named = [n for n in (getattr(self.inside, "name", ""), *self.around) if n]
+            loosened = self.loosened or any(
+                UNCHECKED & set(secrets.words(n)) for n in named
+            )
+            if loosened and certainty == FOUND:
                 certainty, text = CHECK, OPTIONAL
         if rule in SECRET_RULES and (
             SHOWN_FILE.fullmatch(self.path) or DEVELOPMENT_FILE.fullmatch(self.path)
@@ -638,16 +643,13 @@ class Look:
     def branch(self, node):
         for item in node.first:
             self.visit(item)
-        guarded, main, loosened = self.guarded, self.main, self.loosened
+        guarded, loosened = self.guarded, self.loosened
         self.guarded = guarded or self.live(node.first)
         self.loosened = loosened or self.loosens(node.first)
-        self.main = main or any(
-            isinstance(n, Name) and n.name == "__name__" for n in walk(node.first)
-        )
         for path in node.paths:
             for item in path if isinstance(path, list) else [path]:
                 self.visit(item)
-        self.guarded, self.main, self.loosened = guarded, main, loosened
+        self.guarded, self.loosened = guarded, loosened
 
     def either(self, node):
         guarded, loosened, optional = self.guarded, self.loosened, self.optional
@@ -785,6 +787,10 @@ class Look:
                     self.source(value) or node,
                     CHECK,
                     "Does anything trust the result, or is it only a fingerprint?",
+                )
+            elif secrets.DEVELOPMENT.search(text):
+                self.add(
+                    "signing-key-in-code", self.source(value) or node, CHECK, SAMPLE
                 )
             else:
                 self.add("signing-key-in-code", self.source(value) or node, FOUND)
@@ -1005,15 +1011,13 @@ class Look:
                 FOUND,
                 "The debugger can run code and listens on every address.",
             )
-        elif self.main:
+        else:
             self.add(
                 "debug-on",
                 node.named["debug"],
                 CHECK,
                 "Is this file started directly on the live server?",
             )
-        else:
-            self.debug(node.named["debug"], "The debugger can run code.")
 
     def python_cookie(self, node, value):
         args = node.args
@@ -1514,7 +1518,15 @@ class Look:
                 "Does this line also run on the live server?",
             )
         elif self.python and name == "check_hostname" and fixed is False:
-            self.add("certificate-check-off", target)
+            if self.once("required", self.required):
+                self.add(
+                    "certificate-check-off",
+                    target,
+                    CHECK,
+                    "Is only the certificate of this one server trusted here?",
+                )
+            else:
+                self.add("certificate-check-off", target)
         elif (
             self.python
             and name == "verify_mode"
@@ -1570,6 +1582,10 @@ class Look:
             self.answered(value)
         if self.python and isinstance(target, Index):
             self.flask_setting(name, target, fixed)
+
+    def required(self):
+        """Whether the file still asks for a certificate that somebody signed."""
+        return any(isinstance(n, Attr) and n.name == "CERT_REQUIRED" for n in self.all)
 
     def flask_setting(self, name, target, fixed):
         if fixed is not False or self.guarded or self.test:
@@ -1706,6 +1722,8 @@ class Look:
             return
         for name in reversed(self.around):
             found = secrets.words(name)
+            if "for" in found:
+                found = found[: found.index("for")]  # generateIdForToken
             while found and (
                 found[-1].isdigit() or found[-1] in ("value", "string", "str")
             ):
@@ -1836,6 +1854,9 @@ def name_of(node):
     return None
 
 
+FIREBASE = ("google-services.json", "GoogleService-Info.plist")
+
+
 def texts(text, path=""):
     """Secrets in any text file: those with a format, and named ones in other languages."""
     starts, known = [0, *(m.end() for m in re.finditer("\n", text))], set()
@@ -1850,7 +1871,13 @@ def texts(text, path=""):
     test = TEST_FILE.fullmatch(path) or DEVELOPMENT_ENV.fullmatch(path)
     shown = SHOWN_FILE.fullmatch(path) or INTERFACE.match(text[:2000])
     firebase = "authDomain" in text or "firebaseapp.com" in text
+    firebase = firebase or path.endswith(FIREBASE)
+    asked = False
     for offset, kind, sure in secrets.formats(text):
+        if kind == "private-key":
+            if asked:
+                continue  # One question for each file is enough.
+            asked = True
         if kind == "google-api-key" and firebase:
             continue  # The settings of a Firebase web app are meant to be public.
         if kind == "json-web-token" and shown:
