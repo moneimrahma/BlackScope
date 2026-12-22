@@ -514,6 +514,8 @@ import subprocess
 
 from flask import Flask, request
 
+from shop import config
+
 app = Flask(__name__)
 DEBUG = os.environ.get("DEBUG")
 LOCAL = os.environ.get("LOCAL")
@@ -588,6 +590,42 @@ def g():
 def h():
     name = request.form["name"]
     if DEBUG and not PRODUCTS_LISTED:
+        if not re.fullmatch("[a-z]+", name):
+            return ""
+    subprocess.run("ring " + name, shell=True)  # problem
+
+
+@app.post("/i")
+def i():
+    name = request.form["name"]
+    if config.debugMode:
+        if not re.fullmatch("[a-z]+", name):
+            return ""
+    subprocess.run("ring " + name, shell=True)  # problem
+
+
+@app.post("/j")
+def j():
+    name = request.form["name"]
+    if not config.isProduction:
+        if not re.fullmatch("[a-z]+", name):
+            return ""
+    subprocess.run("ring " + name, shell=True)  # problem
+
+
+@app.post("/k")
+def k():
+    name = request.form["name"]
+    if config.isProduction:
+        if not re.fullmatch("[a-z]+", name):
+            return ""
+    subprocess.run("ring " + name, shell=True)  # fine
+
+
+@app.post("/l")
+def l():
+    name = request.form["name"]
+    if STAGE == "dev-local":
         if not re.fullmatch("[a-z]+", name):
             return ""
     subprocess.run("ring " + name, shell=True)  # problem
