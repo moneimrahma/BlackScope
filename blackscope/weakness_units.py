@@ -1059,7 +1059,18 @@ class Body:
         return self.look(node.name)
 
     def _attr(self, node):
-        return read(self.value(node.base), node.name)
+        value = read(self.value(node.base), node.name)
+        if self.builder.language == "python" and self.last_part(node):
+            return cleaned(value, frozenset(("path-traversal",)))
+        return value
+
+    @staticmethod
+    def last_part(node):
+        """Path(x).name and path.stem hold no slash."""
+        if node.name in ("stem", "suffix"):
+            return True
+        made = dotted(node.base.func) if isinstance(node.base, Call) else None
+        return node.name == "name" and (made or "").endswith("Path")
 
     @staticmethod
     def index_key(node):
