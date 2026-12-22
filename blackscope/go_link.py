@@ -1,0 +1,742 @@
+"""Turn a Go project into the common tree of the weakness scan.
+
+go_types says what each call reaches. Here every function becomes nodes of the common
+tree with that answer in it, so that the engine follows values without looking up a name.
+What Go code does to a value through a pointer is written as an assignment: after
+json.Unmarshal(data, &x) the tree says x = json.Unmarshal(data).
+"""
+
+import posixpath
+
+from . import go_syntax as go
+from . import go_types
+from .crypto_analysis import BROKEN
+from .crypto_flow import (
+    Assign,
+    Attr,
+    Block,
+    Branch,
+    Call,
+    Const,
+    Exit,
+    Function,
+    Group,
+    Index,
+    Join,
+    Name,
+    Other,
+    Return,
+    Table,
+    Typed,
+)
+from .go_types import BASIC, Func, Global, strip
+from .weakness_code import Aimed, Code, Compare, Logic, Not
+from .weakness_names import Target
+
+LANGUAGE = "go"
+SETTINGS = "go-modules"
+NUMBERS = BASIC - {"any", "comparable", "error", "string", "byte", "rune", "uint8"}
+# Types of libraries whose values cannot hold text that somebody chose.
+PLAIN = frozenset(
+    (
+        *("time.Time", "time.Duration", "net.IP", "net/netip.Addr", "os.FileMode"),
+        *("github.com/google/uuid.UUID", "github.com/gofrs/uuid.UUID"),
+        *("github.com/satori/go.uuid.UUID", "io/fs.FileMode", "time.Month"),
+        *("go.mongodb.org/mongo-driver/bson/primitive.ObjectID", "math/big.Int"),
+    )
+)
+# library call: position of the argument that it fills. -1 is the object before the dot,
+# and then the arguments go in.
+FILLS = {
+    "encoding/json.Unmarshal": 1,
+    "encoding/json.Decoder.Decode": 0,
+    "encoding/xml.Unmarshal": 1,
+    "encoding/xml.Decoder.Decode": 0,
+    "encoding/gob.Decoder.Decode": 0,
+    "encoding/binary.Read": 2,
+    "gopkg.in/yaml.Unmarshal": 1,
+    "gopkg.in/yaml.Decoder.Decode": 0,
+    "github.com/goccy/go-json.Unmarshal": 1,
+    "github.com/json-iterator/go.Unmarshal": 1,
+    "github.com/mitchellh/mapstructure.Decode": 1,
+    "github.com/gorilla/schema.Decoder.Decode": 0,
+    "github.com/go-chi/render.DecodeJSON": 1,
+    "github.com/go-chi/render.Decode": 1,
+    "github.com/go-chi/render.Bind": 1,
+    "github.com/go-playground/form.Decoder.Decode": 0,
+    "github.com/gorilla/websocket.Conn.ReadJSON": 0,
+    **{
+        f"github.com/gin-gonic/gin.Context.{start}Bind{end}": 0
+        for start in ("", "Should", "Must")
+        for end in ("", "JSON", "Query", "Uri", "XML", "YAML", "Header", "With")
+    },
+    "github.com/gin-gonic/gin.Context.BindUri": 0,
+    "github.com/gin-gonic/gin.Context.ShouldBindBodyWith": 0,
+    "github.com/labstack/echo.Context.Bind": 0,
+    "github.com/labstack/echo.DefaultBinder.Bind": 0,
+    "github.com/gofiber/fiber.Ctx.BodyParser": 0,
+    "github.com/gofiber/fiber.Ctx.QueryParser": 0,
+    "github.com/gofiber/fiber.Ctx.ParamsParser": 0,
+    "io.Copy": 0,
+    "io.CopyN": 0,
+    "io.CopyBuffer": 0,
+    "io.ReadFull": 1,
+    "io.WriteString": 0,
+    "fmt.Fprintf": 0,
+    "fmt.Fprint": 0,
+    "fmt.Fprintln": 0,
+    "fmt.Sscanf": 2,
+    "fmt.Sscan": 1,
+    **{
+        f"{kind}.{name}": -1
+        for kind in ("strings.Builder", "bytes.Buffer")
+        for name in ("Write", "WriteString", "ReadFrom")
+    },
+    "net/url.Values.Set": -1,
+    "net/url.Values.Add": -1,
+    "net/http.Header.Set": -1,
+    "net/http.Header.Add": -1,
+}
+# Only these kinds of objects are changed by writing into them.
+WRITTEN = ("io.", "fmt.F")
+BUFFERS = ("strings.Builder", "bytes.Buffer", "bufio.Writer", "text/tabwriter.Writer")
+WRITERS = ("net/http.ResponseWriter", "github.com/gin-gonic/gin.ResponseWriter")
+WRITER_NAMES = {**dict.fromkeys(WRITERS, "net/http.ResponseWriter")}
+CLEANED = ("path.Clean", "path/filepath.Clean", "path.Join", "path/filepath.Join")
+ENDINGS = frozenset(
+    ("os.Exit", "runtime.Goexit", "builtin.panic")
+    + tuple(f"log.{kind}{form}" for kind in ("Fatal", "Panic") for form in ("", "f", "ln"))
+)
+SWAPPED = {"<=": "<", ">": "<", ">=": "<"}
+
+
+def wants_settings(path):
+    return posixpath.basename(path) == "go.mod"
+
+
+def read(file):
+    """The Code of one file, with a small tree of Go in it until link is called."""
+    parsed = go.parse(file.content)
+    return Code(LANGUAGE, parsed, BROKEN if parsed.broken else None)
+
+
+def world(files, others, made=()):
+    modules = {
+        posixpath.dirname(path): facts
+        for path, facts in others.items()
+        if wants_settings(path)
+    }
+    found = go_types.World(files, modules, made)
+    for function in found.functions:
+        go_types.resolve(found, function)
+    return found
+
+
+def link(files, others, made=()):
+    """Yield (path, Code) for every file. files: {path: go_syntax.File}."""
+    known = world(files, others, made)
+    yield from trees(known)
+
+
+def trees(known):
+    by_path = {}
+    for function in known.functions:
+        by_path.setdefault(function.path, []).append(function)
+    for package in known.packages.values():
+        for source in package.sources:
+            body = _values(known, source)
+            for function in by_path.get(source.path, ()):
+                body.append(Lower(known, function).function())
+            broken = BROKEN if source.file.broken else None
+            yield source.path, Code(LANGUAGE, body, broken)
+
+
+def _values(known, source):
+    """The variables of a package that one file declares."""
+    found = []
+    names = go_types.Names(known, source)
+    lower = Lower(known, None)
+    for node in source.file.values:
+        for value in node.values:
+            names.expression(value)
+        lower.pending = []
+        values = [lower.expression(value) for value in node.values]
+        targets = [Name(node.line, 1, f"{source.package}.{n}") for n in node.names]
+        if len(values) == len(targets):
+            pairs = zip(targets, values, strict=True)
+            found += lower.pending
+            found += [Assign(node.line, 1, t, v, declares=True) for t, v in pairs]
+        elif values:
+            target = Group(node.line, 1, targets)
+            found += lower.pending
+            found.append(Assign(node.line, 1, target, values[0], declares=True))
+    return found
+
+
+def full(kind):
+    """The full name of a type, without pointers."""
+    kind = strip(kind)
+    return kind[1] if kind and kind[0] == "named" else None
+
+
+class Lower:
+    """One function."""
+
+    def __init__(self, known, function):
+        self.world, self.current = known, function
+        self.pending, self.count = [], 0
+        self.page = page(function.node.body or ()) if function else None
+
+    # Names
+
+    @staticmethod
+    def local(name, number):
+        return f"{name}#{number}" if number else name
+
+    def parameter(self, name, number, kind):
+        place = self.current.node.line, 1
+        named = full(kind)
+        value = Typed(*place, Name(*place, named)) if named else None
+        return self.local(name or f"_{number}", number), value
+
+    def parameters(self, shape, signature, start, receiver=None):
+        """Numbers follow the order in which go_types declares the names."""
+        found, number = [], start
+        given = [*shape.parameters]
+        kinds = [*(signature[1] if signature else ())]
+        if receiver:
+            given.insert(0, receiver)
+            kinds.insert(0, self.current.receiver)
+        for index, (name, _) in enumerate(given):
+            kind = kinds[index] if index < len(kinds) else None
+            if name in (None, "_"):
+                found.append((f"_{index}#", self.parameter("", 0, kind)[1]))
+                continue
+            found.append(self.parameter(name, number, kind))
+            number += 1
+        return found, number
+
+    def function(self):
+        function, node = self.current, self.current.node
+        given, number = self.parameters(
+            node.shape, function.signature, 1, node.receiver
+        )
+        self.results = [self.results_of(node.shape, number)]
+        body = self.block(node.body or ())
+        return Function(node.line, 1, function.name, given, body)
+
+    def results_of(self, shape, number):
+        found = []
+        for name, _ in shape.results:
+            if name not in (None, "_"):
+                found.append(self.local(name, number))
+                number += 1
+            elif name == "_":
+                found.append("_")
+        return found
+
+    # Statements
+
+    def block(self, body):
+        found = []
+        for node in body:
+            found += self.statement(node)
+        return found
+
+    def statement(self, node):
+        outer, self.pending = self.pending, []
+        method = getattr(self, "_" + type(node).__name__, None)
+        if method:
+            nodes = method(node)
+        else:
+            nodes = [self.expression(node)]
+            if isinstance(node, go.Call) and self.ends(node):
+                nodes.append(Exit(node.line, 1))
+        nodes = [*self.pending, *nodes]
+        self.pending = outer
+        return nodes
+
+    @staticmethod
+    def ends(node):
+        return isinstance(node.aim, tuple) and node.aim[0] in ENDINGS
+
+    def scoped(self, line, body):
+        return [Block(line, 1, body, scoped=True, always=True)]
+
+    def _Body(self, node):
+        return self.scoped(node.line, self.block(node.body))
+
+    def _Type(self, node):
+        return []
+
+    def _Assign(self, node):
+        place = node.line, 1
+        declares = node.operator == ":="
+        targets = [self.target(target) for target in node.targets]
+        if not node.values:
+            return []
+        values = [self.expression(value) for value in node.values]
+        if node.operator not in ("=", ":="):
+            mark = node.operator[:-1]
+            value = Join(*place, mark, [targets[0], values[0]])
+            if self.plain(node.targets[0].type):
+                return [value]
+            return [Assign(*place, targets[0], value)]
+        return self.assigned(place, targets, values, declares)
+
+    def assigned(self, place, targets, values, declares):
+        if len(targets) == 1 and len(values) == 1:
+            return [Assign(*place, targets[0], values[0], declares=declares)]
+        value = values[0] if len(values) == 1 else Group(*place, values)
+        if len(values) == 1 and not isinstance(value, Call):
+            # value, ok := table[key], the other results are only a yes or no.
+            value = Group(*place, [value, *(Const(*place, True) for _ in targets[1:])])
+        return [Assign(*place, Group(*place, targets), value, declares=declares)]
+
+    def target(self, node):
+        if isinstance(node, go.Ident) and node.name == "_":
+            return Name(node.line, 1, "_")
+        return self.expression(node, plain=False)
+
+    def _Declare(self, node):
+        place = node.line, 1
+        numbers = node.aim if isinstance(node.aim, list) else [0] * len(node.names)
+        targets = [
+            Name(*place, self.local(name, number) if number else "_")
+            for name, number in zip(node.names, numbers, strict=True)
+        ]
+        if node.values:
+            values = [self.expression(value) for value in node.values]
+            return self.assigned(place, targets, values, True)
+        kinds = node.type if isinstance(node.type, list) else [None] * len(targets)
+        found = []
+        for target, kind in zip(targets, kinds, strict=True):
+            named = full(kind)
+            value = Typed(*place, Name(*place, named)) if named else Const(*place, "")
+            found.append(Assign(*place, target, value, declares=True))
+        return found
+
+    def _If(self, node):
+        first = [entry for part in node.first for entry in self.statement(part)]
+        test, before = self.apart(node.test)
+        paths = [self.block(node.body)]
+        if node.orelse:
+            paths.append(self.block(node.orelse))
+        branch = Branch(node.line, 1, [test], paths, complete=bool(node.orelse))
+        return self.scoped(node.line, [*first, *before, branch])
+
+    def apart(self, node):
+        """An expression, and what has to run before it."""
+        outer, self.pending = self.pending, []
+        found = self.expression(node, plain=False) if node is not None else None
+        before, self.pending = self.pending, outer
+        return found, before
+
+    def _For(self, node):
+        first = [entry for part in node.first for entry in self.statement(part)]
+        test, before = self.apart(node.test)
+        body = self.block(node.body)
+        last = [entry for part in node.last for entry in self.statement(part)]
+        if test is not None:
+            leave = Exit(node.line, 1, loop=True)
+            test = Not(node.line, 1, test)
+            body = [*before, Branch(node.line, 1, [test], [[leave]]), *body]
+        loop = Block(node.line, 1, [*body, *last], loop=True, endless=node.test is None)
+        return self.scoped(node.line, [*first, loop])
+
+    def _Range(self, node):
+        place = node.line, 1
+        base = self.expression(node.base)
+        targets = [self.target(target) for target in node.targets]
+        kind = self.world.under(strip(node.base.type))
+        first = []
+        entry = Index(*place, base)
+        if kind and kind[0] == "chan" and targets:
+            first.append(Assign(*place, targets[0], entry, declares=node.declares))
+        elif targets:
+            key = Other(*place, [base]) if kind and kind[0] == "map" else Const(*place, 0)
+            if not (kind and kind[0] in ("map", "list", "basic")):
+                key = Index(*place, base)
+            first.append(Assign(*place, targets[0], key, declares=node.declares))
+            if len(targets) > 1:
+                first.append(Assign(*place, targets[1], entry, declares=node.declares))
+        body = [*first, *self.block(node.body)]
+        return self.scoped(node.line, [Block(*place, body, loop=True)])
+
+    def _Switch(self, node):
+        first = [entry for part in node.first for entry in self.statement(part)]
+        subject, before = self.apart(node.subject)
+        tests, paths, default = [], [], False
+        for values, body in node.cases:
+            if values is None:
+                default = True
+                paths.append((None, self.block(body)))
+                continue
+            found = [self.expression(value, plain=False) for value in values]
+            if subject is not None:
+                found = [
+                    Compare(value.line, 1, ["=="], [subject, item])
+                    for value, item in zip(values, found, strict=True)
+                ]
+            line = values[0].line
+            test = found[0] if len(found) == 1 else Logic(line, 1, "or", found)
+            paths.append((test, self.block(body)))
+        # A switch is a row of ifs. The default is the last else, wherever it stands.
+        rest = next((body for test, body in paths if test is None), [])
+        for test, body in reversed([p for p in paths if p[0] is not None]):
+            branch = Branch(test.line, 1, [test], [body, rest], complete=True)
+            rest = [branch]
+        del tests, default
+        whole = Block(node.line, 1, rest, scoped=True, always=True, leaves=True)
+        return self.scoped(node.line, [*first, *before, whole])
+
+    def _TypeSwitch(self, node):
+        first = [entry for part in node.first for entry in self.statement(part)]
+        subject, before = self.apart(node.subject)
+        paths, default = [], False
+        numbers = node.aim or [None] * len(node.cases)
+        for (shapes, body), number in zip(node.cases, numbers, strict=True):
+            default = default or shapes is None
+            found = []
+            if node.name and number:
+                name = Name(node.line, 1, self.local(node.name, number))
+                found.append(Assign(node.line, 1, name, subject, declares=True))
+            paths.append([*found, *self.block(body)])
+        branch = Branch(node.line, 1, [], paths, complete=default)
+        whole = Block(node.line, 1, [branch], scoped=True, always=True, leaves=True)
+        return self.scoped(node.line, [*first, *before, whole])
+
+    def _Choose(self, node):
+        paths = []
+        for entry, body in node.cases:
+            found = self.statement(entry) if entry is not None else []
+            paths.append([*found, *self.block(body)])
+        branch = Branch(node.line, 1, [], paths, complete=True)
+        return [Block(node.line, 1, [branch], scoped=True, always=True, leaves=True)]
+
+    def _Return(self, node):
+        place = node.line, 1
+        if node.values:
+            values = [self.expression(value) for value in node.values]
+        else:
+            values = [Name(*place, name) for name in self.results[-1]]
+        value = values[0] if len(values) == 1 else Group(*place, values)
+        return [Return(*place, value if values else None)]
+
+    def _Later(self, node):
+        return [self.expression(node.call)]
+
+    def _Jump(self, node):
+        if node.kind == "break":
+            return [Exit(node.line, 1, loop=True)]
+        if node.kind == "continue":
+            return [Exit(node.line, 1, loop=True, again=True)]
+        return []
+
+    def _Send(self, node):
+        channel = self.expression(node.channel, plain=False)
+        return [Assign(node.line, 1, channel, self.expression(node.value))]
+
+    # Expressions
+
+    def plain(self, kind):
+        """Whether a value of this type can hold no text, such as a number."""
+        kind = strip(kind)
+        for _ in range(4):
+            if not kind:
+                return False
+            if kind[0] == "basic":
+                return kind[1] in NUMBERS
+            if kind[0] != "named":
+                return False
+            if kind[1] in PLAIN:
+                return True
+            under = strip(self.world.under(kind))
+            if under == kind:
+                return False
+            kind = under
+        return False
+
+    def expression(self, node, plain=True):
+        if node is None:
+            return None
+        found = getattr(self, "x_" + type(node).__name__)(node)
+        if plain and self.plain(node.type) and not isinstance(found, Const):
+            target = (Target(None, "builtin.number"),)
+            found = Aimed(node.line, 1, Name(node.line, 1, "number"), [found], {}, target)
+        return found
+
+    def x_Text(self, node):
+        return Const(node.line, 1, node.value if node.value is not None else "")
+
+    def x_Number(self, node):
+        return Const(node.line, 1, node.value)
+
+    def x_Ident(self, node):
+        place = node.line, 1
+        aim = node.aim
+        if isinstance(aim, int):
+            return Name(*place, self.local(node.name, aim))
+        if isinstance(aim, Global):
+            return Name(*place, aim.full)
+        if isinstance(aim, tuple) and isinstance(aim[0], Func):
+            return self.referred(node.line, aim, None)
+        if node.name in go_types.CONSTANT:
+            value = {"true": True, "false": False}.get(node.name)
+            return Const(*place, value)
+        if isinstance(aim, tuple) and isinstance(aim[0], str):
+            return Name(*place, aim[0])
+        return Name(*place, node.name)
+
+    def referred(self, line, functions, base):
+        """A function that is used as a value, such as a handler of a route."""
+        targets = tuple(self.aimed(functions))
+        first = functions[0]
+        name = Name(line, 1, f"{first.package}.{first.name}")
+        return Reference(line, 1, name.name, targets, base)
+
+    def aimed(self, aim):
+        for entry in aim:
+            if isinstance(entry, Func):
+                yield Target(entry.path, entry.name, entry.node.line)
+            else:
+                yield Target(None, entry)
+
+    def x_Select(self, node):
+        place = node.line, 1
+        aim = node.aim
+        if isinstance(aim, Global):
+            return Name(*place, aim.full)
+        if node.base.type and node.base.type[0] == "package":
+            if isinstance(aim, tuple) and isinstance(aim[0], Func):
+                return self.referred(node.line, aim, None)
+            return Name(*place, aim[0] if aim else node.name)
+        base = self.expression(node.base, plain=False)
+        if isinstance(aim, tuple) and isinstance(aim[0], Func):
+            return self.referred(node.line, aim, base)
+        attr = Attr(*place, base, node.name)
+        if isinstance(aim, tuple) and aim[0] != "field" and aim[0][:2] != "?.":
+            # What a library object holds has a name of its own, such as the address of
+            # a request, and the rules know it by that name.
+            return Aimed(*place, attr, [], {}, (Target(None, aim[0]),))
+        return attr
+
+    def x_Call(self, node):
+        place = node.line, 1
+        func, aim = node.func, node.aim
+        if aim == "convert":
+            return self.converted(node, place)
+        if not isinstance(aim, tuple) or not aim:
+            args = [self.expression(arg) for arg in node.args]
+            return Call(*place, self.expression(func, plain=False), args)
+        if aim[0] in ("builtin.make", "builtin.new"):
+            return self.made(node, place)
+        if aim[0] == "builtin.append":
+            args = [self.expression(arg) for arg in node.args]
+            return Group(*place, args)
+        if aim[0] == "builtin.copy" and len(node.args) == 2:
+            target, value = (self.expression(arg) for arg in node.args)
+            self.pending.append(Assign(*place, target, value))
+            return Const(*place, 0)
+        base = None
+        if isinstance(func, go.Select) and not (
+            func.base.type and func.base.type[0] in ("package", "type")
+        ):
+            base = self.expression(func.base, plain=False)
+        args = [self.expression(arg) for arg in node.args]
+        targets = tuple(self.aimed(aim))
+        if isinstance(aim[0], Func):
+            if aim[0].owner is not None and base is not None:
+                args.insert(0, base)
+            args = self.gathered(aim[0], args, base is not None, node.spread, place)
+            name = Name(*place, aim[0].name)
+            return Aimed(*place, name, args, {}, targets)
+        full_name = aim[0]
+        name = func.name if isinstance(func, (go.Select, go.Ident)) else ""
+        called = Attr(*place, base, name) if base is not None else Name(*place, full_name)
+        return self.library(node, place, full_name, called, args, base)
+
+    @staticmethod
+    def gathered(function, args, method, spread, place):
+        """The arguments of a last parameter that repeats, as one list."""
+        shape = function.node.shape
+        if not shape.variadic or spread:
+            return args
+        fixed = len(shape.parameters) - 1 + (method and function.owner is not None)
+        return [*args[:fixed], Group(*place, args[fixed:])]
+
+    def made(self, node, place):
+        named = full(node.type)
+        if named:
+            return Typed(*place, Name(*place, named))
+        return Table(*place, []) if node.type and node.type[0] == "map" else Group(*place)
+
+    def converted(self, node, place):
+        value = self.expression(node.args[0]) if node.args else Const(*place, None)
+        named = full(node.type)
+        if named and named not in self.world.types and "." in named:
+            name = Name(*place, named)
+            return Aimed(*place, name, [value], {}, (Target(None, named),))
+        return value
+
+    def library(self, node, place, name, called, args, base):
+        name = self.special(node, name, args)
+        call = Aimed(*place, called, args, {}, (Target(None, name),))
+        position = FILLS.get(name.partition(">")[0])
+        if position is None or position >= len(args):
+            return call
+        kind = node.func.base.type if position < 0 else node.args[position].type
+        if name.startswith(WRITTEN) and full(kind) not in BUFFERS:
+            return call
+        target = base if position < 0 else args[position]
+        while isinstance(target, Aimed) and not target.args and False:
+            target = target.func
+        if not isinstance(target, (Name, Attr, Index)):
+            return call
+        if position < 0 or name.startswith(WRITTEN):
+            added = [a for a in args if a is not target]
+            value = Join(*place, "text", [target, *added])
+            self.pending.append(Assign(*place, target, value))
+            return Const(*place, None)
+        rest = [Const(*place, None) if a is target else a for a in args]
+        call = Aimed(*place, called, rest, {}, (Target(None, name),))
+        self.pending.append(Assign(*place, target, call))
+        return Const(*place, None)
+
+    def special(self, node, name, args):
+        """A more exact name where the rules need to know more than the function."""
+        if name in CLEANED and args:
+            first = args[0]
+            if isinstance(first, Join) and first.items:
+                first = first.items[0]
+            if isinstance(first, Const) and str(first.value or "").startswith("/"):
+                rooted = name.endswith("Clean") or first.value == "/"
+                return f"{name}>rooted" if rooted else name
+        writes = name.startswith(("fmt.Fprint", "io.WriteString", "io.Copy"))
+        if writes and node.args and full(node.args[0].type) in WRITERS:
+            return f"{name}>{self.page or 'net/http.ResponseWriter'}"
+        if name == "net/http.ResponseWriter.Write" and self.page:
+            return f"{name}>{self.page}"
+        if name == "text/template.Template.Execute" and node.args:
+            if full(node.args[0].type) in WRITERS:
+                return f"{name}>{self.page or 'net/http.ResponseWriter'}"
+        if name in ("net/http.Header.Set", "net/http.Header.Add") and node.args:
+            first = node.args[0]
+            if isinstance(first, go.Text) and (first.value or "").lower() == "location":
+                return f"{name}>location"
+        return name
+
+    def x_Index(self, node):
+        if isinstance(node.aim, tuple) and isinstance(node.aim[0], Func):
+            return self.expression(node.base)
+        base = self.expression(node.base, plain=False)
+        key = self.expression(node.keys[0]) if len(node.keys) == 1 else None
+        return Index(node.line, 1, base, key)
+
+    def x_Slice(self, node):
+        base = self.expression(node.base, plain=False)
+        target = (Target(None, "builtin.slice"),)
+        args = [base, *(self.expression(p) for p in node.parts)]
+        return Aimed(node.line, 1, Name(node.line, 1, "slice"), args, {}, target)
+
+    def x_Assert(self, node):
+        return self.expression(node.base, plain=False)
+
+    def x_Unary(self, node):
+        value = self.expression(node.value, plain=False)
+        if node.operator == "!":
+            return Not(node.line, 1, value)
+        if node.operator == "<-":
+            return Index(node.line, 1, value)
+        return value
+
+    def x_Binary(self, node):
+        place, operator = (node.line, 1), node.operator
+        if operator in ("&&", "||"):
+            items = [self.expression(item, plain=False) for item in node.items]
+            return Logic(*place, "and" if operator == "&&" else "or", items)
+        items = [self.expression(item, plain=False) for item in node.items]
+        if operator in ("==", "!=", "<", "<=", ">", ">="):
+            return Compare(*place, [SWAPPED.get(operator, operator)], items)
+        return Join(*place, operator, items)
+
+    def x_Composite(self, node):
+        place = node.line, 1
+        named = full(node.type)
+        under = self.world.under(go_types.Names.library_entry(strip(node.type)))
+        listed = under and under[0] == "list"
+        rows = []
+        fields = [f[0] for f in under[2].fields] if under and under[0] == "struct" else ()
+        for index, (key, value) in enumerate(node.rows):
+            value = self.expression(value)
+            if listed:
+                rows.append(value)
+                continue
+            if key is None and index < len(fields):
+                rows.append((Const(*place, fields[index]), value))
+            elif isinstance(key, go.Ident) and not (under and under[0] == "map"):
+                rows.append((Const(*place, key.name), value))
+            else:
+                found = self.expression(key) if key is not None else Const(*place, index)
+                rows.append((found, value))
+        if listed:
+            return Group(*place, rows)
+        table = Table(*place, rows)
+        if named and named not in self.world.types:
+            name = Name(*place, named)
+            return Aimed(*place, name, [table], {}, (Target(None, named + "{}"),))
+        return Typed(*place, Name(*place, named), table) if named else table
+
+    def x_Closure(self, node):
+        start = node.aim[0] if node.aim else 1
+        given, number = self.parameters(node.shape, node.type, start)
+        self.results.append(self.results_of(node.shape, number))
+        outer, self.pending = self.pending, []
+        body = self.block(node.body)
+        self.pending = outer
+        self.results.pop()
+        return Function(node.line, 1, None, given, body)
+
+    def x_shape(self, node):
+        return Other(node.line, 1)
+
+    x_ListOf = x_MapOf = x_ChanOf = x_FuncOf = x_StructOf = x_InterfaceOf = x_shape
+
+
+class Reference(Name):
+    """A function of the project used as a value. base: the object of a method."""
+
+    __slots__ = ("base", "targets")
+
+    def __init__(self, line, column, name, targets, base):
+        super().__init__(line, column, name)
+        self.targets, self.base = targets, base
+
+
+def page(body):
+    """What a function says about the content that it writes: "plain", "html" or None."""
+    said = set()
+    waiting = [*body]
+    while waiting:
+        node = waiting.pop()
+        if isinstance(node, (list, tuple)):
+            waiting += node
+        elif isinstance(node, go.Node):
+            if isinstance(node, go.Call) and len(node.args) == 2:
+                first, second = node.args
+                named = isinstance(first, go.Text) and isinstance(node.func, go.Select)
+                if named and node.func.name in ("Set", "Add"):
+                    if (first.value or "").lower() == "content-type":
+                        text = second.value if isinstance(second, go.Text) else ""
+                        said.add("html" if "html" in (text or "") else "plain")
+            waiting += [
+                getattr(node, name) for name in SLOTS.get(type(node), ()) if name
+            ]
+    return "html" if "html" in said else "plain" if said else None
+
+
+SLOTS = {
+    kind: tuple(n for n in kind.__slots__ if n not in ("line", "aim", "type"))
+    for kind in vars(go).values()
+    if isinstance(kind, type) and issubclass(kind, go.Node) and kind is not go.Node
+}
