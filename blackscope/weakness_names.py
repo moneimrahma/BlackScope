@@ -32,11 +32,11 @@ NAME = "names"
 SETTINGS = ("tsconfig.json", "jsconfig.json", "package.json")
 ENDINGS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
 MAX_HOPS = 20
+MAX_NAME = 1000
 MAX_ALIASES = 200
 # Comments and commas at the end, which JSON does not have but tsconfig files do.
-LOOSE = re.compile(
-    r'("(?:[^"\\]|\\.)*+")|//[^\n]*|/\*(?:[^*]|\*(?!/))*+\*/|,(?=\s*[}\]])'
-)
+COMMENTS = re.compile(r'("(?:[^"\\]|\\.)*+"?)|//[^\n]*|/\*(?:[^*]|\*(?!/))*+(?:\*/|\Z)')
+COMMAS = re.compile(r'("(?:[^"\\]|\\.)*+"?)|,(?=\s*[}\]])')
 
 
 @dataclass(slots=True, frozen=True)
@@ -94,7 +94,10 @@ def read(file):
 
 def _settings(file):
     try:
-        data = json.loads(LOOSE.sub(lambda m: m[1] or "", file.text()))
+        text = file.text()
+        for extra in (COMMENTS, COMMAS):
+            text = extra.sub(lambda m: m[1] or " ", text)
+        data = json.loads(text)
     except (ValueError, RecursionError):
         return None
     if not isinstance(data, dict):
@@ -230,6 +233,7 @@ def _common(found, target, value, module):
     if not whole and not part:
         return False
     if whole and module is not None:
+        found.whole = True
         found.passed.append(module)
         found.exported.setdefault("default", ("default", module))
         return True
@@ -266,13 +270,15 @@ class Names:
 
     def __init__(self, facts):
         self.modules = {p: f for p, f in facts.items() if isinstance(f, Module)}
-        self.settings, self.packages = {}, {}
+        self.settings, self.packages, left = {}, {}, MAX_ALIASES
         for path, found in facts.items():
             if isinstance(found, Settings):
                 folder = posixpath.dirname(path)
                 if found.package:
                     self.packages.setdefault(found.package, folder)
-                else:
+                elif left >= len(found.aliases):
+                    # For the whole project, as each import looks at all of them.
+                    left -= len(found.aliases)
                     self.settings.setdefault(folder, found)
         self.found = {}
 
@@ -282,10 +288,22 @@ class Names:
         None means that the file neither defines nor imports it: a parameter, a local
         name of a function, or a name that the language has by itself.
         """
+        if len(name) > MAX_NAME:
+            return None
         key = path, name
         if key not in self.found:
+            self.asked = set()
             self.found[key] = self._resolve(path, name, 0)
         return self.found[key]
+
+    def _again(self, hops, *question):
+        """Whether this was asked before on the way of one name. Then it found nothing."""
+        if not hops:
+            self.asked = set()
+        if question in self.asked:
+            return True
+        self.asked.add(question)
+        return False
 
     def _resolve(self, path, name, hops):
         module = self.modules.get(path)
@@ -314,7 +332,9 @@ class Names:
 
     def member(self, path, source, name, hops=0):
         """A name of a module, as the file at path would import it."""
-        if hops > MAX_HOPS:
+        if hops > MAX_HOPS or len(source) + len(name) > MAX_NAME:
+            return None
+        if self._again(hops, path, source, name):
             return None
         module = self.modules.get(path)
         if module is not None and module.language == PYTHON:
@@ -352,8 +372,6 @@ class Names:
         if first == "default":
             # require() gives the whole module, and so does a default of CommonJS.
             return self.exported(path, rest, hops + 1) if rest else Target(path, "", 1)
-        if first in module.defined:
-            return self._own(path, module, name)
         return None
 
     def _python(self, path, source, name, hops):
@@ -374,6 +392,8 @@ class Names:
 
     def locate(self, path, source):
         """The file of a module as the file at path names it, or None."""
+        if len(source) > MAX_NAME:
+            return None
         key = path, source, None
         if key not in self.found:
             module = self.modules.get(path)

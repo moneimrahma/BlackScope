@@ -9,7 +9,8 @@ A detector is a module with a name in weakness_registry and these parts:
 
 read sees one File and nothing else. Its facts are plain data that pickle can copy:
 strings, numbers, tuples, lists, dicts and dataclasses. connect sees the Project after
-every file was read. Neither opens a file, contacts anything or runs anything, and both
+every file was read. If a file was only partly understood, the facts have an attribute
+problem with one of PROBLEMS, or connect calls project.partial. Neither opens a file, contacts anything or runs anything, and both
 need time in proportion to what they get. All content is untrusted data.
 
 A Weakness says what BlackScope saw, in BlackScope's own words. Text from the scanned
@@ -29,7 +30,14 @@ FACTS = (
     "read-only",
     "development-only",
     "browser-only",
+    "malicious",
+    "advisory-critical",
+    "advisory-high",
+    "advisory-moderate",
+    "advisory-low",
 )
+# Reasons for a file that was read in part, besides those of crypto_analysis.
+PROBLEMS = ("unsupported-lock-file", "no-lock-file")
 MAX_STEPS = 12
 MAX_SUBJECT = 120
 # rule: (title, CWE numbers)
@@ -46,6 +54,7 @@ RULES = {
         (502,),
     ),
     "missing-sign-in-check": ("No sign-in check was seen", (306, 862)),
+    "missing-role-check": ("No check of the needed role was seen", (862, 863, 269)),
     "missing-owner-check": ("A record is not tied to the signed-in user", (639,)),
     "unverified-token-or-webhook": (
         "A token or webhook is accepted without checking its signature",
