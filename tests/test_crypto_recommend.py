@@ -18,6 +18,11 @@ from blackscope import (
     cli,
     crypto_brief,
     crypto_catalog,
+    crypto_flow,
+    crypto_go,
+    crypto_java,
+    crypto_javascript,
+    crypto_python,
     crypto_recommend,
     crypto_report,
     crypto_scan,
@@ -586,6 +591,23 @@ class Guide(unittest.TestCase):
         self.assertIn(f"Checked on {crypto_recommend.CHECKED}", self.page)
         for order in sorted({rule.order for rule in RULES.values()}):
             self.assertIn(f"\n| {order} | ", self.page)
+
+    def test_the_guide_names_every_file_ending_with_rules(self):
+        listed = {}
+        for name, files in re.findall(r"^\| (\w+) \| (`\..*) \|$", self.page, re.M):
+            listed[name] = set(re.findall(r"`(\.\w+)`", files))
+        typed = set(crypto_javascript.TYPED)
+        self.assertEqual(
+            listed,
+            {
+                "Python": set(crypto_python.SUFFIXES),
+                "JavaScript": set(crypto_javascript.SUFFIXES) - typed,
+                "TypeScript": typed,
+                "Go": set(crypto_go.SUFFIXES),
+                "Java": set(crypto_java.SUFFIXES),
+            },
+        )
+        self.assertIn(crypto_flow.ANY_OBJECT, " ".join(self.page.split()))
 
     def test_every_command_file_and_field_of_the_guide_is_real(self):
         home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()

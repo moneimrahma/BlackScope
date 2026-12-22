@@ -7,6 +7,18 @@ recommends changes in order. It is offline, changes nothing and never runs the c
 It looks for **cryptography only**. It does not look for other weaknesses, such as
 missing access checks or injection.
 
+It has rules for these files:
+
+| What | Files |
+| --- | --- |
+| Python | `.py`, `.pyw`, `.pyi`, and scripts without an ending that start with a Python line |
+| JavaScript | `.js`, `.mjs`, `.cjs`, `.jsx` |
+| TypeScript | `.ts`, `.mts`, `.cts`, `.tsx` |
+| Go | `.go` |
+| Java | `.java` |
+| Settings | nginx, Apache, OpenSSL and OpenSSH |
+| Other | Certificates, keys and lists of packages |
+
 ## Run it
 
 ```sh
@@ -55,6 +67,12 @@ report. They are not findings and need no replacement because of quantum compute
 `signature`, `certificate` or `unknown`. `note` adds what the class cannot say, for
 example that a classical group may be a fallback for older clients beside a hybrid.
 Results in test code have `test_code` set to true.
+
+One `note` needs a person: "This is a possible value. The file does not show which object is
+used, so it may belong to another object of the same class." For example, your code goes
+through a list of two keys, one with 1024 bits and one with 4096, and uses only the second.
+BlackScope cannot tell which one is used at this place, so it reports the weak one. This can
+be a false alarm. Look up which one is used there before you change anything.
 
 The number of `findings` counts the first two classes only. `hints` are never findings.
 They point to places worth a look where no algorithm or no use is visible: a listed
@@ -134,8 +152,9 @@ there are too many results for one file, `findings_left_out` says how many are m
 
 ## What is not found
 
-- Code in other languages than Python, Go and Java. This version has no rules for them yet.
-  Such files are counted as `unsupported-language`, or as `not-code-or-settings`.
+- Code in other languages than Python, JavaScript, TypeScript, Go and Java. This version has
+  no rules for them, and also none for `.vue` and `.svelte` files. Such files are counted as
+  `unsupported-language`, or as `not-code-or-settings`.
 - Servers other than nginx, Apache, OpenSSL and OpenSSH, and settings kept by a cloud
   service. Files with certificates, keys and lists of packages are read as well. The
   content of key stores such as `.p12` and `.jks` is not.
@@ -153,6 +172,33 @@ there are too many results for one file, `findings_left_out` says how many are m
 
 No result means that nothing known was seen in the files that were examined. It is not a
 statement about the whole system.
+
+### When a value is read wrongly
+
+BlackScope does not run your code. It reads each file and works out which value, such as a
+key size, arrives at which place. These cases are known to go wrong.
+
+A weak value **can be missed**, or a stronger one named in its place, when:
+
+- a function gets the same object twice, under two names. It changes the object through one
+  name and reads it through the other.
+- one entry of a list is replaced, as in `sizes[0] = 1024`.
+- a loop replaces an object with a copy of itself, and the copy is then changed through a
+  second name.
+
+A weak value **can be reported although it is not used** when:
+
+- a loop goes through a list of objects. The values of all of them count, also of those that
+  the loop skips.
+- a value passes through a chain of several functions and objects before it is used. An
+  earlier setting can be reported, even if your code replaced it at the start of the chain.
+- a value is shared by the whole file. A function sets it and then calls another function
+  that sets it again. The earlier value can be reported.
+- a JavaScript class adds its own defaults to the options it gets, as in
+  `this.o = { bits: 2048, ...o }`. The values of several objects of that class can be mixed.
+
+The note about a possible value is there in some of these cases, not in all. If your code
+does one of these things with key sizes or algorithms, check those places by hand.
 
 ## What the recommendations rest on
 
