@@ -494,6 +494,88 @@ class Checks(Go):
             more="func Use(t *testing.T) {}",
         )
 
+    def test_a_part_of_the_address_holds_no_slash(self):
+        files = {
+            "main.go": """
+                package main
+
+                import (
+                	"os"
+
+                	"github.com/gin-gonic/gin"
+                )
+
+                func part(c *gin.Context) {
+                	os.ReadFile("notes/" + c.Param("name") + ".txt")
+                	os.RemoveAll("drafts/" + c.Param("name"))
+                }
+
+                func rest(c *gin.Context) {
+                	os.ReadFile("files/" + c.Param("rest"))
+                }
+
+                func main() {
+                	r := gin.Default()
+                	r.GET("/notes/:name", part)
+                	r.GET("/files/*rest", rest)
+                	r.Run()
+                }
+            """
+        }
+        rule = "path-traversal", "found", "main.go"
+        self.check(files, (*rule, "RemoveAll"), (*rule, '"files/"'))
+        files["main.go"] = files["main.go"].replace(
+            "r := gin.Default()", "r := gin.Default(); r.UseRawPath = true"
+        )
+        self.check(
+            files, (*rule, "RemoveAll"), (*rule, '"files/"'), (*rule, '"notes/"')
+        )
+
+    def test_a_pattern_that_takes_signs_away(self):
+        more = """
+            var others = regexp.MustCompile(`[^\\w.\\-]+`)
+            var db *sql.DB
+        """
+        body = """
+            name := others.ReplaceAllString(r.FormValue("sort"), "")
+            db.Query("SELECT * FROM colours ORDER BY " + name)
+        """
+        imports, more = "database/sql regexp", textwrap.dedent(more)
+        self.handler(body, imports=imports, more=more)
+        self.handler(
+            body,
+            ("sql-injection", "found", "ORDER BY"),
+            imports=imports,
+            more=more.replace("[^", "[^'"),
+        )
+
+    def test_a_function_that_takes_a_record_or_its_name(self):
+        more = """
+            type Shelf struct{ Name string }
+
+            var db *sql.DB
+
+            func find(one any) *Shelf {
+            	switch found := one.(type) {
+            	case *Shelf:
+            		return found
+            	case string:
+            		shelf := &Shelf{}
+            		db.QueryRow("SELECT name FROM shelf WHERE id = $1", found).Scan(&shelf.Name)
+            		return shelf
+            	}
+            	return nil
+            }
+        """
+        self.handler(
+            """
+            shelf := find(r.FormValue("shelf"))
+            db.Query("SELECT * FROM " + shelf.Name)
+            """,
+            imports="database/sql",
+            more=textwrap.dedent(more),
+        )
+
 
 class Settings(Go):
     def test_cookies_and_origins(self):
@@ -826,6 +908,131 @@ class Access(Go):
         self.routes(
             'r.Get("/export/{id}", app.anyInvoice)',
             ("missing-sign-in-check", "check", '"/export/{id}"'),
+        )
+
+    def test_who_shows_a_token_and_whose_records_these_are(self):
+        files = {
+            "main.go": """
+                package main
+
+                import (
+                	"database/sql"
+                	"net/http"
+
+                	"github.com/gin-gonic/gin"
+                )
+
+                var db *sql.DB
+
+                type Album struct{ ID, Title, OwnerID string }
+
+                func memberOf(shown string) (id string) {
+                	db.QueryRow("SELECT member FROM keys WHERE key = ?", shown).Scan(&id)
+                	return
+                }
+
+                func password(c *gin.Context) {
+                	id := memberOf(c.GetHeader("Authorization"))
+                	if id == "" {
+                		c.JSON(http.StatusUnauthorized, nil)
+                		return
+                	}
+                	db.Exec("UPDATE members SET password = ? WHERE id = ?", c.PostForm("new"), id)
+                }
+
+                func drop(c *gin.Context) {
+                	id := memberOf(c.GetHeader("Authorization"))
+                	if id == "" {
+                		c.JSON(http.StatusUnauthorized, nil)
+                		return
+                	}
+                	album := Album{ID: c.Param("id")}
+                	LOOK
+                	db.Exec("DELETE FROM albums WHERE id = ?", album.ID)
+                }
+
+                func main() {
+                	r := gin.Default()
+                	r.POST("/password", password)
+                	r.DELETE("/albums/:id", drop)
+                	r.Run()
+                }
+            """
+        }
+        look = (
+            "row := db.QueryRow("
+            '"SELECT title FROM albums WHERE id = ? AND owner_id = ?", album.ID, id); '
+            "if row.Scan(&album.Title) != nil { return }"
+        )
+        text = files["main.go"]
+        files["main.go"] = text.replace("LOOK", look)
+        self.check(files)
+        files["main.go"] = text.replace("LOOK", "")
+        self.check(files, ("missing-owner-check", "found", "main.go", "DELETE FROM"))
+
+    def test_a_helper_that_asks_for_a_role(self):
+        files = {
+            "main.go": """
+                package main
+
+                import (
+                	"github.com/gin-contrib/sessions"
+                	"github.com/gin-gonic/gin"
+                	"gorm.io/gorm"
+                )
+
+                var db *gorm.DB
+
+                type Order struct {
+                	ID     int
+                	UserID int
+                }
+
+                func ask(c *gin.Context, least int) {
+                	role := sessions.Default(c).Get("role")
+                	if role == nil {
+                		c.Abort()
+                		return
+                	}
+                	if role.(int) < least {
+                		c.Abort()
+                		return
+                	}
+                	c.Set("id", sessions.Default(c).Get("id"))
+                }
+
+                func AdminAuth() gin.HandlerFunc {
+                	return func(c *gin.Context) { ask(c, 10) }
+                }
+
+                func UserAuth() gin.HandlerFunc {
+                	return func(c *gin.Context) { ask(c, 1) }
+                }
+
+                func remove(c *gin.Context) {
+                	db.Where("id = ?", c.Param("id")).Delete(&Order{})
+                }
+
+                func mine(c *gin.Context) {
+                	var orders []Order
+                	db.Where("user_id = ?", c.GetInt("id")).Find(&orders)
+                	c.JSON(200, orders)
+                }
+
+                func main() {
+                	r := gin.Default()
+                	r.DELETE("/orders/:id", AdminAuth(), remove)
+                	r.GET("/orders/mine", UserAuth(), mine)
+                	r.Run()
+                }
+            """
+        }
+        self.check(files)
+        files["main.go"] = files["main.go"].replace(
+            '"/orders/:id", AdminAuth()', '"/orders/:id", UserAuth()'
+        )
+        self.check(
+            files, ("missing-owner-check", "found", "main.go", "Delete(&Order{})")
         )
 
 

@@ -627,15 +627,15 @@ class Body:
         name = getattr(func, "name", "")
         if name.startswith("Abort") and self.function:
             # A middleware that says what it checks and stops some requests.
-            hints = tokens(self.function.name)
+            asked = self.tests[-1][1] if self.tests else set()
+            hints = tokens(self.function.name) | asked & (ROLES | WEAK)
             if hints & (CHECKS | ROLES | WEAK) and not hints & {
                 "csrf",
                 "cors",
                 "limit",
             }:
                 self.seen.signed = True
-                asked = self.tests[-1][1] if self.tests else set()
-                self.seen.role = self.seen.role or bool(ROLES & (hints | asked))
+                self.seen.role = self.seen.role or bool(ROLES & hints)
                 self.seen.guards.append(self.place(node))
         if not isinstance(aim, tuple) or not aim:
             if name and CHECKS & tokens(name) and aim != "convert":
