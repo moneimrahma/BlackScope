@@ -1684,7 +1684,7 @@ PACKS_BASE = r"""from abc import ABC, abstractmethod
 class PacksBase(ABC):
     @abstractmethod
     def get_path(self, name: str) -> str:
-        """Where the pack of this name is kept."""
+        raise NotImplementedError
 """
 PACKS = r"""from pathlib import Path
 from tempfile import TemporaryDirectory
