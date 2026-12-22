@@ -2,13 +2,13 @@
 
 from .weakness_rules import (
     ANY,
-    COMMAND,
     FOLDER,
     HOST,
     START,
     TAGS,
     TEXT,
     WHOLE,
+    WORDED,
     Clean,
     Guard,
     Sink,
@@ -232,7 +232,7 @@ CONNECTIONS = {
 }
 SINKS = {
     **{
-        f"*.{n}": sql("sql." + n, *(0, "sql", "query", "statement"), part=COMMAND)
+        f"*.{n}": sql("sql." + n, *(0, "sql", "query", "statement"), part=WORDED)
         for n in EXECUTES
     },
     **{
