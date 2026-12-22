@@ -599,7 +599,7 @@ def both():
 
 ROUND = """import os
 import re
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit, urlunsplit
 
 import requests
 from flask import Flask, redirect, request
@@ -712,6 +712,17 @@ def begins():
         requests.get(url)  # problem
     if url.startswith("https://files.shop.example/"):
         requests.get(url)  # fine
+    if url.startswith("//"):
+        return redirect(url)  # problem
+    if url.startswith("//files.shop.example"):
+        return redirect(url)  # problem
+    if url.startswith("//files.shop.example/"):
+        return redirect(url)  # fine
+    parts = list(urlsplit(url))
+    parts[0] = parts[1] = ""
+    if url:
+        requests.get(urlunsplit(parts))  # fine
+    return redirect(urlunsplit(parts))  # problem
 
 
 LAST = re.compile(r"[a-z]+$")
