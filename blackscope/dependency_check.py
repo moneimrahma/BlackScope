@@ -38,6 +38,7 @@ NO_DATA = "no-advisory-data"
 NOT_READ = "package-not-compared"
 # For all lock files of a project. Fifty real ones together have about 34,000.
 MOST_PACKAGES = 500_000
+MOST_VALUES = 1_500_000  # in all pom.xml files
 MOST_IDS = 5
 
 # What an attacker can do, by weakness number. The first one that fits is named.
@@ -107,6 +108,7 @@ TOOLS = {
     "gradle.lockfile": "gradle",
     "buildscript-gradle.lockfile": "gradle",
     "lockfile.json": "maven",
+    "pom.xml": "maven",
 }
 # npm puts this empty package in the place of a malicious one that it removed.
 HOLDING = re.compile(r"0\.0\.1-security(?:\.[0-9]+)?")
@@ -138,6 +140,9 @@ PATCHED = (
 )
 DISAGREE = "The advisory databases disagree about this version. Is it affected?"
 FOREIGN = "This package came from another address and not from the package index. Is it the same code as this version there?"
+PROFILE = (
+    "Only a profile in pom.xml asks for this package. Do you build with that profile?"
+)
 GUESSED = "Is this version part of the program? go list -m all shows it."
 NOT_COMPARED = "The advisory gives its versions in a form that Go cannot compare. Is this one affected?"
 
@@ -177,6 +182,32 @@ class Held:
         return plain(zlib.decompress(self.data))
 
 
+@dataclass(slots=True)
+class HeldPom:
+    """A Pom kept small, for the same reason."""
+
+    data: bytes
+    count: int
+    live: frozenset
+    development: frozenset = frozenset()
+
+    def pom(self):
+        return pickle.loads(zlib.decompress(self.data))  # noqa: S301
+
+
+def _poms(project, facts):
+    """The pom.xml files up to the limit, the small ones first."""
+    held = {path: fact for path, fact in facts.items() if isinstance(fact, HeldPom)}
+    result, count = {}, 0
+    for path, fact in sorted(held.items(), key=lambda pair: (pair[1].count, pair[0])):
+        count += fact.count
+        if count > MOST_VALUES:
+            project.partial(path, COMPLEX)
+        else:
+            result[path] = fact.pom()
+    return result
+
+
 def _held(lock):
     return Held(
         zlib.compress(pickle.dumps(lock), 1),
@@ -211,6 +242,9 @@ def read(file):
     else:
         text = content.removeprefix(b"\xef\xbb\xbf").decode("utf-8", "replace")
     found = locks.read(file.path, text.replace("\r\n", "\n"))
+    if isinstance(found, locks.Pom):
+        data = zlib.compress(pickle.dumps(found), 1)
+        return HeldPom(data, found.count, frozenset(found.live))
     return _held(found) if isinstance(found, locks.Lock) else found
 
 
@@ -273,6 +307,8 @@ def _question(package, hits):
         return PATCHED
     if package.foreign:
         return FOREIGN
+    if package.optional:
+        return PROFILE
     if package.guess:
         return GUESSED
     if any(doubt is None for _, _, doubt in hits):
@@ -397,9 +433,13 @@ def _compared(path, lock, known):
 def connect(project):
     facts = project.facts(NAME)
     files = {path: held for path, held in facts.items() if isinstance(held, Held)}
-    for path in _without_lock(facts, files):
-        project.partial(path, NO_LOCK)
+    missing = {*_without_lock(facts, files)}
     manifests = _manifests(facts, files)
+    for path, lock in locks.maven_project(_poms(project, facts)):
+        if lock is None:
+            project.partial(path, COMPLEX)
+        elif path in missing and lock.packages:
+            files[path] = _held(lock)
     files = _few(project, files)
     known = _advisories(files)
     for path, held in files.items():
@@ -418,3 +458,6 @@ def connect(project):
             yield from _compared(path, lock, known)
         except TooMuch:
             project.partial(path, COMPLEX)
+    # The first reason counts, so one that says more came before.
+    for path in sorted(missing):
+        project.partial(path, NO_LOCK)
