@@ -881,6 +881,10 @@ class Flow(weakness_flow.Flow):
             return CHECKED
         return found
 
+    def doubts(self, target, rules, kind):
+        """Here tested() and settle() say which helpers leave a question."""
+        return None
+
     def is_plain(self, unit, value):
         """Whether the method itself makes this path plain. This is known from the
         start, and what the path holds only later."""
