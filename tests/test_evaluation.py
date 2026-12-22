@@ -94,7 +94,10 @@ def publish(scenario, label, result):
             json.dumps(report),
         ],
         "markdown": ["\n".join(markdown)],
-        "terminal": ["Done"],
+        "terminal": [
+            "\n".join(f"  {n:>5}  {k.title()}" for k, n in counts.items()),
+            *(f"{r['id']}  {r['state']}, reported as low\n" for r in rows * 2),
+        ],
         "sarif": [json.dumps({"runs": [{"results": results}]})],
     }
 
@@ -403,6 +406,13 @@ class Scorer(unittest.TestCase):
             surface[0] = re.sub(old, new, surface[0])
             return results
 
+        def terminal(old, new):
+            results = copy.deepcopy(self.results)
+            surface = results["scenarios"]["small"]["surfaces"]["terminal"]
+            row = next(n for n, text in enumerate(surface) if old in text)
+            surface[row] = surface[row].replace(old, new)
+            return results
+
         def closed(report):
             for run in report["runs"]:
                 for row in run["results"]:
@@ -436,6 +446,8 @@ class Scorer(unittest.TestCase):
             ({7}, changed("json", nobody)),
             ({8}, uncounted()),
             ({4, 9}, changed("json", items(description="[redacted:test]"))),
+            ({10}, terminal("  confirmed,", "  closed,")),
+            ({10}, terminal("1  Confirmed", "0  Confirmed")),
         )
         for wrong, results in ((set(), self.results), *cases):
             found = score.score(self.inputs, self.labels, results)["tasks"]["outputs"]
@@ -452,6 +464,7 @@ class Scorer(unittest.TestCase):
             ("json", '"state": "external-report"'),
             ("markdown", "- State: external-report"),
             ("sarif", '"blackscope/state": "external-report"'),
+            ("terminal", "  external-report,"),
         ):
             results = copy.deepcopy(self.results)
             new = old.replace("external-report", "closed")
@@ -637,7 +650,7 @@ class Adapter(unittest.TestCase):
             }
         )
         self.assertEqual(found["errors"], [])
-        self.assertEqual(found["unlabeled_claims"], {"pass": 1})
+        self.assertEqual(found["unlabeled"], {"pass": 1, "possible_secret": 2})
         result = found["scenarios"]["one"]
         items = result["items"]
         self.assertEqual(

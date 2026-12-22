@@ -18,7 +18,7 @@ from hashlib import sha256
 from itertools import combinations, product
 from pathlib import Path
 
-from evaluation.cases import listed, prepare, scenarios
+from evaluation.cases import PROBLEMS, listed, prepare, scenarios
 
 ADAPTER = 2
 OBSERVER = Path(__file__).with_name("observe.py").absolute()
@@ -199,15 +199,16 @@ def described(session, scenario, errors):
         item = records[record]
         here = [row for row in item["occurrences"] if row["sequence"] == sequence][nth]
         claims = {plain(claim) for claim, made in here["claims"].items() if made}
-        others.update(claims - CLAIMS)
+        problems = {
+            plain(check).replace("reference_digest_conflict", "digest_conflict")
+            for check in item["checks"]
+        }
+        others.update(claims - CLAIMS | problems - set(PROBLEMS))
         items[name] = {
             "record": record,
             "state": plain(item["state"]),
             "severity": here["severity"],
-            "problems": sorted(
-                plain(check).replace("reference_digest_conflict", "digest_conflict")
-                for check in item["checks"]
-            ),
+            "problems": sorted(problems & set(PROBLEMS)),
             "claims": sorted(claims & CLAIMS),
         }
     members = {}
@@ -343,7 +344,7 @@ def evaluate(path, target="blackscope"):
             "peak_memory_bytes": used.ru_maxrss * 1024,
         },
         "errors": errors,
-        "unlabeled_claims": dict(others),
+        "unlabeled": dict(others),
         "scenarios": results,
     }
 

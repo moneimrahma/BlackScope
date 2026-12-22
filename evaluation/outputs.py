@@ -9,6 +9,10 @@ from evaluation.cases import STATES, entries, expand, references
 
 REPORT = "blackscope-findings-report/1"
 HEADING = re.compile(r"(?m)^### (\S+): .*\n\n- State: ([a-z-]+)")
+LISTED = re.compile(  # Earlier versions print the severity in a column.
+    r"(?m)^(\S+)  ([a-z-]+)(?:, reported as | +(?:critical|high|medium|low|info))"
+)
+COUNTED = re.compile(r"(?m)^ +([0-9]+)  [A-Z]")
 TOTAL = re.compile(r"(?m)^\| [^|\n]+ \| ([0-9]+) \|$")
 MARK = re.compile(r"\[redacted[^\]]*\]")
 FIELDS = ("title", "description", "remediation")
@@ -23,6 +27,7 @@ CHECKS = (
     "steps in the history with who, why and evidence",
     "fields that held a secret included in the redaction counts",
     "fields with a secret that keep some of their other words",
+    "terminal: summary counts and state of every item",
 )
 
 
@@ -67,6 +72,12 @@ def plain(counts):
     return {key.replace("-", "_"): number for key, number in counts.items() if number}
 
 
+def numbered(found):
+    """Name the counts of a summary that lists every state in order."""
+    whole = len(found) == len(STATES)
+    return plain(dict(zip(STATES, map(int, found), strict=True))) if whole else {}
+
+
 def json_states(export):
     states = {item["id"]: item["state"].replace("-", "_") for item in export["items"]}
     return plain(export["summary"]["counts"]), states
@@ -76,12 +87,19 @@ def markdown_states(result):
     """Read the summary table and the state line under every item heading."""
     text = "\n".join(result["surfaces"]["markdown"])
     table = text.partition("\n## Summary\n")[2].partition("\n## ")[0]
-    numbers = [int(number) for number in TOTAL.findall(table)]
-    if len(numbers) != len(STATES):
-        numbers = []
+    totals = numbered(TOTAL.findall(table))
     found = [(name, state.replace("-", "_")) for name, state in HEADING.findall(text)]
     states = dict(found) if len(dict(found)) == len(found) else {}
-    return plain(dict(zip(STATES, numbers, strict=False))), states
+    return totals, states
+
+
+def terminal_states(result):
+    """Read the counts in status and the states that list and show both give."""
+    text = "\n".join(result["surfaces"]["terminal"])
+    states = {}
+    for name, state in LISTED.findall(text):
+        states.setdefault(name, []).append(state.replace("-", "_"))
+    return numbered(COUNTED.findall(text)), states
 
 
 def sarif_states(result):
@@ -99,6 +117,7 @@ def acted(result):
     """Give the state counts that each kind of export shows."""
     export = json_export(result)
     totals, states = markdown_states(result)
+    printed, seen = terminal_states(result)
     return [
         plain(result["summary"]),
         *json_states(export)[:1],
@@ -106,6 +125,8 @@ def acted(result):
         totals,
         plain(Counter(states.values())),
         plain(Counter(sarif_states(result).values())),
+        printed,
+        *(Counter(row) for row in zip(*seen.values(), strict=False)),
     ]
 
 
@@ -168,6 +189,8 @@ def examine(label, scenario, raw, result, first, reached):
     tally(CHECKS[1], states == expected)
     tally(CHECKS[2], (totals, listed) == (supported, expected))
     tally(CHECKS[3], sarif_states(result) == expected)
+    twice = {record: [state] * 2 for record, state in expected.items()}
+    tally(CHECKS[10], terminal_states(result) == (supported, twice))
 
     given = dict(zip(references(scenario), entries(scenario), strict=True))
     written = dict(zip(references(raw), entries(raw), strict=True))

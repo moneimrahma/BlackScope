@@ -76,6 +76,15 @@ def exported(record, items, form):
     )
 
 
+def spoken(command, answer, items):
+    """Give the lines that list, show and status print for people."""
+    if command == "status":
+        states = [item["state"] for item in items]
+        return "\n".join(f"  {states.count(s):>5}  {s.title()}" for s in STATES)
+    shown = items if command == "list" else [answer]
+    return "\n".join(f"{i['id']}  {i['state']}, reported as low" for i in shown)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("words", nargs="+")
@@ -113,7 +122,7 @@ def main():
                 {
                     "id": name,
                     "state": "external-report",
-                    "checks": [] if evidence else ["no-evidence"],
+                    "checks": ["possible-secret"] if evidence else ["no-evidence"],
                     "occurrences": [],
                     "severity": severity,
                     "conflicts": [],
@@ -150,7 +159,10 @@ def main():
         item["history"].append(entry | {"to": after})
         answer = {"to": after}
     path.write_text(json.dumps(state))
-    print(json.dumps(answer))
+    if not args.json and command in ("list", "show", "status"):
+        print(spoken(command, answer, list(items.values())))
+    else:
+        print(json.dumps(answer))
 
 
 if __name__ == "__main__":
