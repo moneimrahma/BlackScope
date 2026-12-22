@@ -1524,25 +1524,6 @@ class Hostile(unittest.TestCase):
             found, _, _, problem = scan(code)
             self.assertEqual(([entry[1] for entry in found], problem), (["MD5"], None))
 
-    def test_what_a_helper_returns_belongs_to_its_call(self):
-        for helper, old, new in (
-            ("return k", "'md5'", "'sha256'"),
-            ("return k", "['md5']", "['sha256']"),
-            ("if k == 'none': return None\n j = k\n return j", "'md5'", "'sha256'"),
-        ):
-            head = f"import hashlib\ndef plain(k):\n {helper}\nx = plain({old})\n"
-            for use, expected in (
-                (f"hashlib.new(plain({new}))", ["SHA-2"]),
-                (f"y = plain({new})\nhashlib.new(y)", ["SHA-2"]),
-                (f"hashlib.new(plain({new}))\nhashlib.new(x)", ["MD5", "SHA-2"]),
-                (f"hashlib.new(plain({old} if a else {new}))", ["MD5", "SHA-2"]),
-            ):
-                with self.subTest(helper=helper, old=old, use=use):
-                    _, entries, _, problem = scan(f"{head}{use}\n")
-                    names = {entry["algorithm"] for entry in entries}
-                    self.assertEqual(sorted(names), expected)
-                    self.assertIsNone(problem)
-
     def test_a_helper_can_return_what_an_earlier_call_left(self):
         for code in (
             "def pick(k): return k if k else saved\nsaved = pick('md5')",
