@@ -593,7 +593,6 @@ class Judge:
         ways = [
             does.guards
             for other in (inside[body.number :] if python else (body,))
-            if other is body or other.inner
             for does in other.does
             if does.kind == "call" and does.value[1] in goes_on
             # next(error) goes to what answers with an error.

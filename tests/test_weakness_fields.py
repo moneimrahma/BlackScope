@@ -2760,7 +2760,7 @@ class Decided(Case):
             return "", 204
         """
         made = "\nfrom flask_sqlalchemy import SQLAlchemy\ndb = SQLAlchemy()\n"
-        for wrong, expected in (("!=", ()), ("==", ((DECIDES, "found", 18),))):
+        for wrong, expected in (("!=", ()), ("==", ((DECIDES, "found", 17),))):
             with self.subTest(wrong):
                 self.found(
                     {"models.py": SQLALCHEMY + made},
