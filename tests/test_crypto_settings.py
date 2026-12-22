@@ -5,12 +5,16 @@ Keys and certificates are built here from made-up numbers, so no real key is in 
 
 import base64
 import gc
+import itertools
 import json
+import random
+import re
 import shutil
 import subprocess
 import tempfile
 import time
 import unittest
+from fnmatch import fnmatchcase
 from pathlib import Path
 from unittest import mock
 
@@ -878,6 +882,34 @@ class Lists(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(self.ciphers(text), (expected, default))
 
+    def test_a_long_list_is_read_to_its_end(self):
+        """Suites of one kind, more than any real list holds."""
+        many = ":".join(["ECDHE-RSA-AES128-GCM-SHA256", "!MD5"] * 2000)
+        self.assertEqual(self.ciphers(many), ({"ECDH", "RSA"}, False))
+        self.assertEqual(
+            self.ciphers(f"{many}:RC4-SHA"), ({"ECDH", "RSA", "RC4"}, False)
+        )
+        self.assertEqual(self.ciphers(f"{many}:-ECDHE"), (set(), False))
+        self.assertTrue(lists.ciphers(many).complete)
+        self.assertFalse(lists.ciphers(many + ":RC4" * 2000).complete)
+
+    def test_patterns_mean_the_same_as_one_by_one(self):
+        chosen = random.Random(7)
+        known = (*lists.SSH_KEYS, *lists.SSH_EXCHANGES, *lists.SSH_CIPHERS)
+        patterns = lists.Patterns(known)
+        for _ in range(3000):
+            text = "".join(
+                chosen.choice(("*", "?", "", letter, letter, letter, letter))
+                for letter in chosen.choice(known)
+            )
+            start, end = sorted(chosen.choices(range(len(text) + 1), k=2))
+            text = text[:start] + chosen.choice(("*", "**", "?*", "")) + text[end:]
+            bits = patterns.matching(text)
+            found = [name for name, bit in patterns.names.items() if bits & bit]
+            self.assertEqual(
+                found, [name for name in known if fnmatchcase(name, text)], text
+            )
+
     def test_groups(self):
         for text, expected, default in (
             (f"*{HYBRID}/*X25519:P-256", {HYBRID, "X25519", "ECDH"}, False),
@@ -1261,14 +1293,67 @@ class Hostile(unittest.TestCase):
                     crypto_scan.examine(path, content)
                     self.assertLess(time.perf_counter() - start, 5)
 
-    def test_work_does_not_multiply(self):
+    def assert_in_proportion(self, path, small, large):
         """Eight times the size may take eight times the work, not sixty-four times."""
 
-        def cost(path, content):
+        def cost(content):
             start = time.process_time()
             crypto_settings.analyze(path, content)
             return time.process_time() - start
 
+        gc.collect()
+        gc.disable()
+        self.addCleanup(gc.enable)
+        # Other work on the computer can disturb one attempt.
+        for _ in range(3):
+            before = min(cost(small) for _ in range(3))
+            after = min(cost(large) for _ in range(2))
+            if after < 14 * max(before, 0.002):
+                break
+        gc.enable()
+        self.assertLess(after, 14 * max(before, 0.002))
+
+    def test_a_word_is_not_compared_with_each_other_word(self):
+        parts = (
+            ("KRSA", "KDHE", "ECDHE", "KECDHE", "KRSAPSK", "KDHEPSK", "KECDHEPSK"),
+            ("ARSA", "DSS", "ECDSA", "APSK", "ASRP", "ANULL"),
+            ("AES", "AES128", "AES256", "AESGCM", "3DES", "RC4", "CAMELLIA", "ARIA"),
+            ("MD5", "SHA1", "SHA256", "SHA384", "HIGH", "MEDIUM"),
+        )
+        words = ["+".join(word) for word in itertools.product(*parts)][::2]
+        self.assertGreater(len(words), 960)
+
+        def content(count):
+            marked = ("!" * (n % 2) + word for n, word in enumerate(words[:count]))
+            return f"ssl_ciphers {':'.join(marked)};\n".encode() * 20
+
+        self.assert_in_proportion("nginx.conf", content(120), content(960))
+
+    def test_a_list_is_worked_out_once_for_all_files_that_include_it(self):
+        read = mock.Mock(wraps=lists.ciphers)
+        shared = "server { listen 1 ssl; ssl_ciphers RC4-SHA; }\n" * 5
+        files = {f"site{n}.conf": "http {\ninclude x/tls.conf;\n}" for n in range(30)}
+        files["x/tls.conf"] = shared
+        changed = {"ssl_ciphers": (read, servers.CIPHERS)}
+        with mock.patch.dict(servers.NGINX_SETTINGS, changed):
+            analyses = {
+                path: crypto_settings.analyze(path, text.encode())
+                for path, text in files.items()
+            }
+            crypto_settings.connect(analyses)
+        self.assertEqual(read.call_count, 5)
+        self.assertEqual(
+            {use.line for use in analyses["x/tls.conf"].uses}, {*range(1, 6)}
+        )
+
+    def test_no_pattern_of_a_file_is_compiled(self):
+        text = "KexAlgorithms " + ",".join(f"*{n}?*" for n in range(500))
+        with mock.patch("re._compiler.compile", wraps=re._compiler.compile) as compiled:
+            crypto_settings.analyze("sshd_config", text.encode())
+        # Only fixed expressions of BlackScope itself, once each.
+        self.assertLess(compiled.call_count, 20)
+
+    def test_work_does_not_multiply(self):
         long = "a" * 40
         server = "server{listen 1 ssl;}"
         host = "<VirtualHost a>\nSSLEngine on\n</VirtualHost>\n"
@@ -1312,13 +1397,7 @@ class Hostile(unittest.TestCase):
 
             with self.subTest(name):
                 small, large = content(1 << 16), content(1 << 19)
-                gc.collect()
-                gc.disable()
-                self.addCleanup(gc.enable)
-                before = min(cost(path, small) for _ in range(3))
-                after = min(cost(path, large) for _ in range(2))
-                gc.enable()
-                self.assertLess(after, 14 * max(before, 0.002))
+                self.assert_in_proportion(path, small, large)
 
     def test_variables_cannot_multiply_a_file(self):
         value = "P-256:" * 600

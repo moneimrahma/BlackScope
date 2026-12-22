@@ -6,13 +6,14 @@ reported as such and never turned into algorithms.
 """
 
 import re
-from fnmatch import fnmatchcase
+from functools import cache, lru_cache
 from typing import NamedTuple
 
 from . import crypto_catalog as catalog
 from .crypto_catalog import EXCHANGE, SIGNATURE, UNKNOWN, Named
 
-MAX_WORDS = 1000
+# Far longer than any real list. A longer one is read only in part, and says so.
+MAX_WORDS = 5000
 VARIABLE = "The value comes from outside this file."
 ADDED = "Added to the defaults of a version that the file does not name."
 UNLISTED = "The setting names nothing that BlackScope knows."
@@ -43,6 +44,7 @@ def _noted(found, note):
 BINARY_CURVE = re.compile(r"(?i)sect[0-9]{3}[kr][12]|[KB]-[0-9]{3}")
 
 
+@lru_cache(4096)
 def _group(text):
     if BINARY_CURVE.fullmatch(text):
         return Named("ECDH", EXCHANGE)
@@ -220,11 +222,10 @@ def _suite(name):
     return _alias((kx,), (au,), (enc,), (words[-1].replace("SHA1", "SHA"),), level)
 
 
+@lru_cache(4096)
 def _facts(word):
     """What a word of a cipher list stands for: allowed values for each part."""
     name = word.upper().replace("_", "-")
-    if len(name) > 100:
-        return None
     if name in ALIASES:
         return ALIASES[name]
     if "+" in name:
@@ -238,8 +239,40 @@ def _facts(word):
     return _suite(name)
 
 
-def _covers(ban, facts):
-    return all(key in facts and facts[key] <= values for key, values in ban.items())
+def _remaining(steps):
+    """Follow the words of a list in order. Return what stays and what is forbidden.
+
+    Each kind of suite is one bit, so a word is compared with all others at once.
+    """
+    suites = list({id(facts): facts for mark, facts in steps if not mark}.values())
+    bit = {id(facts): 1 << place for place, facts in enumerate(suites)}
+    having = {}
+    for facts in suites:
+        for part in facts.items():
+            having[part] = having.get(part, 0) | bit[id(facts)]
+
+    @cache
+    def inside(key, values):
+        """The suites whose part is one of these values."""
+        found = 0
+        for (other, given), bits in having.items():
+            if other == key and given <= values:
+                found |= bits
+        return found
+
+    kept, banned, bans = 0, 0, {}
+    for mark, facts in steps:
+        if not mark:
+            kept |= bit[id(facts)] & ~banned
+            continue
+        covered = (1 << len(suites)) - 1
+        for part in facts.items():
+            covered &= inside(*part)
+        kept &= ~covered
+        if mark == "!":
+            banned |= covered
+            bans[id(facts)] = facts
+    return [facts for facts in suites if kept & bit[id(facts)]], bans.values()
 
 
 def ciphers(text):
@@ -247,7 +280,7 @@ def ciphers(text):
     if OUTSIDE.search(text):
         return unknown(EXCHANGE, VARIABLE)
     words = [w for w in re.split(r"[:,;\s]+", text.replace("@", ":@")) if w]
-    kept, bans, default, known = {}, {}, False, False
+    steps, default, known = [], False, False
     for word in words[:MAX_WORDS]:
         mark = word[0] if word[0] in "!-+@" else ""
         name = word[len(mark) :].upper()
@@ -257,24 +290,18 @@ def ciphers(text):
         if name.startswith(("DEFAULT", "PROFILE=", "COMPLEMENTOFDEFAULT", "SUITEB")):
             default |= not mark
             continue
-        facts = _facts(name)
+        facts = _facts(name) if len(name) <= 100 else None
         if facts is None:
             continue
         known = True
-        if not mark:
-            if not any(_covers(ban, facts) for ban in bans.values()):
-                kept[frozenset(facts.items())] = facts
-        elif not UNFOLLOWED & set(name.split("+")):
-            kept = {key: old for key, old in kept.items() if not _covers(facts, old)}
-            if mark == "!":
-                bans[frozenset(facts.items())] = facts
+        if not (mark and UNFOLLOWED & set(name.split("+"))):
+            steps.append((mark, facts))
     if words and not known and not default:
         return unknown(EXCHANGE, UNLISTED, len(words) <= MAX_WORDS)
+    kept, bans = _remaining(steps)
     # A word that names no key exchange, such as HIGH or eNULL, leaves it to the version.
-    default |= any("kx" not in facts for facts in kept.values())
-    return Listed(
-        _allowed(kept.values(), bans.values()), default, len(words) <= MAX_WORDS
-    )
+    default |= any("kx" not in facts for facts in kept)
+    return Listed(_allowed(kept, bans), default, len(words) <= MAX_WORDS)
 
 
 def _allowed(kept, bans):
@@ -435,23 +462,63 @@ SSH = {
 }
 
 
+class Patterns:
+    """Compare a pattern of OpenSSH with all names of a list at the same time.
+
+    Each place in each name is one bit, so nothing has to be compiled. A set bit means
+    that the pattern fits up to that place. Each name has two more places: its end, and
+    one above it that stays free for the subtraction in matching.
+    """
+
+    def __init__(self, names):
+        self.start = self.end = 0
+        self.letters, self.names, place = {}, {}, 0
+        for name in names:
+            self.start |= 1 << place
+            for letter in name:
+                self.letters[letter] = self.letters.get(letter, 0) | 1 << place
+                place += 1
+            self.end |= 1 << place
+            self.names[name] = 1 << place
+            place += 2
+        self.any = sum(self.letters.values())
+
+    def matching(self, pattern):
+        """One bit for each name that fits. Only * and ? are special."""
+        found = self.start
+        for letter in pattern:
+            if letter == "*":
+                # Sets every bit from the first one of a name up to its end.
+                found |= ((self.end << 1) - found) & (self.any | self.end)
+            else:
+                allowed = self.any if letter == "?" else self.letters.get(letter, 0)
+                found = (found & allowed) << 1
+            if not found:
+                break
+        return found & self.end
+
+
+PATTERNS = {kind: Patterns(names) for kind, (_, _, names) in SSH.items()}
+
+
 def ssh_list(kind, text):
     """A list of OpenSSH. A mark at the start changes the default list instead."""
-    read, purpose, all_names = SSH[kind]
+    read, purpose, _ = SSH[kind]
     if OUTSIDE.search(text):
         return unknown(purpose, VARIABLE)
     mark = text[0] if text[:1] in ("+", "-", "^") else ""
     if mark == "-":
         return Listed([], True)
-    names, words = [], text[len(mark) :].split(",")
+    names, words = {}, text[len(mark) :].split(",")
+    patterns, matched = PATTERNS[kind], 0
     for word in words[:MAX_WORDS]:
-        if len(word) > 100:
-            continue
         if "*" in word or "?" in word:
-            names += [name for name in all_names if fnmatchcase(name, word)]
-        elif not word.startswith("!"):
-            names.append(word)
-    found = [named for name in dict.fromkeys(names) for named in read(name)]
+            if new := patterns.matching(word) & ~matched:
+                matched |= new
+                names |= {n: True for n, bit in patterns.names.items() if new & bit}
+        elif len(word) <= 100 and not word.startswith("!"):
+            names[word] = True
+    found = [named for name in names for named in read(name)]
     if not found and text and kind != "mac":
         return unknown(purpose, UNLISTED, len(words) <= MAX_WORDS)
     found = catalog.offered(found)
