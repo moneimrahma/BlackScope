@@ -691,7 +691,7 @@ class Reader:
         return Of(base, "[]") if base is not None else None
 
     def attr(self, base, name, line, frame):
-        if base is None:
+        if base is None or isinstance(base, Lit) and base.value is None:
             return None
         if isinstance(base, Many):
             if base.kind == "mix":
@@ -1020,7 +1020,11 @@ class Reader:
         self.running.add(key)
         self.depth += 1
         try:
-            found = [self.read(d.value, frame) for d in body.does if d.kind == "return"]
+            found = [
+                self.read(d.value, frame)
+                for d in body.does
+                if d.kind == "return" and not nothing(d.value, d.guards)
+            ]
         finally:
             self.running.discard(key)
             self.depth -= 1
@@ -1763,6 +1767,8 @@ class Reader:
             if name in GIVES_RECORD
             else None
         )
+        if name == "save" and holds_record(data):
+            record = data  # save(user) gives back what was loaded, and not more.
         return record, write
 
     def queried(self, root, parts, file, line):
@@ -1855,7 +1861,10 @@ class Reader:
                     name in ("insert", "upsert", "update", "insertOne", "updateOne")
                     and args
                 ):
-                    data = args[1] if name == "updateOne" and len(args) > 1 else args[0]
+                    # update(id, {...}) of PocketBase and update(filter, {...}) of MongoDB
+                    second = name == "updateOne" or step == "collection"
+                    second = second and name.startswith("update") and len(args) > 1
+                    data = args[1] if second else args[0]
                     op = "update" if name.startswith("update") else "create"
                     api = ("supabase." if supabase else "database.") + name
                     if after[-1][0] == name:
@@ -2024,6 +2033,18 @@ class Reader:
             find(found["table"]), (Obj(tuple(pairs)),), op, "sql." + op, line, file
         )
         return None, write
+
+
+def nothing(value, guards):
+    """Whether a value is known to be empty: if (!found) return found"""
+    for test, holds in guards:
+        while test and test[0] == "mix" and len(test[1]) == 1:
+            test = test[1][0]
+        while test and test[0] == "test" and test[1] == "not":
+            test, holds = test[2][0], not holds
+        if test and test == value and not holds:
+            return True
+    return False
 
 
 INSERTED = re.compile("\x01([0-9]+)\x01")

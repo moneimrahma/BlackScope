@@ -85,12 +85,18 @@ ADMIN_VALUE = re.compile(
     r"(?i).*(?:admin|owner|staff|moderator|superuser|root|manager).*"
 )
 SIGNED = re.compile(
-    r"\b(?:auth|authenticated?|authentication|login|logged|signed|jwt|token|session|protect"
+    r"\b(?:auth|authenticated?|authentication|login|logged|signed|sign in|jwt|token|session|protect"
     r"|protected|verify user|current user|guard|require user|passport|clerk|bearer)\b"
 )
 VALIDATES = re.compile(r"\b(?:validat\w*|schema|celebrate|zod|joi|check schema|dto)\b")
 # loginValidator and authLimiter stop nobody who is not signed in.
 NO_GATE = re.compile(r"\b(?:validat\w*|schema|limit\w*|rate|throttle|slow down)\b")
+# Middleware of packages that says nothing about who may come in
+HARMLESS = re.compile(
+    r"\b(?:json|urlencoded|raw|text|cors|helmet|compression|morgan|logger|log|multer|upload\w*"
+    r"|single|array|fields|file|files|image|images|static|cookies?|body|parser|parse|cache"
+    r"|csrf|csurf|async|handler|form|formidable|captcha|recaptcha|i18n|proxy|timeout|swagger)\b"
+)
 NO_CHECK = re.compile(
     r"(?i)(?:.*\.)?(?:isnan|isfinite|isinteger|isarray|isempty|typeof|length|len|bool"
     r"|boolean|isinstance|isemail|parsefloat|parseint|number|string|trim|json|log|error"
@@ -222,6 +228,7 @@ class Context:
     guards: tuple = ()  # what was tested before this function was called
     open: bool = False  # a schema was seen that lets other fields through as well
     before: frozenset = frozenset()  # names of the body that the server set itself
+    unsure: bool = False  # something in front of the handler could not be read
 
     def but(self, **changes):
         values = {name: getattr(self, name) for name in self.__slots__}
@@ -508,12 +515,15 @@ class Judge:
             label=str(pattern),
             before=self.set_by(front, path, frame),
         )
+        for item in flat if what[2] == "use" else flat[:-1]:
+            self.in_front(item, context, what[2] == "use")
         earlier = self.front.setdefault(router, [])
         for prefix, more in earlier:
             if str(pattern).startswith(prefix):
                 context.admin = context.admin or more.admin
                 context.signed = context.signed or more.signed
                 context.before = context.before | more.before
+                context.unsure = context.unsure or more.unsure
         if what[2] == "use":
             found = False
             for item in flat:
@@ -546,6 +556,57 @@ class Judge:
                 self.merge(
                     self.handlers, (function.file, function.body.number), context, path
                 )
+
+    def in_front(self, item, context, every):
+        """What one middleware lets through: only who is signed in, or has a right."""
+        function = self.function(item)
+        if function is not None:
+            signed, admin = self.lets_in(function)
+            context.signed = context.signed or signed
+            context.admin = context.admin or admin
+            return
+        text = dotted(item) or ""
+        if every and not text.startswith("."):
+            return  # app.use(...) of a package is hardly ever about rights.
+        text = self.called(item)
+        if not any(
+            known.search(text) for known in (HARMLESS, SIGNED, NO_GATE, VALIDATES)
+        ):
+            context.unsure = True
+
+    def lets_in(self, function):
+        """(only who is signed in, only who has a right) for a middleware or decorator.
+
+        Both have to hold on every way on, which is next() or the decorated function.
+        """
+        body, inside = function.body, self.values[function.file].bodies
+        goes_on = {("param", body.number, i) for i, _ in enumerate(body.parameters)}
+        names = [name for name, _ in body.parameters]
+        python = self.values[function.file].language == weakness_code.PYTHON
+        if python:
+            goes_on = {("param", body.number, 0)}
+        elif "next" in names:
+            goes_on = {("param", body.number, names.index("next"))}
+        else:
+            return False, False
+        frame = Frame(function.file, function.frame, function.this)
+        ways = [
+            does.guards
+            for other in (inside[body.number :] if python else (body,))
+            if other is body or other.inner
+            for does in other.does
+            if does.kind == "call" and does.value[1] in goes_on
+            # next(error) goes to what answers with an error.
+            if python or not does.value[2]
+        ]
+        if not ways:
+            return False, False
+        admin = all(
+            any(self.proves(self.reader.read(t, frame), h) for t, h in way)
+            for way in ways
+        )
+        signed = all(any(somebody(t, h) for t, h in way) for way in ways)
+        return signed or admin, admin
 
     def set_by(self, front, path, frame):
         """The names of the body that the middleware in front of a handler sets."""
@@ -662,6 +723,7 @@ class Judge:
             context.signed = context.signed and old.signed
             context.checked = context.checked and old.checked
             context.before = context.before & old.before
+            context.unsure = context.unsure or old.unsure
             context.schema = context.schema or old.schema
             context.open = context.open or old.open
         if path is not None:
@@ -699,6 +761,7 @@ class Judge:
                 context.admin = context.admin or more.admin
                 context.signed = context.signed or more.signed
                 context.before = context.before | more.before
+                context.unsure = context.unsure or more.unsure
         parts = words(path.replace("/", " ")).split()
         context.admin = (
             context.admin or "admin" in parts or "seed" in parts or "scripts" in parts
@@ -722,6 +785,11 @@ class Judge:
         context.admin = context.admin or bool(ADMIN.search(names))
         context.signed = context.signed or bool(SIGNED.search(names))
         routed = any(ROUTE_DECORATORS.fullmatch(p) for p in plain if p)
+        for mark in marks if python else ():
+            if (function := one(mark, Fun)) is not None:
+                signed, admin = self.lets_in(function)
+                context.signed = context.signed or signed
+                context.admin = context.admin or admin
         context.handler = context.handler or routed
         server = values.directive == "use server" and body.exported or body.server
         if body.exported and body.name in NEXT_HANDLERS | PAGE_DATA:
@@ -930,10 +998,30 @@ class Judge:
                 self.look(path, body, does, frame, here, depth)
             elif does.kind == "set":
                 self.set_field(path, does, frame, here)
+                # if (user.role === "admin") changes.role = body.role
+                name = self.sent_name(does, frame) if here.admin else None
+                if name and not context.admin and self.only_there(body, does, frame):
+                    context = context.but(before=context.before | {name})
             elif does.kind == "return" and here.handler and depth == 0:
                 value = read(does.value, frame)
                 if not self.answers(value):
                     self.returned(value, path, does.line, here, "return")
+
+    def sent_name(self, does, frame):
+        """The name of the body whose value this puts into an object."""
+        value = self.reader.read(does.new, frame)
+        if isinstance(value, In) and len(value.path) == 1:
+            return value.path[0]
+        return None
+
+    def only_there(self, body, does, frame):
+        """Whether nothing else in the function sets this entry without a test."""
+        return all(
+            other.name != does.name
+            or any(self.proves(self.reader.read(t, frame), h) for t, h in other.guards)
+            for other in body.does
+            if other.kind == "set"
+        )
 
     @staticmethod
     def answers(value):
@@ -1009,6 +1097,8 @@ class Judge:
     @staticmethod
     def role_name(meaning, alone=False):
         """user.isAdmin, and unless it stands alone also user.role."""
+        if isinstance(meaning, Many) and meaning.kind == "any":
+            return all(Judge.role_name(item, alone) for item in meaning.items)
         if isinstance(meaning, FieldOf):
             if protects(meaning.name, meaning.rec.model.name) != ROLE:
                 return False
@@ -1309,7 +1399,8 @@ class Judge:
         first = prices[0]
         if self.held(first, guards):
             return
-        unclear = known or context.admin
+        # Without a stored price the visitor may be meant to choose the amount.
+        unclear = known or context.admin or not self.priced
         self.add(
             "client-decides",
             call.file,
@@ -1542,6 +1633,8 @@ class Judge:
             certainty, what, question = FOUND, WHOLE, None
             if context.open:
                 certainty, question = CHECK, OPEN_QUESTION
+            elif not person(model) and MONEY not in reasons or context.unsure:
+                certainty, question = CHECK, WHOLE_QUESTION
         elif typed and not context.checked:
             certainty, what, question, strong = (
                 CHECK,
@@ -1552,9 +1645,13 @@ class Judge:
         elif strong or reasons.get(OWNER) and not named:
             if whole.allow == UNKNOWN_SCHEMA or loose:
                 return
+            if not strong and op == "update":
+                return  # Who may change a record can give it away.
             strong = strong or reasons[OWNER]
-            certainty = FOUND if self.signed(context) else CHECK
-            what, question = WHOLE, WHOLE_QUESTION if certainty == CHECK else None
+            certainty, what, question = CHECK, WHOLE, WHOLE_QUESTION
+            if any(one(fields.get(name), Session) for name in reasons.get(OWNER, ())):
+                # {ownerId: user.id, ...body}: the body wins over the server.
+                certainty, question = FOUND, None
         elif (
             not model.fields
             and not named
@@ -1661,10 +1758,6 @@ class Judge:
             if text.startswith("stripe") and self.from_payment(fields):
                 return
             certainty = CHECK
-            if re.search(r"credit|balance|is |has |quota", text) and (
-                person(model) or HOLDS_VALUE.search(words(model.name))
-            ):
-                certainty = FOUND
         elif why == OWNER:
             if op != "create" or not re.fullmatch(
                 r"(?:user|owner|author|creator|customer|buyer|created by)(?: (?:id|uid))?",
@@ -1675,12 +1768,12 @@ class Judge:
                 return
             if any(isinstance(i, Session) for v in fields.values() for i in leaves(v)):
                 return  # The other person of a pair, such as somebody to follow
-            certainty = FOUND if self.signed(context) else CHECK
+            certainty = CHECK
         elif why == STATE:
             if words(first.last) != text and not text.startswith(("is ", "payment")):
                 return
             certainty = CHECK
-        if whole_schema(first) or settled:
+        if whole_schema(first) or settled or context.unsure:
             certainty = CHECK
         if why == MONEY and re.search(r"\b(?:cart|basket)", words(model.name)):
             certainty = CHECK  # The order that follows may count again.
@@ -1949,8 +2042,9 @@ class Judge:
             unclear = unclear or all(TOKEN_HASH.fullmatch(words(n)) for n in strong)
             if not strong and (single or not person(rec.model)):
                 continue
-            # Who runs a database or a mail server may be shown its password.
-            unclear = unclear or not someone and (context.admin or self.signed(context))
+            # Who runs a database or a mail server may be shown its password, and a
+            # check in front of the route is not always seen.
+            unclear = unclear or not someone
             certainty = FOUND if strong and not unclear else CHECK
             shown = ", ".join(sorted(strong or names)[:4])
             here = context.but(
@@ -2172,7 +2266,8 @@ def somebody(test, holds, level=0):
                 return False
             # user !== null, or user.role === "admin", which nobody else can be
             there = holds != (fixed[0] is None)
-            return there and any(somebody(i, True, level + 1) for i in items)
+            some = [i for i in items if i and i[0] != "lit"]
+            return there and any(somebody(i, True, level + 1) for i in some)
         return False
     return holds and bool(strings([test]) & {"user", "session", "userId", "auth"})
 

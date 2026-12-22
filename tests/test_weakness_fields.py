@@ -1632,7 +1632,7 @@ class Django(Case):
                 return JsonResponse({"all": list(Member.objects.values())})
             """,
             (DECIDES, "found", 12),
-            (DECIDES, "found", 18),
+            (DECIDES, "check", 18),
             (EXPOSED, "found", 23),
         )
 
@@ -2421,13 +2421,16 @@ export async function GET(request, { params }) {
         self.assertLessEqual({("app/route.ts", 6), ("app/a/route.ts", 6)}, places)
 
     def test_trpc_that_only_counts_who_is_signed_in(self):
-        for before, certainty in (
-            ("if (ctx.user) count(ctx.user);", "found"),
-            ("if (!ctx.user) throw new Error();", "check"),
-            ("if (!ctx.session || !ctx.user) throw new Error();", "check"),
-            ("if (ctx.user === null) throw new Error();", "check"),
-            ('if (ctx.user?.role !== "member") throw new Error();', "check"),
-            ('if (ctx.user?.role === "guest") throw new Error();', "found"),
+        for before, expected in (
+            ("if (ctx.user) count(ctx.user);", ((EXPOSED, "check", 11),)),
+            ("if (!ctx.user) throw new Error();", ()),
+            ("if (!ctx.session || !ctx.user) throw new Error();", ()),
+            ("if (ctx.user === null) throw new Error();", ()),
+            ('if (ctx.user?.role !== "member") throw new Error();', ()),
+            (
+                'if (ctx.user?.role === "guest") throw new Error();',
+                ((EXPOSED, "check", 11),),
+            ),
         ):
             with self.subTest(before):
                 self.found(
@@ -2444,11 +2447,11 @@ export async function GET(request, { params }) {
                     export const harbours = t.router({{
                       all: some.query(async () => {{
                         const rows = await db.harbour.findMany();
-                        return rows;
+                        return {{ password: rows[0].password }};
                       }}),
                     }});
                     """,
-                    (EXPOSED, certainty, 11),
+                    *expected,
                 )
 
     def test_trpc_that_asks_for_a_sign_in(self):
@@ -2541,7 +2544,7 @@ class Robust(Case):
               res.sendStatus(204);
             });
             """,
-            (DECIDES, "found", 9),
+            (DECIDES, "check", 9),
         )
 
     def test_a_function_that_cannot_be_read_costs_only_its_file(self):
@@ -2622,6 +2625,142 @@ class Kept(Case):
                 self.found(
                     {}, "app.py", self.FLASK.replace("COLUMNS", columns), *expected
                 )
+
+
+class Decided(Case):
+    """The server hides the secret, or decides itself who may set a field."""
+
+    def test_secret_that_a_helper_hides(self):
+        prisma = """
+        model Relay {
+          id       Int     @id
+          host     String?
+          password String?
+        }
+        """
+        text = """
+        import Fastify from "fastify";
+        import { db } from "./lib/db";
+        const app = Fastify();
+        function shown(relay) {
+          if (!relay) return relay;
+          const view = { ...relay, password: relay.password ? "****" : null };
+          return without(view, ["host"]);
+        }
+        function without(view, names) {
+          if (!process.env.DEMO) return view;
+          const copy = { ...view };
+          for (const name of names) copy[name] = null;
+          return copy;
+        }
+        app.get("/relay", async () => {
+          const relay = await db.relay.findUnique({ where: { id: 1 } });
+          return HOW;
+        });
+        """
+        for how, expected in (
+            ("shown(relay)", ()),
+            ("relay", ((EXPOSED, "check", 17),)),
+        ):
+            with self.subTest(how):
+                self.found(
+                    {"prisma/schema.prisma": prisma, "lib/db.ts": PRISMA_CLIENT},
+                    "server.ts",
+                    text.replace("HOW", how),
+                    *expected,
+                )
+
+    def test_field_that_only_an_administrator_changes(self):
+        session = """
+        import { jwtVerify } from "jose";
+        export async function getSession(token) {
+          if (!token) return null;
+          const { payload } = await jwtVerify(token, process.env.KEY);
+          return payload;
+        }
+        """
+        text = """
+        import { db } from "../lib/db";
+        import { getSession } from "../lib/session";
+        export async function PATCH(request) {
+          const session = await getSession(request.headers.get("x"));
+          if (!session) return new Response(null, { status: 401 });
+          const { role, name } = await request.json();
+          const changes = {};
+          if (TEST) changes.role = role;
+          if (name) changes.name = name;
+          await db.user.update({ where: { id: session.id }, data: changes });
+          return new Response(null);
+        }
+        """
+        for test, expected in (
+            ('role && session.role === "admin"', ()),
+            ("role", ((DECIDES, "found", 10),)),
+        ):
+            with self.subTest(test):
+                self.found(
+                    {**NEXT, "lib/session.ts": session},
+                    "app/route.ts",
+                    text.replace("TEST", test),
+                    *expected,
+                )
+
+    def test_field_that_is_not_loaded(self):
+        text = """
+        import { Controller, Patch, Req } from "@nestjs/common";
+        import { InjectRepository } from "@nestjs/typeorm";
+        import { Column, Entity, PrimaryGeneratedColumn, Repository } from "typeorm";
+        @Entity()
+        export class User {
+          @PrimaryGeneratedColumn("uuid") id: string;
+          @Column() name: string;
+          @Column({ HIDDEN }) passwordHash: string;
+        }
+        @Controller("users")
+        export class UsersController {
+          constructor(@InjectRepository(User) private readonly users: Repository<User>) {}
+          @Patch("me")
+          async rename(@Req() req: any) {
+            const user = await this.users.findOneOrFail({ where: { id: req.user.id } });
+            user.name = "x";
+            return this.users.save(user);
+          }
+        }
+        """
+        for hidden, expected in (
+            ("select: false", ()),
+            ("nullable: true", ((EXPOSED, "found", 17),)),
+        ):
+            with self.subTest(hidden):
+                self.found(
+                    {}, "src/users.ts", text.replace("HIDDEN", hidden), *expected
+                )
+
+    def test_balance_that_somebody_keeps_for_himself(self):
+        self.found(
+            {},
+            "app.py",
+            """
+            from flask import Flask, request
+            from flask_login import current_user, login_required
+            from flask_sqlalchemy import SQLAlchemy
+            app = Flask(__name__)
+            db = SQLAlchemy(app)
+            class Account(db.Model):
+                id = db.Column(db.Integer, primary_key=True)
+                user_id = db.Column(db.Integer)
+                label = db.Column(db.String)
+                balance = db.Column(db.Float)
+            @app.post("/accounts")
+            @login_required
+            def add():
+                data = request.get_json()
+                account = Account(balance=data["balance"], user_id=current_user.id)
+                db.session.add(account)
+                db.session.commit()
+                return "", 204
+            """,
+        )
 
 
 if __name__ == "__main__":
