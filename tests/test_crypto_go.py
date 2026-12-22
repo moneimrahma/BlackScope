@@ -121,6 +121,26 @@ func keys() {
             ["P-224", "P-256", "P-384", None, None],
         )
 
+    def test_a_written_type_counts_if_nothing_else_is_known(self):
+        self.check("""
+func load() (*rsa.PrivateKey, error) { return remote.Load() }
+func pick() crypto.Signer { return remote.Pick() }
+func own() crypto.Signer {
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader) //= ECDSA q sign
+	return key
+}
+func sign(key crypto.Signer) { key.Sign(rand.Reader, digest, crypto.SHA256) }
+func f() (n int, err error) {
+	key, _ := load()
+	key.Sign(rand.Reader, digest, crypto.SHA256) //= RSA q sign
+	pick().Sign(rand.Reader, digest, crypto.SHA256) //= unknown u sign
+	own().Sign(rand.Reader, digest, crypto.SHA256)
+	_, other, _ := ed25519.GenerateKey(nil) //= Ed25519 q sign
+	sign(other)
+	return
+}
+""")
+
     def test_methods_of_a_type_from_another_file(self):
         self.check("""
 func (s *remote) sign() { s.key.Sign(rand.Reader, digest, crypto.SHA256) }
@@ -714,7 +734,8 @@ func f() {
 			rand.Reader,
 			1024,
 		)
-	text := jwt.NewWithClaims( //= RSA q sign
+	text := jwt. //= RSA q sign
+		NewWithClaims(
 		jwt.SigningMethodRS256,
 		claims,
 	).SignedString(secret)

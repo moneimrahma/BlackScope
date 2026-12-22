@@ -1,6 +1,7 @@
 """Know the cryptography libraries of Go. crypto_go_reader reads the language."""
 
 import re
+from dataclasses import replace
 
 from . import crypto_catalog as catalog
 from .crypto_analysis import (
@@ -18,6 +19,7 @@ from .crypto_flow import (
     Flow,
     Lit,
     Local,
+    Many,
     Ref,
     Rules,
     Seq,
@@ -83,6 +85,15 @@ class Following(Flow):
         super()._body(local, defaults)
         self.inside = None
 
+    def _name(self, node):
+        return visible(super()._name(node))
+
+    def _attribute(self, node):
+        return visible(super()._attribute(node))
+
+    def _call(self, node):
+        return visible(super()._call(node))
+
     def _field(self, base, name, node):
         """crypto.MD5.New() uses the constant, so it is not an unused name."""
         self.mentioned.pop(id(base), None)
@@ -123,6 +134,23 @@ def wants(path, head):
 
 
 # What a value stands for
+
+
+def visible(value):
+    """A visible object counts more than one of which only the type is written."""
+    if not isinstance(value, Many):
+        return value
+    kinds = {
+        o.kind for o in value.options if isinstance(o, Thing) and TYPED not in o.data
+    }
+    if not kinds:
+        return value
+    kept = [
+        o
+        for o in value.options
+        if not (isinstance(o, Thing) and TYPED in o.data and o.kind in kinds)
+    ]
+    return replace(value, options=tuple(kept)) if len(kept) > 1 else kept[0]
 
 
 def thing(value):
@@ -346,7 +374,7 @@ def typed(asked):
             found.append(option)
         elif isinstance(option, Ref) and option.name in TYPES:
             kind, algorithm, data = TYPES[option.name]
-            found.append(Thing(kind, algorithm, data=dict(data)))
+            found.append(Thing(kind, algorithm, data={**data, TYPED: True}))
     return merged(*found)
 
 

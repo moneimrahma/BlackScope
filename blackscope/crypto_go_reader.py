@@ -468,7 +468,7 @@ class Reader:
             self.take("name")
             if self.kind == "[":
                 self.i = min(self.partners[self.i] + 1, self.end)
-        parameters, results = self.signature()
+        parameters, results, shapes = self.signature()
         if self.kind != "{":
             return Other() if not named else None
         own, shape = receiver or (None, None)
@@ -478,6 +478,12 @@ class Reader:
         self.results.append([n for n, _ in results])
         body = self.within(self.statements) or []
         self.results.pop()
+        # What is written about the results counts where the values are not visible.
+        values = [self.typed(shape) for shape in shapes]
+        if any(values):
+            values = [value or Other() for value in values]
+            single = len(values) == 1
+            body.append(Return(value=values[0] if single else Group(items=values)))
         if isinstance(shape, Name):
             self.wanted.setdefault(shape.name, place)
             method = Attr(*place, Name(*place, shape.name), name)
@@ -498,17 +504,16 @@ class Reader:
     def signature(self):
         if self.kind != "(":
             self.broken = True
-            return [], []
-        parameters = self.within(self.parameters) or []
+            return [], [], []
+        parameters, _ = self.within(self.parameters) or ([], [])
         if self.kind == "(":
-            return parameters, self.within(self.parameters) or []
-        if self.kind in TYPE_STARTS:
-            self.type()
-        return parameters, []
+            return parameters, *(self.within(self.parameters) or ([], []))
+        shapes = [self.type()] if self.kind in TYPE_STARTS else []
+        return parameters, [], shapes
 
     def parameters(self):
-        """Names with their types. Types alone give nothing."""
-        found, waiting = [], []
+        """Names with their types, and all types."""
+        found, waiting, shapes = [], [], []
         while self.i < self.end:
             before, following = self.i, self.after(self.i + 1)
             if self.kind == "name" and following == "[":
@@ -516,20 +521,22 @@ class Reader:
                 following = "." if self.after(closed) in (",", "") else "["
             if self.kind == "name" and following in (",", ""):
                 waiting.append(self.values[self.i])
+                shapes.append(Name(*self.here(), self.values[self.i]))
                 self.i += 1
             elif self.kind == "name" and following != ".":
                 name = self.values[self.i]
                 self.i += 1
                 shape = self.type()
                 found += [(n, shape) for n in (*waiting, name)]
+                shapes[len(shapes) - len(waiting) :] = [shape] * (len(waiting) + 1)
                 waiting = []
             else:
-                self.type()
+                shapes.append(self.type())
             if self.kind == ",":
                 self.i += 1
             elif self.i < self.end or self.i == before:
                 break
-        return found
+        return found, shapes
 
     # Types
 
@@ -945,7 +952,7 @@ class Reader:
             if kind == ".":
                 node = self.selected(node, place)
             elif kind == "(":
-                node = self.called(node, place)
+                node = Call(*place, node, self.within(self.arguments) or [])
             elif kind == "[":
                 node = self.indexed(node, place)
             elif kind == "{" and not self.header and isinstance(node, (Name, Attr)):
@@ -976,13 +983,6 @@ class Reader:
         name = self.values[self.i]
         self.i += 1
         return Attr(*place, node, name)
-
-    def called(self, node, place):
-        name = self.i - 1
-        chained = isinstance(node, Attr) and not isinstance(node.base, Name)
-        if chained and self.lines[name] != place[0]:
-            place = self.lines[name], self.columns[name]
-        return Call(*place, node, self.within(self.arguments) or [])
 
     def indexed(self, node, place):
         parts, sliced = self.within(self.indexes) or ([], False)
