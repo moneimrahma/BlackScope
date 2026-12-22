@@ -15,13 +15,17 @@ from . import (
     stopping,
     weakness_registry,
     weakness_scan,
+    weakness_settings,
+    weakness_unsafe,
     workers,
 )
-from .crypto_analysis import FAILED, MAX_SOURCE
+from .crypto_analysis import FAILED, MAX_SOURCE, UNSUPPORTED
 from .crypto_scan import MAX_HINTS, MAX_USES, written
-from .crypto_walk import OTHER, Walk
+from .crypto_walk import LANGUAGES, OTHER, Walk
 
 LIMIT = "result-limit"
+# They look for secrets and a few settings in every language, also in one without rules.
+SIGNS = {weakness_settings, weakness_unsafe}
 BATCH_FILES = 16
 BATCH_BYTES = 128 * 1024
 EVERY = 500
@@ -92,12 +96,15 @@ class _Packed:
         return self.opened[name]
 
 
-def _batches(walk, languages):
+def _batches(walk, languages, unread):
     batch, size = [], 0
     for path, chosen, content in walk.files():
         walk.waiting += 1
-        if chosen[0] not in (None, crypto_settings) and not chosen[1]:
-            languages[path] = chosen[0].LANGUAGE
+        if set(chosen[1] or ()) <= SIGNS:
+            if chosen[0] not in (None, crypto_settings):
+                languages[path] = chosen[0].LANGUAGE
+            elif chosen[1] and path.lower().rpartition(".")[2] in LANGUAGES - {"sql"}:
+                unread[path] = UNSUPPORTED
         batch.append((path, content, *_numbers(chosen)))
         size += len(content)
         if len(batch) == BATCH_FILES or size >= BATCH_BYTES:
@@ -147,7 +154,7 @@ def _read(walk, jobs, progress):
     """Read every file. Return what it showed, apart for both kinds."""
     outcome, facts, paths, languages, together = _Outcome(), {}, [], {}, {}
     with workers.Crew(examine, jobs) as crew:
-        batches = _batches(walk, languages)
+        batches = _batches(walk, languages, outcome.problems)
         for (path, _, analyzer, _), result in crew.results(batches):
             paths.append(path)
             if len(paths) % EVERY == 0:

@@ -9,6 +9,7 @@ import os
 import textwrap
 
 from . import crypto_report, weakness_recommend
+from .crypto_analysis import UNSUPPORTED
 from .crypto_catalog import CLASSES, OUTDATED, PURPOSES, UNKNOWN, VULNERABLE
 from .crypto_recommend import recommend
 from .crypto_report import REASON_TEXT, where
@@ -106,7 +107,12 @@ def report(at, directory, result, *, source=None):
 def _plain(entry):
     """The sentences without their last period, because some detectors leave it out."""
     steps = [step | {"what": step["what"].rstrip(".")} for step in entry["steps"]]
-    return entry | {"what": entry["what"].rstrip("."), "steps": steps}
+    subject = entry["subject"] and shown(entry["subject"])
+    return entry | {
+        "what": entry["what"].rstrip("."),
+        "steps": steps,
+        "subject": subject,
+    }
 
 
 def _levels(items, certainty):
@@ -348,14 +354,16 @@ def unread(report):
     if summary["not_kept"]:
         yield f"{many(summary['not_kept'], 'result')} above the limit, not kept"
     for name, count in summary["cryptography_only"].items():
-        yield f"{many(count, LANGUAGES[name] + ' file')} read for cryptography only"
+        yield f"{many(count, LANGUAGES[name] + ' file')} read for cryptography and secrets only"
     for name in sorted(part, key=lambda n: (n not in PACKAGES, -part[n], n)):
         if name in PACKAGES:
             yield f"Packages not checked for known weaknesses in {many(part[name], 'file')}: {PACKAGES[name]}"
         else:
             yield f"{many(part[name], 'file')} read only in part: {REASON_TEXT[name]}"
     for name in sorted(counts, key=lambda n: (-counts[n], n)):
-        if name not in ON_PURPOSE:
+        if name == UNSUPPORTED:
+            yield f"{many(counts[name], 'file')} read for secrets at most: {REASON_TEXT[name]}"
+        elif name not in ON_PURPOSE:
             yield f"{many(counts[name], 'file')} not read: {REASON_TEXT[name]}"
 
 

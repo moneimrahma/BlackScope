@@ -28,6 +28,8 @@ from blackscope import (
     dependency_check,
     weakness_registry,
     weakness_scan,
+    weakness_settings,
+    weakness_unsafe,
     workers,
 )
 from blackscope.weakness import CHECK, Step, Weakness
@@ -260,7 +262,7 @@ class Reading(Checked):
         self.assertEqual(len(report["items"]), 1)
         text = self.show(report)
         self.assertIn("Not judged: other. This part did not finish", text)
-        self.assertIn("1 Java file read for cryptography only", text)
+        self.assertIn("1 Java file read for cryptography and secrets only", text)
         self.assertIn("read only in part", text)
         self.assertIn("Not all code and settings were read", text)
 
@@ -446,6 +448,37 @@ class Together(Checked):
         for thing in (os.system, workers.usual, Path("x")):
             with self.assertRaises(workers.pickle.UnpicklingError):
                 workers.plain(workers.pickle.dumps(thing))
+
+    def test_an_answer_cannot_reach_what_a_module_only_imported(self):
+        for module, name in (
+            ("programs", "subprocess.Popen"),
+            ("check", "Path"),
+            ("crypto_settings", "__builtins__.get"),
+            ("crypto_settings", "re.compile"),
+        ):
+            words = (f"blackscope.{module}", name)
+            data = b"".join(b"\x8c" + bytes([len(w)]) + w.encode() for w in words)
+            with self.assertRaises(workers.pickle.UnpicklingError, msg=name):
+                workers.plain(b"\x80\x04" + data + b"\x93.")
+
+    def test_languages_without_rules_are_not_called_examined(self):
+        self.detect(weakness_settings, weakness_unsafe)
+        self.write("a.go", "package a\n")
+        self.write("a.kt", "fun a() {}\n")
+        report = self.scan()
+        self.assertFalse(report["complete"])
+        self.assertEqual(report["summary"]["cryptography_only"]["go"], 1)
+        self.assertEqual(report["skipped"]["counts"]["unsupported-language"], 1)
+        text = self.show(report)
+        self.assertIn("1 Go file read for cryptography and secrets only", text)
+        self.assertIn("1 file read for secrets at most", text)
+
+    def test_names_from_the_code_cannot_act_on_a_terminal(self):
+        name = "p\x1b[31m\u202eq"
+        self.detect(Lines(read=lambda file: [f"found xss {name}"]))
+        self.write("a.fictional", "\n")
+        (item,) = self.scan()["items"]
+        self.assertTrue(item["subject"].isprintable())
 
 
 STARTED = """

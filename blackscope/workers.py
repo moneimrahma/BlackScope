@@ -43,10 +43,14 @@ class _Reader(pickle.Unpickler):
     def find_class(self, module, name):
         if name in PLAIN.get(module, ()):
             return super().find_class(module, name)
-        if module.partition(".")[0] == __package__:
+        own = module.partition(".")[0] == __package__
+        if own and name.isidentifier() and not name.startswith("__"):
             found = super().find_class(module, name)
             # Settings are read with tables that name the functions for their values.
-            if isinstance(found, type) or module.startswith(SETTINGS):
+            chosen = isinstance(found, type) or module.startswith(SETTINGS)
+            # What a module only imported, such as a class that starts programs, is not
+            # its own.
+            if chosen and getattr(found, "__module__", None) == module:
                 return found
         raise pickle.UnpicklingError("Not plain data")
 
