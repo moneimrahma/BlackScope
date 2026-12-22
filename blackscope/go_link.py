@@ -327,8 +327,17 @@ class Lower:
         value = values[0] if len(values) == 1 else Group(*place, values)
         if len(values) == 1 and not isinstance(value, Call):
             # value, ok := table[key], the other results are only a yes or no.
-            value = Group(*place, [value, *(Const(*place, True) for _ in targets[1:])])
+            known = Const(*place, None)
+            if isinstance(value, Index) and value.key is not None:
+                known = self.has(place, value.key, value.base)
+            value = Group(*place, [value, *(known for _ in targets[1:])])
         return [Assign(*place, Group(*place, targets), value, declares=declares)]
+
+    @staticmethod
+    def has(place, key, table):
+        """Whether a key is in a map."""
+        name, target = Name(*place, "has"), (Target(None, "builtin.has"),)
+        return Aimed(*place, name, [key, table], {}, target)
 
     def target(self, node):
         if isinstance(node, go.Ident) and node.name == "_":
@@ -717,6 +726,9 @@ class Lower:
         if name == "text/template.Template.Execute" and node.args:
             if full(node.args[0].type) in WRITERS:
                 return f"{name}>{self.page or 'net/http.ResponseWriter'}"
+        if name in ("strings.HasPrefix", "strings.Contains", "strings.TrimLeft"):
+            text = node.args[1].value if isinstance(node.args[-1], go.Text) else None
+            return f"{name}>{about(text)}" if text else name
         if name in EITHER:
             position = EITHER[name]
             kind = node.args[position].type if position < len(node.args) else None
@@ -733,6 +745,9 @@ class Lower:
             return self.expression(node.base)
         base = self.expression(node.base, plain=False)
         key = self.expression(node.keys[0]) if len(node.keys) == 1 else None
+        kind = self.world.under(strip(node.base.type))
+        if kind and kind[0] == "map" and kind[2] == go_types.BOOLEAN and key:
+            return self.has((node.line, 1), key, base)
         return Index(node.line, 1, base, key)
 
     def x_Slice(self, node):
@@ -760,6 +775,15 @@ class Lower:
         if operator in ("==", "!=") and self.is_error(node.items):
             found = self.expression(node.items[0], plain=False)
             return found if operator == "!=" else Not(*place, found)
+        if operator in ("==", "!="):
+            for item in node.items:
+                # A test of the host decides about the whole address.
+                if isinstance(item, go.Select | go.Call) and self.is_host(item):
+                    whole = item.func.base if isinstance(item, go.Call) else item.base
+                    base = self.expression(whole, plain=False)
+                    target = (Target(None, "net/url.URL.Host>is"),)
+                    found = Aimed(*place, Name(*place, "is"), [base], {}, target)
+                    return found if operator == "==" else Not(*place, found)
         items = [self.expression(item, plain=False) for item in node.items]
         if operator in ("==", "!=", "<", "<=", ">", ">="):
             return Compare(*place, [SWAPPED.get(operator, operator)], items)
@@ -771,6 +795,11 @@ class Lower:
         first, last = items[0], items[-1]
         empty = isinstance(last, go.Ident) and last.name == "nil" and not last.aim
         return empty and first.type == go_types.ERROR and isinstance(first, go.Ident)
+
+    @staticmethod
+    def is_host(node):
+        aim = node.aim if isinstance(node.aim, tuple) else ()
+        return aim[:1] in (("net/url.URL.Host",), ("net/url.URL.Hostname",))
 
     def x_Composite(self, node):
         place = node.line, 1
@@ -825,6 +854,18 @@ class Reference(Name):
     def __init__(self, line, column, name, targets, base):
         super().__init__(line, column, name)
         self.targets, self.base = targets, base
+
+
+HOSTED = re.compile(r"(?i)https?://[^/?#\\]+/")
+
+
+def about(text):
+    """What a fixed text says in a test of an address or a path."""
+    if text in ("/", "//", ".."):
+        return text
+    if text in ("../", "/..", "..\\"):
+        return ".."
+    return "host" if HOSTED.match(text) else "text"
 
 
 def page(body):

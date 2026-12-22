@@ -7,6 +7,7 @@ with its own arguments, so two callers do not mix.
 """
 
 import re
+import time
 from collections import defaultdict, deque
 
 from . import stopping, weakness_registry, weakness_units
@@ -19,6 +20,8 @@ MAX_VALUE = 64
 MAX_TURNS = 12
 MAX_TARGETS = 24
 MAX_DEPTH = 12
+# The scan stops a detector after 60. What was found until then is kept.
+SECONDS = 45
 INPUT = "Input arrives here"
 PASSED = "It is handed to a function of the project"
 GIVEN = "The function hands it back"
@@ -114,6 +117,9 @@ class Flow:
         self.queue, self.queued = deque(), set()
         self.found = {}
         self.unit = None
+        self.memo = {}  # values that cannot change while one unit is worked on
+        self.tests = {}  # what a label means, while one unit is worked on
+        # Names that a language has resolved itself.
         self.linked = getattr(project, "linked", {})
         self.inputs = self.entries()
 
@@ -123,10 +129,15 @@ class Flow:
         for path, found in self.files.items():
             if found.cut:
                 self.project.partial(path, "too-complex")
-        for unit in self.units:
+        for unit in self.sorted():
             self.enqueue(unit)
+        start = time.process_time()
         while self.queue:
             stopping.check()
+            if time.process_time() - start > SECONDS:
+                for path in sorted({key[0] for key in self.queue}):
+                    self.project.partial(path, "too-complex")
+                break
             key = self.queue.popleft()
             self.queued.discard(key)
             self.turns[key] += 1
@@ -137,6 +148,47 @@ class Flow:
         for path in sorted({k[0] for k, n in self.turns.items() if n > MAX_TURNS}):
             self.project.partial(path, "too-complex")
         return [self.found[key] for key in sorted(self.found, key=repr)]
+
+    def sorted(self):
+        """Functions before those that call them, as far as their names show it."""
+        found, seen = [], set()
+        for start in self.units:
+            waiting = [(start, False)]
+            while waiting:
+                key, done = waiting.pop()
+                if done:
+                    found.append(key)
+                    continue
+                if key in seen:
+                    continue
+                seen.add(key)
+                waiting.append((key, True))
+                waiting += [(other, False) for other in self.called(self.units[key])]
+        return found
+
+    def called(self, unit):
+        """Units that a unit names in its calls, without following any value."""
+        found = []
+        for site in unit.sites:
+            for aim in site.aims:
+                facts = self.files.get(aim.path) if aim.path else None
+                if facts and aim.name in facts.names:
+                    found.append((aim.path, facts.names[aim.name]))
+            for _, base, path, *_ in () if site.aims else site.func:
+                if base[0] == "unit" and not path:
+                    found.append(base[1])
+                elif base[0] == "name":
+                    target = self.project.resolve(
+                        unit.id[0], ".".join((base[1], *path))
+                    )
+                    facts = target and target.path and self.files.get(target.path)
+                    if not facts:
+                        continue
+                    names = target.name, f"{target.name}.__init__"
+                    found += [
+                        (target.path, facts.names[n]) for n in names if n in facts.names
+                    ]
+        return [key for key in found if key in self.units]
 
     def enqueue(self, key):
         if key not in self.queued:
@@ -231,15 +283,39 @@ class Flow:
         for one in value:
             at, base, path, exact, lead, clean = one
             clean = self.labels(unit, clean, depth)
-            for key, trail in self.based(unit, base, depth).items():
-                for item in self.compose((at, None, path, exact, lead, clean), key):
-                    for last in self.normal(unit, item, depth):
-                        add(found, last, self.arrive(unit, last, trail))
+            if base[0] == "const":
+                add(found, one, ())
+                continue
+            some = self.behind(unit, base, path, depth)
+            if exact and not at and not lead and not clean:
+                for last, trail in some.items():
+                    add(found, last, trail)
+                continue
+            outer = at, None, (), exact, lead, clean
+            for key, trail in some.items():
+                for last in self.compose(outer, key):
+                    add(found, last, trail)
         return found
 
-    @staticmethod
-    def arrive(unit, item, trail):
-        return trail
+    def behind(self, unit, base, path, depth):
+        """{entry: trail} of what a path reads from a base."""
+        key = unit.id[0], base, path
+        # The results of this unit can still grow. Everything else stays as it is.
+        fixed = base[0] != "call" or base[1] != self.unit
+        if fixed and key in self.memo:
+            return self.memo[key]
+        found = {}
+        outer = (), None, path, True, "", NOTHING
+        for inner, trail in self.based(unit, base, depth).items():
+            for item in self.compose(outer, inner) if path else (inner,):
+                if item[1][0] in ("name", "new"):
+                    for last in self.normal(unit, item, depth):
+                        add(found, last, trail)
+                else:
+                    add(found, item, trail)
+        if fixed and depth < 3:
+            self.memo[key] = found
+        return found
 
     @staticmethod
     def compose(outer, inner):
@@ -421,8 +497,12 @@ class Flow:
         for label in clean:
             if isinstance(label, str):
                 found.add(label)
+            elif label in self.tests:
+                found |= self.tests[label]
             elif depth < MAX_DEPTH:
-                found |= self.tested(label, depth + 1)
+                self.tests[label] = NOTHING  # a test that depends on itself
+                self.tests[label] = self.tested(label, depth + 1)
+                found |= self.tests[label]
         return frozenset(found)
 
     def tested(self, label, depth):
@@ -432,8 +512,13 @@ class Flow:
         for target, receiver in self.targets(unit, site, depth):
             if target[0] == "unit":
                 callee = self.units[target[1]]
-                index = argument + (receiver is not None and argument >= 0)
-                index = 0 if argument < 0 else index
+                if isinstance(argument, str):
+                    if argument not in callee.params:
+                        continue
+                    index = callee.params.index(argument)
+                else:
+                    index = argument + (receiver is not None and argument >= 0)
+                    index = 0 if argument < 0 else index
                 known = callee.done if kind == "done" else callee.holds
                 key = index if kind == "done" else (index, holds[0])
                 some = known.get(key, NOTHING)
@@ -441,7 +526,8 @@ class Flow:
             elif target[0] == "name" and kind == "test":
                 for name in (target[1], "*." + target[1].rpartition(".")[2]):
                     guard = rules.guards.get(name)
-                    if guard and (guard.arg, guard.holds) == (argument, holds[0]):
+                    fits = guard and argument in (guard.arg, guard.name)
+                    if fits and guard.holds == holds[0]:
                         found |= guard.rules
                         break
         return found
@@ -476,7 +562,8 @@ class Flow:
                 found["unit", (aim.path, number)] = None
         if site.aims:
             return [*found.items()]
-        for item in [*self.solve(unit, site.func, depth)]:
+        plain = frozenset((*e[:5], NOTHING) for e in site.func)
+        for item in [*self.solve(unit, plain, depth)]:
             at, base, path, exact, lead, clean = item
             if at or not exact:
                 if not at and base[0] in ("input", "param"):
@@ -540,18 +627,12 @@ class Flow:
 
     def examine(self, unit):
         rules = self.language(unit)
+        self.tests.clear()
+        self.memo.clear()
         self.handler(unit, rules)
-        for _ in range(2):
-            before = sum(
-                len(self.results.get((unit.id, n), ())) for n in range(len(unit.sites))
-            )
+        for _ in range(2 if unit.again else 1):
             for number, site in enumerate(unit.sites):
                 self.call(unit, number, site, rules)
-            after = sum(
-                len(self.results.get((unit.id, n), ())) for n in range(len(unit.sites))
-            )
-            if before == after:
-                break
         line = unit.lines.get(unit.id, unit.line)
         value = {
             item: longer(trail, Step(unit.id[0], line, GIVEN)) if trail else ()
@@ -570,6 +651,8 @@ class Flow:
             place = (*inner, *path)[: weakness_units.MAX_PATH]
             if base[0] in ("new", "class"):
                 key = base[1], base[2], place[0]
+                if self.language(unit).apart:
+                    value = {e: t for e, t in value.items() if e[1][0] != "input"}
                 put = {
                     ((*place[1:], *e[0]), *e[1:]): trail
                     for e, trail in value.items()

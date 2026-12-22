@@ -351,6 +351,7 @@ CLEANERS = {
     "github.com/microcosm-cc/bluemonday.Policy.Sanitize": NO_MARKUP,
     "github.com/microcosm-cc/bluemonday.Policy.SanitizeBytes": NO_MARKUP,
     "github.com/microcosm-cc/bluemonday.Policy.SanitizeReader": NO_MARKUP,
+    "strings.TrimLeft>/": Clean(frozenset(("open-redirect",))),
     "net/url.QueryEscape": ENCODED,
     "net/url.PathEscape": ENCODED,
     "net/url.Values.Encode": ENCODED,
@@ -363,13 +364,17 @@ CLEANERS = {
     "github.com/jackc/pgx.Identifier.Sanitize": Clean(frozenset(("sql-injection",))),
 }
 FOR_PATHS = frozenset(("path-traversal",))
+FOR_HOSTS = frozenset(("open-redirect", "ssrf"))
 GUARDS = {
-    "strings.HasPrefix": Guard(
-        frozenset(("path-traversal", "open-redirect", "ssrf")), 0, True
-    ),
+    "strings.HasPrefix": Guard(frozenset(("path-traversal", "ssrf")), 0, True),
+    "strings.HasPrefix>//": Guard(FOR_HOSTS, 0, False),
+    "strings.HasPrefix>host": Guard(FOR_HOSTS, 0, True),
+    "strings.HasPrefix>..": Guard(FOR_PATHS, 0, False),
+    "net/url.URL.Host>is": Guard(FOR_HOSTS, 0, True),
+    "builtin.has": Guard(arg=0),
     "path/filepath.IsLocal": Guard(FOR_PATHS, 0, True),
     "io/fs.ValidPath": Guard(FOR_PATHS, 0, True),
-    "strings.Contains": Guard(FOR_PATHS, 0, False),
+    "strings.Contains>..": Guard(FOR_PATHS, 0, False),
     "strings.ContainsAny": Guard(FOR_PATHS, 0, False),
     "slices.Contains": Guard(arg=1),
     "regexp.Regexp.MatchString": Guard(arg=0),
@@ -389,6 +394,8 @@ DROPS = frozenset(
         *("github.com/golang-jwt/jwt.ParseWithClaims", f"{GIN}.Get", f"{GIN}.MustGet"),
         *(f"{GIN}.GetString", f"{GIN}.GetInt", f"{GIN}.ClientIP", f"{ECHO}.Get"),
         *("context.Context.Value", f"{ECHO}.RealIP", f"{FIBER}.IP", f"{FIBER}.Locals"),
+        *("net/http.Client.Do", "*.Open", "*.Stat", "net/http.Client.CheckRedirect"),
+        *("golang.org/x/oauth2.Config.Exchange", "io/fs.ReadFile", "strings.Count"),
         *("fmt.Errorf", "github.com/pkg/errors.New", "github.com/pkg/errors.Wrap"),
         *("net/http.Request.WithContext", "net/http.Request.Clone"),
     )
@@ -401,4 +408,5 @@ RULES = Rules(
     cleaners=CLEANERS,
     guards=GUARDS,
     drops=DROPS,
+    apart=True,
 )

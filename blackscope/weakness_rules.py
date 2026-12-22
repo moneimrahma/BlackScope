@@ -73,12 +73,13 @@ class Clean:
 class Guard:
     """The call is a test. Where it holds, the argument is safe for these rules.
 
-    arg: position, or -1 for the object before the dot. holds: the result that is safe.
+    arg: position, or -1 for the object before the dot. name: of the argument. holds: the result that is safe.
     """
 
     rules: frozenset = ALL
     arg: int = 0
     holds: bool = True
+    name: str | None = None
 
 
 @dataclass(slots=True)
@@ -108,6 +109,8 @@ class Rules:
     gives: dict = field(default_factory=dict)
     # Types that make an argument of a handler harmless, or that are no input.
     plain: frozenset = frozenset()
+    # Input in a field counts for the object it was put into, not for its whole class.
+    apart: bool = False
 
 
 # A detector can add to the rules of the engine without a flow of its own. It has a dict

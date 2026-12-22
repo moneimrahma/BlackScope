@@ -84,8 +84,6 @@ SOURCES = {
     "django.request.META": HEADER,
     "django.request.COOKIES": COOKIE,
     "django.request.FILES": FILE,
-    "django.request.path": QUERY,
-    "django.request.get_full_path()": QUERY,
     "starlette.request.query_params": QUERY,
     "starlette.request.path_params": QUERY,
     "starlette.request.headers": HEADER,
@@ -329,7 +327,7 @@ GUARDS = {
     "re.fullmatch": Guard(arg=1),
     "re.match": Guard(arg=1),
     "*.fullmatch": Guard(),
-    "django.utils.http.url_has_allowed_host_and_scheme": Guard(WEB),
+    "django.utils.http.url_has_allowed_host_and_scheme": Guard(WEB, name="url"),
 }
 RULES = Rules(
     "python",
