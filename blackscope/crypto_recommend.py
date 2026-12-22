@@ -15,6 +15,7 @@ from .crypto_catalog import (
     CURVE_BITS,
     DRAFTS,
     EXCHANGE,
+    FALLBACK,
     OUTDATED,
     POST_QUANTUM,
     SIGNATURE,
@@ -331,7 +332,7 @@ RULES = {
     "replace-old-cipher": Rule(
         OUTDATED_TODAY,
         "Replace outdated ciphers",
-        "DES, 3DES, RC2, RC4, Blowfish, CAST5 and IDEA are old ciphers whose weaknesses matter today, without any quantum computer.",
+        "DES, 3DES, RC4 and other ciphers of their time have weaknesses that matter today, without any quantum computer.",
         "AES-256 in GCM mode, or ChaCha20-Poly1305. Both also notice when the data was changed.",
         "Find out whether the data is only sent or also stored. For stored data, write the code that can read the old format and write the new one before you change anything else.",
         (
@@ -859,10 +860,10 @@ RULES = {
         NO_RANK,
         "Find out what these keys are for",
         "The scan sees a key or algorithm that a large quantum computer would break, but not what it is used for, and that decides how urgent it is.",
-        "It depends on the answer. For encryption or key exchange: a hybrid with ML-KEM-768, and it has rank 2. For signatures: ML-DSA-65, with rank 3 if the key must be trusted for many years and rank 4 otherwise.",
+        "It depends on the answer. For encryption or key exchange: a hybrid with ML-KEM-768, and it comes before all signatures. For signatures: ML-DSA-65, and first where the key must be trusted for many years.",
         "Follow the key from the place shown to where it is used. Write down whether it encrypts, agrees on a key or signs, and for how long that matters.",
         (
-            "Until you know, treat it as rank 2. That is the careful choice.",
+            "Until you know, treat it as encryption. That is the careful choice.",
             "A key used for both purposes should become two keys.",
         ),
         "Scan again after the code shows the use, or note the answer in the finding.",
@@ -949,7 +950,11 @@ RULES = {
 }
 
 VERSIONS = ("SSL 2.0", "SSL 3.0", "TLS 1.0", "TLS 1.1")
-CIPHERS = ("DES", "3DES", "RC2", "RC4", "Blowfish", "CAST5", "IDEA")
+CIPHERS = tuple(
+    name
+    for name, (classes, _) in ALGORITHMS.items()
+    if classes == (OUTDATED,) and name not in (*VERSIONS, *WEAK_HASHES)
+)
 SSH = re.compile(r"(?i)ssh|paramiko|jsch|sshj")
 TOKEN = re.compile(r"(?i)jw[tsek]|jose")
 TLS = re.compile(r"(?i)(?<![a-z])(?:ssl|tls|https)")
@@ -1046,7 +1051,8 @@ def choose(item, beside=frozenset()):
         found += _outdated(item) or ["find-out-algorithm"]
     if VULNERABLE in classes:
         step = _vulnerable(item)
-        if step in STEPS_BESIDE_HYBRID and _setting(item) in beside:
+        fallback = item["note"] == FALLBACK or _setting(item) in beside
+        if step in STEPS_BESIDE_HYBRID and fallback:
             step = "keep-hybrid-drop-fallback"
         elif step == "hybrid-encryption-in-code" and item["path"] in beside:
             step = "replace-own-hybrid"
