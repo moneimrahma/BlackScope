@@ -123,6 +123,20 @@ class Query { private RULE String sort; private Map<RULE String, String> sorts;
         )
         self.assertEqual(self.certainty("@Valid", '@Pattern(regexp = ".+")'), ["found"])
 
+    def test_a_rule_on_another_parameter(self):
+        code = """import org.springframework.web.bind.annotation.*;
+@RestController class A { java.sql.Statement s;
+  @GetMapping("/a") void a(@Valid Query q, MARK Filter f) throws Exception {
+    s.execute("select * from notes order by " + f.getSort());
+  } }
+class Query { @Pattern(regexp = "[a-z]+") String sort; String getSort() { return sort; } }
+class Filter { RULE String sort; String getSort() { return sort; } }
+"""
+        rule = '@Pattern(regexp = "[a-z]+")'
+        for mark, written, count in (("", "", 1), ("", rule, 1), ("@Valid", rule, 0)):
+            text = code.replace("MARK", mark).replace("RULE", written)
+            self.assertEqual(len(found({"A.java": text})), count, (mark, written))
+
     def test_a_rule_on_the_keys_of_a_map(self):
         key = "q.getSorts().entrySet().iterator().next().getKey()"
         self.assertEqual(self.certainty("@Valid", self.WORD, key), [])
@@ -133,7 +147,7 @@ class Query { private RULE String sort; private Map<RULE String, String> sorts;
 class JavaXStream(unittest.TestCase):
     def test_listed_classes(self):
         code = """import com.thoughtworks.xstream.XStream; import org.springframework.web.bind.annotation.*;
-@RestController class A { static final XStream X = new XStream();
+@RestController class A { static final XStream X = new XStream(); static final XStream OTHER = new XStream();
   static { LIST }
   @PostMapping("/a") Object a(@RequestBody String q) { return X.fromXML(q); } }
 """
@@ -141,6 +155,9 @@ class JavaXStream(unittest.TestCase):
             ("", 1),
             ("X.allowTypes(new Class[] {Note.class});", 0),
             ("X.addPermission(AnyTypePermission.ANY);", 1),
+            ("X.allowTypeHierarchy(Object.class);", 1),
+            ("OTHER.allowTypes(new Class[] {Note.class});", 1),
+            ("Security.setupSecurity(X);", 0),
             ('X.allowTypesByWildcard(new String[] {"**"});', 1),
         ):
             entries = found({"A.java": code.replace("LIST", listed)})
@@ -333,6 +350,19 @@ class A { String resetToken() {
         self.assertEqual(found({"A.java": code.replace("KIND", "SecureRandom")}), [])
         dice = code.replace("resetToken", "roll").replace("token", "dice")
         self.assertEqual(found({"A.java": dice.replace("KIND", "Random")}), [])
+
+    def test_the_name_of_the_class(self):
+        code = """import java.util.Random; class TokenService {
+  long NAME() { return 1000 + new Random().nextInt(100); } }
+"""
+        for name, count in (
+            ("resetToken", 1),
+            ("generate", 1),
+            ("waitTime", 0),
+            ("pickServer", 0),
+        ):
+            entries = found({"A.java": code.replace("NAME", name)})
+            self.assertEqual(len(entries), count, name)
 
     def test_certificates(self):
         code = """import javax.net.ssl.*; class A implements X509TrustManager {

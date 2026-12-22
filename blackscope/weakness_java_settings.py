@@ -40,6 +40,11 @@ ABOUT = frozenset(
     "expiration ttl interval type retry retries delay minutes seconds strength policy "
     "tokenizer width height color font image rate bucket name prefix url".split()
 )
+# Names that say nothing of their own, so that the name of the class counts.
+GENERIC = re.compile(
+    r"(?:generate|create|make|next|new|build|random|issue)(?:Random|New|Value|String|"
+    r"Id|Instance)?"
+)
 LETTERS = re.compile(
     r"(?i)char|alpha|letter|digit|symbol|str|base|code|seed|number|pool|sour|dict|word|hex"
 )
@@ -178,7 +183,9 @@ class Random:
             source = self.source(node.value)
             if source:
                 name = self.method.name or ""
-                if secret(name) or secret(self.home) and not name.startswith("get"):
+                if secret(name):
+                    self.spot(node, source, name)
+                elif secret(self.home) and GENERIC.fullmatch(name):
                     self.spot(node, source, name + self.home)
                 else:
                     self.found.helpers.setdefault(name, (self.line(node), *source))
