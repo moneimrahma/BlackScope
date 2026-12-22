@@ -296,6 +296,19 @@ return null;"""
             " long size(String text) { return text.length(); }",
         )
 
+    def test_a_folder_that_only_begins_the_same(self):
+        for test, count in (
+            ("f.getCanonicalPath().startsWith(base.getCanonicalPath())", 1),
+            ("f.getCanonicalPath().startsWith(base.getCanonicalPath() + '/')", 0),
+            ("f.toPath().normalize().startsWith(base.toPath().normalize())", 0),
+        ):
+            with self.subTest(test=test):
+                self.route(
+                    'File base = new File("/data/files"); File f = new File(base, q);\n'
+                    f"if (!{test}) throw new IOException();\nnew FileInputStream(f);",
+                    *[("path-traversal", 3, "check")] * count,
+                )
+
     def test_every_dangerous_call_is_told(self):
         entries = found(
             {

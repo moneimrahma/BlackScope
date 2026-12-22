@@ -83,6 +83,8 @@ WHOLE_TEXT = re.compile(r"(?i)json|xml|valueOf|^format$|^to(?:String|Bytes)$|^wr
 MADE_PLAIN = frozenset(
     "normalize getCanonicalPath getCanonicalFile toRealPath cleanPath".split()
 )
+TEXTS = frozenset("getCanonicalPath getAbsolutePath getPath toString".split())
+BESIDE = frozenset(("beside",))
 CONTENT = (
     *("getInputStream()", "getBytes()", "openStream()", "getString()", "upload.get()"),
     *("getReader()", "getRequestBody()"),
@@ -121,6 +123,10 @@ OWN_COMMAND = (
     "who can use it?"
 )
 HEADER_QUESTION = "Can another site make a visitor send this header or cookie?"
+BESIDE_QUESTION = (
+    "The test also lets through a folder beside this one whose name begins with the same "
+    "letters. Is there one? A slash at the end of the compared text closes this."
+)
 JSON_QUESTION = "JSON leaves < as it is. Can the type of this answer be HTML?"
 KIND_QUESTION = "Can the type of this answer be HTML?"
 VIEW = Sink("open-redirect", (0,), SENT, "spring.redirect", HOST)
@@ -743,7 +749,7 @@ class Flow(weakness_flow.Flow):
             if argument == -1 and holds[0]:
                 for item in self.solve(unit, self.object(site), depth):
                     if "plain" in item[5]:
-                        return FILES
+                        return BESIDE if self.no_end(unit, site) else FILES
                 if self.whole_address(unit, site, depth):
                     return frozenset(("ssrf", "open-redirect"))
             targets = self.targets(unit, site, depth)
@@ -753,6 +759,23 @@ class Flow(weakness_flow.Flow):
         if not found and CHECKING.match(self.name_of(unit, site)):
             return CHECKED
         return found
+
+    def no_end(self, unit, site):
+        """Two texts are compared, and the name of the folder ends without a slash. So
+        /data/files-old passes as part of /data/files."""
+        values = [self.object(site), *(value for value, _ in site.args[:1])]
+        return all(
+            value
+            and all(
+                not at
+                and base[0] == "call"
+                and exact
+                and not path
+                and self.last(self.units[base[1]].sites[base[2]]) in TEXTS
+                for at, base, path, exact, *_ in value
+            )
+            for value in values
+        )
 
     def fits(self, unit, site, last, argument, holds, depth):
         """What a regular expression shows, or None if this is no such test."""
@@ -1026,6 +1049,8 @@ class Flow(weakness_flow.Flow):
                 return
             if "checked" in item[5]:
                 sink = replace(sink, check=CHECKED_QUESTION)
+            elif sink.rule == "path-traversal" and "beside" in item[5]:
+                sink = replace(sink, check=BESIDE_QUESTION)
             elif sink.rule == "path-traversal" and base[1] == "path":
                 sink = replace(sink, check=PATH_QUESTION)
             elif sink.rule == "path-traversal" and item[4][-1:] not in SLASHED:
