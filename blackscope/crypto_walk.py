@@ -135,6 +135,7 @@ class Walk:
         self.reads_generated = getattr(registry, "GENERATED", False)
         self.private = private
         self.found = self.examined = self.partly = self.total = 0
+        self.waiting = 0  # Files that were handed out and are counted later.
         self.counts = Counter()
         self.entries = []
         self.not_listed = self.others = 0
@@ -194,7 +195,7 @@ class Walk:
         with os.scandir(fd) as entries:
             for entry in entries:
                 found.append((entry.name, entry))
-                if self.found + len(found) > MAX_FILES:
+                if self.found + self.waiting + len(found) > MAX_FILES:
                     self.limit("file-limit")
                     break
         return sorted(found, key=lambda pair: pair[0])
@@ -210,7 +211,7 @@ class Walk:
             return
         for name, entry in names:
             stopping.check()
-            if self.found >= MAX_FILES:
+            if self.found + self.waiting >= MAX_FILES:
                 self.limit("file-limit")
                 self.skip(prefix + shown(name), "file-limit")
                 return
@@ -270,7 +271,7 @@ class Walk:
 
         try:
             enter(".", start)
-            while levels and self.found + total < MAX_FILES:
+            while levels and self.found + self.waiting + total < MAX_FILES:
                 stopping.check()
                 fd, entries = levels[-1]
                 try:

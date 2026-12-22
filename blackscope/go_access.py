@@ -18,6 +18,7 @@ from .access import (
     MEDIUM,
     MESSAGES,
     OWNER,
+    ROLE,
     SIGN_IN,
     Facts,
     Operation,
@@ -1010,6 +1011,7 @@ def facts(world, found=None):
             tokens=whole.tokens,
             addresses=whole.addresses,
             guards=whole.guards,
+            group=str(top(router)),
         )
         result.append(
             Asked(
@@ -1146,5 +1148,4 @@ def roles(every):
             )
 
 
-ROLE = "missing-role-check"
 NEIGHBOUR = "A route next to it asks for a role or right"

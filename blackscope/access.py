@@ -10,13 +10,15 @@ import re
 from dataclasses import dataclass, field
 
 READ, CREATE, UPDATE, DELETE = "read", "create", "update", "delete"
+FILE, PROGRAM = "file", "program"  # what a route does outside the stored records
 FOUND, CHECK = "found", "check"
 HIGH, MEDIUM, LOW = "high", "medium", "low"
 SIGN_IN = "missing-sign-in-check"
 OWNER = "missing-owner-check"
 UNVERIFIED = "unverified-token-or-webhook"
 ADDRESS = "spoofable-or-shared-client-address"
-CLASSES = (SIGN_IN, OWNER, UNVERIFIED, ADDRESS)
+ROLE = "missing-role-check"
+CLASSES = (SIGN_IN, OWNER, ROLE, UNVERIFIED, ADDRESS)
 # What a token or an address does wrong, see Facts.tokens and Facts.addresses.
 UNSIGNED, OFF, NONE = "not-verified", "check-switched-off", "algorithm-none"
 FORWARDED, SHARED = "forwarded", "shared"
@@ -40,6 +42,12 @@ OFTEN_PUBLIC = frozenset(
     "thread entry setting log contact address application report member chat task todo note "
     "webhook key token policy".split()
 )
+KEPT = frozenset("session token log audit event migration".split())
+# One person's, as soon as people sign in.
+PERSONAL = frozenset(
+    "note document doc file attachment upload task todo chat address entry report key "
+    "token thread".split()
+)
 # Never private, whatever else the name has.
 OPEN = frozenset(
     "product post article category tag blog page faq event menu recipe country currency "
@@ -51,11 +59,17 @@ PUBLIC = frozenset(
     "login logout signin signout signup register registration forgot reset recover recovery "
     "verify verification confirm confirmation activate callback oauth oauth2 sso saml oidc "
     "webhook webhooks health healthz healthcheck ping status newsletter subscribe unsubscribe "
+    "notice about imprint impressum nodeinfo privacy terms legal opensearch manifest favicon version "
     "waitlist contact feedback public csrf captcha otp magic token refresh authenticate "
     "authentication nextauth auth session sessions track tracking analytics pageview views "
     "view vote like likes metrics seed cron share shared embed preview checkout demo "
     "sitemap robots rss feed search trpc graphql mfa totp 2fa password invite "
     "invitation accept setup install onboarding".split()
+)
+SIGNING = frozenset(
+    "login logout signin signout signup register registration forgot reset recover verify "
+    "verification callback oauth oauth2 sso saml oidc authenticate authentication mfa totp "
+    "2fa otp magic activate activation".split()
 )
 JOINED = re.compile(r"(?i)sign-?_?(in|up|out)|log-?_?(in|out)")
 HOOK = frozenset(("webhook", "webhooks"))
@@ -78,7 +92,8 @@ class Operation:
 
     model: the name of the table or class. by_request: an id from the request chooses the
     record. tied: the signed-in user is part of the query. governed: rules in the database
-    decide who may do this, as with a Supabase client that acts for the visitor.
+    decide who may do this, as with a Supabase client that acts for the visitor. Without
+    asked, a neighbour that compares the owner is found by the model alone.
     """
 
     kind: str
@@ -87,6 +102,7 @@ class Operation:
     by_request: bool = False
     tied: bool = False
     governed: bool = False
+    asked: frozenset = frozenset()  # names under which the visitor sent the ids
 
 
 @dataclass(slots=True)
@@ -103,6 +119,9 @@ class Facts:
     unsure: something here may check the visitor, but the code does not show what it does.
     No result then says that a check is missing. ignored: a check is written, but it has
     no effect, for example because it stands above the route decorator.
+
+    group: what the routes around it share, such as a router or a file. Empty stands for
+    the file. If the neighbours need a role and this one does not, that is a result.
 
     verified: a signature of the message is checked. tokens and addresses: pairs of a
     Place and one of the words above.
@@ -126,6 +145,11 @@ class Facts:
     tokens: list = field(default_factory=list)
     addresses: list = field(default_factory=list)
     guards: list = field(default_factory=list)  # Places of the checks that were seen
+    group: str = ""
+    distant: bool = False  # only a list of addresses says that a sign-in is needed
+    before: tuple = ()  # names of what stands in front, to compare it with neighbours
+    partial: bool = False  # the user is looked up with an id, but not for every record
+    handed: bool = False  # the whole request goes to something that is not shown
 
 
 @dataclass(slots=True, frozen=True)
@@ -152,6 +176,8 @@ MESSAGES = {
     CREATE: "A stored record is made here",
     UPDATE: "A stored record is changed here",
     DELETE: "A stored record is deleted here",
+    FILE: "A file is written or deleted here, with what the visitor sent",
+    PROGRAM: "A program is started here, with what the visitor sent",
 }
 ENTRY = "The request arrives here"
 
@@ -191,6 +217,16 @@ def private(name, owned=()):
     return 0 if not known else 1 if known <= OFTEN_PUBLIC else 2
 
 
+def level_open(name):
+    return bool(OPEN.intersection(name.split("_")))
+
+
+def signs_up(facts):
+    """A route without a sign-in that makes a user is how people join."""
+    made = {o.model for o in facts.operations if o.kind == CREATE}
+    return bool(made & {"user", "account", "member", "customer"})
+
+
 def is_public(facts):
     parts = {*words(facts.pattern), *words(facts.name)}
     named = JOINED.search(facts.pattern) or JOINED.search(facts.name)
@@ -219,11 +255,14 @@ def _result(
     )
 
 
-ORDER = {DELETE: 0, UPDATE: 1, READ: 2, CREATE: 3}
+MANY = 12  # routes from which on a project should show who owns what
+ORDER = {PROGRAM: 0, DELETE: 0, UPDATE: 1, FILE: 1, READ: 2, CREATE: 3}
 
 
-def _sign_in(facts, owned, has_sign_in):
-    if facts.signed or facts.role or facts.secret or facts.unsure or is_webhook(facts):
+def _sign_in(facts, owned, has_sign_in, near=()):
+    if facts.signed or facts.role or facts.secret or facts.unsure or facts.verified:
+        return None
+    if is_webhook(facts):
         return None
     if is_public(facts):
         return None
@@ -231,13 +270,23 @@ def _sign_in(facts, owned, has_sign_in):
     for operation in facts.operations:
         if operation.governed or operation.tied:
             continue
+        if not operation.by_request and KEPT.intersection(operation.model.split("_")):
+            continue  # part of signing in, or of keeping track
         level = private(operation.model, owned)
         if operation.kind == READ:
-            if not level:
+            # An author is no reason to hide what was written.
+            level = private(operation.model)
+            if not level and (
+                level_open(operation.model) or not private(operation.model, owned)
+            ):
                 continue
             sure = level == 2
         else:
             sure = operation.kind != CREATE and (level or operation.by_request)
+            # Reading a page may tidy up, but then nobody chooses what is changed.
+            sure = sure and (
+                operation.by_request or facts.method not in ("GET", "PAGE")
+            )
         sure = bool(sure and has_sign_in)
         rank = not sure, ORDER[operation.kind]
         if best is None or rank < best[0]:
@@ -245,6 +294,10 @@ def _sign_in(facts, owned, has_sign_in):
     if best is None:
         return None
     (guess, _), operation = best
+    guess = guess or signs_up(facts)
+    if operation.kind == READ and near:
+        # Nothing here asks for a sign-in: these records may be meant for everybody.
+        guess |= not any(f.signed or f.role or f.secret or f.unsure for f in near)
     writes = operation.kind != READ
     question = (
         "Is this meant to work for people who are not signed in?"
@@ -266,23 +319,43 @@ def _sign_in(facts, owned, has_sign_in):
     )
 
 
-def _owner(facts, owned):
+def _compared(operation, near):
+    """Whether a route beside this one compares the owner of the same record."""
+    return operation.by_request and any(
+        other.by_request
+        and (other.model == operation.model or other.asked & operation.asked)
+        for facts in near
+        if facts.owner
+        for other in facts.operations
+    )
+
+
+def _owner(facts, owned, many=False, near=()):
     if not facts.signed or facts.owner or facts.role or facts.secret or facts.unsure:
         return
+    if SIGNING & {*words(facts.pattern), *words(facts.name)}:
+        return  # here people show who they are
     seen = set()
     for operation in sorted(facts.operations, key=lambda o: ORDER[o.kind]):
         if operation.governed or operation.tied or not operation.by_request:
             continue
-        if operation.kind == CREATE or operation.model in seen:
+        if operation.kind in (CREATE, FILE, PROGRAM) or operation.model in seen:
             continue
         level = private(operation.model, owned)
-        if operation.kind == READ and not level:
+        beside = _compared(operation, near)
+        if operation.kind == READ and not level and not beside:
             continue
         seen.add(operation.model)
         admin = "admin" in words(facts.pattern)
+        # If owners have a field in this project, only a record with one is surely
+        # somebody's.
+        mine = level == 2 or PERSONAL.intersection(operation.model.split("_"))
+        # An app of some size without such a field has one user, or does not show it.
+        sure = bool(operation.model in owned or not owned and mine and not many)
+        sure |= beside and (operation.kind != READ or level > 0)
         yield _result(
             OWNER,
-            FOUND if level == 2 and not admin else CHECK,
+            FOUND if sure and not (admin or facts.distant or facts.partial) else CHECK,
             MEDIUM,
             facts,
             "reads-record-of-others"
@@ -294,6 +367,115 @@ def _owner(facts, owned):
         )
 
 
+def _alone(facts, near, asks):
+    """Nothing shows what this route does. It is the only one here without the role."""
+    writes = facts.method not in ("GET", "PAGE")
+    alike = [f for f in near if (f.method not in ("GET", "PAGE")) == writes]
+    if len(asks) < 4 or 4 * len(asks) < 3 * len(near) or len(alike) < 2:
+        return None
+    if not all(f.role for f in alike):
+        return None
+    return _result(
+        ROLE,
+        CHECK,
+        MEDIUM,
+        facts,
+        "neighbours-need-role",
+        question="May every signed-in user do this, although the routes beside it need a role?",
+    )
+
+
+def _role(facts, near, owned):
+    """near: the other routes of the group. A role that most of them need is missing."""
+    known = [other for other in near if other.signed or other.role or other.unsure]
+    asks = [other for other in known if other.role]
+    around = len(asks) > 1 and 2 * len(asks) >= len(known)
+    others = {
+        o.model for f in near if not f.role for o in f.operations if o.kind != READ
+    }
+    kept = {o.model for f in asks for o in f.operations if o.kind != READ} - others
+    mixed = {o.model for f in asks if f.owner for o in f.operations}
+    shared = {name for other in asks for name in other.before}
+    if facts.role or facts.secret or facts.owner or is_public(facts) or facts.verified:
+        return None
+    if facts.unsure and not (
+        around and facts.before and shared.issuperset(facts.before)
+    ):
+        return None  # what is not understood here also stands in front of the others
+    if not facts.signed and not facts.unsure:
+        return None
+    acts = [o for o in facts.operations if not o.tied and not o.governed]
+    if not acts:
+        return _alone(facts, near, asks) if around and not facts.operations else None
+    operation = min(acts, key=lambda o: ORDER[o.kind])
+    writes = operation.kind != READ
+    if any(_compared(o, near) for o in acts):
+        return None  # what is missing is a look at the owner
+    own = [o for o in facts.operations if o.tied]
+    if own and (not writes or any(o.by_request for o in own)):
+        return None  # the visitor works with what is his
+    if around and not writes:
+        # Members may often read what only a few may change.
+        reads = [f for f in near if f.method in ("GET", "PAGE")]
+        around = 2 * sum(f.role for f in reads) >= max(len(reads), 2)
+    # Everything else here that changes these records needs a role.
+    if operation.kind in (UPDATE, DELETE) and operation.model in kept - mixed:
+        around |= not (operation.by_request and operation.model in owned)
+    admin = "admin" in {*words(facts.pattern), *words(facts.name)}
+    if not around and not (admin and (writes or private(operation.model, owned))):
+        return None
+    if not writes and not private(operation.model):
+        # Members may often read what only a few may change. It is a question only if
+        # everything else that reads here asks for a role.
+        reads = [f for f in near if f.method in ("GET", "PAGE")]
+        if len(asks) < 3 or not reads or not all(f.role for f in reads):
+            return None
+    strong = {"user", "account", "role", "permission", "setting", "member", "config"}
+    return _result(
+        ROLE,
+        # Adding something is often open to more people than changing it.
+        FOUND
+        if around
+        and not facts.unsure
+        and (writes and operation.kind != CREATE or private(operation.model) == 2)
+        else CHECK,
+        HIGH if writes and strong.intersection(operation.model.split("_")) else MEDIUM,
+        facts,
+        "neighbours-need-role" if around else "admin-without-role",
+        None,
+        ((operation.place, MESSAGES[operation.kind]),),
+        "May every signed-in user do this, although the routes beside it need a role?"
+        if around
+        else "May every signed-in user use this address for administrators?",
+    )
+
+
+def _beside(facts, near):
+    """A route without any check, although nearly all routes around it have one."""
+    if facts.signed or facts.role or facts.secret or facts.unsure or facts.verified:
+        return None
+    if (
+        facts.owner
+        or facts.method not in ("POST", "PUT", "PATCH", "DELETE")
+        or is_webhook(facts)
+        or is_public(facts)
+    ):
+        return None
+    checked = [f for f in near if f.signed or f.role or f.unsure or f.secret]
+    if len(checked) < 3 or 4 * len(checked) < 3 * len(near):
+        return None
+    if any(operation.governed for operation in facts.operations):
+        return None
+    return _result(
+        SIGN_IN,
+        CHECK,
+        HIGH,
+        facts,
+        "neighbours-need-sign-in",
+        question="Is this meant to work without the check that the routes beside it have?",
+    )
+
+
 def _webhook(facts):
     if not is_webhook(facts) or facts.verified or facts.signed or facts.secret:
         return None
@@ -302,7 +484,7 @@ def _webhook(facts):
     writes = [o for o in facts.operations if o.kind != READ]
     return _result(
         UNVERIFIED,
-        FOUND if writes else CHECK,
+        FOUND if writes and not facts.handed else CHECK,
         HIGH if writes else MEDIUM,
         facts,
         "webhook-not-verified",
@@ -322,7 +504,7 @@ def _others(facts):
             place,
             ((place, "The token is read here without a check of its signature"),),
         )
-    for place, word in facts.addresses:
+    for place, word in sorted(facts.addresses, key=lambda a: a[1] != FORWARDED)[:1]:
         forwarded = word == FORWARDED
         yield _result(
             ADDRESS,
@@ -338,25 +520,55 @@ def _others(facts):
         )
 
 
-def judge(routes, owned=(), has_sign_in=None):
+def _about(facts, others, owned, has_sign_in, many, roles):
+    """All results for one route."""
+    role = _role(facts, others, owned) if roles else None
+    entrance = _sign_in(facts, owned, has_sign_in, others) or _beside(facts, others)
+    records = () if role else _owner(facts, owned, many, others)
+    return [
+        result
+        for result in (entrance, _webhook(facts), role, *records, *_others(facts))
+        if result is not None
+    ]
+
+
+def judge(routes, owned=(), has_sign_in=None, failed=None, roles=True):
     """Return the results for all routes of a project, each place and rule once.
 
     owned: names, as model() writes them, of records with a field for their owner.
     has_sign_in: whether the project has a sign-in, if the finder knows it otherwise.
+    failed: a set that gets the paths of routes that could not be judged.
+    roles: whether to compare the roles of neighbours, if the language does not do it.
     """
     if has_sign_in is None:
         has_sign_in = any(facts.signed or facts.role for facts in routes)
-    found = {}
+    found, groups = {}, {}
     for facts in routes:
-        single_ones = (_sign_in(facts, owned, has_sign_in), _webhook(facts))
-        for result in (*single_ones, *_owner(facts, owned), *_others(facts)):
-            if result is not None:
-                key = result.rule, result.place
-                known = found.get(key)
-                if known is None or (known.certainty, result.certainty) == (
-                    CHECK,
-                    FOUND,
-                ):
-                    found[key] = result
+        groups.setdefault(facts.group or facts.place.path, []).append(facts)
+    for facts in routes:
+        near = groups[facts.group or facts.place.path]
+        others = [f for f in near if f is not facts]
+        try:
+            many = len(routes) > MANY
+            results = _about(facts, others, owned, has_sign_in, many, roles)
+        except Exception:
+            if failed is None:
+                raise
+            failed.add(facts.place.path)
+            continue
+        for result in results:
+            key = result.rule, result.place
+            if result.certainty == CHECK and result.method == "PAGE":
+                # Many pages that share one helper are one question.
+                key = result.rule, result.steps[-1][0]
+            if result.rule == SIGN_IN and not has_sign_in:
+                # Without any sign-in the app is one question, not one a route.
+                key = result.rule, None
+            known = found.get(key)
+            if known is None or (known.certainty, result.certainty) == (
+                CHECK,
+                FOUND,
+            ):
+                found[key] = result
     place = lambda r: (r.place.path, r.place.line, r.place.column, r.rule)  # noqa: E731
     return sorted(found.values(), key=place)

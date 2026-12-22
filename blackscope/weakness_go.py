@@ -7,7 +7,7 @@ by weakness_flow with the rules in go_rules.
 
 import re
 
-from . import access, go_access, go_link, go_rules, weakness_code
+from . import access, go_access, go_link, go_rules, weakness_access, weakness_code
 from . import go_syntax as go
 from .go_routes import children, flat, walk
 from .go_types import Func, settings, strip
@@ -47,18 +47,7 @@ def connect(project):
 # Routes
 
 CALLED = "The function of the route calls it here"
-WHAT = {
-    "changes-without-sign-in": "Stored records are changed and no sign-in check was seen",
-    "reads-without-sign-in": "Private records are read and no sign-in check was seen",
-    "check-without-effect": "A sign-in check is written here but has no effect",
-    "reads-record-of-others": "A record is read by an id from the request, and nothing ties it to the signed-in user",
-    "changes-record-of-others": "A record is changed by an id from the request, and nothing ties it to the signed-in user",
-    "webhook-not-verified": "A webhook is accepted and no check of its signature was seen",
-    "token-not-verified": "A token is read without a check of its signature",
-    "token-check-switched-off": "The check of a token is switched off",
-    "token-algorithm-none": "A token without a signature is accepted",
-    "address-forwarded": "A limit counts by an address that a visitor can write into a header",
-    "address-shared": "A limit counts by the address of the connection, which visitors behind a proxy share",
+WHAT = weakness_access.WHAT | {
     "role-neighbours-check": "Other routes next to this one ask for a role or right, and this one does not",
 }
 
@@ -67,7 +56,9 @@ def routes(world):
     every = [
         one for one in go_access.facts(world) if one.facts.place.path not in world.tests
     ]
-    found = access.judge([one.facts for one in every], go_access.owned(world))
+    found = access.judge(
+        [one.facts for one in every], go_access.owned(world), roles=False
+    )
     names = {one.facts.place: one.facts.name for one in every}
     calls = {one.facts.place: one.through for one in every}
     found = [*go_access.certain(every, found), *go_access.roles(every)]
@@ -78,7 +69,10 @@ def routes(world):
             if call and call != place:
                 steps.append(Step(call.path, call.line, CALLED))
             steps.append(Step(place.path, place.line, text))
-        signed = one.rule in (access.OWNER, go_access.ROLE)
+        facts = ["needs-sign-in"] if one.rule in (access.OWNER, access.ROLE) else []
+        if one.reason.startswith("reads-"):
+            facts.append("read-only")
+        cwe = weakness_access.CWE
         yield Weakness(
             one.rule,
             one.place.path,
@@ -89,7 +83,8 @@ def routes(world):
             steps=tuple(steps),
             question=one.question,
             framework=one.framework,
-            facts=("needs-sign-in",) if signed else (),
+            facts=tuple(facts),
+            cwe=cwe.get(one.rule) or cwe.get(one.reason),
             key=names.get(one.steps[0][0], "") if one.steps else "",
         )
 
