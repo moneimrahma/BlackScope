@@ -22,7 +22,7 @@ was used in real life. Evaluation figures for findings are from the
 | Fix briefs for a developer or a coding assistant | No | One for each recommendation and one for all | [test_crypto_recommend](../tests/test_crypto_recommend.py). Five were followed on a fictional shop and then corrected | Works in that trial. Not tried by founders |
 | Check a GitHub repository | No | One state of the files, after you confirm the address | [test_repository](../tests/test_repository.py), local stand-in | Works in tests. One real download compared |
 | Track results to a fix | No | Import into findings, or `check --track` | [test_crypto_check](../tests/test_crypto_check.py) | Works. [Equal uses in one file](crypto-scan.md#track-a-fix) can change places |
-| Find common weaknesses of web applications | No | `check`, with rules of its own | [test_check](../tests/test_check.py). Real projects: not measured yet | New |
+| Find common weaknesses of web applications | No | `check`, with rules of its own | [test_check](../tests/test_check.py). [Real public projects](../README.md#what-was-measured): of 48 reported problems 30 right, 12 wrong, 6 unclear, by one AI reader. Misses not measured | Partial. Most results that follow input were wrong |
 | One result, most serious first, with questions for a person apart. Markdown, JSON and SARIF | No | Yes | [test_check](../tests/test_check.py) | Works. Not tried by founders |
 | **Findings from elsewhere** | | | | |
 | Import SARIF 2.1.0 or JSON | No | Yes, a [documented part](findings.md#prepare-your-own-files) of SARIF | [test_findings](../tests/test_findings.py), [evaluation](evaluation.md#results) | Works |
@@ -82,3 +82,18 @@ findings commands at `e657db6`:
 | `findings export`, all three formats | 4.8 s and 5.4 s | up to 120 MiB |
 
 The time depends on the text, not only on its size.
+
+`check` on public projects at `e829613`, with four processes. Reading and judging only,
+without writing the report. One run each:
+
+| Files in the project | Mostly | Time | Peak memory | Files too complex to finish |
+| ---: | --- | ---: | ---: | ---: |
+| 102 | Python | 0.5 s | 79 MiB | 0 |
+| 653 | Python | 4.9 s | 150 MiB | 2 |
+| 1,850 | Python and Vue | 18.0 s | 276 MiB | 26 |
+| 2,360 | Python | 33.2 s | 521 MiB | 27 |
+| 4,878 | TypeScript | 114.8 s | 1,112 MiB | 1,661 |
+| 7,741 | TypeScript | 98.3 s | 1,116 MiB | 125 |
+
+With one process, the first three took 0.8, 10.8 and 44.6 seconds and gave the same result.
+The two largest meet time limits, so [two runs can differ](check.md#speed-and-limits) there.

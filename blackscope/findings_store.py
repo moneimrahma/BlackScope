@@ -191,6 +191,35 @@ def opened(key):
         require(_valid(key)[1] == context, "Authorization changed")
 
 
+def results(key, source):
+    """[(source ID, state, description)] of each item that one source reported.
+
+    A later import can bring another description. Whoever rejected the item did not see
+    it, so a rejected item has the description from before that decision.
+    """
+    found = []
+    with opened(key) as (record, _):
+        for item in record.items.values():
+            seen = record.sequence
+            if item["state"] == "false-positive":
+                seen = max(
+                    entry["sequence"]
+                    for entry in item["history"]
+                    if entry["action"] == "reject"
+                )
+            told = [
+                finding
+                for finding in item["occurrences"]
+                if finding["source"] == source
+                and finding["source_id"]
+                and finding["sequence"] <= seen
+            ]
+            if told:
+                last = told[-1]
+                found.append((last["source_id"], item["state"], last["description"]))
+    return found
+
+
 def _commit(folder, key, name, data):
     """Replace a file, but never one that names another record."""
     for old in (PARTIAL, name):
