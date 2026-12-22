@@ -113,6 +113,7 @@ LOOKED = (
 )
 STORED = "Who can write this record? If it is not only you, check or escape the value."
 MAX_KINDS = 6
+MAX_SHAPED = 5000  # models that are looked at for one value
 CLIENT = "Is this compared with the addresses that the client registered?"
 LEADS = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#\\]+[/?#]")
 # Reads one entry of what it is called on.
@@ -319,6 +320,7 @@ class Flow:
         self.half = {}  # {variable in a circle: (value so far, where it leads back to)}
         self.notes = {}  # what rules want to remember about a unit
         self.ancestry, self.heirs = {}, None
+        self.models = 0  # that were looked at for the value under way
         self.start = time.process_time()
         self.inputs = self.entries()
         for start in {r.starts for r in self.rules.values() if r.starts}:
@@ -1048,6 +1050,10 @@ class Flow:
         target = self.resolve(unit, kind)
         facts = target and target.path and self.files.get(target.path)
         known = facts.classes.get(target.name) if facts else None
+        self.models = self.models + 1 if depth else 0
+        if self.models > MAX_SHAPED:
+            self.project.partial(unit.id[0], "too-complex")
+            return value
         if depth > 8 or facts is None:
             return value
         maker, rules = facts.units[0], self.language(unit)
@@ -1464,6 +1470,8 @@ class Flow:
             if own and own != found:
                 made[own] = None
             waiting += self.inherit(one)
+        if waiting:
+            self.project.partial(kind[0], "too-complex")
         return [*made]
 
     def inherit(self, kind):

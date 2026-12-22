@@ -115,6 +115,9 @@ HOSTED = frozenset(("ssrf", "open-redirect"))
 POSTED = "Input: message of another window"
 THROWS = frozenset(("relative_to", "UUID", "int", "float"))
 FOLDERS = frozenset(("relative_to", "is_relative_to"))
+# What a setting is called that is on while someone works on the program, and on the server.
+HOME = re.compile(r"(?i)debug|(?:^|_)dev|local|test")
+SERVED = re.compile(r"(?i)prod|(?:^|_)live")
 SAME_TEXT = frozenset(
     "toLowerCase toUpperCase trim toString String resolve normalize join relative "
     "decodeURIComponent decodeURI URL parse basename dirname realpath realpathSync "
@@ -778,6 +781,23 @@ class Body:
             found = True
         return found
 
+    @staticmethod
+    def at_home(node):
+        """if DEBUG, if ENV != "production": this branch does not run on the server."""
+        waiting, words, turned = [node], [], False
+        while waiting:
+            node = waiting.pop()
+            if isinstance(node, Not):
+                turned = not turned
+            elif isinstance(node, Compare) and node.operators[0] in ("!=", "is not"):
+                turned = not turned
+            if isinstance(node, Const):
+                words.append(str(node.value))
+            elif isinstance(node, (Name, Attr)):
+                words.append(node.name)
+            waiting += [] if node is None else children(node)
+        return any((HOME if not turned else SERVED).search(word) for word in words)
+
     def settings(self, node):
         """Whether a test is only about how the server is set up."""
         waiting, found = [node], False
@@ -1112,7 +1132,8 @@ class Body:
                         self.vouched()
                         start, self.env = self.env, inside
                 if (len(self.exits), self.thrown) > left:
-                    if self.switch(tests[number]):  # if not LOCAL: refuse(url)
+                    test = tests[number]  # if not LOCAL: refuse(url)
+                    if self.switch(test) and not self.at_home(test):
                         start = self.believed(start, self.env)
                 ends.append(self.env)
                 self.env = start
