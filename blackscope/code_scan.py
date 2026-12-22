@@ -29,6 +29,8 @@ EVERY = 500
 class _Both:
     """Chooses for both kinds of analyzers, so that every file is opened only once."""
 
+    GENERATED = weakness_registry.GENERATED
+
     @staticmethod
     def choose(path, head):
         chosen = (
