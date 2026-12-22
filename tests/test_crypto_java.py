@@ -1499,6 +1499,21 @@ class Hostile(Case):
     def test_names_of_the_reader_cannot_be_used(self):
         self.nothing('class A { void a() { $.typed("MD5"); $typed("MD5"); $(); } }')
 
+    def test_a_strange_method_loses_no_other_use(self):
+        for code, problem in (
+            ("void f() { AlgorithmParameterSpec.setKeySize(1); }", None),
+            ("int g() { int g() { return 2; } return 1; }", "broken-syntax"),
+            ("Signature g() { B g(", "broken-syntax"),
+        ):
+            entries, _, found = scan(
+                "import java.security.*; import java.security.spec.*; class W { void w()"
+                ' throws Exception { MessageDigest.getInstance("MD5"); } } class A { '
+                + code
+                + " }"
+            )
+            names = [entry["algorithm"] for entry in entries]
+            self.assertEqual((names, found), (["MD5"], problem), code)
+
     def test_work_grows_with_the_file_only(self):
         for start, repeated in (
             (HEAD, "("),
@@ -1520,6 +1535,31 @@ class Hostile(Case):
             started = time.process_time()
             scan(start + repeated * (100_000 // len(repeated)))
             self.assertLess(time.process_time() - started, 20, repeated)
+
+    def test_an_enum_keeps_5000_fields_and_getters(self):
+        getters = "".join(f"int g{n}() {{ return b; }} " for n in range(4))
+        for count, problem in ((1000, None), (1001, "too-complex")):
+            constants = ", ".join(f"C{n}({n})" for n in range(count))
+            entries, _, found = scan(
+                f"enum E {{ {constants}; int b; E(int c) {{ b = c; }} {getters}}} "
+                + inside('MessageDigest.getInstance("MD5");')
+            )
+            names = [entry["algorithm"] for entry in entries]
+            self.assertEqual((names, found), (["MD5"], problem))
+
+    def test_work_on_classes_grows_with_the_file_only(self):
+        fields = "".join(f"int a{n};" for n in range(12_000))
+        getters = "".join(f"int g{n}(){{return b;}}" for n in range(2000))
+        for code in (
+            "class A{}" * 20_000 + "class B{" + "new A(1);" * 20_000 + "}",
+            f"class A{{{fields}}}class B implements {'A,' * 100_000}A{{}}",
+            f"enum E{{{'a,' * 25_000};{getters}}}",
+            f"enum E{{{'a,' * 25_000};E(){{{'x=y;' * 12_000}}}}}",
+            f"enum E{{{'a(1),' * 10_000};int b;E(int c){{b=c;}}{getters}}}",
+        ):
+            started = time.process_time()
+            scan(code)
+            self.assertLess(time.process_time() - started, 20, code[:30])
 
 
 if __name__ == "__main__":

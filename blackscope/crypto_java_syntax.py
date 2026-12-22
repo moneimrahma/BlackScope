@@ -37,6 +37,7 @@ MAX_DEPTH = 60
 MAX_CHAIN = 60
 MAX_NAME = 4096
 MAX_INHERITED = 2000
+MAX_ENUM = 5000
 MAX_OVERLOADS = 300
 MAX_FALLS = 8
 # Helpers that crypto_java defines. A dollar sign and a dot cannot come from a file.
@@ -661,6 +662,9 @@ class Reader:
         # Methods with equally many parameters share one name. The first passes on.
         self.count += 1
         node.name = f"{known}#{self.count}"
+        if previous not in frame.first:
+            # It stands inside that first one, because a closing brace is missing.
+            return [node]
         frame.overloads[previous] += 1
         if frame.overloads[previous] > MAX_OVERLOADS:
             self.cut = True
@@ -700,7 +704,7 @@ class Reader:
         frame = Frame(name.name, kind)
         if self.text() == "<":
             self.at = self.angle.get(self.at, self.at) + 1
-        parameters = []
+        parameters, supers = [], {}
         if kind == "record" and self.text() == "(":
             parameters, _ = self.parameters(self.at, end)
         while self.at < end and self.text() not in ("{", ";", "}"):
@@ -711,12 +715,12 @@ class Reader:
                 if after is not None:
                     _, base = self.type_name(self.at, after)
                     if wanted and base in self.declared:
-                        frame.supers.append(base)
+                        supers[base] = None
                     self.at = after
                     continue
             self.fail()
             self.at += 1
-        node = Class(name.line, name.column, name.name, [])
+        node, frame.supers = Class(name.line, name.column, name.name, []), [*supers]
         node.bases = [Name(name=base) for base in frame.supers]
         if self.text() != "{" or self.at >= end:
             self.fail()
@@ -824,16 +828,28 @@ class Reader:
             for (_, count), known in frame.methods.items()
             if count == 0 and (field := self.getter(frame.first[known]))
         ]
+        stored, returning, room = {}, {}, MAX_ENUM
         for name, args, body in constants:
-            pairs = []
-            maker = frame.first.get(f"<init>(){len(args)}")
-            given = self.stored(maker, args) if maker else {}
+            pairs, count = [], len(args)
+            if count not in stored:
+                maker = frame.first.get(f"<init>(){count}")
+                places = stored[count] = self.stored(maker) if maker else {}
+                returning[count] = [(k, f) for k, f in getters if f in places]
+            room -= len(stored[count]) + len(returning[count])
+            if room < 0:
+                self.cut = True
+                nodes.append(Other(items=args))
+                continue
+            given = {
+                field: Call(func=Name(name=QUIET), args=[args[index]])
+                for field, index in stored[count].items()
+            }
             for field, arg in given.items():
                 values[field].append(arg)
                 pairs.append((Const(value=field), arg))
             text = Const(value=name.name)
             returned = [("name()0", text), ("toString()0", text)]
-            returned += [(k, given[field]) for k, field in getters if field in given]
+            returned += [(k, given[field]) for k, field in returning[count]]
             functions = [
                 (key, Function(body=[Return(value=value)])) for key, value in returned
             ]
@@ -848,7 +864,8 @@ class Reader:
             # Without knowing the constant it is one of these, chosen at run time.
             one = Index(base=Group(items=items), key=Other())
             nodes.append(Assign(target=Name(name=field), value=one, declares=True))
-        everything = [Name(name=name.name) for name, _, _ in constants]
+        names = dict.fromkeys(name.name for name, _, _ in constants)
+        everything = [Name(name=name) for name in names]
         nodes += [
             Function(name="values", body=[Return(value=Group(items=everything))]),
             Function(name="valueOf", body=[Return(value=Name(name=frame.name))]),
@@ -869,8 +886,8 @@ class Reader:
             return self.field(body[0].value)
         return None
 
-    def stored(self, maker, args):
-        """Which field gets which argument, if the constructor only stores it."""
+    def stored(self, maker):
+        """The place of the argument that a field gets, if it is only stored."""
         places = {name: index for index, (name, _) in enumerate(maker.parameters)}
         found, body = {}, maker.body
         if len(body) == 1 and isinstance(body[0], Branch):
@@ -880,7 +897,7 @@ class Reader:
             if isinstance(node, Assign) and isinstance(node.value, Name):
                 field, index = self.field(node.target), places.get(node.value.name)
                 if field and index is not None:
-                    found[field] = Call(func=Name(name=QUIET), args=[args[index]])
+                    found[field] = index
         return found
 
     def finish(self):
@@ -909,11 +926,13 @@ class Reader:
             else:
                 func = Either(items=[func, Name(name=full)])
             self.own_call(call, func, full)
+        makers = {}
         for name, count, call in self.made:
-            for frame in self.classes[name]:
-                if full := frame.find("<init>", count):
-                    self.own_call(call, call.func, full)
-                    break
+            if (name, count) not in makers:
+                found = (f.find("<init>", count) for f in self.classes[name])
+                makers[name, count] = next(filter(None, found), None)
+            if full := makers[name, count]:
+                self.own_call(call, call.func, full)
         for method, node in self.returns:
             if method.name.partition("#")[0] not in self.called:
                 continue
@@ -954,7 +973,9 @@ class Reader:
         for base in frame.supers if depth < MAX_DEPTH else ():
             for other in self.classes[base][:1]:
                 for name, owner in self.inherit(other, depth + 1).items():
-                    if name not in own and self.count < MAX_INHERITED:
+                    if self.count >= MAX_INHERITED:
+                        break
+                    if name not in own:
                         frame.inherited.setdefault(name, owner)
                         self.count += 1
         frame.node.body[:0] = [
