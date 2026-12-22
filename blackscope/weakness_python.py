@@ -1,0 +1,255 @@
+"""What the input-flow engine has to work out for Python: patterns, counters, clients."""
+
+import re
+
+from .weakness_units import EVERY, NOTHING, entry
+
+EVERYTHING = frozenset(("*",))
+PLAIN = frozenset(
+    ("ssrf", "open-redirect", "xss", "sql-injection", "command-injection")
+)
+# Characters that can do harm in a path, an address, a command or markup.
+RISKY = re.compile(r"\\[SDW]|[/<>'\"`;:@&|$(){}\\]|\s")
+SET = re.compile(r"\[\^((?:[^\]\\]|\\.)+)\][+*]?")
+SLASHED = re.compile(r"\[(?!\^)[^\]]*/[^\]]*\][+*]?")
+SEGMENT = frozenset(("segment",))  # no slash, but it can be two dots
+
+
+def constants(value):
+    return [i[1][1] for i in value if i[1][0] == "const" and not i[0]]
+
+
+def replaced(number):
+    """re.sub("[^a-z]", "", x): only what the pattern lists stays."""
+
+    def give(flow, unit, site, receiver, args, named):
+        if number:
+            patterns = constants(args[0][0]) if args else []
+        if not number or not patterns:
+            patterns = compiled(flow, unit, site, number, 0)
+        labels = NOTHING
+        listed = SET.fullmatch(patterns[0]) if len(patterns) == 1 else None
+        if listed and isinstance(patterns[0], str):
+            kept = re.sub(r"\\([-.\[\]_])", r"\1", listed[1].replace("\\w", "a"))
+            if not RISKY.search(kept):
+                labels = PLAIN if "." in kept else EVERYTHING
+        new = constants(args[number][0]) if len(args) > number else []
+        if len(patterns) == 1 and SLASHED.fullmatch(str(patterns[0])):
+            if new and not any("/" in str(text) for text in new):
+                labels = SEGMENT
+        result = {}
+        flow.through(unit, site, "sub", None, args[number:], named, labels, result)
+        return result
+
+    return give
+
+
+def rejoined(flow, unit, site, receiver, args, named):
+    """urlunsplit([scheme, host, ...]) with a host that is written there.
+
+    With an empty scheme and host a request goes nowhere. A browser still follows such
+    an address to another host, because the path itself can be //evil.example.
+    """
+    value = args[0][0] if args else {}
+    free = [e for e in value if e[1][0] in ("input", "param")]
+    texts = []
+    for number in ("0", "1"):
+        texts.append({e[1][1] for e in value if e[0] == (number,) and is_text(e)})
+        if not texts[-1] or any(
+            e[0][:1] in ((number,), ("*",)) or not e[0] and ("not", number) not in e[5]
+            for e in free
+        ):
+            return None
+    if "" not in texts[1]:
+        labels = frozenset(("ssrf", "open-redirect"))
+    elif texts == [{""}, {""}]:
+        labels = frozenset(("ssrf",))
+    else:
+        return None
+    result, name = {}, "urllib.parse.urlunsplit"
+    flow.through(unit, site, name, None, args, named, labels, result)
+    return result
+
+
+def is_text(e):
+    return e[1][0] == "const" and isinstance(e[1][1], str)
+
+
+def joined(flow, unit, site, receiver, args, named):
+    """safe_join(folder, name) looks at the name only, not at the folder."""
+    result = {}
+    labels = frozenset(("path-traversal",))
+    flow.through(unit, site, "os.path.join", None, args[:1], {}, frozenset(), result)
+    flow.through(unit, site, "os.path.join", None, args[1:], named, labels, result)
+    return result
+
+
+def swapped(flow, unit, site, receiver, args, named):
+    """name.replace("/", "_") leaves one part of a path."""
+    texts = [constants(value) for value, _ in args[:2]]
+    if len(texts) < 2 or any(len(some) != 1 for some in texts):
+        return None
+    (old,), (new,) = texts
+    if not isinstance(old, str) or not isinstance(new, str):
+        return None
+    if (old, new) == ("'", "''"):
+        labels = frozenset(("sql-injection",))
+    elif old in new:
+        return None
+    else:
+        labels = {"/": SEGMENT, "..": frozenset(("path-traversal",))}.get(old)
+    if labels is None:
+        return None
+    result = {}
+    flow.through(unit, site, "?.replace", receiver, args, named, labels, result)
+    return result
+
+
+def compiled(flow, unit, site, number, depth):
+    """The texts of the pattern object, made by re.compile."""
+    found = []
+    value = site.args[0][0] if number and site.args else flow.object(site)
+    for one in flow.compiled(unit, value, depth):
+        found += constants(one)
+    return found
+
+
+def strict(text):
+    """Whether a pattern for a whole text lets only harmless characters through."""
+    if not isinstance(text, str):
+        return False
+    body = re.sub(r"\{\d+(?:,\d*)?\}|\(\?[:=!P][^)]*?>?|[()]", "", text)
+    body = re.sub(r"\\.|\[[^\]]*\]|\|", lambda m: m[0].strip("|"), body)
+    body = body.replace("\\.", "").replace("\\-", "").replace("\\w", "a")
+    body = body.replace("\\d", "0").removeprefix("^").removeprefix("\\A")
+    body = body.removesuffix("$").removesuffix("\\Z")
+    outside = re.sub(r"\[[^\]]*\]", "", body)
+    return "[^" not in body and "." not in outside and not RISKY.search(body)
+
+
+FIRST_DOT = re.compile(r"(?:\^|\\A|\(|\?:|\?P<\w+>)*\[[^\]]*\.")
+PARENTHESES = re.compile(r"\([^()]*\)|\[[^\]]*\]")
+
+
+def matched(number, whole, begins=True):
+    """re.fullmatch("[a-z]+", x), re.match with $ at the end, re.search with ^ too."""
+
+    def prove(flow, unit, site, argument, holds, depth):
+        if argument != number or not holds:
+            return NOTHING
+        if number:
+            texts = constants(flow.solve(unit, site.args[0][0], depth + 1))
+        if not number or not texts:
+            texts = compiled(flow, unit, site, number, depth + 1)
+        ends = whole or all(str(t).endswith(("$", "\\Z")) for t in texts)
+        ends = ends and (begins or all(str(t).startswith(("^", "\\A")) for t in texts))
+        if not whole and any("|" in PARENTHESES.sub("", str(t)) for t in texts):
+            return NOTHING  # each side has only one of the two ends
+        if not texts or not ends or not all(map(strict, texts)):
+            return NOTHING
+        # ".." fits [a-z.]+, but not [a-z][a-z.]+.
+        dots = any(map(FIRST_DOT.match, map(str, texts)))
+        return PLAIN | {"code-injection"} if dots else EVERYTHING
+
+    return prove
+
+
+def counted(flow, unit, site, receiver, args, named):
+    """enumerate(x) gives a number and an entry of x."""
+    found = {}
+    for item, trail in flow.inside(args[0][0] if args else {}).items():
+        found[((EVERY, "1", *item[0])[:5], *item[1:])] = trail
+    return found
+
+
+def paired(flow, unit, site, receiver, args, named):
+    """zip(x, y)"""
+    found = {}
+    for number, (value, _) in enumerate(args):
+        for item, trail in flow.inside(value).items():
+            found[((EVERY, str(number), *item[0])[:5], *item[1:])] = trail
+    return found
+
+
+def listed(flow, unit, site, receiver, args, named):
+    """list(x), sorted(x): the same entries."""
+    return dict(args[0][0]) if args else {}
+
+
+def typed(flow, unit, site, receiver, args, named):
+    """request.args.get("page", type=int)"""
+    kinds = {i[1][1] for i in named.get("type", ()) if i[1][0] == "name"}
+    return {} if kinds and kinds <= {"int", "float", "bool", "uuid.UUID"} else None
+
+
+def client(name):
+    """A client with a transport of its own decides itself where it connects."""
+
+    def give(flow, unit, site, receiver, args, named):
+        own = {"transport", "mounts"} & named.keys()
+        return {entry(("name", "guarded client" if own else name)): ()}
+
+    return give
+
+
+def begins(flow, unit, site, argument, holds, depth):
+    """path.startswith(ROOT), url.startswith("https://a.example/") and "/"."""
+    if argument != -1 or not site.args:
+        return NOTHING
+    given = flow.solve(unit, site.args[0][0], depth + 1)
+    given = {**given, **flow.inside(given)}
+    texts = [i[1][1] for i in given if i[1][0] == "const" and isinstance(i[1][1], str)]
+    if not holds:
+        if {"..", "../", "/"} & {*texts}:
+            return frozenset(("path-traversal",))
+        return frozenset(("does not begin with //",)) if "//" in texts else NOTHING
+    if any(i[1][0] == "input" for i in given):
+        return NOTHING
+    if texts == ["/"]:
+        return frozenset(("begins with /",))
+    if any(re.match(r"(?:https?:?/?/?|//)[^/?#]*$", text) for text in texts):
+        return NOTHING  # https://a.example.evil.example/ begins like that, too
+    return frozenset(("path-traversal", "ssrf", "open-redirect"))
+
+
+def routed(flow, unit, site, argument, holds, depth):
+    """url_map.bind(host).allowed_methods(path): the application has such a page."""
+    return frozenset(("ssrf", "open-redirect")) if holds and argument == 0 else NOTHING
+
+
+SPECIAL = {
+    "re.sub": replaced(1),
+    "re.compile().sub": replaced(0),
+    "enumerate": counted,
+    "*.replace": swapped,
+    **dict.fromkeys(
+        (
+            "werkzeug.utils.safe_join",
+            "werkzeug.security.safe_join",
+            "flask.safe_join",
+            "flask.helpers.safe_join",
+            "django.utils._os.safe_join",
+        ),
+        joined,
+    ),
+    "urllib.parse.urlunsplit": rejoined,
+    "urllib.parse.urlunparse": rejoined,
+    "*.get": typed,
+    "*.getlist": typed,
+    "zip": paired,
+    **dict.fromkeys(
+        ("list", "tuple", "set", "sorted", "reversed", "iter", "str"), listed
+    ),
+    "httpx.Client": client("httpx"),
+    "httpx.AsyncClient": client("httpx"),
+}
+PROOFS = {
+    "*.allowed_methods": routed,
+    "*.startswith": begins,
+    "re.fullmatch": matched(1, True),
+    "re.match": matched(1, False),
+    "re.search": matched(1, False, False),
+    "re.compile().fullmatch": matched(0, True),
+    "re.compile().match": matched(0, False),
+    "re.compile().search": matched(0, False, False),
+}

@@ -1738,7 +1738,7 @@ class Judge:
                     and name not in ("undefined", "NaN")
                     and not isinstance(right, In)
                 )
-            return mark == "<" and self.known(right)
+            return mark in ("<", ">") and self.known(right)
         if isinstance(test, Res):
             given = [*test.args, *test.named.values()]
             what = test.what

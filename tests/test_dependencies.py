@@ -500,6 +500,20 @@ class Report(Case):
         )
         self.assertIn("unclear whether 1 more apply", entry["note"])
 
+    def test_a_disputed_version_does_not_hide_the_repair(self):
+        sure = ["GHSA-1", None, "low", [], [["0", "2.0.0", None]], [], False, [], []]
+        listed = ["GHSA-2", None, "low", [], [], [], False, [], ["1.0.0"]]
+        for versions, named in (([], "2.0.0"), (["2.0.0"], None)):
+            records = [sure, [*listed[:8], ["1.0.0", *versions]]]
+            with patch.dict(RECORDS["npm"], {"mixed": records}):
+                advisories.keep("npm", copy("npm"))
+            known = advisories.Advisories("npm", ["mixed"])
+            self.assertEqual(known.repaired("mixed", "1.0.0"), named)
+        with patch.dict(RECORDS["npm"], {"mixed": [listed]}):
+            advisories.keep("npm", copy("npm"))
+        known = advisories.Advisories("npm", ["mixed"])
+        self.assertIsNone(known.repaired("mixed", "1.0.0"))
+
     def test_one_file_does_not_take_the_results_of_others(self):
         many = {
             f"node_modules/a{n}/node_modules/weak-parser": {"version": f"1.0.{n}"}
@@ -689,6 +703,220 @@ require (
                     found = self.found({"lockfile.json": lock})
                     self.assertEqual([v[1] for v in found.values()], expected)
         self.assertEqual(self.found({"lockfile.json": '{"dependencies": []}'}), {})
+
+    def pom(self, version="", more="", scope="", after="", name="weak"):
+        version = version and f"<version>{version}</version>"
+        return (
+            f"<project>\n<artifactId>app</artifactId>{more}\n<dependencies>\n"
+            f"<!-- <dependency> --><dependency>\n<groupId>shop.example</groupId>"
+            f"<artifactId>{name}</artifactId>{version}{scope}\n"
+            f"</dependency></dependencies>{after}</project>"
+        )
+
+    def test_versions_that_pom_xml_names_itself(self):
+        text = "<properties><a>${b.c}</a><b.c>2.14.1</b.c></properties>"
+        managed = (
+            "<dependencyManagement><dependencies><dependency>"
+            "<groupId>shop.example</groupId><artifactId>weak</artifactId>"
+            "<version>${a}</version><scope>test</scope>"
+            "</dependency></dependencies></dependencyManagement>"
+        )
+        test = "<scope>test</scope>"
+        build = self.pom("2.14.1").partition("</artifactId>")[2]
+        build = f"<project><build><plugins><plugin>{build}".replace(
+            "</project>", "</plugin></plugins></build></project>"
+        )
+        for pom, only in (
+            (self.pom("2.14.1"), False),
+            (self.pom("${a}", text), False),
+            (self.pom("2.14.1", scope=test), True),
+            (self.pom(more=text + managed), True),
+            (self.pom("2.14.1", managed), True),
+            (build, True),
+        ):
+            with self.subTest(pom=pom):
+                found = self.found({"pom.xml": pom})
+                self.assertEqual([*found], ["shop.example:weak 2.14.1"])
+                ((line, development, certainty),) = found.values()
+                self.assertEqual((development, certainty), (only, "found"))
+                self.assertEqual(line, 4 - (pom is build))
+        result = self.scan({"pom.xml": self.pom("2.14.1")})
+        (entry,) = result["entries"]
+        self.assertEqual(entry["api"], "maven")
+        reasons = [e["reason"] for e in result["skipped"]["entries"]]
+        self.assertEqual(reasons, ["no-lock-file"])
+
+    def test_pom_xml_says_nothing_about_versions_it_does_not_name(self):
+        profile = (
+            "<profiles><profile><properties><a>2.14.1</a></properties>"
+            "</profile></profiles>"
+        )
+        loop = "<properties><a>${b}</a><b>${a}</b></properties>"
+        for pom in (
+            self.pom(),
+            self.pom("${a}"),
+            self.pom("${a}", profile),
+            self.pom("${a}", loop),
+            self.pom("[2.0,2.14.1]"),
+            self.pom("LATEST"),
+            self.pom("2.14.1", "<groupId>shop.example</groupId>", name="app"),
+            self.pom("2.14.1").replace("</project>", ""),
+        ):
+            with self.subTest(pom=pom):
+                result = self.scan({"pom.xml": pom})
+                reasons = [e["reason"] for e in result["skipped"]["entries"]]
+                self.assertEqual((result["entries"], reasons), ([], ["no-lock-file"]))
+
+    def test_profiles_change_versions_as_maven_does(self):
+        def profile(version, activation="", more=""):
+            return (
+                f"<profile><activation>{activation}</activation>"
+                f"<properties><v>{version}</v></properties>{more}</profile>"
+            )
+
+        default = "<activeByDefault>true</activeByDefault>"
+        base = "<properties><v>2.15.0</v></properties><profiles>{}</profiles>"
+        use = self.pom("${v}").partition("</artifactId>")[2].partition("</project>")[0]
+        for profiles, expected in (
+            (profile("2.14.1"), []),
+            (profile("2.14.1", default), ["2.14.1"]),
+            (profile("2.14.1", default) + profile("2.15.0", "<jdk>8</jdk>"), []),
+            (profile("2.14.1", "<jdk>8</jdk>"), []),
+            (profile("2.14.1", more=use), ["2.14.1"]),
+        ):
+            with self.subTest(profiles=profiles):
+                found = self.found({"pom.xml": self.pom("${v}", base.format(profiles))})
+                names = [f"shop.example:weak {version}" for version in expected]
+                self.assertEqual([*found], names)
+        maybe = profile("2.14.1", "<jdk>8</jdk>")
+        fixed = f"<properties><v>2.14.0</v></properties><profiles>{maybe}</profiles>"
+        self.assertEqual(self.found({"pom.xml": self.pom("${v}", fixed)}), {})
+
+    def test_a_package_that_only_a_profile_asks_for(self):
+        use = self.pom("2.14.1").partition("</artifactId>")[2].partition("</project>")
+        base = "<artifactId>app</artifactId><profiles>{}</profiles>"
+        for activation, more, certainty in (
+            ("", "", "check"),
+            ("<jdk>8</jdk>", "", "check"),
+            ("<activeByDefault>true</activeByDefault>", "", "found"),
+            ("<activeByDefault>true</activeByDefault>", "<jdk>8</jdk>", "check"),
+            ("", use[0], "found"),
+        ):
+            with self.subTest(activation, more=more):
+                other = f"<profile><activation>{more}</activation></profile>"
+                asks = f"<profile><activation>{activation}</activation>{use[0]}"
+                text = base.format(f"{asks}</profile>{other if 'jdk' in more else ''}")
+                text += more if "jdk" not in more else ""
+                (entry,) = self.scan({"pom.xml": f"<project>{text}</project>"})[
+                    "entries"
+                ]
+                self.assertEqual(entry["certainty"], certainty)
+                asked = "Only a profile" in (entry["question"] or "")
+                self.assertEqual(asked, certainty == "check")
+
+    def test_names_in_dependency_management_are_filled_in_first(self):
+        managed = (
+            "<properties><g>shop.example</g></properties>"
+            "<dependencyManagement><dependencies><dependency><groupId>${g}</groupId>"
+            "<artifactId>weak</artifactId><version>2.14.1</version>"
+            "</dependency></dependencies></dependencyManagement>"
+        )
+        found = self.found({"pom.xml": self.pom(more=managed)})
+        self.assertEqual([*found], ["shop.example:weak 2.14.1"])
+
+    def test_only_the_same_version_of_an_own_package_is_left_out(self):
+        own = "<groupId>shop.example</groupId><version>{}</version>"
+        for version, expected in (("2.14.1", 0), ("3.0.0", 1)):
+            files = {
+                "pom.xml": self.pom("2.14.1"),
+                "weak/pom.xml": self.pom("1.0", own.format(version)).replace(
+                    ">app<", ">weak<", 1
+                ),
+            }
+            self.assertEqual(len(self.found(files)), expected)
+
+    def test_another_version_of_the_parent_is_not_the_parent(self):
+        place = "<groupId>shop.example</groupId><version>{}</version>"
+        values = "<properties><v>2.14.1</v></properties>"
+        for version, expected in (("1", 1), ("2", 0)):
+            parent = f"<artifactId>app</artifactId>{place.format(version)}"
+            files = {
+                "pom.xml": self.pom("1.0", place.format("1") + values),
+                "child/pom.xml": self.pom("${v}", f"<parent>{parent}</parent>"),
+            }
+            self.assertEqual(len(self.found(files)), expected)
+
+    def test_pom_xml_takes_values_from_parents_in_the_project(self):
+        parent = "<parent><artifactId>app</artifactId>{}</parent>"
+        values = "<properties><v>2.14.1</v></properties>"
+        for place, more, found in (
+            ("pom.xml", "", True),
+            ("base/pom.xml", "<relativePath>../base</relativePath>", True),
+            ("base/pom.xml", "", False),
+            ("pom.xml", "<relativePath/>", False),
+        ):
+            with self.subTest(place, more=more):
+                files = {
+                    place: self.pom("1.0", values),
+                    "child/pom.xml": self.pom("${v}", parent.format(more)),
+                }
+                self.assertEqual(
+                    [*self.found(files)], ["shop.example:weak 2.14.1"] * found
+                )
+                (self.root / place).unlink()
+
+    def test_a_lock_file_answers_for_pom_xml(self):
+        entry = {"groupId": "shop.example", "artifactId": "weak", "version": "2.15.0"}
+        files = {
+            "lockfile.json": {"dependencies": [entry]},
+            "pom.xml": self.pom("2.14.1"),
+        }
+        result = self.scan(files)
+        self.assertEqual((result["entries"], result["complete"]), ([], True))
+
+    def test_names_in_dependency_management_are_worked_out_once(self):
+        entry = (
+            "<dependency><groupId>g</groupId><artifactId>{}</artifactId>{}</dependency>"
+        )
+        managed = "".join(
+            entry.format(f"${{a{n}}}", "<version>1</version>") for n in range(50)
+        )
+        managed = f"<dependencies>{managed}</dependencies>"
+        needed = "".join(entry.format(f"a{n}", "") for n in range(50))
+        text = (
+            f"<project><dependencyManagement>{managed}</dependencyManagement>"
+            f"<dependencies>{needed}</dependencies></project>"
+        )
+        poms = {"pom.xml": locks.pom_xml(text)}
+        with patch.object(locks, "MAX_LOOKED_UP", 60):
+            ((_, lock),) = locks.maven_project(poms)
+        self.assertEqual(lock.packages, [])
+
+    def test_the_largest_pom_files_are_left_out_at_the_limit(self):
+        many = "".join(f"<a{n}>1</a{n}>" for n in range(50))
+        files = {
+            "a/pom.xml": self.pom("2.14.1", f"<properties>{many}</properties>"),
+            "b/pom.xml": self.pom("2.14.1"),
+        }
+        with patch.object(check, "MOST_VALUES", 30):
+            result = self.scan(files)
+        self.assertEqual([e["path"] for e in result["entries"]], ["b/pom.xml"])
+        reasons = {e["path"]: e["reason"] for e in result["skipped"]["entries"]}
+        self.assertEqual(reasons["a/pom.xml"], "too-complex")
+
+    def test_too_many_names_in_pom_xml_stop_only_that_file(self):
+        many = "".join(f"<a{n}>${{a{n + 1}}}</a{n}>" for n in range(50))
+        files = {
+            "a/pom.xml": self.pom("${a1}", f"<properties>{many}</properties>"),
+            "b/pom.xml": self.pom("2.14.1"),
+        }
+        with patch.object(locks, "MAX_LOOKED_UP", 5):
+            result = self.scan(files)
+        self.assertEqual([e["path"] for e in result["entries"]], ["b/pom.xml"])
+        reasons = {e["path"]: e["reason"] for e in result["skipped"]["entries"]}
+        self.assertEqual(
+            reasons, {"a/pom.xml": "too-complex", "b/pom.xml": "no-lock-file"}
+        )
 
     def test_asking_without_a_lock_file(self):
         for path, text in (

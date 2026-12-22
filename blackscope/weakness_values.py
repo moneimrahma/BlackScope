@@ -755,6 +755,9 @@ class Lowering:
 
     def _call(self, node, state, outer):
         line = node.line or self.line
+        if isinstance(node.func, Name) and node.func.name == "typeof":
+            # Tells the type of a value and not the value.
+            return self.many("mix", [self.read(a, state, outer) for a in node.args])
         what = self.read(node.func, state, outer)
         args = []
         for arg in node.args:
@@ -906,6 +909,7 @@ READERS = {
     Index: Lowering._index,
     Call: Lowering._call,
     code.Aimed: Lowering._call,
+    code.Awaited: Lowering._call,
     Group: Lowering._group,
     Table: Lowering._table,
     code.Choice: Lowering._choice,
