@@ -27,7 +27,9 @@ from .weakness import CHECK, FOUND, MAX_STEPS, Step, Weakness
 from .weakness_rules import (
     ANY,
     FOLDER,
+    GIVEN,
     HOST,
+    PASSED,
     START,
     TAGS,
     TEXT,
@@ -98,19 +100,24 @@ ASKED = {
     "unsafe-deserialization": "A value is loaded with a loader that can run code",
 }
 LOADS = "unsafe-deserialization"  # all of the value counts, and not a part of a text
-# The scan stops a detector after 90. What was found until then is kept.
+# The scan stops a detector after 90. What was found until then is kept. Reading the
+# units of all files is part of both.
 SECONDS = 84
 FIRST = 66  # for the first turn, after which the results so far are worked out again
+READING = 30  # for reading alone, so that time is left to follow what was read
 # With more functions than this, those that nothing asks for are left aside.
 MANY = 4000
 MAX_SAME = 4  # methods of one name that a call may stand for when names alone decide
 COMMON = frozenset("document files query params search values router headers".split())
 MEMORY = crypto_registry.MEMORY * 3 // 4
 INPUT = "Input arrives here"
-PASSED = "It is handed to a function of the project"
-GIVEN = "The function hands it back"
+VAGUE = "vague"
+THROUGH = "Can the input still do harm here, after all that happens to it on its way?"
 PARTNER = (
     "A signature or a secret is checked first. Can its holder be trusted with this?"
+)
+NO_TIME = (
+    "There was no time to work this out a second time. Is the input checked on its way?"
 )
 KEPT = (
     "A library made this object of the input. Is this field still what was sent? Then "
@@ -141,6 +148,7 @@ CLIENT = "Is this compared with the addresses that the client registered?"
 LEADS = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#\\]+[/?#]")
 # Reads one entry of what it is called on.
 READS = frozenset(("get", "pop", "getlist", "get_all", "getAll"))
+TABLE = READS | {"keys", "values", "items", "copy", "update", "setdefault"}
 LOOKUP = re.compile(
     r"_?(?:get|find|fetch|load|look|query|select|search|read|retrieve|list|count|has|is|"
     r"check|validate|save|add|delete|update|remove|create|insert|filter|open)(?:_|$)"
@@ -203,6 +211,8 @@ NUMBERS = frozenset(("int", "float", "uuid", "any"))
 # Between two slashes there is no slash, but there can be two dots.
 SEGMENT = "segment"
 SLASHES = frozenset(("begins with /", "does not begin with //"))
+# "/srv/files/../x" begins with the folder as well, so its two dots must be gone.
+INSIDE = frozenset(("in a folder", "without dots"))
 
 
 def wants(path, head):
@@ -275,13 +285,19 @@ def together(first, second):
     merged.member = first.member or second.member
     merged.says = first.says or second.says
     merged.doubts = first.doubts or second.doubts
+    merged.idle = first.idle or second.idle
     merged.serves = first.serves or second.serves
     merged.settles = first.settles or second.settles
     merged.excused = first.excused or second.excused
+    merged.asks = first.asks or second.asks
+    merged.weighs = first.weighs or second.weighs
     merged.builders = first.builders + second.builders
     merged.starts = first.starts or second.starts
     merged.validators = first.validators | second.validators
     merged.apart = first.apart or second.apart
+    merged.closed = first.closed or second.closed
+    merged.shared = first.shared or second.shared
+    merged.vague = first.vague or second.vague
     merged.keeps = first.keeps | second.keeps
     merged.texts = first.texts + second.texts
     merged.carries = first.carries if second.carries is None else second.carries
@@ -428,7 +444,13 @@ class Flow:
             if (whole := project.linked(language)) is not None:
                 self.linked[language] = whole.names
                 for path, code in whole.trees():
-                    self.files[path] = weakness_units.build(path, code)
+                    if time.process_time() - self.start > READING:
+                        project.partial(path, "too-complex")
+                        continue
+                    try:
+                        self.files[path] = weakness_units.build(path, code)
+                    except RecursionError:
+                        project.partial(path, "too-complex")
         self.units = {u.id: u for f in self.files.values() for u in f.units}
         self.results = defaultdict(Table)
         self.returns = defaultdict(Table)
@@ -521,11 +543,39 @@ class Flow:
                 # What appears only now rests on functions that were not worked on.
                 self.found = {k: v for k, v in self.found.items() if k in before}
             if not again:
-                self.found = {**before, **self.found}
+                for key, one in before.items():
+                    question = one.question or NO_TIME
+                    one = replace(one, certainty=CHECK, question=question)
+                    self.found.setdefault(key, one)
             elif done and ASKS_UNSEEN:
                 self.ask()
         found = [self.sure(self.found[key]) for key in sorted(self.found, key=repr)]
-        return self.grouped(found)
+        return self.grouped(self.once([self.weighed(one) for one in found]))
+
+    def weighed(self, one):
+        """A result that is certain so far becomes a question if the language has one."""
+        facts = self.files.get(one.path)
+        weighs = facts and self.rules[facts.language].weighs
+        if not weighs or one.question or not one.steps:
+            return one
+        question = NO_TIME
+        if time.process_time() - self.start < SECONDS + 2:
+            question = weighs(self.project.linked(facts.language), one.steps)
+        return replace(one, certainty=CHECK, question=question) if question else one
+
+    def once(self, results):
+        """Ask once about an input that reaches several calls, for the shortest way."""
+        asked, dropped = {}, set()
+        for one in results:
+            facts = self.files.get(one.path)  # None for a template
+            if one.question and facts and self.rules[facts.language].asks:
+                dropped.add(id(one))
+                key = one.rule, one.question, one.steps[0].path, one.steps[0].line
+                known = asked.setdefault(key, one)
+                if len(one.steps) < len(known.steps):
+                    asked[key] = one
+        dropped -= {id(one) for one in asked.values()}
+        return [one for one in results if id(one) not in dropped]
 
     def sure(self, entry):
         """What was not worked on to the end is a question."""
@@ -580,18 +630,22 @@ class Flow:
 
     @staticmethod
     def grouped(found):
-        """One question for each stored value, check or library that is not known."""
+        """One question for each stored value, check or library that is not known, and
+        one for all that only administrators reach."""
         kept, same = [], defaultdict(list)
         for one in found:
             key = one.rule, one.subject, one.question
-            (same[key] if one.subject else kept).append(one)
+            if one.question == ADMIN:
+                same[one.rule, None, ADMIN].append(one)
+            else:
+                (same[key] if one.subject else kept).append(one)
         for entries in same.values():
             first = min(entries, key=lambda e: (len(e.steps), e.path, e.line, e.column))
             more = len({(e.path, e.line) for e in entries}) - 1
             note = f"The same value gets into such a call at {more} other places."
             if more == 1:
                 note = "The same value gets into such a call at one other place."
-            if first.question in (UNPROVEN, CHANGED):
+            if first.question in (UNPROVEN, CHANGED, ADMIN):
                 note = f"The same question stands at {more} other places."
                 if more == 1:
                     note = "The same question stands at one other place."
@@ -751,6 +805,8 @@ class Flow:
         no caller shows what it is."""
         for key in sorted(self.sinks, key=repr):
             unit = self.units[key]
+            if self.language(unit).closed:
+                continue
             if self.spent():
                 self.partial(key[0], "too-complex")
                 continue
@@ -1349,7 +1405,13 @@ class Flow:
         at, _, path, exact, lead, clean = outer
         if not path:
             at2, base, path2, exact2, lead2, clean2 = inner
+            if clean and at2 and not at:
+                if ("not", at2[0]) in clean:
+                    return  # something else was put there since
+                clean = frozenset(x for x in clean if x[0] != "not")
             if exact:
+                if at2 and clean and ("not", at2[0]) in clean:
+                    return  # outer has something else at this key
                 yield (
                     (*at, *at2)[: weakness_units.MAX_PATH] if at else at2,
                     base,
@@ -1363,6 +1425,8 @@ class Flow:
         for key in path:
             values = weakness_units.read(values, key)
         for at2, base, path2, exact2, lead2, clean2 in values:
+            if at2 and ("not", at2[0]) in clean:
+                continue
             place = (*at, *at2)[: weakness_units.MAX_PATH] if exact else at
             if not exact and base[0] in ("unit", "class"):
                 continue
@@ -1812,7 +1876,7 @@ class Flow:
         for target, receiver in self.targets(unit, site, depth):
             found = set()
             ways.append(found)
-            if asked := self.doubts(target, rules, kind):
+            if not rules.vague and (asked := self.doubts(target, rules, kind)):
                 found.add(doubted(UNSURE, asked))
             if target[0] == "unit":
                 callee = self.units[target[1]]
@@ -1852,6 +1916,8 @@ class Flow:
                         found |= proof(self, unit, site, argument, holds[0], depth)
                     guard = rules.guards.get(name)
                     fits = guard and argument in (guard.arg, guard.name)
+                    if guard and guard.rules == {VAGUE} and isinstance(argument, tuple):
+                        fits = argument[0] == guard.arg  # a field of what it looks at
                     if fits and guard.holds == holds[0]:
                         found |= guard.rules
                         break
@@ -1864,6 +1930,8 @@ class Flow:
         name = target[-1]  # of a library, or of a class: ("class", path, name)
         if target[0] == "unit":
             name = self.units[target[1]].name
+            if rules.idle and rules.idle(self.units[target[1]]):
+                return None
         elif not isinstance(name, str):
             return None
         last = name.rpartition(".")[2]
@@ -1970,6 +2038,7 @@ class Flow:
             return [*found.items()]
         plain = tuple((*e[:5], NOTHING) for e in site.func)
         keeps = self.language(unit).keeps
+        table = self.looked_up(unit, site, depth)
         for item in [*self.solve(unit, plain, depth)]:
             at, base, path, exact, lead, clean = item
             if at or not exact:
@@ -1982,6 +2051,8 @@ class Flow:
                     found["name", f"{base[1]}.{self.last(site)}"] = None
                 continue
             before = (at, base, path[:-1], exact, lead, clean)
+            if table and not path and base[0] in ("unit", "class", "new"):
+                continue
             if base[0] == "unit" and not path:
                 found[base] = None
             elif base[0] == "class":
@@ -1999,8 +2070,11 @@ class Flow:
                 if not methods and len(path) == 1:
                     found["name", "?." + path[-1]] = before
             elif base[0] == "param":
+                # callback(x) has no object before the dot, callbacks.done(x) has one.
+                # In JavaScript every callback would then get to every other one.
+                own = path or self.language(unit).language != "go"
                 for target in self.handed(base, path):
-                    found.setdefault(target, before)
+                    found.setdefault(target, before if own else None)
                 name = "?." + path[-1] if path else "?"
                 found.setdefault(("name", name), before)
             elif base[0] == "input":
@@ -2021,6 +2095,13 @@ class Flow:
         if known:
             found = {t: found[t] for t in known}
         return [*found.items()][:MAX_TARGETS]
+
+    def looked_up(self, unit, site, depth):
+        """TOOLS.get(name) in Python asks the table and calls none of its entries."""
+        if not self.language(unit).serves or self.last(site) not in TABLE:
+            return False
+        before = self.solve(unit, self.object(site), depth)
+        return any(e[0][:1] == (EVERY,) for e in before)
 
     @staticmethod
     def last(site):
@@ -2100,16 +2181,19 @@ class Flow:
         for target, path, value in unit.effects:
             self.effect(unit, target, path, self.solve(unit, value))
 
-    def effect(self, unit, target, path, value):
-        """Something was put into an object that others may see."""
+    def effect(self, unit, target, path, value, last=False):
+        """Something was put into an object that others may see. last: the function ends
+        here, so that only its caller can still see it, and those who see all objects of
+        a class."""
+        own = self.language(unit).apart
         for item in self.solve(unit, target):
             at, base, inner, exact, *_ = item
             if at or not exact:
                 continue
             place = (*inner, *path)[: weakness_units.MAX_PATH]
-            if base[0] in ("new", "class"):
+            if base[0] in ("new", "class") and not (last and own is True):
                 key = base[1], base[2], place[0]
-                apart = self.language(unit).apart
+                apart = own
                 if callable(apart):
                     apart = apart(self, base[1:])
                 left = ("param", "input") if apart else ("param",)
@@ -2133,7 +2217,7 @@ class Flow:
                 }
                 key = base[1], base[2]
                 self.grow(self.effects, key, put, "effects", base[1])
-        for one in target:
+        for one in () if last else target:
             if one[1][0] == "call" and one[1][1] == unit.id and not one[0]:
                 place = (*one[2], *path)[: weakness_units.MAX_PATH]
                 put = {
@@ -2189,14 +2273,15 @@ class Flow:
     def called_back(self, unit, site, target, receiver):
         """The entry for what a function gives that this one got as a parameter. Only
         who handed it over knows that, as for fn in retry(fn)."""
-        if receiver is None or self.units[target[1]].owner:
-            return None
-        base = receiver[1]
-        if base[0] != "param" or base[1] != unit.id:
+        if site.aims or self.units[target[1]].owner:
             return None
         for item in self.solve(unit, site.func):
-            at, own, path, exact, *_ = item
-            if own == base and exact and not at and target in self.handed(base, path):
+            at, base, path, exact, *_ = item
+            if base[:2] != ("param", unit.id) or not exact or at:
+                continue
+            if receiver is not None and base != receiver[1]:
+                continue
+            if target in self.handed(base, path):
                 return entry(base, (*path, CALLED)[: weakness_units.MAX_PATH])
         return None
 
@@ -2404,6 +2489,8 @@ class Flow:
                 given = site.args[index][0]
             else:
                 given = site.named.get(callee.params[place], NOTHING)
+            if self.shared(unit, given):
+                continue
             put = {}
             for item, trail in [*self.effects[target, place].items()]:
                 if item[0] and item[1][0] in ("input", "param"):
@@ -2414,9 +2501,20 @@ class Flow:
             for (at, *rest), trail in put.items():
                 fields[at[:1]][(at[1:], *rest)] = trail
             for field, value in fields.items():
-                self.effect(unit, given, field, value)
+                self.effect(unit, given, field, value, site.last)
+            if site.last:
+                continue
             key = unit.id, (number, index)
             self.grow(self.results, key, put, "call", *key)
+
+    def shared(self, unit, value):
+        shared = self.language(unit).shared
+        for _, base, *_ in value if shared else ():
+            if base[0] == "call" and base[1] == unit.id:
+                aims = unit.sites[base[2]].aims
+                if aims and aims[0].path and shared(aims[0].name):
+                    return True
+        return False
 
     def replaced(self, target, item, bound):
         """An entry in terms of the callee, in terms of the caller."""
@@ -2523,6 +2621,8 @@ class Flow:
         if cleaner is not None and "*" in cleaner.rules:
             return result
         labels = cleaner.rules if cleaner else NOTHING
+        if cleaner is None and rules.vague and rules.vague(name):
+            labels = frozenset((VAGUE,))
         self.through(unit, site, name, receiver, args, named, labels, result)
         return result
 
@@ -2590,6 +2690,8 @@ class Flow:
         known = name in KEEPS or text and carries is not None
         if carries is None:  # such as JavaScript, where nobody says what a method keeps
             known = known or name[:1] in "?~" or BUILT_IN.match(name)
+        if rules.vague:  # the language has a say of its own about unknown calls
+            known = True
         opaque = NOTHING if known else frozenset((doubted(OPAQUE, last),))
         if last in READS and carries is not None:
             handed = given[1:]  # the first one is only the key
@@ -2813,6 +2915,8 @@ class Flow:
             return
         if sink.rule == "path-traversal" and sink.part != FOLDER and SEGMENT in clean:
             return
+        if sink.rule == "path-traversal" and clean >= INSIDE:
+            return
         if sink.part == WORDED and lead and not COMMAND.match(lead):
             return
         if sink.part != WHOLE and FIELDS in clean:
@@ -2866,9 +2970,11 @@ class Flow:
         question = PARTNER if SIGNED in clean else KEPT if SUPPOSED in clean else None
         if sink.rule == "open-redirect" and OAUTH in clean:
             question = CLIENT
+        question = question or (THROUGH if VAGUE in clean else None)
         if question is None:
             question, subject = self.doubt(clean)
-        self.report(base, sink, place, trail, steps, question, subject)
+        whole = exact and not lead
+        self.report(base, sink, place, trail, steps, question, subject, whole)
 
     def doubt(self, clean):
         """(question, name of the function that it is about), or (None, None)."""
@@ -2881,7 +2987,9 @@ class Flow:
                 return question, self.doubtful[self.unit][:60]
         return None, None
 
-    def report(self, base, sink, place, trail, steps, question=None, subject=None):
+    def report(
+        self, base, sink, place, trail, steps, question=None, subject=None, whole=False
+    ):
         end, column = place
         first = trail[:1]
         if not first or first[0].what in (PASSED, GIVEN):
@@ -2903,11 +3011,14 @@ class Flow:
             if OWN.search(end.path):
                 return  # such as a change of the database
             question = STORED
+        asks = self.language(self.units[self.unit]).asks
+        if asks and not question:
+            question = asks(sink, base, whole, way)
         rank = question is not None, len(way), way[0].line
-        if (
-            known is not None
-            and (known.question is not None, len(known.steps), known.steps[0].line)
-            <= rank
+        if known is not None and rank >= (
+            known.question is not None,
+            len(known.steps),
+            known.steps[0].line,
         ):
             return
         self.found[key] = Weakness(

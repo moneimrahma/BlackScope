@@ -178,7 +178,7 @@ class InPlace(unittest.TestCase):
             (
                 "counter",
                 "a = ['sha256', 'md5']\ni = 0\nwhile i < 2:\n hashlib.new(a[i])\n i += 1",
-                ["SHA-2"],
+                ["unknown"],
             ),
         ):
             with self.subTest(name=name):

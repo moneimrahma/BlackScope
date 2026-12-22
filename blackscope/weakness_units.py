@@ -174,6 +174,7 @@ SUPPOSED = "kept by a library"
 # A label: a function whose name says that it checks was asked about the value, and
 # nobody knows what it refuses.
 UNSURE = "unsure "  # and the name of the function
+OPAQUE = "opaque "  # and the name of what the library has
 # What only writes the same thing in another way.
 SAME = frozenset(
     "lower upper strip casefold rstrip toLowerCase toUpperCase trim as_posix resolve "
@@ -402,7 +403,11 @@ def own_path(pattern):
         if some.startswith("[^"):
             fits = "/" in some and "\\\\" in some
         else:
-            fits = not re.search(r"/|\\[^wd.-]|\s|[^\\\w]-[^\]]|\w-[^\w\]]", some)
+            fits = not re.search(
+                r"/|\\[^wd.-]|\s|[^\\\w]-[^\]]|\w-[^\w\]]|"
+                r"[0-9A-Z]-[_a-z]",  # between Z and a stands a backslash
+                some,
+            )
         if fits and (not optional or behind in ("$", "\\Z")):
             found |= HOSTED
     return frozenset(found)
@@ -505,6 +510,7 @@ class Site:
     before: frozenset | None = None  # the object before the dot
     name: str | None = None  # the method behind it
     awaited: bool = False
+    last: bool = False  # the function gives back what this call returns, and ends
     allowed: tuple = ()  # rules that a setting switches off here, as ALLOW_PICKLE
 
 
@@ -609,7 +615,7 @@ class Builder:
         """A variable of an outer function as a function inside sees it."""
         env, time = seen
         if name in env:
-            place = unit.id, name, known(env[name]), time
+            place = unit.id, name, env[name], time
             name = self.seen.setdefault(place, f"{name}@{len(self.seen)}")
         return frozenset((entry(("var", unit.id, name)),))
 
@@ -1124,6 +1130,10 @@ class Body:
     def _return(self, node):
         node.line = node.line or getattr(node.value, "line", None)
         value = self.value(node.value) if node.value is not None else NOTHING
+        if isinstance(node.value, Call) and len(value) == 1:
+            base = next(iter(value))[1]
+            if base[:2] == ("call", self.unit.id):
+                self.unit.sites[base[2]].last = True
         plain = all(e[1][0] == "const" for e in self.unit.returns)
         self.unit.returns = union(self.unit.returns, value)
         if value and plain:  # the first one that gives more than a fixed value
@@ -1172,7 +1182,8 @@ class Body:
                 return
         before, left, out = self.env, len(self.leaving), len(self.exits)
         thrown = self.thrown
-        for turn in range(2 if node.loop else 1):
+        # Loops in loops in loops: what is read again is not read twice each time.
+        for turn in range(2 if node.loop and not self.builder.looped else 1):
             self.builder.looped += turn
             self.statements(node.body)
             self.builder.looped -= turn
@@ -1500,6 +1511,7 @@ class Body:
 
     def fields(self, node):
         """(name, value) of the variables in an object that is written in a call."""
+        node = node.value if isinstance(node, Typed) else node
         for key, item in node.pairs if isinstance(node, Table) else ():
             if isinstance(key, Const) and self.key(item):
                 yield str(key.value), item
@@ -1648,6 +1660,8 @@ class Body:
 
     def repeated(self, node):
         """request.args.get("next") as text. It gives the same each time."""
+        if again := getattr(node, "again", None):
+            return again
         if not isinstance(node, Call) or not isinstance(node.func, Attr):
             return None
         fixed = all(isinstance(item, Const) for item in node.args)
@@ -1673,6 +1687,10 @@ class Body:
         self.builder.note(unit, name, known(value), node)
 
     def store(self, target, value, node=None):
+        if self.repeats and (found := self.key(target)) and found[1]:
+            for same in self.repeats:
+                if same.startswith(found[0] + "."):
+                    self.env.pop(same, None)
         if isinstance(target, Typed):
             target = target.value or target
         if isinstance(target, Name):
@@ -1695,12 +1713,27 @@ class Body:
             if self.builder.language != "python":
                 self.offer(target, value, node)
         elif isinstance(target, Group):
+            pairs = (
+                isinstance(node, Group)
+                and len(node.items) == len(target.items)
+                and not any(isinstance(i, Spread) for i in (*node.items, *target.items))
+            )
             for number, item in enumerate(target.items):
                 spread = isinstance(item, Spread)
+                if self.builder.language == "python":
+                    made = node
+                else:
+                    made = node.items[number] if pairs else None
+                    if (
+                        self.builder.language == "go"
+                        and isinstance(node, Call)
+                        and item is target.items[-1]
+                    ):
+                        made = node  # name, err := check(text) in Go
                 self.store(
                     item.value if spread else item,
                     value if spread else read(value, str(number)),
-                    node if self.builder.language == "python" else None,
+                    made,
                 )
         elif isinstance(target, Table):
             for key, item in target.pairs:
@@ -2168,6 +2201,7 @@ class Body:
                 and {*named} == {NAMES}
             )
             and not self.hashes(node.func.base)
+            and not (python and self.stores(node, args))
         ):
             values = [v for v, _ in args] + [*named.values()]
             if node.func.name == "update" and python:
@@ -2190,6 +2224,16 @@ class Body:
                 place = self.next(node, before)
                 self.fill(node.func.base, (place,), value, before)
         return result
+
+    @staticmethod
+    def stores(node, args):
+        """await db.insert(row) and db.insert("rows", row) in Python: no list does that,
+        so the object stays as it was."""
+        name = node.func.name
+        if isinstance(node, Awaited):
+            return name not in ("set", "setdefault")
+        texts = constants(args[0][0]) if name == "insert" and len(args) > 1 else ()
+        return any(isinstance(text, str) for text in texts)
 
     def next(self, node, base):
         """The place that parts.append(x) fills, if the list was written here."""

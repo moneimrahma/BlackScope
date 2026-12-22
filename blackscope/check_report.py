@@ -15,7 +15,7 @@ from .crypto_catalog import CLASSES, OUTDATED, PURPOSES, UNKNOWN, VULNERABLE
 from .crypto_recommend import recommend
 from .crypto_report import REASON_TEXT, where
 from .crypto_scan import LIMITS as CRYPTO_LIMITS
-from .crypto_scan import inventory
+from .crypto_scan import inventory, limits
 from .crypto_walk import MAX_PATH, ON_PURPOSE, shown
 from .doctor import version
 from .findings_export import escape
@@ -115,7 +115,7 @@ def report(at, directory, result, *, source=None, tracked=()):
         "advisories": result["advisories"],
         "skipped": result["skipped"],
         "sources": [*sources, *(e for e in more if e["id"] not in known)],
-        "limits": list(LIMITS),
+        "limits": limits(LIMITS, result["alone"]),
     }
 
 

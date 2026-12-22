@@ -53,7 +53,8 @@ class Project:
             files = {
                 path: code
                 for path, code in self.facts(weakness_flow.NAME).items()
-                if code.language == language
+                # Templates are among them, and have none.
+                if getattr(code, "language", None) == language
             }
             if files:
                 self._linked[language] = weakness_code.LINK[language](files, self)

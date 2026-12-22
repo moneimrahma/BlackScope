@@ -530,9 +530,9 @@ def _others(facts):
         )
 
 
-def _about(facts, others, owned, has_sign_in, many, kept=()):
+def _about(facts, others, owned, has_sign_in, many, kept=(), roles=False):
     """All results for one route."""
-    role = _role(facts, others, owned)
+    role = _role(facts, others, owned) if roles else None
     entrance = _sign_in(facts, owned, has_sign_in, others) or _beside(facts, others)
     records = () if role else _owner(facts, owned, many, others, kept)
     return [
@@ -542,12 +542,13 @@ def _about(facts, others, owned, has_sign_in, many, kept=()):
     ]
 
 
-def judge(routes, owned=(), has_sign_in=None, failed=None):
+def judge(routes, owned=(), has_sign_in=None, failed=None, roles=True):
     """Return the results for all routes of a project, each place and rule once.
 
     owned: names, as model() writes them, of records with a field for their owner.
     has_sign_in: whether the project has a sign-in, if the finder knows it otherwise.
     failed: a set that gets the paths of routes that could not be judged.
+    roles: whether to compare the roles of neighbours, if the language does not do it.
     """
     if has_sign_in is None:
         has_sign_in = any(facts.signed or facts.role for facts in routes)
@@ -564,9 +565,8 @@ def judge(routes, owned=(), has_sign_in=None, failed=None):
         near = groups[facts.group or facts.place.path]
         others = [f for f in near if f is not facts]
         try:
-            results = _about(
-                facts, others, owned, has_sign_in, len(routes) > MANY, kept
-            )
+            many = len(routes) > MANY
+            results = _about(facts, others, owned, has_sign_in, many, kept, roles)
         except Exception:
             if failed is None:
                 raise

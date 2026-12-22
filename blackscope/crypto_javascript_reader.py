@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 
 from .crypto_analysis import BROKEN, NESTED
 from .crypto_flow import (
+    ELSE,
     Adjust,
     Assign,
     Attr,
@@ -20,6 +21,7 @@ from .crypto_flow import (
     Const,
     Either,
     Exit,
+    Export,
     Function,
     Group,
     Import,
@@ -30,6 +32,7 @@ from .crypto_flow import (
     Other,
     Return,
     Table,
+    Tests,
     Try,
     Typed,
 )
@@ -58,6 +61,7 @@ JOINS = ("+", "*", "<<", "-")
 SETS = frozenset(
     "= += -= *= /= %= **= <<= >>= >>>= &= |= ^= &&= ||= ??=".split(),
 )
+CHANGES = SETS - {"=", "+=", "&&=", "||=", "??="}
 AFTER_NAME = SETS | {".", "?.", ":", ",", ")"}
 DECLARED = frozenset(
     ("function", "class", "async", "abstract", "interface", "@", "enum")
@@ -90,6 +94,7 @@ class TypeImport(Node):
 
     name: str = ""
     target: str = ""
+    full: str = ""
 
 
 @dataclass(slots=True, eq=False)
@@ -111,9 +116,32 @@ def leaves(body):
     return bool(body) and isinstance(body[-1], (Exit, Return))
 
 
+def named(target):
+    """The names that an assignment sets."""
+    if isinstance(target, Name):
+        return [target.name]
+    if isinstance(target, Assign):
+        return named(target.target)
+    items = target.items if isinstance(target, Group) else ()
+    if isinstance(target, Table):
+        items = [item for _, item in target.pairs]
+    return [name for item in items for name in named(item)]
+
+
+def declared(node):
+    """The names that a statement declares."""
+    if isinstance(node, Class):
+        return [node.name] if node.name else []
+    if isinstance(node, Other):
+        return [name for item in node.items for name in declared(item)]
+    return named(node) if isinstance(node, Assign) and node.declares else []
+
+
 class Reader:
-    def __init__(self, tokens):
-        self.tokens = tokens
+    """start is added to every line number."""
+
+    def __init__(self, tokens, start=0):
+        self.tokens, self.start = tokens, start
         self.what = [*tokens.what, "", "", ""]
         self.values, self.match = tokens.values, tokens.match
         self.fresh = [*tokens.fresh, True, True, True]
@@ -128,6 +156,7 @@ class Reader:
         self.unclear = self.nested = False
         self.made = 0  # compound assignments, such as +=
         self.inside, self.wide = 0, []  # inner blocks, and the var names in them
+        self.tests = Tests()
         self.cases = {}  # case and default by id: the node, whether it is default
         self.labels = {}  # of several labels for one statement, the last stands for all
         self.last = 0  # finally blocks around this place
@@ -155,7 +184,8 @@ class Reader:
     # Helpers
 
     def at(self, index):
-        return self.tokens.place(index)
+        line, column = self.tokens.place(index)
+        return line + self.start, column
 
     def skip(self, index=None):
         """The position behind a token, or behind a whole bracket."""
@@ -364,7 +394,7 @@ class Reader:
         if module is None:
             return None
         # A type alone is no use of a library, but says what a value is.
-        items = [TypeImport(*place, name, module + t) for name, t in kinds]
+        items = [TypeImport(*place, name, module + t, module) for name, t in kinds]
         if not names and not braces and not types:
             return Import(*place, "import of " + module, module, module)
         items += [Import(*place, n, module + t, module) for n, t in names]
@@ -739,7 +769,8 @@ class Reader:
                 paths.append([self.body(end)])
                 height, complete = max(height, self.height), True
                 break
-        node = Branch(first=tests, paths=paths, complete=complete)
+        known = [*map(self.tests.of, tests), ELSE][: len(paths)]
+        node = Branch(first=tests, paths=paths, complete=complete, tests=(*known,))
         return self.low(node, height + 1)
 
     def _for(self, end):
@@ -861,18 +892,32 @@ class Reader:
         height = max(height, self.height)
         if not isinstance(body, Block):
             return self.low(Block(body=[test, body], always=True), height + 1)
-        tests, groups, complete = [test], [], False
+        on = test.items[0] if len(test.items) == 1 else None
+        tests, groups, complete, known = [test], [], False, []
         for node in body.body:
             if id(node) in self.cases:
                 complete = complete or self.cases[id(node)][1]
                 tests.append(node)
                 if not groups or groups[-1]:
                     groups.append([])
+                    known.append([])
+                known[-1].append(self.meant(on, node))
             else:
                 (groups[-1] if groups else tests).append(node)
-        node = Branch(first=tests, paths=self.falling(groups), complete=complete)
+        known = tuple(ELSE if ELSE in some else ("or", some) for some in known)
+        paths = self.falling(groups)
+        node = Branch(first=tests, paths=paths, complete=complete, tests=known)
         body.body, body.leaves = [node], True
         return self.low(body, height + 2)
+
+    def meant(self, on, case):
+        """What has to hold for a case, or ELSE for the default."""
+        if self.cases[id(case)][1]:
+            return ELSE
+        value = case.items[0]
+        if isinstance(on, Const) and on.value is True:
+            return self.tests.of(value)
+        return on and self.tests.pair("==", on, value)
 
     def falling(self, groups):
         """The statements of each case, with those of the next ones up to a break."""
@@ -1210,12 +1255,17 @@ class Reader:
         for target, mark, old in reversed(parts):
             if mark in ("||=", "??=", "&&="):
                 node = Either(items=[old, node])
-            elif mark != "=":
-                node = Join(0, 0, "+" if mark == "+=" else "?", [old, node])
-                if mark != "+=":
-                    node = Other(items=node.items)
+            elif mark == "+=":
+                node = Join(0, 0, "+", [old, node])
+            elif mark != "=" and old is not target:
+                node = Other(items=[old, node])
             self.height += 1
-            node = self.set(target, node)
+            if mark in CHANGES and old is target:
+                place = self.where(target)
+                node = Adjust(*place, self.target(target), mark[:-1], node)
+                node = self.low(node, self.height + 1)
+            else:
+                node = self.set(target, node)
         return node
 
     def conditional(self, end):
@@ -1282,7 +1332,11 @@ class Reader:
         height = self.height
 
         def finish():
-            kept.append(self.joined(run, used) if used else run[0])
+            if used:
+                node = self.joined(run, used)
+                kept.append(self.tests.add(node, self.compared(run, used)))
+            else:
+                kept.append(run[0])
 
         for mark, item in zip(marks, items[1:], strict=True):
             if LEVEL[mark] == level:
@@ -1300,6 +1354,15 @@ class Reader:
             kept, self.height = [Other() for _ in kept], 0
         return kept, open_marks
 
+    def compared(self, items, used):
+        """What has to hold for items between these marks, see Tests."""
+        if len(used) > 1:
+            return None
+        (mark,) = used
+        if mark in ("||", "&&"):
+            return "or" if mark == "||" else "and", [*map(self.tests.of, items)]
+        return self.tests.pair(mark, *items) if len(items) == 2 else None
+
     @staticmethod
     def joined(items, used):
         place = items[0].line, items[0].column
@@ -1314,7 +1377,7 @@ class Reader:
 
     def operand(self, end, keys=True):
         """Marks in front, a value, and what is called or read on it."""
-        what, plain, changes = self.what, True, False
+        what, plain, changes, start = self.what, True, False, self.i
         while self.i < end:
             word = what[self.i]
             if word in PREFIXES and what[self.i + 1] not in (",", ")", ":", "=>"):
@@ -1331,11 +1394,11 @@ class Reader:
         node = self.chain(self.primary(end), first, end, keys=keys)
         if changes:
             node = self.low(Adjust(target=node), self.height + 1)
-        return (
-            node
-            if plain
-            else self.low(Other(items=[node], quiet=True), self.height + 1)
-        )
+        if plain:
+            return node
+        test = self.tests.of(node) if what[start:first] == ["!"] else None
+        node = self.tests.add(Other(items=[node], quiet=True), test and ("not", test))
+        return self.low(node, self.height + 1)
 
     def primary(self, end):
         what, i = self.what, self.i
@@ -1906,3 +1969,64 @@ STATEMENTS = {
     "throw": Reader._throw,
     **dict.fromkeys(("break", "continue"), Reader._jump),
 }
+
+
+class LinkedReader(Reader):
+    """Also tells what a file exports, for those that follow several files."""
+
+    def _export(self, end):
+        place = self.at(self.i)
+        self.i += 1
+        what, before = self.what, len(self.hoisted)
+        if what[self.i] in ("default", "="):
+            self.i += 1
+            declares = what[self.i - 1] == "default" and what[self.i] in DECLARED
+            node = self.statement(end) if declares else self.expression(end)
+            if node is None and len(self.hoisted) > before:
+                return Export(*place, "default", self.hoisted[-1].name)
+            if node is None:
+                return None
+            node = Export(*place, "default", None, None, node)
+            return self.low(node, self.height + 1)
+        elif what[self.i] == "type" and what[self.i + 1] in ("{", "*"):
+            self.i = self.skip(self.i + 1)
+            self.over_source(end)
+            return None
+        if what[self.i] in ("*", "{"):
+            return self.passed_on(place, end)
+        if what[self.i] == "as":  # export as namespace X
+            self.i = min(self.i + 3, end)
+            return None
+        node = self.statement(end)
+        names = [f.name for f in self.hoisted[before:]] + declared(node)
+        items = [Export(*place, name, name) for name in names]
+        if not items or node is None:
+            return Block(body=items, always=True) if items else node
+        return self.low(Block(body=[node, *items], always=True), self.height + 1)
+
+    def over_source(self, end):
+        """Step over what is left of a statement that passes names on."""
+        what = self.what
+        while self.i < end and not self.fresh[self.i] and what[self.i] != ";":
+            self.i = self.skip()
+
+    def passed_on(self, place, end):
+        """export {a as b}, export {a} from "x" and export * from "x" use nothing."""
+        what, found = self.what, []
+        if what[self.i] == "{":
+            names = self.imported(self.i + 1, self.match[self.i], [])
+            found = [(name, local[1:]) for name, local in names]
+        elif what[self.i + 1] == "as":
+            found = [(what[self.i + 2], "")]
+        else:
+            found = [("*", "*")]
+        self.i = self.skip()
+        while self.i < end and not self.fresh[self.i] and what[self.i] == "as":
+            self.i += 2
+        target = None
+        if what[self.i] == "from" and what[self.i + 1] == STRING:
+            target = self.values[self.i + 1]
+        self.over_source(end)
+        items = [Export(*place, name, local, target) for name, local in found]
+        self.height = 1
+        return Block(body=items, always=True) if items else None
