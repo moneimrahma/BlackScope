@@ -1382,7 +1382,8 @@ class Reader:
         close = self.closing(self.at, end)
         self.at += 1
         self.chosen.append(name)
-        paths, on = [], branch.first[0].items[0] if branch.first else None
+        paths, on = [], next(iter(branch.first), None)
+        on = on.items[0] if isinstance(on, Other) and on.quiet else on
         if self.enter(close):
             body = []
             while self.at < close:
@@ -1438,7 +1439,7 @@ class Reader:
     def meant(self, on, start, end):
         """What has to hold for "case A, B": plain values, or constants of an enum."""
         found = []
-        for index in range(start, end, 2):
+        for index in range(start, end, 2) if on else ():
             kind, after = self.kinds[index], self.text(index + 1)
             if after not in (",", "->", ":") or not (kind in "sn" or self.word(index)):
                 return None
@@ -1447,7 +1448,7 @@ class Reader:
                 found.append(self.tests.pair("==", on, value))
             else:
                 found.append(("case", on, Name(name=self.texts[index])))
-        return "or", found
+        return ("or", found) if found else None
 
     def label(self, end, body):
         """Skip "case x, y ->". Return whether an arrow follows, not a colon."""
