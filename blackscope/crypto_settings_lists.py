@@ -162,6 +162,8 @@ ALIASES = {
 }
 # These words select more than the table can say, so removing one is not followed.
 UNFOLLOWED = {"ALL", "TLSV1.2", "TLSV1", "TLSV1.0", "SSLV3", "SSLV2", "FIPS", "CBC"}
+# Any other ending counts as one, so that a file cannot add kinds of its own.
+MACS = {"MD5", "SHA", "SHA256", "SHA384", "POLY1305", "SM3"}
 LEVELS = {
     "RC4": ("MEDIUM",),
     "RC2": ("MEDIUM",),
@@ -219,7 +221,8 @@ def _suite(name):
         mode = re.search("GCM|CCM-?8|CCM", match["rest"])
         enc += size + (mode[0].replace("-", "") if mode else "CBC")
     level = ("EXP",) if match["export"] else LEVELS.get(enc, ("HIGH",))
-    return _alias((kx,), (au,), (enc,), (words[-1].replace("SHA1", "SHA"),), level)
+    mac = words[-1].replace("SHA1", "SHA")
+    return _alias((kx,), (au,), (enc,), (mac if mac in MACS else "OTHER",), level)
 
 
 @lru_cache(4096)

@@ -1329,6 +1329,12 @@ class Hostile(unittest.TestCase):
 
         self.assert_in_proportion("nginx.conf", content(120), content(960))
 
+        def made_up(count):
+            names = ":".join(f"RC4-X{n}:-RC4-X{n}" for n in range(count))
+            return f"ssl_ciphers {names};\n".encode() * 20
+
+        self.assert_in_proportion("nginx.conf", made_up(300), made_up(2400))
+
     def test_a_list_is_worked_out_once_for_all_files_that_include_it(self):
         read = mock.Mock(wraps=lists.ciphers)
         shared = "server { listen 1 ssl; ssl_ciphers RC4-SHA; }\n" * 5
