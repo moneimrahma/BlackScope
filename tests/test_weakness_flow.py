@@ -1,8 +1,18 @@
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
-from blackscope import weakness_scan
+from blackscope import (
+    weakness_code,
+    weakness_names,
+    weakness_registry,
+    weakness_rules,
+    weakness_scan,
+)
+from blackscope.crypto_flow import Assign, Const, Function, Group, Name, Return
+from blackscope.weakness_code import Aimed, Code
 
 
 def found(files):
@@ -142,6 +152,90 @@ class Python(unittest.TestCase):
             ("sql-injection", "views.py", 4),
             ("open-redirect", "views.py", 5),
         )
+
+
+class Linked(unittest.TestCase):
+    """A language that finds out itself what its names stand for."""
+
+    def scan(self, link):
+        rules = weakness_rules.Rules(
+            "toy",
+            sources={"web.ask()": weakness_rules.Source("Input: query")},
+            sinks={
+                "shell.run": (
+                    weakness_rules.Sink("command-injection", (0,), "Runs", "shell.run"),
+                )
+            },
+            apart=True,
+        )
+        detector = SimpleNamespace(
+            NAME="toy", wants=lambda path, head: False, EXTRA={"toy": rules}
+        )
+        more = {".toy": ("toy", lambda file: Code("toy", file.text(), None))}
+        with (
+            mock.patch.dict(weakness_code.MORE, more),
+            mock.patch.dict(weakness_code.LINK, {"toy": link}),
+            mock.patch.object(
+                weakness_registry,
+                "DETECTORS",
+                (*weakness_registry.DETECTORS, detector),
+            ),
+            tempfile.TemporaryDirectory() as folder,
+        ):
+            Path(folder, "a.toy").write_text("one")
+            Path(folder, "b.toy").write_text("two")
+            return weakness_scan.scan(folder)
+
+    def test_calls_are_followed_across_files(self):
+        def link(files, project):
+            self.assertEqual({p: c.body for p, c in files.items()}, TOY)
+            self.assertEqual(project.facts(weakness_names.NAME), {})
+            target = weakness_names.Target("b.toy", "read", 1)
+            ask, run = (
+                weakness_names.Target(None, n) for n in ("web.ask", "shell.run")
+            )
+
+            def call(line, target, *args):
+                name = Name(line, 1, target.name)
+                return Aimed(line, 1, name, [*args], {}, (target,))
+
+            first = [
+                Assign(
+                    2,
+                    1,
+                    Group(2, 1, [Name(2, 1, "x"), Name(2, 1, "ok")]),
+                    call(2, target),
+                ),
+                call(3, run, Name(3, 1, "x")),
+            ]
+            pair = Group(4, 1, [call(4, ask), Const(4, 1, True)])
+            trees = {
+                "a.toy": [Function(1, 1, "main", [], first)],
+                "b.toy": [Function(1, 1, "read", [], [Return(4, 1, pair)])],
+            }
+            return SimpleNamespace(
+                names={"app.read": target},
+                trees=lambda: ((p, Code("toy", b, None)) for p, b in trees.items()),
+            )
+
+        result = self.scan(link)
+        self.assertTrue(result["complete"], result)
+        (entry,) = result["entries"]
+        self.assertEqual(
+            (entry["class"], entry["path"]), ("command-injection", "a.toy")
+        )
+        self.assertIn("b.toy", [step["path"] for step in entry["steps"]])
+
+    def test_a_language_that_fails_is_named(self):
+        def link(files, project):
+            raise ValueError
+
+        result = self.scan(link)
+        self.assertEqual(result["failed"], ["toy"])
+        self.assertFalse(result["complete"])
+
+
+TOY = {"a.toy": "one", "b.toy": "two"}
 
 
 if __name__ == "__main__":
