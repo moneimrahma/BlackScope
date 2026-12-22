@@ -814,7 +814,7 @@ class Flow:
 
         parts = [split(value) for value in args]
         rest = {name: split(value) for name, value in named.items()}
-        self.steps += len(calls)
+        self.steps += 5 * len(calls)
         return [
             (
                 call,
