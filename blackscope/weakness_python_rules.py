@@ -1,18 +1,18 @@
 """What the web frameworks and libraries of Python do with input."""
 
 from .weakness_python import PROOFS, SPECIAL
-from .weakness_rules import (
-    ANY,
-    FOLDER,
-    HOST,
-    START,
-    TEXT,
-    Clean,
-    Guard,
-    Rules,
-    Sink,
-    Source,
+from .weakness_python_calls import (
+    ASSIGNED,
+    BUILDERS,
+    CLEANERS,
+    CONNECTIONS,
+    GUARDS,
+    HTTP,
+    SINKS,
+    page,
 )
+from .weakness_python_objects import OBJECTS, member, settles, starts
+from .weakness_rules import Rules, Source
 
 QUERY = Source("Input: part of the address of the request", "query")
 BODY = Source("Input: body of the request", "body")
@@ -24,118 +24,142 @@ FILE = Source("Input: uploaded file", "file")
 NAMED = Source(FILE.what, "file", frozenset(("path-traversal",)))
 ANYTHING = Source("Input: argument of a route", "input")
 
-SQL = "Input becomes part of the text of an SQL command"
-SHELL = "Input becomes part of a shell command"
-PROGRAM = "Input chooses the program that is started"
-CODE = "Input is run as Python code"
-TEMPLATE = "Input is used as the source of a template"
-PATH = "Input chooses the path of a file"
-FETCH = "Input chooses the address of a request that the server makes"
-MARKUP = "Input is marked as safe markup"
-SENT = "Input chooses where the visitor is sent"
-PAGE = "Input is sent as a page without escaping"
-# A stranger does not choose these for a visitor.
-OFFERED = "query", "field", "body", "input"
-LOADED = "Input is loaded with a loader that can run code"
-
-
-def sql(api, *args):
-    return (Sink("sql-injection", args or (0,), SQL, api, cwe=89),)
-
-
-def path(api, *args, part=ANY):
-    return (Sink("path-traversal", args or (0,), PATH, api, part),)
-
-
-def fetch(api, *args):
-    return (Sink("ssrf", args or (0, "url"), FETCH, api, HOST),)
-
-
-def loads(api, **more):
-    return (Sink("unsafe-deserialization", (0,), LOADED, api, **more),)
-
-
-SHELLS = {
-    "0.0": ("sh", "bash", "zsh", "/bin/sh", "/bin/bash", "/usr/bin/bash", "cmd"),
-    "0.1": ("-c", "-lc", "-ec", "-ic", "/c", "/C"),
+TOOL = Source("Input: argument of a tool that a model calls", "tool")
+# A record that a visitor may have written before. A name that the server gives a file
+# is stored as well, and so are addresses that somebody saved to be opened.
+KEPT = frozenset(("path-traversal", "open-redirect"))
+STORED = Source("Input: value from a stored record", "stored", KEPT)
+LISTED = Source(
+    "Input: name inside an archive or a bucket",
+    "stored",
+    frozenset(
+        (
+            *("ssrf", "xss", "open-redirect", "sql-injection", "command-injection"),
+            *("code-injection", "unsafe-deserialization"),
+        )
+    ),
+)
+DJANGO = {
+    "GET": QUERY,
+    "POST": FIELD,
+    "body": BODY,
+    "data": BODY,
+    "query_params": QUERY,
+    "headers": HEADER,
+    "META": HEADER,
+    "COOKIES": COOKIE,
+    "FILES": NAMED,
+}
+FLASK = {
+    "args": QUERY,
+    "form": FIELD,
+    "values": FIELD,
+    "json": BODY,
+    "get_json()": BODY,
+    "data": BODY,
+    "get_data()": BODY,
+    "headers": HEADER,
+    "cookies": COOKIE,
+    "files": FILE,
+    "referrer": HEADER,
+    "user_agent": HEADER,
+}
+STARLETTE = {
+    "query_params": QUERY,
+    "path_params": QUERY,
+    "headers": HEADER,
+    "cookies": COOKIE,
+    "json()": BODY,
+    "body()": BODY,
+    "form()": FIELD,
+    # Of a web socket.
+    "receive_text()": BODY,
+    "receive_json()": BODY,
+    "receive_bytes()": BODY,
+    "iter_text()": BODY,
+    "iter_json()": BODY,
+}
+AIOHTTP = {
+    "query": QUERY,
+    "rel_url.query": QUERY,
+    "match_info": QUERY,
+    "headers": HEADER,
+    "cookies": COOKIE,
+    "json()": BODY,
+    "text()": BODY,
+    "read()": BODY,
+    "post()": FIELD,
+}
+BOTTLE = {
+    "query": QUERY,
+    "GET": QUERY,
+    "params": FIELD,
+    "forms": FIELD,
+    "POST": FIELD,
+    "json": BODY,
+    "body": BODY,
+    "headers": HEADER,
+    "cookies": COOKIE,
+    "get_cookie()": COOKIE,
+    "get_header()": HEADER,
+    "files": FILE,
+}
+TORNADO = {
+    "get_argument()": FIELD,
+    "get_arguments()": FIELD,
+    "get_query_argument()": QUERY,
+    "get_query_arguments()": QUERY,
+    "get_body_argument()": FIELD,
+    "get_body_arguments()": FIELD,
+    "get_cookie()": COOKIE,
+    "path_args": QUERY,
+    "path_kwargs": QUERY,
+    "request.body": BODY,
+    "request.arguments": FIELD,
+    "request.query_arguments": QUERY,
+    "request.body_arguments": FIELD,
+    "request.headers": HEADER,
+    "request.files": FILE,
+    "request.cookies": COOKIE,
 }
 
 
-def shell(api):
-    when = {"shell": (True,)}
-    return (
-        Sink("command-injection", (0, "args", "0.0"), SHELL, api, when=when),
-        Sink("command-injection", ("0.0", "args.0"), PROGRAM, api, START),
-        # ["sh", "-c", text]
-        Sink("command-injection", ("0.2",), SHELL, api, when=SHELLS),
-    )
+def named(first, table):
+    return {f"{first}.{name}": source for name, source in table.items()}
 
-
-def page(api, *args, **more):
-    """A page made of input. Only an address or a form can hold it for a visitor."""
-    kinds = "query", "field", "input"
-    return Sink("xss", args or (0,), PAGE, api, TEXT, kinds=kinds, **more)
-
-
-DATA = (
-    *(
-        "text",
-        "text/plain",
-        "application/json",
-        "text/csv",
-        "application/pdf",
-        "text/css",
-    ),
-    *("application/xml", "text/xml", "application/octet-stream", "text/event-stream"),
-    *("application/javascript", "text/javascript", "text/calendar", "application/zip"),
-)
-HTTP = ("get", "post", "put", "patch", "delete", "head", "options")
-DRIVERS = (
-    "sqlite3",
-    "psycopg2",
-    "psycopg",
-    "pymysql",
-    "MySQLdb",
-    "pyodbc",
-    "mysql.connector",
-    "aiosqlite",
-    "asyncpg",
-    "cx_Oracle",
-    "oracledb",
-    "duckdb",
-)
-SUBPROCESS = ("run", "call", "check_call", "check_output", "Popen")
 
 SOURCES = {
     "flask.request": FIELD,
-    "flask.request.args": QUERY,
-    "flask.request.form": FIELD,
-    "flask.request.values": FIELD,
-    "flask.request.json": BODY,
-    "flask.request.get_json()": BODY,
-    "flask.request.data": BODY,
-    "flask.request.get_data()": BODY,
-    "flask.request.headers": HEADER,
-    "flask.request.cookies": COOKIE,
-    "flask.request.files": FILE,
-    "flask.request.referrer": HEADER,
-    "flask.request.user_agent": HEADER,
-    "django.request.GET": QUERY,
-    "django.request.POST": FIELD,
-    "django.request.body": BODY,
-    "django.request.data": BODY,
-    "django.request.query_params": QUERY,
-    "django.request.headers": HEADER,
-    "django.request.META": HEADER,
-    "django.request.COOKIES": COOKIE,
-    "django.request.FILES": NAMED,
-    "starlette.request.query_params": QUERY,
-    "starlette.request.path_params": QUERY,
-    "starlette.request.headers": HEADER,
-    "starlette.request.cookies": COOKIE,
-    "starlette.request.json()": BODY,
-    "starlette.request.body()": BODY,
-    "starlette.request.form()": FIELD,
+    **named("flask.request", FLASK),
+    "quart.request": FIELD,
+    **named("quart.request", FLASK),
+    **named("django.request", DJANGO),
+    "~view.kwargs": QUERY,
+    "~view.args": QUERY,
+    **named("starlette.request", STARLETTE),
+    **named("aiohttp.request", AIOHTTP),
+    **named("bottle.request", BOTTLE),
+    **named("tornado.web.RequestHandler()", TORNADO),
+    "flask_restful.reqparse.RequestParser().parse_args()": FIELD,
+    "flask_restx.reqparse.RequestParser().parse_args()": FIELD,
+    **{
+        f"{module}.{kind}().data": FIELD
+        for module in ("wtforms", "wtforms.fields", "flask_wtf.file")
+        for kind in ("StringField", "TextAreaField", "HiddenField", "URLField")
+    },
+    **{f"flask_wtf.file.{n}().data": FILE for n in ("FileField", "MultipleFileField")},
+    "~form.text": FIELD,
+    "~record.text": STORED,
+    **{f"~sql.{n}()": STORED for n in ("fetchall", "fetchone", "fetchmany")},
+    "zipfile.ZipFile().namelist()": LISTED,
+    "zipfile.ZipFile().infolist()": LISTED,
+    "tarfile.open().getnames()": LISTED,
+    "tarfile.open().getmembers()": LISTED,
+    "boto3.client().list_objects_v2()": LISTED,
+    "boto3.client().list_objects()": LISTED,
+    "boto3.resource().Bucket().objects": LISTED,
+    "google.cloud.storage.Client().list_blobs()": LISTED,
+    "google.cloud.storage.Client().bucket().list_blobs()": LISTED,
 }
 # Parts of a request that the visitor does not choose.
 SERVER = tuple(
@@ -147,293 +171,42 @@ SERVER = tuple(
     ).split()
 )
 KINDS = {
-    "django.http.HttpRequest()": "django.request",
-    "django.http.request.HttpRequest()": "django.request",
-    "rest_framework.request.Request()": "django.request",
-    "fastapi.Request()": "starlette.request",
-    "starlette.requests.Request()": "starlette.request",
-    "fastapi.requests.Request()": "starlette.request",
+    **CONNECTIONS,
+    **{
+        f"{name}()": "django.request"
+        for name in (
+            "django.http.HttpRequest",
+            "django.http.request.HttpRequest",
+            "django.core.handlers.wsgi.WSGIRequest",
+            "rest_framework.request.Request",
+        )
+    },
+    **{
+        f"{module}.{name}()": "starlette.request"
+        for module in ("fastapi", "fastapi.requests", "starlette.requests")
+        for name in ("Request", "HTTPConnection")
+    },
+    **{
+        f"{module}.WebSocket()": "starlette.request"
+        for module in ("fastapi", "fastapi.websockets", "starlette.websockets")
+    },
+    "aiohttp.web.Request()": "aiohttp.request",
+    "aiohttp.web_request.Request()": "aiohttp.request",
     "fastapi.FastAPI()": "fastapi.app",
     "fastapi.APIRouter()": "fastapi.app",
-    "flask.Flask()": "flask.app",
-    "flask.Blueprint()": "flask.app",
+    "fastapi.routing.APIRouter()": "fastapi.app",
+    **{
+        f"{module}.{name}()": "flask.app"
+        for module in ("flask", "flask.blueprints", "quart", "flask_openapi3")
+        for name in ("Flask", "Blueprint", "Quart", "OpenAPI", "APIBlueprint")
+    },
+    "aiohttp.web.RouteTableDef()": "aiohttp.app",
+    "bottle.Bottle()": "bottle",
+    "bottle.default_app()": "bottle",
+    "mcp.server.fastmcp.FastMCP()": "~tools",
+    "mcp.server.FastMCP()": "~tools",
+    "fastmcp.FastMCP()": "~tools",
     **{name: "flask.server" for name in SERVER},
-    **{f"{driver}.connect()": "sql" for driver in DRIVERS},
-    "asyncpg.create_pool()": "sql",
-    **{
-        f"pathlib.Path().{n}": "pathlib.Path()"
-        for n in ("resolve()", "absolute()", "joinpath()", "expanduser()", "parent")
-    },
-    "psycopg2.pool.SimpleConnectionPool().getconn()": "sql",
-    "django.db.connection": "sql",
-    "django.db.connections.*": "sql",
-    "django.db.connections.default": "sql",
-    "sql.cursor()": "sql",
-    "sql.acquire()": "sql",
-    "sql.connection()": "sql",
-    "sqlalchemy.create_engine()": "alchemy",
-    "sqlalchemy.engine.create_engine()": "alchemy",
-    "sqlalchemy.ext.asyncio.create_async_engine()": "alchemy",
-    "sqlalchemy.orm.sessionmaker()": "alchemy.maker",
-    "sqlalchemy.orm.scoped_session()": "alchemy",
-    "sqlalchemy.ext.asyncio.async_sessionmaker()": "alchemy.maker",
-    "alchemy.maker()": "alchemy",
-    "sqlalchemy.orm.Session()": "alchemy",
-    "sqlmodel.Session()": "alchemy",
-    "sqlalchemy.ext.asyncio.AsyncSession()": "alchemy",
-    "alchemy.connect()": "alchemy",
-    "alchemy.begin()": "alchemy",
-    "flask_sqlalchemy.SQLAlchemy()": "alchemy",
-    "alchemy.session": "alchemy",
-    "alchemy.engine": "alchemy",
-    "alchemy.text": "sqlalchemy.text",
-    "requests.Session()": "requests",
-    "requests.session()": "requests",
-    "aiohttp.ClientSession()": "aiohttp",
-    "jinja2.Environment()": "jinja",
-}
-SINKS = {
-    **{
-        f"sql.{n}": sql("sql." + n, 0, "sql", "query")
-        for n in (
-            "execute",
-            "executemany",
-            "executescript",
-            "mogrify",
-            "fetch",
-            "fetchrow",
-            "fetchval",
-        )
-    },
-    "sqlalchemy.text": sql("sqlalchemy.text"),
-    "sqlalchemy.sql.text": sql("sqlalchemy.text"),
-    "psycopg.sql.SQL": sql("psycopg.sql.SQL"),
-    "psycopg2.sql.SQL": sql("psycopg2.sql.SQL"),
-    "alchemy.execute": sql("sqlalchemy.execute"),
-    "alchemy.exec_driver_sql": sql("sqlalchemy.exec_driver_sql"),
-    "django.db.models.expressions.RawSQL": sql("django.RawSQL"),
-    "*.raw": sql("django.raw"),
-    "*.extra": sql("django.extra", "where.*", "select.*", "tables.*", "order_by.*"),
-    "os.system": (Sink("command-injection", (0,), SHELL, "os.system"),),
-    "os.popen": (Sink("command-injection", (0,), SHELL, "os.popen"),),
-    "subprocess.getoutput": (
-        Sink("command-injection", (0,), SHELL, "subprocess.getoutput"),
-    ),
-    "subprocess.getstatusoutput": (
-        Sink("command-injection", (0,), SHELL, "subprocess.getstatusoutput"),
-    ),
-    "asyncio.create_subprocess_shell": (
-        Sink("command-injection", (0,), SHELL, "asyncio.create_subprocess_shell"),
-    ),
-    **{f"subprocess.{n}": shell("subprocess." + n) for n in SUBPROCESS},
-    "eval": (Sink("code-injection", (0,), CODE, "python.eval", cwe=94),),
-    "exec": (Sink("code-injection", (0,), CODE, "python.exec", cwe=94),),
-    "flask.render_template_string": (
-        Sink(
-            "code-injection", (0,), TEMPLATE, "flask.render_template_string", cwe=1336
-        ),
-    ),
-    "jinja2.Template": (
-        Sink("code-injection", (0,), TEMPLATE, "jinja2.Template", cwe=1336),
-    ),
-    "jinja.from_string": (
-        Sink("code-injection", (0,), TEMPLATE, "jinja2.from_string", cwe=1336),
-    ),
-    "django.template.Template": (
-        Sink("code-injection", (0,), TEMPLATE, "django.Template", cwe=1336),
-    ),
-    "open": path("python.open", 0, "file"),
-    "io.open": path("python.open", 0, "file"),
-    "aiofiles.open": path("aiofiles.open"),
-    **{
-        f"os.{n}": path("os." + n)
-        for n in ("remove", "unlink", "rmdir", "makedirs", "listdir", "rename")
-    },
-    **{
-        f"*.{n}": path("pathlib.Path." + n, "this")
-        for n in ("read_text", "read_bytes", "write_text", "write_bytes")
-    },
-    **{
-        f"pathlib.Path().{n}": path("pathlib.Path." + n, "this")
-        for n in ("open", "unlink", "rmdir", "mkdir", "iterdir", "rename", "touch")
-    },
-    # An uploaded file that is kept under a name.
-    "*.save": path("file.save", 0, "dst"),
-    "django.core.files.storage.default_storage.save": (),
-    "shutil.rmtree": path("shutil.rmtree"),
-    "shutil.copy": path("shutil.copy", 0, 1),
-    "shutil.move": path("shutil.move", 0, 1),
-    "flask.send_file": path("flask.send_file"),
-    "fastapi.responses.FileResponse": path("fastapi.FileResponse", 0, "path"),
-    "starlette.responses.FileResponse": path("fastapi.FileResponse", 0, "path"),
-    "django.http.FileResponse": (),
-    "flask.send_from_directory": path(
-        "flask.send_from_directory", 0, "directory", part=FOLDER
-    ),
-    **{f"requests.{n}": fetch("requests." + n) for n in HTTP},
-    "requests.request": fetch("requests.request", 1, "url"),
-    **{f"httpx.{n}": fetch("httpx." + n) for n in HTTP},
-    "httpx.request": fetch("httpx.request", 1, "url"),
-    **{f"aiohttp.{n}": fetch("aiohttp." + n) for n in HTTP},
-    "urllib.request.urlopen": fetch("urllib.urlopen"),
-    "urllib.request.Request": fetch("urllib.Request"),
-    "markupsafe.Markup": (Sink("xss", (0,), MARKUP, "markupsafe.Markup"),),
-    "flask.Markup": (Sink("xss", (0,), MARKUP, "markupsafe.Markup"),),
-    "django.utils.safestring.mark_safe": (
-        Sink("xss", (0,), MARKUP, "django.mark_safe"),
-    ),
-    "fastapi.responses.HTMLResponse": (page("fastapi.HTMLResponse", 0, "content"),),
-    "starlette.responses.HTMLResponse": (page("fastapi.HTMLResponse", 0, "content"),),
-    "django.http.HttpResponse": (
-        page(
-            "django.HttpResponse",
-            *(0, "content"),
-            unless={"content_type": DATA, "mimetype": DATA, 1: DATA},
-        ),
-    ),
-    **{
-        name: (
-            page(
-                "flask.Response",
-                *(0, "response"),
-                unless={"content_type": DATA, "mimetype": DATA, 3: DATA},
-            ),
-        )
-        for name in ("flask.Response", "werkzeug.wrappers.Response")
-    },
-    "flask.make_response": (page("flask.make_response", 0, "0.0"),),
-    "flask.redirect": (
-        Sink(
-            "open-redirect",
-            (0, "location"),
-            SENT,
-            "flask.redirect",
-            HOST,
-            kinds=OFFERED,
-        ),
-    ),
-    "werkzeug.utils.redirect": (
-        Sink("open-redirect", (0,), SENT, "flask.redirect", HOST, kinds=OFFERED),
-    ),
-    "django.shortcuts.redirect": (
-        Sink("open-redirect", (0,), SENT, "django.redirect", HOST, kinds=OFFERED),
-    ),
-    "django.http.HttpResponseRedirect": (
-        Sink("open-redirect", (0,), SENT, "django.redirect", HOST, kinds=OFFERED),
-    ),
-    "fastapi.responses.RedirectResponse": (
-        Sink(
-            "open-redirect",
-            (0, "url"),
-            SENT,
-            "fastapi.RedirectResponse",
-            HOST,
-            kinds=OFFERED,
-        ),
-    ),
-    "starlette.responses.RedirectResponse": (
-        Sink(
-            "open-redirect",
-            (0, "url"),
-            SENT,
-            "fastapi.RedirectResponse",
-            HOST,
-            kinds=OFFERED,
-        ),
-    ),
-    **{
-        f"{m}.{n}": loads(f"{m}.{n}")
-        for m in ("pickle", "dill", "cloudpickle", "marshal", "_pickle")
-        for n in ("loads", "load")
-    },
-    "jsonpickle.decode": loads("jsonpickle.decode"),
-    "yaml.unsafe_load": loads("yaml.unsafe_load"),
-    "yaml.load": (
-        Sink(
-            "unsafe-deserialization",
-            (0,),
-            LOADED,
-            "yaml.load",
-            when={"Loader": ("yaml.Loader", "yaml.UnsafeLoader", "yaml.CLoader")},
-        ),
-        Sink(
-            "unsafe-deserialization",
-            (0,),
-            LOADED,
-            "yaml.load",
-            when={1: ("yaml.Loader", "yaml.UnsafeLoader", "yaml.CLoader")},
-        ),
-    ),
-}
-# Values that these get are bound, never text of the command.
-BUILDERS = (
-    *(
-        f"{module}.{name}"
-        for module in ("sqlalchemy", "sqlalchemy.sql", "sqlalchemy.future", "sqlmodel")
-        for name in (
-            *("select(", "insert(", "update(", "delete(", "func.", "and_", "or_"),
-            *("not_", "desc", "asc", "bindparam", "case", "literal(", "exists"),
-        )
-    ),
-    *(
-        "sqlalchemy.dialects.",
-        "alchemy.query",
-        "alchemy.select",
-        "alchemy.session.query",
-    ),
-    *("psycopg.sql.", "psycopg2.sql."),
-)
-FILES = frozenset(("path-traversal",))
-WEB = frozenset(("ssrf", "open-redirect"))
-CLEANERS = {
-    **dict.fromkeys(
-        (
-            "int",
-            "float",
-            "bool",
-            "len",
-            "*.hexdigest",
-            "*.digest",
-            "uuid.UUID",
-            "hash",
-            "ord",
-            "isinstance",
-            "decimal.Decimal",
-            "datetime.datetime.fromisoformat",
-            "datetime.date.fromisoformat",
-            "ipaddress.ip_address",
-        ),
-        Clean(),
-    ),
-    **dict.fromkeys(
-        (
-            "html.escape",
-            "markupsafe.escape",
-            "flask.escape",
-            "django.utils.html.escape",
-            "bleach.clean",
-            "nh3.clean",
-            "django.utils.html.format_html",
-        ),
-        Clean(frozenset(("xss",))),
-    ),
-    "shlex.quote": Clean(frozenset(("command-injection",))),
-    **dict.fromkeys(
-        ("werkzeug.utils.secure_filename", "os.path.basename"), Clean(FILES)
-    ),
-    **dict.fromkeys(("flask.url_for", "django.urls.reverse"), Clean(WEB)),
-    **dict.fromkeys(
-        ("urllib.parse.quote", "urllib.parse.quote_plus", "urllib.parse.urlencode"),
-        Clean(WEB | FILES | {"xss"}),
-    ),
-}
-GUARDS = {
-    "*.is_relative_to": Guard(FILES, -1),
-    **dict.fromkeys(
-        ("*.isdigit", "*.isalnum", "*.isdecimal", "*.isnumeric", "*.isidentifier"),
-        Guard(arg=-1),
-    ),
-    "django.utils.http.url_has_allowed_host_and_scheme": Guard(WEB, name="url"),
 }
 GIVERS = (
     *("urllib.parse.", "os.path.", "posixpath.", "base64.", "html.", "textwrap."),
@@ -458,9 +231,15 @@ RULES = Rules(
         **{f"fastapi.app.{n}": ANYTHING for n in (*HTTP, "api_route", "websocket")},
         **{f"flask.app.{n}": QUERY for n in ("route", *HTTP)},
         **{f"fastapi.{n}": ANYTHING for n in ("Depends", "Security")},
+        **{f"bottle.{n}": QUERY for n in ("route", *HTTP)},
+        "~tools.tool": TOOL,
+        "~tools.resource": TOOL,
+        "langchain_core.tools.tool": TOOL,
+        "langchain.tools.tool": TOOL,
     },
     views={
         **{f"flask.app.{n}": page("flask.view") for n in ("route", *HTTP)},
+        **{f"bottle.{n}": page("bottle.view") for n in ("route", *HTTP)},
         **{
             f"fastapi.app.{n}": page(
                 "fastapi.HTMLResponse", when={"response_class": PAGES}
@@ -506,7 +285,11 @@ RULES = Rules(
             "sqlalchemy.ext.asyncio.AsyncSession",
         )
     ),
-    special=SPECIAL,
+    special={**SPECIAL, **OBJECTS},
+    assigned=ASSIGNED,
+    starts=starts,
+    member=member,
+    settles=settles,
     builders=BUILDERS,
     proofs=PROOFS,
     drops=frozenset(

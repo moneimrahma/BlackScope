@@ -92,7 +92,7 @@ def swapped(flow, unit, site, receiver, args, named):
     (old,), (new,) = texts
     if not isinstance(old, str) or not isinstance(new, str):
         return None
-    if (old, new) == ("'", "''"):
+    if old in ("'", '"', "`") and new == old * 2:
         labels = frozenset(("sql-injection",))
     elif old in new:
         return None
@@ -150,6 +150,7 @@ def matched(number, whole, begins=True):
             texts = constants(flow.solve(unit, site.args[0][0], depth + 1))
         if not number or not texts:
             texts = compiled(flow, unit, site, number, depth + 1)
+        texts = [t for t in texts if isinstance(t, str)]
         ends = whole or all(str(t).endswith(("$", "\\Z")) for t in texts)
         ends = ends and (begins or all(str(t).startswith(("^", "\\A")) for t in texts))
         if not whole and any("|" in PARENTHESES.sub("", str(t)) for t in texts):
