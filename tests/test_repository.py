@@ -300,6 +300,7 @@ class Hostile(Served):
                 ("100644", b"twice", text),
                 ("40000", b"twice", below),
                 ("100644", b"\xff", text),
+                ("120000", b"\xff\x1b", link),
             )
         )
         before = sorted(self.home.rglob("*"))
@@ -336,6 +337,7 @@ class Hostile(Served):
                 ("m", "submodule"),
                 ("model.bin", "large-file-pointer"),
                 ("twice/escaped", "unusable-name"),
+                ("\\udcff\\x1b", "symbolic-link"),
             },
         )
         self.assertEqual(sum(result["left_out"]["counts"].values()), len(left))
@@ -343,11 +345,23 @@ class Hostile(Served):
         self.assertEqual(sorted(self.home.rglob("*")), before)
         self.assertFalse((self.workspace / "escaped").exists())
 
-    def test_names_in_the_report_cannot_steer_a_terminal(self):
-        self.assertEqual(
-            repository._shown("a\\b\x1b\u202e\xffü".encode() + b"\x80"),
-            "a\\\\b\\x1b\\u202e\xffü\\udc80",
-        )
+    def test_room_on_the_disk_is_checked_before_each_file(self):
+        """Each file here needs a folder of its own, which its size does not show."""
+        below = self.tree(("100644", b"f", self.blob(b"x")))
+        self.commit(self.tree(*(("40000", b"%03d" % n, below) for n in range(100))))
+        written = self.workspace / "repository" / "example-app"
+        most = 0
+
+        def usage(_):
+            nonlocal most
+            files = len(list(written.iterdir())) if written.exists() else 0
+            most = max(most, files)
+            taken = files * 2 * repository.BLOCK
+            return Namespace(free=repository.SPARE + 150 * repository.BLOCK - taken)
+
+        with patch.object(repository.shutil, "disk_usage", usage):
+            self.denied("The repository is too big")
+        self.assertEqual(most, 76)
 
     def test_large_files_are_not_downloaded(self):
         self.commit(self.tree(("100644", b"large", self.blob(os.urandom(8 << 20)))))
