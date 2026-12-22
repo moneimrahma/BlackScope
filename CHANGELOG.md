@@ -40,3 +40,5 @@ this with 0.2.0.dev0 (`5dd6e10`).
 **Fixed**
 
 - The rehearsal application ends its TLS session properly, which OpenSSL 3.5 needs.
+- A stop signal is remembered when Python loses its exception. The command then stops
+  before its next request, step or save, and never reports plain success.

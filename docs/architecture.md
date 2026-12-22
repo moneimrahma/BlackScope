@@ -59,6 +59,7 @@ Each rule below was broken on purpose, one at a time. The named test then failed
 | The HTTPS attempt is spent before the request | `workflow._capture` | `test_recovery`: `test_collect_never_repeats_the_request` |
 | Every DNS answer must be public | `collection.resolve` | `test_collection`: `test_denied_endpoints_and_mixed_answers` |
 | No redirects | `collection.headers` | `test_collection`: `test_unsafe_redirect_no_retry` |
+| After a stop signal, no request, step or new save starts | `stopping.check` | `test_stopping`: `test_a_permitted_request_is_never_opened_or_continued`<br>`test_stopping`: `test_a_findings_import_is_whole_or_absent_and_says_which` |
 | Evidence matches its receipt and permission | `workflow._checked_result` | `test_workflow`: `test_missing_changed_or_swapped_evidence` |
 | Observations come only from recorded gaps and fixed wording | `reviewer.check_findings` | `test_review`: `test_independent_proposal_checks` |
 | Approval needs all four attestations and the current fingerprint | `workflow.approve` | `test_workflow`: `test_approval_requires_each_flag_and_current_report` |

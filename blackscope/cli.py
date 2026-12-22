@@ -7,9 +7,7 @@ if __name__ == "__main__":
 import difflib
 import os
 import sys
-import threading
 import traceback
-from contextlib import contextmanager
 
 from . import (
     console,
@@ -20,6 +18,7 @@ from . import (
     recovery,
     retention,
     status,
+    stopping,
     workflow,
 )
 from .advisory import explain
@@ -147,6 +146,7 @@ def run_explain(args):
             advice = explain(result, args.rule, args.response)
         output = encode(advice).decode()
         current()
+        stopping.check()
     console.result(output)
 
 
@@ -543,34 +543,6 @@ def suggestion(argv):
     return None
 
 
-@contextmanager
-def stoppable():
-    """Turn stop signals into cleanup. Yields a list holding the first signal.
-
-    This raises KeyboardInterrupt itself. subprocess waits without a limit for any
-    other type, even a subclass, and then hangs if the signal came while it polled.
-    """
-    received = []
-    if threading.current_thread() is not threading.main_thread():
-        yield received
-        return
-
-    def stop(number, _):
-        if not received:
-            received.append(number)
-            raise KeyboardInterrupt
-
-    previous = {}
-    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        if signal.getsignal(number) is not signal.SIG_IGN:
-            previous[number] = signal.signal(number, stop)
-    try:
-        yield received
-    finally:
-        for number, handler in previous.items():
-            signal.signal(number, handler)
-
-
 def hint(args):
     """Suggest one next step, for a person at a terminal only."""
     key = getattr(args, "created", None) or getattr(args, "id", None)
@@ -611,26 +583,47 @@ def execute(args):
 
 
 def main(argv=None):
-    args, before = None, None
-    with stoppable() as received:
+    args = before = code = problem = None
+    with stopping.stoppable() as stop:
         try:
-            args = parse(argv)
-            before = errors.snapshot(getattr(args, "id", None))
-            code = execute(args)
-            if not code:
-                hint(args)
-            return code
-        except (Exception, KeyboardInterrupt) as error:
-            return failed(args, argv, error, before, received)
+            try:
+                stop.open()
+                args = parse(argv)
+                before = errors.snapshot(getattr(args, "id", None))
+                code = execute(args)
+                stopping.check()
+                if not code:
+                    hint(args)
+                stop.closed = True
+            except (Exception, KeyboardInterrupt) as error:
+                problem = error
+                stop.closed = True
+        except KeyboardInterrupt as error:
+            # A signal came while the lines above were dealing with another problem.
+            problem = error
+            stop.closed = True
+        if problem or stop.received:
+            return failed(args, argv, problem, before, stop)
+    # The last moment for a signal is while the old handlers are put back.
+    return failed(args, argv, None, before, stop) if stop.received else code
 
 
-def failed(args, argv, error, before, received):
-    if received or isinstance(error, KeyboardInterrupt):
-        number = received[0] if received else signal.SIGINT
-        lines = [] if args is None else errors.changes(args, before)
-        lines.append("Next: blackscope status (shows what to do now)")
-        refuse("the command was stopped before it finished", lines, "Interrupted")
-        return 128 + number
+def interrupted(args, before, stop):
+    lines = [] if args is None else errors.changes(args, before)
+    changed = lines and errors.snapshot(getattr(args, "id", None)) != before
+    title = "the command was stopped before it finished"
+    if stop.delivered or stop.finished and changed:
+        title = "the command was told to stop, but its work was already complete"
+        if not stop.delivered:
+            lines.append("Its result may not have been shown.")
+    lines.append("Next: blackscope status (shows what to do now)")
+    refuse(title, lines, "Interrupted")
+    return 128 + (stop.received[0] if stop.received else signal.SIGINT)
+
+
+def failed(args, argv, error, before, stop):
+    if stop.received or isinstance(error, KeyboardInterrupt):
+        return interrupted(args, before, stop)
     if isinstance(error, console.OutputLost):
         lines = [] if args is None else errors.changes(args, before)
         lines.append("Next: blackscope status (shows what was saved)")

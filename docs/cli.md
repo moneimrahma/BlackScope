@@ -49,7 +49,7 @@ and findings are left out. Record IDs are still private.
 | 1 | `doctor` found something to fix. |
 | 2 | Refused. Lines after `Denied:` say what changed, why, and what to do next. |
 | 3 | BlackScope stopped unexpectedly, or could not deliver the result (for example, a full disk or closed pipe). Work may have been saved. Run `blackscope status`. |
-| 130, 143, 129 | Stopped by Ctrl-C, a termination request or a closed terminal. |
+| 130, 143, 129 | Stopped by Ctrl-C, a termination request or a closed terminal. If the work was already saved, the message says so. |
 
 A refusal never repeats what you typed or what a file contains. It may name a
 documented field, one of BlackScope's own files, or the ID you gave.

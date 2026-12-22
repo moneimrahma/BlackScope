@@ -11,7 +11,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import console
+from . import console, stopping
 from .policy import Denied, encode, exact, require
 
 TIMEOUT = 10
@@ -131,6 +131,7 @@ def _exchange(packet, current, delivery):
         deadline = time.monotonic() + TIMEOUT
 
         def budget():
+            stopping.check()
             remaining = deadline - time.monotonic()
             require(remaining > 0)
             client.settimeout(remaining)

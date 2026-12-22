@@ -3,6 +3,7 @@ import re
 from copy import deepcopy
 from uuid import uuid4
 
+from . import stopping
 from .assessment import (
     consistent_cookies,
     declarations,
@@ -62,8 +63,9 @@ def pair(first, value, second, other, *, contexts=()):
         revalidate(*contexts)
         save(second, other)
     except BaseException:
-        if not os.path.lexists(second):
-            first.unlink()
+        with stopping.held():
+            if not os.path.lexists(second):
+                first.unlink()
         raise
 
 
@@ -128,9 +130,10 @@ def begin(record, source, current, prepare=None):
             prepare(folder, key)
         save(folder / "authorization.json", context | {"seal": digest(context)})
     except BaseException:
-        for path in sorted(folder.iterdir()):
-            path.unlink()
-        folder.rmdir()
+        with stopping.held():
+            for path in sorted(folder.iterdir()):
+                path.unlink()
+            folder.rmdir()
         raise
     return key
 
@@ -516,6 +519,7 @@ def approve(key, rule, fingerprint, *, after=None, after_sha256=None, **attestat
     try:
         revalidate(*contexts)
     except Denied:
-        (folder / "education.md").unlink()
-        (folder / "approval.json").unlink()
+        with stopping.held():
+            (folder / "education.md").unlink()
+            (folder / "approval.json").unlink()
         raise

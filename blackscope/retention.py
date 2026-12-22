@@ -5,7 +5,7 @@ import re
 import sys
 from hashlib import file_digest
 
-from . import findings_store, workflow
+from . import findings_store, stopping, workflow
 from .assessment import demo, synthetic
 from .guidance import recorded
 from .policy import Denied, digest, exact, now, require, timestamp
@@ -228,6 +228,7 @@ def delete(
             folder, fd, key, accept_unverified, accept_unidentified
         )
         require(summary["inventory_sha256"] == fingerprint, "Inspect inventory again")
+        stopping.check()
         marker = os.open(
             RETIRED,
             os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
