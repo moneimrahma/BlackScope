@@ -7,6 +7,7 @@ Nothing here restores a spent attempt, reverses a withdrawal or approves sharing
 """
 
 import fcntl
+import json
 import os
 import re
 import stat
@@ -18,7 +19,7 @@ from . import workflow
 from .guidance import recorded
 from .policy import Denied, digest, now, require, timestamp
 from .reporting import markdown
-from .storage import RETIRED, TEMPORARY, load, save, store, workspace
+from .storage import LIMIT, RETIRED, TEMPORARY, load, save, store, workspace
 
 PAIRS = (
     ("evidence.json", "receipt.json"),
@@ -35,12 +36,13 @@ FILES = {
 OTHER_FILES = [re.compile(r"findings(-event-[0-9]{6}|-head)?\.(json|md|sarif|partial)")]
 BUSY = "Another BlackScope command is running"
 CHUNK = 1024 * 1024
+FOREIGN = "A file here names another record"
 # Where BlackScope writes a record's own ID. A file cut short may end inside it.
-# Free text cannot match the JSON form, because its quotes are escaped there.
-_JSON_ID = (
-    rb'"(?:assessment_id|record_id|blackscope/recordId)" ?: ?"([0-9a-f]{0,32})("|\Z)'
-)
-_OTHER_ID = rb'"finding" ?: ?"([0-9a-f]{0,32})(-|\Z)|\*\*Assessment:\*\* `([0-9a-f]{0,32})(`|\Z)'
+# Quotes in free text are escaped in JSON but not in Markdown, so each has its own form.
+_VALUE = rb"\s{0,64}:\s{0,64}\"([0-9a-f]{0,32})"
+_JSON_ID = rb'"(?:assessment_id|record_id|blackscope/recordId)"' + _VALUE + rb'("|\Z)'
+_APPROVAL_ID = rb'"finding"' + _VALUE + rb"(-|\Z)"
+_REPORT_ID = rb"\*\*Assessment:\*\* `([0-9a-f]{0,32})(`|\Z)"
 _EXPORT_ID = rb"\A# [^\n]*\n\nOrganization: [^\n]*\n\nRecord ([0-9a-f]{0,32})(,|\Z)"
 
 
@@ -95,23 +97,41 @@ def recognized(name):
 def names_record(stream, name, key):
     """Whether a file states this record's ID. Refuse if it states another one.
 
-    This reads damaged files too, so it looks for the ID without parsing.
+    This reads damaged files too, so it looks for the ID without parsing. A small
+    file that can be parsed is also read that way, whatever its spacing or escapes.
     """
     ours = name in FILES or TEMPORARY.fullmatch(name)
-    pattern = re.compile(_JSON_ID + b"|" + (_OTHER_ID if ours else _EXPORT_ID))
-    found, tail = False, b""
+    found, first, tail = False, True, b""
     while chunk := stream.read(CHUNK):
         data = tail + chunk
-        for match in pattern.finditer(data):
+        if first:
+            if name.endswith(".md") or data.startswith(b"#"):
+                pattern = _REPORT_ID if ours else _EXPORT_ID
+            else:
+                pattern = _JSON_ID + (b"|" + _APPROVAL_ID if ours else b"")
+                if len(data) <= LIMIT:
+                    found = _parsed_id(data, key)
+            first = False
+        for match in re.finditer(pattern, data):
             value, end = [part for part in match.groups() if part is not None]
             whole = len(value) == 32 and end
             if whole or not end:
-                require(
-                    key.encode().startswith(value), "A file here names another record"
-                )
+                require(key.encode().startswith(value), FOREIGN)
             found = found or bool(whole)
         tail = data[-256:]
     return found
+
+
+def _parsed_id(data, key):
+    try:
+        record = json.loads(data)
+    except (ValueError, RecursionError):
+        return False
+    stated = record.get("assessment_id") if type(record) is dict else None
+    if type(stated) is not str or not re.fullmatch("[0-9a-f]{32}", stated):
+        return False
+    require(stated == key, FOREIGN)
+    return True
 
 
 @dataclass(frozen=True)

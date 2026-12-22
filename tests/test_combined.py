@@ -191,7 +191,9 @@ class Combined(Findings):
         self.delete(self.key, "--unverified")
 
     def test_each_findings_file_can_say_which_record_it_is(self):
-        self.start(native({"title": f'Text "record_id": "{"b" * 32}" in a title'}))
+        fields = ("assessment_id", "record_id", "blackscope/recordId")
+        title = " ".join(f'"{name}": "{"b" * 32}"' for name in fields)
+        self.start(native({"title": title}))
         self.ok("export", self.key)
         (self.folder / "authorization.json").write_text("{")
         view = json.loads(self.raw("retention", self.key, "--unverified")[1])

@@ -357,6 +357,21 @@ class Removal(Home):
             )
 
         flags = ["--" + name.replace("_", "-") for name in ATTEST]
+
+        def spaced(path):
+            path.write_bytes(path.read_bytes().replace(b'_id": ', b'_id":\n\t'))
+
+        def escaped(path):
+            path.write_bytes(path.read_bytes().replace(b'_id"', b'_\\u0069d"'))
+
+        for change in (spaced, escaped):
+            with self.subTest(change=change.__name__):
+                key, other = self.reported(), self.reported()
+                path = workspace(key) / "authorization.json"
+                path.write_bytes((workspace(other) / path.name).read_bytes())
+                change(path)
+                args = ("retention", key, "--unverified")
+                self.assertIn("names another record", self.refused(*args))
         for change in (cut, number, Path.unlink):
             with self.subTest(change=change.__name__):
                 key, other = self.reported(), self.reported()
