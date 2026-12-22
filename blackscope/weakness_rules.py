@@ -73,12 +73,13 @@ class Clean:
 class Guard:
     """The call is a test. Where it holds, the argument is safe for these rules.
 
-    arg: position, or -1 for the object before the dot. holds: the result that is safe.
+    arg: position, or -1 for the object before the dot. name: of the argument. holds: the result that is safe.
     """
 
     rules: frozenset = ALL
     arg: int = 0
     holds: bool = True
+    name: str | None = None
 
 
 @dataclass(slots=True)
