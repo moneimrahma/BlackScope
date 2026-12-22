@@ -50,6 +50,7 @@ class Space:
         self.files, self.known = files, frozenset(known)
         self.index, self.lasts, self.found = {}, {}, {}
         self.commands = {}  # see weakness_java_mappers.holes
+        self.cut = set()  # files with a class that has too many classes below it
         self.filled = set()  # keys that an aspect puts into what a method is given
         for facts in files.values():
             if any(
@@ -216,6 +217,8 @@ class Space:
             return closed
         for sub in self.subs(kind):
             closed += [u for u in self.declared(sub, name, count) if not u.open]
-            if len(closed) >= MAX_IMPLEMENTATIONS:
+            if len(closed) > MAX_IMPLEMENTATIONS:
+                self.cut.add(kind[0])
+                del closed[MAX_IMPLEMENTATIONS:]
                 break
         return closed or found

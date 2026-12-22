@@ -66,6 +66,7 @@ from .weakness_code import (
 )
 
 MAX_ENTRIES = 48
+MAX_FIELDS = 256
 MAX_PATH = 5
 MAX_LEAD = 120
 MAX_CLEAN = 12
@@ -93,6 +94,8 @@ ADDRESSES = {
     **dict.fromkeys(("is_private", "is_loopback", "is_link_local"), False),
     **dict.fromkeys(("is_reserved", "is_unspecified", "is_multicast"), False),
 }
+WORKED_OUT = "no dots left"  # a label: path.join and the like took .. away
+OAUTH = "address of a client"  # a label for redirect_uri
 HOSTED = frozenset(("ssrf", "open-redirect"))
 # Input that is safe for every rule once its origin was compared.
 POSTED = "Input: message of another window"
@@ -214,15 +217,35 @@ def union(*values):
     found = frozenset().union(*values)
     if len(found) <= MAX_ENTRIES:
         return found
+    # The fields of an object that is written out do not make it uncertain.
+    fields = {e for e in found if e[0]}
+    whole = reduced(found - fields, MAX_ENTRIES)
+    return whole | reduced(fields, MAX_FIELDS)
+
+
+def reduced(found, most):
+    if len(found) <= most:
+        return frozenset(found)
     # What was tested in some ways only is as if it was not tested.
     merged = {}
     for e in found:
         merged[e[:5]] = merged.get(e[:5], e[5]) & e[5]
     # Constants are left out first. The order does not depend on the run.
     kept = sorted(((*e, clean) for e, clean in merged.items()), key=place)
-    if any(entry[1][0] != "const" for entry in kept[MAX_ENTRIES:]):
+    if any(entry[1][0] != "const" for entry in kept[most:]):
         LEFT_OUT.add(True)
-    return frozenset(kept[:MAX_ENTRIES])
+    return frozenset(kept[:most])
+
+
+def led(lead, more):
+    """The text before a value: two unknown pieces in a row are one."""
+    if lead[-1:] == UNKNOWN == more[:1]:
+        more = more[1:]
+    lead += more
+    if lead.count(UNKNOWN) > 3:  # a text that is put together in a loop
+        pieces = lead.split(UNKNOWN)
+        lead = UNKNOWN.join(pieces[:2] + pieces[-2:])
+    return lead[:MAX_LEAD]
 
 
 def later(place, key):
@@ -282,6 +305,9 @@ def put_path(value, path, item):
 PIECE = re.compile(r"(\[(?:[^\]\\]|\\.)*\]|\\[wd]|[\w-])([*?]|\{0)?(.*)", re.DOTALL)
 
 
+AHEAD = re.compile(r"\(\?!(\[(?:[^\]\\]|\\.)*\]|/)\)")
+
+
 def own_path(pattern):
     """What a regular expression without its ^ says about an address: /[a-z]+ is a path
     of the same site. //host and /\\host are not, so the second character decides."""
@@ -290,7 +316,11 @@ def own_path(pattern):
     rest, found = pattern[1:], {"begins with /"}
     if rest in ("$", "\\Z"):
         return HOSTED
-    if piece := PIECE.match(rest):
+    if ahead := AHEAD.match(rest):  # /(?![/\\]), and nothing said about the rest
+        some = ahead[1].replace("\\\\", "\n")  # both signs, and not only a \\s
+        if "/" in some and "\n" in some and some[:2] != "[^":
+            found |= HOSTED
+    elif piece := PIECE.match(rest):
         some, optional, behind = piece.groups()
         if some.startswith("[^"):
             fits = "/" in some and "\\\\" in some
@@ -350,12 +380,11 @@ def join(parts):
         for _, base, path, _, own, clean in others:
             if base[0] in WRITTEN:
                 continue
-            found.add(((), base, path, False, (lead + own)[:MAX_LEAD], clean))
+            found.add(((), base, path, False, led(lead, own), clean))
         if len(texts) == 1 and not others:
-            lead += str(next(iter(texts)))
+            lead = led(lead, str(next(iter(texts))))
         else:
-            lead += UNKNOWN
-        lead = lead[:MAX_LEAD]
+            lead = led(lead, UNKNOWN)
     if not found and UNKNOWN not in lead:
         return frozenset((entry(("const", lead[:MAX_TEXT])),))
     return union(found)
