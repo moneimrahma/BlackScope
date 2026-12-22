@@ -6,6 +6,7 @@ from unittest import mock
 
 from blackscope import (
     weakness_code,
+    weakness_flow,
     weakness_names,
     weakness_registry,
     weakness_rules,
@@ -173,6 +174,63 @@ def x():
             ("sql-injection", "views.py", 4),
             ("open-redirect", "views.py", 5),
         )
+
+
+class Unsure(unittest.TestCase):
+    """What nobody followed to the end is a question and no result."""
+
+    def certainty(self, body, head="", **files):
+        text = (
+            FLASK
+            + f"{head}\n@app.route('/x')\ndef x():\n    u = request.args['u']\n"
+            + "".join(f"    {line}\n" for line in body.split("\n"))
+        )
+        files = {f"{name}.py": code for name, code in files.items()}
+        entries = found({"app.py": text, **files})
+        return [(entry["certainty"], bool(entry["question"])) for entry in entries]
+
+    def test_a_check_that_is_not_understood(self):
+        sure, asked = [("found", False)], [("check", True)]
+        get = "requests.get(u)"
+        for body, expected in (
+            (get, sure),
+            (f"if not address_ok(u): return ''\n{get}", asked),
+            (f"if not guard.is_public(u): return ''\n{get}", asked),
+            (f"assert_reachable(u)\n{get}", asked),
+            (f"if len(u) > 9: return ''\n{get}", sure),
+            (f"if not isinstance(u, str): return ''\n{get}", sure),
+            (f"print(u)\nremember(u)\n{get}", sure),
+            (f"if request.args.get('safe'): address_ok('a')\n{get}", sure),
+        ):
+            with self.subTest(body):
+                head = "from lists import address_ok, assert_reachable, remember\nimport guard"
+                self.assertEqual(self.certainty(body, head), expected)
+
+    def test_what_a_library_makes(self):
+        head = "import json, somelib"
+        for call, expected in (
+            ("json.loads(u)['a']", "found"),
+            ("somelib.convert(u)", "check"),
+        ):
+            with self.subTest(call):
+                entries = self.certainty(f"return open({call}).read()", head)
+                self.assertEqual([kind for kind, _ in entries], [expected])
+
+    def test_a_file_that_was_not_finished(self):
+        flow = weakness_flow.Flow
+        with mock.patch.object(flow, "sorted", autospec=True) as order:
+
+            def cut(this):
+                this.partial("app.py", "too-complex")
+                return [*this.units]
+
+            order.side_effect = cut
+            with tempfile.TemporaryDirectory() as folder:
+                text = "@app.route('/x')\ndef x(): return requests.get(request.args['u']).text\n"
+                Path(folder, "app.py").write_text(FLASK + text)
+                entries = weakness_scan.scan(folder)["entries"]
+        kinds = {e["class"]: e["certainty"] for e in entries}
+        self.assertEqual(kinds["ssrf"], "check")
 
 
 class Linked(unittest.TestCase):

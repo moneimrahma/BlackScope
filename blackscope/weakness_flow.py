@@ -9,6 +9,7 @@ with its own arguments, so two callers do not mix.
 import re
 import time
 from collections import defaultdict
+from dataclasses import replace
 from heapq import heappop, heappush
 from itertools import takewhile
 
@@ -106,6 +107,45 @@ CLEAN = Clean()
 SLASHED = frozenset(("raw", "query", "body", "field", "input"))
 # A label for what some library made of the input. It may be markup or not.
 HANDLED = "handled"
+# A label: a function whose name says that it checks was asked about the value, and
+# nobody knows what it refuses.
+UNSURE = "unsure"
+# A label: a library made something of the value, and nobody knows what.
+OPAQUE = "opaque"
+# What these make of a value is known. It can do the same harm.
+KEEPS = frozenset(
+    "sub re.sub re.subn urllib.parse.urlunsplit json.dumps json.loads markdown.markdown markdown2.markdown copy.copy "
+    "copy.deepcopy urllib.parse.unquote urllib.parse.unquote_plus base64.b64decode "
+    "yaml.safe_load collections.namedtuple JSON.parse JSON.stringify decodeURIComponent "
+    "decodeURI atob Buffer.from structuredClone marked marked.parse marked.marked "
+    "querystring.parse qs.parse".split()
+)
+CHECKS = re.compile(
+    r"(?i)(?:^|[._])(?:is|are|has|can|may|should|must)(?:_|(?-i:[A-Z]))|valid|safe|allow|"
+    r"check|verif|sanit|permit|trust|assert|ensure|guard|within|inside|contain|den(?:y|ied)|"
+    r"block|forbid|reject|refuse|restrict|secur|legal|whitelist|accept|protect|require|"
+    r"(?:^|_)ok(?:_|$)|(?-i:[a-z]O[kK]$)"
+)
+# These say what a value is, and not whether it may be used.
+KINDS = re.compile(
+    r"(?i)(?:is|has)_?(?:not_?)?(?:instance|array|string|str|nan|number|integer|finite|object|function|"
+    r"file|dir|directory|empty|null|none|undefined|defined|digit|alpha|absolute|"
+    r"authenticated|admin|logged_?in|callable|subclass|nil|set|blank|present|text|length)$|hasattr$|"
+    r"hasown\w*$"
+)
+SEARCHES = frozenset(("test", "match", "fullmatch", "exec", "search"))
+VALIDATES = re.compile(r"(?i)valid|schema|sanit|use_?(?:args|kwargs)|expects")
+UNPROVEN = (
+    "A function checks this value first, but the scan could not tell what it refuses. "
+    "Does it stop every value that could do harm here?"
+)
+CHANGED = (
+    "A library works on this value first, and the scan does not know its result. "
+    "Can the result still do harm here?"
+)
+UNREAD = (
+    "The scan did not finish a file on this way. Is the value checked or cleaned there?"
+)
 CALLED = "()"  # in the path of a parameter: what it gives if it is called
 # Parts of an address in which a framework lets no other text through.
 NUMBERS = frozenset(("int", "float", "uuid"))
@@ -284,6 +324,8 @@ class Flow:
         self.aside = set()  # units that nothing needed yet
         self.nested, self.named_by = defaultdict(list), {}
         self.order, self.now = {}, (0, -1)
+        self.unread = set()  # files that were not worked on to the end
+        self.doubtful = set()  # units whose input a framework checks in a way unknown
         self.bundled = set()  # files whose functions wait until all others are done
         self.found = {}
         self.callers = defaultdict(set)  # {unit: (unit, number) of each call}
@@ -314,7 +356,7 @@ class Flow:
     def run(self):
         for path, found in self.files.items():
             if found.cut:
-                self.project.partial(path, "too-complex")
+                self.partial(path, "too-complex")
         # Code outside functions comes first, as every function can use its values. Tests
         # come last, so that they are what is left out if the time ends.
         test = {path: self.project.is_test(path) for path in self.files}
@@ -337,7 +379,18 @@ class Flow:
                 self.found = {**before, **self.found}
             elif done:
                 self.ask()
-        return [self.found[key] for key in sorted(self.found, key=repr)]
+        return [self.sure(self.found[key]) for key in sorted(self.found, key=repr)]
+
+    def sure(self, entry):
+        """What was not worked on to the end is a question."""
+        paths = {entry.path, *(step.path for step in entry.steps)}
+        if entry.certainty != FOUND or paths.isdisjoint(self.unread):
+            return entry
+        return replace(entry, certainty=CHECK, question=UNREAD)
+
+    def partial(self, path, reason):
+        self.unread.add(path)
+        self.project.partial(path, reason)
 
     # Large projects
 
@@ -432,7 +485,7 @@ class Flow:
         for key in sorted(self.sinks, key=repr):
             unit = self.units[key]
             if self.spent():
-                self.project.partial(key[0], "too-complex")
+                self.partial(key[0], "too-complex")
                 continue
             if self.project.is_test(key[0]) or OWN.search(key[0]):
                 continue
@@ -587,7 +640,7 @@ class Flow:
     def leave(self):
         """Stop with what is still waiting."""
         for path in sorted({key[0] for key in self.queued}):
-            self.project.partial(path, "too-complex")
+            self.partial(path, "too-complex")
         self.queue.clear()
         self.queued.clear()
 
@@ -616,9 +669,9 @@ class Flow:
             except MemoryError:
                 raise
             except Exception:  # what one function brings up costs only its file
-                self.project.partial(key[0], FAILED)
+                self.partial(key[0], FAILED)
         for path in sorted({k[0] for k, n in self.turns.items() if n > MAX_TURNS}):
-            self.project.partial(path, "too-complex")
+            self.partial(path, "too-complex")
         return True
 
     def sorted(self):
@@ -741,7 +794,7 @@ class Flow:
         path = target and target.path
         if path and path not in self.files and NAMED.fullmatch(path):
             if self.project.is_test(path) and not self.project.is_test(unit.id[0]):
-                self.project.partial(path, "too-complex")  # read() left it out
+                self.partial(path, "too-complex")  # read() left it out
         return target
 
     # Where input arrives
@@ -764,6 +817,8 @@ class Flow:
     def handler(self, unit, rules):
         """Parameters of a function that a framework calls with input."""
         for mark in unit.decorators:
+            if any(e[1][0] == "name" and VALIDATES.search(str(e[1][1])) for e in mark):
+                self.doubtful.add(unit.id)
             args, named = [], {}
             for base in [e[1] for e in mark if e[1][0] == "call"]:
                 maker, site = self.units[base[1]], self.units[base[1]].sites[base[2]]
@@ -1259,6 +1314,8 @@ class Flow:
         unit, found = self.units[owner], set()
         site, rules = unit.sites[number], self.language(unit)
         for target, receiver in self.targets(unit, site, depth):
+            if self.doubts(target, rules, kind):
+                found.add(UNSURE)
             if target[0] == "unit":
                 callee = self.units[target[1]]
                 if rules.proves:
@@ -1294,6 +1351,19 @@ class Flow:
                         found |= guard.rules
                         break
         return found
+
+    def doubts(self, target, rules, kind):
+        """Whether a call may refuse bad values in a way that nobody followed."""
+        name = target[1] if target[0] == "name" else self.units[target[1]].name
+        if target[0] not in ("name", "unit"):
+            return False
+        last = name.rpartition(".")[2]
+        if target[0] == "name" and kind == "test" and name.startswith("?"):
+            if last in SEARCHES:  # a pattern that is put together elsewhere
+                return True
+        if any(n in rules.guards or n in rules.proofs for n in (name, "*." + last)):
+            return False
+        return bool(CHECKS.search(last)) and not KINDS.search(last)
 
     # Calls
 
@@ -1811,6 +1881,8 @@ class Flow:
             before = {i: t for i, t in before.items() if HANDLED not in i[5]}
         if not text:
             labels = labels | {HANDLED}
+            if name not in KEEPS:
+                labels = labels | {OPAQUE}
         if last in READS and carries is not None:
             handed = given[1:]  # the first one is only the key
         elif not text and LOOKUP.match(last):
@@ -2019,7 +2091,7 @@ class Flow:
                 for known in [k for k in table if covered(table, k)]:
                     del table[known]
             if key not in table and len(table) >= MAX_VALUE * 4:
-                self.project.partial(base[1][0], "too-complex")
+                self.partial(base[1][0], "too-complex")
             elif key not in table:
                 way = steps if len(steps) > 1 or not trail else (*trail, *steps)
                 table[key] = Hit(sink, place, longer((), *way))
@@ -2041,6 +2113,10 @@ class Flow:
         if sink.rule == "open-redirect" and SIGNED in clean:
             return  # whoever has the secret may choose where the visitor goes
         asks = CLIENT if sink.rule == "open-redirect" and OAUTH in clean else None
+        if UNSURE in clean or self.unit in self.doubtful:
+            asks = asks or UNPROVEN
+        elif OPAQUE in clean:
+            asks = asks or CHANGED
         self.report(base, sink, place, trail, steps, SIGNED in clean, asks)
 
     def report(self, base, sink, place, trail, steps, signed=False, asks=None):
