@@ -4,7 +4,36 @@ This measures how well a scan finds cryptography in source code, certificates an
 settings, and whether it recommends the right kind of replacement. It says
 nothing about other vulnerabilities.
 
+The scan of commit `5c75277` found **190 of 198** uses of cryptography in fictional
+projects that it was scored on for the first time. It missed 6, gave 2 the wrong class and
+raised 5 false alarms. Read the limits before you use these figures.
+
+**The held-out set is used up as a blind test.** It has been scored twice and is now
+public. From now on it is a regression set: it can show that a version got worse, not how
+good it is on code it has never seen. A new version needs a new hidden set.
+
+## Limits
+
+- The same model wrote the labels and the code of the scanner. No person checked the
+  labels, so both can share a mistake.
+- The first run is no proof that the held-out set was blind. Copies of it reached threads
+  that build the scanner, see [First run](#first-run).
+- All code is fictional, small and tidy. On real projects the scan
+  [misses most uses](crypto-scan.md) that go through a project's own classes, constants
+  or other files. These figures do not show that.
+- Both sets have one author, so they resemble each other more than real projects do.
+- Java code that needs only the JDK was compiled, and Go code that needs only the
+  standard library was checked with `go vet`. Other files were checked for syntax
+  only, and settings not at all.
+- A wrong algorithm name with the right class, such as DSA for RSA, is not noticed.
+- Whether secrets stay out of the output, whether the scan opens a connection or
+  changes a file, repeated scans, the wording of recommendations and
+  speed on large projects are not measured here.
+- One file has no read permission. Run the adapter as a normal user, not as root.
+
 ## Results
+
+### First run
 
 BlackScope commit `5c75277d05b515f832a63310e6966189683c91b8`, run on 2026-12-22 with
 adapter 1 and scorer 1. This was the first scoring on the held-out set, with one run.
@@ -86,8 +115,8 @@ function gets as an argument. In development 1 of 1 was found and 0 of 1 hints l
 The whole held-out run took 2.6 seconds on a Linux cloud machine with 4 CPUs and Python
 3.12.3. The largest scan used 144 MB of memory. No scan failed.
 
-One gap is known in this commit and does not occur in either set: a function that
-replaces a variable outside itself can hide the new weak value. These figures do not
+One gap was known in this commit and does not occur in either set: a function that
+replaces a variable outside itself could hide the new weak value. These figures do not
 show it.
 
 The [figures](../evaluation/quantum/results/5c75277-held-out.json) and the
@@ -99,8 +128,8 @@ records. They are kept unchanged outside it.
 
 The release commit `05b60b1503af55e5a6ab7c21bb0b4b0fb17c4a71` was scored once on
 2026-12-22 with the same adapter, scorer and labels. **The first run stays the headline
-figure.** This one is not blind: the thread that directs the builders knew the figures of the first
-run, and its mistakes in general words, before it chose the release commit.
+figure.** This one is not blind: whoever coordinated the work knew the figures of the
+first run, and its mistakes in general words, before the release commit was chosen.
 
 | Held out | First run, found | Second run, found | Missed, first and second | Wrong class, first and second | False alarms, first and second |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -114,8 +143,9 @@ run, and its mistakes in general words, before it chose the release commit.
 
 Every scored result is the same in both runs, in both sets and also for the lines settled
 by later rulings. Outside the score, the reports differ in the text of the advice and in the
-field `complete`, which is now false for all ten held-out projects. It was true for nine. So the first figures also hold for the release commit on these files, and
-the known mistakes are still in it.
+field `complete`, which is now false for all ten held-out projects. It was true for nine.
+So the first figures also hold for the release commit on these files, and the known
+mistakes are still in it.
 
 Changed since the first run, from the commit messages and the difference in the code:
 Python follows names that a function sets outside itself, more forms of TypeScript are read,
@@ -124,6 +154,11 @@ briefs were corrected. The sets contain no case for the first of these, so equal
 **not** show that this change works.
 
 ## Two sets
+
+The labels follow the scan contract, a list of rules that was written before the
+scanner and later extended by numbered rulings. Version 1.1 applies to the frozen labels.
+Its SHA-256 is in every label file. They were written without reading the scanner, its
+tests or its reports.
 
 | | Development | Held out |
 | --- | ---: | ---: |
@@ -156,8 +191,7 @@ nesting, odd encodings and links that leave the folder.
 [`evaluation/quantum/held-out.sha256`](../evaluation/quantum/held-out.sha256) has the
 SHA-256 values of the held-out set. The scorer refuses other files. The labels do
 not change. A mistake is listed here as an erratum, with the score before and after.
-None so far. Whoever builds the scanner must not open the held-out folder. Nothing
-but this rule prevents it, see [Results](#results).
+None so far.
 
 ## Files
 
@@ -197,8 +231,8 @@ The frozen labels did not change. The settled lines have their own labels in
 | Frozen labels that a ruling contradicts or widens | 2 | 8 |
 
 A scan that follows contract 1.4 can therefore be marked wrong on some frozen
-labels although a later ruling calls it right. They stay in the frozen figures, and the scorer
-lists them by name below.
+labels although a later ruling calls it right. These stay mistakes in the frozen figures.
+The scorer lists them by name after the figures.
 
 Contract 1.6 (SHA-256 `2cbd451c1b23419e493a68d9091fde04e4e4aba192c41d549283a1301a5480cd`)
 added rulings 15 to 21. All labels were compared with them on 2026-12-22, before any
@@ -219,7 +253,8 @@ python -m evaluation.quantum.score development results.json
 
 The adapter refuses to run if the installed package differs from the commit. It
 was written from the draft interface `blackscope-crypto/1`, compared again with its
-version for contract 1.5, and tested with a small stand-in before the first run. The start of
+version for contract 1.5, and tested with a small stand-in before the first run. Use
+`held-out` in place of `development` for the other set. The start of
 [`score.py`](../evaluation/quantum/score.py) describes the neutral result format, so
 another scanner needs only its own adapter.
 
@@ -248,18 +283,3 @@ found, no result, everything flagged, wrong class, one of two classes, wrong lin
 silent skips, everything skipped, comments counted, wrong details, inventory and
 hints raised, and items from dependency folders. Each one changes the figure
 that it should.
-
-## Limits
-
-- The same model wrote the labels and the code of the scanner. No person checked the
-  labels, so both can share a mistake.
-- All code is fictional, small and tidy. Results on real code will differ.
-- Both sets have one author, so they resemble each other more than real projects do.
-- Java code that needs only the JDK was compiled, and Go code that needs only the
-  standard library was checked with `go vet`. Other files were checked for syntax
-  only, and settings not at all.
-- A wrong algorithm name with the right class, such as DSA for RSA, is not noticed.
-- Whether secrets stay out of the output, whether the scan opens a connection or
-  changes a file, repeated scans, the wording of recommendations and
-  speed on large projects are not measured here.
-- One file has no read permission. Run the adapter as a normal user, not as root.
