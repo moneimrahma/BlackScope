@@ -412,9 +412,10 @@ class Reader:
         self.project, self.values, self.models = project, values, known
         self.steps = self.depth = self.level = 0
         self.until, self.cut = MAX_EACH, False
-        self.end = time.monotonic() + EACH_SECONDS
+        self.end = time.process_time() + EACH_SECONDS
         self.results, self.stopped = {}, 0  # of functions, and how many were cut off
         self.modules, self.running = {}, set()
+        self.signs = {}  # {(id of a value, depth): (the value, its sign)}
         self.classes = {}
         self.declared, self.held = declared or {}, held or {}
         for path, found in values.items():
@@ -428,14 +429,15 @@ class Reader:
     def fresh(self):
         """Begin with a new function, which gets its own share of the steps."""
         self.entries.clear()
+        self.signs.clear()
         self.cut = self.steps >= MAX_STEPS
         self.until = min(self.steps + MAX_EACH, MAX_STEPS)
-        self.end = time.monotonic() + EACH_SECONDS
+        self.end = time.process_time() + EACH_SECONDS
 
     def spent(self):
         """Count one step. True if the function has used up its steps or its time."""
         self.steps += 1
-        if not self.steps % 64 and time.monotonic() > self.end:
+        if not self.steps % 64 and time.process_time() > self.end:
             self.until = self.steps  # Nothing more for this function.
         return self.steps > self.until
 
@@ -649,7 +651,8 @@ class Reader:
         if isinstance(meaning, In):
             return replace(meaning, drop=meaning.drop | names)
         if isinstance(meaning, Rec):
-            return replace(meaning, drop=meaning.drop | names)
+            left = {k: v for k, v in meaning.joined.items() if k not in names}
+            return replace(meaning, drop=meaning.drop | names, joined=left)
         if isinstance(meaning, Many) and meaning.kind != "mix":
             return several(meaning.kind, [self.less(i, names) for i in meaning.items])
         if isinstance(meaning, Obj):
@@ -804,7 +807,7 @@ class Reader:
         if low in REQUESTS or REQUEST_TYPES.fullmatch(kind):
             return self.of_request(name, line, frame, base)
         if low == "event" and name == "body":
-            return In("body", frame.file, line)
+            return In("body", frame.file if frame else base.file, line)
         if low in CONTEXTS and name in ("session", "user", "auth", "currentUser"):
             self.signed.add((base.file, base.body.number))
             return Session(name)
@@ -831,9 +834,9 @@ class Reader:
         }
         if name in READS_BODY or name in ("valid", "bodyParser"):
             return Of(root, name, line)
-        script = not frame.file.endswith(".py")
-        if name in kinds and not (script and name in PYTHON_ONLY):
-            return In(kinds[name], frame.file, line)
+        file = frame.file if frame else getattr(root, "file", "")
+        if name in kinds and (file.endswith(".py") or name not in PYTHON_ONLY):
+            return In(kinds[name], file, line)
         if name in ("user", "session", "auth", "userId", "currentUser", "admin", "id"):
             if isinstance(root, Par):
                 self.signed.add((root.file, root.body.number))
@@ -844,7 +847,7 @@ class Reader:
 
     def library(self, base, name, line, frame):
         full = f"{base.name}.{name}"
-        if base.name == "flask.request":
+        if base.name == "flask.request" and frame:
             if name in ("json", "form", "values"):
                 return In("body", frame.file, line, form=name == "form")
             if name in ("args", "files", "headers", "cookies"):
@@ -977,9 +980,9 @@ class Reader:
         same = (
             *key,
             id(function.frame),
-            sign(function.this),
-            *map(sign, args),
-            *((name, sign(value)) for name, value in named.items()),
+            sign(function.this, self.signs),
+            *(sign(value, self.signs) for value in args),
+            *((name, sign(value, self.signs)) for name, value in named.items()),
         )
         if same in self.results:
             return self.results[same][0]
@@ -1046,6 +1049,9 @@ class Reader:
                 )
             if name == "Object.entries":
                 return several("list", [several("list", [None, self.item(first)])])
+        if last in ("getTableColumns", "getColumns") and isinstance(first, Kept):
+            fields = first.model.fields.values()
+            return Obj(tuple((f.name, Of(first, f.name, line)) for f in fields))
         if last in ("pick", "omit") and len(args) > 1:
             names = [
                 i.value for i in leaves(several("list", args[1:])) if isinstance(i, Lit)
@@ -1528,12 +1534,20 @@ class Reader:
                     and self.models.find(entry.relation, model.path, ("prisma",))
                 )
                 if other and not is_false(value):
-                    inner = (
-                        dict(p for p in value.pairs if p[0])
-                        if isinstance(value, Obj)
-                        else {}
+                    # user: id ? {select: {name: true}} : false
+                    some = value.items if isinstance(value, Many) else (value,)
+                    asked = [i for i in some if isinstance(i, Obj)]
+                    if not asked or any(is_true(i) for i in some):
+                        asked.append(Obj(()))
+                    record.joined[key] = several(
+                        "any",
+                        [
+                            self.chosen(
+                                other, dict(p for p in i.pairs if p[0]), file, line
+                            )
+                            for i in asked
+                        ],
                     )
-                    record.joined[key] = self.chosen(other, inner, file, line)
         return record
 
     def drizzle(self, root, parts, file, line):
@@ -1601,12 +1615,20 @@ class Reader:
 
     def columns(self, asked, model):
         """select({id: users.id, user: users}): the columns, or all if a table is in it."""
+        if isinstance(asked, Many) and asked.kind == "any":
+            some = [self.columns(item, model) for item in asked.items]
+            return None if None in some else frozenset().union(*some)
         if not isinstance(asked, Obj):
-            return None
+            return frozenset() if isinstance(asked, Lit) else None
         found = set()
-        for _, value in asked.pairs:
+        for key, value in asked.pairs:
             if isinstance(value, Kept):
                 return None
+            if key is None:
+                inner = self.columns(value, model)
+                if inner is None:
+                    return None
+                found |= inner
             if (
                 isinstance(value, Of)
                 and isinstance(value.base, Kept)
@@ -1987,8 +2009,11 @@ def whole_of(sent):
     return sent
 
 
-def sign(meaning, level=0):
-    """The same for two values only if a function does the same with both."""
+def sign(meaning, seen, level=0):
+    """The same for two values only if a function does the same with both.
+
+    seen: what was found for a value before, with the value, so that its id stays its own.
+    """
     if meaning is None:
         return None
     if isinstance(meaning, Lit):
@@ -2005,34 +2030,42 @@ def sign(meaning, level=0):
         shape = id(meaning.allow) if isinstance(meaning.allow, dict) else meaning.allow
         place = meaning.kind, meaning.file, meaning.line, meaning.path, meaning.drop
         return In, *place, shape, meaning.loose, meaning.label, meaning.form
-    if level < 5:
-        deeper = level + 1
-        if isinstance(meaning, Of):
-            return Of, sign(meaning.base, deeper), meaning.name
-        if isinstance(meaning, FieldOf):
-            return FieldOf, sign(meaning.rec, deeper), meaning.name
-        if isinstance(meaning, Rec) and not meaning.joined:
-            place = id(meaning.model), meaning.file, meaning.line, meaning.only
-            return Rec, *place, meaning.drop, meaning.made, meaning.plain
-        if isinstance(meaning, Fun):
-            around = id(meaning.frame), sign(meaning.this, deeper)
-            return Fun, meaning.file, meaning.body.number, *around
-        if isinstance(meaning, (Many, Test)) and len(meaning.items) <= 8:
-            kind = meaning.kind if isinstance(meaning, Many) else meaning.operator
-            return type(meaning), kind, *(sign(i, deeper) for i in meaning.items)
-        if isinstance(meaning, Obj) and len(meaning.pairs) <= 16:
-            return Obj, *((k, sign(v, deeper)) for k, v in meaning.pairs)
-        if isinstance(meaning, Res) and len(meaning.args) + len(meaning.named) <= 8:
-            named = ((k, sign(v, deeper)) for k, v in meaning.named.items())
-            args = (sign(a, deeper) for a in meaning.args)
-            return (
-                Res,
-                meaning.file,
-                meaning.line,
-                sign(meaning.what, deeper),
-                *args,
-                *named,
-            )
+    if level >= 5:
+        return id(meaning)
+    key = id(meaning), level
+    if key not in seen:
+        seen[key] = meaning, signed(meaning, seen, level + 1)
+    return seen[key][1]
+
+
+def signed(meaning, seen, deeper):
+    """The same for two values that are made of others in the same way."""
+    if isinstance(meaning, Of):
+        return Of, sign(meaning.base, seen, deeper), meaning.name
+    if isinstance(meaning, FieldOf):
+        return FieldOf, sign(meaning.rec, seen, deeper), meaning.name
+    if isinstance(meaning, Rec) and not meaning.joined:
+        place = id(meaning.model), meaning.file, meaning.line, meaning.only
+        return Rec, *place, meaning.drop, meaning.made, meaning.plain
+    if isinstance(meaning, Fun):
+        around = id(meaning.frame), sign(meaning.this, seen, deeper)
+        return Fun, meaning.file, meaning.body.number, *around
+    if isinstance(meaning, (Many, Test)) and len(meaning.items) <= 8:
+        kind = meaning.kind if isinstance(meaning, Many) else meaning.operator
+        return type(meaning), kind, *(sign(i, seen, deeper) for i in meaning.items)
+    if isinstance(meaning, Obj) and len(meaning.pairs) <= 16:
+        return Obj, *((k, sign(v, seen, deeper)) for k, v in meaning.pairs)
+    if isinstance(meaning, Res) and len(meaning.args) + len(meaning.named) <= 8:
+        named = ((k, sign(v, seen, deeper)) for k, v in meaning.named.items())
+        args = (sign(a, seen, deeper) for a in meaning.args)
+        return (
+            Res,
+            meaning.file,
+            meaning.line,
+            sign(meaning.what, seen, deeper),
+            *args,
+            *named,
+        )
     return id(meaning)
 
 
@@ -2059,6 +2092,10 @@ def inside(item):
     if isinstance(item, (Of, Without)):
         return (item.base,)
     return ()
+
+
+def is_true(meaning):
+    return isinstance(meaning, Lit) and meaning.value is True
 
 
 def is_false(meaning):
