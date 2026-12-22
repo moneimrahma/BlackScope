@@ -30,6 +30,7 @@ REASON_TEXT = {
     "broken-syntax": "with broken syntax",
     "nested-too-deeply": "nested too deeply",
     "too-complex": "too complex",
+    "examination-failed": "on which BlackScope itself failed",
     "binary": "binary content",
     "too-deep": "in folders that are too deep",
     "file-limit": "after the file limit",
