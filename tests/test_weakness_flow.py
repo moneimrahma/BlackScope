@@ -201,10 +201,11 @@ class Unsure(unittest.TestCase):
             (f"if not isinstance(u, str): return ''\n{get}", sure),
             (f"print(u)\nremember(u)\n{get}", sure),
             (f"if not Address(u): return ''\n{get}", sure),
+            (f"SafeAddress(u)\n{get}", asked),
             (f"if request.args.get('safe'): address_ok('a')\n{get}", sure),
         ):
             with self.subTest(body):
-                head = "from lists import address_ok, assert_reachable, remember\nimport guard\nclass Address:\n    def __init__(self, u): self.u = u"
+                head = "from lists import address_ok, assert_reachable, remember\nimport guard\nclass Address:\n    def __init__(self, u): self.u = u\nclass SafeAddress(Address): pass"
                 self.assertEqual(self.certainty(body, head), expected)
 
     def test_what_a_library_makes(self):
@@ -216,6 +217,47 @@ class Unsure(unittest.TestCase):
             with self.subTest(call):
                 entries = self.certainty(f"return open({call}).read()", head)
                 self.assertEqual([kind for kind, _ in entries], [expected])
+
+    def test_a_decorator_that_checks(self):
+        head = (
+            "from webargs.flaskparser import use_args\nfrom lists import validate_with"
+        )
+        for mark, expected in (
+            ("@validate_with", "check"),
+            ("@validate_with(1)", "check"),
+            ("@use_args({'u': 1})", "check"),
+            ("@cached(1)", "found"),
+        ):
+            with self.subTest(mark):
+                text = f"{FLASK}{head}\n@app.route('/x')\n{mark}\ndef x():\n    return open(request.args['u'])\n"
+                entries = found({"app.py": text})
+                self.assertEqual([e["certainty"] for e in entries], [expected])
+
+    def test_what_a_javascript_library_makes(self):
+        for call, expected in (
+            ("lib.convert(req.query.p)", "check"),
+            ("convert(req.query.p)", "check"),
+            ("String(req.query.p).trim()", "found"),
+            ("JSON.parse(req.query.p).a", "found"),
+            ("path.join('/a', req.query.p)", "found"),
+            ("Object.values(req.query)[0]", "found"),
+        ):
+            with self.subTest(call):
+                text = (
+                    "const fs = require('fs'), path = require('path'), lib = require('somelib')\n"
+                    "const { convert } = require('somelib')\nconst app = require('express')()\n"
+                    f"app.get('/x', (req, res) => {{ fs.readFileSync({call}) }})\n"
+                )
+                entries = found({"app.js": text})
+                self.assertEqual([e["certainty"] for e in entries], [expected])
+
+    def test_a_file_that_breaks_off(self):
+        with tempfile.TemporaryDirectory() as folder:
+            text = "@app.route('/x')\ndef x(): return open(request.args['u'])\ndef (\n"
+            Path(folder, "app.py").write_text(FLASK + text)
+            result = weakness_scan.scan(folder)
+        self.assertFalse(result["complete"])
+        self.assertNotIn("found", [e["certainty"] for e in result["entries"]])
 
     def test_a_file_that_was_not_finished(self):
         flow = weakness_flow.Flow

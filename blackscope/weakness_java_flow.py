@@ -148,6 +148,7 @@ class Space:
     def __init__(self, project, space):
         self.project, self.space = project, space
         self.routes, self.names = (), SimpleNamespace(modules={})
+        self.unread = project.unread
 
     def facts(self, name):
         return self.space.files

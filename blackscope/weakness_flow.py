@@ -133,6 +133,17 @@ KINDS = re.compile(
     r"authenticated|admin|logged_?in|callable|subclass|nil|set|blank|present|text|length)$|hasattr$|"
     r"hasown\w*$"
 )
+# What comes with JavaScript, Node.js and the browser, or only moves values around.
+BUILT_IN = re.compile(
+    r"(?:node:)?(?:String|Object|Array|JSON|Promise|URL|URLSearchParams|Buffer|Number|"
+    r"Boolean|Map|Set|Date|Error|Request|Response|Headers|FormData|Blob|Function|RegExp|"
+    r"TextEncoder|TextDecoder|path|url|querystring|qs|util|fs|child_process|stream|events|"
+    r"window|document|location|globalThis|global|self|history|console|process|"
+    r"lodash|underscore|_|react|next|vue|express|koa|fastify|hono|axios|"
+    r"(?:en|de)codeURI(?:Component)?|escape|unescape|atob|btoa|structuredClone|fetch|"
+    r"parseInt|parseFloat|require|import|setTimeout|Symbol|Reflect|Proxy|Intl|Math)"
+    r"(?:$|[./(@])"
+)
 SEARCHES = frozenset(("test", "match", "fullmatch", "exec", "search"))
 VALIDATES = re.compile(r"(?i)valid|schema|sanit|use_?(?:args|kwargs)|expects")
 UNPROVEN = (
@@ -384,7 +395,9 @@ class Flow:
     def sure(self, entry):
         """What was not worked on to the end is a question."""
         paths = {entry.path, *(step.path for step in entry.steps)}
-        if entry.certainty != FOUND or paths.isdisjoint(self.unread):
+        if entry.certainty != FOUND or paths.isdisjoint(
+            self.unread | self.project.unread.keys()
+        ):
             return entry
         return replace(entry, certainty=CHECK, question=UNREAD)
 
@@ -817,13 +830,17 @@ class Flow:
     def handler(self, unit, rules):
         """Parameters of a function that a framework calls with input."""
         for mark in unit.decorators:
-            if any(e[1][0] == "name" and VALIDATES.search(str(e[1][1])) for e in mark):
-                self.doubtful.add(unit.id)
             args, named = [], {}
             for base in [e[1] for e in mark if e[1][0] == "call"]:
                 maker, site = self.units[base[1]], self.units[base[1]].sites[base[2]]
                 args = [(self.solve(maker, v), spread) for v, spread in site.args]
                 named = {k: self.solve(maker, v) for k, v in site.named.items()}
+            made = [e[1] for e in self.solve(self.maker(unit), mark)]
+            for base in [e[1] for e in mark if e[1][0] == "call"]:
+                func = self.units[base[1]].sites[base[2]].func
+                made += [e[1] for e in self.solve(self.units[base[1]], func)]
+            if any(self.validates(base) for base in made):
+                self.doubtful.add(unit.id)
             for _, base, path, *_ in self.solve(self.maker(unit), mark):
                 if base[0] != "name":
                     continue
@@ -833,6 +850,13 @@ class Flow:
                     self.views[unit.id] = view
                 if source := rules.handlers.get(name):
                     self.fed(unit, source, args, rules)
+
+    def validates(self, base):
+        """Whether the name of a decorator says that it checks what comes in."""
+        name = base[1] if base[0] == "name" else ""
+        if base[0] == "unit":
+            name = self.units[base[1]].name
+        return bool(VALIDATES.search(name.removesuffix("()").rpartition(".")[2]))
 
     def fed(self, unit, source, args, rules):
         """The parameters of this function are what a visitor sends."""
@@ -1354,9 +1378,11 @@ class Flow:
 
     def doubts(self, target, rules, kind):
         """Whether a call may refuse bad values in a way that nobody followed."""
-        if target[0] not in ("name", "unit"):
+        name = target[-1]  # of a library, or of a class: ("class", path, name)
+        if target[0] == "unit":
+            name = self.units[target[1]].name
+        elif not isinstance(name, str):
             return False
-        name = target[1] if target[0] == "name" else self.units[target[1]].name
         last = name.rpartition(".")[2]
         if target[0] == "name" and kind == "test" and name.startswith("?"):
             if last in SEARCHES:  # a pattern that is put together elsewhere
@@ -1881,7 +1907,8 @@ class Flow:
             before = {i: t for i, t in before.items() if HANDLED not in i[5]}
         if not text:
             labels = labels | {HANDLED}
-            if name not in KEEPS:
+        if not (text and carries is not None or name in KEEPS or name[:1] in "?~"):
+            if carries is not None or not BUILT_IN.match(name):
                 labels = labels | {OPAQUE}
         if last in READS and carries is not None:
             handed = given[1:]  # the first one is only the key
