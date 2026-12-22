@@ -200,6 +200,19 @@ class Scan(unittest.TestCase):
             found, failed = weakness_scan.judge(weakness_scan.Project({}, [], {}))
         self.assertEqual((found, failed), ([], ["broken"]))
 
+    def test_routes_that_fail_are_said_and_not_tried_again(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from blackscope import weakness_flow, weakness_registry, weakness_scan
+
+        tried = []
+        finder = SimpleNamespace(routes=lambda project: tried.append(1) or 1 / 0)
+        project = weakness_scan.Project({}, [], {})
+        with mock.patch.object(weakness_registry, "ROUTES", finder):
+            _, failed = weakness_scan.judge(project, (weakness_flow,))
+        self.assertEqual((failed, tried, project.routes), (["routes"], [1], ()))
+
 
 class Tree(unittest.TestCase):
     def nodes(self, path, text):

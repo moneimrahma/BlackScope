@@ -1466,6 +1466,8 @@ class Reader:
             i, word, height = self.i, what[self.i], self.height
             if word == "?." and what[i + 1] in ("(", "[", "<", "`"):
                 self.i += 1
+                if isinstance(node, Attr):
+                    node.maybe = True
             elif word in (".", "?."):
                 if not is_name(what[i + 1]):
                     self.i += 1

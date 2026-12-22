@@ -5,8 +5,11 @@ type, by the place of the file (Next.js, SvelteKit, Remix) or by "use server". S
 the calls that a plain table cannot describe, such as schemas and new URL.
 """
 
+import posixpath
 import re
+from dataclasses import replace
 
+from .weakness_javascript_routes import KNOWN, WROTE, Routes
 from .weakness_javascript_rules import (
     ARGUMENT,
     BODY,
@@ -16,16 +19,21 @@ from .weakness_javascript_rules import (
     FILE,
     HEADER,
     MESSAGE,
+    OPERATOR,
     PATH_PART,
     QUERY,
     ROUTED,
     TEXT,
 )
 from .weakness_javascript_rules import RULES as TABLES
+from .weakness_rules import Source
 from .weakness_units import (
+    ASKED,
+    DOUBT,
     EVERY,
     NOTHING,
     OAUTH,
+    SEEN,
     UNKNOWN,
     WITHIN,
     WORKED_OUT,
@@ -33,6 +41,9 @@ from .weakness_units import (
     more_than_dots,
     own_path,
     read,
+)
+from .weakness_units import (
+    INSIDE as ONLY_VALID,
 )
 
 REQUESTS = frozenset(("req", "request", "_req", "_request"))
@@ -55,7 +66,9 @@ NEST = {
     "@nestjs/common.Query": QUERY,
     "@nestjs/common.Param": PATH_PART,
     "@nestjs/common.Headers": HEADER,
-    "@nestjs/common.UploadedFile": FILE,
+    "@nestjs/common.UploadedFile": Source(
+        FILE.what, FILE.kind, frozenset(("path-traversal",))
+    ),
     "@nestjs/graphql.Args": BODY,
     "type-graphql.Arg": BODY,
     "type-graphql.Args": BODY,
@@ -73,7 +86,7 @@ NO_TEXT = frozenset(("number", "boolean", "bigint", "Date"))
 def starts(flow):
     """{(unit, number of the parameter): Source, or the short name of an object}"""
     found = {}
-    flow.notes["routes"] = routed(flow)
+    flow.notes["routes"] = Routes(flow)
     for path, facts in flow.files.items():
         if facts.language not in ("javascript", "typescript"):
             continue
@@ -526,7 +539,9 @@ def stricter(flow, unit, site, receiver, args, named):
     }
 
 
-PATTERN_ENDS = re.compile(r"/\^[^|]*\$/[a-z]*|/\^\((?:[^()]|\([^()]*\))*\)\$/[a-z]*")
+PATTERN_ENDS = re.compile(
+    r"/\^[^|]*\$/[a-ln-z]*|/\^\((?:[^()]|\([^()]*\))*\)\$/[a-ln-z]*"
+)
 # What a safe text may be made of: no slash, quote, space, angle bracket, colon or dot.
 DANGER = re.compile(r"\\[SDWs]|\.(?![\w\\-]*\])|[/<>'\"\`;:@&|\s]|\[\^")
 
@@ -779,6 +794,12 @@ def _visitors(value):
     return any(item[1][0] in ("input", "param") for item in value)
 
 
+def _chosen(flow, value):
+    """Whether a visitor has a say in it, as far as the calls of a function show."""
+    bases = {item[1] for item in value}
+    return any(b[0] == "input" or b[0] == "param" and flow.chosen(b) for b in bases)
+
+
 def in_list(flow, unit, site, argument, holds, depth):
     """ALLOWED.includes(x), and !x.includes("..")"""
     if argument == 0 and holds:
@@ -809,10 +830,10 @@ def begins(flow, unit, site, argument, holds, depth):
         return frozenset(("does not begin with //",)) if "//" in texts else NOTHING
     if texts == {"/"}:
         return frozenset(("begins with /",))
-    if texts and not _visitors(given):
+    if texts and not _chosen(flow, given):
         fixed = all(re.match(r"[a-z]+://[^/]+/|/[^/]", text) for text in texts)
         return _inside(flow, unit, site, depth) if fixed else NOTHING
-    if _visitors(given) or not given and not site.args:
+    if _chosen(flow, given) or not given and not site.args:
         return NOTHING
     return _inside(flow, unit, site, depth)
 
@@ -824,8 +845,13 @@ def _inside(flow, unit, site, depth):
     return INSIDE - {"path-traversal"} if raw else INSIDE
 
 
-FIRM = re.compile(r"/\^(?:https\??:|\(\?:https\??\)):?(?:\\/){2}[\w\\.-]+(?:\\/|\$)")
-SUBDOMAIN = re.compile(r"/\^[^|]*\\\.[a-z0-9-]+\\\.[a-z]+\$/[a-z]*")
+# A part of the text that is worked out is \0. It names a host of the project's own.
+FIRM = re.compile(
+    r"/\^(?:https\??:|\(\?:https\??\)):?(?:\\/){2}"
+    r"(?:\(\?:\[[\w-]+\][+*]\\\.\)[?*])?[\w\\.\0-]+(?:\\/|\$)"
+)
+SIGNS = re.compile(r"\\.|\[(?:\\.|[^\]\\])*\]|.", re.S)
+SUBDOMAIN = re.compile(r"/\^[^|]*\\\.[a-z0-9-]+\\\.[a-z]+\$/[a-ln-z]*")
 
 
 NO_PATH = frozenset(
@@ -833,8 +859,24 @@ NO_PATH = frozenset(
 )
 
 
+def firm(text):
+    """Whether each way through a pattern begins with one host, and only at the start
+    of the text: not /^https:\\/\\/a\\.com\\/|x/, and with m each line is a start."""
+    body, _, flags = text.rpartition("/")
+    depth, starts = 0, [1]
+    for part in SIGNS.finditer(body, 1):
+        depth += (part[0] == "(") - (part[0] == ")")
+        if part[0] == "|" and not depth:
+            starts.append(part.end())
+    return "m" not in flags and all(
+        FIRM.match("/" + body[start : start + 300]) for start in starts
+    )
+
+
 def settled(text):
     """The rules for which a text is safe if this regular expression fits it."""
+    if UNKNOWN in text:
+        return AWAY if firm(text) else NOTHING
     if strict_pattern(text):
         first = re.match(r"/\^\(*\[([^\]]*)\]", text)
         inner = text[text.index("^") + 1 : text.rindex("$")]
@@ -847,7 +889,7 @@ def settled(text):
         )
         if not re.search(r"\\[SDW]|\.|\[\^", body):
             found.add("path-traversal")
-    if FIRM.match(text) or SUBDOMAIN.fullmatch(text):
+    if firm(text) or SUBDOMAIN.fullmatch(text):
         found |= {"ssrf", "open-redirect"}
     body, _, flags = text.rpartition("/")
     if body.startswith("/^") and "m" not in flags:
@@ -861,9 +903,48 @@ def _settled(texts):
 
 
 def _harmless(text):
-    """A space alone starts no second command and no markup."""
+    """A space alone starts no second command and no markup. Which signs can stand in
+    a text does not depend on the order of (a|b), and not on a test of its length."""
     spaced = "command-injection", "xss"
-    return settled(text).union(spaced if strict_pattern(text.replace(" ", "")) else ())
+    found = settled(text).union(spaced if strict_pattern(text.replace(" ", "")) else ())
+    signs = _in_a_row(LENGTH.sub("", text))
+    if UNKNOWN not in text and strict_pattern(signs.replace("\\/", "")):
+        found |= NO_PATH - AWAY
+    if signs != text and UNKNOWN not in text and PATTERN_ENDS.fullmatch(signs):
+        if strict_pattern(signs):
+            found |= settled(signs)
+        elif not re.search(r"\\[SDW]|\.|\[\^", re.sub(r"\\\.(?!\\\.)", "", signs)):
+            found |= {"path-traversal"}
+    return found
+
+
+LENGTH = re.compile(r"(?<=/\^)(?:\(\?=\.\{\d+(?:,\d*)?\}\$\))+")
+
+
+def _in_a_row(text):
+    """The pattern without the | in its groups."""
+    depth, found = 0, []
+    for part in SIGNS.findall(text):
+        depth += (part == "(") - (part == ")")
+        if part != "|" or not depth:
+            found.append(part)
+    return "".join(found)
+
+
+REFUSES = re.compile(r"/\^(?:\[(?!\^|[^\]]*(?:\[|\\[SDW]))[^\]]+\]|[^|]*@(?![?*{]))")
+
+
+def refuses(text):
+    """Whether a regular expression does not fit "[object Object]", the text that a
+    test makes of an object: it begins with other letters, or it wants an @."""
+    for ahead in (r"\(\?<?[=!][^()]*\)", r"(?<=\^)\((?:\?:)?(?=\[[^\]]*\]\+?\)?\$)"):
+        text = re.sub(ahead, "", text)
+    if REFUSES.match(text) and "|" not in text:
+        return True
+    text, size = re.sub(r"\\.|\[(?:\\.|[^\]\\])*\]", "", text), -1
+    while size != len(text):
+        size, text = len(text), re.sub(r"\([^()]*\)", "", text)
+    return bool(re.match(r"/\^[^|]*@(?![?*{])[^|]*$", text))
 
 
 def matched(flow, unit, site, argument, holds, depth):
@@ -873,7 +954,9 @@ def matched(flow, unit, site, argument, holds, depth):
     texts = [
         e[1][1] for e in flow.solve(unit, site.func, depth + 1) if e[1][0] == "pattern"
     ]
-    return _settled(texts)
+    # An object is tested as the text "[object Object]".
+    plain = ANY_TEXT if texts and all(map(refuses, texts)) else NOTHING
+    return (_settled(texts) | plain) - _put_in(flow, unit, site.func, depth)
 
 
 def matches(flow, unit, site, argument, holds, depth):
@@ -881,7 +964,18 @@ def matches(flow, unit, site, argument, holds, depth):
     if argument != -1 or not holds:
         return NOTHING
     texts = [i[1][1] for i in _given(flow, unit, site, depth) if i[1][0] == "pattern"]
-    return _settled(texts)
+    return _settled(texts) - _put_in(flow, unit, site.args[0][0], depth)
+
+
+def _put_in(flow, unit, value, depth):
+    """What new RegExp(`^https://${host}/`) does not prove if a visitor names the host."""
+    for _, base, *_ in flow.solve(unit, value, depth + 1):
+        if base[0] == "pattern" and len(base) > 2:
+            maker = flow.units[base[2]]
+            part = maker.sites[base[3]].args[0][0]
+            if _chosen(flow, flow.solve(maker, part, depth + 1)):
+                return AWAY
+    return NOTHING
 
 
 # Functions that say in their name that they check an address or a path. What they do
@@ -891,7 +985,8 @@ ADDRESSED = re.compile(
     r"(?:url|uri|host|ssrf|domain|origin|redirect|private|internal|public|callback)"
 )
 PLACED = re.compile(
-    r"(?i)(?:is|assert|validate|check|ensure|verify|guard).*(?:path|file|inside|within|traversal)"
+    r"(?i)(?:is|assert|validate|check|ensure|verify|guard).*"
+    r"(?:path|file|inside|within|traversal|under|root|contained)"
 )
 
 
@@ -903,6 +998,19 @@ LOOKS_UP = frozenset(
     "lookup resolve4 resolve6 isIP isIPv4 isIPv6 isPrivate isLoopback isPrivateIP".split()
 )
 AWAY = frozenset(("ssrf", "open-redirect"))
+
+
+# What is looked up by a value is there, so the value is one that somebody stored.
+FINDS = re.compile(
+    r"(?i)(?:find|look_?up|select|query)(?!.*(?:file|path))."
+    r"|(?:get|load|fetch)"
+    r"(?!.*(?:file|path|ur[il]|page|content|html|template|image|asset|doc))."
+)
+
+
+def known_record(flow, unit, site, argument, holds, depth):
+    """const user = await db.user.findUnique({ where: { id } }); if (!user) return"""
+    return frozenset((DOUBT,)) if holds else NOTHING
 
 
 SAYS = re.compile(r"(?:is|has|allows?|can)(?=[A-Z_])")
@@ -930,6 +1038,8 @@ def proves(flow, unit, kind, holds=None):
             return NOTHING
     if not kind:
         return says(name)
+    if FINDS.match(name) and (holds or kind == "done" and "Throw" in name):
+        return frozenset((DOUBT,))
     if ADDRESSED.match(name):
         return NOTHING if anywhere(flow, unit) else AWAY
     if PLACED.match(name):
@@ -996,6 +1106,10 @@ BACK = {
     for start in ("node.request.query", "node.request.body", "koa.context.query")
     for name in ("redirect_uri", "redirectUri")
 }
+CONVERTS = frozenset(
+    "toInt toFloat toBoolean toDate toString escape trim ltrim rtrim normalizeEmail "
+    "toLowerCase toUpperCase whitelist blacklist stripLow".split()
+)
 NARROW = frozenset(
     "isUUID isInt isNumeric isAlphanumeric isAlpha isMongoId isIn isBoolean isDecimal "
     "isFloat isHexadecimal isISO8601 isDate isEmail toInt toFloat toBoolean toDate "
@@ -1003,21 +1117,97 @@ NARROW = frozenset(
 )
 
 
-def settles(flow, unit):
+def settles(flow, unit, name):
+    """The rules for which this part of the request is safe where a function reads it."""
+    own, before = _own_checks(flow, unit), flow.memo.get(("before", unit.id))
+    if before is None:
+        before = flow.notes["routes"].settled(unit, checks)
+        flow.memo["before", unit.id] = before
+    found = own.get(name, NOTHING)
+    if CUT.fullmatch(name) and not _with_folders(flow):
+        found |= frozenset(("path-traversal",))
+    if name.startswith("~node.request.query") and _flat(flow, unit.id[0]):
+        found |= ANY_TEXT
+    while before and "." in name:
+        found |= before.get(name, NOTHING)
+        if WROTE in found:
+            break
+        name = name.rpartition(".")[0]
+    return found - ({DOUBT, KNOWN, WROTE} if KNOWN in found else {WROTE})
+
+
+# Libraries for uploads cut the folders from the name of a file.
+CUT = re.compile(r"~node\.request\.files?\b.*\.(?:originalname|name)")
+
+
+def _with_folders(flow):
+    """Whether { preservePath: true } is written somewhere."""
+    if "folders" not in flow.notes:
+        flow.notes["folders"] = any(
+            item[0] == ("preservePath",)
+            for facts in flow.files.values()
+            for unit in facts.units
+            for site in unit.sites
+            for value, _ in site.args
+            for item in value
+        )
+    return flow.notes["folders"]
+
+
+# From these versions on, ?a[$ne]=1 is a field "a[$ne]" and no object.
+FLAT = {"express": 5, "@nestjs/platform-express": 11}
+
+
+def _flat(flow, path):
+    """Whether the query of a request holds texts only, by the versions that the app
+    asks for."""
+    known = flow.notes.setdefault("flat", {})
+    needs, folder = flow.project.names.needs, posixpath.dirname(path)
+    if folder not in known:
+        found = [needs[folder]] if folder in needs else []
+        while folder:
+            folder = posixpath.dirname(folder)
+            found += [needs[folder]] if folder in needs else []
+        names = {name for one in found for name in one}
+        nested = "qs" in names or not names & FLAT.keys()
+        for one in found:
+            for name in FLAT.keys() & one.keys():
+                numbers = re.findall(r"(?<![\d.])\d+", one[name])
+                nested |= not numbers or min(map(int, numbers)) < FLAT[name]
+        known[posixpath.dirname(path)] = not nested and not _parses(flow)
+    return known[posixpath.dirname(path)]
+
+
+def _parses(flow):
+    """Whether app.set("query parser", "extended") is written somewhere."""
+    if "parses" not in flow.notes:
+        flow.notes["parses"] = any(
+            item[1] == ("const", "query parser") and not item[0]
+            for facts in flow.files.values()
+            for unit in facts.units
+            for site in unit.sites
+            for value, _ in site.args[:1]
+            for item in value
+        )
+    return flow.notes["parses"]
+
+
+def _own_checks(flow, unit):
     """{full name of a field of the request: rules that a check made it safe for}"""
     found = flow.notes.get(("settled", unit.id))
     if found is not None:
         return found
     found = flow.notes["settled", unit.id] = dict(BACK)
-    for site in unit.sites:
+    for site in unit.sites if ASKED in unit.valid else ():
         for start, names in _chain(flow, unit, site):
             for name in names if start in CHECKED else ():
                 field = f"{CHECKED[start]}.{name}"
-                found[field] = found.get(field, ANY_TEXT) | _narrow(site.name)
-    for start, name, method in flow.notes.get("routes", {}).get(unit.id, ()):
-        for place in PLACES[start]:
-            field = f"~node.request.{place}.{name}"
-            found[field] = found.get(field, NOTHING) | _narrow(method)
+                place = "loose", *field.split(".")[2:4]
+                if ONLY_VALID not in unit.valid and SEEN in unit.valid:
+                    continue  # the errors stop nothing
+                sure = ONLY_VALID in unit.valid and place not in unit.valid
+                labels = _narrow(site.name) | ANY_TEXT if sure else {DOUBT}
+                found[field] = found.get(field, NOTHING) | labels
     return found
 
 
@@ -1027,11 +1217,18 @@ def _narrow(method):
     return frozenset(("xss",)) if method == "escape" else NOTHING
 
 
+def _does(method):
+    if method in CONVERTS:
+        return _narrow(method) | ANY_TEXT, False
+    if method in ("matches", "custom"):
+        return frozenset((DOUBT,)), True
+    return ANY_TEXT if method == "isString" else _narrow(method), True
+
+
 def _chain(flow, unit, site):
     """body("name").trim().isEmail(): the first call and what it got as text."""
     for _ in range(12):
-        name = site.name or next((e[1][1] for e in site.func if e[1][0] == "name"), "")
-        name = name.rpartition(".")[2] if isinstance(name, str) else ""
+        name = site.name or _last(site)
         if name in CHECKED or name in PLACES:
             texts = [e[1][1] for v, _ in site.args[:1] for e in v if e[1][0] == "const"]
             yield name, [text for text in texts if isinstance(text, str)]
@@ -1043,53 +1240,28 @@ def _chain(flow, unit, site):
         site = unit.sites[inner[0][2]]
 
 
-def routed(flow):
-    """{unit: checks that stand before it, as in post("/x", body("a").isInt(), f)}"""
-    found = {}
-    for path, module in flow.project.names.modules.items():
-        facts = flow.files.get(path)
-        if facts is None or not any(
-            source.partition(".")[0] == "express-validator"
-            for source, _ in module.imported.values()
-        ):
-            continue
-        for unit in facts.units:
-            for site in unit.sites if any(s.name in ROUTED for s in unit.sites) else ():
-                if site.name not in ROUTED:
-                    continue
-                checks, targets = set(), set()
-                for value, _ in site.args:
-                    for one in value:
-                        base, reading = one[1], one[2]
-                        if base[0] == "unit":
-                            targets.add(base[1])
-                        elif base[0] == "name":
-                            name = ".".join((base[1], *reading))
-                            target = flow.project.resolve(path, name)
-                            facts_ = target and flow.files.get(target.path)
-                            if facts_ and target.name in facts_.names:
-                                targets.add((target.path, facts_.names[target.name]))
-                        while base[0] == "call" and base[1] == unit.id:
-                            step = unit.sites[base[2]]
-                            for start, names in _chain(flow, unit, step):
-                                checks |= {(start, name, step.name) for name in names}
-                            inner = [
-                                e[1] for e in flow.object(step) if e[1][0] == "call"
-                            ]
-                            if len(inner) != 1:
-                                break
-                            base = inner[0]
-                for target in targets if checks else ():
-                    found.setdefault(target, set()).update(
-                        c for c in checks if c[0] in PLACES
-                    )
-    return found
+def checks(flow, unit, base):
+    """(part, field, rules, waits) for each check in body("a").trim().isInt(). waits:
+    the request goes on after an error, until somebody asks for the errors."""
+    found, turned = [], False
+    while base[0] == "call" and base[1] == unit.id:
+        step = unit.sites[base[2]]
+        turned |= step.name in ("not", "if")
+        for start, names in _chain(flow, unit, step):
+            for name in names if start in PLACES else ():
+                for part in PLACES[start]:
+                    found.append((part, name, *_does(step.name)))
+        inner = [e[1] for e in flow.object(step) if e[1][0] == "call"]
+        base = inner[0] if len(inner) == 1 else ("none",)
+    for part, name, labels, waits in found:
+        yield part, name, frozenset((DOUBT,)) if turned else labels, waits
 
 
 # Answers. What is sent as JSON, as a stream of events or as an image is no page.
 SAYS_TYPE = frozenset(
     ("setHeader", "header", "set", "type", "contentType", "writeHead")
 )
+TYPED = "Does this answer say a content type that is no page, such as text/plain?"
 PAGES = re.compile(r"(?i)html|svg")
 
 
@@ -1140,12 +1312,21 @@ def _texts(values):
 def excused(flow, unit, site, sink):
     """Whether something beside the input makes a dangerous call harmless."""
     api = sink.api
+    if api == "express.send" and site.args:
+        value = flow.solve(unit, site.args[0][0])
+        plain = [i for i in value if i[1][0] in ("input", "param") and not i[0]]
+        if any(i[0] for i in value) and all(i[3] and not i[4] for i in plain):
+            return True  # an object, which express sends as JSON
     if api in ("express.send", "http.write", "http.end"):
         types, owner = answers(flow, unit), response(unit, site)
         while not types and unit.outer and unit.id != owner:
             unit = flow.units[unit.outer]
             types = answers(flow, unit)
-        return bool(types) and not any(map(PAGES.search, types))
+        if types or api == "express.send":  # express says text/html by itself
+            return bool(types) and not any(map(PAGES.search, types))
+        value = flow.solve(unit, site.args[0][0]) if site.args else {}
+        written = {i[4] for i in value} | {i[1][1] for i in value if i[1][0] == "const"}
+        return False if any("<" in str(text) for text in written) else TYPED
     if api in ("express.sendFile", "express.sendfile") and len(site.args) > 1:
         # Fastify, and express with { root }: the folder is given apart.
         value = flow.solve(unit, site.args[1][0])
@@ -1160,6 +1341,47 @@ def excused(flow, unit, site, sink):
                     return True
         return looked_up(flow, unit, site)
     return False
+
+
+# Fields of which nobody can guess the value. { $ne: null } fits without knowing it.
+SECRET = re.compile(
+    r"(?i)(?:pass(?:word|wd|code|phrase)?|pwd|secret|otp|pin|signature)$|token|"
+    r"(?:reset|verif|activat|confirm|invit|recover|magic|api|access|auth|session|licen[sc]e)"
+    r"\w*(?:key|code|hash|id|link|string)$|(?<![a-z])(?:code|key)$"
+)
+# Fields that say who somebody is
+PERSON = re.compile(r"(?i)(?:mail|user_?name|login|phone|mobile|nick(?:name)?|handle)$")
+OWNED = re.compile(
+    r"(?i)(?:^|[a-z_])_?id$|author|owner|creator|customer|member|sender|receiver"
+)
+MANY = frozenset("find updateMany deleteMany remove distinct".split())
+CHANGES = frozenset(("updateMany", "deleteMany", "remove"))
+EXPECTED = "Does the app refuse an object where this query expects a text?"
+
+
+def weighed(sink, args):
+    """What { $ne: null } instead of a text can do in a query depends on the field. It
+    stands in for a secret, and it fits all records at once. For one record by its id
+    it is worth no more than the id of another record."""
+    method = sink.api.rpartition(".")[2]
+    if sink.what != OPERATOR or method == "aggregate" or not args:
+        return (sink,)
+    fields = {}
+    for item in args[0][0]:
+        at, size = item[0], 1
+        while at[size - 1 : size] and at[size - 1][:1] == "$" and len(at) > size:
+            size += 2
+        if len(at) == size:
+            fields[at] = at[-1].rpartition(".")[2]
+    found = [replace(sink, args=(0,))]
+    for at, name in sorted(fields.items()):
+        one = replace(sink, args=((0, *at),))
+        if SECRET.search(name) or method in CHANGES and len(fields) == 1:
+            found.append(one)
+        elif PERSON.search(name) or method in MANY and OWNED.search(name):
+            if method not in ("count", "countDocuments", "exists"):
+                found.append(replace(one, check=EXPECTED))
+    return found
 
 
 def _ordinary(flow, base):
@@ -1229,6 +1451,10 @@ def of_all(wanted):
 
 
 PROOFS = {
+    **dict.fromkeys(
+        ("*.findUnique", "*.findFirst", "*.findOne", "*.findById", "*.findByPk"),
+        known_record,
+    ),
     "*.every": of_all(True),
     "*.some": of_all(False),
     "*.includes": in_list,
@@ -1243,7 +1469,19 @@ PROOFS = {
 WHITELIST = re.compile(r"/\[\^([^\]]*)\]\+?/g?[a-z]*")
 
 
+# Two slashes at the start, which would name another host
+DOUBLE = re.compile(r"/\\/(?:(?:\\/)?\+|\{2,\})/g|/\^\\/(?:\\/)?\+/g?")
+ESCAPING = re.compile(r"/\(?\[(?=[^\]^]*<)(?=[^\]]*[\"&])[^\]^]*\]\)?/g[a-z]*")
 OPENING = re.compile(r"</?|/(?:<|\[[^\]^]*<[^\]]*\])/g[a-z]*")
+
+
+def _signs(flow, unit):
+    """replace(/[&<>"]/g, (sign) => SIGNS[sign]) with what stands in that table"""
+    given = [item[1] for item in flow.solve(unit, unit.returns)]
+    texts = [str(base[1]) for base in given if base[0] == "const"]
+    if any(re.search("[<>\"']", text) for text in texts):
+        return NOTHING
+    return frozenset(("xss" if texts and len(texts) == len(given) else DOUBT,))
 
 
 def replaced(flow, unit, site, receiver, args, named):
@@ -1253,6 +1491,9 @@ def replaced(flow, unit, site, receiver, args, named):
     patterns = [i[1][1] for i in args[0][0] if i[1][0] in ("pattern", "const")]
     texts = [i[1][1] for i in args[1][0] if i[1][0] == "const"]
     labels = ANY_TEXT
+    if len(patterns) == 1 and ESCAPING.fullmatch(str(patterns[0])):
+        for one in [i[1][1] for i in args[1][0] if i[1][0] == "unit"][:1]:
+            labels |= _signs(flow, flow.units[one])
     if len(patterns) == 1 and len(texts) == 1 and isinstance(texts[0], str):
         listed = WHITELIST.fullmatch(str(patterns[0]))
         if listed and "g" in patterns[0].rpartition("/")[2]:
@@ -1266,6 +1507,8 @@ def replaced(flow, unit, site, receiver, args, named):
                 labels |= {"path-traversal", "xss"}
         elif OPENING.fullmatch(str(patterns[0])) and "<" not in texts[0]:
             labels |= {"xss"}
+        elif DOUBLE.fullmatch(str(patterns[0])) and texts[0] in ("", "/"):
+            labels |= {"does not begin with //"}
     result = {}
     # What is put in stands somewhere inside, so it does not choose the beginning.
     given = [
@@ -1329,6 +1572,7 @@ RULES.proves = proves
 RULES.settles = settles
 RULES.says = says
 RULES.excused = excused
+RULES.weighed = weighed
 RULES.passes = frozenset(
     "replace replaceAll concat join parse stringify format trim padStart padEnd render "
     "from decode encode append add push unshift splice toString assign text wrap compile "

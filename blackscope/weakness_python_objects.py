@@ -329,8 +329,8 @@ def excused(flow, unit, site, sink):
     )
 
 
-def settles(flow, unit):
-    return flow.notes.get("settled", {})
+def settles(flow, unit, name):
+    return flow.notes.get("settled", {}).get(name, frozenset())
 
 
 # Fields

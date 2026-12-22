@@ -81,7 +81,7 @@ class Settings:
     """base: folder that names start from. aliases: {pattern: [paths]}. package: name.
 
     extends: other settings files. offers: {pattern: [paths]} of "exports" in a
-    package.json, and inner the same for "imports".
+    package.json, and inner the same for "imports". needs: {package: version} there.
     """
 
     base: str | None = None
@@ -90,6 +90,7 @@ class Settings:
     extends: tuple = ()
     offers: dict = field(default_factory=dict)
     inner: dict = field(default_factory=dict)
+    needs: dict = field(default_factory=dict)
 
 
 def wants(path, head):
@@ -148,10 +149,13 @@ def _settings(file):
     if file.path.endswith("package.json"):
         name = data.get("name")
         offers, inner = _offered(data.get("exports")), _offered(data.get("imports"))
-        if not isinstance(name, str) and not inner:
+        needs = data.get("dependencies")
+        needs = [*needs.items()][:MAX_ALIASES] if isinstance(needs, dict) else ()
+        needs = {name: text for name, text in needs if isinstance(text, str)}
+        if not isinstance(name, str) and not inner and not needs:
             return None
         name = name if isinstance(name, str) else ""
-        return Settings(package=name, offers=offers, inner=inner)
+        return Settings(package=name, offers=offers, inner=inner, needs=needs)
     options = data.get("compilerOptions")
     options = options if isinstance(options, dict) else {}
     base, paths = options.get("baseUrl"), options.get("paths")
@@ -360,6 +364,7 @@ class Names:
     def __init__(self, facts):
         self.modules = {p: f for p, f in facts.items() if isinstance(f, Module)}
         self.settings, self.packages, self.offers, self.inner = {}, {}, {}, {}
+        self.needs = {}
         configs = {p: f for p, f in facts.items() if isinstance(f, Settings)}
         for path, found in configs.items():
             folder = posixpath.dirname(path)
@@ -368,6 +373,7 @@ class Names:
             if found.package:
                 self.packages.setdefault(found.package, folder)
             self.offers[folder], self.inner[folder] = found.offers, found.inner
+            self.needs[folder] = found.needs
         # tsconfig.json comes first, then others next to it, such as tsconfig.app.json.
         left, self.left = MAX_TOTAL, []  # and settings that were not used
         for path in sorted(configs, key=lambda p: (len(p), p)):
