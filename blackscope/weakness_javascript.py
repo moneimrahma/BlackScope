@@ -144,6 +144,30 @@ def _context(unit, number):
     return None
 
 
+def _converts(flow):
+    """new ValidationPipe({ transform: true }) makes numbers of what is typed so. A type
+    alone does nothing when the program runs."""
+    known = flow.notes.get("converts")
+    if known is None:
+        known = flow.notes["converts"] = any(
+            _named(site, "ValidationPipe")
+            and any(
+                item[0] == ("transform",) and item[1] == ("const", True)
+                for value, _ in site.args
+                for item in value
+            )
+            for unit in flow.units.values()
+            for site in unit.sites
+        )
+    return known
+
+
+def _named(site, name):
+    return any(
+        e[1][0] == "name" and e[1][1].rpartition(".")[2] == name for e in site.func
+    )
+
+
 def _marked(flow, unit, number, marks):
     """@Body() dto in NestJS. A pipe that makes a number of it makes it harmless."""
     module = flow.units[unit.id[0], 0]
@@ -170,7 +194,9 @@ def _marked(flow, unit, number, marks):
                 name = item[1][1] if item[1][0] == "name" else None
                 if name in NEST_KINDS:
                     yield number, NEST_KINDS[name]
-                elif name in NEST and not (kinds and NO_TEXT.issuperset(kinds)):
+                elif name in NEST and not (
+                    kinds and NO_TEXT.issuperset(kinds) and _converts(flow)
+                ):
                     yield number, NEST[name]
 
 
@@ -781,10 +807,20 @@ LOOKS_UP = frozenset(
 AWAY = frozenset(("ssrf", "open-redirect"))
 
 
-def proves(flow, unit, kind):
-    """isSafeUrl(x) and assertPublicUrl(x). Whether true or false is the good answer is
-    not known, so both are taken."""
+SAYS = re.compile(r"(?:is|has|allows?|can)(?=[A-Z_])")
+REFUSED = re.compile(
+    r"(?i)private|internal|loopback|local|blocked|denied|forbidden|reserved|unsafe|"
+    r"invalid|bad|evil|ssrf|traversal|outside|external|absolute|disallowed|not_?allowed"
+)
+
+
+def proves(flow, unit, kind, holds=None):
+    """isSafeUrl(x) and assertPublicUrl(x). A name like checkUrl does not say whether
+    true or false is the good answer, so both are taken."""
     name = unit.name.rpartition(".")[2]
+    if holds is not None and SAYS.match(name):
+        if holds == bool(REFUSED.search(name)):
+            return NOTHING
     if not kind:
         found = GIVES_SAFE.match(name)
         if not found:
@@ -973,10 +1009,60 @@ def excused(flow, unit, site, sink):
         return bool(value) and not any(i[0] or i[1][0] == "unit" for i in value)
     if sink.rule == "ssrf":
         for value, _ in site.args:
-            if any(item[0][:1] in (("lookup",), ("dispatcher",)) for item in value):
-                return True
-        return looks_up(flow, unit)
+            for item in flow.solve(unit, value):
+                if item[0][:1] == ("lookup",):
+                    return True
+            for item in value:
+                if item[0] == ("dispatcher",) and not _ordinary(flow, item[1]):
+                    return True
+        return looked_up(flow, unit, site)
     return False
+
+
+def _ordinary(flow, base):
+    """new Agent() of undici without options connects to every address."""
+    if base[0] != "call":
+        return False
+    site = flow.units[base[1]].sites[base[2]]
+    names = {e[1][1].rpartition(".")[2] for e in site.func if e[1][0] == "name"}
+    return names == {"Agent"} and not site.args
+
+
+def looked_up(flow, unit, site):
+    """Whether the address of this request, or its host, was looked up before."""
+    if not looks_up(flow, unit):
+        return False
+    wanted = _origins(flow, unit, site)
+    for other in unit.sites:
+        if other is site:
+            continue
+        name = other.name or _last(other)
+        if name not in LOOKS_UP and not any(
+            target[0] == "unit" and looks_up(flow, flow.units[target[1]], 1)
+            for target, _ in flow.targets(unit, other)
+        ):
+            continue
+        if wanted & _origins(flow, unit, other):
+            return True
+    return False
+
+
+def _last(site):
+    for _, base, path, *_ in site.func:
+        if path:
+            return path[-1]
+        if base[0] == "name":
+            return base[1].rpartition(".")[2]
+    return ""
+
+
+def _origins(flow, unit, site):
+    return {
+        item[1]
+        for value, _ in site.args
+        for item in flow.solve(unit, value)
+        if item[1][0] in ("input", "param")
+    }
 
 
 PROOFS = {
