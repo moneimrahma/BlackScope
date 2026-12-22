@@ -23,6 +23,7 @@ from . import (
 )
 from .advisory import explain
 from .policy import Denied, encode, require
+from .storage import WRITTEN
 
 # Command groups from other modules, one line each: (heading, name, register).
 # register(commands) adds its parser and calls set_defaults(run=function(args)).
@@ -584,6 +585,7 @@ def execute(args):
 
 def main(argv=None):
     args = before = code = problem = None
+    WRITTEN.clear()
     with stopping.stoppable() as stop:
         try:
             try:
@@ -610,9 +612,8 @@ def main(argv=None):
 
 def interrupted(args, before, stop):
     lines = [] if args is None else errors.changes(args, before)
-    changed = lines and errors.snapshot(getattr(args, "id", None)) != before
     title = "the command was stopped before it finished"
-    if stop.delivered or stop.finished and changed:
+    if stop.delivered or stop.finished and WRITTEN:
         title = "the command was told to stop, but its work was already complete"
         if not stop.delivered:
             lines.append("Its result may not have been shown.")

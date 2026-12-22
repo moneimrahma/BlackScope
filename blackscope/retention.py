@@ -11,7 +11,7 @@ from .guidance import recorded
 from .policy import Denied, digest, exact, now, require, timestamp
 from .recovery import names_record, recognized
 from .reporting import markdown, outline
-from .storage import LIMIT, RETIRED, load, locked, regular, workspace
+from .storage import LIMIT, RETIRED, WRITTEN, load, locked, regular, workspace
 
 SOURCES = ("synthetic", "lab", "operator", "https", "findings")
 
@@ -235,6 +235,7 @@ def delete(
             0o600,
             dir_fd=fd,
         )
+        WRITTEN.update((key, name) for name in (RETIRED, *summary["files"]))
         try:
             os.close(marker)
             os.fsync(fd)

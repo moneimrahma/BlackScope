@@ -41,13 +41,6 @@ RESULT = {
     "suppressions",
     "baselineState",
 }
-NOISE = {
-    "hostedViewerUri",
-    "occurrenceCount",
-    "provenance",
-    "rank",
-    "workItemUris",
-}
 CLAIMS = ("verified", "fixed", "false_positive")
 ACTIVE = re.compile(
     r"(?i)[a-z][a-z0-9+.-]+:|[\\/]{2}|[\\/](?:global)?\?\?[\\/]|"
@@ -603,24 +596,25 @@ def _sarif(document, ignored):
     return findings, None, shared, sorted(sources)
 
 
-def _detail(item, result, message):
-    """Sum up what was ignored but may tell results without a location apart.
+def _detail(result):
+    """Sum up what names a different thing in results without a location.
 
+    Anything else that is ignored, such as a guid, may change with every scan.
     Only sanitized text is summed up. Returns None, or a digest and whether
     redaction changed anything.
     """
-    left = {name: value for name, value in result.items() if name not in RESULT | NOISE}
-    if words := {name: message[name] for name in message.keys() - {"text"}}:
-        left["message"] = words
-    plain = {"logicalLocations"}, {"fullyQualifiedName"}
-    locations = result.get("locations", [])
-    if len(locations) > 1 or any(
-        entry.keys() - plain[0]
-        or len(entry.get("logicalLocations", [])) > 1
-        or any(name.keys() - plain[1] for name in entry.get("logicalLocations", []))
-        for entry in locations
-    ):
-        left["locations"] = locations
+    message = result.get("message", {})
+    left = {name: message[name] for name in ("id", "arguments") if message.get(name)}
+    places = []
+    for entry in result.get("locations", []):
+        artifact = (entry.get("physicalLocation") or {}).get("artifactLocation", {})
+        logical = entry.get("logicalLocations", [])
+        full = any(name.get("fullyQualifiedName") is not None for name in logical)
+        names = [] if full else [name["name"] for name in logical if name.get("name")]
+        if artifact.get("index", -1) != -1 or names:
+            places.append([artifact.get("index", -1), names])
+    if places:
+        left["places"] = places
     if not left:
         return None, False
     text = json.dumps(left, sort_keys=True, default=lambda value: value.text)
@@ -697,7 +691,7 @@ def _result(item, result, rules, ignored):
         unsure = unsure or place.pop("uncertain")
     detail, unsure_detail = None, False
     if place is None:
-        detail, unsure_detail = _detail(item, result, message)
+        detail, unsure_detail = _detail(result)
     return {
         "source_id": None,
         "rule": rule,

@@ -88,6 +88,7 @@ class Lost(Store):
             whole = "findings-event-000001.json" in saved
             outcomes.add(whole)
             self.assertEqual("already complete" in err, whole, err)
+            self.assertEqual("findings-event-000001.json" in err, whole, err)
             self.settle(key)
             self.call(*command(key))
         self.assertEqual(outcomes, {False, True})
@@ -108,6 +109,7 @@ class Lost(Store):
                 self.assertIn(saved, (set(), files))
                 outcomes.add(bool(saved))
                 self.assertEqual("already complete" in err, bool(saved), err)
+                self.assertEqual({name for name in files if name in err}, saved)
                 self.settle(key)
             self.assertEqual(outcomes, {False, True}, files)
 
@@ -115,7 +117,10 @@ class Lost(Store):
         for stop in (2, 9, 14, 17, 26, 40):
             with self.subTest(stop=stop):
                 self.fresh()
-                self.assertIsNotNone(self.lose(stop, "rehearse"))
+                err = self.lose(stop, "rehearse")
+                made = len(self.keys())
+                told = f"{made} private record" if made else "No record was created."
+                self.assertIn(told, err)
                 for key in self.keys():
                     self.settle(key)
 
