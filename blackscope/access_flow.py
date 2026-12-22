@@ -46,6 +46,7 @@ from .crypto_flow import (
     Index,
     Join,
     Name,
+    Node,
     Return,
     Table,
     Try,
@@ -73,6 +74,7 @@ CRED = "credential"  # sent by the visitor to show who he is; nothing is checked
 REC = "record"  # out of the store
 ENV = "secret"  # a setting of the server
 ADDR = "forwarded"  # an address from a header
+DEFAULT = "default"  # how a library counts if nothing else is said
 PEER = "peer"  # the address of the connection
 SERVICE = "service"  # a client that passes the rules of the database
 NOBODY = frozenset()
@@ -95,7 +97,8 @@ USERS = re.compile(
 )
 ROLES = re.compile(
     r"(?i)(?:is_?|has_?)?(?:role|roles|admin|superuser|staff|super_?admin|permission|permissions|"
-    r"role_?\w+|scope|scopes|org_?role|user_?role|access_?level|privileges?|moderator)s?"
+    r"role_?\w+|scope|scopes|org_?role|user_?role|access_?level|privileges?|moderator|rights|"
+    r"capabilit(?:y|ies)|abilit(?:y|ies))s?"
 )
 # What may be read before a signature is checked: how to check it, and until when.
 PEEKS = frozenset("exp iss kid aud iat nbf alg header typ".split())
@@ -166,6 +169,7 @@ STRINGS = frozenset(
     "partition test match append set exists".split()
 )
 # shelf.raise_not_deletable(user), note.visible_to(user)
+CASTS = frozenset("Number parseInt String int str UUID BigInt ObjectId".split())
 RECORD_CHECKS = re.compile(
     r"(?i)(?:raise|check|ensure|assert|require|verify|is|can|has|user)_?.*|"
     r".*(?:able|allowed|visible|belongs)_?(?:to|by|for)?"
@@ -173,6 +177,11 @@ RECORD_CHECKS = re.compile(
 LIMITS = re.compile(
     r"(?i).*(?:rate_?limit|limiter|throttle|attempt|brute|lockout|too_?many|ban(?:ned)?$|blocked|failures).*"
 )
+# A plain list or map that counts visits: hits[ip] += 1
+COUNTERS = re.compile(
+    r"(?i)\w*(?:hits|buckets?|counters?|counts|visits|windows|requests)|seen|limits?"
+)
+LIBRARY_LIMIT = re.compile(r"(?i)(?:express[_-]?)?rate[_-]?limit(?:er)?")
 FORWARD = frozenset(
     "x-forwarded-for x-real-ip x-client-ip forwarded true-client-ip "
     "http_x_forwarded_for http_x_real_ip x_forwarded_for x_real_ip".split()
@@ -299,6 +308,7 @@ class Query:
     memory: bool = False
     of: object = None  # the class of the records, as a Value
     keys: frozenset = NOBODY  # fields that are looked for
+    asked: frozenset = NOBODY  # names of what the visitor sent and is looked for
 
 
 @dataclass(slots=True, eq=False)
@@ -373,6 +383,8 @@ class Seen:
         self.outside = 0  # calls of functions that the code does not show
         self.cut = False  # a call was left out because it was too deep
         self.enough = False  # around this call it is known that something may check
+        self.scopes = []  # counts that look for the user and an id together
+        self.handed = False  # the whole request goes to something that is not shown
 
     def take(self, other):
         """Add what was seen somewhere in front of this route."""
@@ -382,6 +394,8 @@ class Seen:
         self.placed |= other.placed
         self.tokens |= other.tokens
         self.addresses |= other.addresses
+        self.scopes += other.scopes
+        self.handed |= other.handed
 
     def add(self, other, copies):
         """Add what was seen in a call. copies: None, or the queries copied so far."""
@@ -505,6 +519,16 @@ def conditions(value, depth=0):
     return found
 
 
+def asked(value, depth=0):
+    """The names under which the visitor sent what is in this condition."""
+    if value.table is not None and depth < 5:
+        return NOBODY.union(*(asked(v, depth + 1) for v in value.table.values()))
+    if REQ not in value.marks or USER in value.marks or value.query is not None:
+        return NOBODY
+    name = value.path[-1] if value.path else ""
+    return frozenset((name,)) if name not in ("", "()") else NOBODY
+
+
 def fields_of(value, depth=0):
     """The names of the fields in a condition."""
     if value.table is None or depth > 4:
@@ -524,6 +548,7 @@ class Flow:
         self.project = project
         self.modules, self.busy = {}, set()
         self.fields_of = {}
+        self.reads = {}  # {function: names that are read in it}
         self.done = {}  # calls that were followed: what was seen, and the result
         self.unread = set()  # names from files that could not be read
         self.classes = {}  # classes by their names, for those that others are built on
@@ -759,6 +784,8 @@ class Flow:
             )
         if isinstance(made, Class):
             found = self.of_class(base, name)
+            if found is not None and self.is_property(found):
+                return self.enter(found, [], {}, node, name)
             if found is not None:
                 return found
         elif made is not None and hasattr(made, "exports"):
@@ -794,6 +821,18 @@ class Flow:
             path=path,
             column=column,
             text=base.text if name in STRINGS else None,
+        )
+
+    @staticmethod
+    def is_property(value):
+        """Whether reading this name already calls the function."""
+        if value.own is None or not isinstance(value.made, Function):
+            return False
+        above = (
+            value.unit.decorators.get(id(value.made), ()) if value.unit.python else ()
+        )
+        return any(
+            getattr(d, "name", "") in ("property", "cached_property") for d in above
         )
 
     def of_request(self, base, name):
@@ -936,7 +975,11 @@ class Flow:
                 kind = default.type if isinstance(default, Typed) else None
                 if unit.python:
                     kind = unit.kinds.get(id(item), {}).get(name)
-                names.known[name] = self.typed(kind, name, unit)
+                names.known[name] = (
+                    request()
+                    if name in ("request", "req") and not unit.python
+                    else self.typed(kind, name, unit)
+                )
             for part in item.body:
                 if isinstance(part, Assign) and isinstance(part.target, Attr):
                     if isinstance(part.target.base, Name) and part.target.base.name in (
@@ -1212,9 +1255,31 @@ class Flow:
         return value
 
     def _assign(self, node, names):
-        value = self.value(node.value, names)
+        if self.unused(node, names):
+            # allowed = note.owner == user, and nobody looks at allowed.
+            before = [getattr(self.seen, name) for name in FLAGS]
+            value = self.value(node.value, names)
+            for name, known in zip(FLAGS, before, strict=True):
+                setattr(self.seen, name, known)
+        else:
+            value = self.value(node.value, names)
         self.store(node.target, value, names, node)
         return value
+
+    def unused(self, node, names):
+        """Whether a comparison is kept under a name that the function never reads."""
+        if (
+            not isinstance(node.value, Compare)
+            or not isinstance(node.target, Name)
+            or not self.seen.calls
+            or not node.declares
+            and names.find(node.target.name) is not None
+        ):
+            return False
+        function = self.seen.calls[-1][0]
+        if id(function) not in self.reads:
+            self.reads[id(function)] = names_read(function)
+        return node.target.name not in self.reads[id(function)]
 
     def store(self, target, value, names, node):
         if isinstance(target, Assign):  # {name = default}
@@ -1314,6 +1379,10 @@ class Flow:
             )
         if self.limited(name, base, everyone, node):
             return EMPTY
+        if LIBRARY_LIMIT.fullmatch(name) and "express-rate-limit" in target.path:
+            if not args or "keyGenerator" not in (args[0].table or {}):
+                # Without a function for the key it counts by the address.
+                self.seen.addresses.setdefault(self.place(node), DEFAULT)
         if name in FILES or name in RUNS:
             self.outside_store(target, name, everyone, node)
         if name == "get" and base is not None and base.kind == "token" and base.given:
@@ -1345,6 +1414,11 @@ class Flow:
         found = self.token(target, name, args, named, node, known)
         if found is not None:
             return found
+        if REQ in around and base.query is None and name in ("get", "pop", "getlist"):
+            if args and args[0].text and base.kind is None:
+                return Value(marks=around, path=(*base.path, args[0].text)[-MAX_PATH:])
+        if name in CASTS and base is None and len(args) == 1 and REQ in args[0].marks:
+            return replace(args[0], table=None, text=None)
         if base is not None and base.kind == "request":
             return self.of_call(base, name, target, args, node)
         if base is not None and base.kind == "session":
@@ -1403,6 +1477,7 @@ class Flow:
                 return Value(marks=user, path=(*target.path, "()")[-MAX_PATH:])
             self.seen.unsure = True
         if any(v.kind == "request" for v in everyone):
+            self.seen.handed |= name not in STRINGS
             # A library reads something from the request, such as a cookie.
             if re.search("(?i)cookie|token|header|bearer", name):
                 return Value(marks=frozenset((CRED,)), path=target.path)
@@ -1485,6 +1560,8 @@ class Flow:
     def of_call(self, base, name, target, args, node):
         """A method of the request, such as c.get("user") or req.header("x")."""
         text = args[0].text if args else None
+        if name in ("switchToHttp", "getRequest"):
+            return base  # the ExecutionContext of NestJS
         if name in ("get", "header") and text:
             if text.lower() in FORWARD:
                 return Value(marks=frozenset((ADDR,)), path=target.path)
@@ -1620,7 +1697,8 @@ class Flow:
         parts = [name, *(base.path if base is not None else ())]
         if base is not None and base.query is not None:
             parts.append(base.query.model)
-        if any(LIMITS.fullmatch(part) for part in parts if part):
+        counts = base is not None and any(map(COUNTERS.fullmatch, base.path[-2:]))
+        if counts or any(LIMITS.fullmatch(part) for part in parts if part):
             word = FORWARDED if ADDR in known else SHARED
             self.seen.addresses.setdefault(self.place(node), word)
         return False
@@ -1788,7 +1866,11 @@ class Flow:
                     "Depends",
                     "Security",
                 ):
-                    return self.value(item, self.module(unit))
+                    before, self.unit = self.unit, unit
+                    try:
+                        return self.value(item, self.module(unit))
+                    finally:
+                        self.unit = before
                 if isinstance(item, Call) and getattr(item.func, "name", "") in (
                     "Header",
                     "Cookie",
@@ -1981,8 +2063,17 @@ class Flow:
         if name in LOOSE and not looks or not (spelled or made):
             return None
         if name in COUNTS:
-            looked = frozenset().union(*map(everything, [*args, *named.values()]))
-            return self.counted(looked)
+            values = [*args, *named.values()]
+            looked = frozenset().union(*map(everything, values))
+            return self.counted(
+                Query(
+                    model(spelled),
+                    self.place(node),
+                    marks=looked,
+                    keys=NOBODY.union(*map(fields_of, values)),
+                    asked=NOBODY.union(*map(asked, values)),
+                )
+            )
         if any(
             p
             in (
@@ -2042,18 +2133,25 @@ class Flow:
             if isinstance(value.made, Function):
                 continue
             query.keys |= fields_of(value)
+            query.asked |= asked(value)
             query.marks |= everything(value)
             query.by_request |= by_request(value, key)
         query.keys |= frozenset(named)
         for name, value in named.items():
+            query.asked |= asked(value)
             query.marks |= everything(value)
             query.by_request |= by_request(value, name)
 
-    def counted(self, looked):
+    def counted(self, query):
         """How many records there are with this id that belong to this user."""
-        if {USER, REQ} <= looked:
-            self.seen.owner = True
-        return Value(marks=looked & {USER, REQ})
+        if {USER, REQ} <= query.marks:
+            self.seen.scopes.append(query)
+        if USER in query.marks:
+            # Seat.objects.filter(person=user, role__in=roles).exists()
+            self.seen.role |= any(
+                ROLES.fullmatch(key.split("__")[0]) for key in query.keys
+            )
+        return Value(marks=query.marks & {USER, REQ})
 
     def note(self, query):
         if query.model.rpartition("_")[2] in ("form", "serializer", "validator"):
@@ -2070,11 +2168,21 @@ class Flow:
             and not isinstance(node.func, Name)
         ):
             # Only how many there are. That can still be a check of the owner.
+            spelled = query.model
             if query.kind is not None and isinstance(node.func.base, Call):
                 query.model = ""
             if query.kind is None or not query.model:
-                looked = frozenset().union(*map(everything, [*args, *named.values()]))
-                return self.counted(marks(base) | looked)
+                values = [*args, *named.values()]
+                looked = frozenset().union(*map(everything, values))
+                return self.counted(
+                    replace(
+                        query,
+                        model=spelled,
+                        marks=query.marks | marks(base) | looked,
+                        keys=query.keys.union(named, *map(fields_of, values)),
+                        asked=query.asked.union(*map(asked, values)),
+                    )
+                )
         if base.kind == "sql":
             if args and name in QUERIES:
                 # prepare("... WHERE id = ? AND owner_id = ?").get(id, user)
@@ -2210,6 +2318,35 @@ def only_on(nodes):
 def plain(made):
     """Whether a class only holds fields, such as the content of a token."""
     return not any(isinstance(node, Function) for node in made.body)
+
+
+def names_read(function):
+    """The names that a function reads, also in the functions inside it."""
+    found, waiting = set(), [*function.body]
+    while waiting:
+        node = waiting.pop()
+        if isinstance(node, Name):
+            found.add(node.name)
+        elif isinstance(node, Assign) and isinstance(node.target, Name):
+            waiting.append(node.value)
+        else:
+            waiting += parts_of(node)
+    return found
+
+
+def parts_of(node):
+    """The nodes directly below a node."""
+    for name in getattr(node, "__dataclass_fields__", ()):
+        value = getattr(node, name)
+        items = value.values() if isinstance(value, dict) else value
+        if isinstance(value, Node):
+            yield value
+        elif isinstance(value, (dict, list, tuple)):
+            for item in items:
+                if isinstance(item, Node):
+                    yield item
+                elif isinstance(item, (list, tuple)):
+                    yield from (v for v in item if isinstance(v, Node))
 
 
 def makes(function):

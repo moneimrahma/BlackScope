@@ -146,6 +146,8 @@ class Facts:
     group: str = ""
     distant: bool = False  # only a list of addresses says that a sign-in is needed
     before: tuple = ()  # names of what stands in front, to compare it with neighbours
+    partial: bool = False  # the user is looked up with an id, but not for every record
+    handed: bool = False  # the whole request goes to something that is not shown
 
 
 @dataclass(slots=True, frozen=True)
@@ -331,7 +333,7 @@ def _owner(facts, owned, many=False):
         sure = operation.model in owned or not owned and mine and not many
         yield _result(
             OWNER,
-            FOUND if sure and not admin and not facts.distant else CHECK,
+            FOUND if sure and not (admin or facts.distant or facts.partial) else CHECK,
             MEDIUM,
             facts,
             "reads-record-of-others"
@@ -363,9 +365,14 @@ def _alone(facts, near, asks):
 
 def _role(facts, near, owned):
     """near: the other routes of the group. A role that most of them need is missing."""
-    known = [other for other in near if other.signed or other.role]
+    known = [other for other in near if other.signed or other.role or other.unsure]
     asks = [other for other in known if other.role]
     around = len(asks) > 1 and 2 * len(asks) >= len(known)
+    others = {
+        o.model for f in near if not f.role for o in f.operations if o.kind != READ
+    }
+    kept = {o.model for f in asks for o in f.operations if o.kind != READ} - others
+    mixed = {o.model for f in asks if f.owner for o in f.operations}
     shared = {name for other in asks for name in other.before}
     if facts.role or facts.secret or facts.owner or is_public(facts) or facts.verified:
         return None
@@ -384,6 +391,9 @@ def _role(facts, near, owned):
         # Members may often read what only a few may change.
         reads = [f for f in near if f.method in ("GET", "PAGE")]
         around = 2 * sum(f.role for f in reads) >= max(len(reads), 2)
+    # Everything else here that changes these records needs a role.
+    if operation.kind in (UPDATE, DELETE) and operation.model in kept - mixed:
+        around |= not (operation.by_request and operation.model in owned)
     admin = "admin" in {*words(facts.pattern), *words(facts.name)}
     if not around and not (admin and (writes or private(operation.model, owned))):
         return None
@@ -399,6 +409,7 @@ def _role(facts, near, owned):
         # Adding something is often open to more people than changing it.
         FOUND
         if around
+        and not facts.unsure
         and (writes and operation.kind != CREATE or private(operation.model) == 2)
         else CHECK,
         HIGH if writes and strong.intersection(operation.model.split("_")) else MEDIUM,
@@ -446,7 +457,7 @@ def _webhook(facts):
     writes = [o for o in facts.operations if o.kind != READ]
     return _result(
         UNVERIFIED,
-        FOUND if writes else CHECK,
+        FOUND if writes and not facts.handed else CHECK,
         HIGH if writes else MEDIUM,
         facts,
         "webhook-not-verified",
