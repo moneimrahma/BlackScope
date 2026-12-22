@@ -28,6 +28,7 @@ from .weakness_units import (
     OAUTH,
     UNKNOWN,
     WITHIN,
+    WORKED_OUT,
     entry,
     more_than_dots,
     own_path,
@@ -810,8 +811,17 @@ def begins(flow, unit, site, argument, holds, depth):
         return frozenset(("begins with /",))
     if texts and not _visitors(given):
         fixed = all(re.match(r"[a-z]+://[^/]+/|/[^/]", text) for text in texts)
-        return INSIDE if fixed else NOTHING
-    return NOTHING if _visitors(given) or not given and not site.args else INSIDE
+        return _inside(flow, unit, site, depth) if fixed else NOTHING
+    if _visitors(given) or not given and not site.args:
+        return NOTHING
+    return _inside(flow, unit, site, depth)
+
+
+def _inside(flow, unit, site, depth):
+    """/files/../secret begins with /files, so a path has to be worked out before."""
+    value = _object(flow, unit, site, depth)
+    raw = any(i[1][0] == "input" and WORKED_OUT not in i[5] for i in value)
+    return INSIDE - {"path-traversal"} if raw else INSIDE
 
 
 FIRM = re.compile(r"/\^(?:https\??:|\(\?:https\??\)):?(?:\\/){2}[\w\\.-]+(?:\\/|\$)")
@@ -841,7 +851,8 @@ def settled(text):
         found |= {"ssrf", "open-redirect"}
     body, _, flags = text.rpartition("/")
     if body.startswith("/^") and "m" not in flags:
-        found |= own_path(body[2:].replace("\\/", "/"))
+        plain = re.sub(r"\\(.)", lambda m: "/" if m[1] == "/" else m[0], body[2:])
+        found |= own_path(plain)
     return frozenset(found)
 
 

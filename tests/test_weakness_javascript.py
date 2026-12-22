@@ -114,6 +114,15 @@ class Express(Flow):
             head=head,
         )
 
+    def test_beginnings_of_paths(self):
+        self.handler(
+            "const a = ROOT + '/' + req.query.a, b = path.join(ROOT, req.query.a)\n"
+            "if (!a.startsWith(ROOT) || !b.startsWith(ROOT + path.sep)) return\n"
+            "fs.readFileSync(a)\nfs.readFileSync(b)",
+            ("path-traversal", 3),
+            head="const fs = require('fs'), path = require('path'), ROOT = '/srv/files'",
+        )
+
     def test_addresses(self):
         self.handler(
             "await fetch(req.body.url)\n"
@@ -467,6 +476,9 @@ class Quiet(Flow):
             "/^\\/(?![/\\\\])/": True,
             "/^\\/(?!\\/)/": False,
             "/^\\/(?!a)/": False,
+            "/^\\/(?![\\\\/])/": True,
+            "/^\\/(?![/\\s])/": False,
+            "/^\\/(?![^/\\\\])/": False,
         }.items():
             with self.subTest(pattern):
                 self.check(
@@ -481,7 +493,7 @@ class Quiet(Flow):
                     "export async function go() {\n"
                     "  const a = await api.post('a', { json: { q: location.search } }).json()\n"
                     "  location.href = a.next\n"
-                    "  location.href = clean.sanitizeRedirect(location.hash.slice(1))\n"
+                    "  location.href = clean.sanitizeRedirect(location.hash.slice(1)) + localStorage.getItem(location.hash)\n"
                     "  location.href = clean.other(location.hash.slice(1))\n}\n"
                 )
             },

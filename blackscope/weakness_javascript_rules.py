@@ -844,6 +844,15 @@ QUOTED = Clean(frozenset(("command-injection", TEXT)))
 IS_TEXT = Clean(frozenset((TEXT,)))
 SAFE = Clean()
 CLEANERS = {
+    **{
+        f"{library}.{name}": Clean(frozenset((weakness_units.WORKED_OUT,)))
+        for library in ("path", "path.posix", "path.win32", "path/posix", "path/win32")
+        for name in ("join", "resolve", "normalize")
+    },
+    **each(
+        ("fs.realpathSync", "fs.realpath", "fs/promises.realpath"),
+        Clean(frozenset((weakness_units.WORKED_OUT,))),
+    ),
     **each(
         (
             *("Number", "parseInt", "parseFloat", "BigInt", "Boolean", "Date"),
@@ -1006,6 +1015,7 @@ DROPS = frozenset(
             "*.status",
             "*.next",
         ),
+        *("localStorage.getItem", "sessionStorage.getItem", "*.getItem"),
         *("*.findUnique", "*.findFirst", "*.findMany", "*.findOne", "*.findById"),
         *("*.findUniqueOrThrow", "*.findFirstOrThrow", "*.create", "*.createMany"),
         *("*.update", "*.updateMany", "*.upsert", "*.delete", "*.deleteMany", "*.save"),

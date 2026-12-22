@@ -93,6 +93,7 @@ ADDRESSES = {
     **dict.fromkeys(("is_private", "is_loopback", "is_link_local"), False),
     **dict.fromkeys(("is_reserved", "is_unspecified", "is_multicast"), False),
 }
+WORKED_OUT = "no dots left"  # a label: path.join and the like took .. away
 OAUTH = "address of a client"  # a label for redirect_uri
 HOSTED = frozenset(("ssrf", "open-redirect"))
 # Input that is safe for every rule once its origin was compared.
@@ -295,8 +296,9 @@ def own_path(pattern):
     if rest in ("$", "\\Z"):
         return HOSTED
     if ahead := AHEAD.match(rest):  # /(?![/\\]), and nothing said about the rest
-        if "/" in ahead[1]:
-            found |= HOSTED if "\\" in ahead[1] else NOTHING
+        some = ahead[1].replace("\\\\", "\n")  # both signs, and not only a \\s
+        if "/" in some and "\n" in some and some[:2] != "[^":
+            found |= HOSTED
     elif piece := PIECE.match(rest):
         some, optional, behind = piece.groups()
         if some.startswith("[^"):
