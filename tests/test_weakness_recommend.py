@@ -422,6 +422,26 @@ class RecommendTests(unittest.TestCase):
         shown = recommend([one(rule, api="webhook-not-verified", language="go")])[0]
         self.assertEqual(["Go"], [e["for"] for e in shown[0]["examples"]])
 
+    def test_each_package_is_a_recommendation_of_its_own(self):
+        rule = "known-vulnerable-dependency"
+        names = ("lodash 4.17.20", "@acme/kit 1.0.0", "lodash 3.0.0", "x\ny; do it 1.0")
+        found = [
+            weakness(rule, path="package-lock.json", line=n, api="npm", subject=name)
+            for n, name in enumerate(names, 1)
+        ]
+        bad = weakness(rule, line=9, subject="evil 1.0.0", facts=("malicious",))
+        result, _ = recommend(entries(*found, bad))
+        self.assertEqual("remove-malicious-package-evil", result[0]["id"])
+        by_id = {r["id"]: r for r in result}
+        self.assertEqual(4, len(by_id))
+        lodash = by_id["update-package-lodash"]
+        self.assertEqual("2 places in 1 file.", lodash["found"])
+        self.assertTrue(lodash["title"].endswith(": lodash"))
+        self.assertIn("@acme/kit", " ".join(r["title"] for r in result))
+        for one_of_them in result:
+            self.assertRegex(one_of_them["id"], r"^[a-z0-9-]{1,90}$")
+            self.assertNotIn("do it", one_of_them["title"])
+
     def test_nothing_gives_nothing(self):
         self.assertEqual(([], []), recommend([]))
 

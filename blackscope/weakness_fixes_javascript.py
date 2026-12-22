@@ -1410,7 +1410,7 @@ await saveProfile(session.user.id, checked.data);""",
     },
     "limit-uploads": {
         "multer": fix(
-            "Set limits, check the type in fileFilter and make the name yourself. Without limits Multer accepts files of any size.",
+            "Set limits, check the type in fileFilter and make the name yourself. Without limits Multer accepts files of any size. A file that is too large gives an error with the code LIMIT_FILE_SIZE. Answer it with 413.",
             """\
 const types = { 'image/png': '.png', 'image/jpeg': '.jpg' };
 const upload = multer({
