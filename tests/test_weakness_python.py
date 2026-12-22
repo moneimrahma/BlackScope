@@ -420,6 +420,9 @@ class Marked(unittest.TestCase):
     def test_answers_and_models(self):
         self.check({"web.py": WEB})
 
+    def test_what_a_dependency_gives(self):
+        self.check({"api.py": DEPENDS, "pages.py": PAGE})
+
     def test_helpers_that_fill_and_checks_that_prove_too_little(self):
         self.check({"app.py": ROUND})
 
@@ -818,9 +821,6 @@ class Limits(unittest.TestCase):
         result = scan({"app.py": f"{text}    b(){chain}\n"})
         self.assertTrue(result["complete"])
         self.assertEqual([e["line"] for e in result["entries"]], [6])
-
-    def test_what_a_dependency_gives(self):
-        self.check({"api.py": DEPENDS, "pages.py": PAGE})
 
     def test_a_file_with_the_name_of_a_library_hides_nothing(self):
         app = (
