@@ -6,6 +6,7 @@ no line of the scanned code gets into a text.
 """
 
 import re
+from hashlib import sha256
 
 from . import weakness_fixes_javascript as javascript
 from . import weakness_fixes_others as others
@@ -109,6 +110,8 @@ SAME = {
     "puppeteer": "browser.sandbox",
     "playwright": "browser.sandbox",
 }
+# The library that small apps mostly use, shown as well if the code does not name one.
+USUAL = {"verify-webhook": "stripe"}
 # What to try for a framework that is built on another one.
 BUILT_ON = {"next": "react", "nestjs": "express", "rest_framework": "django"}
 # Titles in a report. A library that is not here goes by its own name.
@@ -155,6 +158,7 @@ NAMES = {
     "maven": "Maven",
     "mongoose": "MongoDB and Mongoose",
     "multer": "Multer",
+    "mybatis": "MyBatis",
     "mysql2": "MySQL2",
     "nestjs": "NestJS",
     "next": "Next.js",
@@ -256,6 +260,7 @@ ADVISORY = {
     "advisory-low": (LOW, "The advisory rates it as low."),
 }
 MALICIOUS = "malicious"
+PACKAGE = re.compile(r"(?:@[a-z0-9._-]{1,60}/)?[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}")
 CHANGES_RIGHTS = "changes-rights"
 
 
@@ -350,11 +355,8 @@ def _count(number, word):
 
 
 def _found(entries):
-    word = (
-        "package" if entries[0]["class"] == "known-vulnerable-dependency" else "place"
-    )
     files = len({entry["path"] for entry in entries})
-    text = f"{_count(len(entries), word)} in {_count(files, 'file')}."
+    text = f"{_count(len(entries), 'place')} in {_count(files, 'file')}."
     checks = sum(entry["certainty"] == CHECK for entry in entries)
     if checks == len(entries):
         text += " Each needs an answer from you first."
@@ -368,19 +370,46 @@ def wanted(entry):
     return not entry["test_code"] or entry["class"] == "secret-in-code"
 
 
-def _one(name, entries):
+def _package(entry):
+    """The name of the package without its version, or "" for the other classes."""
+    if entry["class"] != "known-vulnerable-dependency":
+        return ""
+    return (entry["subject"] or "").rpartition(" ")[0]
+
+
+def _named(name, package):
+    """Return (ID, title) of a recommendation, for a package with its name.
+
+    The name is data of the scanned project, so only an ordinary one is shown.
+    """
+    title = ADVICE[name].title
+    if not package:
+        return name, title
+    plain = re.sub(r"[^a-z0-9]+", "-", package.lower()).strip("-")[:50]
+    if plain != package:
+        plain = f"{plain}-{sha256(package.encode()).hexdigest()[:8]}".strip("-")
+    shown = f": {package}" if PACKAGE.fullmatch(package) else ""
+    return f"{name}-{plain}", title + shown
+
+
+def _one(name, package, entries):
     text = ADVICE[name]
     rated = [severity(entry) for entry in entries]
     level, reason = min(rated, key=lambda pair: SEVERITIES.index(pair[0]))
     checks = [entry["id"] for entry in entries if entry["certainty"] == CHECK]
     chosen = dict(filter(None, (fixes(entry, name) for entry in entries)))
+    usual = USUAL.get(name)
+    for key in set(chosen) & set(TABLES):
+        if usual in TABLES[key][name]:
+            chosen[usual] = TABLES[key][name][usual]
     used = {source for one in chosen.values() for source in one.sources}
+    identity, title = _named(name, package)
     return {
-        "id": name,
+        "id": identity,
         "class": text.rule,
         "severity": level,
         "severity_reason": reason,
-        "title": text.title,
+        "title": title,
         "found": _found(entries),
         "why": text.why,
         "could": text.harm,
@@ -409,14 +438,21 @@ def _one(name, entries):
 def recommend(entries):
     """Return (recommendations, sources) for the entries of weakness_scan.
 
-    One recommendation stands for one cause, and each entry is in at most one. They are
+    One recommendation stands for one cause, for packages for one package, and each entry
+    is in at most one. They are
     sorted by severity, then those with something found before those with questions only.
+    A result without a framework gets the fix for the one that others in its file name.
     sources holds what the recommendations cite.
     """
-    groups = {name: [] for name in ADVICE}
+    groups = {}
+    frameworks = {e["path"]: e["framework"] for e in entries if e["framework"]}
     for entry in filter(wanted, entries):
-        groups[advice(entry)].append(entry)
-    result = [_one(name, found) for name, found in groups.items() if found]
+        if not entry["framework"]:
+            entry = entry | {"framework": frameworks.get(entry["path"])}
+        groups.setdefault((advice(entry), _package(entry)), []).append(entry)
+    order = list(ADVICE)
+    causes = sorted(groups, key=lambda cause: (order.index(cause[0]), cause[1]))
+    result = [_one(*cause, groups[cause]) for cause in causes]
     certain = {entry["id"] for entry in entries if entry["certainty"] == FOUND}
     result.sort(
         key=lambda one: (

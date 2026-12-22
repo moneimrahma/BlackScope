@@ -553,7 +553,7 @@ const settings = load(text);""",
             "Use JSON.parse and check the fields. Remove node-serialize and similar packages that can bring functions back to life.",
             """\
 const data = JSON.parse(text);
-if (typeof data.title !== 'string') throw new TypeError('title must be text');""",
+if (typeof data?.title !== 'string') throw new TypeError('title must be text');""",
             "mdn-json-parse",
         ),
     },
@@ -786,7 +786,7 @@ if (rows.length === 0) return res.status(404).json({ error: 'Not found' });""",
     },
     "verify-token": {
         "jsonwebtoken": fix(
-            "Replace decode with verify and name the algorithm.",
+            "Replace decode with verify and name the algorithm. A wrong token throws an error. Answer it with 401.",
             """\
 const claims = jwt.verify(token, process.env.JWT_KEY, {
   algorithms: ['HS256'],
@@ -796,7 +796,7 @@ const claims = jwt.verify(token, process.env.JWT_KEY, {
             "jsonwebtoken",
         ),
         "jose": fix(
-            "Replace decodeJwt with jwtVerify and name the algorithm. For tokens of a sign-in service, give it createRemoteJWKSet with the address of the public keys.",
+            "Replace decodeJwt with jwtVerify and name the algorithm. A wrong token throws an error. Answer it with 401. For tokens of a sign-in service, give it createRemoteJWKSet with the address of the public keys.",
             """\
 const key = new TextEncoder().encode(process.env.JWT_KEY);
 const { payload } = await jwtVerify(token, key, {
@@ -822,7 +822,7 @@ const userId = data?.claims?.sub;""",
             "supabase-server",
         ),
         "javascript": fix(
-            "Use a library that verifies, such as jose, and name the algorithm. Splitting the token and reading its middle part checks nothing.",
+            "Use a library that verifies, such as jose, and name the algorithm. Splitting the token and reading its middle part checks nothing. A wrong token throws an error. Answer it with 401.",
             """\
 import { jwtVerify } from 'jose';
 
@@ -1410,7 +1410,7 @@ await saveProfile(session.user.id, checked.data);""",
     },
     "limit-uploads": {
         "multer": fix(
-            "Set limits, check the type in fileFilter and make the name yourself. Without limits Multer accepts files of any size.",
+            "Set limits, check the type in fileFilter and make the name yourself. Without limits Multer accepts files of any size. A file that is too large gives an error with the code LIMIT_FILE_SIZE. Answer it with 413.",
             """\
 const types = { 'image/png': '.png', 'image/jpeg': '.jpg' };
 const upload = multer({

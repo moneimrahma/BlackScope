@@ -159,6 +159,7 @@ ADVICE = {
         "Write down which values of the command come from outside, and which values are really needed.",
         (
             "An input that begins with a hyphen can still be read as an option. Put -- before it if the program knows that sign, or refuse such input.",
+            "A value can also mean something else to the program, such as an address in place of a version. Check that it has the form you expect.",
             "Run the server with an account that has few rights.",
             LOGS,
         ),
@@ -292,6 +293,7 @@ ADVICE = {
         "Compare the host with a fixed list in the code, allow only https, and refuse redirects, because a redirect leads to an unchecked address. If visitors must be able to name any address, for example for webhooks, a check of the name is not enough: resolve the name, refuse every address that is not public, connect to exactly the address you checked, and block internal addresses for this program in the network as well.",
         "Write down which hosts this place really has to reach. Often it is one, and then only a part of the path needs to come from the visitor.",
         (
+            "If only a part of the host name comes from the visitor, such as a region or a customer, take it from a fixed list too.",
             "If your cloud provider offers it, require a session token for its metadata service.",
             "Set a time limit and a size limit for the answer.",
             LOGS,
@@ -409,6 +411,7 @@ ADVICE = {
         (
             "Do the same for every action on this kind of record: read, change, delete, export and file download.",
             "For teams, compare the membership from the database in place of the single owner.",
+            "If only admins may use a route, the missing check is that of the role, not of the owner.",
             LOGS,
         ),
         "Make two test users. Create a record with the first. Ask for it, change it and delete it with the second: each must answer 404, and the record must be unchanged. Then do the same with the first user: it must work. "
@@ -542,7 +545,10 @@ ADVICE = {
         "If a signed-in person opens a page of a stranger, that page could read their data from your app and act for them.",
         "Name the exact addresses of your own front ends. If the page and the server have the same address, remove these settings completely.",
         "List the sites that really need to call this server with a session.",
-        ("Addresses for development belong in the settings for development only.",),
+        (
+            "Addresses for development belong in the settings for development only.",
+            "Websockets do not follow these rules. Compare the header Origin yourself when one is opened.",
+        ),
         "Send a request with the header Origin: https://other.example. The answer must not have Access-Control-Allow-Origin with that address. Then use your own front end: it must work.",
         (
             "Do not send back whatever Origin the request had.",
@@ -800,6 +806,7 @@ ADVICE = {
         "Find out what is really in front of the app: nothing, one proxy or a hosting service. Look up which header it sets and whether it removes the one from the visitor.",
         (
             "Nobody may reach the app around the proxy, or the header can be written again.",
+            "Do not leave out the sign-in for requests from the same machine. Behind a proxy there, every visitor looks like that.",
             "Count in a shared store such as Redis if the app runs more than once.",
         ),
         "On the real setup, send more wrong sign-ins than allowed, each with another X-Forwarded-For header: the limit must still stop you. Then check from a second connection that others can still sign in. "
@@ -915,11 +922,11 @@ ADVICE = {
         (1395,),
         MEDIUM,
         "Nobody checked whether your app uses the weak part.",
-        "Update packages with a published advisory",
+        "Update a package with a published advisory",
         "The app uses a version of a package in which a weakness was found and published.",
         "Because the weakness is public, strangers know where to look. Whether your app is open to it depends on how it uses the package.",
-        "Go to the lowest version that is outside the affected range. If another package brings it in, update that one first.",
-        "Read the advisory of the first package and check whether your app uses the part it describes. Do those first.",
+        "Go to the lowest repaired version, which the note at each place names. If another package brings it in, update that one first.",
+        "Read the advisory and check whether your app uses the part it describes. If it does, do this before other updates.",
         (
             "A new main version can change how the package works. Read its notes and make that a step of its own.",
             "Commit the lock file, and let the server install exactly from it.",
