@@ -5,10 +5,12 @@ says for each package whether only development needs it, if the files show that.
 """
 
 import json
+import posixpath
 import re
 import tomllib
 from dataclasses import dataclass, field
 
+from .crypto_settings_manifests import MAX_DEPTH, XML
 from .dependency_versions import order
 
 NPM, PYPI, GO, MAVEN = "npm", "PyPI", "Go", "Maven"
@@ -16,6 +18,9 @@ BROKEN = "broken-syntax"
 NESTED = "nested-too-deeply"
 UNSUPPORTED = "unsupported-lock-file"
 MAX_PACKAGES = 50_000
+# Values in one pom.xml, and names looked up in all of them together.
+MAX_POM = 100_000
+MAX_LOOKED_UP = 5_000_000
 NPM_NAME = re.compile(r"(?:@[A-Za-z0-9._~-]{1,100}/)?[A-Za-z0-9._~-]{1,214}")
 PYTHON_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,200}[A-Za-z0-9])?")
 GO_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._~/-]{0,300}")
@@ -925,15 +930,182 @@ def pyproject(text):
     return asked
 
 
-XML_ASKS = re.compile(r"<dependency>")
 GRADLE_ASKS = re.compile(
     r"^[ \t]*+(?:\w*[iI]mplementation|\w*[aA]pi|compile|runtime|\w*[oO]nly)\b[ (]",
     re.MULTILINE,
 )
 
 
+@dataclass(slots=True)
+class Pom(Asked):
+    """What one pom.xml says itself. Its parents may add to it, see maven_project."""
+
+    # groupId, artifactId and version, of the file and of its parent.
+    own: dict = field(default_factory=dict)
+    parent: dict = field(default_factory=dict)
+    properties: dict = field(default_factory=dict)
+    # (groupId, artifactId, type, classifier): the entry in dependencyManagement
+    managed: dict = field(default_factory=dict)
+    # The entries themselves, with their line, and whether only the build has them.
+    needed: list = field(default_factory=list)
+
+
+def _pom_key(entry):
+    kind, classifier = entry.get("type") or "jar", entry.get("classifier", "")
+    return entry.get("groupId"), entry.get("artifactId"), kind, classifier
+
+
 def pom_xml(text):
-    return Asked({("", "")} if XML_ASKS.search(text) else set())
+    """No entity is ever expanded, and nothing is fetched."""
+    pom, position, lines, count = Pom(), 0, _Lines(text), 0
+    above, starts, entry = [], [], {}
+    while match := XML.search(text, position):
+        position = match.end()
+        if match["name"] is None:
+            end = "-->" if match["comment"] is not None else "]]>"
+            position = text.find(end, position) + len(end)
+            if position < len(end):
+                raise Broken
+            continue
+        name = match["name"]
+        if not match["end"]:
+            if name == "dependency":
+                entry = {"line": lines.at(match.start())}
+            if match["rest"].endswith("/"):
+                if above == ["project", "parent"]:
+                    pom.parent[name] = ""
+                continue
+            above.append(name)
+            starts.append(position)
+            if len(above) > MAX_DEPTH:
+                raise RecursionError
+            continue
+        if not above or above.pop() != name:
+            raise Broken
+        start = starts.pop()
+        value = (
+            text[start : match.start()].strip() if match.start() - start < 300 else ""
+        )
+        if above == ["project", "parent"]:
+            pom.parent[name] = value
+        elif above == ["project", "properties"]:
+            pom.properties[name] = value
+        elif above == ["project"] and name in ("groupId", "artifactId", "version"):
+            pom.own[name] = value
+        elif above[-1:] == ["dependency"]:
+            entry[name] = value
+        elif above == ["project", "dependencyManagement", "dependencies"]:
+            pom.managed.setdefault(_pom_key(entry), entry)
+        elif name == "dependency" and "dependencyManagement" not in above:
+            pom.needed.append((entry, "plugin" in above))
+        else:
+            continue
+        count += 1
+        if count > MAX_POM:
+            raise MemoryError
+    if above:
+        raise Broken
+    if pom.needed:
+        pom.live.add(("", ""))
+    return pom
+
+
+POM_VALUE = re.compile(r"\$\{([^${}]{1,200})\}")
+POM_OWN = re.compile(r"(?:project\.|pom\.)?(parent\.)?(groupId|artifactId|version)")
+# Maven asks the repository for these, and they are another version every time.
+MOVING = re.compile(r"LATEST|RELEASE|.*-SNAPSHOT", re.IGNORECASE)
+
+
+class _Poms:
+    """All pom.xml files of a project together."""
+
+    def __init__(self, poms):
+        self.poms, self.left = poms, MAX_LOOKED_UP
+
+    def chain(self, path):
+        """The file and its parents that stand in the project, the nearest first."""
+        chain, seen = [], set()
+        while path in self.poms and path not in seen and len(chain) < 20:
+            pom = self.poms[path]
+            if chain and chain[-1].parent.get("artifactId") != pom.own.get(
+                "artifactId"
+            ):
+                break
+            chain.append(pom)
+            seen.add(path)
+            place = pom.parent.get("relativePath", "../pom.xml") if pom.parent else ""
+            if not place:
+                break
+            path = posixpath.normpath(posixpath.join(posixpath.dirname(path), place))
+            if path not in self.poms:
+                path = posixpath.join(path, "pom.xml")
+        return chain
+
+    def value(self, name, chain):
+        """What ${name} stands for, or None. The nearest file decides."""
+        self.left -= len(chain)
+        if self.left < 0:
+            raise MemoryError
+        for pom in chain:
+            if name in pom.properties:
+                return pom.properties[name]
+        if found := POM_OWN.fullmatch(name):
+            own = {} if found[1] else chain[0].own
+            return own.get(found[2]) or chain[0].parent.get(found[2])
+        return None
+
+    def filled(self, text, chain):
+        """The text with the values of its ${names}, or "" if one is not known."""
+        for _ in range(10):
+            if "${" not in text:
+                return text
+            values = [self.value(name, chain) for name in POM_VALUE.findall(text)]
+            if not values or None in values or len(text) > 300:
+                break
+            values = iter(values)
+            text = POM_VALUE.sub(lambda match: next(values), text)
+        return ""
+
+    def lock(self, chain, own):
+        found = _Found(MAVEN)
+        for entry, build in chain[0].needed:
+            key = _pom_key(entry)
+            managed = next((p.managed[key] for p in chain if key in p.managed), {})
+            entry = entry if build else {**managed, **entry}
+            group, name, version = (
+                self.filled(entry.get(part, ""), chain)
+                for part in ("groupId", "artifactId", "version")
+            )
+            if (group, name) in own or MOVING.fullmatch(version):
+                continue
+            if NAMES[MAVEN].fullmatch(f"{group}:{name}") and VERSION.fullmatch(version):
+                found.add(
+                    f"{group}:{name}",
+                    version,
+                    entry["line"],
+                    development=build or entry.get("scope") == "test",
+                    direct=True,
+                    foreign=entry.get("scope") == "system",
+                )
+        return found.lock
+
+
+def maven_project(poms):
+    """{path: Lock} with the versions that the files name for what they ask for.
+
+    Maven takes exactly these. What those packages bring along stands in no file. The Lock
+    is None if the names in a file refer to each other too often.
+    """
+    project, result, own = _Poms(poms), {}, set()
+    for pom in poms.values():
+        group = pom.own.get("groupId") or pom.parent.get("groupId")
+        own.add((group, pom.own.get("artifactId")))
+    for path in sorted(poms, key=lambda path: (len(poms[path].needed), path)):
+        try:
+            result[path] = project.lock(project.chain(path), own)
+        except MemoryError:
+            result[path] = None
+    return result
 
 
 def gradle(text):
@@ -1027,7 +1199,7 @@ def read(path, text):
         try:
             return MANIFESTS[name](text)
         except (Broken, RecursionError):
-            return Asked()
+            return Asked({("", "")} if "<dependency>" in text else set())
     chosen = reader(path)
     try:
         lock = chosen(text)

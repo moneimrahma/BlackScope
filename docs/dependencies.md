@@ -34,12 +34,18 @@ file is listed as not compared and the scan as not complete.
 | npm | `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock` (both forms), `bun.lock` |
 | PyPI | `uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile.lock`, `pylock.toml`, and lines with `==` in requirements files |
 | Go | `go.mod`, and `go.sum` for projects before Go 1.17 |
-| Maven | `gradle.lockfile`, and `lockfile.json` of the Maven Lockfile plugin |
+| Maven | `gradle.lockfile`, and `lockfile.json` of the Maven Lockfile plugin. Without that, the versions that `pom.xml` names itself |
 
 A manifest that asks for packages without a lock file, a damaged lock file and the binary
 `bun.lockb` are listed as not fully read. `bun install --save-text-lockfile` writes a
 readable one. So is a lock file beyond the limits: 500,000 packages for the whole project,
 and five million version ranges for each index. Small files are compared first.
+
+From `pom.xml`, BlackScope takes a version that stands at the dependency, in a property
+or in `dependencyManagement`, in the same file or in a parent `pom.xml` of the project.
+Versions from a parent or a list outside the project, ranges and everything that those
+packages bring along are not known, so the file is still listed as not fully read.
+Properties that only a profile sets are not used.
 
 ## What a result means
 

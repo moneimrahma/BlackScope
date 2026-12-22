@@ -105,6 +105,7 @@ TOOLS = {
     "gradle.lockfile": "gradle",
     "buildscript-gradle.lockfile": "gradle",
     "lockfile.json": "maven",
+    "pom.xml": "maven",
 }
 # npm puts this empty package in the place of a malicious one that it removed.
 HOLDING = re.compile(r"0\.0\.1-security(?:\.[0-9]+)?")
@@ -383,9 +384,15 @@ def _compared(path, lock, known):
 def connect(project):
     facts = project.facts(NAME)
     files = {path: held for path, held in facts.items() if isinstance(held, Held)}
-    for path in _without_lock(facts, files):
-        project.partial(path, NO_LOCK)
+    missing = {*_without_lock(facts, files)}
     manifests = _manifests(facts, files)
+    for path, lock in locks.maven_project(
+        {path: fact for path, fact in facts.items() if isinstance(fact, locks.Pom)}
+    ).items():
+        if lock is None:
+            project.partial(path, COMPLEX)
+        elif path in missing and lock.packages:
+            files[path] = _held(lock)
     files = _few(project, files)
     known = _advisories(files)
     for path, held in files.items():
@@ -404,3 +411,6 @@ def connect(project):
             yield from _compared(path, lock, known)
         except TooMuch:
             project.partial(path, COMPLEX)
+    # The first reason counts, so one that says more came before.
+    for path in sorted(missing):
+        project.partial(path, NO_LOCK)
