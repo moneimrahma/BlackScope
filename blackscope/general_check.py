@@ -194,8 +194,7 @@ def _read(path):
 def _relative(path, root):
     if not path.startswith(root + "/"):
         raise ValueError
-    name = shown(path[len(root) + 1 :])
-    return name if len(name) <= LONGEST else name[:LONGEST] + "..."
+    return shown(path[len(root) + 1 :])
 
 
 def _rule(rule):
@@ -217,6 +216,9 @@ def _results(run, root):
     for entry in run["results"]:
         (place,) = entry["locations"]
         place = place["physicalLocation"]
+        path = _relative(place["artifactLocation"]["uri"], root)
+        if len(path) > LONGEST:
+            path = path[:LONGEST] + "..."
         line, column = (place["region"][n] for n in ("startLine", "startColumn"))
         if type(line) is not int or type(column) is not int:
             raise TypeError
@@ -224,7 +226,7 @@ def _results(run, root):
             {
                 "rule": entry["ruleId"],
                 "level": entry.get("level"),
-                "path": _relative(place["artifactLocation"]["uri"], root),
+                "path": path,
                 "line": max(1, line),
                 "column": max(1, column),
                 "marked": bool(entry.get("suppressions")),

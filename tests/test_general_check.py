@@ -375,9 +375,12 @@ class Results(Scanner):
                 *(self.result(line=n + 1, rule="wide") for n in range(1500)),
             ],
             [self.rule(), self.rule("wide", text="\u00e9" * 5000)],
-            ("app.py", long),
+            ("app.py", long, long + "x"),
+            skipped=((long, general.BROKEN), (long + "x", "exceeded_size_limit")),
         )
-        sarif = self.run_check()[0]["sarif"]
+        result, _ = self.run_check()
+        self.assertEqual(result["files"], {"read": 2, "partly_read": 1, "not_read": 1})
+        sarif = result["sarif"]
         found = findings_import.read(sarif)["findings"]
         wide = [f for f in found if f["rule"] == "wide"]
         self.assertEqual({len(f["remediation"]) for f in wide}, {general.SHORT})
