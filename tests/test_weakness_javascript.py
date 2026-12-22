@@ -500,6 +500,7 @@ class Quiet(Flow):
                 )
             },
             ("path-traversal", "app.ts", 7),
+            ("unsafe-upload", "app.ts", 7),
         )
 
     def test_whole_lists(self):
