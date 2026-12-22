@@ -4,6 +4,7 @@ It keeps the text of code files packed, and reads those again that belong to a r
 """
 
 from . import access, access_routes, weakness_code
+from .crypto_analysis import COMPLEX
 from .weakness import CHECK, RULES, Route, Step, Weakness
 
 NAME = "access"
@@ -22,6 +23,15 @@ WHAT = {
     "token-algorithm-none": "Tokens without a signature are accepted, because the algorithm none is allowed.",
     "address-forwarded": "A limit counts by an address from a header, which a visitor may be able to set.",
     "address-shared": "A limit counts by the address of the connection. Behind a proxy that is the same for everybody.",
+}
+
+
+CWE = {
+    access.ROLE: 862,
+    "webhook-not-verified": 345,
+    "token-not-verified": 347,
+    "token-check-switched-off": 347,
+    "token-algorithm-none": 347,
 }
 
 
@@ -48,6 +58,8 @@ def _app(project):
 
 def connect(project):
     app = _app(project)
+    for path in sorted(app.partly):
+        project.partial(path, COMPLEX)
     names = {facts.place: facts.name for facts in app.found}
     for result in app.judge(app.found):
         if result.rule not in RULES:
@@ -57,6 +69,8 @@ def connect(project):
             facts.append("needs-sign-in")
         if result.reason.startswith("reads-"):
             facts.append("read-only")
+        if result.rule == access.ROLE and result.severity == access.HIGH:
+            facts.append("changes-rights")
         start = result.steps[0][0] if result.steps else result.place
         yield Weakness(
             result.rule,
@@ -64,12 +78,15 @@ def connect(project):
             result.place.line,
             result.certainty,
             WHAT[result.reason],
-            api=result.reason,
+            api=app.library(result) + result.reason,
             column=result.place.column,
             steps=tuple(Step(p.path, p.line, text) for p, text in result.steps),
             question=result.question if result.certainty == CHECK else None,
             framework=result.framework or None,
             facts=tuple(facts),
+            cwe=CWE.get(
+                result.rule if result.rule != access.UNVERIFIED else result.reason
+            ),
             key=f"{result.method} {names.get(start, '')}",
         )
 

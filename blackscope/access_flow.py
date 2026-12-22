@@ -58,6 +58,7 @@ ENDS = re.compile(
 MAX_CALLS = 9  # functions inside each other
 MAX_STEPS = 60_000  # nodes for one route
 MAX_PATH = 8
+MAX_NAME = 80  # letters of a name that are looked at
 MAX_HOPS = 12  # files that pass a name on
 
 # Marks of a value.
@@ -103,6 +104,9 @@ AUTH = re.compile(
 )
 DB_SESSION = re.compile(
     r"(?i)(?:get|make|create|use|with|start)?_?(?:db|async|sync|sql|database)?_?session(?:_?(?:maker|local|factory))?|start_?session|session"
+)
+SIGNATURE = re.compile(
+    r"(?i)(?:verify|check|valid|assert|ensure|require|with).*(?:signature|qstash|webhook|hmac).*"
 )
 NO_CHECK = re.compile(
     r"(?i)(?:.*(?:csrf|xsrf|frame_?guard|throttl|rate_?limit|captcha|turnstile|_?schema|_?input|_?dto).*|"
@@ -599,7 +603,7 @@ class Flow:
                 return self.named(other, name)
         if name in ("this", "self") and names.own:
             return names.own
-        return Value(path=(name,))
+        return Value(path=(name[:MAX_NAME],))
 
     def _attr(self, node, names):
         return self.attribute(self.value(node.base, names), node.name, node)
@@ -608,6 +612,7 @@ class Flow:
         """base.name, for every kind of base."""
         if name is None:
             return EMPTY
+        name = name[:MAX_NAME]
         made = base.made
         if base.table is not None and name in base.table:
             return base.table[name]
@@ -712,7 +717,14 @@ class Flow:
                     )
             fields = self.fields(node, unit)
             if name in fields:
-                return fields[name]
+                found = fields[name]
+                if isinstance(found.made, Function) and base.kind == "object":
+                    # show = async (req) => ... keeps the object it was made in.
+                    return replace(found, own=base)
+                if base.kind == "object" and found.made is None:
+                    # What went into the object comes out of its fields.
+                    return replace(found, marks=found.marks | base.marks)
+                return found
             parent = self.parent(node, unit)
             if (
                 parent is None
@@ -1112,6 +1124,7 @@ class Flow:
             if name in ("()", "default") and isinstance(func, Name):
                 name = func.name
         args = self.many(node.args, names)
+        name = (name or "")[:MAX_NAME]
         named = {key: self.value(item, names) for key, item in node.named.items()}
         return self.apply(target, base, name or "", args, named, node, names)
 
@@ -1127,13 +1140,16 @@ class Flow:
             return self.dependency(everyone[0] if everyone else EMPTY, node)
         if isinstance(made, Function):
             return self.enter(target, args, named, node, name)
+        if name == "bind" and base is not None and isinstance(base.made, Function):
+            return base
         if isinstance(made, Class) and target.kind != "object":
             return Value(
                 made=made,
                 unit=target.unit,
                 kind="object",
                 path=target.path,
-                marks=frozenset().union(*map(marks, everyone)) - {USER, CRED}
+                marks=frozenset().union(*map(marks, everyone))
+                - (NOBODY if plain(made) else {USER, CRED})
                 if everyone
                 else NOBODY,
                 query=Query(model(made.name or ""), self.place(node), CREATE)
@@ -1207,6 +1223,12 @@ class Flow:
             and not re.fullmatch("(?i).*(cookie|header|next|redirect|response).*", name)
         ):
             # Somebody else gets what shows who the visitor is, and may check it.
+            if re.fullmatch(
+                "(?i).*(?:user|session|token|auth|decode|decrypt|unseal|verify).*", name
+            ):
+                user = frozenset((USER,))
+                self.seen.identified = True
+                return Value(marks=user, path=(*target.path, "()")[-MAX_PATH:])
             self.seen.unsure = True
         if any(v.kind == "request" for v in everyone):
             # A library reads something from the request, such as a cookie.
@@ -1359,7 +1381,13 @@ class Flow:
             "get_unverified_claims",
         ) or (lower == "decode" and not target.unit and not self.unit.python):
             word = UNSIGNED
-        elif lower in ("decode", "verify", "jwtverify", "decode_complete"):
+        elif lower in (
+            "decode",
+            "verify",
+            "verifyasync",
+            "jwtverify",
+            "decode_complete",
+        ):
             for value in options:
                 checks = value.table.get("verify_signature")
                 if checks is not None and checks.kind == "false":
@@ -1439,6 +1467,11 @@ class Flow:
         result = merged(results)
         if maker and result is EMPTY:
             result = names.known["this"]
+        if SIGNATURE.fullmatch(name or "") and (
+            before[0] != after[0] or after[2] > before[2]
+        ):
+            # Another server signed this request. No visitor is signed in by that.
+            seen.verified = seen.secret = True
         checks = (
             name
             and AUTH.fullmatch(name)
@@ -1596,7 +1629,7 @@ class Flow:
             self.filter(query, args[1:], {}, "id")
             self.note(query)
             return Value(query=query)
-        if name == "knex" or path[-1:] == ["knex"]:
+        if name == "knex" or "knex" in target.path and base is None:
             if first.text and re.fullmatch(r"[\w. ]+", first.text):
                 return Value(
                     query=Query(model(first.text.split()[0]), self.place(node))
@@ -1638,11 +1671,18 @@ class Flow:
 
     def sql(self, found, first, everyone, target, node):
         kind = SQL_KINDS[found[1].lower()]
-        known = frozenset().union(*map(everything, everyone))
         query = Query(model(found[2]), self.place(node), kind)
-        tail = WHERE.search(first.text)
+        self.looks_for(query, first.text, everyone)
+        self.note(query)
+        return Value(query=query, path=(found[2],), kind="sql", text=first.text)
+
+    @staticmethod
+    def looks_for(query, text, everyone):
+        """The values that an SQL command looks for."""
+        known = frozenset().union(*map(everything, everyone))
+        tail = WHERE.search(text)
         if tail:
-            columns = COLUMN.findall(tail[1])
+            columns = COLUMN.findall(tail[1][:1000])
             query.by_request = REQ in known and any(IDS.fullmatch(c) for c in columns)
             tied = [c for c in columns if OWNERS.fullmatch(c)]
             query.marks = known
@@ -1651,8 +1691,6 @@ class Flow:
                     USER,
                     CRED,
                 }  # the user is only written, not looked for
-        self.note(query)
-        return Value(query=query, path=(found[2],))
 
     def on_model(self, base, path, name, args, named, node):
         """prisma.note.findMany(...), Note.findById(...), noteRepository.save(...)"""
@@ -1741,11 +1779,18 @@ class Flow:
     def step(self, base, name, args, named, node):
         """The next call on a query that is being put together."""
         query = base.query
+        if base.kind == "sql":
+            if args and name in QUERIES:
+                # prepare("... WHERE id = ? AND owner_id = ?").get(id, user)
+                self.looks_for(query, base.text, [*args, *named.values()])
+            return base
         if query.kind is None:
             # The same start can be used by many queries.
             query = replace(query, place=self.place(node))
             query.governed = query.governed or base.kind == "user-client"
         kind = CHAIN.get(name)
+        if kind is None and name in ("where", "filter_by", "filter"):
+            kind = READ  # until a later call says something else
         if kind and (
             query.kind is None
             or query.kind == READ
@@ -1853,6 +1898,11 @@ def only_on(nodes):
         and getattr(node.func, "name", "") == "next"
         and not node.args
     )
+
+
+def plain(made):
+    """Whether a class only holds fields, such as the content of a token."""
+    return not any(isinstance(node, Function) for node in made.body)
 
 
 def makes(function):

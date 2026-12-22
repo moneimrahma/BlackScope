@@ -425,6 +425,9 @@ def judge(routes, owned=(), has_sign_in=None):
                 if result.certainty == CHECK and result.method == "PAGE":
                     # Many pages that share one helper are one question.
                     key = result.rule, result.steps[-1][0]
+                if result.rule == SIGN_IN and not has_sign_in:
+                    # Without any sign-in the app is one question, not one a route.
+                    key = result.rule, None
                 known = found.get(key)
                 if known is None or (known.certainty, result.certainty) == (
                     CHECK,

@@ -17,6 +17,7 @@ from .access import (
     READ,
     SHARED,
     UNSIGNED,
+    UNVERIFIED,
     UPDATE,
     Facts,
     Operation,
@@ -29,6 +30,7 @@ from .access_flow import (
     CRED,
     EMPTY,
     FLAGS,
+    MAX_NAME,
     NO_CHECK,
     REQ,
     USER,
@@ -82,6 +84,9 @@ HARMLESS = re.compile(
     r"http_?code|header|param|room|jsonify|cross_?origin|limiter|wraps|route|classmethod|"
     r"staticmethod|property|memo|connect|db|database|mongo).*"
 )
+MAY_CHECK = re.compile(
+    "(?i)with|guard|check|user|middleware|secure|private|only|auth|gate|protect|access|deny"
+)
 OPEN_MARK = re.compile(
     r"(?i)(?:is_?)?(?:public|skip_?auth|allow_?anonymous|no_?auth|allow_?any|login_?not_?required|unprotected|exempt_?from_?auth)"
 )
@@ -104,16 +109,23 @@ SIGNS_IN = re.compile(
     rb"login_required|django\.contrib\.auth|OAuth2PasswordBearer|auth\.getUser|jsonwebtoken|"
     rb"jose|import jwt|bcrypt|argon2|express-session|@nestjs/passport|firebase-admin/auth"
 )
-PRISMA = re.compile(rb"(?ms)^\s*model\s+(\w+)\s*\{(.*?)^\s*\}")
+PRISMA = re.compile(rb"(?ms)^model[ \t]+(\w+)[ \t]*\{(.{0,20000}?)^\}")
 TABLE = re.compile(
-    rb"(?is)create\s+table\s+(?:if\s+not\s+exists\s+)?(?:[\"`]?\w+[\"`]?\.)?[\"`]?(\w+)[\"`]?\s*\((.{0,4000}?)\)\s*;"
+    rb"(?is)create\s+table\s+(?:if\s+not\s+exists\s+)?(?:[\"`]?\w+[\"`]?\.)?[\"`]?(\w+)[\"`]?\s*\((.{0,4000}?)\)\s{0,100};"
 )
 OWNED = re.compile(
-    rb"(?im)^\s*[\"`]?(?:user|owner|author|creator|created_?by|account|customer|member|tenant|org|organi[sz]ation|workspace|team|patient)_?id[\"`]?\s"
+    rb"(?im)^[ \t]*[\"`]?(?:user|owner|author|creator|created_?by|account|customer|member|tenant|org|organi[sz]ation|workspace|team|patient)_?id[\"`]?\s"
 )
 PYTHON_CLASS = re.compile(rb"^class\s+(\w+)\s*\(")
 PYTHON_OWNED = re.compile(
     rb"\s+(?:user|owner|author|creator|created_by|account|customer|tenant|organi[sz]ation|workspace|team|patient)(?:_id)?\s*(?::[^=]*)?=\s*(?:\w+\.)*(?:Column|mapped_column|ForeignKey|OneToOneField|relationship|Field)\b"
+)
+LIBRARIES = (
+    ("stripe", b"stripe"),
+    ("svix", b"svix"),
+    ("clerk", b"@clerk"),
+    ("jsonwebtoken", b"jsonwebtoken"),
+    ("jose", b"jose"),
 )
 GENERIC = {
     "DetailView": (READ,),
@@ -243,7 +255,7 @@ def last(node):
     """The last name of what is called: b for a.b(...) and for b."""
     while isinstance(node, Call):
         node = node.func
-    return getattr(node, "name", None) or ""
+    return (getattr(node, "name", None) or "")[:MAX_NAME]
 
 
 def text_of(node):
@@ -266,6 +278,9 @@ class App:
         self.events, self.parents, self.shared = {}, {}, {}
         self.scopes, self.homes = {}, {}
         self.guarded, self.known = {}, {}
+        self.wide = set()  # what stands in front of a whole app or router
+        self.partly = set()  # files that were not followed to the end
+        self.start = time.process_time()
         self.flask_all, self.nest_all, self.fastapi_all = [], [], []
 
     def unit(self, path):
@@ -273,9 +288,11 @@ class App:
             source = self.sources.get(path)
             self.units[path] = None
             if source is not None and source.packed:
-                self.units[path] = access_reader.read(
-                    path, zlib.decompress(source.packed)
-                )
+                try:
+                    content = zlib.decompress(source.packed)
+                    self.units[path] = access_reader.read(path, content)
+                except RecursionError:
+                    self.partly.add(path)
         return self.units[path]
 
     def text(self, unit):
@@ -295,17 +312,15 @@ class App:
             unit = self.unit(path)
             if unit is None:
                 continue
-            before = len(self.entries)
             for finder in self.python if unit.python else self.script:
                 try:
                     finder(self, unit)
                 except (RecursionError, TooLong):
-                    unit.problem = unit.problem or "too-complex"
-            if len(self.entries) > MAX_ROUTES:
+                    self.partly.add(path)
+            if len(self.entries) > MAX_ROUTES or self.late():
+                self.partly.update(p for p, s in self.sources.items() if s.routes)
                 del self.entries[MAX_ROUTES:]
                 break
-            if len(self.entries) == before:
-                continue
         self.connect()
         return self.entries
 
@@ -838,6 +853,7 @@ class App:
             child = self.child(unit, arg, names, around)
             if child is None:
                 guards.append((arg, names))
+                self.wide.add(id(arg))
                 continue
             target, shared = child
             if target != key:
@@ -1632,9 +1648,9 @@ class App:
             and not NO_CHECK.fullmatch(name)
             and value.path[:1] != ("res",)
         ):
-            if value.inner or re.search(
-                "(?i)with|guard|check|user|middleware|secure|private|only", name
-            ):
+            # Nothing shows what this does. Routes beside it that lack it still count.
+            # In front of the whole app it is no check of its own, unless it says so.
+            if id(self.at) not in self.wide or value.inner or MAY_CHECK.search(name):
                 flow.seen.unsure = True
         result = EMPTY
         for inner in value.inner:
@@ -1775,6 +1791,7 @@ class App:
                 self.invoke(handler, entry.args)
         except (TooLong, RecursionError):
             seen.unsure = True
+            self.partly.add(entry.unit.path)
         for query in (*entry.extra, *seen.queries):
             if query.memory and query.kind == READ and not query.by_request:
                 continue  # a list in memory is read all the time
@@ -1829,7 +1846,8 @@ class App:
         """Limits by address outside of routes, such as the settings of a limiter."""
         flow, found = self.flow, {}
         for path, source in self.sources.items():
-            unit = self.unit(path) if source.addressed else None
+            wanted = source.addressed and not self.late()
+            unit = self.unit(path) if wanted else None
             if unit is None:
                 continue
             flow.seen, flow.unit = Seen(), unit
@@ -1865,15 +1883,16 @@ class App:
 
     def facts(self, is_test=lambda path: False):
         """The Facts of every route, and at the end one for what stands outside."""
-        start = time.process_time()
+        self.start = time.process_time()
         self.collect()
         found = []
         for entry in self.entries:
             facts = self.follow(entry)
             facts.test = is_test(facts.place.path)
             found.append(facts)
-            if time.process_time() - start > SECONDS:
-                self.stopped = True
+            if self.late():
+                rest = self.entries[len(found) :]
+                self.partly.update(e.unit.path for e in rest)
                 break
         known = {place for facts in found for place, _ in facts.addresses}
         outside = [(p, w) for p, w in self.sweep().items() if p not in known]
@@ -1891,7 +1910,8 @@ class App:
         self.addresses(found)
         return found
 
-    stopped = False
+    def late(self):
+        return time.process_time() - self.start > SECONDS
 
     def addresses(self, found):
         """What the settings of the whole app say about proxies."""
@@ -1904,11 +1924,22 @@ class App:
                 if word != SHARED or every or not proxy
             ]
 
+    def library(self, result):
+        """The library of a token or webhook, for the fix that fits."""
+        if result.rule != UNVERIFIED:
+            return ""
+        unit = self.unit(result.place.path)
+        text = self.text(unit) if unit else b""
+        for name, word in LIBRARIES:
+            if word in text and not (name == "jsonwebtoken" and unit.python):
+                return name + "."
+        return "pyjwt." if unit and unit.python and b"jwt" in text else ""
+
     def judge(self, found):
         signs_in = self.identified or any(
             source.signs_in for source in self.sources.values()
         )
-        signs_in = signs_in or any(f.signed or f.role for f in found)
+        signs_in = signs_in or any(f.signed or f.role or f.unsure for f in found)
         return judge(found, self.flow.owned, signs_in)
 
     def function(self, entry):
