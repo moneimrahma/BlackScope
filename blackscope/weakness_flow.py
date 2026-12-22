@@ -2413,6 +2413,8 @@ class Flow:
             return
         if base[0] != "input" or sink.kinds and base[1] not in sink.kinds:
             return
+        if base[1] == "stored" and (HANDLED in clean or not built(sink, lead)):
+            return
         if isinstance(base[3], str):
             known = self.language(self.units[self.unit]).sources.get(base[3])
             if known and sink.rule in known.clean:
@@ -2488,6 +2490,14 @@ class Flow:
             if step.path == self.unit[0]:
                 return step.line
         return self.units[self.unit].line
+
+
+def built(sink, lead):
+    """Whether markup or a command is put together around a stored value. If all of it is
+    stored, it was most likely made for this, such as the page of a letter."""
+    if sink.rule == "xss":
+        return "<" in lead
+    return sink.rule != "sql-injection" or bool(lead)
 
 
 def reaches(part, exact, lead):

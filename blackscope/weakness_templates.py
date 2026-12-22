@@ -6,6 +6,7 @@ and what a method of a record gives that a template writes (written).
 """
 
 import re
+from collections import defaultdict
 from dataclasses import dataclass
 
 from .weakness import Step
@@ -30,6 +31,7 @@ SAME = frozenset(
     "safe default d trim strip replace title upper lower capitalize truncate join string "
     "first last indent default_if_none truncatechars truncatewords cut".split()
 )
+ANY = frozenset(("object", "obj", "instance", "item", "record"))
 MAX_PAGES = 3
 MAX_WAY = 5
 SINKS = (
@@ -198,13 +200,24 @@ def shown(flow, unit, site, values, path, mark):
 
 
 def written(flow):
-    """{name of a method or property that some template writes without escaping}"""
-    return {
-        mark[2][-1]
-        for page in flow.pages.values()
-        for mark in page.marks
-        if len(mark[2]) > 1
-    }
+    """{name of a method or property: what it is read from, where some template writes
+    it without escaping}, as {"text": {"note"}} for {{ note.text|safe }}"""
+    found = defaultdict(set)
+    for page in flow.pages.values():
+        for mark in page.marks:
+            names = [part for part in mark[2] if part != EVERY]
+            if len(names) > 1:
+                found[names[-1]].add(names[-2].replace("_", "").lower())
+    return found
+
+
+def fits(names, kind):
+    """The sinks for a method of the class Note, if note, its_note or object is what a
+    template reads it from. An object can be of any class, so that is only asked about."""
+    kind = kind.lower()
+    if any(len(n) > 2 and (n in kind or kind in n) for n in names - ANY):
+        return SINKS
+    return () if names.isdisjoint(ANY) else SINKS[1:]
 
 
 RENDERS = {

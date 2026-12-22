@@ -12,7 +12,7 @@ from .weakness_python import chained, typed
 from .weakness_python_calls import REDIRECTED, SHOWN
 from .weakness_python_files import TOOL, tools
 from .weakness_rules import Source
-from .weakness_templates import SINKS
+from .weakness_templates import fits
 from .weakness_templates import written as written_by_templates
 from .weakness_units import EVERY, NAMES, NOTHING, constants, entry, put, read
 
@@ -174,8 +174,10 @@ def starts(flow):
                 found[unit.id, number] = start
         shown = written_by_templates(flow) if flow.pages else ()
         for unit in facts.units:
-            if unit.owner and unit.name.rpartition(".")[2] in shown:
-                flow.inserted[unit.id] = SINKS
+            name = unit.name.rpartition(".")[2]
+            if unit.owner and name in shown:
+                if sinks := fits(shown[name], unit.owner[1]):
+                    flow.inserted[unit.id] = sinks
             for one in tools(flow, unit):
                 for number in range(len(flow.units[one].params)):
                     if number != flow.units[one].more:
