@@ -2062,4 +2062,96 @@ app.get("/open/:id", async (req, res) => {
   await prisma.invoice.create({ data: { id: req.params.id } });
   res.end();
 });
+##### a look-up that nobody tests, and comparisons without effect|O? O O
+=== app.js
+const app = require("express")();
+const { requireAuth } = require("./auth");
+app.use(requireAuth);
+const inTeam = async (req) => {
+  const member = await prisma.member.findFirst({ where: { teamId: req.params.team, userId: req.user.id } });
+  if (!member) throw new Error("no");
+};
+app.put("/a/:team/:id", async (req, res) => {
+  await inTeam(req);
+  const invoice = await prisma.invoice.findFirst({ where: { id: req.params.id, teamId: req.params.team } });
+  console.log(invoice);
+  await prisma.invoice.update({ where: { id: req.params.id }, data: { due: req.body.due } });
+  res.end();
+});
+app.put("/b/:team/:id", async (req, res) => {
+  await inTeam(req);
+  const invoice = await prisma.invoice.findUnique({ where: { id: req.params.id } });
+  const sameTeam = invoice.teamId === req.params.team;
+  await prisma.invoice.update({ where: { id: req.params.id }, data: { due: req.body.due } });
+  res.end();
+});
+app.put("/c/:team/:id", async (req, res) => {
+  await inTeam(req);
+  const invoice = await prisma.invoice.findUnique({ where: { id: req.params.id } });
+  if (invoice.teamId !== req.params.team) console.log("other team");
+  await prisma.invoice.update({ where: { id: req.params.id }, data: { due: req.body.due } });
+  res.end();
+});
+app.put("/d/:team/:id", async (req, res) => {
+  await inTeam(req);
+  const invoice = await prisma.invoice.findFirstOrThrow({ where: { id: req.params.id, teamId: req.params.team } });
+  await prisma.invoice.update({ where: { id: req.params.id }, data: { due: req.body.due } });
+  res.end();
+});
+app.put("/e/:team/:id", async (req, res) => {
+  await inTeam(req);
+  const invoice = await prisma.invoice.findFirst({ where: { id: req.params.id, teamId: req.params.team } });
+  await prisma.invoice.update({ where: { id: invoice.id }, data: { due: req.body.due } });
+  res.end();
+});
+app.put("/f/:team/:id", async (req, res) => {
+  await inTeam(req);
+  const invoice = await load(req.params.id, req.params.team);
+  await prisma.invoice.update({ where: { id: req.params.id }, data: { due: req.body.due } });
+  res.end();
+});
+async function load(id, teamId) {
+  const found = await prisma.invoice.findFirst({ where: { id, teamId } });
+  return found ?? missing();
+}
+function missing() { throw new Error("no"); }
+app.put("/g/:id", async (req, res) => {
+  if (!req.body.due) throw new Error("when");
+  const invoice = await prisma.invoice.findUnique({ where: { id: req.params.id } });
+  if (invoice.userId !== req.user.id) refuse();
+  await prisma.invoice.update({ where: { id: req.params.id }, data: { due: req.body.due } });
+  res.end();
+});
+function refuse() { throw new Error("no"); }
+##### a look-up in Django that does not come back without a record|O?
+=== manage.py
+=== shop/models.py
+class Member(models.Model):
+    team = models.ForeignKey(Team, on_delete=models.CASCADE)
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+class Invoice(models.Model):
+    team = models.ForeignKey(Team, on_delete=models.CASCADE)
+=== shop/views.py
+from django.contrib.auth.decorators import login_required
+from django.shortcuts import get_object_or_404
+from .models import Invoice, Member
+@login_required
+def a(request, team_id, pk):
+    get_object_or_404(Member, team_id=team_id, user=request.user)
+    get_object_or_404(Invoice, pk=pk, team_id=team_id)
+    Invoice.objects.filter(pk=pk).update(paid=True)
+@login_required
+def b(request, team_id, pk):
+    Member.objects.get(team_id=team_id, user=request.user)
+    Invoice.objects.get(pk=pk, team_id=team_id)
+    Invoice.objects.filter(pk=pk).update(paid=True)
+@login_required
+def c(request, team_id, pk):
+    Member.objects.get(team_id=team_id, user=request.user)
+    print(Invoice.objects.filter(pk=pk, team_id=team_id).first())
+    Invoice.objects.filter(pk=pk).update(paid=True)
+=== shop/urls.py
+from django.urls import path
+from . import views
+urlpatterns = [path("a/<team_id>/<pk>", views.a), path("b/<team_id>/<pk>", views.b), path("c/<team_id>/<pk>", views.c)]
 """

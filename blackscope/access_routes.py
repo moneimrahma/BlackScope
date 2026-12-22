@@ -279,6 +279,20 @@ def text_of(node):
     )
 
 
+def together(names, links):
+    """names, and what is linked to one of them, however many links are between."""
+    names, by_name = {*names}, {}
+    for link in links:
+        for name in link:
+            by_name.setdefault(name, []).append(link)
+    waiting = [*names]
+    while waiting:
+        for link in by_name.pop(waiting.pop(), ()):
+            waiting += link - names
+            names |= link
+    return names
+
+
 class App:
     """All files of one project, read again when they are needed."""
 
@@ -2287,16 +2301,13 @@ class App:
                     if REQ in query.marks:
                         scoped.append(query)
         # An id that was looked up together with one that the visitor may use is his too.
-        allowed = {name for query in scoped for name in query.asked}
-        links = {}
-        for link in (*(q.asked for q in seen.queries if q.kind == READ), *seen.links):
-            for name in link:
-                links.setdefault(name, []).append(link)
-        waiting = [*allowed]
-        while waiting:
-            for link in links.pop(waiting.pop(), ()):
-                waiting += link - allowed
-                allowed |= link
+        # If nothing depends on that look-up, the rest is a question.
+        reads = [q for q in seen.queries if q.kind == READ]
+        first = {name for query in scoped for name in query.asked}
+        allowed = together(
+            first, (*(q.asked for q in reads if q.place in seen.decided), *seen.links)
+        )
+        likely = together(allowed, [q.asked for q in reads])
         named = all(query.asked for query in scoped)
         for query, operation in noted:
             for other in scoped:
@@ -2313,7 +2324,12 @@ class App:
                     and not (query.asked and other.asked)
                 ):
                     operation.tied = True
-            named &= bool(operation.tied or not operation.by_request or query.asked)
+            named &= bool(
+                operation.tied
+                or not operation.by_request
+                or query.asked
+                and not query.asked & likely
+            )
         facts.partial = bool(scoped) and not named
         facts.handed, facts.matched = seen.handed, bool(seen.links)
         facts.signed |= seen.signed or entry.signed

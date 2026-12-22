@@ -158,6 +158,11 @@ VERIFIES = re.compile(
     r"timing_?safe_?equal|unwrap|verify_?key|parse_?event|unsign.*|.*unsign"
 )
 DIGEST = re.compile("(?i)sig|digest|hmac|hash|mac$|expected|computed|calculated")
+# Without a record these do not come back.
+INSISTS = re.compile(
+    r"(?i).*_?or_?(?:throw|fail|404|abort)|one|scalar_?one|one_?or_?raise"
+)
+LOGS = frozenset("console logger log logging winston pino print".split())
 # Decorators that check nothing.
 PLAIN = frozenset(
     "property staticmethod classmethod wraps lru_cache cache cached_property contextmanager "
@@ -402,6 +407,7 @@ class Seen:
         self.enough = False  # around this call it is known that something may check
         self.scopes = []  # counts that look for the user and an id together
         self.links = set()  # names of ids that were seen to belong together
+        self.decided = set()  # Places of look-ups whose result decides what follows
         self.handed = False  # the whole request goes to something that is not shown
         self.reads = False  # something here looks at the request
 
@@ -415,6 +421,7 @@ class Seen:
         self.addresses |= other.addresses
         self.scopes += other.scopes
         self.links |= other.links
+        self.decided |= other.decided
         self.handed |= other.handed
         self.reads |= other.reads
 
@@ -1139,6 +1146,8 @@ class Flow:
                 self.seen.role = role  # member ? item.reduced : item.price
             return merged(values)
         values = self.many(node.items, names)
+        if self.seen.testing or any(isinstance(n, Call) for n in node.items[1:]):
+            self.decides(*values)  # invoice ?? notFound()
         return merged(values)
 
     def _other(self, node, names):
@@ -1163,11 +1172,13 @@ class Flow:
     def _not(self, node, names):
         value = merged(self.many(node.items, names))
         self.tested(value, node)
+        self.decides(value)
         return Value(marks=marks(value))
 
     def _compare(self, node, names):
         values = self.many(node.items, names)
         sides = [everything(value) for value in values]
+        self.decides(*values)
         for i, side in enumerate(sides):
             others = frozenset().union(*(s for j, s in enumerate(sides) if j != i))
             if len(values) == 2 and i and all(map(asked, values)):
@@ -1231,6 +1242,12 @@ class Flow:
         if ROLE in known:
             self.seen.role = True
 
+    def decides(self, *values):
+        """What follows depends on whether these records are there."""
+        for value in values:
+            if value.query is not None:
+                self.seen.decided.add(value.query.place)
+
     def signed(self, node):
         self.seen.signed = True
         if getattr(node, "line", 0) and self.unit:
@@ -1243,20 +1260,29 @@ class Flow:
                 break
             before, seen.touched = seen.touched, None
             role, owner = seen.role, seen.owner
+            tells = only_tells(node.paths)
+            if tells:
+                kept = seen.links.copy(), seen.decided.copy()
             seen.testing += 1
-            self.tested(self.value(test, names), test)
+            found = self.value(test, names)
+            self.tested(found, test)
+            self.decides(found)
             seen.testing -= 1
             at, seen.touched = seen.touched, before
             if only_sets(node.paths):
                 seen.role = role  # a lower price for some, but nobody is kept out
-            elif only_tells(node.paths):
+            elif tells:
                 # What follows is written down or counted, and the request goes on.
                 known, refused = len(seen.queries), seen.refused
+                seen.refused = False
                 self.many([n for path in node.paths for n in path], names)
-                if seen.refused == refused and not any(
+                idle = not seen.refused and not any(
                     query.by_request for query in seen.queries[known:]
-                ):
+                )
+                seen.refused |= refused
+                if idle:
                     seen.role, seen.owner = role, owner
+                    seen.links, seen.decided = kept
                     continue
             if at is None:
                 continue
@@ -1340,9 +1366,11 @@ class Flow:
         if self.unused(node, names):
             # allowed = note.owner == user, and nobody looks at allowed.
             before = [getattr(self.seen, name) for name in FLAGS]
+            kept = self.seen.links.copy(), self.seen.decided.copy()
             value = self.value(node.value, names)
             for name, known in zip(FLAGS, before, strict=True):
                 setattr(self.seen, name, known)
+            self.seen.links, self.seen.decided = kept
         else:
             value = self.value(node.value, names)
         self.store(node.target, value, names, node)
@@ -1423,10 +1451,27 @@ class Flow:
             name = target.path[-1] if target.path else ""
             if name in ("", "()", "default") and isinstance(func, Name):
                 name = func.name
+        seen = self.seen
+        logs = target.made is None and target.path and target.path[0] in LOGS
+        if logs:
+            kept = seen.links.copy(), seen.decided.copy(), seen.owner, seen.role
         args = self.many(node.args, names)
         name = (name or "")[:MAX_NAME]
         named = {key: self.value(item, names) for key, item in node.named.items()}
-        return self.apply(target, base, name or "", args, named, node, names)
+        if logs:
+            # What is only written down decides nothing.
+            seen.links, seen.decided, seen.owner, seen.role = kept
+        value = self.apply(target, base, name or "", args, named, node, names)
+        if value.query is not None and (
+            INSISTS.fullmatch(name)
+            or name == "get"
+            and names.unit.python
+            and base is not None
+            and base.query is not None
+            and "query" not in base.path
+        ):
+            self.decides(value)
+        return value
 
     def apply(self, target, base, name, args, named, node, names):
         everyone = [*args, *named.values()]
