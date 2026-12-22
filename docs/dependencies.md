@@ -24,8 +24,9 @@ copy with IDs, ratings and versions in `~/.blackscope/advisories` and deletes th
 
 Without a direct connection, bring the same file yourself: `blackscope advisories update
 npm --file all.zip`. `check` never downloads advisories. An advisory that is newer than
-your copy is not found, so repeat the update from time to time. Without a copy, the lock
-file is listed as not compared and the scan as not complete.
+your copy is not found, so repeat the update from time to time. The report names
+the day of the newest advisory you keep. Without a copy, the lock file is listed as not
+compared and the scan as not complete.
 
 ## What it reads
 

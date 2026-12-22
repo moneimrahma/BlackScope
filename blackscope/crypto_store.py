@@ -18,11 +18,17 @@ SOURCE = "scan"
 REPORT = "crypto-report.json"
 TEXT = "crypto-report.md"
 FINDINGS = "crypto-findings.json"
+# A check has names of its own, so that older versions do not take it for a scan.
+CHECK = "check"
+CHECK_REPORT = "check-report.json"
+CHECK_TEXT = "check-report.md"
+CHECK_FINDINGS = "check-findings.json"
+REPORTS = {SOURCE: REPORT, CHECK: CHECK_REPORT}
 RECEIPT = "scan-receipt.json"
 PARTIAL = "scan.partial"
 FILES = re.compile(
-    r"crypto-report\.(?:json|md)|crypto-findings\.json|scan-receipt\.json|"
-    r"scan\.partial|brief(?:-[a-z0-9-]{1,50})?\.txt"
+    r"(?:crypto|check)-(?:report\.(?:json|md)|findings\.json)|scan-receipt\.json|"
+    r"scan\.partial|brief(?:-[a-z0-9-]{1,100})?\.txt"
 )
 MAX_FILE = 128 * 1024 * 1024
 DAYS = 30
@@ -53,7 +59,7 @@ def deadline(text, start):
     require(fits, "The deletion time is not accepted")
 
 
-def create(permission, start, build):
+def create(permission, start, build, source=SOURCE):
     """Save a finished scan. build(record ID) returns the content of each file."""
 
     def prepare(folder, key):
@@ -72,7 +78,7 @@ def create(permission, start, build):
             "The deletion time passed during the scan",
         )
 
-    return workflow.begin(permission, SOURCE, start, prepare)
+    return workflow.begin(permission, source, start, prepare)
 
 
 def verify(folder, context):
@@ -90,8 +96,8 @@ def verify(folder, context):
     return {RECEIPT, *receipt["files"]}
 
 
-def report(folder):
-    with regular(folder / REPORT, private=True, limit=MAX_FILE) as stream:
+def report(folder, source=SOURCE):
+    with regular(folder / REPORTS[source], private=True, limit=MAX_FILE) as stream:
         return json.loads(stream.read(MAX_FILE + 1))
 
 
@@ -102,7 +108,7 @@ def opened(key):
     try:
         with locked(folder):
             verify(folder, context)
-            yield report(folder)
+            yield report(folder, context["source"])
             require(_valid(key)[1] == context, "Authorization changed")
     except BlockingIOError:
         raise Denied("Record is in use") from None
@@ -110,7 +116,7 @@ def opened(key):
 
 def _valid(key):
     folder, context = workflow.validate(key)
-    require(context["source"] == SOURCE, "This record is not a code scan")
+    require(context["source"] in REPORTS, "This record is not a code scan")
     return folder, context
 
 

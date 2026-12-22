@@ -102,7 +102,7 @@ def _hints(path, analysis):
     ]
 
 
-def _written(path, analysis):
+def written(path, analysis):
     """Return (entries, hints, problem). What cannot be written down is a problem."""
     try:
         found = items(path, analysis), _hints(path, analysis)
@@ -116,7 +116,7 @@ def examine(path, content):
     """Return (entries, hints, problem) for one file that an analyzer wants."""
     analyzer = crypto_registry.choose(path, content[:4096])
     analysis = crypto_registry.analyze(analyzer, path, content)
-    return _written(path, analysis)
+    return written(path, analysis)
 
 
 def inventory(entries):
@@ -153,7 +153,7 @@ class _Results:
 
     def add(self, path, analysis):
         walk = self.walk
-        found, hints, problem = _written(path, analysis)
+        found, hints, problem = written(path, analysis)
         for count, entry in enumerate(found):
             self.size += len(json.dumps(entry)) + 200
             if len(self.entries) + count >= MAX_USES or self.size > MAX_SIZE:
@@ -219,7 +219,7 @@ def scan(directory, *, private=None, left_out=None, progress=lambda text: None):
     }
 
 
-def report(at, directory, result, *, source=None, general=None):
+def report(at, directory, result, *, source=None):
     """The complete report, still without a record ID. The rest is written from it."""
     entries = result["entries"]
     found = [entry for entry in entries if entry["classes"]]
@@ -257,7 +257,7 @@ def report(at, directory, result, *, source=None, general=None):
         "inventory": inventory(entries),
         "hints": result["hints"],
         "skipped": result["skipped"],
-        "general": general,
+        "general": None,
         "sources": sources,
         "limits": list(LIMITS),
     }

@@ -41,7 +41,7 @@ These are left out, and the report counts and lists them:
 
 | Reason | What it is |
 | --- | --- |
-| `too-large` | A file over 1 MiB. It is not downloaded if GitHub leaves it out as asked |
+| `too-large` | A file over 1 MiB. It is not downloaded if GitHub leaves it out as asked. Lists of packages are fetched up to 32 MiB |
 | `symbolic-link` | A link, wherever it points |
 | `submodule` | Another repository inside this one. Check it by its own address |
 | `large-file-pointer` | A file kept in Git LFS. Only its pointer is in the repository |

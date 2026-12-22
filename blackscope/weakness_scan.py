@@ -89,17 +89,20 @@ def examine(path, detectors, content):
     return facts, problem
 
 
-def judge(project):
+def judge(project, detectors=None):
     """Return (weaknesses, names of detectors that failed)."""
     found, failed = [], []
-    for language in weakness_code.LINK:
+    detectors = detectors or registry.DETECTORS
+    # Only the detector that follows values needs it, and gets the time for it apart.
+    linking = any(d.NAME == weakness_flow.NAME for d in detectors)
+    for language in weakness_code.LINK if linking else ():
         stopping.check()
         _, problem = crypto_registry.guarded(
             lambda name=language: project.linked(name), CONNECT_SECONDS
         )
         if problem:
             failed.append(language)
-    for detector in registry.DETECTORS:
+    for detector in detectors:
         if not hasattr(detector, "connect"):
             continue
         stopping.check()

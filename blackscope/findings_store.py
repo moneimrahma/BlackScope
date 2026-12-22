@@ -167,6 +167,11 @@ def _valid(key):
     return folder, context
 
 
+def usable(key):
+    """Refuse a record that cannot take an import, before the work for it is done."""
+    _valid(key)
+
+
 @contextmanager
 def _locked(key, *, exclusive=False):
     folder, context = _valid(key)
