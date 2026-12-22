@@ -47,6 +47,11 @@ def constants(value):
     return [i[1][1] for i in value if i[1][0] == "const" and not i[0]]
 
 
+def written(args, number):
+    """Whether only texts of the program stand in this argument."""
+    return len(args) > number and all(e[1][0] == "const" for e in args[number][0])
+
+
 def replaced(number):
     """re.sub("[^a-z]", "", x): only what the pattern lists stays."""
 
@@ -69,6 +74,8 @@ def replaced(number):
         if len(patterns) == 1 and SLASHED.fullmatch(str(patterns[0])):
             if new and not any("/" in str(text) for text in new):
                 labels = SEGMENT
+        if len(args) > number + 2 or "count" in named or not written(args, number):
+            labels = NOTHING  # some stay, or a visitor puts them back
         result = {}
         flow.through(unit, site, "sub", None, args[number:], named, labels, result)
         return result
@@ -121,6 +128,8 @@ def swapped(flow, unit, site, receiver, args, named):
     texts = [constants(value) for value, _ in args[:2]]
     if len(texts) < 2 or any(len(some) != 1 for some in texts):
         return None
+    if len(args) > 2 or "count" in named or not written(args, 1):
+        return None  # some stay, or a visitor puts them back
     (old,), (new,) = texts
     if not isinstance(old, str) or not isinstance(new, str):
         return None
