@@ -400,7 +400,7 @@ LIMITS = {
 
 
 def fetch(address, workspace, args, progress):
-    """Copy the repository into the private folder workspace. Nothing is left running."""
+    """Copy the repository into the private folder workspace. git's group is ended."""
     require(
         args.confirm_download is not None, "The download needs its own confirmation"
     )
