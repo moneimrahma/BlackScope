@@ -1127,6 +1127,10 @@ class Hints(unittest.TestCase):
         self.assertEqual([shown(e)[:7] for e in entries], ["2 RSA Q"])
         self.assertEqual(hints, [])
 
+    def test_a_constant_that_is_compared_is_used(self):
+        code = 'import { createHash } from "crypto"; const OLD = "md5"; if (a === OLD) b();'
+        self.assertEqual(self.kinds(code), [(1, "crypto", "import")])
+
     def test_a_version_of_something_else_is_no_hint(self):
         self.assertEqual(self.kinds('const app = { minVersion: "1.2.0" };'), [])
         self.assertEqual(

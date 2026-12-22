@@ -54,7 +54,7 @@ class JavaScriptFlow(Flow):
         self.handlers |= {
             Typed: self._typed,
             Known: self._known,
-            Tested: lambda node: self.statements(node.items),
+            Tested: self._tested,
         }
         # TLS settings of all objects by their place, and those a rule has read.
         self.settings, self.settled, self.places = {}, set(), {}
@@ -76,6 +76,11 @@ class JavaScriptFlow(Flow):
         if len(values) > limit:
             self.problem = COMPLEX
         return values[:limit]
+
+    def _tested(self, node):
+        for item in node.items:
+            for option in options(self.value(item)):
+                self.mentioned.pop(id(option), None)
 
     def _known(self, node):
         for name in node.names:
