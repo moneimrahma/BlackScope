@@ -176,6 +176,8 @@ class Seen:
     addresses: list = field(default_factory=list)
     guards: list = field(default_factory=list)
     gives: frozenset = NOTHING
+    # {place of an operation: where this function calls what does it}
+    through: dict = field(default_factory=dict)
 
     def join(self, other, all_of_it=True):
         for name in ("signed", "role", "owner", "unsure", "maybe", "verified", "named"):
@@ -274,16 +276,30 @@ class Reader:
                 own = (NOTHING, *given) if function.node.receiver else given
                 found.join(self.look(function, own if any(given) else ()))
             skipped(found, item)
+            if not last and not self.tells(item[0]) and self.elsewhere(found, item[0]):
+                found.signed = found.role = found.owner = False
             weak = WEAK & named(item) and not STRONG & named(item)
             if found.role and weak and not last:
                 found.role = False  # "at least an ordinary user" is only a sign-in
             if not (found.signed or found.role):
-                self.doubt(found, tokens(item[0].name))
+                if not last or CHECKING.match(item[0].name.rpartition(".")[2]):
+                    self.doubt(found, tokens(item[0].name))
             return found
         closure, function = item
         body = Body(self, function, 0)
         body.closure(closure)
         return body.seen
+
+    @staticmethod
+    def tells(function):
+        """Whether the name of a middleware, or of its package, speaks of a check."""
+        said = tokens(function.name) | tokens(function.package.rpartition("/")[2])
+        return bool(said & (CHECKS | STRONG | WEAK | {"permission", "member"}))
+
+    @staticmethod
+    def elsewhere(found, function):
+        """Whether somebody is refused only deep in what a middleware calls."""
+        return not any(guard.path == function.path for guard in found.guards)
 
     @staticmethod
     def doubt(found, said):
@@ -587,6 +603,17 @@ class Body:
         given = frozenset().union(*args) - {ON, OFF} if args else NOTHING
         self.status(node, func)
         name = getattr(func, "name", "")
+        if name.startswith("Abort") and self.function:
+            # A middleware that says what it checks and stops some requests.
+            hints = tokens(self.function.name)
+            if hints & (CHECKS | ROLES | WEAK) and not hints & {
+                "csrf",
+                "cors",
+                "limit",
+            }:
+                self.seen.signed = True
+                self.seen.role = self.seen.role or bool(ROLES & hints)
+                self.seen.guards.append(self.place(node))
         if not isinstance(aim, tuple) or not aim:
             if name and CHECKS & tokens(name) and aim != "convert":
                 self.seen.unsure = self.seen.unsure or bool(self.tests) or not given
@@ -628,6 +655,8 @@ class Body:
         for function in aim[:4]:
             found = self.reader.look(function, tuple(labels), self.depth + 1)
             self.seen.join(found)
+            for operation in found.operations:
+                self.seen.through.setdefault(operation.place, self.place(node))
             gives |= found.gives
         text = " ".join(written(arg) for arg in node.args)
         if (
@@ -829,6 +858,8 @@ class Asked:
     group: object
     role: bool = False
     unsure: bool = False
+    owner: bool = False
+    through: dict = field(default_factory=dict)
 
 
 def named(item):
@@ -869,7 +900,8 @@ def facts(world, found=None):
             own.join(reader.layer(item), False)
             role = role or bool(ROLES & named(item))
         role = role or own.role
-        own.join(reader.layer(handler, True))
+        answer = reader.layer(handler, True)
+        own.join(answer)
         whole.join(own)
         if route.method in ("POST", "PUT", "PATCH", "DELETE"):
             # Such a route looks a record up to change something, not to show it.
@@ -905,6 +937,8 @@ def facts(world, found=None):
                 # Checks inside the functions count where the group itself has none.
                 role or own.role and not any(reader.layer(i).role for i in before),
                 own.unsure or own.maybe and not whole.signed,
+                own.owner,
+                answer.through,
             )
         )
     return result
@@ -977,7 +1011,7 @@ def roles(every):
     for group in groups.values():
         for one in group:
             facts_ = one.facts
-            if one.role or one.unsure or facts_.owner or facts_.secret:
+            if one.role or one.unsure or one.owner or facts_.secret:
                 continue
             if not (facts_.signed or facts_.unsure or facts_.role):
                 continue

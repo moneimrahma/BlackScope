@@ -152,6 +152,8 @@ SQL = re.compile(
 )
 # A test of the result counts for the value: their last argument in another form.
 SLASHES = tuple(f"path/filepath.{name}" for name in ("FromSlash", "ToSlash", "Rel"))
+# An address is the same in parts, so that a test of its host counts for the text.
+PARSED = ("net/url.Parse", "net/url.ParseRequestURI")
 RESOLVED = (("path/filepath.Rel",), ("path/filepath.Clean",), ("path.Clean",))
 SWAPPED = {"<=": "<", ">": "<", ">=": "<"}
 
@@ -722,6 +724,8 @@ class Lower:
             return self.harmless(node, base)
         if full_name in SLASHES and args:
             return args[-1]
+        if full_name in PARSED and args:
+            return args[0]
         if full_name in FORMATS and len(args) > FORMATS[full_name]:
             position = FORMATS[full_name]
             text = self.formatted(node, position, args, place)

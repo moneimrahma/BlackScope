@@ -464,6 +464,9 @@ DROPS = frozenset(
         *("image.DecodeConfig", "image.Decode", "net/http.DetectContentType"),
         *("fmt.Errorf", "github.com/pkg/errors.New", "github.com/pkg/errors.Wrap"),
         *("net/http.Request.WithContext", "net/http.Request.Clone"),
+        # Conditions of query builders, which send the value apart from the text.
+        *(f"*.{name}" for name in "Eq Neq NotEq Gt Gte Lt Lte Like ILike".split()),
+        *("github.com/doug-martin/goqu.Ex{}", "github.com/doug-martin/goqu.V"),
     )
 )
 
@@ -502,7 +505,7 @@ RULES = Rules(
     apart=True,
     vague=vague,
     # What such a call gets as text is a sink of its own. The rest goes in as a value.
-    builders=(f"{SQUIRREL}.", "github.com/doug-martin/goqu.", "xorm.io/builder."),
+    builders=(f"{SQUIRREL}.", "xorm.io/builder."),
     # A method of an object of which nothing is known, such as records.Find(id), gives
     # back something else than its arguments, unless its name says that it is a text.
     carries=frozenset(

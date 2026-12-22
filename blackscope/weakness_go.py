@@ -46,6 +46,7 @@ def connect(project):
 
 # Routes
 
+CALLED = "The function of the route calls it here"
 WHAT = {
     "changes-without-sign-in": "Stored records are changed and no sign-in check was seen",
     "reads-without-sign-in": "Private records are read and no sign-in check was seen",
@@ -68,9 +69,15 @@ def routes(world):
     ]
     found = access.judge([one.facts for one in every], go_access.owned(world))
     names = {one.facts.place: one.facts.name for one in every}
+    calls = {one.facts.place: one.through for one in every}
     found = [*go_access.certain(every, found), *go_access.roles(every)]
     for one in found[:MAX_RESULTS]:
-        steps = tuple(Step(p.path, p.line, text) for p, text in one.steps)
+        steps, inner = [], calls.get(one.steps[0][0], {}) if one.steps else {}
+        for place, text in one.steps:
+            call = inner.get(place)
+            if call and call != place:
+                steps.append(Step(call.path, call.line, CALLED))
+            steps.append(Step(place.path, place.line, text))
         signed = one.rule in (access.OWNER, go_access.ROLE)
         yield Weakness(
             one.rule,
@@ -79,7 +86,7 @@ def routes(world):
             one.certainty,
             WHAT[one.reason],
             api=f"{one.framework}.{one.reason}",
-            steps=steps,
+            steps=tuple(steps),
             question=one.question,
             framework=one.framework,
             facts=("needs-sign-in",) if signed else (),
