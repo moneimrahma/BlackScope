@@ -1241,7 +1241,7 @@ class Body:
                 self.store(
                     item.value if spread else item,
                     value if spread else read(value, str(number)),
-                    node,
+                    node if self.builder.language == "python" else None,
                 )
         elif isinstance(target, Table):
             for key, item in target.pairs:
@@ -1249,7 +1249,13 @@ class Body:
                     self.store(item, value, node)
                     continue
                 name = str(key.value) if isinstance(key, Const) else EVERY
-                self.store(item, read(value, name), node)
+                # What a test says about b in { b } = x is said about x.b, not x.
+                part = (
+                    Attr(base=node, name=name)
+                    if node is not None and name != EVERY
+                    else None
+                )
+                self.store(item, read(value, name), part)
         elif isinstance(target, Assign):
             self.store(target.target, union(value, self.value(target.value)), node)
 
