@@ -109,10 +109,10 @@ blackscope delete ID --confirm-delete ID --inventory-sha256 SHA256 --unverified
 BlackScope then checks only that every file name is one it uses and that each is a
 private regular file of yours with no links. It also looks for record IDs in the
 files. If any file names another record, nothing can be deleted under this ID, with
-any option. The output says `"verified": false`, `named_by` lists the files that
-name this record, and the fingerprint does not work without `--unverified`. Such a
-record still cannot be approved. Files with other names are never deleted: move them
-out first.
+any option, and `recover` and `findings export` refuse too. The output says
+`"verified": false`, `named_by` lists the files that name this record, and the
+fingerprint does not work without `--unverified`. Such a record still cannot be
+approved. Files with other names are never deleted: move them out first.
 
 If no file names a record, BlackScope cannot tell which one it is. It refuses, lists
 the files and asks you to look at them. If they are yours to delete, add
