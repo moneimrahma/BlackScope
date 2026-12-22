@@ -1046,7 +1046,7 @@ class Flow:
             value = self.variable(module, first, depth)
             for item in value:
                 for found in self.compose(((), None, path, True, "", NOTHING), item):
-                    if found[3] and found[1][0] != "param":
+                    if found[3] and found[1][0] != "param" or found[1][0] == "input":
                         yield self.read_name(module, found)
 
     def read_name(self, unit, item):

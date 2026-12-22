@@ -394,6 +394,16 @@ def wrapped(flow, unit, site, receiver, args, named):
     return found or None
 
 
+def unwrapped(flow, unit, site, receiver, args, named):
+    """unref(x) is x.value if x is a ref, as everywhere in a template of Vue."""
+    if not args:
+        return {}
+    value = args[0][0]
+    found = {i: t for i, t in value.items() if not i[0]}
+    found |= {(i[0][1:], *i[1:]): t for i, t in value.items() if i[0][:1] == ("value",)}
+    return found
+
+
 def computed(flow, unit, site, receiver, args, named):
     """useMemo(() => x) is x."""
     found = {}
@@ -695,6 +705,10 @@ SPECIAL = {
     "react.forwardRef": wrapped,
     "react.useCallback": wrapped,
     "react.useMemo": computed,
+    **dict.fromkeys(("vue.computed", "computed"), computed),
+    **dict.fromkeys(("vue.ref", "ref", "vue.reactive", "reactive"), same()),
+    **dict.fromkeys(("vue.shallowRef", "vue.toRef", "vue.toRefs"), same()),
+    **dict.fromkeys(("vue.unref", "unref"), unwrapped),
     "next/cache.unstable_cache": wrapped,
     "express-async-handler": wrapped,
 }

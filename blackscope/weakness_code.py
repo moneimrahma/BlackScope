@@ -11,7 +11,7 @@ holds the tests and paths the bodies, one more than tests if there is an else.
 import ast
 from dataclasses import dataclass, field
 
-from . import crypto_javascript, crypto_python
+from . import crypto_javascript, crypto_python, weakness_components
 from .crypto_flow import (
     Assign,
     Attr,
@@ -858,6 +858,8 @@ def language(path, head=b""):
     more = MORE.get(low[low.rfind(".") :]) if "." in low else None
     if more:
         return more[0]
+    if low.endswith(weakness_components.SUFFIXES):
+        return TYPESCRIPT
     if low.endswith(crypto_javascript.SUFFIXES):
         return TYPESCRIPT if low.endswith(crypto_javascript.TYPED) else JAVASCRIPT
     return None
@@ -878,9 +880,11 @@ def read(file):
     more = MORE.get(path[path.rfind(".") :])
     if more:
         return more[1](file)
-    typed = path.endswith(crypto_javascript.TYPED)
+    typed = path.endswith((*crypto_javascript.TYPED, *weakness_components.SUFFIXES))
     elements = not typed or path.endswith(".tsx")
     text = crypto_javascript.decode(file.content)
+    if path.endswith(weakness_components.SUFFIXES):
+        text = weakness_components.script(path, text)
     reader = JavaScriptReader(Markup(text, typed=typed, elements=elements))
     body = reader.read()
     return Code(file.language, body, reader.problem(), reader.marks)

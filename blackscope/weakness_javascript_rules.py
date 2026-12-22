@@ -255,6 +255,19 @@ SOURCES = {
     "react-router.useSearchParams()": ADDRESS,
     "react-router.useParams()": ADDRESS,
     "browser.message.data": POSTED,
+    # Vue, Nuxt, Svelte and Astro
+    **{f"vue.route.{part}": ADDRESS for part in ("query", "params", "hash")},
+    "$route.query": ADDRESS,
+    "$route.params": ADDRESS,
+    "$route.hash": ADDRESS,
+    "svelte.page.url.searchParams": ADDRESS,
+    "svelte.page.url.hash": ADDRESS,
+    "svelte.page.params": ADDRESS,
+    "Astro.url.searchParams": QUERY,
+    "Astro.url.search": RAW,
+    "Astro.url.href": RAW,
+    "Astro.params": PATH_PART,
+    "Astro.cookies.get()": COOKIE,
 }
 
 QUERIES = (
@@ -447,6 +460,15 @@ KINDS = {
     "@supabase/auth-helpers-nextjs.createPagesServerClient()": "supabase",
     "@supabase/supabase-js.SupabaseClient()": "supabase",
     **{f"supabase.{name}()": "supabase" for name in QUERIES},
+    # Vue, Nuxt, Svelte and Astro
+    "vue-router.useRoute()": "vue.route",
+    "useRoute()": "vue.route",
+    "this.$route": "vue.route",
+    "#imports.useRoute()": "vue.route",
+    "#app.useRoute()": "vue.route",
+    "$app/stores.page": "svelte.page",
+    "$app/state.page": "svelte.page",
+    "Astro.request": "fetch.request",
     # Clients for requests
     "axios.create()": "axios",
     "got.extend()": "got",
@@ -716,6 +738,10 @@ SINKS = {
     "handlebars.SafeString": markup("handlebars.SafeString"),
     "*.bypassSecurityTrustHtml": markup("angular.bypassSecurityTrustHtml"),
     # Where a visitor is sent
+    "vHtml": markup("vue.v-html"),
+    "svelteHtml": markup("svelte.@html"),
+    "astroHtml": markup("astro.set:html"),
+    "Astro.redirect": sent("Astro.redirect"),
     "node.response.redirect": (
         *sent("express.redirect", 0, framework="express"),
         *sent("express.redirect", 1, framework="express"),

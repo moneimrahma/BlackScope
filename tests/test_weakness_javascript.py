@@ -435,6 +435,51 @@ class Next(Flow):
         )
 
 
+class Components(Flow):
+    def test_vue(self):
+        self.check(
+            {
+                "a.vue": (
+                    '<template>\n  <!-- <p v-html="note" /> -->\n  <p v-html="note" />\n'
+                    '  <p v-html="clean(note)" />\n  <p :innerHTML="shown" />\n  <p>{{ note }}</p>\n'
+                    '</template>\n<script setup lang="ts">\n'
+                    "import { computed, ref } from 'vue'\nimport { useRoute } from 'vue-router'\n"
+                    "import DOMPurify from 'dompurify'\nconst route = useRoute()\n"
+                    "const note = ref(route.query.note as string)\n"
+                    "const clean = (x: string) => DOMPurify.sanitize(x)\n"
+                    "const shown = computed(() => `<b>${route.query.b}</b>`)\n"
+                    "function go() { window.location.href = route.query.next as string }\n"
+                    "</script>\n<style>\na { b: c }\n</style>\n"
+                )
+            },
+            ("xss", "a.vue", 3),
+            ("xss", "a.vue", 5),
+            ("open-redirect", "a.vue", 16),
+        )
+
+    def test_svelte_and_astro(self):
+        self.check(
+            {
+                "b.svelte": (
+                    "<script lang='ts'>\n  import { page } from '$app/stores'\n"
+                    "  const q = $page.url.searchParams.get('q')\n</script>\n"
+                    "<p>{q}</p>\n{@html `<b>${q.replace('}', '')}</b>`}\n"
+                ),
+                "c.astro": (
+                    "---\nconst q = Astro.url.searchParams.get('q')\n"
+                    "if (q === 'x') return Astro.redirect(Astro.url.searchParams.get('next'))\n---\n"
+                    "<main title={q}>\n  <p set:html={q} />\n</main>\n"
+                    "<script>\n  document.body.innerHTML = location.hash\n</script>\n"
+                    "<script type='application/json'>\n{ not code\n</script>\n"
+                ),
+            },
+            ("xss", "b.svelte", 6),
+            ("open-redirect", "c.astro", 3),
+            ("xss", "c.astro", 6),
+            ("xss", "c.astro", 9),
+        )
+
+
 class Others(Flow):
     def test_hono_and_nest(self):
         self.check(
@@ -443,6 +488,7 @@ class Others(Flow):
                     "import { Hono } from 'hono'\nconst app = new Hono()\n"
                     "app.get('/', async (c) => {\n  const r = await fetch(c.req.query('url')!)\n"
                     "  return c.html(`<b>${c.req.param('x')}</b>`)\n})\n"
+                    "app.get('/:id', async (c) => fetch(new URL('/a', `https://${c.req.param('id')}.a.example`).href))\n"
                 ),
                 "b.controller.ts": (
                     "import { Body, Controller, Get, Param, ParseIntPipe, Post, Query } from '@nestjs/common'\n"
@@ -460,6 +506,7 @@ class Others(Flow):
             },
             ("ssrf", "a.ts", 4),
             ("xss", "a.ts", 5),
+            ("ssrf", "a.ts", 7),
             ("sql-injection", "store.service.ts", 5),
         )
 

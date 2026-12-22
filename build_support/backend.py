@@ -101,6 +101,7 @@ MODULES = {
         "weakness_fixes_python",
         "weakness_flow",
         "weakness_headers",
+        "weakness_components",
         "weakness_javascript",
         "weakness_javascript_rules",
         "weakness_logic",
