@@ -248,7 +248,7 @@ class Reader:
             return self.braces()
         method = STATEMENTS.get(word)
         if method and (after not in AFTER_NAME or word in ("export", "default")):
-            node = method(self, end)
+            node = getattr(self, method.__name__)(end)
             if node is not NotImplemented:
                 return node
         if after == ":" and is_name(word):
@@ -1419,7 +1419,7 @@ class Reader:
                 node = self.low(node, max(height, self.height) + 2)
             elif word == "`" and calls:
                 text = self.template()
-                node = self.other([node, text], max(height, self.height))
+                node = self.tagged(node, text, max(height, self.height))
             elif word == "!" and self.typed and not self.fresh[i]:
                 self.i += 1
             elif (
@@ -1435,6 +1435,10 @@ class Reader:
             else:
                 break
         return node
+
+    def tagged(self, node, text, height):
+        """A template behind a value. The value is a function that gets the text."""
+        return self.other([node, text], height)
 
     def applied(self, i):
         """Whether the < > before i were type arguments, and not two comparisons."""
@@ -1719,8 +1723,8 @@ class Reader:
             if what[first] == ",":
                 self.i += 1
                 continue
-            if what[first] == "@":
-                before += self.decorators(close)
+            marks = self.decorators(close) if what[first] == "@" else []
+            before += marks
             field = False
             while what[self.i] in MODIFIERS and (
                 is_name(what[self.i + 1]) or what[self.i + 1] in ("[", "{", "...")
@@ -1749,6 +1753,8 @@ class Reader:
                 if target is not None:
                     before.append(Assign(*place, target, Name(*place, name), True))
             before += more
+            if marks:
+                self.parameter(marks, name)
             if field and isinstance(target, Name):
                 own = Attr(*place, Name(*place, "this"), name)
                 before.append(Assign(*place, own, Name(*place, name)))
@@ -1762,6 +1768,9 @@ class Reader:
         self.i, self.chosen = here, outer
         self.height = height
         return found, before
+
+    def parameter(self, marks, name):
+        """Called for a parameter with decorators."""
 
     def class_(self, end):
         what, start = self.what, self.i
