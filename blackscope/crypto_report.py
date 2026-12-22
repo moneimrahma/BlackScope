@@ -292,7 +292,7 @@ def findings(report):
         same = item["path"], name
         seen[same] = seen.get(same, 0) + 1
         advice = [steps[key] for key in item["recommendations"] if key in steps]
-        path = item["path"] if len(item["path"]) <= 1000 else item["id"]
+        path = item["path"] if len(item["path"]) <= 1000 else item["id"][2:]
         meaning = " and ".join(CLASS_TEXT[name] for name in item["classes"])
         entry = {
             "source_id": f"{path} / {name} / {seen[same]}",

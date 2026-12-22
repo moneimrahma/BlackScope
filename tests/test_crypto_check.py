@@ -185,6 +185,7 @@ class Records(Code):
 
     def test_findings_can_be_imported(self):
         self.write("b.py", WEAK * 3)
+        self.write("/".join(["long-folder-name"] * 60) + "/c.py", WEAK)
         key = self.scan()["record_id"]
         grant = self.home / "grant.json"
         example = Path(__file__).parents[1] / "examples/findings/permission.json"
@@ -197,8 +198,9 @@ class Records(Code):
         held = self.call("findings", "init", "--authorization", grant).strip()
         path = self.root / key / crypto_store.FINDINGS
         result = json.loads(self.call("findings", "import", held, path, "--json"))
-        self.assertEqual((result["new_items"], result["exact_duplicates"]), (4, 0))
+        self.assertEqual((result["new_items"], result["exact_duplicates"]), (5, 0))
         self.assertEqual(result["redactions"], {})
+        self.assertEqual(result["possible_secrets"], [])
 
 
 class General(Code):

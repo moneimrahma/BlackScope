@@ -205,10 +205,6 @@ REASONS = {
         "One file of a scan is limited to 128 MiB.",
         "Scan one part of the code at a time.",
     ),
-    "Repository addresses are not supported yet": (
-        "This version scans directories on this computer only.",
-        "Give the directory that holds the code.",
-    ),
     "The permission file is not valid JSON": (
         "The file could not be read as one JSON object.",
         "Correct the file. Its fields are listed in: blackscope findings init --help",

@@ -4,8 +4,9 @@ This page lists the important limits in one place. Each links to the detail.
 
 ## What it is not
 
-- It does not look for vulnerabilities. There is no scanning, discovery, login,
-  exploit or code review, and no result shows that a service is secure.
+- It does not look for vulnerabilities in general. [`check`](crypto-scan.md) reads code
+  for its use of cryptography only. There is no discovery, login or exploit, and no
+  result shows that a service or its code is secure.
 - It cannot confirm who owns a service, whether permission is real, or whether a
   fix works. Those are your statements, and it records them as such.
 - It has not been used on a real organization. All development used fictional data.

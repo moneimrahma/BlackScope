@@ -190,6 +190,12 @@ curve.exchange(ec.ECDH(), peer)
             [(8, "MD5"), (9, "MD5"), (10, "SHA-1")],
         )
 
+    def test_9_wrappers_in_any_order(self):
+        code = "import hashlib\ndef w0(name): return hashlib.new(name)\n"
+        for number in range(1, 4):
+            code += f"def w{number}(name): return w{number - 1}(name)\n"
+        self.assertEqual(self.places(code + "w3('sha1')\n"), [(6, "SHA-1")])
+
     def test_9_a_function_that_is_passed_on(self):
         self.assertEqual(
             self.places(

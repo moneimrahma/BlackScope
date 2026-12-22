@@ -8,14 +8,17 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import console, crypto_cli, crypto_store, findings_store, general_check, stopping
-from .policy import Denied, now, stamp
+from . import (
+    console,
+    crypto_cli,
+    crypto_store,
+    findings_store,
+    general_check,
+    repository,
+    stopping,
+)
+from .policy import now, stamp
 from .storage import store
-
-try:
-    from . import repository
-except ImportError:
-    repository = None
 
 HEX = re.compile("[0-9a-f]{40}|[0-9a-f]{64}")
 BRANCH = re.compile(r"refs/heads/([A-Za-z0-9._/-]{1,200})")
@@ -40,8 +43,7 @@ def register(commands):
     add("--json", action="store_true", help="print the whole report as JSON")
     crypto_cli.scan_arguments(add, "directory, or https://github.com/OWNER/REPO")
     general_check.arguments(add)
-    if repository:
-        repository.arguments(add)
+    repository.arguments(add)
     command.set_defaults(run=run)
 
 
@@ -140,13 +142,9 @@ def general(path, folder, args):
 def run(args):
     start = now()
     crypto_store.deadline(args.delete_by, start)
-    address = None
-    if repository:
-        address = repository.parse(args.directory)
-        if address is None:
-            repository.require_none(args)
-    elif "://" in args.directory or args.directory.startswith("git@"):
-        raise Denied("Repository addresses are not supported yet")
+    address = repository.parse(args.directory)
+    if address is None:
+        repository.require_none(args)
     path = crypto_cli.root(args.directory) if address is None else None
     store(create=True)
     with workspace() as folder:
