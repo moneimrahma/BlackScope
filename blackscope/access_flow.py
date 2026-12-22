@@ -105,6 +105,10 @@ ROLES = re.compile(
 DECIDES = re.compile(
     r"(?i).*(?:allow|permit|permission|role|can|access|authori[sz]e|own|policy|enforce).*"
 )
+MAY = frozenset(
+    "can may allow allows allowed permit permits permitted permission permissions authorize "
+    "authorized authorise authorised enforce owns".split()
+)
 # What may be read before a signature is checked: how to check it, and until when.
 PEEKS = frozenset("exp iss kid aud iat nbf alg header typ".split())
 # Something in front of the views puts this on the request, by who is signed in.
@@ -1632,6 +1636,13 @@ class Flow:
                     )
                     known |= marks(result)
         self.seen.outside += 1
+        if (
+            self.seen.testing
+            and {REQ, REC} & (known | around)
+            and MAY.intersection(words(name))
+        ):
+            # if RolePermission(role_id).can(): a library decides, and nobody sees how.
+            self.seen.unsure = True
         if (
             name not in STRINGS
             and CRED in known

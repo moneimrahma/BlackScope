@@ -2426,4 +2426,25 @@ old = Blueprint("old", __name__)
 @old.delete("/old/<int:i>")
 def drop(i):
     Invoice.query.filter_by(id=i).delete()
+##### a permission of a library with the id|
+=== app.py
+from flask import Flask
+from flask_login import login_required, current_user
+from .rights import NotePermission
+app = Flask(__name__)
+@app.get("/invoices/<int:key>")
+@login_required
+def one(key):
+    if not NotePermission(key).can():
+        return "", 403
+    return Invoice.query.get(key).text
+@app.get("/invoices/<int:key>/lines")
+@login_required
+def lines(key):
+    return Invoice.query.filter_by(id=key, user_id=current_user.id).first().lines
+=== rights.py
+from flask_principal import Permission
+class NotePermission(Permission):
+    def __init__(self, key):
+        super().__init__(Need("note", key))
 """
