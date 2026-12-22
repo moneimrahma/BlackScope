@@ -199,12 +199,15 @@ def add(found, key, trail):
     known = found.get(key)
     if known is None:
         if len(found) >= MAX_KNOWN:
-            # Room for input is worth more than one more thing a value can be. The
-            # fields of an object are not ways that a value can be.
+            # The fields of an object are not ways that a value can be, so they have a
+            # limit of their own. Room for input is worth more than one more way.
+            ways = sum(not at for at, *_ in found)
             if key[0]:
-                if len(found) >= weakness_units.MAX_FIELDS:
+                if len(found) - ways >= weakness_units.MAX_FIELDS:
                     return
-            elif len(found) >= MAX_VALUE or key[1][0] not in ("input", "param"):
+            elif ways >= MAX_VALUE or (
+                ways >= MAX_KNOWN and key[1][0] not in ("input", "param")
+            ):
                 return
         found[key] = trail
     elif len(trail) < len(known):

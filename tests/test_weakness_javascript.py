@@ -246,6 +246,18 @@ class Inside(Flow):
             ("xss", "words.ts", 5),
         )
 
+    def test_long_objects_leave_room_for_input(self):
+        fields = ", ".join(f"n{n}: 'v{n}'" for n in range(60))
+        self.check(
+            {
+                "a.js": (
+                    f"function long() {{ return {{ {fields} }} }}\n"
+                    "document.body.innerHTML = flag ? long() : location.hash\n"
+                )
+            },
+            ("xss", "a.js", 2),
+        )
+
     def test_state_and_messages(self):
         self.check(
             {
