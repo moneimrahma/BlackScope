@@ -112,6 +112,14 @@ no false alarm, 0 of 24 lines raised that are not items, 8 of 9 hints and 7 of 7
 listed. The two missed are the caller of the wrapper above, and a use of a key that a
 function gets as an argument. In development 1 of 1 was found and 0 of 1 hints listed.
 
+Both runs were scored with scorer 1, SHA-256
+`8c84173f1c177349c4edbe419b4d188c5cf8599a0da380d6edac014dafb31444`. It is `score.py` in
+evaluation commit `f6009db147b97ed0d1411da597a36cb1ecf5c7c0`. A review found a mistake in
+it after both runs: where two items together give
+both classes of a label, a third item with another class on that line was not counted as a
+false alarm. Scorer 2 counts it. Applied to the stored output of both runs, it gives the
+same figures as scorer 1, for both sets. A test checks this.
+
 The whole held-out run took 2.6 seconds on a Linux cloud machine with 4 CPUs and Python
 3.12.3. The largest scan used 144 MB of memory. No scan failed.
 

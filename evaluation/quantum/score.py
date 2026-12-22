@@ -9,6 +9,9 @@ path of a file or folder. There is no combined score.
 
 Lines that the first contract left open were labeled later, in rulings. They are
 scored apart and never change the figures of the frozen set.
+
+Scorer 2 raises a false alarm for an item with another class on a line where two
+items together give both classes of a label. Scorer 1 dropped it.
 """
 
 import argparse
@@ -19,7 +22,7 @@ from pathlib import Path, PurePosixPath
 
 from evaluation.score import ratio
 
-SCORER = 1
+SCORER = 2
 HERE = Path(__file__).parent
 CLASSES = {"quantum-vulnerable", "outdated", "post-quantum", "unknown"}
 PURPOSES = {"key exchange or encryption", "signature", "certificate", "unknown"}
@@ -91,14 +94,14 @@ def joined(label, items):
     wanted = set(label["classes"])
     parts = [item for item in items if set(item["classes"]) < wanted]
     if len(wanted) < 2 or set().union(*(item["classes"] for item in parts)) != wanted:
-        return None
+        return None, []
     first = min(parts, key=lambda item: not same_purpose(label, item))
     steps = [item["step"] for item in parts if item["step"]]
     return first | {
         "classes": sorted(wanted),
         "recommendations": [r for item in parts for r in item["recommendations"]],
         "step": min(steps, default=None),
-    }
+    }, parts
 
 
 def assign(labels, items, spared):
@@ -107,10 +110,10 @@ def assign(labels, items, spared):
     for index, label in enumerate(labels):
         here = [item for item in items if placed(label, item)]
         if here and not any(same_class(label, item) for item in here):
-            whole = joined(label, here)
+            whole, parts = joined(label, here)
             if whole:
                 found[index] = ("found", whole)
-                used.update(id(item) for item in here if set(item["classes"]))
+                used.update(id(item) for item in parts)
     pairs = [
         (not same_class(label, item), not same_purpose(label, item), index, place)
         for index, label in enumerate(labels)

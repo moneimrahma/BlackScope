@@ -12,7 +12,7 @@ import base64
 import re
 import subprocess
 import tempfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 HEADER = re.compile(r"^-- (.+?)(?: \| (.+))? --\n", re.M)
 REPEAT = re.compile(r"\{\{repeat:([0-9]+):(.*?)\}\}", re.S)
@@ -81,6 +81,20 @@ def content(how, text):
     raise ValueError(f"Unknown way to write a file: {how}")
 
 
+def inside(target, project, name):
+    """Refuse a path that leaves its project, directly or through a link."""
+    path = target / project / name
+    parts = PurePosixPath(name).parts
+    if not parts or name.startswith("/") or ".." in (project, *parts):
+        raise ValueError(f"Path outside of the project: {name}")
+    if any(
+        (target / project / parent).is_symlink()
+        for parent in PurePosixPath(name).parents
+    ):
+        raise ValueError(f"Path through a link: {name}")
+    return path
+
+
 def write(folder, target):
     """Write every project of a set below an existing empty folder."""
     target = Path(target)
@@ -93,12 +107,13 @@ def write(folder, target):
     for project, files in bundles(folder):
         names.append(project)
         for name, how, text in files:
-            path = target / project / name
+            path = inside(target, project, name)
             path.parent.mkdir(parents=True, exist_ok=True)
             if how.startswith("symlink "):
                 path.symlink_to(how.removeprefix("symlink "))
                 continue
-            path.write_bytes(content(how, text))
+            with path.open("xb") as output:
+                output.write(content(how, text))
             if how.startswith("mode "):
                 path.chmod(int(how.removeprefix("mode "), 8))
     return names

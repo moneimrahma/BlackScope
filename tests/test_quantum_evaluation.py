@@ -353,6 +353,12 @@ class Matching(unittest.TestCase):
         for name in ("purpose", "recommendation", "order"):
             self.assertEqual(report[name]["value"], 1, name)
         self.assertEqual(self.score(label, one)["items"]["wrong class"]["count"], 1)
+        for other in ("post-quantum", "unknown"):
+            report = self.score(label, one, two, item("a.py", 3, classes=[other]))
+            self.assertEqual(report["items"]["found"]["count"], 1)
+            self.assertEqual(
+                report["false alarms by kind"], {"second item with another class": 1}
+            )
 
     def test_repeats_and_other_classes_on_one_line(self):
         label = self.label(items=[self.row(3, "outdated")])
@@ -509,6 +515,21 @@ class Adapter(unittest.TestCase):
         self.assertEqual(report["lists"]["projects without result"], ["harbor-edge"])
 
 
+class Published(unittest.TestCase):
+    def test_this_scorer_gives_the_published_figures(self):
+        for commit in ("5c75277", "05b60b1"):
+            for split in SETS:
+                name = f"results/{commit}-{split}"
+                output = json.loads((score.HERE / f"{name}-output.json").read_text())
+                stored = json.loads((score.HERE / f"{name}.json").read_text())
+                again = json.loads(json.dumps(score.complete(split, output)))
+                for part in ("frozen labels", "later rulings"):
+                    self.assertEqual(stored[part].pop("scorer"), 1)
+                    self.assertEqual(again[part].pop("scorer"), score.SCORER)
+                with self.subTest(name):
+                    self.assertEqual(again, stored)
+
+
 class Projects(unittest.TestCase):
     def test_held_out_set_is_the_frozen_one(self):
         score.frozen()
@@ -545,6 +566,30 @@ class Projects(unittest.TestCase):
             self.assertNotEqual(first, second)
             with self.assertRaises(ValueError):
                 projects.write(score.HERE / "development", one)
+
+    def test_a_bundle_cannot_write_outside_its_project(self):
+        for text in (
+            "-- {}/kept --\nx\n",
+            "-- ../../kept --\nx\n",
+            "-- a/../../../kept --\nx\n",
+            "-- {{{{repeat:2:../}}}}kept --\nx\n",
+            "-- link | symlink {} --\n-- link/kept --\nx\n",
+            "-- link | symlink {} --\n-- link/new/file --\nx\n",
+            "-- link | symlink {}/kept --\n-- link --\nx\n",
+        ):
+            with tempfile.TemporaryDirectory() as folder:
+                source, target = Path(folder, "set"), Path(folder, "out")
+                source.mkdir()
+                target.mkdir()
+                Path(folder, "kept").write_text("before")
+                (source / "x.txt").write_text(text.format(folder))
+                with self.subTest(text), self.assertRaises((ValueError, OSError)):
+                    projects.write(source, target)
+                self.assertEqual(Path(folder, "kept").read_text(), "before")
+                self.assertEqual(
+                    {path.name for path in Path(folder).iterdir()},
+                    {"set", "out", "kept"},
+                )
 
     def test_every_way_to_write_a_file(self):
         with tempfile.TemporaryDirectory() as folder:
