@@ -18,7 +18,7 @@ was used in real life. Evaluation figures are from the
 | Import SARIF 2.1.0 or JSON | No | Yes, a [documented part](findings.md#prepare-your-own-files) of SARIF | [test_findings](../tests/test_findings.py), [evaluation](evaluation.md#results) | Works |
 | Remove secrets before storage | No | Nine classes in [listed formats](findings.md#removed). Some other text is [flagged](findings.md#only-flagged) | [test_findings_redaction](../tests/test_findings_redaction.py), evaluation 45/45 | Partial. A safety net: other formats, names and prose stay. The evaluation does not contain the harder formats that reviews found |
 | Find duplicates | No | Exact ones joined, likely ones suggested | [test_findings_matching](../tests/test_findings_matching.py), evaluation 12/12 exact, 20/20 suspected | Works. No synonyms |
-| Point out missing or conflicting evidence | No | Seven checks | [test_findings_matching](../tests/test_findings_matching.py), evaluation 52/52 | Works. References are never opened |
+| Point out missing or conflicting evidence | No | Eight checks | [test_findings_matching](../tests/test_findings_matching.py), evaluation 52/52 | Works. References are never opened |
 | Track decisions, fixes and closure | No | Yes. Closing needs another name | [test_findings](../tests/test_findings.py), evaluation 73/73 steps | Works. Names not authenticated |
 | Export JSON, Markdown and SARIF | No | Yes | [test_findings](../tests/test_findings.py) | Works |
 | **Optional advice** | | | | |

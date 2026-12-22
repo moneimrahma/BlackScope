@@ -1,4 +1,5 @@
 {
+  "attention": "No item was flagged. That does not mean the text is free of secrets.",
   "expires": "2035-01-01T00:00:00Z",
   "generated": "2026-01-05T09:16:00Z",
   "imports": [
@@ -379,7 +380,7 @@
     "Closure records a decision under a second name. It does not prove that a fix works or that two people were involved.",
     "An item missing from a later file is not present in that file. It is not fixed.",
     "The history detects accidental or partial changes. It is not tamper proof.",
-    "Redaction does not recognize personal names, postal addresses, free-form confidential facts, encoded secrets or secrets described in prose."
+    "Redaction removes only the secret formats that docs/findings.md lists. It does not recognize personal names, postal addresses, confidential facts or encoded secrets. Other secrets can remain, also in items that are not marked."
   ],
   "organization": "Workshop Example",
   "record_id": "00000000000000000000000000000001",
@@ -392,6 +393,7 @@
       "contradictory-claims": 0,
       "digest-malformed": 0,
       "no-evidence": 1,
+      "possible-secret": 0,
       "reference-digest-conflict": 0,
       "reference-malformed": 0,
       "severity-without-evidence": 1
@@ -407,6 +409,7 @@
     },
     "imports": 2,
     "items": 4,
+    "possible_secrets": [],
     "source_claims": {
       "fixed": 1,
       "suppressed": 1,
