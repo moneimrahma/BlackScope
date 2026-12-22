@@ -564,6 +564,9 @@ class JavaScriptReader(crypto_javascript.Reader):
         super().__init__(tokens)
         self.marks = {}
 
+    def further(self, name):
+        return Rest(name)
+
     @staticmethod
     def joined(items, used):
         place = items[0].line, items[0].column
