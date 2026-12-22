@@ -1,45 +1,87 @@
 # Limitations
 
-- Offline by default. [HTTPS mode](https.md) is opt-in and limited to a
-  single approved public resource, TLS session and limited metadata checks.
-  No discovery, scanning, redirect following, exploitation, full header
-  evaluation, browser emulation or remote inference.
-- [Local selection](prompt-injection-defenses.md#optional-local-selection)
-  tests use a synthetic protocol fixture, not a verified LLM. The client
-  cannot enforce service isolation, prevent forwarding or verify deletion.
-- [Suggestions](findings.md#decide-what-to-look-at-next) sort by what sources
-  reported. The one small local model tested did not beat the fixed rules at
-  ordering or recognizing duplicates, and missed most unsupported claims.
-- Withdrawal and expiry block use but not [private housekeeping](assessment-workflow.md#private-retention).
-  Checks are not atomic with I/O. Use one writer. Deletion can be interrupted,
-  retains the ID and does not erase backups or original inputs.
-- One asset per snapshot. No raw responses, scoring, automatic validation of
-  claims, historical database or automatic retests. [Imported findings](findings.md)
-  are reviewed by people and are never tested by BlackScope.
-  Comparisons use record times, not verified real-world observation times.
-  A new marker may reflect a different cookie, response or operator judgment.
-  Privacy notices, version minimization, retention and logout behavior are
-  operator declarations only. Simple script and referrer policy markers do not
-  establish effective browser behavior. No assessment guarantees security.
-- Reports without a `schema` field, as written by the previous build, still verify
-  against their evidence. Earlier formats, altered reports and reports from newer
-  builds are refused and left unchanged. Keep the originals private; never delete
-  records or repeat collection to bypass consent.
-- [Recovery](cli.md#after-an-interruption) covers killed processes, not power
-  loss or disk faults. A receipt it completes cannot show earlier changes.
-- No automatic legal authorization, founder identity validation, revocation
-  feed, independent confirmation of remediation or distribution channel.
-  Attestations are recorded together at approval, not as a timeline.
-- Private output is local plaintext. Review output includes an asset and ID;
-  terminal capture, backups and screenshots are the operator's responsibility.
-  Omission of free text cannot guarantee anonymity: even a generic topic can
-  identify a company through context.
-- Tested workflow targets Ubuntu 24.04 with Python 3.12 and OpenSSL 3.
-  Synthetic TLS tests exercise the real client handshake over a local socket
-  pair, not external DNS, public routing or real startup deployments. The
-  [lab](rehearsal.md) additionally requires x86-64 Linux seccomp and memfd.
-  Other platforms, shared
-  systems and adversarial local users are outside the supported boundary.
-- CI uses Ruff security rules, simple workflow checks, basic tracked-file
-  secret patterns and direct PyPI metadata. [Gitleaks and zizmor](audits.md)
-  are optional local checks, not CI gates. These are not comprehensive audits.
+This page lists the important limits in one place. Each links to the detail.
+
+## What it is not
+
+- It does not look for vulnerabilities. There is no scanning, discovery, login,
+  exploit or code review, and no result shows that a service is secure.
+- It cannot confirm who owns a service, whether permission is real, or whether a
+  fix works. Those are your statements, and it records them as such.
+- It has not been used on a real organization. All development used fictional data.
+- There is no published or signed release, and no response time for support.
+
+## Reviews and reports
+
+- Offline review repeats what you answered. HTTPS mode reads
+  [a few markers from one response](https.md#what-counts-as-evidence). A marker
+  that is present may still not work, and a missing one may not matter.
+- A control without a value is unknown. It is not a pass.
+- One asset per review. Comparisons use the times of the records. A change can come
+  from another page, cookie or answer and does not prove a fix.
+- Approval records four statements at one moment. It is not a timeline, and nothing
+  is published for you.
+- Leaving out names does not make a teaching draft anonymous.
+- A report changed by hand, or saved by 0.1.0 or a newer version, cannot be approved.
+
+## Imported findings
+
+- BlackScope does not test them. It records what the source and your reviewers say.
+- Names are not authenticated. One person can use two names, and an evidence
+  reference is text that is never opened. "Closed" means that another name was given.
+- Redaction knows fixed patterns. A secret written another way stays, even next to a
+  `[redacted]` mark. Names, postal addresses, facts in prose, encoded or split secrets
+  and some phone numbers are not covered. Harmless text can be removed.
+  Read the result before you share it. [Details](findings.md#what-redaction-covers).
+- Exports include the record ID, reviewer names and reasons.
+- What you type after `--reason` or `--by` can stay in your shell history.
+- Duplicates are suggested by fixed rules that know no synonyms.
+- One file: 5 MiB, 5,000 findings, 32 levels. One record: 64 imports, 20,000 results,
+  5,000 changes, 128 MiB. At most 10,000 suspected pairs are listed.
+
+## Local advice
+
+- No model is included. For `explain`, tests use a scripted stand-in for the
+  [service](prompt-injection-defenses.md#optional-local-selection), not a model.
+- BlackScope cannot check that the service is offline or forgets what it was sent.
+- [Suggestions for findings](findings.md#decide-what-to-look-at-next) use fixed rules
+  and trust the severity a source reported. "Nothing flagged" does not make a claim true.
+- Asking a local model about findings is experimental and off by default. It has not been
+  shown to help. In one [small check](prompt-injection-defenses.md#optional-suggestions-for-imported-findings),
+  labeled by the author of the rules, one small model given the text ordered findings no better
+  than chance, called every pair a duplicate and missed most unsupported claims.
+- Text in a finding can steer a model. The result is a wrong label beside the fixed rules.
+- Common model servers do not work without an adapter.
+
+## Private data
+
+- Files are plain text, protected by file permissions only. Terminal output,
+  screenshots, backups and copies are yours to protect.
+- Nothing is deleted automatically and there is no reminder. Deletion is not secure
+  erasure, keeps the ID, and does not reach backups or your input files.
+- Withdrawal cannot recall a request that was sent or a copy that was made. It
+  applies to this home folder only.
+
+## Interruptions
+
+- Recovery covers stopped processes, not power loss or disk faults.
+- A receipt completed by recovery cannot show changes made before the recovery.
+- Files that BlackScope does not recognize block recovery and deletion.
+
+## Systems
+
+- Linux on x86-64 only. [What was tested](install.md#what-was-tested) lists the
+  systems and Python versions. Shared accounts and shared homes are not supported.
+
+## What the tests do not show
+
+- HTTPS collection is tested with local sockets and made-up DNS answers. Public DNS,
+  routing and real servers are not. No test covers the final check that the
+  connected address is the one that was resolved.
+- The [findings evaluation](evaluation.md#results) had no misses, but the same AI
+  model wrote the cases and the code, no person labeled them, and the set is now
+  public. It measures handling of imported findings, not finding them.
+- The [benchmark](benchmark.md) is a regression check on fictional cases.
+- No newcomer has been timed or observed using it.
+- CI scans the current commit for secrets, not the history. The advisory check
+  covers pinned Python tools, not Python, OpenSSL or the operating system.
