@@ -430,6 +430,7 @@ class Scorer(unittest.TestCase):
             ({4}, changed("json", items(title=""))),
             ({4}, changed("json", items(remediation=""))),
             ({4}, markdown("Plain page", "")),
+            (set(), markdown("Plain page", "Plain `page`")),
             ({5}, changed("json", items(severity="informational"))),
             ({6}, changed("json", items(conflicts=[]))),
             ({7}, changed("json", nobody)),

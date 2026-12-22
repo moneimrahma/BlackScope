@@ -128,7 +128,8 @@ def visible(text):
 
 
 def flat(text):
-    return " ".join(text.split())
+    """Compare text as read: without line breaks or the marks of code spans."""
+    return " ".join(text.replace("`", "").split())
 
 
 def told(own, item, markdown):
