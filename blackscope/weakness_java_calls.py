@@ -154,6 +154,7 @@ class Calls:
             return self.results[key]
         self.results[key] = ()
         if self.deep > MAX_DEEP:
+            self.space.cut.add(unit[0])
             return ()
         self.deep += 1
         found = {}

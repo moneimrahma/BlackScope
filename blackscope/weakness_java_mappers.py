@@ -10,6 +10,7 @@ from .weakness_units import EVERY, entry
 
 SUFFIX = ".xml"
 MAX_HOLES = 400
+MAX_PARTS = 40  # that one command includes, also through others
 MARKS = frozenset(("Select", "Update", "Insert", "Delete"))
 MAPPER = re.compile(
     r"<mapper\b[^<>]{0,400}?\bnamespace\s*=\s*[\"']([\w.$]{1,300})[\"']"
@@ -23,7 +24,7 @@ PART = re.compile(
 )
 GIVEN = re.compile(r"\b(id|refid|item|collection|name)\s*=\s*[\"']([\w.$]{1,200})[\"']")
 NAME = re.compile(r"\s*([A-Za-z_]\w*(?:\.\w+)*)\s*(?:,.*)?")
-COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
 # What the generator of MyBatis and MyBatis-Plus fill in by themselves.
 OWN = ("criterion.", "ew.", "example.ored", "param2.ew")
 
@@ -80,13 +81,22 @@ def read(content):
         elif "id" in given and not closed:
             now, around = given["id"], []
             found.setdefault(now, [])
-    for name, others in uses.items():
-        for other, known in others[:20]:
-            found[name] += [
-                hole
-                for hole in found.get(other, ())
-                if hole[0].partition(".")[0] not in known
-            ]
+    own = {name: tuple(some) for name, some in found.items()}
+    for name in [*uses]:
+        seen, waiting = {name}, [(name, frozenset())]
+        while waiting:
+            part, known = waiting.pop()
+            for other, given in uses.get(part, ())[:20]:
+                if other in seen or len(seen) > MAX_PARTS:
+                    continue
+                seen.add(other)
+                hidden = known | given
+                waiting.append((other, hidden))
+                found[name] += [
+                    hole
+                    for hole in own.get(other, ())
+                    if hole[0].partition(".")[0] not in hidden
+                ]
     holes = {name: tuple(some) for name, some in found.items() if some}
     return (first[1], holes) if holes else None
 
