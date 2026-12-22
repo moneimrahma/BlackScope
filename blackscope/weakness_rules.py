@@ -1,0 +1,107 @@
+"""How a language tells the input-flow engine what its libraries do.
+
+One Rules object for each language. Every name is the full name that
+weakness_names gives, without ".default". What a call returns is named by the call:
+sqlite3.connect() is the connection, and sqlite3.connect().cursor() its cursor. kinds
+gives such an object a short name, so that one rule covers all that behave the same:
+
+    kinds = {"sqlite3.connect()": "sql", "sql.cursor()": "sql"}
+    sinks = {"sql.execute": (Sink("sql-injection", (0, "sql"), "..."),)}
+
+A name that starts with "*." is a method of an object that nobody knows. It is only
+tried if nothing else is known about the object, and its result can only be a check.
+"""
+
+from dataclasses import dataclass, field
+
+# Which part of a value the input has to reach.
+ANY = "any"  # anywhere in the text
+HOST = "host"  # a fixed scheme and host in front of the input make it safe
+START = "start"  # any fixed text in front of the input makes it safe
+WHOLE = "whole"  # only the value itself, such as an object used as a query
+ALL = frozenset(("*",))  # in clean: for every rule
+
+
+@dataclass(slots=True, frozen=True)
+class Source:
+    """what: BlackScope's words for a step, such as "Input: query of the request".
+
+    An attribute, entry or method result of a source is input as well. kind: body,
+    field, query, path, header, cookie, file, or input if none of these fits.
+    """
+
+    what: str
+    kind: str = "input"
+
+
+@dataclass(slots=True, frozen=True)
+class Sink:
+    """args: positions and names of arguments. "*" is every argument. Text with dots
+    goes into an object that is written in the call: "0.data.role" is the entry role of
+    the entry data of the first argument.
+
+    kinds: only input of these kinds counts, such as ("body",). Empty means all.
+
+    when: {position or name: values}, which have to be written in the call, such as
+    {"shell": (True,)}. unless: the same, and one of them makes the call safe.
+    missing: names of which at least one has to be absent, such as "Loader".
+    severity and reason are what BLAC-70's rules say for this kind of place.
+    """
+
+    rule: str
+    args: tuple
+    what: str
+    severity: str
+    reason: str
+    part: str = ANY
+    when: dict = field(default_factory=dict, hash=False)
+    unless: dict = field(default_factory=dict, hash=False)
+    missing: tuple = ()
+    kinds: tuple = ()
+    framework: str | None = None
+    cwe: int | None = None
+    check: str | None = None  # a question: the result is then a check, not found
+
+
+@dataclass(slots=True, frozen=True)
+class Clean:
+    """The result of this call is safe for these rules, whatever went in."""
+
+    rules: frozenset = ALL
+
+
+@dataclass(slots=True, frozen=True)
+class Guard:
+    """The call is a test. Where it holds, the argument is safe for these rules.
+
+    arg: position, or -1 for the object before the dot. holds: the result that is safe.
+    """
+
+    rules: frozenset = ALL
+    arg: int = 0
+    holds: bool = True
+
+
+@dataclass(slots=True)
+class Rules:
+    """language: as in weakness_code.
+
+    sources, sinks, cleaners, guards and kinds go by full name. sinks has a tuple of
+    Sink for each name. An entry of assigned is a property that is a sink when it is
+    set, such as "*.innerHTML", or a JSX attribute as "<>.dangerouslySetInnerHTML".
+    drops: library calls whose result has nothing to do with what went in, such as a
+    count. Any other library call gives input back if an argument or its object is input.
+    """
+
+    language: str
+    sources: dict = field(default_factory=dict)
+    sinks: dict = field(default_factory=dict)
+    cleaners: dict = field(default_factory=dict)
+    guards: dict = field(default_factory=dict)
+    kinds: dict = field(default_factory=dict)
+    assigned: dict = field(default_factory=dict)
+    drops: frozenset = frozenset()
+
+
+# A detector can add to the rules of the engine without a flow of its own. It has a dict
+# EXTRA = {language: Rules}, and the engine reports what reaches those sinks.

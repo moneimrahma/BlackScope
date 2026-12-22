@@ -83,6 +83,12 @@ MODULES = {
         "status",
         "stopping",
         "storage",
+        "weakness",
+        "weakness_code",
+        "weakness_names",
+        "weakness_registry",
+        "weakness_rules",
+        "weakness_scan",
         "workflow",
     )
 }
