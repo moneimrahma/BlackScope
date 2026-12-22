@@ -161,6 +161,10 @@ func load(der []byte) {
 	case ed25519.PublicKey:
 		panic("not used")
 	}
+	other, _ := ssh.ParseRawPrivateKey(der) //? loaded-key
+	key := other.(*rsa.PrivateKey) //= RSA q sign
+	rsa.SignPSS(rand.Reader, key, crypto.SHA256, digest, nil)
+	peer := any(der).(*rsa.PrivateKey)
 }
 """)
         self.assertEqual(entries[0]["api"], "crypto.Signer.Sign")
@@ -423,6 +427,11 @@ func f(name string) {
 }
 """)
         self.assertIn("RSA, HMAC", entries[0]["note"])
+        entries = self.check("""
+var hashes = map[string]crypto.Hash{"a": crypto.MD5, "b": crypto.SHA256}
+func f(name string) { hashes[name].New() } //= unknown u ?
+""")
+        self.assertEqual(len(entries), 1)
         self.check("""
 var names = []string{"RS256"} //? unused-name
 const old = crypto.SHA1 //? unused-name
@@ -452,7 +461,7 @@ func f() {
 	print(`
 		md5.New()
 		tls.VersionTLS10 `)
-	print('"', "\\"", '\\'') ; print("md5.New()")
+	print('"', "\\"", '\\'', '\\\\') ; print("md5.New()")
 }
 """)
 
@@ -558,6 +567,18 @@ var h = chain().
 var newHash = sha1.New
 func g() { newHash() } //= SHA-1 o ?
 """)
+
+    def test_a_function_in_a_field_is_one_item(self):
+        self.check("""
+type box struct { make func() hash.Hash }
+func f() {
+	b := box{make: md5.New}
+	b.make().Write(text) //= MD5 o ?
+}
+""")
+
+    def test_a_long_chain_is_read_to_its_end(self):
+        self.check(f"var a = b{'.c()' * 3000}.d(md5.New()) //= MD5 o ?")
 
     def test_positions(self):
         entries, _, _ = scan(

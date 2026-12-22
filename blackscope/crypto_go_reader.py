@@ -294,7 +294,8 @@ class Reader:
     # The file
 
     def file(self):
-        nodes = []
+        """All statements. Go reads types in any order, so they come first here."""
+        imports, types, nodes = [], [], []
         while self.kind == ";":
             self.i += 1
         if self.take("package"):
@@ -305,9 +306,11 @@ class Reader:
                 self.i += 1
             elif self.kind == "import":
                 self.i += 1
-                nodes += self.each(self.imported)
+                imports += self.each(self.imported)
                 self.stop()
-            elif self.kind in ("const", "var", "type", "func"):
+            elif self.kind == "type":
+                types += self.statements(once=True)
+            elif self.kind in ("const", "var", "func"):
                 nodes += self.statements(once=True)
             else:
                 self.broken = True
@@ -321,7 +324,7 @@ class Reader:
         known = [
             Class(*place, name) for name, place in missing if name not in self.declared
         ]
-        return known + nodes
+        return imports + known + types + nodes
 
     def stop(self):
         if self.i < self.end:

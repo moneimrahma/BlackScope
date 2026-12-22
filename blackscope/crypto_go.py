@@ -627,8 +627,6 @@ def pem_cipher(asked):
 
 def hash_function(algorithm, *, direct=False):
     def rule(asked):
-        if asked.flow.picking:
-            asked.api = "crypto.Hash.New"
         use = asked.found(Named(algorithm), loose=not direct)
         return Thing("go.digest" if direct else "go.hash", algorithm, (use,))
 
