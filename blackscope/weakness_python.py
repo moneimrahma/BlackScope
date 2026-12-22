@@ -11,6 +11,8 @@ PLAIN = frozenset(
 # Characters that can do harm in a path, an address, a command or markup.
 RISKY = re.compile(r"\\[SDW]|[/<>'\"`;:@&|$(){}\\]|\s")
 SET = re.compile(r"\[\^((?:[^\]\\]|\\.)+)\][+*]?")
+SLASHED = re.compile(r"\[(?!\^)[^\]]*/[^\]]*\][+*]?")
+SEGMENT = frozenset(("segment",))  # no slash, but it can be two dots
 
 
 def constants(value):
@@ -31,11 +33,36 @@ def replaced(number):
             kept = re.sub(r"\\([-.\[\]_])", r"\1", listed[1].replace("\\w", "a"))
             if not RISKY.search(kept):
                 labels = PLAIN if "." in kept else EVERYTHING
+        new = constants(args[number][0]) if len(args) > number else []
+        if len(patterns) == 1 and SLASHED.fullmatch(str(patterns[0])):
+            if new and not any("/" in str(text) for text in new):
+                labels = SEGMENT
         result = {}
         flow.through(unit, site, "sub", None, args[number:], named, labels, result)
         return result
 
     return give
+
+
+def swapped(flow, unit, site, receiver, args, named):
+    """name.replace("/", "_") leaves one part of a path."""
+    texts = [constants(value) for value, _ in args[:2]]
+    if len(texts) < 2 or any(len(some) != 1 for some in texts):
+        return None
+    (old,), (new,) = texts
+    if not isinstance(old, str) or not isinstance(new, str):
+        return None
+    if (old, new) == ("'", "''"):
+        labels = frozenset(("sql-injection",))
+    elif old in new:
+        return None
+    else:
+        labels = {"/": SEGMENT, "..": frozenset(("path-traversal",))}.get(old)
+    if labels is None:
+        return None
+    result = {}
+    flow.through(unit, site, "?.replace", receiver, args, named, labels, result)
+    return result
 
 
 def compiled(flow, unit, site, number, depth):
@@ -137,6 +164,7 @@ SPECIAL = {
     "re.sub": replaced(1),
     "re.compile().sub": replaced(0),
     "enumerate": counted,
+    "*.replace": swapped,
     "*.get": typed,
     "*.getlist": typed,
     "zip": paired,

@@ -10,7 +10,9 @@ import re
 from .weakness_javascript_rules import (
     ARGUMENT,
     BODY,
+    BROWSER,
     COOKIE,
+    FIELD,
     FILE,
     HEADER,
     MESSAGE,
@@ -20,7 +22,7 @@ from .weakness_javascript_rules import (
     TEXT,
 )
 from .weakness_javascript_rules import RULES as TABLES
-from .weakness_units import EVERY, NOTHING, entry, read
+from .weakness_units import EVERY, NOTHING, UNKNOWN, entry, read
 
 REQUESTS = frozenset(("req", "request", "_req", "_request"))
 RESPONSES = frozenset(("res", "response", "reply", "_res", "resp"))
@@ -60,6 +62,7 @@ NO_TEXT = frozenset(("number", "boolean", "bigint", "Date"))
 def starts(flow):
     """{(unit, number of the parameter): Source, or the short name of an object}"""
     found = {}
+    flow.notes["routes"] = routed(flow)
     for path, facts in flow.files.items():
         if facts.language not in ("javascript", "typescript"):
             continue
@@ -94,6 +97,10 @@ def _unit(flow, path, facts, unit, exported):
         for number in range(len(params)):
             yield shift + number, ARGUMENT
         return
+    kind = _context(unit, shift) if params[0] in ("ctx", "context", "c") else None
+    if kind:
+        yield shift, kind
+        return
     if unit.owner:
         return
     if names & VERBS and ROUTE_FILE.fullmatch(path):
@@ -104,7 +111,7 @@ def _unit(flow, path, facts, unit, exported):
         yield 0, "~fetch.request"
     elif names & {"default", "generateMetadata"} and PAGE_FILE.fullmatch(path):
         if "use client" not in first.words:
-            yield 0, "~next.props"
+            yield 0, "~next.page"
     elif names & HOOKS and OLD_PAGE.fullmatch(path):
         yield 0, "~next.context"
     elif SVELTE.fullmatch(path):
@@ -112,6 +119,29 @@ def _unit(flow, path, facts, unit, exported):
             yield 0, "~route.args"
     elif names & {"loader", "action"} and REMIX.fullmatch(path):
         yield 0, "~route.args"
+
+
+KOA = {("request", part) for part in ("body", "query", "files", "headers")}
+HONO = {
+    ("req", part)
+    for part in ("param", "query", "queries", "json", "header", "valid", "parseBody")
+}
+
+
+def _context(unit, number):
+    """The one object that Koa and Hono hand over, known by what is read from it."""
+    base = "param", unit.id, number
+    seen = set()
+    for site in unit.sites:
+        seen |= {path for _, own, path, *_ in site.func if own == base}
+    for value in unit.vars.values():
+        seen |= {path for _, own, path, *_ in value if own == base}
+    starts = {path[:2] for path in seen}
+    if starts & HONO:
+        return "~hono.context"
+    if starts & KOA or unit.params[number] == "ctx" and ("redirect",) in seen:
+        return "~koa.context"
+    return None
 
 
 def _marked(flow, unit, number, marks):
@@ -189,9 +219,103 @@ def address(flow, unit, site, receiver, args, named):
             continue
         if base == ("name", "~fetch.request.url"):
             found[entry(("name", "~fetch.url"))] = trail
+        elif base[0] == "input" and base[1] in ("raw", "place", "own"):
+            found[("searchParams",), _decoded(base), path, False, lead, clean] = trail
+            for part in ("href", "search", "pathname"):
+                found[(part,), base, path, False, lead, clean] = trail
         elif base[0] in ("input", "param"):
-            found[at, base, path, False, lead, clean] = trail
+            found[at, _decoded(base), path, False, lead, clean] = trail
     return found
+
+
+DECODED = {"segment": "path", "raw": "query", "place": "path", "own": BROWSER}
+
+
+def _decoded(base):
+    """The same source, once its text is not encoded any more."""
+    if base[0] != "input":
+        return base
+    return base[0], DECODED.get(base[1], base[1]), *base[2:]
+
+
+def decoded(flow, unit, site, receiver, args, named):
+    """decodeURIComponent(x)"""
+    found = {}
+    for (at, base, path, exact, lead, clean), trail in (
+        args[0][0].items() if args else ()
+    ):
+        found[at, _decoded(base), path, exact, lead, clean] = trail
+    return found
+
+
+def formed(flow, unit, site, receiver, args, named):
+    """form.parse(request, (error, fields, files) => ...) and its promise"""
+    fields, files = (("input", s.kind, s.what, s.what) for s in (FIELD, FILE))
+    given = [({}, False), ({entry(fields): ()}, False), ({entry(files): ()}, False)]
+    for value, _ in args:
+        for item in [*value]:
+            if item[1][0] == "unit" and not item[0] and not item[2]:
+                flow.enter(unit, site, item[1][1], None, given, {})
+    return {entry(fields, at=("0",)): (), entry(files, at=("1",)): ()}
+
+
+def streamed(flow, unit, site, receiver, args, named):
+    """busboy.on("file", (field, stream, info) => ...)"""
+    texts = [i[1][1] for i in args[0][0] if i[1][0] == "const"] if args else []
+    if texts != ["file"]:
+        return None
+    name = {entry(("input", FILE.kind, FILE.what, FILE.what)): ()}
+    for item in [*args[1][0]] if len(args) > 1 else ():
+        if item[1][0] == "unit" and not item[0] and not item[2]:
+            given = [({}, False), ({}, False), (name, False)]
+            flow.enter(unit, site, item[1][1], None, given, {})
+    return {}
+
+
+def keys(flow, unit, site, receiver, args, named):
+    """Object.keys(x). The names of fields that are known are no input."""
+    found = {}
+    for (at, base, path, _, lead, clean), trail in args[0][0].items() if args else ():
+        if at and at[0] != EVERY:
+            found[entry(("const", at[0]), at=(EVERY,))] = ()
+        elif base[0] in ("input", "param"):
+            clean = clean if at else NOTHING
+            found[(EVERY,), base, path, False, lead, clean] = trail
+    return found
+
+
+def pairs(flow, unit, site, receiver, args, named):
+    """Object.entries(x): [name, value] for each field"""
+    found = {}
+    for ((_, *at), *rest), trail in keys(
+        flow, unit, site, receiver, args, named
+    ).items():
+        found[((EVERY, "0", *at), *rest)] = trail
+    for (at, *rest), trail in flow.inside(args[0][0]).items() if args else ():
+        found[((EVERY, "1", *at)[:5], *rest)] = trail
+    return found
+
+
+def template(flow, unit, site, receiver, args, named):
+    """Handlebars.compile(text): {{x}} is escaped, {{{x}}} and {{&x}} are not."""
+    texts = (
+        [i[1][1] if i[1][0] == "const" else None for i in args[0][0]] if args else []
+    )
+    if not texts or None in texts or any("{{{" in t or "{{&" in t for t in texts):
+        return None
+    return {entry(("name", "handlebars.view")): ()}
+
+
+def fetched(flow, unit, site, receiver, args, named):
+    """_.get(object, "a.b", other)"""
+    texts = [i[1][1] for i in args[1][0] if i[1][0] == "const"] if len(args) > 1 else []
+    if len(texts) != 1 or not isinstance(texts[0], str):
+        return None
+    value = frozenset(args[0][0])
+    for part in texts[0].replace("[", ".").replace("]", "").split("."):
+        value = read(value, part)
+    found = {item: args[0][0].get(item, ()) for item in value}
+    return {**found, **(args[2][0] if len(args) > 2 else {})}
 
 
 def later(flow, unit, site, receiver, args, named):
@@ -222,6 +346,14 @@ def looped(collects):
         return found if collects else value
 
     return give
+
+
+def picked(flow, unit, site, receiver, args, named):
+    """list.find(f) is one entry of the list. client.find(filter) is something else."""
+    if any(i[1][0] == "unit" for i in (args[0][0] if args else ())):
+        looped(False)(flow, unit, site, receiver, args, named)
+        return flow.inside(flow.solve(unit, flow.object(site)))
+    return None
 
 
 def wrapped(flow, unit, site, receiver, args, named):
@@ -495,15 +627,37 @@ SPECIAL = {
     "Promise.allSettled": same(),
     "util.promisify": same(),
     "lodash.cloneDeep": same(),
+    "lodash.get": fetched,
+    "lodash/get": fetched,
     "Object.assign": together,
+    "Object.keys": keys,
+    "Object.entries": pairs,
+    "handlebars.compile": template,
     "Object.fromEntries": same(),
-    "URLSearchParams": same(),
+    "URLSearchParams": decoded,
+    "decodeURIComponent": decoded,
+    "decodeURI": decoded,
+    "unescape": decoded,
+    "querystring.parse": decoded,
+    "qs.parse": decoded,
+    **{
+        f"{library}.parse": formed
+        for library in (
+            "formidable()",
+            "formidable.formidable()",
+            "formidable.IncomingForm()",
+            "formidable.Formidable()",
+            "multiparty.Form()",
+        )
+    },
+    "busboy().on": streamed,
     "lodash.merge": together,
     "*.then": later,
     "*.map": looped(True),
     "*.flatMap": looped(True),
     "*.forEach": looped(False),
     "*.filter": looped(False),
+    "*.find": picked,
     "react.cache": wrapped,
     "react.memo": wrapped,
     "react.forwardRef": wrapped,
@@ -564,6 +718,30 @@ def begins(flow, unit, site, argument, holds, depth):
     return NOTHING if _visitors(given) or not given and not site.args else INSIDE
 
 
+FIRM = re.compile(r"/\^(?:https\??:|\(\?:https\??\)):?(?:\\/){2}[\w\\.-]+(?:\\/|\$)")
+SUBDOMAIN = re.compile(r"/\^[^|]*\\\.[a-z0-9-]+\\\.[a-z]+\$/[a-z]*")
+
+
+def settled(text):
+    """The rules for which a text is safe if this regular expression fits it."""
+    if strict_pattern(text):
+        return EVERYTHING
+    found = set()
+    if PATTERN_ENDS.fullmatch(text):
+        body = re.sub(
+            r"\\\.|\[[^\]^]*\]", lambda m: "" if m[0] == "\\." else m[0], text
+        )
+        if not re.search(r"\\[SDW]|\.|\[\^", body):
+            found.add("path-traversal")
+    if FIRM.match(text) or SUBDOMAIN.fullmatch(text):
+        found |= {"ssrf", "open-redirect"}
+    return frozenset(found)
+
+
+def _settled(texts):
+    return frozenset.intersection(*map(settled, texts)) if texts else NOTHING
+
+
 def matched(flow, unit, site, argument, holds, depth):
     """/^[a-z]+$/.test(x)"""
     if argument != 0 or not holds:
@@ -571,7 +749,7 @@ def matched(flow, unit, site, argument, holds, depth):
     texts = [
         e[1][1] for e in flow.solve(unit, site.func, depth + 1) if e[1][0] == "pattern"
     ]
-    return EVERYTHING if texts and all(map(strict_pattern, texts)) else NOTHING
+    return _settled(texts)
 
 
 def matches(flow, unit, site, argument, holds, depth):
@@ -579,7 +757,226 @@ def matches(flow, unit, site, argument, holds, depth):
     if argument != -1 or not holds:
         return NOTHING
     texts = [i[1][1] for i in _given(flow, unit, site, depth) if i[1][0] == "pattern"]
-    return EVERYTHING if texts and all(map(strict_pattern, texts)) else NOTHING
+    return _settled(texts)
+
+
+# Functions that say in their name that they check an address or a path. What they do
+# is often out of sight, such as a look-up of the name.
+ADDRESSED = re.compile(
+    r"(?i)(?:is|has|assert|validate|check|ensure|verify|must|guard|allow|block|deny).*"
+    r"(?:url|uri|host|ssrf|domain|origin|redirect|private|internal|public|callback)"
+)
+PLACED = re.compile(
+    r"(?i)(?:is|assert|validate|check|ensure|verify|guard).*(?:path|file|inside|within|traversal)"
+)
+
+
+GIVES_SAFE = re.compile(
+    r"(?i)(?:safe|sanitize|validate|assert|ensure|clean|allowed).*(url|uri|redirect|path|"
+    r"file|host|origin)|(?:get|to|make|build|resolve)safe(url|redirect|path|file)"
+)
+LOOKS_UP = frozenset(
+    "lookup resolve4 resolve6 isIP isIPv4 isIPv6 isPrivate isLoopback isPrivateIP".split()
+)
+AWAY = frozenset(("ssrf", "open-redirect"))
+
+
+def proves(flow, unit, kind):
+    """isSafeUrl(x) and assertPublicUrl(x). Whether true or false is the good answer is
+    not known, so both are taken."""
+    name = unit.name.rpartition(".")[2]
+    if not kind:
+        found = GIVES_SAFE.match(name)
+        if not found:
+            return NOTHING
+        file = (found[1] or found[2]).lower() in ("path", "file")
+        return frozenset(("path-traversal",)) if file else AWAY
+    if ADDRESSED.match(name):
+        return AWAY
+    if PLACED.match(name):
+        return frozenset(("path-traversal",))
+    return frozenset(("ssrf",)) if looks_up(flow, unit) else NOTHING
+
+
+def looks_up(flow, unit, depth=0):
+    """Whether a function looks at the address behind a host name, as a check against
+    requests to the own network does."""
+    known = flow.notes.get(("looks up", unit.id))
+    if known is None:
+        flow.notes["looks up", unit.id] = False
+        known = any(
+            {base[1].rpartition(".")[2], *path[-1:]} & LOOKS_UP
+            for site in unit.sites
+            for _, base, path, *_ in site.func
+            if base[0] == "name" or path
+            if isinstance(base[1], str)
+        ) or (
+            depth < 2
+            and any(looks_up(flow, flow.units[i], depth + 1) for i in flow.called(unit))
+        )
+        flow.notes["looks up", unit.id] = known
+    return known
+
+
+# Checks of express-validator that stand beside the code that uses the input.
+CHECKED = {
+    "checkBody": "~node.request.body",
+    "checkQuery": "~node.request.query",
+    "checkParams": "~node.request.params",
+    "sanitizeBody": "~node.request.body",
+    "sanitizeQuery": "~node.request.query",
+    "sanitizeParams": "~node.request.params",
+}
+PLACES = {
+    "body": ("body",),
+    "query": ("query",),
+    "param": ("params",),
+    "check": ("body", "query", "params"),
+}
+NARROW = frozenset(
+    "isUUID isInt isNumeric isAlphanumeric isAlpha isMongoId isIn isBoolean isDecimal "
+    "isFloat isHexadecimal isISO8601 isDate isEmail toInt toFloat toBoolean toDate "
+    "isSlug isLocale isPort isIP isIn isMobilePhone isPostalCode".split()
+)
+
+
+def settles(flow, unit):
+    """{full name of a field of the request: rules that a check made it safe for}"""
+    found = flow.notes.get(("settled", unit.id))
+    if found is not None:
+        return found
+    found = flow.notes["settled", unit.id] = {}
+    for site in unit.sites:
+        for start, names in _chain(flow, unit, site):
+            for name in names if start in CHECKED else ():
+                field = f"{CHECKED[start]}.{name}"
+                found[field] = found.get(field, ANY_TEXT) | _narrow(site.name)
+    for start, name, method in flow.notes.get("routes", {}).get(unit.id, ()):
+        for place in PLACES[start]:
+            field = f"~node.request.{place}.{name}"
+            found[field] = found.get(field, NOTHING) | _narrow(method)
+    return found
+
+
+def _narrow(method):
+    if method in NARROW:
+        return ALWAYS
+    return frozenset(("xss",)) if method == "escape" else NOTHING
+
+
+def _chain(flow, unit, site):
+    """body("name").trim().isEmail(): the first call and what it got as text."""
+    for _ in range(12):
+        name = site.name or next((e[1][1] for e in site.func if e[1][0] == "name"), "")
+        name = name.rpartition(".")[2] if isinstance(name, str) else ""
+        if name in CHECKED or name in PLACES:
+            texts = [e[1][1] for v, _ in site.args[:1] for e in v if e[1][0] == "const"]
+            yield name, [text for text in texts if isinstance(text, str)]
+            return
+        value = flow.object(site)
+        inner = [e[1] for e in value if e[1][0] == "call" and e[1][1] == unit.id]
+        if len(inner) != 1:
+            return
+        site = unit.sites[inner[0][2]]
+
+
+def routed(flow):
+    """{unit: checks that stand before it, as in post("/x", body("a").isInt(), f)}"""
+    found = {}
+    for path, module in flow.project.names.modules.items():
+        facts = flow.files.get(path)
+        if facts is None or not any(
+            source.partition(".")[0] == "express-validator"
+            for source, _ in module.imported.values()
+        ):
+            continue
+        for unit in facts.units:
+            for site in unit.sites if any(s.name in ROUTED for s in unit.sites) else ():
+                if site.name not in ROUTED:
+                    continue
+                checks, targets = set(), set()
+                for value, _ in site.args:
+                    for one in value:
+                        base, reading = one[1], one[2]
+                        if base[0] == "unit":
+                            targets.add(base[1])
+                        elif base[0] == "name":
+                            name = ".".join((base[1], *reading))
+                            target = flow.project.resolve(path, name)
+                            facts_ = target and flow.files.get(target.path)
+                            if facts_ and target.name in facts_.names:
+                                targets.add((target.path, facts_.names[target.name]))
+                        while base[0] == "call" and base[1] == unit.id:
+                            step = unit.sites[base[2]]
+                            for start, names in _chain(flow, unit, step):
+                                checks |= {(start, name, step.name) for name in names}
+                            inner = [
+                                e[1] for e in flow.object(step) if e[1][0] == "call"
+                            ]
+                            if len(inner) != 1:
+                                break
+                            base = inner[0]
+                for target in targets if checks else ():
+                    found.setdefault(target, set()).update(
+                        c for c in checks if c[0] in PLACES
+                    )
+    return found
+
+
+# Answers. What is sent as JSON, as a stream of events or as an image is no page.
+SAYS_TYPE = frozenset(
+    ("setHeader", "header", "set", "type", "contentType", "writeHead")
+)
+PAGES = re.compile(r"(?i)html|svg|xml")
+
+
+def answers(flow, unit):
+    """The content types that a function writes down for its answer."""
+    found = flow.notes.get(("types", unit.id))
+    if found is None:
+        found = flow.notes["types", unit.id] = set()
+        for site in unit.sites:
+            if site.name not in SAYS_TYPE:
+                continue
+            values = [value for value, _ in site.args]
+            if site.name in ("type", "contentType"):
+                found |= _texts(values[:1]) or {"?"}
+                continue
+            if len(values) > 1 and "content-type" in map(str.lower, _texts(values[:1])):
+                found |= _texts(values[1:2]) or {"?"}
+            for value in values:
+                for at, base, *_ in value:
+                    if at and at[-1].lower() == "content-type":
+                        text = base[0] == "const" and isinstance(base[1], str)
+                        found.add(base[1] if text else "?")
+    return found
+
+
+def _texts(values):
+    return {
+        e[1][1]
+        for value in values
+        for e in value
+        if e[1][0] == "const" and isinstance(e[1][1], str) and not e[0]
+    }
+
+
+def excused(flow, unit, site, sink):
+    """Whether something beside the input makes a dangerous call harmless."""
+    api = sink.api
+    if api in ("express.send", "http.write", "http.end"):
+        types = answers(flow, unit)
+        return bool(types) and not any(map(PAGES.search, types))
+    if api in ("express.sendFile", "express.sendfile") and len(site.args) > 1:
+        # Fastify, and express with { root }: the folder is given apart.
+        value = flow.solve(unit, site.args[1][0])
+        return bool(value) and not any(i[0] or i[1][0] == "unit" for i in value)
+    if sink.rule == "ssrf":
+        for value, _ in site.args:
+            if any(item[0][:1] in (("lookup",), ("dispatcher",)) for item in value):
+                return True
+        return looks_up(flow, unit)
+    return False
 
 
 PROOFS = {
@@ -589,9 +986,13 @@ PROOFS = {
     "*.indexOf": in_list,
     "*.startsWith": begins,
     "~pattern.test": matched,
+    "~pattern.exec": matched,
     "*.match": matches,
 }
 WHITELIST = re.compile(r"/\[\^([^\]]*)\]\+?/g?[a-z]*")
+
+
+OPENING = re.compile(r"</?|/(?:<|\[[^\]^]*<[^\]]*\])/g[a-z]*")
 
 
 def replaced(flow, unit, site, receiver, args, named):
@@ -600,22 +1001,27 @@ def replaced(flow, unit, site, receiver, args, named):
         return None
     patterns = [i[1][1] for i in args[0][0] if i[1][0] in ("pattern", "const")]
     texts = [i[1][1] for i in args[1][0] if i[1][0] == "const"]
-    labels = NOTHING
+    labels = ANY_TEXT
     if len(patterns) == 1 and len(texts) == 1 and isinstance(texts[0], str):
         listed = WHITELIST.fullmatch(str(patterns[0]))
         if listed and "g" in patterns[0].rpartition("/")[2]:
             if not DANGER.search(listed[1].replace("\\-", "")) and "." not in listed[1]:
-                labels = EVERYTHING
+                labels |= EVERYTHING
             elif (
                 "/" not in listed[1]
                 and "\\S" not in listed[1]
                 and "\\W" not in listed[1]
             ):
-                labels = frozenset(("path-traversal", "xss"))
-        elif "<" in str(patterns[0]) and "&lt;" in texts[0]:
-            labels = frozenset(("xss",))
+                labels |= {"path-traversal", "xss"}
+        elif OPENING.fullmatch(str(patterns[0])) and "<" not in texts[0]:
+            labels |= {"xss"}
     result = {}
-    flow.through(unit, site, "replace", receiver, args[1:], named, labels, result)
+    # What is put in stands somewhere inside, so it does not choose the beginning.
+    given = [
+        ({(*i[:4], UNKNOWN + i[4], i[5]): t for i, t in value.items()}, spread)
+        for value, spread in args[1:]
+    ]
+    flow.through(unit, site, "?.replace", receiver, given, named, labels, result)
     return result
 
 
@@ -652,6 +1058,8 @@ HANDS = {
     "http.createServer": APP,
     "https.createServer": APP,
     "*.$transaction": ("~prisma",),
+    "mongodb.MongoClient.connect": (None, "~mongodatabase"),
+    "~mongoclient.connect": (None, "~mongodatabase"),
     "~knex.transaction": ("~knex",),
     "~sequelizedb.transaction": ("~sequelizedb.transaction()",),
     "~typeormdb.transaction": ("~typeormdb",),
@@ -665,3 +1073,11 @@ RULES.starts = starts
 RULES.special = SPECIAL
 RULES.proofs = PROOFS
 RULES.hands = HANDS
+RULES.proves = proves
+RULES.settles = settles
+RULES.excused = excused
+RULES.passes = frozenset(
+    "replace replaceAll concat join parse stringify format trim padStart padEnd render "
+    "from decode encode append add push unshift splice toString assign text wrap compile "
+    "markdown parseInline renderInline renderSync resolve with fill".split()
+)
