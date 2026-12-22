@@ -1,6 +1,12 @@
 # BlackScope
 
-BlackScope is a command-line tool that does two jobs, privately and offline:
+**You build it. I test it. You fix it.**
+
+BlackScope reviews security configuration and manages findings that others prepared.
+**It does not find vulnerabilities in applications.** It does not scan, crawl,
+attack, sign in or read source code.
+
+It is a command-line tool that does two jobs, privately and offline:
 
 1. **Reviews a security configuration.** It takes the settings you or a permitted
    check recorded, such as HTTPS, browser headers and cookies, and writes a private
@@ -9,9 +15,7 @@ BlackScope is a command-line tool that does two jobs, privately and offline:
    review or a scanner, shows which ones name evidence, helps you merge
    duplicates, and tracks each one until a second reviewer signs off the fix.
 
-**BlackScope does not find vulnerabilities in applications.** It does not scan,
-crawl, attack, sign in or read source code. A missing setting in a report is a
-point to decide on, not a proven weakness.
+A missing setting in a report is a point to decide on, not a proven weakness.
 
 | It is for | It is not for |
 | --- | --- |
