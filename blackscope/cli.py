@@ -671,6 +671,8 @@ def failed(args, argv, error, before, received):
             refuse(errors.reason(error), ["Next: blackscope --help"])
             return 2
         title, lines = errors.explain(args, error, before)
+        if args is not None and args.command not in COMMANDS:
+            lines = []
         near = None
         if args is None:
             near = suggestion(sys.argv[1:] if argv is None else argv)

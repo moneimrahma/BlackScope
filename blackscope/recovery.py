@@ -32,6 +32,8 @@ FILES = {
     *(name for pair in PAIRS for name in pair),
 }
 TEMPORARY = re.compile("tmp[a-z0-9_]{8}")
+# File names used by other command groups, as compiled patterns.
+OTHER_FILES = []
 BUSY = "Another BlackScope command is running"
 
 
@@ -79,6 +81,10 @@ def busy():
         return False
 
 
+def recognized(name):
+    return name in FILES or any(p.fullmatch(name) for p in (TEMPORARY, *OTHER_FILES))
+
+
 @dataclass(frozen=True)
 class Plan:
     happened: str
@@ -105,7 +111,10 @@ def _facts(folder, name):
 def _survey(folder):
     names = set(os.listdir(folder))
     strays = {name for name in names if TEMPORARY.fullmatch(name)}
-    require(names <= FILES | strays | {RETIRED}, "Unrecognized file in record")
+    require(
+        all(name == RETIRED or recognized(name) for name in names),
+        "Unrecognized file in record",
+    )
     infos = {name: _facts(folder, name) for name in names}
     for name, info in infos.items():
         twins = [

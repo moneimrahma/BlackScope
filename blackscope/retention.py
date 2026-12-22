@@ -8,7 +8,7 @@ from . import workflow
 from .assessment import demo, synthetic
 from .guidance import recorded
 from .policy import Denied, digest, exact, now, require, timestamp
-from .recovery import FILES, TEMPORARY
+from .recovery import recognized
 from .reporting import markdown, outline
 from .storage import LIMIT, RETIRED, load, locked, regular, workspace
 
@@ -129,10 +129,7 @@ def unverified(folder, key, names):
 
     It must still be the named record and hold only private regular files of ours.
     """
-    require(
-        names and all(name in FILES or TEMPORARY.fullmatch(name) for name in names),
-        "Unrecognized file in record",
-    )
+    require(names and all(map(recognized, names)), "Unrecognized file in record")
     for name in names:
         with regular(folder / name, private=True):
             continue

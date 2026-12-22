@@ -127,8 +127,8 @@ Older versions of BlackScope refuse the new format.
 Write a module with `register(commands)` that calls `commands.add_parser(...)`
 and `set_defaults(run=function)`. `function(args)` prints its result with
 `console.result`, and may return an exit code. Raise `Denied` with fixed text to
-refuse. Then add one line to `EXTENSIONS` in `cli.py`. To give a refusal its own
-explanation, add its text to `errors.REASONS`. If the group keeps its own kind of
-record, add a read-only function to `status.OTHER_KINDS`. Until then `status` lists
-such a record as another kind. `recover` refuses any record that holds file names
-missing from `recovery.FILES`, whatever its kind.
+refuse. It is printed as one line, so say what to do next in it. Then add one line
+to `EXTENSIONS` in `cli.py`. If the group keeps its own kind of sealed record, add a
+read-only function to `status.OTHER_KINDS` and its file names to
+`recovery.OTHER_FILES`. Until then `status` lists such a record as another kind, and
+`recover` and `--unverified` refuse it because its file names are not recognized.
