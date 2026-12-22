@@ -92,6 +92,34 @@ baseline state. Other properties are counted as ignored. Remote URIs, embedded
 file contents and external property files are never stored or opened. The rule ID
 is used as the category.
 
+## Decide what to look at next
+
+```sh
+blackscope findings suggest "$record" order
+blackscope findings suggest "$record" duplicates
+blackscope findings suggest "$record" claims
+```
+
+These use fixed rules, need no model and change nothing. Each prints the reason
+and, where there is something to do, the command to run. Names and reasons are
+left empty in it, and the command is refused until you fill them in.
+
+- `order` lists items that wait for a review decision: highest reported
+  severity first, then items reported again after closure, claimed fixes, new
+  reports and items waiting for evidence, then those with usable evidence, then
+  those with more sources. Confirmed items wait for a fix, so they are left out.
+- `duplicates` calls a suspected pair a duplicate when both cite the same
+  evidence, share a partial fingerprint, share most of the words of both texts, or one left
+  the latest file when the other appeared. Otherwise it says undecided. It never
+  says that two items are separate.
+- `claims` lists items that claim to be verified, fixed or a false positive, or
+  that report high or critical severity, and flags those without usable
+  evidence. Nothing flagged does not mean the claim is true.
+
+You can also ask a model you run yourself. Read
+[what is sent and what the answer can do](prompt-injection-defenses.md#optional-suggestions-for-imported-findings)
+first.
+
 ## What redaction covers
 
 Every string from the file, and every name, reason and reference you type, is

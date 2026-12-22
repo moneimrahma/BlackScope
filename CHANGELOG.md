@@ -13,5 +13,9 @@
 - Import sanitized SARIF or BlackScope findings into a private record, review
   evidence and duplicates, track remediation claims and independent closure, and
   export JSON, Markdown and SARIF. See [the workflow](docs/findings.md).
+- `blackscope findings suggest` orders open items, compares suspected duplicates
+  and flags unsupported claims with fixed rules. A model you run can add
+  unverified choices beside them. It cannot change a record, and the one small
+  model tested did not beat the fixed rules at ordering or finding duplicates.
 - Added confined fictional member-session tests, offline export checks and
   allowlisted package builds. No external assessment or LLM validation.
