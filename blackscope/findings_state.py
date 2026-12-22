@@ -218,11 +218,8 @@ class Record:
                 item_id(key) in self.items, f"{key} is not in this record. See: list"
             )
         require(len(keys) == len(set(keys)), "An item is named twice")
-        attested = attest(event["by"], event["reason"], event["evidence"])
-        require(
-            all(attested[name] == event[name] for name in ("by", "reason", "evidence")),
-            INCONSISTENT,
-        )
+        texts = [event["by"], event["reason"], *event["evidence"]]
+        require(all(isinstance(text, str) and text for text in texts), INCONSISTENT)
         return [self.items[key] for key in keys]
 
     def _distinct(self, event):

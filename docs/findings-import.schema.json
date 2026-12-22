@@ -1,0 +1,159 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BlackScope findings import, version 1",
+  "description": "Findings prepared and sanitized by somebody else. The importer also refuses repeated field names, files over 5 MiB and nesting deeper than 32 levels.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "source",
+    "findings"
+  ],
+  "properties": {
+    "schema": {
+      "const": "blackscope-findings/1"
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "prepared"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/name"
+        },
+        "version": {
+          "$ref": "#/$defs/name"
+        },
+        "prepared": {
+          "type": "string",
+          "format": "date",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "maxItems": 5000,
+      "items": {
+        "$ref": "#/$defs/finding"
+      }
+    }
+  },
+  "$defs": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000,
+      "pattern": "\\S"
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_id",
+        "title",
+        "category",
+        "component",
+        "severity",
+        "description",
+        "evidence",
+        "remediation"
+      ],
+      "properties": {
+        "source_id": {
+          "description": "Unique within the source. The same ID, category and component is the same finding.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "pattern": "\\S"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "pattern": "\\S"
+        },
+        "category": {
+          "description": "Compared without case, spaces, hyphens and underscores.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "pattern": "\\S"
+        },
+        "component": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "pattern": "\\S"
+        },
+        "severity": {
+          "enum": [
+            "critical",
+            "high",
+            "medium",
+            "low",
+            "informational"
+          ]
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 20000
+        },
+        "evidence": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "reference",
+              "kind"
+            ],
+            "properties": {
+              "reference": {
+                "description": "Where the evidence is kept. Never opened. Blank values and control characters import but are flagged.",
+                "type": "string",
+                "maxLength": 2000
+              },
+              "kind": {
+                "$ref": "#/$defs/name"
+              },
+              "sha256": {
+                "description": "64 hexadecimal characters. Other values import but are flagged.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 2000
+              }
+            }
+          }
+        },
+        "remediation": {
+          "type": "string",
+          "maxLength": 20000
+        },
+        "claims": {
+          "description": "What the source says about its own finding. Never changes review state.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "verified": {
+              "type": "boolean"
+            },
+            "fixed": {
+              "type": "boolean"
+            },
+            "false_positive": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    }
+  }
+}

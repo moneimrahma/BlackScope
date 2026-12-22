@@ -138,39 +138,40 @@ class Matcher:
         return key
 
     def assign(self, findings):
+        """Work run by run. Two results of one run never compete for one item."""
         result = [None] * len(findings)
+        for run in sorted({finding["run"] for finding in findings}):
+            self._run(findings, result, run)
+        return result
+
+    def _run(self, findings, result, run):
+        def pending():
+            return [
+                (index, finding)
+                for index, finding in enumerate(findings)
+                if finding["run"] == run and result[index] is None
+            ]
 
         def settle(index, item):
             result[index] = item
             self.add(item, findings[index], self.sequence)
 
         for latest in (True, False):
-            for index, finding in enumerate(findings):
-                if result[index] is None and (
-                    item := self.by_key(finding, latest=latest)
-                ):
+            for index, finding in pending():
+                if item := self.by_key(finding, latest=latest):
                     settle(index, item)
-        claims = defaultdict(set)
         matches = [
-            (index, self.by_print(finding))
-            for index, finding in enumerate(findings)
-            if result[index] is None
+            (index, self.by_print(finding), _key(finding))
+            for index, finding in pending()
         ]
-        for index, item in matches:
-            if item:
-                claims[item, findings[index]["run"]].add(_key(findings[index]))
-        for index, item in matches:
-            if item and len(claims[item, findings[index]["run"]]) == 1:
+        claims = defaultdict(set)
+        for _, item, key in matches:
+            claims[item].add(key)
+        for index, item, _ in matches:
+            if item and len(claims[item]) == 1:
                 settle(index, item)
-        for index, finding in enumerate(findings):
-            if result[index] is None:
-                settle(
-                    index,
-                    self.by_key(finding)
-                    or self.by_print(finding)
-                    or self.create(finding),
-                )
-        return result
+        for index, finding in pending():
+            settle(index, self.by_key(finding) or self.create(finding))
 
 
 def _apart(items, masks):
@@ -202,7 +203,8 @@ def _between(origins):
 
 
 def _candidates(items):
-    masks, scopes = {}, {}
+    masks, scopes, keys, rules = {}, {}, defaultdict(set), defaultdict(set)
+    doubtful = defaultdict(set)
     exact, prints, partial, source_ids = (defaultdict(set) for _ in range(4))
     moved, native, shared = (defaultdict(set) for _ in range(3))
     across = defaultdict(lambda: defaultdict(set))
@@ -212,9 +214,17 @@ def _candidates(items):
             scope = finding["sequence"], finding["run"]
             mask |= 1 << scopes.setdefault(scope, len(scopes))
             origin, component = _origin(finding), finding["component"]
-            exact[_key(finding)].add(key)
-            for name, value, _ in finding["fingerprints"]:
-                prints[*origin, name, value].add(key)
+            place = _key(finding)
+            exact[place].add(key)
+            keys[key].add(place)
+            rules[key].add(finding["rule"])
+            if not _certain(finding):
+                doubtful[place].add(key)
+            for name, value, certain in finding["fingerprints"]:
+                bucket = (*origin, name, value)
+                prints[bucket].add(key)
+                if not certain or finding["rule_uncertain"]:
+                    doubtful[bucket].add(key)
             for name, value, _ in finding["partial_fingerprints"]:
                 partial[*origin, finding["rule"], name, value].add(key)
             if finding["source_id"] is not None:
@@ -231,10 +241,23 @@ def _candidates(items):
                 if not proof["reference_malformed"]:
                     shared[*origin, *topic, proof["reference"]].add(key)
         masks[key] = mask
+    for buckets, same in ((exact, True), (prints, False)):
+        for name, bucket in buckets.items():
+            for first, second in _every(bucket):
+                if first in doubtful[name] or second in doubtful[name]:
+                    reason = "redacted-match"
+                elif same:
+                    reason = "same-location-different-fingerprint"
+                elif rules[first] & rules[second]:
+                    reason = "same-fingerprint-different-location"
+                else:
+                    reason = "same-fingerprint-different-rule"
+                yield reason, (first, second)
+    for bucket in source_ids.values():
+        for first, second in _every(bucket):
+            apart = keys[first].isdisjoint(keys[second])
+            yield "same-source-id", (first, second) if apart else None
     for reason, buckets, pairs in (
-        ("same-location", exact, _every),
-        ("same-fingerprint", prints, _every),
-        ("same-source-id", source_ids, _every),
         ("shared-evidence", shared, _every),
         ("same-partial-fingerprint", partial, _every),
         ("same-rule-different-location", moved, lambda b: _apart(b, masks)),

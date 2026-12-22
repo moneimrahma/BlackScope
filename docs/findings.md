@@ -1,0 +1,127 @@
+# Review findings that somebody else prepared
+
+Use this when you already have security findings, from a manual review or a
+scanner, and want one private place to check what supports them, remove
+duplicates, track fixes and record who verified them. Everything is offline.
+Import never discovers, tests, opens or contacts anything.
+
+Sanitize the file yourself first. Import removes some
+[secret formats](#what-redaction-covers) as a second safeguard, not the first.
+
+## Walk through the fictional example
+
+From the checkout, with `blackscope` installed:
+
+```sh
+private=$(mktemp -d)
+for name in permission.json review.json scan.sarif; do
+  install -m 600 "examples/findings/$name" "$private/$name"
+done
+record=$(blackscope findings init --authorization "$private/permission.json")
+blackscope findings import "$record" "$private/review.json"
+blackscope findings import "$record" "$private/scan.sarif"
+blackscope findings status "$record"
+blackscope findings list "$record"
+```
+
+You now have four items, all `external-report`. The review listed one finding
+twice, so it became one item with two occurrences. Two items name the same
+category and component in different sources, so BlackScope asks you to decide.
+Copy the two IDs from this list. `kept` is the one titled "Members can open
+another member's booking":
+
+```sh
+blackscope findings duplicates "$record"
+kept=F-REPLACE_ME
+other=F-REPLACE_ME
+blackscope findings duplicate "$record" "$other" --of "$kept" \
+  --by "Ann Lee" --reason "Same missing owner check"
+blackscope findings confirm "$record" "$kept" \
+  --by "Ann Lee" --reason "Reproduced from the notes" --evidence evidence/ex-1-notes.txt
+blackscope findings claim-fixed "$record" "$kept" \
+  --by "Bo Kim" --reason "Owner check added"
+blackscope findings close "$record" "$kept" \
+  --by "Cy Fox" --reason "Retested with two members" --evidence retest/ex-1.txt
+blackscope findings show "$record" "$kept"
+blackscope findings export "$record"
+```
+
+`close` fails if you use Ann Lee or Bo Kim, or if you reuse evidence that is
+already on the item. If the two suspected items were separate problems, use
+`distinct` instead of `duplicate`.
+
+Add `--json` to any command for machine-readable output. A refusal exits with
+2, prints one line on stderr and changes nothing.
+
+## What each state means
+
+| State | Meaning | Next |
+| --- | --- | --- |
+| `external-report` | The source says so. Nobody here has checked it | `confirm`, `reject`, `needs-evidence`, `duplicate` |
+| `needs-evidence` | A reviewer could not decide yet | `confirm`, `reject`, `duplicate` |
+| `confirmed` | A named reviewer confirmed it with evidence | `claim-fixed`, `duplicate` |
+| `remediation-claimed` | A named person says it is fixed | `close` by somebody else, `reopen` |
+| `closed` | A different reviewer checked new evidence | `reopen` |
+| `false-positive` | A named reviewer rejected it | `reopen` |
+| `duplicate` | It repeats another item | `split` |
+
+A source can say that a finding is verified, fixed, suppressed or absent. That
+is shown as a source claim and never changes the state. An item missing from a
+later file is reported as not present in that file, never as fixed.
+
+Names are what you typed. They are compared without regard to case or extra
+spaces, but nobody is authenticated. An agreement on who reviews what is yours
+to keep.
+
+## Prepare your own files
+
+The permission file must contain exactly the fields in
+[the example](../examples/findings/permission.json), with the activity
+`hold-imported-findings`. A snapshot or HTTPS permission does not cover this,
+and this one permits no collection.
+
+Input can be SARIF 2.1.0 or BlackScope findings JSON. The second is described by
+[a JSON Schema](findings-import.schema.json) and
+[an example](../examples/findings/review.json). A file may have up to 5 MiB,
+5,000 findings and 32 levels of nesting. If one finding is invalid nothing is
+imported, and the message gives its position, such as `findings[2]`.
+
+From SARIF, BlackScope reads the tool name and version, rules, and each result's
+rule, level, kind, message text, locations, fingerprints, suppressions and
+baseline state. Other properties are counted as ignored. Remote URIs, embedded
+file contents and external property files are never stored or opened. The rule ID
+is used as the category.
+
+## What redaction covers
+
+Every string from the file, and every name, reason and reference you type, is
+cleaned of control characters and checked before it is written. Supported:
+private key blocks, common prefixed API keys, JWTs, `Authorization` and `Cookie`
+values, password, secret and token assignments, credentials in URLs, email
+addresses, phone numbers and payment card numbers.
+
+Not supported: personal names, postal addresses, confidential facts in prose,
+encoded or split secrets, unlabeled passwords and local phone numbers without a
+label. An unquoted passphrase that begins with a common English word, such as
+`password: the ...`, is read as prose. Removal of ordinary text by mistake is
+also possible. Read the result before sharing it.
+
+Two values that look equal only because both were redacted are never merged.
+
+## Records, exports and deletion
+
+Each change is one numbered file in `~/.blackscope/RECORD/`. It is saved whole or
+not at all, also when a command covers many items. After an interruption, run
+`status` and repeat the command if the change is missing. Files that were edited
+or removed block further use. This detects accidents and partial changes, not a
+person who rewrites the whole record.
+
+`export` writes `findings.json`, `findings.md` and `findings.sarif` in the same
+folder, replacing earlier copies. They stay private: the permission does not
+cover publication. The JSON file includes the SHA-256 of each imported file,
+which can confirm a guess about a small file. The other two leave it out.
+
+`blackscope revoke` stops all use, including export. `blackscope retention` and
+`blackscope delete` then work [as for other records](assessment-workflow.md#private-retention)
+and remove the exports in the folder too. Your original input files and any copies
+you made are yours to remove.

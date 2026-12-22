@@ -27,6 +27,14 @@ MAX_EXPORT = 256 * 1024 * 1024
 MAX_EVENTS = 5000
 MAX_IMPORTS = 64
 MAX_OCCURRENCES = 20000
+MALFORMED = (
+    Denied,
+    ValueError,
+    KeyError,
+    TypeError,
+    AttributeError,
+    RecursionError,
+)
 BUSY = "Another command is using this record. Nothing was changed; try again"
 
 
@@ -69,24 +77,33 @@ def _input(path, size):
     return raw
 
 
-def _replay(folder, key, names):
-    """Verify the whole history before anything is shown or changed."""
+def _events(folder, key, names):
+    """Check that the history is complete and unedited, without judging content.
+
+    Housekeeping relies on this alone, so later rule or wording changes cannot
+    make a record impossible to delete.
+    """
     events = sorted(name for name in names if is_event(name))
     require(
         len(events) <= MAX_EVENTS
         and events == [event_name(number + 1) for number in range(len(events))],
         INCONSISTENT,
     )
-    record = Record(key)
-    fingerprints = [None]
+    history, previous = [], None
     try:
         for name in events:
             with regular(folder / name, private=True, limit=MAX_EVENT) as stream:
                 raw = stream.read(MAX_EVENT + 1)
             event = json.loads(raw)
-            require(encode(event) == raw, INCONSISTENT)
-            fingerprints.append(sha256(raw).hexdigest())
-            record.apply(event, fingerprints[-1])
+            require(
+                encode(event) == raw
+                and event["record_id"] == key
+                and event["previous"] == previous,
+                INCONSISTENT,
+            )
+            timestamp(event["at"])
+            previous = sha256(raw).hexdigest()
+            history.append((event, previous))
         if HEAD in names:
             with regular(folder / HEAD, private=True) as stream:
                 raw = stream.read()
@@ -98,20 +115,27 @@ def _replay(folder, key, names):
                 type(count) is int
                 and count in (len(events), len(events) - 1)
                 and count > 0
-                and head["sha256"] == fingerprints[count],
+                and head["sha256"] == history[count - 1][1],
                 INCONSISTENT,
             )
-            record.head = count
         else:
             require(len(events) <= 1, INCONSISTENT)
-            record.head = 0
-    except (Denied, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            count = 0
+    except MALFORMED:
         raise Denied(INCONSISTENT) from None
-    return record
+    return history, count
 
 
 def _load(folder, context):
-    record = _replay(folder, context["assessment_id"], set(os.listdir(folder)))
+    key = context["assessment_id"]
+    history, head = _events(folder, key, set(os.listdir(folder)))
+    record = Record(key)
+    record.head = head
+    try:
+        for event, fingerprint in history:
+            record.apply(event, fingerprint)
+    except MALFORMED:
+        raise Denied(INCONSISTENT) from None
     opened = timestamp(context["opened"])
     expires = timestamp(context["authorization"]["expires"])
     for entry in record.imports:
@@ -287,8 +311,10 @@ def write_exports(key, render, formats):
 
 def managed(folder, context, names, end):
     """List files housekeeping may delete. Refuse an inconsistent history."""
-    record = _replay(folder, context["assessment_id"], names)
-    opened_at = timestamp(context["opened"])
-    require(record.at is None or opened_at <= record.at <= end, INCONSISTENT)
+    history, _ = _events(folder, context["assessment_id"], names)
+    times = [timestamp(event["at"]) for event, _ in history]
+    require(
+        all(timestamp(context["opened"]) <= at <= end for at in times), INCONSISTENT
+    )
     known = {HEAD, PARTIAL, *EXPORTS.values()}
     return {name for name in names if is_event(name) or name in known}
