@@ -394,6 +394,14 @@ def wrapped(flow, unit, site, receiver, args, named):
     return found or None
 
 
+def listened(flow, unit, site, receiver, args, named):
+    """addEventListener("message", f): f gets what any other page sends."""
+    texts = [i[1][1] for i in args[0][0] if i[1][0] == "const"] if args else []
+    if texts != ["message"]:
+        return None
+    return flow.handed_over(unit, site, args[1:], ("~browser.message",))
+
+
 def unwrapped(flow, unit, site, receiver, args, named):
     """unref(x) is x.value if x is a ref, as everywhere in a template of Vue."""
     if not args:
@@ -705,6 +713,8 @@ SPECIAL = {
     "react.forwardRef": wrapped,
     "react.useCallback": wrapped,
     "react.useMemo": computed,
+    "addEventListener": listened,
+    "window.addEventListener": listened,
     **dict.fromkeys(("vue.computed", "computed"), computed),
     **dict.fromkeys(("vue.ref", "ref", "vue.reactive", "reactive"), same()),
     **dict.fromkeys(("vue.shallowRef", "vue.toRef", "vue.toRefs"), same()),

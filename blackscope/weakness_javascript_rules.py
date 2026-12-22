@@ -9,6 +9,7 @@ Short names stand for objects that many libraries have in the same form:
 
 import re
 
+from . import weakness_units
 from .weakness_rules import HOST, START, WHOLE, Clean, Guard, Rules, Sink, Source
 
 QUERY = Source("Input: part of the address of the request", "query")
@@ -29,7 +30,7 @@ RAW = Source("Input: part of the address of the request", "raw")
 BROWSER = "browser"
 ADDRESS = Source("Input: part of the address of the page", BROWSER)
 OWN = Source("Input: part of the address of the page", "own")
-POSTED = Source("Input: message of another window", BROWSER)
+POSTED = Source(weakness_units.POSTED, BROWSER)
 SERVER = tuple(
     "body field query path place segment raw header cookie file input".split()
 )
@@ -253,6 +254,10 @@ SOURCES = {
     "react-router-dom.useSearchParams()": ADDRESS,
     "react-router-dom.useParams()": ADDRESS,
     "react-router.useSearchParams()": ADDRESS,
+    "react-router.useLocation().search": ADDRESS,
+    "react-router.useLocation().hash": ADDRESS,
+    "react-router-dom.useLocation().search": ADDRESS,
+    "react-router-dom.useLocation().hash": ADDRESS,
     "react-router.useParams()": ADDRESS,
     "browser.message.data": POSTED,
     # Vue, Nuxt, Svelte and Astro
@@ -799,6 +804,7 @@ ASSIGNED = {
     "*.srcdoc": markup("srcdoc"),
     "<>.dangerouslySetInnerHTML": markup("react.dangerouslySetInnerHTML", "0.__html"),
     "<>.srcDoc": markup("react.srcDoc"),
+    "<>.href": sent("react.href"),
     "location.href": sent("location.href"),
     "location": sent("location"),
     "window.location": sent("location"),

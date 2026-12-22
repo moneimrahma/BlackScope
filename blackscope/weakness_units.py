@@ -93,6 +93,8 @@ ADDRESSES = {
     **dict.fromkeys(("is_reserved", "is_unspecified", "is_multicast"), False),
 }
 HOSTED = frozenset(("ssrf", "open-redirect"))
+# Input that is safe for every rule once its origin was compared.
+POSTED = "Input: message of another window"
 SAME_TEXT = frozenset(
     "toLowerCase toUpperCase trim toString String resolve normalize join relative "
     "decodeURIComponent decodeURI URL parse basename dirname realpath realpathSync "
@@ -385,6 +387,7 @@ class Builder:
         # is made. The function sees that unless something else is put into it later.
         self.seen = {}  # {(unit id, name, value, time): name in vars}
         self.put, self.changed, self.time = set(), {}, 0
+        self.setters = {}  # {(unit id, "setName"): "name"} of useState in React
         self.marks = marks or {}
         self.waiting = []
         self.cut = False
@@ -774,6 +777,7 @@ class Body:
             value = self.value(node.value)
         self.title(node.value, (dotted(node.target) or "").rpartition(".")[2])
         self.store(node.target, value, node.value)
+        self.state(node)
         self.prototype(node, value)
         if isinstance(node.value, Call) and self.builder.language != "python":
             name = (dotted(node.value.func) or "").rpartition(".")[2]
@@ -781,6 +785,29 @@ class Body:
                 vouched = VERIFIES.search(name) and "construct" not in name
                 if not vouched:
                     self.checked(node.value)
+
+    def state(self, node):
+        """const [name, setName] = useState(x): name is also what setName gets."""
+        pair = node.target.items if isinstance(node.target, Group) else ()
+        if len(pair) != 2 or not all(isinstance(one, Name) for one in pair):
+            return
+        made = dotted(node.value.func) if isinstance(node.value, Call) else None
+        if (made or "").rpartition(".")[2] != "useState" or self.env is None:
+            return
+        name, setter = pair[0].name, pair[1].name
+        self.builder.setters[self.unit.id, setter] = name
+        later = frozenset((entry(("var", self.unit.id, f"{name}=")),))
+        self.set_name(name, union(self.env[name], later))
+
+    def sets(self, name, args):
+        """setName(x) in the component or in a function inside it."""
+        unit = self.unit
+        if name not in self.local:
+            unit = next((u for u, names, _ in self.scopes if name in names), None)
+        state = self.builder.setters.get((unit.id, name)) if unit else None
+        if state:
+            value = frozenset(e for e in args[0][0] if e[1][0] != "unit")
+            self.builder.note(unit, f"{state}=", known(value))
 
     def title(self, node, name):
         """The name of a function is that of what holds it, if it has none itself."""
@@ -1391,6 +1418,13 @@ class Body:
             name, inner = found
             self.env[name] = put_path(self.look(name), (*inner, *path), value)
             self.builder.note(self.unit, name, known(self.env[name]))
+            if name not in self.local and self.builder.language != "python":
+                # box.value = x in a function inside: the others see it as well.
+                for unit, names, _ in self.scopes:
+                    if name in names:
+                        put = put_path(NOTHING, (*inner, *path), known(value))
+                        self.builder.note(unit, name, put)
+                        break
         if value and any(e[1][0] != "const" for e in base):
             self.unit.effects.append((base, path, value))
 
@@ -1681,6 +1715,8 @@ class Body:
             args.append((self.value(item), spread))
         for name, item in node.named.items():
             named[name] = self.value(item)
+        if self.builder.setters and args and isinstance(node.func, Name):
+            self.sets(node.func.name, args)
         aims = node.targets if isinstance(node, Aimed) else ()
         result = self.site(node, func, args, named, aims, before=before)
         if isinstance(node, Awaited):

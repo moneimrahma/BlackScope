@@ -25,8 +25,10 @@ from .weakness_rules import ANY, FOLDER, HOST, START, TEXT, WHOLE, Clean, Rules,
 from .weakness_units import (
     EVERY,
     FIELDS,
+    HOSTED,
     MADE,
     NOTHING,
+    POSTED,
     SERVER_MADE,
     SIGNED,
     UNKNOWN,
@@ -36,7 +38,7 @@ from .weakness_units import (
 )
 
 NAME = "flow"
-MAX_VALUE = 64
+MAX_VALUE = 36
 MAX_KNOWN = 24
 MAX_TURNS = 12
 MAX_TARGETS = 24
@@ -1755,6 +1757,8 @@ class Flow:
         if sink.part != WHOLE and FIELDS in clean:
             return
         if sink.part == HOST and clean >= SLASHES:
+            return
+        if base[0] == "input" and base[2] == POSTED and clean >= HOSTED:
             return
         if base[0] == "param":
             key = item, sink, place
