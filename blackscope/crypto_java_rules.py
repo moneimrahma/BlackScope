@@ -583,12 +583,15 @@ def _taken(asked):
 
 def _pieces(asked, value):
     """The texts and numbers a value can be, with a gap for anything else."""
-    return [
+    found = [
         option.value
         if isinstance(option, Lit) and type(option.value) in (str, int)
         else GAP
-        for option in asked.read(value) or (None,)
+        for option in options(value) or (None,)
     ]
+    if any(isinstance(piece, str) for piece in found):
+        asked.read(value)
+    return found
 
 
 def _joined(asked, parts):
@@ -602,7 +605,8 @@ def _joined(asked, parts):
         if max(map(len, found)) > MAX_TEXT:
             return None
     # The place that passed a part to this function stays the place to report.
-    return merged(*[Lit(text, asked.passed) for text in found])
+    value = merged(*[Lit(text, asked.passed) for text in found])
+    return replace(value, picked=asked.picked) if isinstance(value, Many) else value
 
 
 def _concat(asked):

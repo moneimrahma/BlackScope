@@ -677,6 +677,8 @@ class Rulings(Case):
         self.assertIn("MD5, SHA-2", entries[0]["note"])
         self.assertEqual(hints, [])
         self.assertEqual(self.found(code % 'T.get("a")'), [(3, "MD5", "unknown")])
+        entries, _, _ = scan(code % '" " + T.get(k)')
+        self.assertEqual([e["classes"] for e in entries], [["unknown"]])
         self.assertEqual(self.found(code % 'T.get("b")'), [])
         entries, hints, _ = scan(code % '"SHA-512"')
         self.assertEqual([e["algorithm"] for e in entries], ["SHA-2"])
@@ -914,6 +916,13 @@ class Hostile(Case):
             )
         )
         self.assertIn("unknown", [e["algorithm"] for e in entries])
+
+    def test_a_large_table_of_numbers_is_ordinary_code(self):
+        table = ", ".join(str(n) for n in range(300))
+        self.nothing(
+            f"class A {{ static final int[] T = {{{table}}};\n"
+            "int a(int i) { return T[i] + T[i + 1] + 5; } }"
+        )
 
     def test_names_of_the_reader_cannot_be_used(self):
         self.nothing('class A { void a() { $.typed("MD5"); $typed("MD5"); $(); } }')
