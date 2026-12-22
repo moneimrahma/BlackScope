@@ -258,6 +258,45 @@ class Page extends HttpServlet {
         )
         self.check({"shop/Page.java": written}, ("missing-sign-in-check", 3, "check"))
 
+    def test_something_in_front_that_is_not_understood(self):
+        """It may hold the check, so a missing check is only a question."""
+        aspect = """package shop; import org.aspectj.lang.annotation.*;
+@Aspect class Watch { @Before("execution(* shop..*(..))") void look() { rules.permissionOf("x"); } }"""
+        own = "package shop; public @interface Members { }"
+        named = self.DELETE.replace("  @Del", "  @Members @Del")
+        for more, body in ((aspect, self.DELETE), (own, named)):
+            with self.subTest(more=more):
+                expected = "missing-owner-check", 6, "check"
+                self.notes(body, expected, more=more)
+
+    def test_the_owner_of_a_pet_does_not_sign_in(self):
+        """A look-up of an owner is no question who asks. Without any sign-in the whole
+        project is one question."""
+        text = """package shop; import org.springframework.web.bind.annotation.*;
+@RestController class PetController { NoteRepository notes; Owners owners;
+  @PostMapping("/a/{id}") void a(@PathVariable Long id) { owners.findOwner(id); notes.deleteById(id); }
+  @PostMapping("/b/{id}") void b(@PathVariable Long id) { owners.findOwner(id); notes.deleteById(id); }
+}"""
+        files = {
+            "shop/Note.java": NOTE,
+            "shop/NoteRepository.java": NOTES,
+            "shop/PetController.java": text,
+        }
+        self.check(files, ("missing-sign-in-check", 3, "check"))
+
+    def test_how_people_join(self):
+        text = """package shop; import org.springframework.web.bind.annotation.*;
+@RestController class JoinController { UserRepository users; NoteRepository notes;
+  @PostMapping("/users") void add(@RequestBody User user) { users.save(user); }
+  @GetMapping("/me") Object me(Principal principal) { return notes.findByName(principal.getName()); } }
+interface UserRepository extends JpaRepository<User, Long> { }"""
+        files = {
+            "shop/Note.java": NOTE,
+            "shop/NoteRepository.java": NOTES,
+            "shop/JoinController.java": text,
+        }
+        self.check(files)
+
 
 if __name__ == "__main__":
     unittest.main()

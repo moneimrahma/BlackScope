@@ -1,9 +1,11 @@
 """Which results of the Java flow are found, and which are only a question."""
 
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 from blackscope import weakness_java_flow, weakness_java_sure
+from blackscope.weakness import Step, Weakness
 from tests.test_weakness_flow import found
 
 HEAD = """import org.springframework.web.bind.annotation.*; import java.io.*; import java.util.*;
@@ -58,25 +60,52 @@ class Sure(unittest.TestCase):
         self.assertEqual([row[:2] for row in got], [("path-traversal", "check")])
 
     def test_a_long_way(self):
-        steps = "".join(
-            f"Object s{n}(String t) throws Exception {{ return s{n + 1}(t); }}\n"
-            for n in range(8)
-        )
-        last = "Object s8(String t) throws Exception { return new FileInputStream(t); }"
-        got = self.route("return s0(q);", steps + last)
-        self.assertEqual(got, [("path-traversal", "check", weakness_java_sure.FAR)])
+        for middle, count, question in (
+            ("", 4, None),
+            ("guard.checkAccess(settings);", 4, weakness_java_sure.HELPED),
+            ("", 12, weakness_java_sure.FAR),
+        ):
+            steps = "".join(
+                f"Object s{n}(String t) throws Exception "
+                f"{{ {middle if n == 1 else ''} return s{n + 1}(t); }}\n"
+                for n in range(count)
+            )
+            last = f"Object s{count}(String t) throws Exception "
+            last += "{ return new FileInputStream(t); }"
+            with self.subTest(middle=middle, count=count):
+                got = self.route("return s0(q);", steps + last)
+                self.assertEqual([row[2] for row in got], [question])
+
+    def test_a_part_is_replaced(self):
+        for call, certainty in (
+            (r'replace("..", "")', "check"),
+            (r'replaceAll("[/;]", "")', "check"),
+            (r'replaceAll("[^a-z0-9_-]", "")', None),
+            (r'replaceAll("[^a-z./]+", "")', "check"),
+            (r'replaceAll(settings.pattern, "")', "check"),
+            (r'replace(" ", "_")', "found"),
+            (r'replace("\\", "/")', "found"),
+        ):
+            with self.subTest(call=call):
+                got = self.route(f'return new FileInputStream("/data/" + q.{call});')
+                expected = [certainty] if certainty else []
+                self.assertEqual([row[1] for row in got], expected)
 
     def test_a_file_that_was_not_read_in_full(self):
-        with mock.patch.object(weakness_java_flow.Flow, "run", autospec=True) as run:
-            real = run.temp_original
-
-            def cut(flow):
-                flow.project.partial("A.java", "too-complex")
-                return real(flow)
-
-            run.side_effect = cut
-            got = self.route("return new FileInputStream(q);")
-        self.assertEqual(got, [("path-traversal", "check", weakness_java_sure.UNREAD)])
+        one = Weakness(
+            *("path-traversal", "A.java", 3, "found", "What", "java.io"),
+            steps=(Step("B.java", 1, "Input"), Step("A.java", 3, "What")),
+        )
+        flow = SimpleNamespace(units={}, calls=SimpleNamespace(inner={}))
+        for parts, question in (
+            ({}, None),
+            ({"C.java": "too-complex"}, None),
+            ({"B.java": "too-complex"}, weakness_java_sure.UNREAD),
+        ):
+            project = SimpleNamespace(parts=parts)
+            [got] = weakness_java_sure.settle(project, flow, [one])
+            self.assertEqual(got.question, question)
+            self.assertEqual(got.certainty, "check" if question else "found")
 
     def test_a_library_that_is_not_known(self):
         for call, certainty in (

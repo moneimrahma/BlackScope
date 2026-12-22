@@ -313,7 +313,11 @@ def _guard(kind, found):
     if any("ArgumentResolver" in name for name in above):
         found.resolvers = True
     if any(mark.name.rpartition(".")[2] == "Aspect" for mark in kind.marks):
-        found.aspects |= _about_users(kind)
+        found.aspects |= _about_users(kind) or any(
+            isinstance(node, Call)
+            and ABOUT_USERS.search(getattr(node.func, "name", "") or "")
+            for node in walk(kind.body)
+        )
     if not above & GUARDS and not any(
         name.endswith(("Filter", "Interceptor", "InterceptorAdapter")) for name in above
     ):

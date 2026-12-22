@@ -30,8 +30,17 @@ MEANT = re.compile(
     r"(?i)ssrf|safe|trust|allow|permit|white|black|travers|inject|sql|xss|sanit|"
     r"redirect|legal|inner|internal|intranet|private|loopback"
 )
+NOT_NULL = ("requireNonNull", "checkNotNull", "requireNotNull")
 DENIES = re.compile(r"(?i)is_?not")
 VOUCHED = frozenset(("*",))
+REPLACES = frozenset(("replace", "replaceAll", "replaceFirst"))
+# replaceAll("[^a-z0-9]", "") leaves nothing but these letters.
+ONLY = re.compile(r"\[\^((?:[^\]\\]|\\.)+)\][+*]?")
+HARMFUL = re.compile(r"\.\.|\\\.|[/'\"`;<>&|$:(){}%\n\r]")
+CHANGED = frozenset(("changed",))
+CHANGED_QUESTION = (
+    "A part of this value is replaced first. Is everything harmful gone after that?"
+)
 FITS = frozenset(("matches", "find", "lookingAt"))
 COMPILE = "java.util.regex.Pattern.compile"
 CHECKED_QUESTION = "A helper looks at this value first. Does it stop harmful input?"
@@ -756,6 +765,9 @@ class Flow(weakness_flow.Flow):
         """
         front, _, last = name.rpartition(".")
         before, whole = self.receiver, WHOLE_TEXT.search(last)
+        given = [value for value, _ in args]
+        if last in REPLACES and given:
+            labels = labels | self.taken_out(last, given)
         if PACKAGE.match(front) and not (name.startswith(KNOWN) or READS.match(last)):
             labels = labels | {"foreign"}
         if last in ("getKey", "keySet"):
@@ -772,11 +784,10 @@ class Flow(weakness_flow.Flow):
             keeps = exact and last in weakness_flow.READS
             place = at[1:] if keeps else ()
             add(result, (place, base, path, keeps, lead, clean | labels), trail)
-        given = [value for value, _ in args]
         if not self.passing:
             given = [{i: t for i, t in v.items() if i[1][0] == "unit"} for v in given]
         front = UNKNOWN if last in INSIDE else ""
-        if last in ("replace", "replaceAll", "replaceFirst") and len(given) == 2:
+        if last in REPLACES and len(given) == 2:
             front = self.ahead(before, given[0])
             given = given[1:]  # what is looked for does not stay in the text
         for value in given:
@@ -787,6 +798,21 @@ class Flow(weakness_flow.Flow):
                     new = place, base, path, False, front + lead, clean | labels
                     add(result, new, trail)
         self.callbacks(unit, site, before, given, result)
+
+    @staticmethod
+    def taken_out(last, given):
+        """What a text is safe for after a part of it was replaced."""
+        if len(given) == 1:  # by a pattern that is not known here
+            return CHANGED
+        wanted = [i[1][1] for i in given[0] if i[1][0] == "const" and not i[0]]
+        if len(wanted) != 1 or len(given[0]) != 1:
+            return CHANGED
+        wanted = str(wanted[0])
+        if last != "replace" and (left := ONLY.fullmatch(wanted)):
+            return CHANGED if HARMFUL.search(left[1].replace("\\", "")) else VOUCHED
+        if wanted in ("<", ">"):
+            return CHANGED | {"xss"}
+        return CHANGED if HARMFUL.search(wanted) else NOTHING
 
     @staticmethod
     def ahead(text, wanted):
@@ -829,7 +855,7 @@ class Flow(weakness_flow.Flow):
                 return NOTHING
         found = super().tested(label, depth)
         name = self.name_of(unit, site)
-        if not found and CHECKING.match(name):
+        if not found and CHECKING.match(name) and not name.startswith(NOT_NULL):
             seen = any(t[0] == "unit" for t, _ in self.targets(unit, site, depth))
             clear = MEANT.search(name) and not DENIES.match(name) and not seen
             return VOUCHED if clear else CHECKED
@@ -1299,10 +1325,14 @@ class Flow(weakness_flow.Flow):
                 return  # there is no folder "copy_..", so the way up is not found
             if sink.rule == "xss" and "json" in item[5]:
                 sink = replace(sink, check=JSON_QUESTION)
+            if "changed" in item[5] and not sink.check:
+                sink = replace(sink, check=CHANGED_QUESTION)
             if "foreign" in item[5] and not sink.check:
                 sink = replace(sink, check=FOREIGN_QUESTION)
             if sink.api == "java.Class.forName" and not sink.check:
                 sink = replace(sink, check=CLASS_QUESTION)
+        elif len(steps) > 1:  # every method on the way can hold a check
+            steps = longer(trail, *steps)
         super().hit(item, sink, place, trail, steps)
 
 

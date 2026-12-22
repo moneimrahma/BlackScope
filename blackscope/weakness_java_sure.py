@@ -12,7 +12,7 @@ from dataclasses import replace
 from .weakness import CHECK, FOUND
 from .weakness_flow import PARTNER
 
-LONG = 6  # steps, from which on too much can happen on the way
+LONG = 10  # steps, from which on not all of them are kept
 HELPER = re.compile(
     r"(?i)(?:check|valid|verif|ensure|saniti|assert|guard|deny|reject|refuse|forbid|"
     r"is_?(?:safe|valid|legal|illegal|allow|trust|permit|pass|black|white|inner|internal)|"

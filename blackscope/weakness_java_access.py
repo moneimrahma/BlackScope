@@ -558,7 +558,7 @@ def connect(project):
             certainty, question = CHECK, STAFF
         if result.rule == access.SIGN_IN and result.place in opened:
             certainty, question = CHECK, REFUSED
-        elif certainty == access.FOUND and result.place in finder.hidden:
+        elif certainty == access.FOUND and result.steps[0][0] in finder.hidden:
             certainty, question = CHECK, HIDDEN
         facts = []
         if result.rule in (access.OWNER, access.ROLE):
