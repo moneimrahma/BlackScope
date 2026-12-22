@@ -228,7 +228,7 @@ class Flow(Go):
         """
         more, both = textwrap.dedent(more), "os path/filepath strings"
         cleaned = more.replace("CLEAN", "filepath.Clean(name)")
-        found = "path-traversal", "found", "os.ReadFile"
+        found = "path-traversal", "check", "os.ReadFile"
         self.handler(body, imports=both, more=cleaned)
         # Files in /srv/files-private pass this one.
         self.handler(body, found, imports=both, more=cleaned.replace('+"/"', ""))
@@ -299,7 +299,7 @@ class Flow(Go):
             http.Redirect(w, r, target, http.StatusFound)
             http.Redirect(w, r, "/items/"+target, http.StatusFound)
             """,
-            ("ssrf", "found", "http.Get(target)"),
+            ("ssrf", "check", "http.Get(target)"),
             ("open-redirect", "found", "r, target,"),
         )
         self.handler(
@@ -511,7 +511,7 @@ class Checks(Go):
             ("!anyLetter(name)", False),
         ):
             with self.subTest(test):
-                expected = ("path-traversal", "found", "os.Remove")
+                expected = ("path-traversal", "check", "os.Remove")
                 self.handler(
                     'name := r.FormValue("a")\nif TEST {\n    os.Remove(name)\n}'.replace(
                         "TEST", test
@@ -650,8 +650,8 @@ class Checks(Go):
             strict := &http.Client{Transport: transport}
             strict.Get(r.FormValue("d"))
             """,
-            ("ssrf", "found", 'http.Get(r.FormValue("b"))'),
-            ("ssrf", "found", 'plain.Get(r.FormValue("c"))'),
+            ("ssrf", "check", 'http.Get(r.FormValue("b"))'),
+            ("ssrf", "check", 'plain.Get(r.FormValue("c"))'),
             imports="context errors net",
             more=textwrap.dedent(more) + "\nvar plain = &http.Client{}\n",
         )
@@ -675,7 +675,7 @@ class Checks(Go):
         self.handler(body, imports=imports, more=more.replace("CHECK", check))
         self.handler(
             body,
-            ("ssrf", "found", "client.Get"),
+            ("ssrf", "check", "client.Get"),
             imports=imports,
             more=more.replace("CHECK", 'network == "udp"'),
         )
@@ -686,7 +686,7 @@ class Checks(Go):
             http.Get(strings.ReplaceAll(base, "NAME", r.FormValue("a")))
             http.Get(strings.ReplaceAll(r.FormValue("b"), " ", ""))
             """,
-            ("ssrf", "found", '"b"'),
+            ("ssrf", "check", '"b"'),
             imports="os strings",
             more='var base = os.Getenv("BASE")',
         )
@@ -987,7 +987,7 @@ class Checks(Go):
             q.Run()
         """
         imports, more = "database/sql", textwrap.dedent(more)
-        found = "sql-injection", "found", "SELECT * FROM colours"
+        found = "sql-injection", "check", "SELECT * FROM colours"
         self.handler(body, found, imports=imports, more=more)
         body = body.replace("NewQuery()", "Settings()")
         self.handler(body, imports=imports, more=more)
@@ -1055,7 +1055,7 @@ class Checks(Go):
         self.handler(body, imports="errors", more=more)
         self.handler(
             body.replace("err != nil", 'key == ""'),
-            ("open-redirect", "found", "http.Redirect"),
+            ("open-redirect", "check", "http.Redirect"),
             imports="errors",
             more=more,
         )
@@ -1117,7 +1117,199 @@ class Checks(Go):
                 }
             """
         }
-        self.check(files, ("xss", "found", "main.go", '"text/html", []byte(page(c.'))
+        self.check(files, ("xss", "check", "main.go", '"text/html", []byte(page(c.'))
+
+
+class Doubts(Go):
+    """A test of the app that nobody can judge from outside makes a result a question."""
+
+    def test_input_that_is_looked_up(self):
+        more = """
+            type Entry struct{ Name, Folder string }
+
+            var known []Entry
+            var index = map[string]Entry{}
+
+            func find(name string) *Entry {
+            \tfor i := range known {
+            \t\tif known[i].Name == name {
+            \t\t\treturn &known[i]
+            \t\t}
+            \t}
+            \treturn nil
+            }
+        """
+        more = textwrap.dedent(more)
+        for test in (
+            "entry := find(name)\nif entry == nil {\n\treturn\n}",
+            "if find(name) == nil {\n\treturn\n}",
+            'if index[name].Folder == "" {\n\treturn\n}',
+            "var entry *Entry\nfor _, one := range known {\n\tif one.Name == name {\n"
+            "\t\tentry = &one\n\t}\n}\nif entry == nil {\n\treturn\n}",
+        ):
+            with self.subTest(test):
+                self.handler(
+                    f'name := r.FormValue("name")\n{test}\n'
+                    'os.Remove("/srv/files/" + name)',
+                    ("path-traversal", "check", "os.Remove"),
+                    imports="os",
+                    more=more,
+                )
+
+    def test_tests_that_are_no_checks(self):
+        more = """
+            var limit = 90
+
+            func note(name string) error { return nil }
+        """
+        more = textwrap.dedent(more)
+        for test in (
+            'if name == "" {\n\treturn\n}',
+            "if len(name) > limit {\n\treturn\n}",
+            "if err := note(name); err != nil {\n\tprintln(err)\n}",
+            'other := r.FormValue("other")\nif note(other) != nil {\n\treturn\n}',
+            'if _, err := os.Stat("/srv/files/" + name); err != nil {\n\treturn\n}',
+        ):
+            with self.subTest(test):
+                self.handler(
+                    f'name := r.FormValue("name")\n{test}\n'
+                    'if err := os.Remove("/srv/files/" + name); err != nil {\n\treturn\n}',
+                    ("path-traversal", "found", "os.Remove"),
+                    imports="os",
+                    more=more,
+                )
+
+    def test_a_call_inside_of_a_test(self):
+        more = "func allowed(name string) bool { return len(name) < limit }\n"
+        self.handler(
+            """
+            name := r.FormValue("name")
+            if allowed(name) {
+                os.Remove("/srv/files/" + name)
+            }
+            """,
+            ("path-traversal", "check", "os.Remove"),
+            imports="os",
+            more=more + "\nvar limit = 90\n",
+        )
+
+    def test_a_test_in_the_function_before(self):
+        more = """
+            type Request struct{ Name, Colour string }
+
+            func known(name string) bool { return names[name] != nil }
+            func drop(name string) { os.Remove("/srv/files/" + name) }
+
+            var names = map[string]*Request{}
+        """
+        more = textwrap.dedent(more)
+        for field, certainty in (("Name", "check"), ("Colour", "found")):
+            with self.subTest(field):
+                self.handler(
+                    f"""
+                    var asked Request
+                    if err := json.NewDecoder(r.Body).Decode(&asked); err != nil {{
+                        return
+                    }}
+                    if !known(asked.{field}) {{
+                        return
+                    }}
+                    drop(asked.Name)
+                    """,
+                    ("path-traversal", certainty, "os.Remove"),
+                    imports="encoding/json os",
+                    more=more,
+                )
+
+    def test_a_handler_that_no_route_has(self):
+        files = {
+            "main.go": """
+                package main
+
+                import (
+                    "net/http"
+                    "os"
+                )
+
+                func old(w http.ResponseWriter, r *http.Request) {
+                    os.Remove("/srv/files/" + r.FormValue("name"))
+                }
+
+                func main() {
+                    http.ListenAndServe(":8080", nil)
+                }
+            """
+        }
+        self.check(files, ("path-traversal", "check", "main.go", "os.Remove"))
+
+    def test_quotes_that_are_doubled(self):
+        self.handler(
+            """
+            name := strings.ReplaceAll(r.FormValue("name"), "'", "''")
+            db.Query("SELECT id FROM shops WHERE name = '" + name + "'")
+            db.Query("SELECT id FROM shops ORDER BY " + r.FormValue("sort"))
+            """,
+            ("sql-injection", "check", "WHERE name"),
+            ("sql-injection", "found", "ORDER BY"),
+            imports="database/sql strings",
+            more="var db *sql.DB",
+        )
+
+    def test_a_field_for_whole_statements(self):
+        self.handler(
+            'db.Exec(r.FormValue("statement"))',
+            ("sql-injection", "check", "db.Exec"),
+            imports="database/sql",
+            more="var db *sql.DB",
+        )
+
+    def test_a_middleware_that_reads_the_same_part_of_the_address(self):
+        text = """
+            package main
+
+            import (
+                "net/http"
+                "os"
+            )
+
+            func member(next http.HandlerFunc) http.HandlerFunc {
+                return func(w http.ResponseWriter, r *http.Request) {
+                    if shops[r.PathValue("PART")] == nil {
+                        return
+                    }
+                    next(w, r)
+                }
+            }
+
+            var shops = map[string]*int{}
+
+            func remove(w http.ResponseWriter, r *http.Request) {
+                shop := r.PathValue("shop")
+                os.RemoveAll("/srv/files/" + shop)
+            }
+
+            func main() {
+                http.HandleFunc("DELETE /{shop}", member(remove))
+            }
+        """
+        for part, certainty in (("shop", "check"), ("colour", "found")):
+            with self.subTest(part):
+                self.check(
+                    {"main.go": text.replace("PART", part)},
+                    ("path-traversal", certainty, "main.go", "os.RemoveAll"),
+                )
+
+    def test_markup_and_addresses_of_the_app(self):
+        self.handler(
+            """
+            page.Execute(w, template.HTML(r.FormValue("head")))
+            kinds, _ := mime.ExtensionsByType(r.FormValue("kind"))
+            os.Remove("/srv/files/one" + kinds[0])
+            """,
+            ("xss", "check", "template.HTML(r"),
+            imports="html/template mime os",
+            more='var page = template.Must(template.New("a").Parse("{{.}}"))',
+        )
 
 
 class Settings(Go):
@@ -1365,7 +1557,18 @@ class Access(Go):
             })
             r.Get("/export/{id}", app.anyInvoice)
             """,
-            ("missing-sign-in-check", "found", '"/export/{id}"'),
+            ("missing-sign-in-check", "check", '"/export/{id}"'),
+        )
+        self.routes(
+            """
+            r.Group(func(r chi.Router) {
+                r.Use(auth.Required)
+                r.Get("/invoices/{id}", app.invoice)
+                r.With(auth.Admin).Delete("/invoices", app.remove)
+            })
+            r.Post("/clear", app.remove)
+            """,
+            ("missing-sign-in-check", "found", '"/clear"'),
         )
 
     def test_a_record_of_somebody_else(self):
@@ -1374,7 +1577,7 @@ class Access(Go):
             r.Use(auth.Required)
             r.Get("/export/{id}", app.anyInvoice)
             """,
-            ("missing-owner-check", "found", 'WHERE id = $1",'),
+            ("missing-owner-check", "check", 'WHERE id = $1",'),
         )
 
     def test_a_route_that_asks_for_no_role_unlike_those_beside_it(self):
@@ -1386,8 +1589,8 @@ class Access(Go):
             r.With(auth.Admin).Post("/staff", app.remove)
             r.Post("/clear", app.remove)
             """,
-            ("missing-role-check", "found", '"/clear"'),
-            ("missing-owner-check", "found", "DELETE FROM"),
+            ("missing-role-check", "check", '"/clear"'),
+            ("missing-owner-check", "check", "DELETE FROM"),
         )
         self.assertTrue(all("needs-sign-in" in e["facts"] for e in entries))
 
@@ -1511,7 +1714,7 @@ class Access(Go):
         files["main.go"] = text.replace("LOOK", look)
         self.check(files)
         files["main.go"] = text.replace("LOOK", "")
-        self.check(files, ("missing-owner-check", "found", "main.go", "DELETE FROM"))
+        self.check(files, ("missing-owner-check", "check", "main.go", "DELETE FROM"))
 
     def test_a_helper_that_asks_for_a_role(self):
         files = {
@@ -1575,7 +1778,7 @@ class Access(Go):
             '"/orders/:id", AdminAuth()', '"/orders/:id", UserAuth()'
         )
         self.check(
-            files, ("missing-owner-check", "found", "main.go", "Delete(&Order{})")
+            files, ("missing-owner-check", "check", "main.go", "Delete(&Order{})")
         )
 
     def test_an_app_that_can_be_closed_to_the_public(self):
@@ -1606,7 +1809,7 @@ class Access(Go):
         self.check(files)
         files["main.go"] = files["main.go"].replace("if s.private {", "{")
         self.check(
-            files, ("missing-owner-check", "found", "main.go", 'WHERE id = $1",')
+            files, ("missing-owner-check", "check", "main.go", 'WHERE id = $1",')
         )
 
     def test_what_everybody_may_see_of_others(self):
@@ -1694,7 +1897,7 @@ class Access(Go):
         for goes_on in ("", 'w.Write([]byte("no"))'):
             self.check(
                 {"main.go": text.replace("LEAVE", goes_on), "auth/auth.go": AUTH},
-                ("missing-owner-check", "found", "main.go", 'WHERE id = $1",'),
+                ("missing-owner-check", "check", "main.go", 'WHERE id = $1",'),
             )
         self.check({"main.go": text.replace("LEAVE", "return"), "auth/auth.go": AUTH})
 

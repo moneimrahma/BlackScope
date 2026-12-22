@@ -13,6 +13,9 @@ from .weakness_rules import GIVEN, PASSED
 TESTED = (
     "A test before this call looks at the input. Does it only let safe values through?"
 )
+EARLY = "Something that runs before this looks at the same part of the address. Does it only let safe values through?"
+PARTS = frozenset("PathValue Param URLParam URLParamFromCtx Params ByName".split())
+TAKEN = "Signs are taken out of the input or doubled before this. Is that enough here?"
 UNUSED = "Does anything still use this function?"
 # Functions of the standard library that compare input with something of the app.
 COMPARE = frozenset(
@@ -40,6 +43,7 @@ class Doubts:
 
     def __init__(self, world):
         self.world, self.by_path, self.known = world, {}, None
+        self.early = None  # {part of the address: functions that read it beforehand}
         for function in world.functions:
             self.by_path.setdefault(function.path, []).append(function)
 
@@ -50,6 +54,8 @@ class Doubts:
             return None  # a value of a package
         if steps[0].what != ENTRY and not self.used(way[0][1]):
             return UNUSED
+        if self.before(way[0][1], steps[0].line):
+            return EARLY
         look, position = None, 0
         while position < len(way):
             step, function = way[position]
@@ -66,6 +72,8 @@ class Doubts:
                 look.handed(before)
             if look.doubted():
                 return TESTED
+            if look.changed():
+                return TAKEN
             position = last + 1
         return None
 
@@ -91,6 +99,44 @@ class Doubts:
                         if isinstance(node, (go.Ident, go.Select)):
                             self.known.add(node.name)
         return function.name.rpartition(".")[2] in self.known
+
+    def before(self, function, line):
+        """Whether something that runs before the handlers reads the same part of the
+        address, such as a middleware that looks up the shop with this name."""
+        if self.early is None:
+            self.early = {}
+            for one in self.world.functions:
+                nodes = [*walk(one.node.body or ())]
+                names = {name for node in nodes for name in asked(node)}
+                if names and any(map(goes_on, nodes)):
+                    for name in names:
+                        self.early.setdefault(name, set()).add(one)
+        return any(
+            self.early.get(name, set()) - {function}
+            for node in walk(function.node.body or ())
+            if node.line == line
+            for name in asked(node)
+        )
+
+
+def asked(node):
+    """The name of a part of the address that a call reads."""
+    if isinstance(node, go.Call) and getattr(node.func, "name", "") in PARTS:
+        return [arg.value for arg in node.args if isinstance(arg, go.Text)]
+    if isinstance(node, go.Index) and isinstance(node.base, go.Call):
+        if getattr(node.base.func, "name", "") == "Vars":
+            return [key.value for key in node.keys if isinstance(key, go.Text)]
+    return []
+
+
+def goes_on(node):
+    """Whether a call hands the request on to the next handler."""
+    return isinstance(node, go.Call) and (
+        getattr(node.func, "name", "") in ("Next", "ServeHTTP", "next")
+        or isinstance(node.func, go.Ident)
+        and isinstance(node.func.aim, int)
+        and any(getattr(arg, "name", "") in ("w", "c", "ctx") for arg in node.args)
+    )
 
 
 class Look:
@@ -123,7 +169,13 @@ class Look:
     def made(self, line):
         """The input is made or arrives in this line."""
         self.start, found = line, set()
+        called = set()
         for node in walk(self.body):
+            if isinstance(node, go.Call):
+                part = node.func
+                while isinstance(part, go.Select):
+                    called.add(id(part))
+                    part = part.base
             if isinstance(node, (go.Assign, go.Declare, go.Range)) and within(
                 node, line
             ):
@@ -132,15 +184,13 @@ class Look:
                 continue
             if isinstance(node, go.Unary) and node.operator == "&":
                 found.update(numbers(node.value))
-            elif isinstance(node, go.Select) and node.type is not None:
+            elif isinstance(node, go.Select) and id(node) not in called:
                 base = node.base
                 while isinstance(base, go.Select):
                     node, base = base, base.base
-                called = isinstance(node.aim, tuple) and node.aim[:1] != ("field",)
                 if isinstance(base, go.Ident) and isinstance(base.aim, int):
-                    if not (called and node.type and node.type[0] == "func"):
-                        self.fields.setdefault(base.aim, set()).add(node.name)
-                        self.strict.add(base.aim)
+                    self.fields.setdefault(base.aim, set()).add(node.name)
+                    self.strict.add(base.aim)
         self.inline = not found
         self.seed(found)
 
@@ -291,6 +341,19 @@ class Look:
             if self.found or before == (len(self.fields), len(self.answers)):
                 break
         return self.found
+
+    def changed(self):
+        """Whether quotes in the input are replaced on the way."""
+        return any(
+            isinstance(node, go.Call)
+            and "Replace" in getattr(node.func, "name", "")
+            and (within(node, self.start) or any(map(self.mentions, node.args)))
+            and any(
+                isinstance(arg, go.Text) and set("'\"<") & set(arg.value or "")
+                for arg in node.args
+            )
+            for node in walk(self.body)
+        )
 
     def visit(self, nodes, judged):
         for node in flat(nodes):

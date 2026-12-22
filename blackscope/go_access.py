@@ -1137,10 +1137,61 @@ def certain(every, results, checked=False):
                 if (o.model, o.kind == "read") in guarded
                 and (o.kind != "read" or private(o.model) == 2)
             ]
-            if top(one.group) not in signed or not own:
+            changes = [o for o in own if o.kind != "read" and one.facts.pattern]
+            if top(one.group) not in signed or not changes:
                 question = "Is this meant to work for people who are not signed in?"
                 result = replace(result, certainty=CHECK, question=question)
         yield result
+
+
+MOST = 3
+HELD = frozenset(
+    "accessible owned own mine access permission permissions allowed authorize authorized "
+    "can may ensure require".split()
+)
+
+
+def worth(world, every, results):
+    """Leave out questions about owners that the names around them answer: routes for
+    administrators, lists that name no record, and functions such as loadOwnedOrder.
+    Of many, the first few stand for the others."""
+    routes, functions = {}, {}
+    for one in every:
+        routes.setdefault(one.facts.place, one)
+    for function in world.functions:
+        functions.setdefault(function.path, []).append(function)
+
+    def said(place):
+        found = set()
+        for function in functions.get(place.path, ()):
+            if function.node.line <= place.line <= function.node.end:
+                found |= {*words(function.name)}
+                for node in go_routes.walk(function.node.body or ()):
+                    if isinstance(node, go.Call) and node.line == place.line:
+                        found |= {*words(getattr(node.func, "name", "") or "")}
+        return found
+
+    kept, asked = [], []
+    for result in results:
+        one = routes.get(result.steps[0][0]) if result.steps else None
+        if result.rule != OWNER or result.certainty != CHECK or one is None:
+            kept.append(result)
+            continue
+        changes = result.reason.startswith("changes")
+        if not changes and not SEGMENT.search(one.facts.pattern):
+            continue
+        name = {*words(one.facts.pattern), *words(one.facts.name)}
+        for place, _ in result.steps[1:]:
+            name |= said(place) | said(one.through.get(place, place))
+            name |= {*words(place.path)}
+        if name & (ROLES | HELD):
+            continue
+        asked.append(result)
+    asked.sort(key=lambda r: not r.reason.startswith("changes"))
+    if len(asked) > MOST:
+        more = f" {len(asked) - MOST} more routes raise the same question."
+        asked = [replace(one, question=one.question + more) for one in asked[:MOST]]
+    return kept + asked
 
 
 def top(router):

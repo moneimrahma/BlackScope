@@ -38,6 +38,7 @@ FILTER = "Input chooses the operator of a database query"
 SHELL = "Input becomes part of a shell command"
 PROGRAM = "Input chooses the program that is started"
 TEMPLATE = "Input is used as the source of a template"
+LINKS = "Can this link lead out of the folder?"
 AUTHOR = "May everybody who can send this write templates that the server runs?"
 CODE = "Input is run as code"
 PATH = "Input chooses the path of a file"
@@ -305,7 +306,7 @@ def tables():
             PATH,
             None,
             ("os", FILES, (0,)),
-            ("os", "Symlink Link", (0, 1)),
+            ("os", "Symlink Link", (1,)),
             ("os", "Chmod Truncate", (0,)),
             ("io/ioutil", "ReadFile WriteFile", (0,)),
             (GIN, "SaveUploadedFile", (1,)),
@@ -314,6 +315,13 @@ def tables():
             (FIBER, "SendFile Download", (0,)),
             (FIBER, "SaveFile", (1,)),
             kinds=WHOLE_PATHS,
+        ),
+        sinks(
+            "path-traversal",
+            PATH,
+            None,
+            ("os", "Symlink Link", (0,)),
+            check=LINKS,
         ),
         # Here two dots alone, as one part of the address, already do harm.
         sinks(
@@ -522,6 +530,10 @@ FAR = "Does one of the functions on the way check this input?"
 CHOICE = "Is whoever sends this meant to choose any file?"
 ANYWHERE = "May everybody who can send this let the server open any address, also in its own network?"
 RUNS = "Is whoever sends this meant to choose the program?"
+STATEMENTS = re.compile(
+    r"\.(?:Exec|Query|QueryRow|Raw|Queryx|NewRaw|MustExec)(?:Context)?$"
+)
+STATEMENT = "Is whoever sends this meant to write whole statements?"
 TRUSTED = "Can only people whom you trust enter this markup?"
 
 
@@ -539,6 +551,8 @@ def doubts(sink, base, whole, way):
         return CHOICE
     if sink.what == MARKUP:
         return TRUSTED
+    if sink.what == SQL and whole and STATEMENTS.search(sink.api):
+        return STATEMENT
     if sink.rule in ("xss", "open-redirect") and handed + back:
         return FAR
     most = 2 if base[2] == ENTRY.what else 1

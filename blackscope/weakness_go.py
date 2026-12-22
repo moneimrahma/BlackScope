@@ -7,7 +7,15 @@ by weakness_flow with the rules in go_rules.
 
 import re
 
-from . import access, go_access, go_link, go_rules, weakness_access, weakness_code
+from . import (
+    access,
+    go_access,
+    go_doubts,
+    go_link,
+    go_rules,
+    weakness_access,
+    weakness_code,
+)
 from . import go_syntax as go
 from .go_routes import children, flat, walk
 from .go_types import Func, settings, strip
@@ -73,7 +81,7 @@ def routes(world):
         # One line can add a route to several groups, of which only some are for all.
         if one.reason != "neighbours-need-sign-in" or one.steps[0][0] not in checked
     ]
-    found += go_access.roles(every)
+    found = go_access.worth(world, every, found) + [*go_access.roles(every)]
     for one in found:
         steps, inner = [], calls.get(one.steps[0][0], {}) if one.steps else {}
         for place, text in one.steps:
@@ -488,16 +496,22 @@ class Places:
                         for item in walk([value])
                     ):
                         line = node.line
+        listed = any(
+            isinstance(node, go.If) and go_doubts.within(node, line) for node in body
+        )
         if line and cookies:
             self.found.append(
                 Weakness(
                     "unsafe-cookie-or-cors",
                     function.path,
                     line,
-                    FOUND,
+                    CHECK if listed else FOUND,
                     REFLECTED,
                     api="net/http.Header.Set",
                     steps=(Step(function.path, line, REFLECTED),),
+                    question="Can only sites that the app knows get here?"
+                    if listed
+                    else None,
                     cwe=942,
                     key=function.name,
                 )
