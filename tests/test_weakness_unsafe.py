@@ -19,6 +19,8 @@ from blackscope.weakness import File
 RANDOM = "9f8a7b6c5d4e" + "3f2a1b0c9d8e7f6a5b4c"
 PASSWORD = "Winter" + "#2024x"
 AWS = "AKIA" + "QZ7RMTPLKW3XNVB2"
+BEGIN = "-----BEGIN PRIVATE" + " KEY-----"
+BODY = "MIIEvQIBADANBgkqhkiG9w0" * 4
 VALUES = {
     "RANDOM": RANDOM,
     "PASSWORD": PASSWORD,
@@ -29,6 +31,7 @@ VALUES = {
     "RANGE": "work:" + "^0.7.18a",
     "SETTING": "SHOP_GRANT" + "_TOKEN_2",
     "REFERENCE": "[%key:common::data" + "::password2%]",
+    "FIGURE": "chargedYesterday" + "1Total",
     "FIELD": "current-" + "password",
 }
 STRIPE = "sk_" + "live_" + "4fQ9sVb2Lk8Rz1Xw7Tn3"
@@ -143,7 +146,7 @@ class Secrets(Case):
             ),
             ("strings.json", '{"password": "@REFERENCE@"}'),
             ("a.json", '{"password": "@REFERENCE@"}'),
-            ("app.ts", 'const o = { apiKey: "chargedYesterday1Total" };'),
+            ("app.ts", 'const o = { apiKey: "@FIGURE@" };'),
             ("Rule.php", "$x = ['password' => 'required|string|min:8'];"),
             ("app.ts", 'const o = { forgotPassword: "Forgot?" };'),
             ("app.ts", 'const o = { RANDOM_PASSWORD: "@PATH@" };'),
@@ -225,13 +228,11 @@ class Secrets(Case):
                 self.silent(f'x("{text}")')
 
     def test_private_key(self):
-        begin, body = "-----BEGIN PRIVATE" + " KEY-----", "MIIEvQIBADANBgkqhkiG9w0" * 4
-        self.one(f"{begin}\n{body}\n", "secret.private-key", "check", "server.pem")
-        self.silent(f'x.startsWith("{begin}")')
+        self.one(f"{BEGIN}\n{BODY}\n", "secret.private-key", "check", "server.pem")
+        self.silent(f'x.startsWith("{BEGIN}")')
 
     def test_a_private_key_that_a_form_shows_is_a_question(self):
-        begin, body = "-----BEGIN PRIVATE" + " KEY-----", "MIIEvQIBADANBgkqhkiG9w0" * 4
-        text = f'const keyPlaceholder =\n  "{begin}\\n{body}";'
+        text = f'const keyPlaceholder =\n  "{BEGIN}\\n{BODY}";'
         self.one(text, "secret.private-key", "check")
 
     def test_a_key_in_a_tool_is_a_question(self):
