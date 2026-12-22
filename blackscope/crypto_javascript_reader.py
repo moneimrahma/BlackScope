@@ -38,6 +38,7 @@ MAX_DEPTH = 120  # expressions and statements inside each other
 MAX_HEIGHT = 200  # nodes below a node, such as the calls of one long chain
 MAX_FUNCTIONS = 60  # functions inside each other
 MAX_CASES = 32  # cases of a switch that run into each other
+MAX_LAST = 3  # finally inside finally: each is read once for every way to it
 LEVELS = (
     ("**",),
     ("*", "/", "%"),
@@ -113,6 +114,7 @@ class Reader:
         self.unclear = self.nested = False
         self.inside, self.wide = 0, []  # inner blocks, and the var names in them
         self.cases = {}  # case and default by id: the node, whether it is default
+        self.last = 0  # finally blocks around this place
         self.heritage = 0, -1  # where the last class header was looked for
 
     def read(self):
@@ -712,7 +714,9 @@ class Reader:
         self.i += 1
         while self.i < end:
             if what[self.i] == "{":
+                self.last += part == "finally"
                 node = self.braces()
+                self.last -= part == "finally"
                 if caught and isinstance(node, Block):
                     node.body[:0] = caught
                 parts[part] = [node]
@@ -735,8 +739,11 @@ class Reader:
                 break
         handlers = [parts["catch"]] if "catch" in parts else []
         node = Try(body=parts.get("try", []), handlers=handlers)
-        body = [node, *parts.get("finally", [])]
-        return self.low(Block(body=body, always=True), height + 2)
+        last = parts.get("finally", [])
+        if last and self.last < MAX_LAST:
+            # It also runs when the rest is left early, and what follows does not.
+            node = Try(body=[node], handlers=[[*last, Exit()]])
+        return self.low(Block(body=[node, *last], always=True), height + 3)
 
     def _switch(self, end):
         self.i += 1

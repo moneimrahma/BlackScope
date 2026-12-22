@@ -612,6 +612,27 @@ FOUND = (
         "27 MD5 O unknown",
     ),
     (
+        "finally also runs after return, throw and catch",
+        """
+        import { createHash } from "crypto";
+        function left() {
+          let name = "sha256";
+          try { name = "md5"; return; } finally { createHash(name); }
+        }
+        function thrown() {
+          let name = "sha256";
+          try { go(); } catch (error) { name = "sha1"; throw error; } finally { createHash(name); }
+        }
+        function replaced() {
+          let name = "md5";
+          try { name = "sha1"; go(); } finally { name = "sha256"; }
+          createHash(name);
+        }
+        """,
+        "4 MD5 O unknown",
+        "8 SHA-1 O unknown",
+    ),
+    (
         "code between other syntax",
         """
         import { createHash } from "crypto";
