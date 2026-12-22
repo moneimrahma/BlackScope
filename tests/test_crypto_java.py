@@ -1162,6 +1162,30 @@ class Rulings(Case):
             self.assertIsNone(problem, body)
             self.assertEqual([e["algorithm"] for e in entries], ["SHA-1"], body)
 
+    def test_builder_says_that_the_object_is_not_known(self):
+        code = (
+            "import java.security.*;\nclass A {\nstatic class Plan { int bits;\n"
+            "Plan(Builder x) { bits = x.bits; }\nstatic class Builder { int bits; "
+            "Builder bits(int b) { bits = b; return this; } "
+            "Plan build() { return new Plan(this); } } }\n"
+            "void f() throws Exception {\n"
+            "Plan old = new Plan.Builder().bits(1024).build();\n"
+            "Plan now = new Plan.Builder().bits(3072).build();\n"
+            'KeyPairGenerator.getInstance("RSA").initialize(now.bits);\n%s}\n}'
+        )
+        entry = scan(code % "")[0][0]
+        self.assertEqual(entry["parameters"], {"key_bits": 1024})
+        self.assertIn("another object of the same class", entry["note"])
+        entry = scan(
+            code.replace(
+                "KeyPairGenerator.get", "var g = KeyPairGenerator.get"
+            ).replace('("RSA").', '("RSA"); g.')
+            % "g.initialize(4096);"
+        )[0][0]
+        self.assertEqual(
+            (entry["parameters"], entry["note"]), ({"key_bits": 4096}, None)
+        )
+
     def test_too_many_key_settings(self):
         start = 'var g = KeyPairGenerator.getInstance("RSA"); '
         for body, partial in (

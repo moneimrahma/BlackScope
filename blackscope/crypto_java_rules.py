@@ -11,6 +11,7 @@ from . import crypto_catalog as catalog
 from .crypto_analysis import COMPLEX, DEFAULT, LOADED_KEY
 from .crypto_catalog import CERTIFICATE, EXCHANGE, SIGNATURE, UNKNOWN, Named
 from .crypto_flow import (
+    ANY_OBJECT,
     Attr,
     Lit,
     Many,
@@ -494,6 +495,8 @@ class Setting:
 
     data: dict
     paths: list
+    # The value may belong to another object of the same class.
+    unsure: bool = False
     used: bool = False
 
     def before(self, paths):
@@ -508,7 +511,7 @@ def initialize(asked):
     owner, flow = asked.owner, asked.flow
     if isinstance(owner, Thing) and asked.args:
         paths = [flow.scopes[flow.base], *flow.changes]
-        new = Setting(spec(asked, asked.args[0]), paths)
+        new = Setting(spec(asked, asked.args[0]), paths, flow.unsure)
         now, kept, dropped = options(owner.data.get("now")), [], []
         for old in owner.data.get("settings", ()):
             gone = not old.used and old.before(paths)
@@ -520,8 +523,20 @@ def initialize(asked):
             return owner
         owner.data["settings"] = [*kept, new]
         flow._put(owner.data, "now", new)
-        settle(owner.uses, [s.data for s in (*kept, new)], [s.data for s in dropped])
+        _settle(owner, dropped)
     return owner
+
+
+def _settle(owner, dropped=()):
+    """Give the uses of a generator what its settings say, and say if one is unsure."""
+    settings, noted = owner.data["settings"], owner.data.get("noted")
+    for use in owner.uses if noted else ():
+        use.note = (use.note or "").removesuffix(ANY_OBJECT).rstrip() or None
+    settle(owner.uses, [s.data for s in settings], [s.data for s in dropped])
+    owner.data["noted"] = any(setting.unsure for setting in settings)
+    for use in owner.uses if owner.data["noted"] else ():
+        if not (use.note or "").endswith(ANY_OBJECT):
+            use.note = f"{use.note} {ANY_OBJECT}" if use.note else ANY_OBJECT
 
 
 def _only_here(flow, thing):
@@ -543,7 +558,7 @@ def handed(owner):
         setting.used = True
     if missing := [s for s in fresh if s not in known]:
         owner.data["settings"] = [*known, *missing]
-        settle(owner.uses, [s.data for s in owner.data["settings"]])
+        _settle(owner)
 
 
 def generates(asked):

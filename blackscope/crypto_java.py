@@ -13,6 +13,9 @@ class _Flow(Flow):
     def __init__(self, rules):
         super().__init__(rules)
         self.handlers[Getter] = self._getter
+
+    def _clear(self):
+        super()._clear()
         # Texts and numbers that a + has made, and the places that had a part in it.
         self.made_at = {}
 
@@ -22,9 +25,9 @@ class _Flow(Flow):
         self.taken.update((id(o), o) for o in options(value))
         self._return(node)
 
-    def _member(self, item, name, value, alone=True):
+    def _member(self, item, name, value, *more, **named):
         """Set a field. Its object can be used anywhere from now on."""
-        super()._member(item, name, value, alone)
+        super()._member(item, name, value, *more, **named)
         for option in options(value):
             if isinstance(option, Thing):
                 option.data["kept"] = True
