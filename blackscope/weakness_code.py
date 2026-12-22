@@ -253,6 +253,7 @@ def dotted(node):
     return ".".join([node.name, *reversed(parts)])
 
 
+LISTS = {"list", "List", "set", "Set", "Sequence", "tuple", "Tuple", "frozenset"}
 # Calls that only run a function somewhere else: the position of that function.
 RELAYS = {
     **dict.fromkeys(("asyncio.to_thread", "to_thread", "run_in_threadpool"), 0),
@@ -261,12 +262,31 @@ RELAYS = {
 }
 
 
+class Plainer(ast.NodeTransformer):
+    """Literal["a", "b"] is read as Literal, and list[int] as int."""
+
+    def visit_Subscript(self, node):
+        name = getattr(node.value, "attr", getattr(node.value, "id", ""))
+        if name == "Literal":
+            return node.value
+        node = self.generic_visit(node)
+        inner = getattr(node.slice, "attr", getattr(node.slice, "id", ""))
+        if name in LISTS and inner in ("int", "float", "bool", "UUID", "Literal"):
+            return node.slice
+        return node
+
+
 class PythonReader(crypto_python.Reader):
     """marks: what stands in Annotated[...] behind the type of a parameter."""
 
     def __init__(self, source):
         super().__init__(source)
         self.marks = {}
+
+    def typed(self, annotation, value=None):
+        if isinstance(annotation, (ast.Subscript, ast.BinOp)):
+            annotation = Plainer().visit(annotation)
+        return super().typed(annotation, value)
 
     def annotated(self, args):
         found = {}

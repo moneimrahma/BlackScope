@@ -81,6 +81,11 @@ ADDRESSES = {
     **dict.fromkeys(("is_reserved", "is_unspecified", "is_multicast"), False),
 }
 HOSTED = frozenset(("ssrf", "open-redirect"))
+# Calls that never come back.
+ENDS = {
+    "python": {"abort", "exit", "quit", "sys.exit", "os._exit", "flask.abort"},
+    "javascript": {"process.exit", "notFound", "redirect", "permanentRedirect"},
+}
 
 
 def entry(base, path=(), *, at=(), exact=True, lead="", clean=NOTHING):
@@ -137,11 +142,16 @@ def put_path(value, path, item):
     return put(value, path[0], put_path(read(value, path[0]), path[1:], item))
 
 
+def crowded(labels):
+    """Whether most labels only say which fields hold something else."""
+    return sum(label[0] != "not" for label in labels) < MAX_CLEAN
+
+
 def cleaned(value, labels):
     if not labels:
         return value
     return frozenset(
-        (a, b, p, x, lead, c | labels if len(c) < MAX_CLEAN else c)
+        (a, b, p, x, lead, c | labels if len(c) < MAX_CLEAN or crowded(c) else c)
         for a, b, p, x, lead, c in value
     )
 
@@ -233,6 +243,7 @@ class Kind:
     line: int
     methods: dict = field(default_factory=dict)
     bases: list = field(default_factory=list)
+    types: dict = field(default_factory=dict)  # {field: names of its written type}
 
 
 @dataclass(slots=True)
@@ -369,6 +380,9 @@ class Body:
         for index, item in (*enumerate(node.args), *node.named.items()):
             if self.key(item):
                 self.label(item, frozenset((("done", self.unit.id, number, index),)))
+        if dotted(node.func) in ENDS.get(self.builder.language, ()):
+            self.thrown += 1
+            self.env = None
 
     def _function(self, node):
         if node.name:
@@ -414,6 +428,8 @@ class Body:
                     bases.append(dotted(inner.value))
                     continue
                 value = self.value(inner.value)
+                if isinstance(inner.value, Typed):
+                    found.types[inner.target.name] = self.types(inner.value.type)
                 self.unit.effects.append(
                     (
                         frozenset((entry(("class", path, name)),)),
@@ -486,6 +502,7 @@ class Body:
         self.store(node.target, self.value(node.value), node.value)
 
     def _return(self, node):
+        node.line = node.line or getattr(node.value, "line", None)
         value = self.value(node.value) if node.value is not None else NOTHING
         self.unit.returns = union(self.unit.returns, value)
         if self.unit.returns and self.unit.id not in self.unit.lines:
@@ -505,6 +522,12 @@ class Body:
                     self.assume(node.value, result)
                     self.results[result].append(self.env)
                 self.env = before
+        if self.unit.decorators and value:
+            # What a framework gets from a view is like an argument of a call.
+            answer = node.value
+            if isinstance(answer, Group) and len(answer.items) in (2, 3):
+                value = self.value(answer.items[0])  # the text and its status
+            self.site(node, NOTHING, [(value, False)], {}, kind="return")
         self.exits.append(self.env)
         self.env = None
 

@@ -96,6 +96,12 @@ def listed(flow, unit, site, receiver, args, named):
     return dict(args[0][0]) if args else {}
 
 
+def typed(flow, unit, site, receiver, args, named):
+    """request.args.get("page", type=int)"""
+    kinds = {i[1][1] for i in named.get("type", ()) if i[1][0] == "name"}
+    return {} if kinds and kinds <= {"int", "float", "bool", "uuid.UUID"} else None
+
+
 def client(name):
     """A client with a transport of its own decides itself where it connects."""
 
@@ -130,8 +136,12 @@ SPECIAL = {
     "re.sub": replaced(1),
     "re.compile().sub": replaced(0),
     "enumerate": counted,
+    "*.get": typed,
+    "*.getlist": typed,
     "zip": paired,
-    **dict.fromkeys(("list", "tuple", "set", "sorted", "reversed", "iter"), listed),
+    **dict.fromkeys(
+        ("list", "tuple", "set", "sorted", "reversed", "iter", "str"), listed
+    ),
     "httpx.Client": client("httpx"),
     "httpx.AsyncClient": client("httpx"),
 }
