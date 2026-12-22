@@ -1,6 +1,6 @@
 00000000000000000000000000000001  code scan of code_check
 Examined 7 of 8 files.
-Found: 8 quantum-vulnerable, 3 outdated. Also 1 already post-quantum.
+Found: 8 quantum-vulnerable, 3 outdated. Also 1 with a post-quantum name.
   1 of all these in test code
   2 hints, not counted, listed in the report
 

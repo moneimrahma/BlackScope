@@ -498,6 +498,7 @@
   "limits": [
     "This scan looks at the use of cryptography only. It is not a check for other vulnerabilities.",
     "Each result is an observation by BlackScope, not a confirmed vulnerability. A person has to decide.",
+    "A post-quantum algorithm is listed when the code names it. Whether the installed library can use it was not tried.",
     "Nothing found does not mean that nothing is there. Skipped files were not looked at.",
     "Names are followed inside one file. An algorithm chosen in another file, by a setting or at run time is not seen, or is listed as unknown.",
     "Code that calls cryptography through a library or a framework without a rule here is not seen.",
@@ -514,15 +515,15 @@
         "Do not lower the security level of the library to keep an old client working.",
         "Do not turn off certificate checks to make a connection work."
       ],
-      "check": "Connect with TLS 1.2 and TLS 1.3 and confirm that both work. Connect with TLS 1.1 and confirm that it is refused.",
-      "first_step": "List who still connects with an old version, for example from the server log. Then set the lowest version to TLS 1.2 in a test system.",
+      "check": "Connect with TLS 1.2 and TLS 1.3 and confirm that both work. Then connect with TLS 1.1 and confirm that it is refused. For a server, with OpenSSL: openssl s_client -connect HOST:443 -tls1_1 -cipher 'DEFAULT:@SECLEVEL=0' must show Cipher is (NONE). For a client, use a test server of your own. Do the same before the change. If the connection was already refused then, this test shows nothing about your change, so also read the setting itself.",
+      "first_step": "Find out who still connects with an old version. If no log shows it, write the version of each connection to a log for a while. Then set the lowest version to TLS 1.2 in a test system.",
       "found": "TLS 1.1 in 1 place in 1 file (JavaScript and TypeScript).",
       "id": "replace-old-tls-version",
       "items": [
         "C-0c7b96735fb9a90f"
       ],
       "libraries": [
-        "JavaScript and TypeScript: In Node.js, set minVersion to 'TLSv1.2' or remove the option, because that is the default. Remove secureProtocol."
+        "JavaScript and TypeScript: In Node.js, set minVersion to 'TLSv1.2' or remove the option, because that is the default. Remove secureProtocol, which cannot stand next to minVersion, and maxVersion if it names an old version. This is the same in a server and a client. getProtocol() of the connected socket shows what is in use."
       ],
       "order": 1,
       "replacement": "TLS 1.3, with TLS 1.2 as the lowest version for partners that cannot do 1.3 yet. The post-quantum hybrid groups exist for TLS 1.3 only.",
@@ -542,19 +543,21 @@
     },
     {
       "also_change": [
-        "Stored values must be calculated again from the original data. For passwords, replace the value at the next login.",
+        "Stored values must be calculated again from the original data.",
+        "Passwords: replace the value at the next login. Set a date after which the old values of everybody who did not log in are deleted, and those people choose a new password.",
         "The result is longer: 32 bytes instead of 16 for MD5 or 20 for SHA-1. Check database columns and file formats.",
         "Everybody who compares the value must change at the same time, or accept both for a while.",
+        "Values already sent out, such as signed links, cannot be calculated again. Set a date after which the old value is refused. Until then the scan still reports the place that checks it.",
         "If a protocol or file format fixes the hash, it changes only with that protocol."
       ],
       "avoid": [
         "Do not cut the new value to the old length.",
-        "Do not use SHA-256 alone for passwords.",
+        "Do not use SHA-256 alone for passwords, and do not use one salt for all of them.",
         "Do not mark a use as not for security just to silence a result.",
         "Do not replace AES-256 or SHA-2 because of quantum computers. They need no replacement."
       ],
       "check": "Run the tests that compare stored values. Search for places that still expect 32 or 40 hexadecimal characters.",
-      "first_step": "For each place, write down what the hash is for: passwords, a check against tampering, a name for a cache entry, or something a protocol fixes. Change the first two first.",
+      "first_step": "For each place, write down what the hash is for: passwords, a signature with a secret, a check against tampering, a name for a cache entry, or something a protocol fixes. Change the first three first.",
       "found": "MD5 in 2 places in 2 files (JavaScript and TypeScript). 1 of them in test code.",
       "id": "replace-old-hash",
       "items": [
@@ -562,13 +565,14 @@
         "C-54f16fbc1ef9664a"
       ],
       "libraries": [
-        "JavaScript and TypeScript: In Node.js, crypto.createHash('sha256'), and crypto.scrypt for passwords."
+        "JavaScript and TypeScript: In Node.js, crypto.createHash('sha256'). With a secret: crypto.createHmac('sha256', secret), compared with crypto.timingSafeEqual, which needs two values of the same length. For passwords: crypto.scrypt(password, crypto.randomBytes(16), 32, { N: 2 ** 14, r: 8, p: 1 }, callback) with a new salt for each password. Store the salt, N, r and p with the value. Choose N as high as your server can bear. Above 2 ** 14 it needs more memory: maxmem: 2 * 128 * N * r."
       ],
       "order": 1,
-      "replacement": "SHA-256. For stored passwords a plain hash is the wrong tool: use a password hashing function such as scrypt or Argon2id.",
+      "replacement": "SHA-256. If a secret goes into the hash, for example to sign a link, use HMAC with SHA-256: with a plain hash of secret and text, somebody who does not know the secret can make a valid value for a longer text. For stored passwords a plain hash is the wrong tool: use a password hashing function such as scrypt or Argon2id.",
       "sources": [
         "nist-sp-800-63b",
         "nist-sha-1",
+        "rfc-2104",
         "rfc-6149",
         "rfc-6150",
         "rfc-6151",
@@ -662,6 +666,7 @@
         "The protocol: ML-KEM is not a drop-in for RSA encryption or Diffie-Hellman. The receiver publishes a key, the sender gets a shared secret and a ciphertext, and sends the ciphertext along.",
         "Sizes: a public key of ML-KEM-768 has 1184 bytes and its ciphertext 1088. RSA with 2048 bits has 256. Check columns, headers and message limits.",
         "Everybody who sends to this key needs the new public key.",
+        "The real private key: its owner makes it outside the project and decides where it is kept and who has a copy. Whoever loses it loses the data.",
         "If the same key also signs, make a separate key for signatures and plan that change as its own step."
       ],
       "avoid": [
@@ -679,7 +684,7 @@
         "C-8a747e2d5b124702"
       ],
       "libraries": [
-        "JavaScript and TypeScript: Node.js 24.7 or later with OpenSSL 3.5 has crypto.encapsulate and crypto.decapsulate for 'ml-kem-768'. The ready hybrid 'MLKEM768-X25519' in Web Crypto came with 26.10.0 and is still marked as in development."
+        "JavaScript and TypeScript: The ready hybrid is 'MLKEM768-X25519' in the Web Crypto of Node.js, from 24.22.0 and 26.10.0, still marked as in development. encapsulateBits gives a shared secret of 32 bytes for AES-256 and a ciphertext to send along. The functions are asynchronous, so the callers change too, and the TypeScript types may not know them yet. crypto.encapsulate with 'ml-kem-768' is ML-KEM alone, without the classical half, so it is not a replacement for the hybrid."
       ],
       "order": 2,
       "replacement": "A ready hybrid of ML-KEM-768 and a classical algorithm from a maintained library, then AES-256 in GCM mode for the data. ML-KEM itself is final. The general format for such hybrids, HPKE with ML-KEM, was still a draft on the date checked, so store the version of the format with the data. If this code only protects a connection, use TLS 1.3 with a hybrid group in place of your own exchange.",
@@ -691,7 +696,8 @@
         "rfc-9936",
         "draft-hpke-pq",
         "node-crypto",
-        "node-webcrypto"
+        "node-webcrypto",
+        "node-24-webcrypto"
       ],
       "tied_with": [
         "hybrid-key-exchange-tls",
@@ -703,15 +709,16 @@
     {
       "also_change": [
         "Everybody who checks tokens must accept the new algorithm and have the new public key before the first token is signed with it.",
-        "Tokens already issued stay valid until they expire. Keep the old public key until then, and no longer.",
+        "Tokens already issued stay valid until they expire. Keep the old public key until then, and no longer. Meanwhile, check each kind with its own key and a list of exactly one algorithm.",
         "Size: the signature has 3309 bytes, more in the token. That is too large for many cookies and close to header limits. Test your proxies."
       ],
       "avoid": [
         "Do not let the token choose its algorithm. Accept only the one you expect.",
-        "Do not use a public key as an HMAC key.",
+        "Do not change only the name of the algorithm. The key must fit it.",
+        "Do not use a public key or a password as an HMAC key.",
         "Do not write your own version of an algorithm or of the step that joins two keys. Use a maintained library."
       ],
-      "check": "Check a new token with every party that reads tokens. Confirm that a changed token and a token with another algorithm are refused.",
+      "check": "Make a real token with your library first. If it refuses the new name, the change is not possible yet. Then check a new token with every party that reads tokens. Confirm that a changed token and a token with another algorithm are refused.",
       "first_step": "Read in the documentation of your token library whether it supports RFC 9964. If it does not, plan the change and keep the library up to date.",
       "found": "RSA in 2 places in 1 file (JavaScript and TypeScript).",
       "id": "post-quantum-tokens",
@@ -723,10 +730,11 @@
         "JavaScript and TypeScript: The algorithm name is set where the token is signed and in the list of accepted names where it is checked."
       ],
       "order": 4,
-      "replacement": "ML-DSA-65, with the algorithm name \"ML-DSA-65\" of RFC 9964. If the same party signs and checks, HMAC with SHA-256 needs no public key and no change for quantum computers.",
+      "replacement": "ML-DSA-65, with the algorithm name \"ML-DSA-65\" of RFC 9964. If the same party signs and checks, HMAC with SHA-256 needs no public key and no change for quantum computers. It needs its own random secret of at least 32 bytes in place of the key pair.",
       "sources": [
         "nist-fips-204",
         "nist-ir-8547",
+        "rfc-7518",
         "rfc-9964"
       ],
       "tied_with": [
@@ -780,7 +788,7 @@
         "Do not guess from the name of the key.",
         "Do not print, copy or commit private keys while you work."
       ],
-      "check": "Scan again after the code shows the use, or note the answer in the finding.",
+      "check": "Scan again after the code shows the use. If the scan still cannot see it, keep the answer in your findings record: blackscope findings confirm FINDINGS_ID ITEM --by NAME --reason 'what the key is for' --evidence REFERENCE",
       "first_step": "Follow the key from the place shown to where it is used. Write down whether it encrypts, agrees on a key or signs, and for how long that matters.",
       "found": "EC in 1 place in 1 file (Python).",
       "id": "find-out-purpose",
@@ -869,6 +877,12 @@
     },
     {
       "checked": "2026-12-22",
+      "id": "rfc-2104",
+      "title": "RFC 2104, HMAC. February 1997",
+      "url": "https://www.rfc-editor.org/rfc/rfc2104"
+    },
+    {
+      "checked": "2026-12-22",
       "id": "rfc-6149",
       "title": "RFC 6149, MD2 to historic status. March 2011",
       "url": "https://www.rfc-editor.org/rfc/rfc6149"
@@ -896,6 +910,12 @@
       "id": "rfc-7914",
       "title": "RFC 7914, scrypt. August 2016",
       "url": "https://www.rfc-editor.org/rfc/rfc7914"
+    },
+    {
+      "checked": "2026-12-22",
+      "id": "rfc-7518",
+      "title": "RFC 7518, algorithms for JSON tokens. May 2015",
+      "url": "https://www.rfc-editor.org/rfc/rfc7518"
     },
     {
       "checked": "2026-12-22",
@@ -980,6 +1000,12 @@
       "id": "node-webcrypto",
       "title": "Node.js, Web Crypto",
       "url": "https://nodejs.org/api/webcrypto.html"
+    },
+    {
+      "checked": "2026-12-22",
+      "id": "node-24-webcrypto",
+      "title": "Node.js 24, Web Crypto",
+      "url": "https://nodejs.org/docs/latest-v24.x/api/webcrypto.html"
     },
     {
       "checked": "2026-12-22",

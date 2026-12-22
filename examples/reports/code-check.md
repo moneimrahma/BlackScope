@@ -8,7 +8,7 @@ Private. This report says where weak cryptography is.
 
 **Scanned:** code\_check
 
-**Found:** 8 quantum-vulnerable, 3 outdated. Also 1 already post-quantum. 1 in test code.
+**Found:** 8 quantum-vulnerable, 3 outdated. Also 1 with a post-quantum name. 1 in test code.
 
 **First:** Turn off TLS versions below 1.2
 
@@ -28,9 +28,9 @@ Equal rank with step 2. The order among them says nothing.
 
 **Change to:** TLS 1.3, with TLS 1.2 as the lowest version for partners that cannot do 1.3 yet. The post-quantum hybrid groups exist for TLS 1.3 only.
 
-**Start with:** List who still connects with an old version, for example from the server log. Then set the lowest version to TLS 1.2 in a test system.
+**Start with:** Find out who still connects with an old version. If no log shows it, write the version of each connection to a log for a while. Then set the lowest version to TLS 1.2 in a test system.
 
-**How to check the change:** Connect with TLS 1.2 and TLS 1.3 and confirm that both work. Connect with TLS 1.1 and confirm that it is refused.
+**How to check the change:** Connect with TLS 1.2 and TLS 1.3 and confirm that both work. Then connect with TLS 1.1 and confirm that it is refused. For a server, with OpenSSL: openssl s\_client -connect HOST:443 -tls1\_1 -cipher 'DEFAULT:&#64;SECLEVEL=0' must show Cipher is \(NONE\). For a client, use a test server of your own. Do the same before the change. If the connection was already refused then, this test shows nothing about your change, so also read the setting itself.
 
 **What else must change:**
 
@@ -44,7 +44,7 @@ Equal rank with step 2. The order among them says nothing.
 
 **Library support:**
 
-- JavaScript and TypeScript: In Node.js, set minVersion to 'TLSv1.2' or remove the option, because that is the default. Remove secureProtocol.
+- JavaScript and TypeScript: In Node.js, set minVersion to 'TLSv1.2' or remove the option, because that is the default. Remove secureProtocol, which cannot stand next to minVersion, and maxVersion if it names an old version. This is the same in a server and a client. getProtocol\(\) of the connected socket shows what is in use.
 
 **Places:** 1 use
 
@@ -60,36 +60,38 @@ Equal rank with step 1. The order among them says nothing.
 
 **Why it matters:** Two different inputs with the same MD5 or SHA-1 value can be made today, so these hashes cannot show that data is unchanged.
 
-**Change to:** SHA-256. For stored passwords a plain hash is the wrong tool: use a password hashing function such as scrypt or Argon2id.
+**Change to:** SHA-256. If a secret goes into the hash, for example to sign a link, use HMAC with SHA-256: with a plain hash of secret and text, somebody who does not know the secret can make a valid value for a longer text. For stored passwords a plain hash is the wrong tool: use a password hashing function such as scrypt or Argon2id.
 
-**Start with:** For each place, write down what the hash is for: passwords, a check against tampering, a name for a cache entry, or something a protocol fixes. Change the first two first.
+**Start with:** For each place, write down what the hash is for: passwords, a signature with a secret, a check against tampering, a name for a cache entry, or something a protocol fixes. Change the first three first.
 
 **How to check the change:** Run the tests that compare stored values. Search for places that still expect 32 or 40 hexadecimal characters.
 
 **What else must change:**
 
-- Stored values must be calculated again from the original data. For passwords, replace the value at the next login.
+- Stored values must be calculated again from the original data.
+- Passwords: replace the value at the next login. Set a date after which the old values of everybody who did not log in are deleted, and those people choose a new password.
 - The result is longer: 32 bytes instead of 16 for MD5 or 20 for SHA-1. Check database columns and file formats.
 - Everybody who compares the value must change at the same time, or accept both for a while.
+- Values already sent out, such as signed links, cannot be calculated again. Set a date after which the old value is refused. Until then the scan still reports the place that checks it.
 - If a protocol or file format fixes the hash, it changes only with that protocol.
 
 **Do not:**
 
 - Do not cut the new value to the old length.
-- Do not use SHA-256 alone for passwords.
+- Do not use SHA-256 alone for passwords, and do not use one salt for all of them.
 - Do not mark a use as not for security just to silence a result.
 - Do not replace AES-256 or SHA-2 because of quantum computers. They need no replacement.
 
 **Library support:**
 
-- JavaScript and TypeScript: In Node.js, crypto.createHash\('sha256'\), and crypto.scrypt for passwords.
+- JavaScript and TypeScript: In Node.js, crypto.createHash\('sha256'\). With a secret: crypto.createHmac\('sha256', secret\), compared with crypto.timingSafeEqual, which needs two values of the same length. For passwords: crypto.scrypt\(password, crypto.randomBytes\(16\), 32, \{ N: 2 \*\* 14, r: 8, p: 1 \}, callback\) with a new salt for each password. Store the salt, N, r and p with the value. Choose N as high as your server can bear. Above 2 \*\* 14 it needs more memory: maxmem: 2 \* 128 \* N \* r.
 
 **Places:** 2 uses
 
 - src/notes.ts, line 13: MD5
 - tests/notes.test.ts, line 6: MD5
 
-Sources: nist-sp-800-63b, nist-sha-1, rfc-6149, rfc-6150, rfc-6151, rfc-7914, rfc-9106, node-crypto, listed at the end.
+Sources: nist-sp-800-63b, nist-sha-1, rfc-2104, rfc-6149, rfc-6150, rfc-6151, rfc-7914, rfc-9106, node-crypto, listed at the end.
 
 ### Step 3: Use a hybrid post-quantum key exchange in TLS
 
@@ -183,6 +185,7 @@ Equal rank with steps 3 and 4. The order among them says nothing.
 - The protocol: ML-KEM is not a drop-in for RSA encryption or Diffie-Hellman. The receiver publishes a key, the sender gets a shared secret and a ciphertext, and sends the ciphertext along.
 - Sizes: a public key of ML-KEM-768 has 1184 bytes and its ciphertext 1088. RSA with 2048 bits has 256. Check columns, headers and message limits.
 - Everybody who sends to this key needs the new public key.
+- The real private key: its owner makes it outside the project and decides where it is kept and who has a copy. Whoever loses it loses the data.
 - If the same key also signs, make a separate key for signatures and plan that change as its own step.
 
 **Do not:**
@@ -195,13 +198,13 @@ Equal rank with steps 3 and 4. The order among them says nothing.
 
 **Library support:**
 
-- JavaScript and TypeScript: Node.js 24.7 or later with OpenSSL 3.5 has crypto.encapsulate and crypto.decapsulate for 'ml-kem-768'. The ready hybrid 'MLKEM768-X25519' in Web Crypto came with 26.10.0 and is still marked as in development.
+- JavaScript and TypeScript: The ready hybrid is 'MLKEM768-X25519' in the Web Crypto of Node.js, from 24.22.0 and 26.10.0, still marked as in development. encapsulateBits gives a shared secret of 32 bytes for AES-256 and a ciphertext to send along. The functions are asynchronous, so the callers change too, and the TypeScript types may not know them yet. crypto.encapsulate with 'ml-kem-768' is ML-KEM alone, without the classical half, so it is not a replacement for the hybrid.
 
 **Places:** 1 use
 
 - src/notes.ts, line 9: RSA
 
-Sources: nist-fips-203, nist-ir-8547, nist-sp-800-227, nist-sp-800-57, rfc-9936, draft-hpke-pq, node-crypto, node-webcrypto, listed at the end.
+Sources: nist-fips-203, nist-ir-8547, nist-sp-800-227, nist-sp-800-57, rfc-9936, draft-hpke-pq, node-crypto, node-webcrypto, node-24-webcrypto, listed at the end.
 
 ### Step 6: Prepare signed tokens with ML-DSA
 
@@ -211,22 +214,23 @@ Equal rank with step 7. The order among them says nothing.
 
 **Why it matters:** A large quantum computer could forge signed tokens, but only from the day it exists, so short-lived tokens are less urgent.
 
-**Change to:** ML-DSA-65, with the algorithm name "ML-DSA-65" of RFC 9964. If the same party signs and checks, HMAC with SHA-256 needs no public key and no change for quantum computers.
+**Change to:** ML-DSA-65, with the algorithm name "ML-DSA-65" of RFC 9964. If the same party signs and checks, HMAC with SHA-256 needs no public key and no change for quantum computers. It needs its own random secret of at least 32 bytes in place of the key pair.
 
 **Start with:** Read in the documentation of your token library whether it supports RFC 9964. If it does not, plan the change and keep the library up to date.
 
-**How to check the change:** Check a new token with every party that reads tokens. Confirm that a changed token and a token with another algorithm are refused.
+**How to check the change:** Make a real token with your library first. If it refuses the new name, the change is not possible yet. Then check a new token with every party that reads tokens. Confirm that a changed token and a token with another algorithm are refused.
 
 **What else must change:**
 
 - Everybody who checks tokens must accept the new algorithm and have the new public key before the first token is signed with it.
-- Tokens already issued stay valid until they expire. Keep the old public key until then, and no longer.
+- Tokens already issued stay valid until they expire. Keep the old public key until then, and no longer. Meanwhile, check each kind with its own key and a list of exactly one algorithm.
 - Size: the signature has 3309 bytes, more in the token. That is too large for many cookies and close to header limits. Test your proxies.
 
 **Do not:**
 
 - Do not let the token choose its algorithm. Accept only the one you expect.
-- Do not use a public key as an HMAC key.
+- Do not change only the name of the algorithm. The key must fit it.
+- Do not use a public key or a password as an HMAC key.
 - Do not write your own version of an algorithm or of the step that joins two keys. Use a maintained library.
 
 **Library support:**
@@ -238,7 +242,7 @@ Equal rank with step 7. The order among them says nothing.
 - src/session.ts, line 6: RSA
 - src/session.ts, line 13: RSA
 
-Sources: nist-fips-204, nist-ir-8547, rfc-9964, listed at the end.
+Sources: nist-fips-204, nist-ir-8547, rfc-7518, rfc-9964, listed at the end.
 
 ### Step 7: Prepare signatures with ML-DSA
 
@@ -289,7 +293,7 @@ Not ranked. Do it when it helps you with another step.
 
 **Start with:** Follow the key from the place shown to where it is used. Write down whether it encrypts, agrees on a key or signs, and for how long that matters.
 
-**How to check the change:** Scan again after the code shows the use, or note the answer in the finding.
+**How to check the change:** Scan again after the code shows the use. If the scan still cannot see it, keep the answer in your findings record: blackscope findings confirm FINDINGS\_ID ITEM --by NAME --reason 'what the key is for' --evidence REFERENCE
 
 **What else must change:**
 
@@ -366,6 +370,7 @@ Worth a look, but not results, because no use or no algorithm was visible.
 
 - This scan looks at the use of cryptography only. It is not a check for other vulnerabilities.
 - Each result is an observation by BlackScope, not a confirmed vulnerability. A person has to decide.
+- A post-quantum algorithm is listed when the code names it. Whether the installed library can use it was not tried.
 - Nothing found does not mean that nothing is there. Skipped files were not looked at.
 - Names are followed inside one file. An algorithm chosen in another file, by a setting or at run time is not seen, or is listed as unknown.
 - Code that calls cryptography through a library or a framework without a rule here is not seen.
@@ -382,11 +387,13 @@ Worth a look, but not results, because no use or no algorithm was visible.
 - nist-sp-800-57: NIST SP 800-57 part 1 revision 5, key management. Final, May 2020, https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final, checked 2026-12-22
 - nist-sp-800-63b: NIST SP 800-63B-4, passwords and authentication. Final, 2025, https://pages.nist.gov/800-63-4/sp800-63b.html, checked 2026-12-22
 - nist-sha-1: NIST retires SHA-1. News, December 2022, https://www.nist.gov/news-events/news/2022/12/nist-retires-sha-1-cryptographic-algorithm, checked 2026-12-22
+- rfc-2104: RFC 2104, HMAC. February 1997, https://www.rfc-editor.org/rfc/rfc2104, checked 2026-12-22
 - rfc-6149: RFC 6149, MD2 to historic status. March 2011, https://www.rfc-editor.org/rfc/rfc6149, checked 2026-12-22
 - rfc-6150: RFC 6150, MD4 to historic status. March 2011, https://www.rfc-editor.org/rfc/rfc6150, checked 2026-12-22
 - rfc-6151: RFC 6151, security of MD5. March 2011, https://www.rfc-editor.org/rfc/rfc6151, checked 2026-12-22
 - rfc-6176: RFC 6176, no SSL 2.0. March 2011, https://www.rfc-editor.org/rfc/rfc6176, checked 2026-12-22
 - rfc-7914: RFC 7914, scrypt. August 2016, https://www.rfc-editor.org/rfc/rfc7914, checked 2026-12-22
+- rfc-7518: RFC 7518, algorithms for JSON tokens. May 2015, https://www.rfc-editor.org/rfc/rfc7518, checked 2026-12-22
 - rfc-7568: RFC 7568, no SSL 3.0. June 2015, https://www.rfc-editor.org/rfc/rfc7568, checked 2026-12-22
 - rfc-8996: RFC 8996, no TLS 1.0 and 1.1. March 2021, https://www.rfc-editor.org/rfc/rfc8996, checked 2026-12-22
 - rfc-9106: RFC 9106, Argon2. September 2021, https://www.rfc-editor.org/rfc/rfc9106, checked 2026-12-22
@@ -401,4 +408,5 @@ Worth a look, but not results, because no use or no algorithm was visible.
 - pyca-changes: Python cryptography, changelog, https://cryptography.io/en/latest/changelog/, checked 2026-12-22
 - node-crypto: Node.js, crypto, https://nodejs.org/api/crypto.html, checked 2026-12-22
 - node-webcrypto: Node.js, Web Crypto, https://nodejs.org/api/webcrypto.html, checked 2026-12-22
+- node-24-webcrypto: Node.js 24, Web Crypto, https://nodejs.org/docs/latest-v24.x/api/webcrypto.html, checked 2026-12-22
 - node-tls: Node.js, tls, https://nodejs.org/api/tls.html, checked 2026-12-22

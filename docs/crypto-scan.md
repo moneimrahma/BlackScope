@@ -58,7 +58,7 @@ Each result is something BlackScope saw at one place. It is not a confirmed weak
 | `outdated` | Weak today, such as MD5, 3DES, TLS 1.0 or RSA with 1024 bits | Change it first |
 | `quantum-vulnerable` | A large quantum computer would break it, such as RSA, ECDSA or X25519 | Follow the order below |
 | `unknown` | Cryptography is used, but the algorithm is not visible | Find out first |
-| `post-quantum` | Already uses a post-quantum algorithm | Information only |
+| `post-quantum` | The code names a post-quantum algorithm | Information only. Test that it works |
 
 AES, SHA-2, SHA-3, ChaCha20, HMAC and password hashing are in the `inventory` of the
 report. They are not findings and need no replacement because of quantum computers.
@@ -120,6 +120,8 @@ change, what else must move and how to test it. It holds no line of your code. I
 the assistant to ask you before it changes a protocol, stored data, keys or a dependency.
 
 - For a place where the algorithm is chosen at run time, the brief names the possible ones.
+- Run your own tests after every step, and only then scan again. A result that is gone does
+  not prove that the program still works. A change that breaks it can remove the result too.
 - Read what the assistant proposes before you accept it. BlackScope does not check it.
 - File names come from the scanned code, and somebody could write an instruction into a
   name. A brief marks names as data and leaves out unusual or very long ones. You find
@@ -168,6 +170,8 @@ there are too many results for one file, `findings_left_out` says how many are m
   library depends on the installed version, which the code does not show.
 - Algorithms chosen by a setting outside the code. They appear as `unknown` or not at all.
 - Cryptography that somebody wrote without a known library.
+- Whether the installed library can do what the code names. Code that asks a token library
+  for ML-DSA gets the class `post-quantum`, even if the library refuses and no token is made.
 - Whether an algorithm is used correctly: nonces, random numbers, key storage and
   certificate checks are not examined.
 
