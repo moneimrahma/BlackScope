@@ -12,6 +12,7 @@ from blackscope import dependency_advisories as advisories
 from blackscope import dependency_check as check
 from blackscope import dependency_locks as locks
 from blackscope.dependency_versions import inside, major, maven, python, semver
+from blackscope.storage import locked
 
 TIME = "2026-12-01T00:00:00Z"
 RECORDS = {
@@ -48,7 +49,7 @@ RECORDS = {
         ]
     },
 }
-EMPTY = [None, None, None, None, None, [], False, []]
+EMPTY = [None, None, None, None, None, [], False, [], []]
 
 
 def copy(ecosystem):
@@ -309,23 +310,50 @@ weak-parser@^1.0.0:
             }
         )
 
-    def test_what_did_not_come_from_the_index_is_left_alone(self):
+    def test_a_package_from_another_address_is_a_question(self):
+        for address in (
+            "git+ssh://git@github.com/shop/weak-parser.git#1",
+            "https://cdn.shop.example/weak-parser-1.1.0.tgz",
+        ):
+            entry = {"version": "1.1.0", "resolved": address}
+            lock = {"packages": {"node_modules/weak-parser": entry}}
+            result = self.scan({"package-lock.json": lock})
+            (entry,) = result["entries"]
+            self.assertIn("came from another address", entry["question"])
+            self.assertTrue(result["complete"])
+
+    def test_own_packages_are_left_alone(self):
         packages = {
             "packages/weak-parser": {"version": "1.1.0"},
             "node_modules/weak-parser": {
                 "resolved": "packages/weak-parser",
                 "link": True,
             },
-            "node_modules/a/node_modules/weak-parser": {
-                "version": "1.1.0",
-                "resolved": "git+ssh://git@github.com/shop/weak-parser.git#1",
-            },
-            "node_modules/b/node_modules/weak-parser": {
-                "version": "1.1.0",
-                "resolved": "https://cdn.shop.example/weak-parser-1.1.0.tgz",
-            },
         }
-        self.assertEqual(self.found({"package-lock.json": {"packages": packages}}), {})
+        result = self.scan({"package-lock.json": {"packages": packages}})
+        self.assertEqual((result["entries"], result["complete"]), ([], True))
+
+    def test_what_cannot_be_compared_is_said(self):
+        link = {"version": "1.1.0", "link": True}
+        git = "git+ssh://git@github.com/shop/weak-parser.git#1"
+        npm = "node_modules/weak-parser"
+        pnpm = "lockfileVersion: '9.0'\npackages:\n  {}:\n    resolution: {{x: y}}\n"
+        for name, text in (
+            ("package-lock.json", {"packages": {npm: link}}),
+            ("package-lock.json", {"packages": {npm: link | {"resolved": "x"}}}),
+            ("package-lock.json", {"packages": {npm: {"version": "1.1.0 "}}}),
+            ("package-lock.json", {"packages": {npm: {}}}),
+            ("package-lock.json", {"dependencies": {"weak-parser": {"version": git}}}),
+            ("pnpm-lock.yaml", pnpm.format("weak-parser@https://a.example/x.tgz")),
+            ("bun.lock", {"packages": {"a": ["weak-parser@github:a/b#1", {}]}}),
+            ("Pipfile.lock", {"default": {"weak-web": {"git": "https://a.example"}}}),
+            ("requirements.txt", "git+https://a.example/weak-web.git\n"),
+        ):
+            with self.subTest(name, text=text):
+                result = self.scan({name: text})
+                reasons = [e["reason"] for e in result["skipped"]["entries"]]
+                self.assertEqual(reasons, ["package-not-compared"])
+                (self.root / name).unlink()
 
     def test_a_patched_package_is_a_question(self):
         text = """lockfileVersion: '9.0'
@@ -429,6 +457,41 @@ class Report(Case):
         note = self.entry("@shop/tool", "3.1.0")["note"]
         self.assertIn("No version is named that repairs everything.", note)
 
+    def test_a_disputed_advisory_does_not_raise_a_sure_one(self):
+        sure = ["GHSA-1", None, "low", [], [["0", "9.0.0", None]], [], False, [], []]
+        disputed = ["GHSA-2", None, "critical", [], [], [], False, [["0", None, None]]]
+        records = [sure, [*disputed, []]]
+        with patch.dict(RECORDS["npm"], {"mixed": records}):
+            advisories.keep("npm", copy("npm"))
+        entry = self.entry("mixed", "1.0.0")
+        self.assertEqual(
+            (entry["facts"], entry["certainty"]), (["advisory-low"], "found")
+        )
+        self.assertIn("unclear whether 1 more apply", entry["note"])
+
+    def test_one_file_does_not_take_the_results_of_others(self):
+        many = {
+            f"node_modules/a{n}/node_modules/weak-parser": {"version": f"1.0.{n}"}
+            for n in range(50)
+        }
+        for target, limit in (
+            (patch.object(advisories, "MAX_COMPARED", 100), 1),
+            (patch.object(check, "MOST_PACKAGES", 10), 0),
+        ):
+            with target:
+                result = self.scan(
+                    {
+                        "a/package-lock.json": {"packages": many},
+                        "b/package-lock.json": NPM,
+                    }
+                )
+            self.assertEqual(result["failed"], [])
+            paths = {entry["path"] for entry in result["entries"]}
+            self.assertIn("b/package-lock.json", paths)
+            self.assertEqual("a/package-lock.json" in paths, bool(limit))
+            reasons = [(e["path"], e["reason"]) for e in result["skipped"]["entries"]]
+            self.assertEqual(reasons, [("a/package-lock.json", "too-complex")])
+
     def test_malicious_version(self):
         entry = self.entry("taken-over", "4.4.2")
         self.assertEqual(entry["facts"], ["malicious"])
@@ -524,6 +587,13 @@ require (
 )
 {}
 """
+
+    def test_two_loose_files_do_not_answer_for_each_other(self):
+        files = {"requirements.txt": "weak-web>=4\n", "requirements-dev.txt": "a>=1\n"}
+        reasons = [e["path"] for e in self.scan(files)["skipped"]["entries"]]
+        self.assertEqual(reasons, [*sorted(files)])
+        result = self.scan({"requirements-dev.txt": "weak-web==1.0\n"})
+        self.assertTrue(result["complete"])
 
     def test_go_mod(self):
         files = {"go.mod": self.MOD.format("1.22", "")}
@@ -650,6 +720,7 @@ class Data(unittest.TestCase):
                         [],
                         False,
                         [],
+                        [],
                     ]
                 ]
             },
@@ -667,6 +738,28 @@ class Data(unittest.TestCase):
         self.assertEqual([r[0] for r in packages["weak"]], ["GHSA-3", "MAL-2026-2"])
         self.assertEqual(packages["weak"][0][4], [["2.0.0", None, None]])
         self.assertEqual(packages["weak"][0][7], [["0", None, None]])
+
+    def test_versions_that_only_another_database_lists_are_kept(self):
+        packages = self.export(
+            {"affected": self.affected({"introduced": "2.0.0"})},
+            {
+                "id": "OSV-1",
+                "aliases": ["GHSA-0"],
+                "affected": self.affected(versions=["1.0.0", "2.1.0"]),
+            },
+        )
+        self.assertEqual(packages["weak"][0][7:], [[], ["1.0.0"]])
+
+    def test_a_limit_ends_a_range_without_a_repair(self):
+        events = {"introduced": "0"}, {"limit": "2.0.0"}
+        packages = self.export({"affected": self.affected(*events)})
+        self.assertEqual(packages["weak"][0][4], [["0", None, None, "2.0.0"]])
+        self.assertTrue(inside("npm", "1.9.0", packages["weak"][0][4][0]))
+        self.assertFalse(inside("npm", "2.0.0", packages["weak"][0][4][0]))
+        packages = self.export(
+            {"affected": self.affected({"introduced": "0"}, {"limit": "*"})}
+        )
+        self.assertEqual(packages["weak"][0][4], [["0", None, None]])
 
     def test_a_bound_with_a_leading_zero_keeps_its_range(self):
         packages = self.export(
@@ -726,6 +819,30 @@ class Command(Case):
                 self.assertEqual(self.run_command("update", "npm", *words)[0], 2)
         connection.assert_not_called()
 
+    def test_only_one_update_at_a_time(self):
+        path = self.root / "all.zip"
+        path.write_bytes(self.export())
+        with locked(advisories.place("npm").parent, exclusive=True):
+            code, text = self.run_command("update", "npm", "--file", str(path))
+        self.assertEqual((code, "Another advisory update" in text), (2, True), text)
+        self.assertEqual(advisories.dates()["npm"], TIME)
+
+    def test_a_damaged_archive_is_refused(self):
+        good = self.export()
+        path = self.root / "all.zip"
+        held = io.BytesIO()
+        with zipfile.ZipFile(held, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("a.json", json.dumps({"a": "b" * 500}))
+        damaged = bytearray(held.getvalue())
+        damaged[40:44] = b"\xff\xff\xff\xff"
+        other = io.BytesIO()
+        with zipfile.ZipFile(other, "w", zipfile.ZIP_BZIP2) as archive:
+            archive.writestr("a.json", zipfile.ZipFile(io.BytesIO(good)).read("a.json"))
+        for content in (bytes(damaged), other.getvalue()):
+            path.write_bytes(content)
+            code, text = self.run_command("update", "npm", "--file", str(path))
+            self.assertEqual((code, "cannot be used" in text), (2, True), text)
+
     def test_download(self):
         content = self.export()
         for status, size, expected in (
@@ -737,7 +854,7 @@ class Command(Case):
             with self.subTest(status=status, size=size):
                 advisories.keep("npm", copy("npm"))
                 response = Mock(status=status, length=size)
-                response.read = io.BytesIO(content).read
+                response.read1 = io.BytesIO(content).read1
                 connection = Mock()
                 connection.getresponse.return_value = response
                 with patch.object(
@@ -770,17 +887,16 @@ class Names(unittest.TestCase):
 
     def test_a_lock_file_speaks_for_folders_below_it_up_to_the_next(self):
         asked = locks.Asked({("a", "1")})
-        lock = locks.Lock()
-        facts = dict.fromkeys(
-            ("package.json", "x/package.json", "y/package.json", "y/z/package.json"),
-            asked,
-        )
-        self.assertEqual(len(check._manifests("yarn.lock", facts, {"", "y"})), 2)
-        self.assertEqual(len(check._manifests("y/yarn.lock", facts, {"", "y"})), 2)
-        self.assertEqual(
-            [*check._without_lock(facts, {"y/yarn.lock": lock})],
-            ["package.json", "x/package.json"],
-        )
+        paths = "package.json", "x/package.json", "y/package.json", "y/z/package.json"
+        facts = dict.fromkeys(paths, asked)
+        one = locks.Lock([locks.Package("npm", "a", "1.0.0", 1)])
+        files = {name: check._held(one) for name in ("yarn.lock", "y/yarn.lock")}
+        found = check._manifests(facts, files)
+        self.assertEqual({k: len(v) for k, v in found.items()}, {"": 2, "y": 2})
+        self.assertEqual([*check._without_lock(facts, files)], [])
+        del files["yarn.lock"]
+        missing = [*check._without_lock(facts, files)]
+        self.assertEqual(missing, ["package.json", "x/package.json"])
 
 
 if __name__ == "__main__":

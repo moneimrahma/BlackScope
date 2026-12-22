@@ -537,6 +537,10 @@ REASONS = {
         "It is not a complete OSV export of that package index. An older copy, if there was one, is unchanged.",
         "Use the unchanged all.zip from the address that blackscope advisories show prints.",
     ),
+    "Another advisory update is running": (
+        "Only one update at a time may write the kept copies. They are unchanged.",
+        "Wait until the other one is done, then repeat the command.",
+    ),
     "The kept advisories were changed": (
         "The file does not have the form in which BlackScope wrote it.",
         "Replace it: blackscope advisories update",

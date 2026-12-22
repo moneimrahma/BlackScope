@@ -12,10 +12,10 @@ from datetime import datetime
 from . import stopping
 from .dependency_versions import inside, order
 from .policy import Denied, require
-from .storage import regular, store, trusted
+from .storage import commit, locked, regular, store, trusted
 
 FOLDER = "advisories"
-SCHEMA = "blackscope-advisories/1"
+SCHEMA = "blackscope-advisories/2"
 ECOSYSTEMS = ("npm", "PyPI", "Go", "Maven")
 CRITICAL, HIGH, MODERATE, LOW = "critical", "high", "moderate", "low"
 MALICIOUS, UNRATED = "malicious", "unrated"
@@ -35,17 +35,24 @@ MAX_ENTRY = 64 * 1024 * 1024
 MAX_ENTRIES = 2_000_000
 MAX_UNPACKED = 8 * 1024 * 1024 * 1024
 MAX_COPY = 512 * 1024 * 1024
+# Ranges looked at for one ecosystem of a project. Large real projects need far fewer.
+MAX_COMPARED = 5_000_000
+STORED, DEFLATED = 0, 8
 
 
 # --- Make the short copy --------------------------------------------------------------
 
 
 def _intervals(ecosystem, events):
-    """[introduced, fixed, last affected] for each stretch of affected versions."""
-    changes = []
+    """[introduced, fixed, last affected] for each stretch of affected versions.
+
+    A stretch that ends at a limit has the limit as a fourth part: nothing is repaired
+    there, the advisory only does not speak of later versions.
+    """
+    changes, kinds = [], ("fixed", "limit", "introduced", "last_affected")
     for event in events:
         for kind, version in event.items():
-            if kind not in ("introduced", "fixed", "last_affected"):
+            if kind not in kinds or (kind, version) == ("limit", "*"):
                 continue
             if not BOUND.fullmatch(version):
                 return []
@@ -53,17 +60,19 @@ def _intervals(ecosystem, events):
             place = order(ecosystem, version)
             if place is None and not first:
                 return []
-            rank = ("fixed", "introduced", "last_affected").index(kind)
-            changes.append((not first, place, rank, version))
+            changes.append((not first, place, kinds.index(kind), version))
     result, start = [], None
     changes = [c for c in changes if not c[0]] + sorted(c for c in changes if c[0])
     for _, _, rank, version in changes:
-        if rank == 1:
+        if kinds[rank] == "introduced":
             start = version if start is None else start
         elif start is not None:
-            result.append(
-                [start, version, None] if rank == 0 else [start, None, version]
-            )
+            ends = {
+                "fixed": [version, None],
+                "last_affected": [None, version],
+                "limit": [None, None, version],
+            }
+            result.append([start, *ends[kinds[rank]]])
             start = None
     if start is not None:
         result.append([start, None, None])
@@ -108,7 +117,7 @@ def _rank(ecosystem, record):
 
 def _merged(ecosystem, records):
     """One record for each issue: [ID, CVE, level, weaknesses, ranges, versions, unsure,
-    ranges that only another database gives].
+    ranges and versions that only another database gives].
 
     GitHub rates advisories and names the weakness. Its ID is kept if there is one.
     """
@@ -129,6 +138,9 @@ def _merged(ecosystem, records):
         cves = [name for r in group for name in r["aliases"] if CVE.fullmatch(name)]
         level = min((r["level"] for r in group), key=LEVELS.index)
         rated = [r["level"] for r in group if r["level"] != UNRATED]
+        others = [r for r in group if r is not chosen and not r["unsure"]]
+        ranges = [i for r in others for i in r["intervals"]]
+        ranges = [i for i in ranges if i not in chosen["intervals"]]
         result.append(
             [
                 group[0]["id"],
@@ -138,13 +150,16 @@ def _merged(ecosystem, records):
                 chosen["intervals"],
                 chosen["versions"],
                 chosen["unsure"],
-                [
-                    interval
-                    for r in group
-                    if r is not chosen and not r["unsure"]
-                    for interval in r["intervals"]
-                    if interval not in chosen["intervals"]
-                ],
+                ranges,
+                sorted(
+                    version
+                    for version in {v for r in others for v in r["versions"]}
+                    if version not in chosen["versions"]
+                    and not any(
+                        inside(ecosystem, version, interval)
+                        for interval in (*chosen["intervals"], *ranges)
+                    )
+                ),
             ]
         )
     return sorted(result)
@@ -170,6 +185,7 @@ def convert(ecosystem, archive, progress=lambda text: None):
     if (
         len(entries) > MAX_ENTRIES
         or sum(entry.file_size for entry in entries) > MAX_UNPACKED
+        or any(entry.compress_type not in (STORED, DEFLATED) for entry in entries)
     ):
         raise Denied(UNUSABLE)
     for count, entry in enumerate(entries, 1):
@@ -270,12 +286,16 @@ def dates():
     return result
 
 
+class TooMuch(Exception):
+    """Comparing all versions of the project would take too long."""
+
+
 class Advisories:
     """The advisories of one ecosystem for the packages that were asked for."""
 
     def __init__(self, ecosystem, wanted):
         """Raises FileNotFoundError if there is no copy."""
-        self.ecosystem, self.found = ecosystem, {}
+        self.ecosystem, self.found, self.left = ecosystem, {}, MAX_COMPARED
         starts = {_line([name])[:-2].encode() for name in wanted}
         try:
             with _opened(ecosystem) as stream:
@@ -294,12 +314,15 @@ class Advisories:
         """
         hits = []
         for record in self.found.get(name, ()):
+            self.left -= 1 + len(record[4]) + len(record[7])
+            if self.left < 0:
+                raise TooMuch
             doubt = UNSURE if record[6] else None
             hit = [i for i in record[4] if inside(self.ecosystem, version, i)]
             if not hit and version not in record[5]:
                 hit = [i for i in record[7] if inside(self.ecosystem, version, i)]
                 doubt = DISPUTED
-                if not hit:
+                if not hit and version not in record[8]:
                     continue
             fixes = [interval[1] for interval in hit] or [None]
             fixed = None if None in fixes else self._last(fixes)
@@ -326,12 +349,13 @@ class Advisories:
 
 def keep(ecosystem, text):
     """Replace the kept copy. It is complete or not there at all."""
-    from .storage import commit
-
     require(len(text) <= MAX_COPY, UNUSABLE)
     folder = store(create=True) / FOLDER
     folder.mkdir(mode=0o700, exist_ok=True)
     trusted(folder)
-    commit(
-        folder, os.path.basename(place(ecosystem)), text.encode(), "advisories.partial"
-    )
+    name = os.path.basename(place(ecosystem))
+    try:
+        with locked(folder, exclusive=True):
+            commit(folder, name, text.encode(), "advisories.partial")
+    except BlockingIOError:
+        raise Denied("Another advisory update is running") from None

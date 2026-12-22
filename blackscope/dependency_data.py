@@ -9,6 +9,7 @@ import os
 import ssl
 import time
 import zipfile
+import zlib
 from pathlib import Path
 
 from . import console, stopping
@@ -96,7 +97,7 @@ def download(ecosystem, target):
         require(response.status == 200 and size and size <= MOST, FAILED)
         done = 0
         with open(target, "xb", opener=_private) as output:
-            while block := response.read(1024 * 1024):
+            while block := response.read1(64 * 1024):
                 stopping.check()
                 require(time.monotonic() < deadline, FAILED)
                 output.write(block)
@@ -118,7 +119,14 @@ def _short(ecosystem, path):
     try:
         with zipfile.ZipFile(path) as archive:
             return compose(ecosystem, archive, console.progress)
-    except (OSError, zipfile.BadZipFile, NotImplementedError, EOFError, RuntimeError):
+    except (
+        OSError,
+        zipfile.BadZipFile,
+        NotImplementedError,
+        EOFError,
+        RuntimeError,
+        zlib.error,
+    ):
         raise Denied(UNUSABLE) from None
 
 

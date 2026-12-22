@@ -5,7 +5,7 @@ unknown whether it is affected, and that is what the caller is told.
 """
 
 import re
-from functools import cmp_to_key
+from functools import cmp_to_key, lru_cache
 from itertools import zip_longest
 
 SEMVER = re.compile(
@@ -186,6 +186,7 @@ ORDER = {"npm": semver, "PyPI": python, "Go": go, "Maven": maven}
 NUMBERS = re.compile(r"v?(?:[0-9]+!)?([0-9]{1,16})(?:\.([0-9]{1,16}))?")
 
 
+@lru_cache(maxsize=100_000)
 def order(ecosystem, version):
     return ORDER[ecosystem](version)
 
@@ -200,7 +201,10 @@ def major(version):
 
 
 def inside(ecosystem, version, interval):
-    """Whether (introduced, fixed, last affected) has the version. None if unknown."""
+    """Whether an interval has the version. None if unknown.
+
+    It is [introduced, fixed, last affected], and a limit if the advisory gives one.
+    """
     place = order(ecosystem, version)
     # An advisory writes 0 for "from the first version on", also before 0.0.0.
     start = None if interval[0] == "0" else interval[0]
@@ -211,9 +215,9 @@ def inside(ecosystem, version, interval):
         for there, bound in zip(bounds, interval, strict=True)
     ):
         return None
-    start, fixed, last = bounds
+    start, fixed, last, *limit = bounds
     return (
         (start is None or start <= place)
-        and (fixed is None or place < fixed)
+        and all(end is None or place < end for end in (fixed, *limit))
         and (last is None or place <= last)
     )

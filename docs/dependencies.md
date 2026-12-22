@@ -38,7 +38,8 @@ file is listed as not compared and the scan as not complete.
 
 A manifest that asks for packages without a lock file, a damaged lock file and the binary
 `bun.lockb` are listed as not fully read. `bun install --save-text-lockfile` writes a
-readable one.
+readable one. So is a lock file beyond the limits: 500,000 packages for the whole project,
+and five million version ranges for each index. Small files are compared first.
 
 ## What a result means
 
@@ -48,11 +49,12 @@ small update or a new main version. If the files show it, it also says that only
 development needs the package, and whether the project asks for it itself.
 
 - An advisory is about the package. Whether your code uses the weak part is not checked.
-- It is a question, not a finding, if the project patches the package, if the advisory
-  databases disagree about the version, if only `go.sum` names it, or if the advisory
-  gives versions that Go cannot compare.
-- Packages from Git, a folder or another address are not compared, because no index knows
-  their versions. That includes the packages of your own workspace.
+- It is a question, not a finding, if the project patches the package, if it came from Git
+  or another address instead of the index, if the advisory databases disagree about the
+  version, if only `go.sum` names it, or if the advisory gives versions that Go cannot
+  compare.
+- If a package has no name or version that can be compared, the lock file is listed as read
+  in part. Packages in folders of your own project are left out, because no index has them.
 - The version of Go itself is not compared: `go.mod` names the oldest one allowed, not the
   one in use.
 - Requirements files and `pylock.toml` do not say who asks for a package.

@@ -37,7 +37,12 @@ FACTS = (
     "advisory-low",
 )
 # Reasons for a file that was read in part, besides those of crypto_analysis.
-PROBLEMS = ("unsupported-lock-file", "no-lock-file", "no-advisory-data")
+PROBLEMS = (
+    "unsupported-lock-file",
+    "no-lock-file",
+    "no-advisory-data",
+    "package-not-compared",
+)
 MAX_STEPS = 12
 MAX_SUBJECT = 120
 # rule: (title, CWE numbers)

@@ -4,9 +4,14 @@ A result names a package only if an advisory names it too. All other words are f
 of BlackScope, because advisories and lock files are written by strangers.
 """
 
+import pickle
 import re
+import zlib
+from collections import Counter
+from dataclasses import dataclass
 
 from . import dependency_locks as locks
+from .crypto_analysis import COMPLEX
 from .dependency_advisories import (
     CRITICAL,
     HIGH,
@@ -17,6 +22,7 @@ from .dependency_advisories import (
     UNRATED,
     UNSURE,
     Advisories,
+    TooMuch,
 )
 from .dependency_versions import major
 from .guidance import many
@@ -27,6 +33,9 @@ RULE = "known-vulnerable-dependency"
 LARGEST = 32 * 1024 * 1024
 NO_LOCK = "no-lock-file"
 NO_DATA = "no-advisory-data"
+NOT_READ = "package-not-compared"
+# For all lock files of a project. Fifty real ones together have about 34,000.
+MOST_PACKAGES = 500_000
 MOST_IDS = 5
 
 # What an attacker can do, by weakness number. The first one that fits is named.
@@ -120,6 +129,7 @@ PATCHED = (
     "Does the project's own patch of this package repair what the advisories name?"
 )
 DISAGREE = "The advisory databases disagree about this version. Is it affected?"
+FOREIGN = "This package came from another address and not from the package index. Is it the same code as this version there?"
 GUESSED = "Is this version part of the program? go list -m all shows it."
 NOT_COMPARED = "The advisory gives its versions in a form that Go cannot compare. Is this one affected?"
 
@@ -132,8 +142,43 @@ def _folder(path):
     return path.rpartition("/")[0]
 
 
-def _within(path, folder):
-    return not folder or path == folder or path.startswith(folder + "/")
+def _around(folder):
+    """The folder and all around it, up to the project itself."""
+    yield folder
+    while folder:
+        folder = _folder(folder)
+        yield folder
+
+
+def _tool(path):
+    return TOOLS.get(_file(path), "pip")
+
+
+@dataclass(slots=True)
+class Held:
+    """A Lock kept small, because all lock files of a project wait for each other."""
+
+    data: bytes
+    count: int
+    loose: int
+    unread: int
+    whole: bool
+    problem: str | None
+
+    def lock(self):
+        # The bytes were made below, in this program, and never left it.
+        return pickle.loads(zlib.decompress(self.data))  # noqa: S301
+
+
+def _held(lock):
+    return Held(
+        zlib.compress(pickle.dumps(lock), 1),
+        len(lock.packages),
+        lock.loose,
+        lock.unread,
+        lock.whole,
+        lock.problem,
+    )
 
 
 def wants(path, head):
@@ -151,7 +196,8 @@ def read(file):
         text = content.decode("utf-16", "replace")
     else:
         text = content.removeprefix(b"\xef\xbb\xbf").decode("utf-8", "replace")
-    return locks.read(file.path, text.replace("\r\n", "\n"))
+    found = locks.read(file.path, text.replace("\r\n", "\n"))
+    return _held(found) if isinstance(found, locks.Lock) else found
 
 
 def effect(weaknesses):
@@ -211,6 +257,8 @@ def _note(package, hits, repaired):
 def _question(package, hits):
     if package.patched:
         return PATCHED
+    if package.foreign:
+        return FOREIGN
     if package.guess:
         return GUESSED
     if any(doubt is None for _, _, doubt in hits):
@@ -220,13 +268,13 @@ def _question(package, hits):
 
 def _weakness(path, package, hits, repaired):
     hits = sorted(hits, key=lambda hit: (LEVELS.index(hit[0][2]), hit[0][0]))
-    facts = [RATED[hits[0][0][2]]] if hits[0][0][2] in RATED else []
-    if package.development:
-        facts.append("development-only")
     question = _question(package, hits)
     clear = [hit for hit in hits if hit[2] is None]
     doubtful = len(hits) - len(clear) if clear else 0
     hits = clear or hits
+    facts = [RATED[hits[0][0][2]]] if hits[0][0][2] in RATED else []
+    if package.development:
+        facts.append("development-only")
     return Weakness(
         RULE,
         path,
@@ -242,60 +290,62 @@ def _weakness(path, package, hits, repaired):
     )
 
 
-def _manifests(path, facts, folders):
-    """What the manifests ask for that a lock file speaks for: those in its folder and,
-    for npm packages, those below it up to the next lock file."""
-    own = _folder(path)
-    if TOOLS.get(_file(path)) not in NPM_TOOLS:
-        asked = facts.get(f"{own}/pyproject.toml".lstrip("/"))
-        return [asked] if asked else []
-    inner = {f for f in folders if f != own and _within(f, own)}
-    return [
-        asked
-        for name, asked in facts.items()
-        if _file(name) == "package.json"
-        and _within(_folder(name), own)
-        and not any(_within(_folder(name), folder) for folder in inner)
-    ]
+def _manifests(facts, files):
+    """{folder of a lock file: what the package.json files say that it speaks for}.
 
-
-def _folders(files, tools):
-    return {_folder(path) for path in files if TOOLS.get(_file(path), "pip") in tools}
+    That is the nearest lock file for npm packages, in the same folder or around it.
+    """
+    folders = {_folder(path) for path in files if _tool(path) in NPM_TOOLS}
+    result = {}
+    for path, asked in facts.items():
+        if _file(path) == "package.json":
+            near = next((f for f in _around(_folder(path)) if f in folders), None)
+            if near is not None:
+                result.setdefault(near, []).append(asked)
+    return result
 
 
 def _without_lock(facts, files):
-    """Files that ask for packages while no lock file says which versions came."""
+    """Files that ask for packages while nothing says which versions came."""
+    said = {p: held for p, held in files.items() if held.count or held.problem}
+    exact = Counter(
+        _folder(path)
+        for path, held in said.items()
+        if _tool(path) in PYTHON_TOOLS and not held.loose
+    )
+    said |= {path: held for path, held in files.items() if held.loose or held.unread}
+    folders = {
+        name: {_folder(path) for path in said if _tool(path) in tools}
+        for name, tools in ANSWERS.items()
+    }
+    for path, held in files.items():
+        if held.loose and not exact[_folder(path)]:
+            yield path
     for path, asked in facts.items():
-        if path in files:
-            others = _folders((p for p in files if p != path), PYTHON_TOOLS)
-            if asked.loose and _folder(path) not in others:
-                yield path
-        elif asked.live | asked.development:
-            folders = _folders(files, ANSWERS[_file(path)])
-            if not any(_within(_folder(path), folder) for folder in folders):
+        if path not in files and asked.live | asked.development:
+            if folders[_file(path)].isdisjoint(_around(_folder(path))):
                 yield path
 
 
-def _go(files):
-    """go.sum counts only where go.mod does not name everything itself."""
-    for path in [path for path in files if _file(path) == "go.sum"]:
-        chosen = files.get(path[: -len("go.sum")] + "go.mod")
-        if chosen is None:
-            continue
-        if chosen.whole:
-            del files[path]
-        else:
-            named = {package.name for package in chosen.packages}
-            files[path].packages = [
-                package for package in files[path].packages if package.name not in named
-            ]
+def _opened(path, files):
+    """The Lock of one file. go.sum counts only where go.mod does not name everything."""
+    lock = files[path].lock()
+    chosen = files.get(path[: -len("go.sum")] + "go.mod")
+    if _file(path) == "go.sum" and chosen:
+        named = {package.name for package in chosen.lock().packages}
+        lock.packages = [
+            package
+            for package in lock.packages
+            if not chosen.whole and package.name not in named
+        ]
+    return lock
 
 
 def _advisories(files):
     """{ecosystem: Advisories, or None if there is no copy} for all packages at once."""
     wanted = {}
-    for lock in files.values():
-        for package in lock.packages:
+    for path in files:
+        for package in _opened(path, files).packages:
             wanted.setdefault(package.ecosystem, set()).add(package.name)
     result = {}
     for ecosystem, names in wanted.items():
@@ -306,25 +356,51 @@ def _advisories(files):
     return result
 
 
+def _few(project, files):
+    """The files up to the limit. Those with very many packages take nothing from others."""
+    kept, count = {}, 0
+    for path, held in sorted(files.items(), key=lambda pair: (pair[1].count, pair[0])):
+        count += held.count
+        if count > MOST_PACKAGES:
+            project.partial(path, COMPLEX)
+        else:
+            kept[path] = held
+    return kept
+
+
+def _compared(path, lock, known):
+    for package in lock.packages:
+        advisories = known[package.ecosystem]
+        if advisories is None:
+            continue
+        if package.ecosystem == locks.NPM and HOLDING.fullmatch(package.version):
+            continue
+        if hits := advisories.matching(package.name, package.version):
+            repaired = advisories.repaired(package.name, package.version)
+            yield _weakness(path, package, hits, repaired)
+
+
 def connect(project):
     facts = project.facts(NAME)
-    files = {p: lock for p, lock in facts.items() if isinstance(lock, locks.Lock)}
+    files = {path: held for path, held in facts.items() if isinstance(held, Held)}
     for path in _without_lock(facts, files):
         project.partial(path, NO_LOCK)
-    _go(files)
-    folders = _folders(files, NPM_TOOLS)
-    for path, lock in files.items():
-        if lock.graph:
-            locks.settle(lock, _manifests(path, facts, folders))
+    manifests = _manifests(facts, files)
+    files = _few(project, files)
     known = _advisories(files)
-    for path, lock in files.items():
+    for path, held in files.items():
+        lock, folder = _opened(path, files), _folder(path)
+        if lock.graph and _tool(path) in NPM_TOOLS:
+            locks.settle(lock, manifests.get(folder, ()))
+        elif lock.graph and (
+            asked := facts.get(f"{folder}/pyproject.toml".lstrip("/"))
+        ):
+            locks.settle(lock, [asked])
         if any(known[package.ecosystem] is None for package in lock.packages):
             project.partial(path, NO_DATA)
-        for package in lock.packages:
-            advisories = known[package.ecosystem]
-            hits = advisories and advisories.matching(package.name, package.version)
-            if package.ecosystem == locks.NPM and HOLDING.fullmatch(package.version):
-                continue
-            if hits:
-                repaired = advisories.repaired(package.name, package.version)
-                yield _weakness(path, package, hits, repaired)
+        if held.unread:
+            project.partial(path, NOT_READ)
+        try:
+            yield from _compared(path, lock, known)
+        except TooMuch:
+            project.partial(path, COMPLEX)

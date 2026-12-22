@@ -46,6 +46,8 @@ class Package:
     development: bool | None = None
     direct: bool | None = None
     patched: bool = False
+    # From Git or another address, so it may differ from the version in the index.
+    foreign: bool = False
     # go.sum also lists versions that are not used in the end.
     guess: bool = False
 
@@ -67,8 +69,8 @@ class Graph:
 class Lock:
     packages: list = field(default_factory=list)
     graph: Graph | None = None
-    # Packages from Git, an address or a folder. No package index knows their versions.
-    elsewhere: int = 0
+    # Packages that are not the project's own and have no name or version to compare.
+    unread: int = 0
     # What the file asks for without naming one version.
     loose: int = 0
     # go.mod names every module since Go 1.17. Before, go.sum has to help.
@@ -164,10 +166,20 @@ class _Found:
     def __init__(self, ecosystem):
         self.ecosystem, self.lock, self.known = ecosystem, Lock(), {}
 
-    def add(self, name, version, line, *, development=None, direct=None, patched=False):
+    def add(
+        self,
+        name,
+        version,
+        line,
+        *,
+        development=None,
+        direct=None,
+        patched=False,
+        foreign=False,
+    ):
         name, version = _text(name), _text(version)
         if not NAMES[self.ecosystem].fullmatch(name) or not VERSION.fullmatch(version):
-            self.lock.elsewhere += 1
+            self.lock.unread += 1
             return None
         if self.ecosystem == PYPI:
             name = _normal(name)
@@ -176,7 +188,14 @@ class _Found:
             if len(self.known) >= MAX_PACKAGES:
                 raise MemoryError
             old = Package(
-                self.ecosystem, name, version, line, development, direct, patched
+                self.ecosystem,
+                name,
+                version,
+                line,
+                development,
+                direct,
+                patched,
+                foreign,
             )
             self.known[name, version] = old, len(self.lock.packages)
             self.lock.packages.append(old)
@@ -188,6 +207,7 @@ class _Found:
             old.development = None
         old.direct = old.direct or direct
         old.patched = old.patched and patched
+        old.foreign = old.foreign and foreign
         return place
 
 
@@ -199,6 +219,8 @@ ELSEWHERE = re.compile(
     r"git@|https?://(?:[^/]*@)?(?:codeload\.)?(?:github|gitlab)\.com/",
     re.IGNORECASE,
 )
+# Folders of the project. Their packages are its own, whatever they are called.
+OWN = re.compile(r"(?:file|link|portal|workspace):", re.IGNORECASE)
 MODULES = "node_modules/"
 
 
@@ -241,11 +263,12 @@ def _npm_packages(packages, found, lines):
                 direct.add(inner if place and inner in packages else MODULES + name)
     for place, entry in packages.items():
         entry = _object(entry)
-        if MODULES not in place or entry.get("link"):
+        if MODULES not in place:
             continue
-        line = lines.key(place)
-        if _outside(_text(entry.get("resolved"))):
-            found.lock.elsewhere += 1
+        line, source = lines.key(place), _text(entry.get("resolved"))
+        if entry.get("link"):
+            # The folder that a link leads to stands in the file as well.
+            found.lock.unread += not source or source not in packages
             continue
         found.add(
             entry.get("name") or place.rpartition(MODULES)[2],
@@ -253,6 +276,7 @@ def _npm_packages(packages, found, lines):
             line,
             development=entry.get("dev") is True,
             direct=place in direct,
+            foreign=_outside(source),
         )
 
 
@@ -266,15 +290,12 @@ def _npm_tree(tree, found, lines):
             continue
         name, entry = step[0], _object(step[1])
         line, version = lines.key(name), _text(entry.get("version"))
-        if (
-            "://" in version
-            or _outside(version)
-            or _outside(_text(entry.get("resolved")))
-        ):
-            found.lock.elsewhere += 1
-        else:
+        if not OWN.match(version):
             found.add(
-                *_aliased(name, version), line, development=entry.get("dev") is True
+                *_aliased(name, version),
+                line,
+                development=entry.get("dev") is True,
+                foreign=_outside(_text(entry.get("resolved"))),
             )
         levels.append(iter(_object(entry.get("dependencies")).items()))
 
@@ -350,7 +371,7 @@ def _pnpm_target(name, version):
 
 def pnpm_lock(text):
     found = _Found(NPM)
-    flags, places, needs = {}, {}, {}
+    flags, places, needs, versions = {}, {}, {}, {}
     starts, development, direct, layout = set(), set(), set(), None
     for line, above, name, value in _yaml(text):
         if not above:
@@ -362,6 +383,8 @@ def pnpm_lock(text):
             places[name] = line
         elif section == "packages" and len(above) == 2 and name == "dev":
             flags[above[1]] = value == "true"
+        elif section == "packages" and len(above) == 2 and name == "version":
+            versions[above[1]] = value
         elif section == "snapshots" and len(above) == 1:
             needs.setdefault(name, set())
         elif section == "snapshots" and len(above) == 3 and above[2] in LIVE:
@@ -391,7 +414,10 @@ def pnpm_lock(text):
     for key, line in places.items():
         parts = _pnpm_key(key)
         if parts is None:
-            found.lock.elsewhere += 1
+            match = YARN_NAME.fullmatch(key)
+            if not OWN.match(match[2] if match else key):
+                name = match[1] if match else ""
+                found.add(name, versions.get(key), line, foreign=True)
             continue
         name, version, patched = parts
         plain = f"{name}@{version}"
@@ -469,22 +495,22 @@ def _yarn_package(found, line, asked, fields):
     resolution = fields.get("resolution", "")
     match = YARN_NAME.fullmatch(resolution or asked)
     if not match:
-        found.lock.elsewhere += 1
+        found.lock.unread += 1
         return None
     name, source = match.groups()
-    patched = source.startswith("patch:")
-    if resolution and not patched and not source.startswith("npm:"):
-        found.lock.elsewhere += not source.startswith("workspace:")
+    if OWN.match(source):
         return None
+    patched = source.startswith("patch:")
+    foreign = bool(resolution) and not patched and not source.startswith("npm:")
     if not resolution:
-        if ELSEWHERE.match(source) or _outside(fields.get("resolved", "")):
-            found.lock.elsewhere += 1
-            return None
+        foreign = bool(ELSEWHERE.match(source) or _outside(fields.get("resolved", "")))
         if source.startswith("npm:"):
             name = _aliased(name, source)[0]
     # Yarn itself brings some patches along. They repair no weakness.
     patched = patched and "builtin<" not in source
-    return found.add(name, fields.get("version", ""), line, patched=patched)
+    return found.add(
+        name, fields.get("version", ""), line, patched=patched, foreign=foreign
+    )
 
 
 # --- Bun ----------------------------------------------------------------------------
@@ -537,7 +563,10 @@ def bun_lock(text):
     for key, entry in packages.items():
         line = lines.key(key)
         full = _text((_list(entry) or [""])[0])
-        name, _, version = full.rpartition("@")
+        match = YARN_NAME.fullmatch(full)
+        name, version = match.groups() if match else ("", "")
+        if OWN.match(version):
+            continue
         found.add(
             name,
             version,
@@ -588,8 +617,7 @@ def poetry_lock(text):
         graph.needs.append([(_normal(name), "") for name in needed])
         graph.places.append(None)
         source = _object(entry.get("source")).get("type")
-        if source in ("git", "directory", "file", "url"):
-            found.lock.elsewhere += 1
+        if source == "directory":
             continue
         if "groups" in entry:
             only = _by_group(entry["groups"], "main")
@@ -599,7 +627,11 @@ def poetry_lock(text):
             # Poetry 1.5 to 1.8 say nothing here, so pyproject.toml has to.
             only, found.lock.graph = None, graph
         place = found.add(
-            entry.get("name"), entry.get("version"), line, development=only
+            entry.get("name"),
+            entry.get("version"),
+            line,
+            development=only,
+            foreign=source in ("git", "file", "url"),
         )
         graph.places[index] = place
     return found.lock
@@ -608,21 +640,25 @@ def poetry_lock(text):
 def pdm_lock(text):
     entries, found = _list(_toml(text).get("package")), _Found(PYPI)
     for line, entry in _tables(text, entries):
-        if entry.keys() & {"git", "path", "url", "hg", "svn", "bzr"}:
-            found.lock.elsewhere += 1
+        if "path" in entry:
             continue
-        only = _by_group(entry.get("groups"), "default")
-        found.add(entry.get("name"), entry.get("version"), line, development=only)
+        found.add(
+            entry.get("name"),
+            entry.get("version"),
+            line,
+            development=_by_group(entry.get("groups"), "default"),
+            foreign=bool(entry.keys() & {"git", "url", "hg", "svn", "bzr"}),
+        )
     return found.lock
 
 
 def pylock(text):
     entries, found = _list(_toml(text).get("packages")), _Found(PYPI)
     for line, entry in _tables(text, entries):
-        if entry.keys() & {"vcs", "directory", "archive"}:
-            found.lock.elsewhere += 1
+        if "directory" in entry:
             continue
-        found.add(entry.get("name"), entry.get("version"), line)
+        foreign = bool(entry.keys() & {"vcs", "archive"})
+        found.add(entry.get("name"), entry.get("version"), line, foreign=foreign)
     return found.lock
 
 
@@ -662,9 +698,6 @@ def uv_lock(text):
     for index, (line, entry) in enumerate(_tables(text, entries)):
         if index in own:
             continue
-        if "registry" not in _object(entry.get("source")):
-            found.lock.elsewhere += 1
-            continue
         if index in goes_live:
             only = False
         else:
@@ -675,6 +708,7 @@ def uv_lock(text):
             line,
             development=only,
             direct=index in live | development | unclear if own else None,
+            foreign="registry" not in _object(entry.get("source")),
         )
     return found.lock
 
@@ -687,7 +721,7 @@ def pipfile_lock(text):
             if version.startswith("=="):
                 found.add(name, version.lstrip("= "), line, development=only)
             else:
-                found.lock.elsewhere += 1
+                found.lock.unread += "path" not in _object(entry)
     return found.lock
 
 
@@ -702,6 +736,9 @@ LOOSE = re.compile(
 )
 
 
+ADDRESS = re.compile(r"\s*+(?:(?:-e|--editable)[\s=]++)?(?:[a-z]++\+)?[a-z]++://")
+
+
 def requirements(text):
     """pip's requirements format. Only a line that allows one version names it."""
     found = _Found(PYPI)
@@ -710,6 +747,8 @@ def requirements(text):
             found.add(match[1], match[2], number)
         elif LOOSE.match(line):
             found.lock.loose += 1
+        elif ADDRESS.match(line):
+            found.lock.unread += 1
     return found.lock
 
 
@@ -747,7 +786,6 @@ def go_mod(text):
     for number, name, version, direct in needed:
         other = replaced.get((name, version), replaced.get((name,)))
         if other is not None and len(other) != 2:
-            found.lock.elsewhere += 1
             continue
         name, version = other or (name, version)
         found.add(name, version.removeprefix("v"), number, direct=direct)
