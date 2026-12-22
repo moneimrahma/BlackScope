@@ -260,6 +260,44 @@ class LocalChat(unittest.TestCase):
             result = self.invoke([*self.args, "--confirm-local"])
             self.assertEqual(result["status"], "deterministic fallback")
 
+    def flooded(self, part, pause, limit):
+        """Send the same bytes until the client hangs up, for at most 4 seconds."""
+        gone = []
+
+        class Endless(Fixture):
+            def do_POST(self):
+                end = time.monotonic() + 4
+                try:
+                    while time.monotonic() < end:
+                        self.connection.sendall(part)
+                        time.sleep(pause)
+                except OSError:
+                    gone.append(True)
+
+        with (
+            UnixStreamServer(str(self.path), Endless) as server,
+            patch.object(local_chat, "TIMEOUT", limit),
+            ThreadPoolExecutor(1) as pool,
+        ):
+            self.path.chmod(0o600)
+            server.timeout = 2
+            done = pool.submit(server.handle_request)
+            started = time.monotonic()
+            result = self.invoke([*self.args, "--confirm-local"])
+            taken = time.monotonic() - started
+            done.result()
+        self.path.unlink()
+        self.assertEqual(gone, [True])
+        self.assertEqual(result["status"], "deterministic fallback")
+        self.assertIs(result["sent"], True)
+        return taken
+
+    def test_endless_answer_is_cut_off_before_the_deadline(self):
+        self.assertLess(self.flooded(b"x" * 65536, 0, 5), 3)
+
+    def test_slow_answer_ends_at_one_deadline(self):
+        self.assertLess(self.flooded(b"x", 0.05, 0.5), 2)
+
     def test_wrong_peer_gets_no_bytes(self):
         with UnixStreamServer(str(self.path), Fixture) as server:
             self.path.chmod(0o600)

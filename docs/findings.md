@@ -145,10 +145,6 @@ left empty in it, and the command is refused until you fill them in.
   that report high or critical severity, and flags those without usable
   evidence. Nothing flagged does not mean the claim is true.
 
-You can also ask a model you run yourself. Read
-[what is sent and what the answer can do](prompt-injection-defenses.md#optional-suggestions-for-imported-findings)
-first.
-
 ## What redaction covers
 
 Redaction is a safety net, not a cleaner. Sanitize the file first. BlackScope removes
