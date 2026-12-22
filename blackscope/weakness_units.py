@@ -111,8 +111,8 @@ HOSTED = frozenset(("ssrf", "open-redirect"))
 # Input that is safe for every rule once its origin was compared.
 POSTED = "Input: message of another window"
 # What a setting is called that is on while someone works on the program, and on the server.
-HOME = re.compile(r"(?i)debug|(?:^|_)dev|local|test")
-SERVED = re.compile(r"(?i)prod|(?:^|_)live")
+HOME = frozenset("debug dev develop development local localhost test testing".split())
+SERVED = frozenset("prod production live deployed".split())
 SAME_TEXT = frozenset(
     "toLowerCase toUpperCase trim toString String resolve normalize join relative "
     "decodeURIComponent decodeURI URL parse basename dirname realpath realpathSync "
@@ -768,22 +768,25 @@ class Body:
             found = True
         return found
 
-    @staticmethod
-    def at_home(node):
+    def at_home(self, node, holds=True):
         """if DEBUG, if ENV != "production": this branch does not run on the server."""
-        waiting, words, turned = [node], [], False
+        if isinstance(node, Not):
+            return self.at_home(node.item, not holds)
+        if isinstance(node, Logic):
+            parts = [self.at_home(item, holds) for item in node.items]
+            return any(parts) if (node.operator == "and") == holds else all(parts)
+        if isinstance(node, Compare):
+            turned = node.operators[0] in ("!=", "is not", "not in")
+            fixed = [i.value for i in node.items if isinstance(i, Const)]
+            turned = turned != any(value is False for value in fixed)
+            holds = holds != turned
+        words, waiting = set(), [node]
         while waiting:
             node = waiting.pop()
-            if isinstance(node, Not):
-                turned = not turned
-            elif isinstance(node, Compare) and node.operators[0] in ("!=", "is not"):
-                turned = not turned
-            if isinstance(node, Const):
-                words.append(str(node.value))
-            elif isinstance(node, (Name, Attr)):
-                words.append(node.name)
+            word = node.value if isinstance(node, Const) else getattr(node, "name", "")
+            words |= {*str(word).lower().split("_")}
             waiting += [] if node is None else children(node)
-        return any((HOME if not turned else SERVED).search(word) for word in words)
+        return not words.isdisjoint(HOME if holds else SERVED)
 
     def settings(self, node):
         """Whether a test is only about how the server is set up."""
