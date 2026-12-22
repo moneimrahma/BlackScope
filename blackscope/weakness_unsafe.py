@@ -254,11 +254,12 @@ SIGNER_MORE = {
     "iron-session": ("password",),
 }
 BROWSER_PARTS = ("next-auth/", "better-auth/react", "better-auth/client")
-COOKIE_NAMES = frozenset("SessionMiddleware session login_user".split())
+COOKIE_NAMES = frozenset("SessionMiddleware login_user set_cookie setCookie".split())
+VISITS = frozenset("req request res response resp reply ctx context headers".split())
 COOKIE_MODULES = (
     "express-session", "cookie-parser", "cookie-session", "next-auth", "better-auth",
     "iron-session", "koa-session", "flask_login", "@fastify/cookie", "@fastify/session",
-    "@auth/", "@clerk/", "@supabase/ssr", "django.contrib.auth", "passport", "lucia",
+    "@auth/", "@clerk/", "next/headers", "@supabase/ssr", "django.contrib.auth", "passport", "lucia",
 )  # fmt: skip
 SIGNER_MODULES = (
     "express-session", "cookie-session", "@fastify/jwt", "@fastify/session", "@fastify/cookie",
@@ -1382,10 +1383,13 @@ class Look:
             module.startswith(COOKIE_MODULES) for module in self.modules.values()
         ) or any(
             isinstance(node, (Name, Attr))
-            and (node.name in COOKIE_NAMES or "cookie" in node.name.lower())
+            and node.name in COOKIE_NAMES
+            or isinstance(node, Attr)
+            and node.name in ("cookie", "cookies", "session")
+            and name_of(node.base) in VISITS
             or isinstance(node, Const)
             and isinstance(node.value, str)
-            and node.value.lower() in ("set-cookie", "cookie")
+            and node.value.lower() == "set-cookie"
             for node in self.all
         )
 
