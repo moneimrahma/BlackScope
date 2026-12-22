@@ -544,11 +544,11 @@ class Flow:
                 )
             keep = not node.declares and self._may_keep(scope)
             old = scope.get(target.name) if keep else None
-            scope[target.name] = merged(old, value) if old is not None else value
+            scope[target.name] = merged(value, old)
         elif isinstance(target, Attr):
             if self._own(target.base):
                 names = self.type.names
-                names[target.name] = merged(names.get(target.name), value)
+                names[target.name] = merged(value, names.get(target.name))
                 return
             base = self.value(target.base)
             for option in options(base):
@@ -558,7 +558,7 @@ class Flow:
                     self._setting(option, target, value)
                 elif isinstance(option, Type):
                     option.names[target.name] = merged(
-                        option.names.get(target.name), value
+                        value, option.names.get(target.name)
                     )
         elif isinstance(target, Group):
             values = value.values if isinstance(value, Seq) else []
