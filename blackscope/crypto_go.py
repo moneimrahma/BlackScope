@@ -738,6 +738,9 @@ def by_text(read, index, purpose, *, result=None):
 
     def rule(asked):
         value = asked.value(index)
+        if isinstance(value, Lit) and isinstance(value.value, bool):
+            # jwx: WithVerify(false) says that a token is not checked here.
+            return None
         methods = things(value, METHOD)
         uses = [use for method in methods for use in method.uses]
         for place, part in by_call(asked, value) if not methods else ():
@@ -1640,7 +1643,7 @@ CALLS = {
         )
     },
     **{
-        f"{name}.{verb}": by_text(lambda t, n=text: catalog.jose(n), 0, SIGNATURE)
+        f"{name}.{verb}": fixed(catalog.jose(text).algorithm, SIGNATURE)
         for name, text in TOKENS.items()
         if ".SigningMethod" in name and text != "none"
         for verb in ("Sign", "Verify")

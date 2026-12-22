@@ -310,6 +310,7 @@ func f() {
 func f() {
 	jwt.Sign(token, jwt.WithKey(jwa.RS256(), key)) //= RSA q sign
 	jwt.Sign(token, jwt.WithKey(jwa.HS256(), key))
+	jwt.Parse(token, jwt.WithVerify(false))
 }
 """,
     '"github.com/go-chi/jwtauth/v5"': """
@@ -335,6 +336,8 @@ func f() {
 	jwt.New(jwt.GetSigningMethod("ES256")) //= ECDSA q sign
 	jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	jwt.New(method()) //= unknown u sign
+	jwt.SigningMethodPS256.Sign(text, key) //= RSA q sign
+	jwt.SigningMethodHS256.Sign(text, key)
 }
 """)
 
