@@ -611,7 +611,7 @@ func f(key *rsa.PrivateKey) {
 var size = 1024
 func f(x bool, n int) {
 	if x {
-		h := crypto.SHA1
+		h := crypto.SHA1 //? unused-name
 		h = crypto.SHA256
 		h.New()
 	}
@@ -632,6 +632,12 @@ func f(x bool, n int) {
 	third := 1024
 	if err := g(); err != nil { return } else if x { third = 3072 } else { third = 4096 }
 	rsa.GenerateKey(rand.Reader, third) //= RSA q ?
+	five := uint16(tls.VersionTLS10) //? unused-name
+	if x { five = tls.VersionTLS12 } else { five = tls.VersionTLS13 }
+	server.TLSConfig.MinVersion = five
+	six := 1024
+	for { six = 4096; if x { break } }
+	rsa.GenerateKey(rand.Reader, six) //= RSA q ?
 	fourth := 1024
 	if !x { fourth = 2048 } else { panic("too short") }
 	rsa.GenerateKey(rand.Reader, fourth) //= RSA q ?
@@ -662,6 +668,21 @@ func f(x bool, n int) {
 		other = 4096
 	}
 	rsa.GenerateKey(rand.Reader, other) //= RSA qo ?
+	third := 1024
+	switch n { case 1: third = 4096 }
+	rsa.GenerateKey(rand.Reader, third) //= RSA qo ?
+	fourth := 1024
+	for range names { fourth = 4096 }
+	rsa.GenerateKey(rand.Reader, fourth) //= RSA qo ?
+	fifth := 4096
+	for {
+		rsa.GenerateKey(rand.Reader, fifth) //= RSA q ?
+		fifth = 1024
+		if x { break }
+		fifth = 3072
+	}
+	rsa.GenerateKey(rand.Reader, fifth) //= RSA qo ?
+	var h func() hash.Hash
 	if x { h = md5.New } else if n > 2 { h = sha1.New } else { h = sha256.New }
 	h() //= MD5 o ? | SHA-1 o ?
 }
@@ -674,9 +695,7 @@ func f() {
 	server.TLSConfig.MinVersion = tls.VersionTLS11 //= TLS 1.1 o exchange
 }
 """)
-        self.assertEqual(
-            [e["note"] for e in entries], [crypto_catalog.NEWER_TOO, None]
-        )
+        self.assertEqual([e["note"] for e in entries], [crypto_catalog.NEWER_TOO, None])
 
     def test_choices_at_run_time_name_what_is_possible(self):
         entries = self.check("""

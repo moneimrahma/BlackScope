@@ -110,15 +110,6 @@ class Following(Flow):
             return made_by_hand(function.name, args, named)
         return found
 
-    def _class(self, node):
-        """Fields keep what the first pass learned, although it was set further down."""
-        known = self.types.get(id(node))
-        before = dict(known.names) if known else {}
-        found = super()._class(node)
-        for name, value in before.items():
-            found.names[name] = merged(found.names.get(name), value)
-        return found
-
 
 def analyze(path, content):
     reader = Reader(content, PACKAGES)
@@ -1143,7 +1134,11 @@ def appended(asked):
 
 
 def converted(asked):
-    return asked.value(0)
+    """uint16(tls.VersionTLS10) names something, but does not use it yet."""
+    value = asked.value(0)
+    asked.flow.taken.update((id(option), option) for option in options(value))
+    asked.flow._mention(value, asked.node)
+    return value
 
 
 def plain_bytes(asked):

@@ -94,7 +94,9 @@ PLAIN_TYPES = frozenset(
 ENDINGS = frozenset(
     (("os", "Exit"), ("runtime", "Goexit"))
     + tuple(
-        ("log", f"{kind}{form}") for kind in ("Fatal", "Panic") for form in ("", "f", "ln")
+        ("log", f"{kind}{form}")
+        for kind in ("Fatal", "Panic")
+        for form in ("", "f", "ln")
     )
 )
 CONSTANTS = {"nil": None, "true": True, "false": False}
