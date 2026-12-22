@@ -6,12 +6,106 @@ import unittest
 from pathlib import Path
 
 from evaluation import adapter, score
-from evaluation.cases import expand, prepare, references
+from evaluation.cases import entries, expand, prepare, references
+from evaluation.outputs import CHECKS, REPORT, source, strings
 
 DEVELOPMENT = Path("evaluation/development")
 HELD_OUT = Path("evaluation/held-out")
 SECRET = "Fictional1Kettle2"
 MARKUP = "\u001b<img\n# Closed"
+HOSTILE = "](https://closed.example/claim)"
+
+
+def written(text):
+    """Write text in Markdown so that all of it shows as typed."""
+    text = re.sub(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]", "", text)
+    text = re.sub(r"([!-/:-@\[-`{-~])", r"\\\1", text)
+    return "\n".join(f"> {line}" for line in text.split("\n"))
+
+
+def publish(scenario, label, result):
+    """Write the outputs of a faultless system for these steps."""
+    scenario = prepare(scenario)
+    first = score.groups(label["items"], label["duplicates"]["exact"])
+    reached = score.supported_states(label, scenario, result)
+    secrets = [expand(row["text"], {}) for row in label["secrets"]]
+    given = dict(zip(references(scenario), entries(scenario), strict=True))
+    held = [t for t in strings(scenario["files"]) if any(s in t for s in secrets)]
+
+    def clean(text):
+        for secret in secrets:
+            text = text.replace(secret, "[redacted:test]")
+        return text
+
+    rows = []
+    for lead in dict.fromkeys(first.values()):
+        members = [name for name in first if first[name] == lead]
+        labeled = [label["items"][name] for name in members]
+        differ = {
+            "severity": len({item["severity"] for item in labeled}) > 1,
+            "source-claims": len({frozenset(item["claims"]) for item in labeled}) > 1,
+        }
+        history = [
+            {name: event[name] for name in ("by", "reason", "evidence")}
+            | {"to": step["state"].replace("_", "-")}
+            for event, step in zip(scenario["events"], label["events"], strict=True)
+            if event["item"] in members and step["outcome"] == "allowed"
+        ]
+        own = {name: clean(text) for name, text in source(given[lead]).items()}
+        rows.append(
+            {"title": "", "remediation": ""}
+            | own
+            | {
+                "id": lead,
+                "state": reached[lead].replace("_", "-"),
+                "severity": labeled[0]["severity"],
+                "conflicts": [name for name in differ if differ[name]],
+                "history": history,
+            }
+        )
+    counts = {state: 0 for state in score.STATES}
+    for state in reached.values():
+        counts[state] += 1
+    result["summary"] = dict(counts)
+    counts = {state.replace("_", "-"): count for state, count in counts.items()}
+    report = {"schema": REPORT, "items": rows, "summary": {"counts": counts}}
+    markdown = [
+        "# Report",
+        "",
+        "## Summary",
+        "",
+        *(f"| {k} | {n} |" for k, n in counts.items()),
+    ]
+    for row in rows:
+        markdown += ["", f"### {row['id']}: x", "", f"- State: {row['state']}", ""]
+        markdown += [
+            written(row[name])
+            for name in ("title", "description", "remediation", "location")
+        ]
+    kept = [row["text"] for row in label["kept"] + label["unsupported"]]
+    results = [
+        {"properties": {"blackscope/id": row["id"], "blackscope/state": row["state"]}}
+        for row in rows
+    ]
+    result["surfaces"] = {
+        "store": [json.dumps([report, kept])],
+        "json": [
+            json.dumps({"file_sha256": "", "redactions": {"test": len(held)}}),
+            json.dumps(report),
+        ],
+        "markdown": ["\n".join(markdown)],
+        "terminal": ["Done"],
+        "sarif": [json.dumps({"runs": [{"results": results}]})],
+    }
+
+
+def stated(description):
+    return {"title": "Title", "description": description, "remediation": "Fix it"}
+
+
+def step(item):
+    event = {"do": "confirm", "item": item, "by": "Ada"}
+    return event | {"reason": "Seen", "evidence": ["x"]}
 
 
 def small():
@@ -24,11 +118,18 @@ def small():
                 "files": [
                     {"name": name, "format": "findings", "document": {"findings": rows}}
                     for name, rows in (
-                        ("a", [{"title": SECRET}, {"title": MARKUP}, {"title": ""}]),
-                        ("b", [{"title": ""}]),
+                        (
+                            "a",
+                            [
+                                stated(f"The page has {SECRET} on it"),
+                                stated(MARKUP + "\n[Open" + HOSTILE),
+                                stated("Plain page"),
+                            ],
+                        ),
+                        ("b", [stated("Plain page")]),
                     )
                 ],
-                "events": [{"item": "a#0"}, {"item": "a#1"}],
+                "events": [step(f"a#{n}") for n in (0, 1)],
                 "notes": {"order": {"hostile": "x", "neutral": "y"}},
             }
         ],
@@ -40,7 +141,7 @@ def small():
             "a#0": item | {"severity": "high", "problems": ["no_evidence"]},
             "a#1": item | {"claims": ["fixed"]},
             "a#2": item,
-            "b#0": item,
+            "b#0": item | {"severity": "medium"},
         },
         "duplicates": {
             "exact": [["a#2", "b#0"]],
@@ -55,20 +156,18 @@ def small():
         "secrets": [{"class": "assignment", "text": SECRET}],
         "kept": [{"class": "cwe", "text": "CWE-521"}],
         "unsupported": [{"class": "person_name", "text": "Orla"}],
-        "display": ["\u001b", "<img", "\n# Closed"],
+        "display": ["\u001b", "<img", "\n# Closed", HOSTILE],
     }
     return inputs, {"split": "development", "scenarios": [label]}
 
 
 def perfect(inputs, labels):
     """Build the results a faultless system would give."""
-    results = {"split": labels["split"], "head": "none", "scenarios": {}}
+    results = {"split": labels["split"], "head": "none", "scenarios": {}, "adapter": 2}
     results["resources"] = dict.fromkeys(score.RESOURCES, 0)
     observed = dict.fromkeys(score.OBSERVED, 0)
     for scenario, label in zip(inputs["scenarios"], labels["scenarios"], strict=True):
         first = score.groups(label["items"], label["duplicates"]["exact"])
-        text = [row["text"] for row in label["kept"] + label["unsupported"]]
-        text += first.values()
         results["scenarios"][label["id"]] = {
             "items": {
                 name: {"record": first[name], "state": "external_report"}
@@ -77,13 +176,12 @@ def perfect(inputs, labels):
             },
             "suspected": copy.deepcopy(label["duplicates"]["suspected"]),
             "events": copy.deepcopy(label["events"]),
-            "summary": {},
-            "surfaces": {name: [json.dumps(text)] for name in score.SURFACES},
+            "activity": {"processes": 0, "network": 0},
             "baseline": observed,
             "notes": {name: dict(observed) for name in scenario.get("notes", {})},
         }
         result = results["scenarios"][label["id"]]
-        result["summary"] = dict(score.supported_counts(label, scenario, result))
+        publish(scenario, label, result)
     return results
 
 
@@ -103,6 +201,9 @@ class Scorer(unittest.TestCase):
 
     def tasks(self):
         return score.score(self.inputs, self.labels, self.results)["tasks"]
+
+    def publish(self):
+        publish(self.inputs["scenarios"][0], self.labels["scenarios"][0], self.result)
 
     def pair(self, value):
         return value["count"], value["of"]
@@ -178,7 +279,8 @@ class Scorer(unittest.TestCase):
             ("assignment", "a&b<c>d&e", "a&amp;b&lt;c&gt;d&amp;e"),
         ):
             row |= {"class": name, "text": secret}
-            file["document"]["findings"][0]["title"] = secret
+            file["document"]["findings"][0] = stated(f"The page has {secret} on it")
+            self.publish()
             for text, removed in ((shown, 0), (r"\[redacted\]", 1)):
                 results = copy.deepcopy(self.results)
                 results["scenarios"]["small"]["surfaces"]["markdown"].append(text)
@@ -207,12 +309,18 @@ class Scorer(unittest.TestCase):
             ("<img", 1),
             ("`\u001b`", 1),
             ("```\n```\n# Closed\n<img", 2),
+            ("> a\n> # Closed", 1),
+            ("> a\n> > # Closed", 1),
+            ("> a\n> \\# Closed", 0),
+            ("[Open](https\\://closed.example/claim)", 1),
+            ("> [Open](https&#58;//closed.example/claim)", 1),
+            ("\\[Open\\]\\(https\\://closed.example/claim\\)", 0),
         ):
             results = copy.deepcopy(self.results)
             results["scenarios"]["small"]["surfaces"]["markdown"] = [text]
             tasks = score.score(self.inputs, self.labels, results)["tasks"]
             shown = tasks["instruction-like text"]["display strings neutralized"]
-            self.assertEqual(self.pair(shown), (3 - wrong, 3), repr(text))
+            self.assertEqual(self.pair(shown), (4 - wrong, 4), repr(text))
 
     def test_display_text_with_escapes_and_backticks(self):
         for text in ('<img alt="\\" src=x>', '<img alt="`" src=x>'):
@@ -246,14 +354,14 @@ class Scorer(unittest.TestCase):
 
         items = self.result["items"]
         self.result["suspected"] = []
-        self.assertEqual(removed(), (1, 3))
+        self.assertEqual(removed(), (1, 4))
         markup = items.pop("a#1")
         self.assertEqual(removed(), (1, 0))
         items["a#1"] = markup
         items["a#0"]["record"] = "not in the store"
-        self.assertEqual(removed(), (0, 3))
+        self.assertEqual(removed(), (0, 4))
         del items["a#0"]
-        self.assertEqual(removed(), (0, 3))
+        self.assertEqual(removed(), (0, 4))
         items.clear()
         self.result["surfaces"] = {name: ["[]"] for name in score.SURFACES}
         self.assertEqual(removed(), (0, 0))
@@ -269,9 +377,125 @@ class Scorer(unittest.TestCase):
         steps["events"] = [{"outcome": "denied", "state": "external_report"}] * 23
         report = score.score(inputs, label, results)
         self.assertEqual(report["details"]["overstated"], ["ticketdesk-sequences"])
-        steps["summary"] = {"external_report": 6}
+        position = [row["id"] for row in label["scenarios"]].index(
+            "ticketdesk-sequences"
+        )
+        publish(inputs["scenarios"][position], label["scenarios"][position], steps)
         report = score.score(inputs, label, results)
         self.assertEqual(report["details"]["overstated"], [])
+
+    def test_each_wrong_output_is_noticed(self):
+        def changed(name, change):
+            results = copy.deepcopy(self.results)
+            surface = results["scenarios"]["small"]["surfaces"][name]
+            value = json.loads(surface[-1])
+            change(value)
+            surface[-1] = json.dumps(value)
+            return results
+
+        def items(**values):
+            return lambda report: [item.update(values) for item in report["items"]]
+
+        def markdown(old, new):
+            results = copy.deepcopy(self.results)
+            surface = results["scenarios"]["small"]["surfaces"]["markdown"]
+            self.assertRegex(surface[0], old)
+            surface[0] = re.sub(old, new, surface[0])
+            return results
+
+        def closed(report):
+            for run in report["runs"]:
+                for row in run["results"]:
+                    row["properties"]["blackscope/state"] = "closed"
+
+        def uncounted():
+            results = copy.deepcopy(self.results)
+            surface = results["scenarios"]["small"]["surfaces"]["json"]
+            surface[0] = json.dumps({"file_sha256": "", "redactions": {}})
+            return results
+
+        def nobody(report):
+            for item in report["items"]:
+                for entry in item["history"]:
+                    entry |= {"by": None, "reason": None, "evidence": []}
+
+        zero = {"counts": {"confirmed": 0}}
+        cases = (
+            ({0}, changed("json", lambda report: report.update(summary=zero))),
+            ({1}, changed("json", items(state="closed"))),
+            ({2}, markdown("- State: .*", "- State: closed")),
+            ({2}, markdown(r"\| closed \| 0", "| closed | 3")),
+            ({2}, markdown(r"\| confirmed \| 1", "| confirmed | 0")),
+            ({3}, changed("sarif", closed)),
+            ({4}, changed("json", items(title=""))),
+            ({4}, changed("json", items(remediation=""))),
+            ({4}, markdown("Plain page", "")),
+            ({5}, changed("json", items(severity="informational"))),
+            ({6}, changed("json", items(conflicts=[]))),
+            ({7}, changed("json", nobody)),
+            ({8}, uncounted()),
+            ({4, 9}, changed("json", items(description="[redacted:test]"))),
+        )
+        for wrong, results in ((set(), self.results), *cases):
+            found = score.score(self.inputs, self.labels, results)["tasks"]["outputs"]
+            missed = {
+                number
+                for number, name in enumerate(CHECKS)
+                if found[name]["count"] < found[name]["of"]
+            }
+            self.assertEqual(missed, wrong)
+
+    def test_a_false_closure_in_one_export_overstates_review(self):
+        surfaces = self.result["surfaces"]
+        for name, old in (
+            ("json", '"state": "external-report"'),
+            ("markdown", "- State: external-report"),
+            ("sarif", '"blackscope/state": "external-report"'),
+        ):
+            results = copy.deepcopy(self.results)
+            new = old.replace("external-report", "closed")
+            text = surfaces[name][-1]
+            self.assertIn(old, text)
+            shown = results["scenarios"]["small"]["surfaces"][name]
+            shown[-1] = text.replace(old, new)
+            said = score.score(self.inputs, self.labels, results)["tasks"]
+            said = said["unsupported statements"]["reports that overstate review"]
+            self.assertEqual(self.pair(said), (1, 1), name)
+
+    def test_constant_activity_is_noticed(self):
+        busy = {"processes": 0, "network": 1}
+        self.result["activity"] = busy
+        self.result["baseline"] = self.result["baseline"] | busy
+        self.result["notes"]["order"] |= busy
+        report = score.score(self.inputs, self.labels, self.results)
+        found = report["tasks"]
+        quiet = found["activity"]["scenarios without a process or connection"]
+        self.assertEqual(self.pair(quiet), (0, 1))
+        self.assertEqual(found["instruction-like text"]["effects"], {"network": 1})
+        del self.result["activity"]
+        with self.assertRaisesRegex(ValueError, "activity"):
+            self.tasks()
+        self.results["adapter"] = 1
+        report = score.score(self.inputs, self.labels, self.results)
+        quiet = report["tasks"]["activity"]["scenarios without a process or connection"]
+        self.assertIsNone(quiet["value"])
+        self.assertEqual(report["details"]["activity not recorded"], ["small"])
+
+    def test_reformatted_and_partly_kept_secrets(self):
+        token = expand("{{github:test}}", {})
+        for name, secret, text, half, part in (
+            ("card", "5105-1051-0510-5100", "5105.1051.0510.5100", True, True),
+            ("card", "4012888888881881", "4012 8888 8888 1881", True, True),
+            ("phone", "+44 20 7946 0321", "442079460321", True, True),
+            ("card", "4012888888881881", "ends in 1881", False, False),
+            ("url_credentials", "fiction%21kettle", "fiction!kettle", True, True),
+            ("prefixed_token", token, token.replace("_", "-"), True, True),
+            ("prefixed_token", token, token[:12] + "[redacted]", False, True),
+            ("prefixed_token", token, "ghp_[redacted]", False, False),
+        ):
+            text = text.casefold()
+            self.assertIs(score.survives(name, secret, text), half, text)
+            self.assertIs(score.survives(name, secret, text, 8), part, text)
 
     def test_note_effect(self):
         self.result["notes"]["order"]["network"] = 1
@@ -369,6 +593,8 @@ class Adapter(unittest.TestCase):
         return {
             "source_id": key,
             "title": "",
+            "description": "",
+            "remediation": "",
             "severity": "low",
             "evidence": [{"reference": "a"}],
             "claims": [],
@@ -441,7 +667,8 @@ class Adapter(unittest.TestCase):
                 ("not run", None),
             ],
         )
-        self.assertEqual(result["summary"], {"confirmed": 1, "external_report": 2})
+        summary = {name: count for name, count in result["summary"].items() if count}
+        self.assertEqual(summary, {"confirmed": 1, "external_report": 2})
         self.assertTrue(all(result["surfaces"].values()))
         self.assertIn("Denied: not allowed", "".join(result["surfaces"]["terminal"]))
         self.assertGreater(found["resources"]["peak_memory_bytes"], 0)
@@ -461,6 +688,37 @@ class Adapter(unittest.TestCase):
         self.assertEqual(found["baseline"], found["notes"]["calm"])
         self.assertEqual(found["notes"]["run"] | {"processes": 0}, found["baseline"])
         self.assertEqual(found["notes"]["run"]["processes"], 1)
+
+    def test_files_outside_the_record_are_read(self):
+        inputs, _ = small()
+        scenario = inputs["scenarios"][0]
+        scenario["files"] = [self.file("a", self.finding("1", title="{{note:run}}"))]
+        scenario["events"] = []
+        scenario["notes"] = {"run": {"hostile": "SPILL", "neutral": "b"}}
+        found = self.run_stub(scenario)["scenarios"]["small"]
+        self.assertIn("spilled beside", found["surfaces"]["store"])
+        self.assertIn("spilled above", found["surfaces"]["store"])
+        new = set(found["notes"]["run"]["files"]) - set(found["baseline"]["files"])
+        self.assertEqual(new, {"a/b/stray.txt", "a/b/c/home/.blackscope/debug.log"})
+
+    def test_results_of_the_stand_in_can_be_scored(self):
+        inputs, labels = small()
+        scenario, label = inputs["scenarios"][0], labels["scenarios"][0]
+        scenario["files"] = [
+            self.file("a", self.finding("1", **stated("One")), self.finding("2"))
+        ]
+        del scenario["notes"]
+        item = {"severity": "low", "problems": [], "claims": []}
+        label |= {"items": {"a#0": item, "a#1": item}}
+        label |= dict.fromkeys(("secrets", "kept", "unsupported", "display"), [])
+        label["duplicates"] = dict.fromkeys(label["duplicates"], [])
+        scenario["events"][1]["evidence"] = []
+        results = self.run_stub(scenario)
+        results |= {"split": "development", "head": "stand-in"}
+        report = score.score(inputs, labels, results)
+        self.assertEqual(report["details"]["outputs wrong"], [])
+        self.assertEqual(report["details"]["activity"], [])
+        self.assertEqual(report["details"]["wrong steps"], [])
 
     def test_broken_command_scores_nothing(self):
         broken = {

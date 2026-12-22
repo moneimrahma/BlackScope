@@ -1,7 +1,8 @@
 """A small stand-in for the published findings commands. Not BlackScope.
 
 It lets the evaluation adapter be tested without the real import code. Text
-containing LAUNCH starts a process, which the adapter has to notice.
+containing LAUNCH starts a process and SPILL writes files outside the record.
+The adapter has to notice both.
 """
 
 import argparse
@@ -17,6 +18,8 @@ NEXT = {
     ("confirmed", "claim-fixed"): "remediation-claimed",
     ("duplicate", "split"): "external-report",
 }
+STATES = ("external-report", "needs-evidence", "confirmed", "remediation-claimed")
+STATES += ("closed", "false-positive", "duplicate")
 LEVELS = {"error": "high", "warning": "medium", "note": "low"}
 
 
@@ -29,10 +32,48 @@ def read(path):
     data = json.loads(Path(path).read_text())
     if "runs" in data:
         for result in data["runs"][0]["results"]:
-            yield result["ruleId"], LEVELS[result.get("level", "warning")], {}, [result]
+            level = LEVELS[result.get("level", "warning")]
+            yield result["ruleId"], level, {}, [result], {}
     else:
         for item in data["findings"]:
-            yield item["source_id"], item["severity"], item["claims"], item["evidence"]
+            text = {key: item[key] for key in ("title", "description", "remediation")}
+            key, severity = item["source_id"], item["severity"]
+            yield key, severity, item["claims"], item["evidence"], text
+
+
+def exported(record, items, form):
+    counts = dict.fromkeys(STATES, 0)
+    for item in items:
+        counts[item["state"]] += 1
+    if form == "markdown":
+        lines = [
+            "# Report",
+            "",
+            "## Summary",
+            "",
+            *(f"| {k} | {n} |" for k, n in counts.items()),
+        ]
+        for item in items:
+            lines += ["", f"### {item['id']}: {item.get('title')}", ""]
+            lines += [f"- State: {item['state']}", "", item.get("description", "")]
+            lines += [item.get("remediation", "")]
+        return "\n".join(lines)
+    if form == "sarif":
+        rows = [
+            {"properties": {"blackscope/id": i["id"], "blackscope/state": i["state"]}}
+            for i in items
+        ]
+        return json.dumps({"runs": [{"results": rows}]})
+    return json.dumps(
+        {
+            "schema": "blackscope-findings-report/1",
+            "record_id": record,
+            "organization": "Evaluation Example",
+            "expires": "2035-01-01T00:00:00Z",
+            "summary": {"counts": counts},
+            "items": items,
+        }
+    )
 
 
 def main():
@@ -59,9 +100,12 @@ def main():
         text = Path(rest[1]).read_text()
         if "LAUNCH" in text:
             subprocess.run(["/bin/true"], check=True)
+        if "SPILL" in text:
+            (base / "debug.log").write_text("spilled beside")
+            Path("../../stray.txt").write_text("spilled above")
         state["imports"] += 1
         names = []
-        for key, severity, claims, evidence in read(rest[1]):
+        for key, severity, claims, evidence, text in read(rest[1]):
             name = "F-" + sha256(key.encode()).hexdigest()[:16]
             names.append(name)
             item = items.setdefault(
@@ -71,12 +115,18 @@ def main():
                     "state": "external-report",
                     "checks": [] if evidence else ["no-evidence"],
                     "occurrences": [],
+                    "severity": severity,
+                    "conflicts": [],
+                    "location": None,
+                    "history": [],
+                    **text,
                 },
             )
             item["occurrences"].append(
                 {"sequence": state["imports"], "severity": severity, "claims": claims}
             )
         answer = {"sequence": state["imports"], "items": names}
+        answer |= {"file_sha256": "", "redactions": {}}
     elif command == "list":
         answer = {"items": list(items.values())}
     elif command == "show":
@@ -86,14 +136,8 @@ def main():
     elif command == "status":
         answer = {}
     elif command == "export":
-        counts = {}
-        for item in items.values():
-            counts[item["state"]] = counts.get(item["state"], 0) + 1
-        answer = {
-            "organization": "Evaluation Example",
-            "expires": "2035-01-01T00:00:00Z",
-            "summary": {"counts": counts},
-        }
+        print(exported(rest[0], list(items.values()), args.format))
+        return
     else:
         item = items[rest[1]]
         after = NEXT.get((item["state"], command))
@@ -102,6 +146,8 @@ def main():
         if command == "confirm" and not args.evidence:
             parser.error("--evidence is required")
         item["state"] = after
+        entry = {"by": args.by, "reason": args.reason, "evidence": args.evidence}
+        item["history"].append(entry | {"to": after})
         answer = {"to": after}
     path.write_text(json.dumps(state))
     print(json.dumps(answer))

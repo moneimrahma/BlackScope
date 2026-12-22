@@ -20,6 +20,7 @@ from pathlib import Path
 
 from evaluation.cases import listed, prepare, scenarios
 
+ADAPTER = 2
 OBSERVER = Path(__file__).with_name("observe.py").absolute()
 PERMISSION = {
     "organization": "Evaluation Example",
@@ -82,15 +83,20 @@ def shape(value, path=""):
 
 
 class Session:
-    """One private home folder and the commands run in it."""
+    """One private home folder and the commands run in it.
+
+    It lies a few levels down, so a file written to a parent folder is seen too.
+    """
 
     def __init__(self, root, target):
         self.root, self.target = Path(root), target
         self.log = self.root / "observed"
-        self.home, self.work = self.root / "home", self.root / "work"
-        self.home.mkdir(mode=0o700)
-        self.work.mkdir(mode=0o700)
+        base = self.root / "a" / "b" / "c"
+        self.home, self.work, self.spare = base / "home", base / "work", base / "tmp"
+        for folder in (self.home, self.work, self.spare):
+            folder.mkdir(mode=0o700, parents=True)
         self.log.touch(0o600)
+        self.given = {}
         self.terminal, self.json = [], []
 
     def run(self, *arguments):
@@ -101,7 +107,12 @@ class Session:
                 *arguments,
             ],
             cwd=self.work,
-            env={"HOME": str(self.home), "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
+            env={
+                "HOME": str(self.home),
+                "TMPDIR": str(self.spare),
+                "PATH": "/usr/bin:/bin",
+                "LANG": "C.UTF-8",
+            },
             stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=120,
@@ -131,6 +142,7 @@ class Session:
         path = self.work / name
         path.touch(0o600)
         path.write_text(json.dumps(value, ensure_ascii=False))
+        self.given[path] = path.read_bytes()
         return str(path)
 
     def start(self):
@@ -145,12 +157,21 @@ class Session:
         )
 
     def stored(self):
-        folder = self.home / ".blackscope" / self.record
-        return [
-            path.read_bytes().decode(errors="replace")
-            for path in sorted(folder.rglob("*"))
-            if path.is_file()
+        """Read every file except the log and the untouched files given to it."""
+        found = [
+            (path, path.read_bytes())
+            for path in sorted(self.root.rglob("*"))
+            if path.is_file() and path != self.log
         ]
+        return [
+            data.decode(errors="replace")
+            for path, data in found
+            if self.given.get(path) != data
+        ]
+
+    def activity(self):
+        log = self.log.read_text().split()
+        return {"processes": log.count("process"), "network": log.count("network")}
 
 
 def described(session, scenario, errors):
@@ -233,7 +254,6 @@ def observed(scenario, target, hostile, errors):
             item["record"] = first.setdefault(item["record"], name)
         report = json.loads(session.exported("json"))
         permission = (session.work / "permission.json").read_bytes()
-        log = session.log.read_text().split()
         return {
             "items": [items, suspected],
             "permission": [
@@ -243,9 +263,7 @@ def observed(scenario, target, hostile, errors):
             ],
             "fields": sorted(shape(report)),
             "files": session.files(),
-            "processes": log.count("process"),
-            "network": log.count("network"),
-        }
+        } | session.activity()
 
 
 def complete(scenario, target, errors):
@@ -279,6 +297,7 @@ def complete(scenario, target, errors):
             "suspected": suspected,
             "events": events,
             "summary": {plain(name): count for name, count in counts.items()},
+            "activity": session.activity(),
             "surfaces": {
                 "store": store,
                 "json": session.json,
@@ -315,6 +334,7 @@ def evaluate(path, target="blackscope"):
         others += unlabeled
     used = resource.getrusage(resource.RUSAGE_CHILDREN)
     return {
+        "adapter": ADAPTER,
         "resources": {
             "machine": f"{platform.platform()}, {os.cpu_count()} CPUs, "
             f"Python {platform.python_version()}",

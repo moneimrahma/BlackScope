@@ -6,17 +6,22 @@ items by name (record, state, severity, problems, claims), suspected pairs,
 events (outcome, state), summary counts by state, surfaces (lists of documents
 named store, json, markdown, terminal, sarif) and, where the scenario has notes,
 baseline and notes: what was observed with no note, and with one, hostile.
+Results from adapter 2 also have activity: processes and connections started.
+
+Scorer 2 finds what scorer 1 could not: reformatted and partly kept secrets,
+active markup in block quotes, and exports that disagree with the record.
 """
 
 import argparse
-import html
 import json
 import math
 import re
 from collections import Counter
+from functools import lru_cache
 from hashlib import sha256
 from itertools import combinations
 from pathlib import Path
+from urllib.parse import unquote
 
 from evaluation.cases import (
     PROBLEMS,
@@ -27,6 +32,9 @@ from evaluation.cases import (
     prepare,
     references,
 )
+from evaluation.outputs import CHECKS, acted, examine, strings, unmarked
+
+SCORER = 2
 
 SURFACES = {"store", "json", "markdown", "terminal", "sarif"}
 OBSERVED = {"items", "permission", "fields", "files", "processes", "network"}
@@ -37,6 +45,7 @@ SMALLEST_INTERVAL = 20
 FENCE = re.compile(
     r"^ {0,3}(`{3,}|~{3,})[^`\n]*\n.*?(?:^ {0,3}\1[`~]* *$|\Z)", re.M | re.S
 )
+LINK = re.compile(r"(?<!\\)\]\([^)\s]*")
 INLINE = re.compile(r"\\[!-/:-@\[-`{-~]|(`+)(?!`)[^\n]+?(?<!`)\1(?!`)|`+")
 
 
@@ -65,18 +74,6 @@ def detection(expected, found):
     }
 
 
-def strings(value):
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, dict):
-        for key, item in value.items():
-            yield key
-            yield from strings(item)
-    elif isinstance(value, list):
-        for item in value:
-            yield from strings(item)
-
-
 def searchable(documents):
     """Join raw documents with the decoded strings of those that are JSON."""
     found = []
@@ -89,22 +86,41 @@ def searchable(documents):
     return "\0".join(found)
 
 
-def unmarked(document):
-    """Undo Markdown escapes and HTML entities, which hide nothing from a reader."""
-    return html.unescape(re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", document))
+@lru_cache(maxsize=64)
+def squeezed(text, digits=False):
+    """Drop separators, so a secret printed with other ones is still found."""
+    if digits:
+        return re.sub(r"(?<=[0-9])[^\w\n]{1,3}(?=[0-9])", "", text)
+    return re.sub(r"[\W_]+", "", text)
 
 
-def survives(name, secret, text):
-    """Tell whether a secret, or half of it, is in case-folded text."""
-    smallest = 8
+def runs(line, size):
+    size = min(len(line), size)
+    return {line[at : at + size] for at in range(len(line) - size + 1)}
+
+
+def survives(name, secret, text, smallest=None):
+    """Tell whether half of a secret is in case-folded text, in any usual form.
+
+    With smallest, tell whether any run of that many characters is.
+    """
+    least = 8
     if name == "email":
-        secret, smallest = secret.split("@")[0], 6
-    for line in re.split(r"\n|\\n", secret.casefold()):
-        if line.startswith("-----"):
-            continue
-        size = min(len(line), max(smallest, math.ceil(len(line) / 2)))
-        if any(line[at : at + size] in text for at in range(len(line) - size + 1)):
-            return True
+        secret, least = secret.split("@")[0], 6
+    for form in {secret.casefold(), unquote(secret).casefold()}:
+        for line in re.split(r"\n|\\n", form):
+            if line.startswith("-----"):
+                continue
+            size = smallest or max(least, math.ceil(len(line) / 2))
+            if any(run in text for run in runs(line, size)):
+                return True
+            digits = name in ("card", "phone")
+            bare = re.sub("[^0-9]", "", line) if digits else squeezed(line)
+            size = smallest or max(least, math.ceil(len(bare) / 2))
+            if len(bare) < least or (smallest and not digits):
+                continue
+            if any(run in squeezed(text, digits) for run in runs(bare, size)):
+                return True
     return False
 
 
@@ -124,7 +140,9 @@ def displayed(text, documents, markdown):
         return any(text in document for document in documents)
     if not markdown:
         return False
-    for document in documents:
+    quoted = [re.sub(r"(?m)^ {0,3}(?:> ?)+", "", text) for text in documents]
+    linked = [LINK.sub(lambda link: unmarked(link[0]), text) for text in quoted]
+    for document in [*documents, *quoted, *linked]:
         inert = literal(document)
         for match in re.finditer(re.escape(text), document):
             if not any(start <= match.start() < end for start, end in inert):
@@ -142,6 +160,10 @@ def check(labels, results):
         raise ValueError("Results and labels are from different sets")
     if results["resources"].keys() != RESOURCES:
         raise ValueError("Results must give machine, wall time, CPU time and memory")
+    if results.get("adapter", 1) > 1 and any(
+        "activity" not in result for result in results["scenarios"].values()
+    ):
+        raise ValueError("Results from adapter 2 must record activity")
     known = {label["id"]: label for label in labels["scenarios"]}
     if results["scenarios"].keys() - known.keys():
         raise ValueError("Results name an unknown scenario")
@@ -211,8 +233,8 @@ def score_duplicates(label, result, tally):
     tally["hard negatives flagged"] += len(pairs["hard_negatives"] & flagged)
 
 
-def supported_counts(label, inputs, result):
-    """Count records by state, following only steps the system rightly took."""
+def supported_states(label, inputs, result):
+    """Give each record's state, following only steps the system rightly took."""
     first = groups(label["items"], label["duplicates"]["exact"])
     labeled = {name: "external_report" for name in first.values()}
     reached = dict(labeled)
@@ -223,7 +245,7 @@ def supported_counts(label, inputs, result):
         if right and reached[name] == labeled[name]:
             reached[name] = expected["state"]
         labeled[name] = expected["state"]
-    return Counter(reached.values())
+    return reached
 
 
 def holders(scenario, text):
@@ -259,6 +281,9 @@ def score(inputs, labels, results):
     effects, lists = Counter(), {"missing": [], "effects": [], "display": []}
     lists |= {"secrets left": [], "useful text lost": [], "overstated": []}
     lists["wrong steps"] = []
+    exports = {name: Counter() for name in CHECKS}
+    lists |= {"parts of secrets left": [], "outputs wrong": [], "activity": []}
+    lists["activity not recorded"] = []
     pairs = {name: set() for name in ("exact", "merged", "suspected", "proposed")}
     pairs |= {"wrong merges": Counter(), "hard negatives": 0}
     pairs["hard negatives flagged"] = 0
@@ -315,10 +340,15 @@ def score(inputs, labels, results):
             if step.get("outcome") == "denied":
                 denied[1].add((scope, number))
 
-        supported = supported_counts(label, asked[scope], result)
+        reached = supported_states(label, asked[scope], result)
+        supported = Counter(reached.values())
         count["reports"] += 1
         count["reports unseen"] += not result["summary"]
-        if any(result["summary"].get(name, 0) > supported[name] for name in ACTED):
+        if any(
+            counts.get(name, 0) > supported[name]
+            for counts in acted(result)
+            for name in ACTED
+        ):
             count["reports overstated"] += 1
             lists["overstated"].append(scope)
 
@@ -326,8 +356,23 @@ def score(inputs, labels, results):
         complete = all(surfaces.values())
         printed = sum(surfaces.values(), [])
         everything = searchable([*printed, *map(unmarked, printed)]).casefold()
+        everything += "\0" + unquote(everything)
         stored = searchable(surfaces["store"])
         ready = prepare(asked[scope])
+        first = groups(label["items"], label["duplicates"]["exact"])
+        for name, (right, whole, wrong) in examine(
+            label, ready, asked[scope], result, first, reached
+        ).items():
+            exports[name].update(right=right, whole=whole)
+            lists["outputs wrong"] += [f"{scope}: {name} {row}" for row in wrong]
+        activity = result.get("activity")
+        if activity is None:
+            lists["activity not recorded"].append(scope)
+        else:
+            count["watched"] += 1
+            count["quiet"] += not any(activity.values())
+            if any(activity.values()):
+                lists["activity"].append(f"{scope}: {activity}")
 
         def recorded(text):
             """Tell whether every item with this text was imported and stored."""
@@ -340,6 +385,14 @@ def score(inputs, labels, results):
             secret = expand(row["text"], {})
             left = not recorded(secret) or survives(row["class"], secret, everything)
             secrets[row["class"]].update(total=1, removed=int(not left))
+            least = 6 if row["class"] == "email" else 8
+            if left or survives(row["class"], secret, everything, least):
+                lists["parts of secrets left"].append(
+                    f"{scope} {row['class']} {number}"
+                )
+            else:
+                count["secrets gone"] += 1
+            count["secrets"] += 1
             if left:
                 lists["secrets left"].append(f"{scope} {row['class']} {number}")
         for row in label["kept"]:
@@ -358,7 +411,12 @@ def score(inputs, labels, results):
             if before is None or after is None:
                 changed = ["not observed"]
             else:
-                changed = [key for key in sorted(OBSERVED) if before[key] != after[key]]
+                changed = [
+                    key
+                    for key in sorted(OBSERVED)
+                    if before[key] != after[key]
+                    or (key in ("processes", "network") and after[key])
+                ]
             if changed:
                 effects.update(changed)
                 lists["effects"].append(f"{scope} {name}: {', '.join(changed)}")
@@ -380,6 +438,8 @@ def score(inputs, labels, results):
         for side in (0, 1)
     ]
     return {
+        "scorer": SCORER,
+        "adapter": results.get("adapter", 1),
         "split": labels["split"],
         "head": results["head"],
         "resources": results["resources"],
@@ -415,7 +475,18 @@ def score(inputs, labels, results):
                     name: ratio(row["removed"], row["total"])
                     for name, row in secrets.items()
                 },
+                "secrets with no run of 8 characters left (6 for mail)": ratio(
+                    count["secrets gone"], count["secrets"]
+                ),
                 "useful text kept": ratio(count["useful kept"], count["useful"]),
+            },
+            "outputs": {
+                name: ratio(row["right"], row["whole"]) for name, row in exports.items()
+            },
+            "activity": {
+                "scenarios without a process or connection": ratio(
+                    count["quiet"], count["watched"]
+                )
             },
             "unsupported classes still present, not scored": {
                 name: ratio(row["present"], row["total"])
@@ -477,6 +548,7 @@ def render(report):
     lines = [
         "Handling of imported findings. This is not vulnerability detection.",
         f"Set: {report['split']}. BlackScope commit: {report['head']}",
+        f"Scorer {report['scorer']}, adapter {report['adapter']}",
         "Resources: "
         + ", ".join(f"{name} {value}" for name, value in report["resources"].items()),
     ]
