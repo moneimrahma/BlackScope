@@ -132,6 +132,7 @@ called A1 to A8 in a shuffled order. Record and item IDs, organization, source
 names, categories, components, paths, evidence references, reviewer names and
 reasons are never sent. `--include-text` adds sanitized titles and descriptions,
 cut to 160 and 400 characters. Redaction is not complete, so read them first.
+The request is shown with `|` before every row, so its text cannot pass for output.
 
 **What an answer can do.** It must be one JSON object that names every alias of
 this request exactly once, with an order or one of three fixed choices.
@@ -143,11 +144,14 @@ that steers the model. Assume it works: the result is a wrong label next to the
 fixed rules, so do not decide from the label alone.
 
 **Failure and permission.** One connection, 60 seconds in total, no retry. If the
-service is missing, slow or gives an unusable answer, you get the fixed rules and
-a line that says so. Permission, expiry and withdrawal are checked after
-connecting and before sending, and again after the output is built. If
-permission is gone you get a denial and no result. Withdrawal works while the
-service is thinking; other changes to the record wait until the command ends.
+service is missing, slow or gives an unusable answer, or the text is too long to
+send, you get the fixed rules and a line that says so. Permission, expiry and
+withdrawal, also one that was started but not finished, are checked after
+connecting and before sending, and again before an answer is shown. If
+permission is gone you get a denial and no result. Every failure, denial and
+Ctrl-C after a request was prepared for sending says whether it was sent, and
+`--json` has `sent`. Withdrawal works while the service is thinking, but cannot take back
+a request that was sent; other changes to the record wait until the command ends.
 
 The [strict subset](#optional-local-selection) applies with other limits:
 request up to 64 KiB, 256 answer tokens, 8192 prompt tokens and 1024 characters

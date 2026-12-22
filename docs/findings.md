@@ -109,7 +109,7 @@ left empty in it, and the command is refused until you fill them in.
   reports and items waiting for evidence, then those with usable evidence, then
   those with more sources. Confirmed items wait for a fix, so they are left out.
 - `duplicates` calls a suspected pair a duplicate when both cite the same
-  evidence, share a partial fingerprint, use nearly the same words, or one left
+  evidence, share a partial fingerprint, share most of the words of both texts, or one left
   the latest file when the other appeared. Otherwise it says undecided. It never
   says that two items are separate.
 - `claims` lists items that claim to be verified, fixed or a false positive, or

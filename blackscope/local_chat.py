@@ -43,6 +43,10 @@ def _request(projection):
     )
 
 
+class TooLarge(Denied):
+    """The request does not fit. It is never cut to fit."""
+
+
 def packet(instruction, data, *, tokens, limit):
     """Return the complete request, so a caller can show it before sending."""
     body = encode(
@@ -57,7 +61,8 @@ def packet(instruction, data, *, tokens, limit):
             ],
         }
     )
-    require(len(body) <= limit, "The local request is too large")
+    if len(body) > limit:
+        raise TooLarge("The local request is too large")
     return (
         b"POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\n"
         b"Content-Type: application/json\r\nConnection: close\r\n"
@@ -91,7 +96,7 @@ class AuthorizationChanged(Denied):
     """Permission failure, never a provider failure."""
 
 
-def _exchange(packet, current, seconds):
+def _exchange(packet, current, seconds, sending):
     require(sys.platform == "linux" and hasattr(socket, "SO_PEERCRED"))
     endpoint = _endpoint()
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
@@ -116,6 +121,7 @@ def _exchange(packet, current, seconds):
                 "Authorization unavailable before disclosure"
             ) from error
         budget()
+        sending()
         client.sendall(packet)
         response = bytearray()
         while True:
@@ -141,8 +147,21 @@ def complete(projection, current):
     )
 
 
-def converse(packet, current, *, seconds, characters, prompt_tokens, tokens):
-    """Send one request once. Return the message text and reported tokens."""
+def converse(
+    packet,
+    current,
+    *,
+    seconds,
+    characters,
+    prompt_tokens,
+    tokens,
+    sending=lambda: None,
+):
+    """Send one request once. Return the message text and reported tokens.
+
+    `sending` runs just before the first byte leaves, so a caller can say
+    afterwards whether anything was disclosed.
+    """
 
     def unique(pairs):
         record = dict(pairs)
@@ -150,7 +169,7 @@ def converse(packet, current, *, seconds, characters, prompt_tokens, tokens):
         return record
 
     data = json.loads(
-        _exchange(packet, current, seconds).decode(), object_pairs_hook=unique
+        _exchange(packet, current, seconds, sending).decode(), object_pairs_hook=unique
     )
     exact(data, ("id", "object", "created", "model", "choices", "usage"))
     require(

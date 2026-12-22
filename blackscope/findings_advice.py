@@ -52,8 +52,10 @@ CHOICES = {
     "claims": ("supported", "unsupported", "unsure"),
 }
 SLOW = "it did not answer in time"
-ABSENT = "it could not be reached or closed the connection"
-REFUSED = "its socket or its answer failed the checks"
+ABSENT = "it could not be reached"
+CLOSED = "it closed the connection"
+UNSAFE = "its socket failed the checks"
+REFUSED = "its answer failed the checks"
 
 
 def _text(item):
@@ -118,6 +120,7 @@ class Request:
 
     def __init__(self, task, entries, *, revision, include_text):
         self.task = task
+        self.sent = False
         shuffled = sorted(
             entries, key=lambda entry: digest([revision, task, identity(entry)])
         )
@@ -170,6 +173,9 @@ class Request:
         )
         return {self.aliases[name]: value for name, value in answer["answers"].items()}
 
+    def _sending(self):
+        self.sent = True
+
     def ask(self, current):
         """Send once. Return choices, or None with a fixed reason."""
         try:
@@ -180,6 +186,7 @@ class Request:
                 characters=MAX_ANSWER,
                 prompt_tokens=PROMPT_TOKENS,
                 tokens=ANSWER_TOKENS,
+                sending=self._sending,
             )
             return self.read(content), None
         except local_chat.AuthorizationChanged:
@@ -187,6 +194,6 @@ class Request:
         except TimeoutError:
             return None, SLOW
         except OSError:
-            return None, ABSENT
+            return None, CLOSED if self.sent else ABSENT
         except (Denied, ValueError, RuntimeError, OverflowError):
-            return None, REFUSED
+            return None, REFUSED if self.sent else UNSAFE

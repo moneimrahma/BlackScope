@@ -92,11 +92,12 @@ def _words(item):
 
 
 def overlap(first, second):
-    """Compare wording coarsely. Short texts prove nothing."""
+    """Compare wording coarsely. High needs most words of both texts to match."""
     one, two = _words(first), _words(second)
-    smaller = min(len(one), len(two))
-    share = len(one & two) / smaller if smaller >= 4 else 0
-    return "high" if share >= 0.6 else "some" if share >= 0.3 else "low"
+    smaller, shared = min(len(one), len(two)), len(one & two)
+    if smaller >= 6 and shared / len(one | two) >= 0.6:
+        return "high"
+    return "some" if smaller >= 4 and shared / smaller >= 0.3 else "low"
 
 
 def compare(first, second, found):
