@@ -1223,6 +1223,8 @@ class Flow:
         if not path:
             at2, base, path2, exact2, lead2, clean2 = inner
             if exact:
+                if at2 and clean and ("not", at2[0]) in clean:
+                    return  # outer has something else at this key
                 yield (
                     (*at, *at2)[: weakness_units.MAX_PATH] if at else at2,
                     base,
@@ -1236,6 +1238,8 @@ class Flow:
         for key in path:
             values = weakness_units.read(values, key)
         for at2, base, path2, exact2, lead2, clean2 in values:
+            if at2 and ("not", at2[0]) in clean:
+                continue
             place = (*at, *at2)[: weakness_units.MAX_PATH] if exact else at
             if not exact and base[0] in ("unit", "class"):
                 continue
