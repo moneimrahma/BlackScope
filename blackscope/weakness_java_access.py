@@ -114,6 +114,8 @@ ASKS = re.compile(
 )
 STAFF = "Routes beside this one look at who asks for such records. May everybody who is signed in do this?"
 HIDDEN = "Not everything in front of this route or behind it was understood. Is there a check that is not seen here?"
+ELSEWHERE = "No such check was seen for this route. Is there one in another place, or is it open on purpose?"
+MISSING = access.SIGN_IN, access.OWNER, access.ROLE
 REFUSED = "The project opens this address to everybody on purpose. Is that right for what it does?"
 
 
@@ -563,6 +565,8 @@ def connect(project):
             certainty, question = CHECK, REFUSED
         elif certainty == access.FOUND and result.steps[0][0] in finder.hidden:
             certainty, question = CHECK, HIDDEN
+        elif certainty == access.FOUND and result.rule in MISSING:
+            certainty, question = CHECK, ELSEWHERE
         facts = []
         if result.rule in (access.OWNER, access.ROLE):
             facts.append("needs-sign-in")
