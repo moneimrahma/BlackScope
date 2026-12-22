@@ -59,6 +59,8 @@ class Names(Case):
             ('Signature.getInstance("SHA1withRSA")', "RSA", "signature", "qo"),
             ('Signature.getInstance("SHA256withDSA")', "DSA", "signature", "q"),
             ('Signature.getInstance("RSASSA-PSS")', "RSA", "signature", "q"),
+            ('Signature.getInstance("DSA")', "DSA", "signature", "qo"),
+            ('Signature.getInstance("ECDSA")', "ECDSA", "signature", "qo"),
             ('Signature.getInstance("SHA512withECDSA")', "ECDSA", "signature", "q"),
             ('Signature.getInstance("Ed25519")', "Ed25519", "signature", "q"),
             (
@@ -130,7 +132,8 @@ class Names(Case):
         ):
             entry = self.one(call + ";")
             self.assertEqual(entry["classes"], ["unknown"], call)
-            self.assertTrue(entry["note"], call)
+            reason = "not one that this scan knows" if "Fict" in call else "not"
+            self.assertIn(reason, entry["note"], call)
 
     def test_sizes_and_curves(self):
         for name, setting, parameters, classes in (
@@ -256,6 +259,15 @@ class Reading(Case):
             with self.subTest(code):
                 self.assertEqual(scan(code)[0], [])
                 self.assertIsNone(scan(code)[2])
+
+    def test_a_class_further_down_hides_the_library(self):
+        self.nothing(
+            """
+            import javax.crypto.*;
+            class A { static final Object C = Cipher.getInstance("DES"); }
+            class Cipher { static Object getInstance(String s) { return s; } }
+            """
+        )
 
     def test_a_local_name_hides_the_library(self):
         self.nothing(
@@ -706,6 +718,16 @@ class Rulings(Case):
             ],
         )
 
+    def test_15_objects_that_a_context_hands_out(self):
+        for statement, api in (
+            ("c.createSSLEngine().setEnabledProtocols(old);", "SSLEngine"),
+            ("c.getDefaultSSLParameters().setProtocols(old);", "SSLParameters"),
+        ):
+            head = "import javax.net.ssl.*;\n"
+            start = 'String[] old = {"TLSv1"}; SSLContext c = SSLContext.getDefault(); '
+            entry = self.one(start + statement, head)
+            self.assertTrue(entry["api"].startswith(f"javax.net.ssl.{api}."), api)
+
     def test_16_comparing_is_no_use(self):
         for statement in (
             'if (input.equals("TLSv1") || "SSLv3".equalsIgnoreCase(input)) { run(null); }',
@@ -821,7 +843,8 @@ class Hostile(Case):
             ("{" * 5000 + "}" * 5000, "nested-too-deeply"),
             ("x = a -> " * 5000 + "1;", "nested-too-deeply"),
         ):
-            self.assertEqual(scan(HEAD + text + " } }")[2], problem)
+            entries, _, found = scan(HEAD + text + " } }")
+            self.assertEqual((len(entries), found), (1, problem))
         many = "void m(int a) { m(1); } " * 2000
         self.assertEqual(scan("class A { " + many + "}")[2], "too-complex")
 
