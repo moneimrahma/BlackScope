@@ -414,7 +414,8 @@ LONG = re.compile(
 
 # Python 3.14 reads "except A, B:". Older versions want brackets there.
 UNBRACKETED = re.compile(
-    rb"(?m)^([ \t]*except\*?[ \t]+)([\w.]+(?:[ \t]*,[ \t]*[\w.]+)+[ \t]*,?)(?=[ \t]*:)"
+    rb"(?m)^([ \t]*+except\*?[ \t]++)"
+    rb"([\w.]++(?:[ \t]*+,[ \t]*+[\w.]++)+(?:[ \t]*+,)?+)(?=[ \t]*+:)"
 )
 
 

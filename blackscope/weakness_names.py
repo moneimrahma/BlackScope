@@ -8,6 +8,7 @@ compared with the list of files that were read, so nothing outside is ever reach
 import json
 import posixpath
 import re
+import sys
 from dataclasses import dataclass, field
 
 from .crypto_flow import (
@@ -26,14 +27,17 @@ from .crypto_flow import (
     Try,
     Typed,
 )
-from .weakness_code import PYTHON, Decorated, Export, names
+from .crypto_javascript_reader import TypeImport
+from .weakness_code import LINK, PYTHON, Decorated, Export, names
 
 NAME = "names"
-SETTINGS = ("tsconfig.json", "jsconfig.json", "package.json")
+SETTINGS = re.compile(r"(?:package|[jt]sconfig(?:\.[\w.-]+)?)\.json")
 ENDINGS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
 MAX_HOPS = 20
 MAX_NAME = 1000
 MAX_ALIASES = 200
+MAX_TOTAL = 1000  # aliases of all files, because an import looks at many of them
+MAX_BASES = 8  # tsconfig files that extend each other
 # Comments and commas at the end, which JSON does not have but tsconfig files do.
 COMMENTS = re.compile(r'("(?:[^"\\]|\\.)*+"?)|//[^\n]*|/\*(?:[^*]|\*(?!/))*+(?:\*/|\Z)')
 COMMAS = re.compile(r'("(?:[^"\\]|\\.)*+"?)|,(?=\s*[}\]])')
@@ -68,28 +72,66 @@ class Module:
     stars: list = field(default_factory=list)
     passed: list = field(default_factory=list)
     whole: bool = False  # module.exports is one value
+    types: dict = field(default_factory=dict)  # imported as a type only
 
 
 @dataclass(slots=True)
 class Settings:
-    """base: folder that names start from. aliases: {pattern: [paths]}. package: name."""
+    """base: folder that names start from. aliases: {pattern: [paths]}. package: name.
+
+    extends: other settings files. offers: {pattern: [paths]} of "exports" in a
+    package.json, and inner the same for "imports".
+    """
 
     base: str | None = None
     aliases: dict = field(default_factory=dict)
     package: str | None = None
+    extends: tuple = ()
+    offers: dict = field(default_factory=dict)
+    inner: dict = field(default_factory=dict)
 
 
 def wants(path, head):
-    return path.rpartition("/")[2] in SETTINGS
+    return bool(SETTINGS.fullmatch(path.rpartition("/")[2]))
 
 
 def read(file):
     if file.language is None:
         return _settings(file)
+    if file.language in LINK:
+        return None
     code = file.code()
     found = Module(file.language)
     _statements(found, code.body, "")
+    if code.language == PYTHON:
+        _inner(found, code.body)
     return found
+
+
+def _inner(found, body):
+    """Imports inside functions. They count for the whole file, after its own names."""
+    waiting = [(node, False) for node in reversed(body)]
+    while waiting:
+        node, inside = waiting.pop()
+        if isinstance(node, Import):
+            if inside and node.name not in found.defined:
+                _imported(found, node)
+            continue
+        items = []
+        if isinstance(node, Decorated):
+            items = [node.item]
+        elif isinstance(node, (Function, Class)):
+            items, inside = node.body, inside or isinstance(node, Function)
+        elif isinstance(node, Block):
+            items = node.body
+        elif isinstance(node, Other):
+            items = node.items
+        elif isinstance(node, Branch):
+            items = [item for path in node.paths for item in path]
+        elif isinstance(node, Try):
+            parts = [node.body, *node.handlers, node.orelse, node.last]
+            items = [item for part in parts for item in part]
+        waiting += [(item, inside) for item in reversed(items)]
 
 
 def _settings(file):
@@ -104,7 +146,11 @@ def _settings(file):
         return None
     if file.path.endswith("package.json"):
         name = data.get("name")
-        return Settings(package=name) if isinstance(name, str) else None
+        offers, inner = _offered(data.get("exports")), _offered(data.get("imports"))
+        if not isinstance(name, str) and not inner:
+            return None
+        name = name if isinstance(name, str) else ""
+        return Settings(package=name, offers=offers, inner=inner)
     options = data.get("compilerOptions")
     options = options if isinstance(options, dict) else {}
     base, paths = options.get("baseUrl"), options.get("paths")
@@ -114,7 +160,31 @@ def _settings(file):
     ):
         if isinstance(values, list):
             aliases[key] = [v for v in values[:8] if isinstance(v, str)]
-    return Settings(base if isinstance(base, str) else None, aliases)
+    more = data.get("extends")
+    more = [more] if isinstance(more, str) else more if isinstance(more, list) else []
+    more = tuple(m for m in more[:MAX_BASES] if isinstance(m, str))
+    return Settings(base if isinstance(base, str) else None, aliases, extends=more)
+
+
+def _offered(value):
+    """The files behind each name in "exports" or "imports", for every condition."""
+    if isinstance(value, dict) and all(str(k).startswith((".", "#")) for k in value):
+        pairs = [*value.items()][:MAX_ALIASES]
+    else:
+        pairs = [(".", value)]
+    found = {}
+    for key, inner in pairs:
+        waiting, places = [inner], []
+        while waiting and len(places) < 8:
+            item = waiting.pop(0)
+            if isinstance(item, str):
+                places.append(item)
+            elif isinstance(item, (dict, list)):
+                items = item.values() if isinstance(item, dict) else item
+                waiting += [*items][:8]
+        if places:
+            found[key] = places
+    return found
 
 
 def _statements(found, body, prefix):
@@ -130,6 +200,9 @@ def _statements(found, body, prefix):
                     _statements(found, node.body, node.name + ".")
         elif isinstance(node, Import):
             _imported(found, node)
+        elif isinstance(node, TypeImport):
+            module, dot, name = node.target.rpartition(".")
+            found.types.setdefault(node.name, (module, name))
         elif isinstance(node, Export):
             _exported(found, node, waiting)
         elif isinstance(node, Assign):
@@ -259,6 +332,19 @@ def _named(found, name, value):
     found.exported.setdefault(name, (name, None))
 
 
+# A file with such a name and without what is asked for is not the one that is meant.
+LIBRARIES = sys.stdlib_module_names | frozenset(
+    ("django", "fastapi", "flask", "starlette", "sqlalchemy", "requests", "httpx")
+)
+# No file of a project can take the place of these when it runs.
+FIXED_PYTHON = frozenset(("builtins", "io", "os", "sys"))
+FIXED_NODE = frozenset(
+    "assert async_hooks buffer child_process cluster console crypto dgram dns events fs "
+    "http http2 https inspector module net os path perf_hooks process querystring readline "
+    "repl stream timers tls tty url util v8 vm worker_threads zlib".split()
+)
+
+
 def _library(module, name):
     module = module.removeprefix("node:")
     parts = [p for p in name.split(".") if p and p != "default"]
@@ -270,16 +356,26 @@ class Names:
 
     def __init__(self, facts):
         self.modules = {p: f for p, f in facts.items() if isinstance(f, Module)}
-        self.settings, self.packages, left = {}, {}, MAX_ALIASES
-        for path, found in facts.items():
-            if isinstance(found, Settings):
-                folder = posixpath.dirname(path)
-                if found.package:
-                    self.packages.setdefault(found.package, folder)
-                elif left >= len(found.aliases):
-                    # For the whole project, as each import looks at all of them.
-                    left -= len(found.aliases)
-                    self.settings.setdefault(folder, found)
+        self.settings, self.packages, self.offers, self.inner = {}, {}, {}, {}
+        configs = {p: f for p, f in facts.items() if isinstance(f, Settings)}
+        for path, found in configs.items():
+            folder = posixpath.dirname(path)
+            if found.package is None:
+                continue
+            if found.package:
+                self.packages.setdefault(found.package, folder)
+            self.offers[folder], self.inner[folder] = found.offers, found.inner
+        # tsconfig.json comes first, then others next to it, such as tsconfig.app.json.
+        left, self.left = MAX_TOTAL, []  # and settings that were not used
+        for path in sorted(configs, key=lambda p: (len(p), p)):
+            if configs[path].package is None:
+                known = self.settings.setdefault(posixpath.dirname(path), [])
+                more = self._extended(configs, path)
+                left -= 1 + sum(len(found.aliases) for _, found in more)
+                if left < 0:
+                    self.left.append(path)
+                else:
+                    known += more
         self.found = {}
 
     def resolve(self, path, name):
@@ -309,6 +405,8 @@ class Names:
         module = self.modules.get(path)
         if module is None or hops > MAX_HOPS:
             return None
+        if hops and self._again(hops, path, name):
+            return None
         first, _, rest = name.partition(".")
         if first in module.imported:
             source, inner = module.imported[first]
@@ -316,12 +414,40 @@ class Names:
             return self.member(path, source, wanted, hops + 1)
         if first in module.defined:
             return self._own(path, module, name)
+        if first in module.types:
+            source, inner = module.types[first]
+            wanted = ".".join(part for part in (inner, rest) if part)
+            return self.member(path, source, wanted, hops + 1)
         for source in module.stars:
             if self.locate(path, source) is not None:
                 found = self.member(path, source, name, hops + 1)
                 if found is not None and found.line:
                     return found
         return None
+
+    def _extended(self, configs, path):
+        """(folder, Settings) of a tsconfig file, and of those that it extends."""
+        found, waiting, seen = [], [path], set()
+        while waiting and len(seen) < MAX_BASES:
+            path = waiting.pop(0)
+            if path in seen or path not in configs:
+                continue
+            seen.add(path)
+            folder, settings = posixpath.dirname(path), configs[path]
+            if settings.aliases or settings.base:
+                found.append((folder, settings))
+            for more in settings.extends:
+                if more.startswith("."):
+                    start = posixpath.normpath(posixpath.join(folder, more))
+                else:
+                    name = next(
+                        (n for n in self.packages if more.startswith(n + "/")), None
+                    )
+                    if name is None:
+                        continue
+                    start = self.packages[name] + more[len(name) :]
+                waiting += [start, start + ".json", start + "/tsconfig.json"]
+        return found
 
     @staticmethod
     def _own(path, module, name):
@@ -339,6 +465,8 @@ class Names:
         module = self.modules.get(path)
         if module is not None and module.language == PYTHON:
             return self._python(path, source, name, hops)
+        if source.removeprefix("node:").partition("/")[0] in FIXED_NODE:
+            return _library(source, name)
         place = self.locate(path, source)
         if place is None:
             return None if source.startswith(".") else _library(source, name)
@@ -348,6 +476,8 @@ class Names:
         """A name that other files get from this JavaScript file."""
         module = self.modules.get(path)
         if module is None or hops > MAX_HOPS:
+            return None
+        if hops and self._again(hops, path, name, "exported"):
             return None
         first, _, rest = name.partition(".")
         if not first:
@@ -380,6 +510,8 @@ class Names:
         )
         level = len(whole) - len(whole.lstrip("."))
         parts = whole[level:].split(".") if whole[level:] else []
+        if not level and parts and parts[0] in FIXED_PYTHON:
+            return Target(None, whole)
         for size in range(len(parts), -1 if level else 0, -1):
             place = self.locate(path, "." * level + ".".join(parts[:size]))
             if place is None:
@@ -387,7 +519,9 @@ class Names:
             rest = ".".join(parts[size:])
             if not rest:
                 return Target(place, "", 1)
-            return self._resolve(place, rest, hops + 1)
+            found = self._resolve(place, rest, hops + 1)
+            if found is not None or level or size > 1 or parts[0] not in LIBRARIES:
+                return found
         return None if level else Target(None, whole)
 
     def locate(self, path, source):
@@ -421,7 +555,8 @@ class Names:
 
     def _python_at(self, start):
         start = start.removeprefix("/")
-        places = (f"{start}.py", f"{start}/__init__.py" if start else "__init__.py")
+        # Python takes the package if there is also a file of that name.
+        places = (f"{start}/__init__.py" if start else "__init__.py", f"{start}.py")
         return next((p for p in places if p in self.modules), None)
 
     def _script_file(self, folder, source):
@@ -429,11 +564,12 @@ class Names:
             return self._script_at(posixpath.join(folder, source))
         here = folder
         while True:
-            settings = self.settings.get(here)
-            if settings is not None and (settings.aliases or settings.base):
-                found = self._aliased(here, settings, source)
+            for start, settings in self.settings.get(here, ()):
+                found = self._aliased(start, settings, source)
                 if found:
                     return found
+            if source.startswith("#") and here in self.inner:
+                return self._offered(here, self.inner[here], source)
             if not here:
                 break
             here = posixpath.dirname(here)
@@ -442,6 +578,10 @@ class Names:
             if name in self.packages:
                 inner = source[len(name) + 1 :]
                 start = self.packages[name]
+                wanted = "./" + inner if inner else "."
+                found = self._offered(start, self.offers[start], wanted)
+                if found:
+                    return found
                 for place in ("src", "", "lib"):
                     found = self._script_at(posixpath.join(start, place, inner))
                     if found:
@@ -458,9 +598,10 @@ class Names:
                 here = posixpath.dirname(here)
         return None
 
-    def _aliased(self, folder, settings, source):
-        base = posixpath.join(folder, settings.base or "")
-        for pattern, places in settings.aliases.items():
+    @staticmethod
+    def _fitting(patterns, source):
+        """The places for a name, with what the star stands for."""
+        for pattern, places in patterns.items():
             start, star, end = pattern.partition("*")
             if star:
                 inner = source[len(start) : len(source) - len(end)]
@@ -469,9 +610,29 @@ class Names:
             else:
                 inner, fits = "", source == pattern
             for place in places if fits else ():
-                found = self._script_at(posixpath.join(base, place.replace("*", inner)))
+                yield place.replace("*", inner)
+
+    def _offered(self, folder, patterns, source):
+        """A file that a package names. What is built is looked for in its source."""
+        for place in self._fitting(patterns, source):
+            place = place.removeprefix("./")
+            first, _, rest = place.partition("/")
+            places = [place]
+            if first in ("dist", "build", "lib", "out"):
+                places += ["src/" + rest, rest]
+            for place in places:
+                stem = place.removesuffix(".d.ts") if place.endswith(".d.ts") else place
+                found = self._script_at(posixpath.join(folder, stem))
                 if found:
                     return found
+        return None
+
+    def _aliased(self, folder, settings, source):
+        base = posixpath.join(folder, settings.base or "")
+        for place in self._fitting(settings.aliases, source):
+            found = self._script_at(posixpath.join(base, place))
+            if found:
+                return found
         return self._script_at(posixpath.join(base, source)) if settings.base else None
 
     def _script_at(self, start):
