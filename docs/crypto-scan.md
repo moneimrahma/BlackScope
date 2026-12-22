@@ -1,0 +1,178 @@
+# Find cryptography that needs a change
+
+`blackscope crypto scan` reads one directory of source code and settings. It lists
+cryptography that is outdated today or that a large quantum computer would break, and
+recommends changes in order. It is offline, changes nothing and never runs the code.
+
+It looks for **cryptography only**. It does not look for other weaknesses, such as
+missing access checks or injection.
+
+## Run it
+
+```sh
+blackscope crypto scan DIRECTORY --confirm-permission
+blackscope crypto show ID
+```
+
+`--confirm-permission` is your statement that you own the code or may review it. Without
+it the scan is refused. The scan prints a short summary that starts with the record ID,
+which is `ID` in all commands here. `show` prints it again.
+
+`blackscope check DIRECTORY --confirm-permission` makes the same scan and the same files.
+Its summary also has the part "Other weaknesses", which says whether anything besides
+cryptography was checked.
+
+These private files are in `~/.blackscope/ID/`:
+
+| File | Use |
+| --- | --- |
+| `crypto-report.md` | Read this one |
+| `crypto-report.json` | The same for programs. All three commands print it with `--json` |
+| `brief.txt` | The whole plan as plain text for a coding assistant or a developer |
+| `brief-NAME.txt` | One recommendation as plain text |
+| `crypto-findings.json` | For the [findings workflow](#track-a-fix) |
+
+The files name paths and lines, so treat them as private. The record is due for deletion
+after 30 days, or at the time you give with `--delete-by TIME`. Nothing is deleted by
+itself. `retention` and `delete` work
+[as for every other record](assessment-workflow.md#private-retention).
+
+## Read a result
+
+Each result is something BlackScope saw at one place. It is not a confirmed weakness.
+
+| Class | Meaning | What to do |
+| --- | --- | --- |
+| `outdated` | Weak today, such as MD5, 3DES, TLS 1.0 or RSA with 1024 bits | Change it first |
+| `quantum-vulnerable` | A large quantum computer would break it, such as RSA, ECDSA or X25519 | Follow the order below |
+| `unknown` | Cryptography is used, but the algorithm is not visible | Find out first |
+| `post-quantum` | Already uses a post-quantum algorithm | Information only |
+
+AES, SHA-2, SHA-3, ChaCha20, HMAC and password hashing are in the `inventory` of the
+report. They are not findings and need no replacement because of quantum computers.
+
+`purpose` says what the code uses the algorithm for: `key-exchange-or-encryption`,
+`signature`, `certificate` or `unknown`. `note` adds what the class cannot say, for
+example that a classical group may be a fallback for older clients beside a hybrid.
+Results in test code have `test_code` set to true.
+
+The number of `findings` counts the first two classes only. `hints` are never findings.
+They point to places worth a look where no algorithm or no use is visible: a listed
+package, an import, a loaded key, a name that nothing uses, or a setting left to the
+default of the library.
+
+### The order
+
+| `order` | What | Why |
+| --- | --- | --- |
+| 1 | Outdated algorithms, versions and key sizes | They are weak now |
+| 2 | Key exchange and encryption | Somebody can copy data now and open it later |
+| 3 | Signatures and certificates that must hold for many years | They take longest to replace |
+| 4 | Other signatures and certificates | They are at risk only once a large quantum computer exists |
+| 5 | No rank | Something must be found out first, or a draft algorithm should move to the final one |
+
+The readable report counts only the ranks that occur, so its "Step 2" can be `order` 4.
+Entries with the same `order` are ties, listed in `tied_with`. Their sequence in the
+report means nothing. One place can be in two recommendations: RSA with 1024 bits is too
+short today and also needs a post-quantum replacement.
+
+### A recommendation
+
+| Field | Content |
+| --- | --- |
+| `title`, `found`, `why` | What it is about, how much was found, and the reason in one sentence |
+| `replacement` | What to use instead for this purpose |
+| `libraries` | How that looks in each language that was found |
+| `first_step` | Where to start |
+| `also_change` | Partners, stored data, sizes, certificates and tokens that must move too |
+| `check` | How to see that the change works |
+| `avoid` | Common mistakes |
+| `sources` | IDs in the list `sources` of the report, with address and the date checked |
+| `items` | IDs of the places in the list `items` |
+
+The recommendations are [fixed text chosen by fixed rules](../blackscope/crypto_recommend.py).
+No model is involved. They do not know your partners, your data or your deadlines.
+
+## Use a fix brief
+
+Paste a `brief` file into a coding assistant or give it to a developer. Begin with one
+recommendation, not the whole plan. A brief holds places, what to change, what must not
+change, what else must move and how to test it. It holds no line of your code. It tells
+the assistant to ask you before it changes a protocol, stored data, keys or a dependency.
+
+- For a place where the algorithm is chosen at run time, the brief names the possible ones.
+- Read what the assistant proposes before you accept it. BlackScope does not check it.
+- File names come from the scanned code, and somebody could write an instruction into a
+  name. A brief marks names as data and leaves out unusual or very long ones. You find
+  those by their ID in `crypto-report.json`. This lowers the risk. It cannot remove it.
+- A brief contains paths of your project. Decide whether your assistant may see them.
+
+## Track a fix
+
+The [findings workflow](findings.md) records who confirmed a result, who fixed it and who
+checked it. Create a findings record with your own
+[permission file](findings.md#prepare-your-own-files), then import the results:
+
+```sh
+blackscope findings init --authorization permission.json
+blackscope findings import FINDINGS_ID ~/.blackscope/ID/crypto-findings.json
+blackscope findings list FINDINGS_ID
+```
+
+`init` prints the `FINDINGS_ID`. Every result starts as `external-report`, and the scan
+never sets another state. Then, for each item:
+
+1. A person decides with `findings confirm` or `findings reject`.
+2. After the change, that person or another one records it with `findings claim-fixed`.
+3. Scan again and import the new file into the same findings record. A result that is gone
+   is shown as not present in that file, never as fixed.
+4. Somebody who neither confirmed nor fixed it uses `findings close` with new evidence,
+   such as the output of the test in `check`.
+
+The severity in this file is a rough order for the list, not a rating of your risk. If
+there are too many results for one file, `findings_left_out` says how many are missing.
+
+## What is not found
+
+- Code in other languages than Python. This version has no rules for them yet. Such files
+  are counted as `unsupported-language`, or as `not-code-or-settings`.
+- Folders of dependencies, generated and minified files, links, and files that are too
+  large, damaged or unreadable. The report counts them under `skipped`, with the reason. A
+  skipped file was **not examined**.
+- What spans several files. Names are followed inside one file only.
+- What a library, load balancer, cloud service or device does by itself. The default of a
+  library depends on the installed version, which the code does not show.
+- Algorithms chosen by a setting outside the code. They appear as `unknown` or not at all.
+- Cryptography that somebody wrote without a known library.
+- Whether an algorithm is used correctly: nonces, random numbers, key storage and
+  certificate checks are not examined.
+
+No result means that nothing known was seen in the files that were examined. It is not a
+statement about the whole system.
+
+## What the recommendations rest on
+
+Checked on 2026-12-22 at the publisher of each document. Each recommendation cites its own
+sources with the address.
+
+| Subject | State on that date |
+| --- | --- |
+| ML-KEM (FIPS 203), ML-DSA (FIPS 204), SLH-DSA (FIPS 205) | Final, August 2024 |
+| LMS and XMSS (SP 800-208) | Final, October 2020. They need a count of used keys, so only for special cases such as firmware |
+| X25519MLKEM768 and two other hybrids for TLS 1.3 (RFC 10024) | Final, August 2026 |
+| ML-KEM hybrids for SSH (RFC 10042) | Final, informational, August 2026 |
+| ML-DSA in certificates (RFC 9881) and in JSON tokens (RFC 9964) | Final, October 2025 and May 2026 |
+| ML-DSA for authentication in TLS 1.3 | Draft, approved but not yet an RFC |
+| ML-KEM in the general encryption format HPKE | Draft |
+| ML-KEM in encrypted JSON tokens | Draft |
+| Public TLS certificates (CA/Browser Forum 2.3.2) | Only RSA and ECDSA keys allowed |
+
+NIST [IR 8547](https://csrc.nist.gov/pubs/ir/8547/final), final since October 2026, plans to
+deprecate RSA, ECDSA, EdDSA, Diffie-Hellman and ECDH after 2030 and to disallow them after
+2035 in NIST standards. The report also describes earlier dates for some systems of the
+United States government. Whether any date applies to you is a question for your customers
+and advisers.
+
+**Why a hybrid first.** A hybrid joins a classical and a post-quantum key exchange and is
+meant to hold as long as one of them holds. The post-quantum half is younger and less
+tested. NIST allows both ways and expects hybrids to be a temporary step.
