@@ -79,7 +79,7 @@ clean up. To look before you install, open the example reports:
 | Review your own configuration | [Assessment workflow](docs/assessment-workflow.md) |
 | Import and track findings | [Findings](docs/findings.md) |
 | Know what it cannot do | [Limitations](docs/limitations.md), [threat model](docs/threat-model.md) |
-| See how it is built and tested | [Architecture](docs/architecture.md), [benchmark](docs/benchmark.md), [audits](docs/audits.md) |
+| See how it is built and tested | [Architecture](docs/architecture.md), [findings evaluation](docs/evaluation.md), [benchmark](docs/benchmark.md), [audits](docs/audits.md) |
 
 ## Take part
 
