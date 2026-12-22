@@ -24,6 +24,7 @@ from .access import (
     UNSIGNED,
     UPDATE,
     Place,
+    held,
     model,
     private,
     single,
@@ -292,6 +293,13 @@ SQL = re.compile(
     r"\s+(?:or\s+\w+\s+into\s+)?)[\"`\[]?(?:\w+[\"`]?\.[\"`]?)?([a-z_]\w*)"
 )
 COUNTED = re.compile(r"(?i)\s*select\s+(?:count|exists)\s*\(")
+WRITTEN_OUT = re.compile(
+    "(?i)(?:as|to)_?(?:dict|json|object)|serialize|model_dump(?:_json)?"
+)
+FROM = re.compile(r"(?i)\bfrom\b")
+FIELD = re.compile(r"[A-Za-z_]\w*")
+MAX_LIST = 4000  # letters of a list of fields
+MAX_HELD = 1000
 WHERE = re.compile(r"(?i)\bwhere\b(.*)", re.S)
 SIGNS = re.compile(r"\?|%s|\$(\d{1,4})\b")
 COLUMN = re.compile(r"(?i)([a-z_]\w*)[\"`\])]*\s*(?:=|in\b|<@|~~|like\b)")
@@ -441,6 +449,7 @@ class Seen:
         self.reads = False  # something here looks at the request
         self.given = set()  # Places of records that are handed on or answered with
         self.joined = set()  # and of those that only a new record points to
+        self.held = set()  # (Place, name) of read fields, "" if a list names them
 
     def take(self, other):
         """Add what was seen somewhere in front of this route."""
@@ -459,6 +468,7 @@ class Seen:
         self.reads |= other.reads
         self.given |= other.given
         self.joined |= other.joined
+        self.held |= other.held
 
     def add(self, other, copies):
         """Add what was seen in a call. copies: None, or the queries copied so far."""
@@ -953,6 +963,8 @@ class Flow:
         if CRED in found and name in ("session", "user"):
             found = found | {USER}
         if base.query is not None:
+            if len(self.seen.held) < MAX_HELD and held((name,)):
+                self.seen.held.add((base.query.place, name))
             return Value(marks=found, path=path, query=base.query, column=name)
         column = name if base.kind == "model" else None
         return Value(
@@ -1640,6 +1652,8 @@ class Flow:
         known = frozenset().union(*map(everything, everyone)) if everyone else NOBODY
         around = marks(base) if base is not None else NOBODY
         around |= target.marks & {ROLE}  # user.is_admin()
+        if base is not None and base.query is not None and WRITTEN_OUT.fullmatch(name):
+            self.hands_on(base)
         if base is not None and base.query is not None and base.query.of is not None:
             method = self.of_class(replace(base.query.of, kind="object"), name)
             if REC in around and USER in known and RECORD_RAISES.fullmatch(name):
@@ -2205,7 +2219,7 @@ class Flow:
                     return None
                 return self.step(base, name, args, named, node)
             if query is not None and name in ("data", "json", "map", "forEach"):
-                self.callbacks(base, everyone, node)
+                self.callbacks(base, everyone, node, looks=False)
                 return base
         first = args[0] if args else EMPTY
         if name in QUERIES and first.text and (found := SQL.match(first.text)):
@@ -2339,7 +2353,16 @@ class Flow:
         if COUNTED.match(first.text):
             return self.counted(query)
         self.note(query)
+        if kind == READ:
+            self.lists(query, FROM.split(first.text[:MAX_LIST], maxsplit=1)[0])
         return Value(query=query, path=(found[2],), kind="sql", text=first.text)
+
+    def lists(self, query, text):
+        """The fields that a query names: "name, phone". A star stands for all."""
+        names = [n for n in FIELD.findall(text) if n.lower() != "select"]
+        if names and "*" not in text and len(self.seen.held) < MAX_HELD:
+            self.seen.held |= {(query.place, n) for n in names if held((n,))}
+            self.seen.held.add((query.place, ""))
 
     @staticmethod
     def looks_for(query, text, everyone):
@@ -2446,6 +2469,9 @@ class Flow:
                     query, args[:1], {}, None if first.table is not None else "id"
                 )
             self.columns(query.model, first)
+        chosen = [v.table["select"] for v in args if v.table and "select" in v.table]
+        if query.kind == READ and chosen and chosen[0].table:
+            self.lists(query, " ".join(filter(None, chosen[0].table)))
         if query.kind == CREATE:
             query.own = any(USER in everything(value) for value in args[:1])
         self.callbacks(Value(query=query), args, node)
@@ -2574,16 +2600,18 @@ class Flow:
         self.callbacks(value, [*args, *named.values()], node)
         if query.kind:
             self.note(query)
+        if name == "select" and args and args[0].text:
+            self.lists(query, args[0].text[:MAX_LIST])
         return value
 
-    def callbacks(self, value, args, node):
+    def callbacks(self, value, args, node, looks=True):
         """notes.filter((note) => note.id === id): what is compared is looked for."""
         for given in args:
             if isinstance(given.made, Function):
                 self.hands_on(value)
                 row = Value(marks=frozenset((REC,)), kind="row")
                 found = self.enter(given, [row], {}, node, "")
-                if found.table is not None:
+                if found.table is not None and looks:
                     self.filter(value.query, [found], {})
 
 

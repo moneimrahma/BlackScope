@@ -2874,4 +2874,80 @@ app.get("/invoices/:id", requireAuth, async (req, res) => {
   const row = req.query.draft ? null : await prisma.invoice.findUnique({ where: { id: req.params.id } });
   res.json(row);
 });
+##### js a profile is private with a phone number, and not with a name|S? S? S?
+=== server.js
+const app = require("express")();
+const pg = require("pg");
+const db = new pg.Pool();
+const signedIn = (req, res, next) => (req.session.userId ? next() : res.status(401).end());
+app.get("/invoices", signedIn, async (req, res) => {
+  const { rows } = await db.query("SELECT id, total FROM invoices WHERE user_id = $1", [req.session.userId]);
+  res.json(rows);
+});
+app.get("/profiles/:id", async (req, res) => {
+  const { rows } = await db.query("SELECT name, phone FROM profiles WHERE id = $1", [req.params.id]);
+  res.json(rows[0]);
+});
+app.get("/cards/:id", async (req, res) => {
+  const { rows } = await db.query("SELECT name, picture FROM profiles WHERE id = $1", [req.params.id]);
+  res.json(rows[0]);
+});
+app.get("/helpers/:id", async (req, res) => {
+  const { rows } = await db.query("SELECT * FROM helpers WHERE id = $1", [req.params.id]);
+  const answer = await ask(rows[0].api_key, req.query.text);
+  res.json(answer);
+});
+app.get("/shops/:id", async (req, res) => {
+  const { rows } = await db.query("SELECT name, phone, address FROM shops WHERE id = $1", [req.params.id]);
+  res.json(rows[0]);
+});
+app.get("/members", async (req, res) => {
+  const { rows } = await db.query("SELECT name, email FROM members");
+  res.json(rows.map((row) => ({ name: row.name, email: row.email })));
+});
+##### py what the fields of a member hold|S?
+=== app.py
+from flask import Flask, jsonify
+from flask_login import current_user, login_required
+from models import Invoice, Member, Profile
+app = Flask(__name__)
+@app.get("/invoices")
+@login_required
+def mine():
+    return jsonify([i.id for i in Invoice.query.filter_by(user_id=current_user.id)])
+@app.get("/members/<int:key>")
+def member(key):
+    return jsonify(Member.query.get_or_404(key).as_dict())
+@app.get("/profiles/<int:key>")
+def profile(key):
+    return jsonify(Profile.query.get_or_404(key).as_dict())
+=== models.py
+from flask_sqlalchemy import SQLAlchemy
+db = SQLAlchemy()
+class Invoice(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"))
+class Member(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    birth_date = db.Column(db.Date)
+class Profile(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    picture = db.Column(db.String)
+##### ts a Supabase client with the service key reads a phone number|S?
+=== app/api/profile/route.ts
+import { createClient } from "@supabase/supabase-js";
+const admin = createClient(process.env.URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
+export async function GET(request: Request) {
+  const id = new URL(request.url).searchParams.get("id");
+  const { data } = await admin.from("profiles").select("full_name, phone").eq("user_id", id).single();
+  return Response.json(data);
+}
+=== app/api/invoices/route.ts
+import { getServerSession } from "next-auth";
+import { prisma } from "@/lib/prisma";
+export async function GET() {
+  const session = await getServerSession();
+  if (!session) return new Response("", { status: 401 });
+  return Response.json(await prisma.invoice.findMany({ where: { userId: session.user.id } }));
+}
 """

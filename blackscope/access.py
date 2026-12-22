@@ -117,6 +117,7 @@ class Operation:
     shown: bool = False
     idle: bool = False  # it is only looked whether the record is there
     joined: bool = False  # a new record points to it, and nobody gets to see it
+    holds: frozenset = frozenset()  # CONTACT, SECRET: what is in the fields it reads
 
 
 @dataclass(slots=True)
@@ -293,6 +294,27 @@ def _result(
     )
 
 
+CONTACT, SECRET = "contact", "secret"
+HELD = {
+    CONTACT: re.compile(
+        r"(?i)(?:\w*_)?(?:phone|mobile|e_?mail|address|street|birth_?da(?:te|y)|date_?of_?birth|"
+        r"dob|ssn|social_?security|passport|iban)(?:_?(?:number|no|line_?\d|address|\d))?"
+    ),
+    SECRET: re.compile(
+        r"(?i)\w*(?:access|refresh|auth|api|bot|bearer)_?(?:token|key)|"
+        r"(?:\w*_)?(?:secret|password)(?:_?(?:key|hash))?"
+    ),
+}
+
+
+def held(names):
+    """What fields with these names tell about a person, or give access to."""
+    names = {name[:80] for name in names if name}
+    return frozenset(
+        word for word, known in HELD.items() if any(map(known.fullmatch, names))
+    )
+
+
 REACHED = "Can this be reached in the running app? Nothing in the code shows it."
 UNREAD = "Is there a check in the code behind this route that the scan did not follow?"
 MANY = 12  # routes from which on a project should show who owns what
@@ -316,10 +338,16 @@ def _worth(facts, operation, level, asked, most):
     asked: another route wants to know who it is before it touches the same records.
     most: so do most of the routes beside this one.
     """
-    clear = private(operation.model) == 2
+    named = private(operation.model)
+    # A profile can be there for everybody, but not with a phone number.
+    telling = CONTACT in operation.holds and named > 0
+    telling = telling or SECRET in operation.holds and operation.by_request
+    clear = named == 2 or telling
     own = clear or bool(PERSONAL.intersection(operation.model.split("_")))
     if operation.kind == READ:
-        if operation.shown or operation.by_name or facts.handed or not level:
+        if operation.shown or operation.by_name or not (level or telling):
+            return False
+        if facts.handed and not telling:
             return False
         # A page is often behind a check that stands elsewhere.
         if clear:
@@ -360,9 +388,8 @@ def _sign_in(facts, owned, has_sign_in, near, guarded):
         if operation.kind == READ:
             # An author is no reason to hide what was written.
             level = private(operation.model)
-            if not level and (
-                level_open(operation.model) or not private(operation.model, owned)
-            ):
+            open_ = level_open(operation.model) or not private(operation.model, owned)
+            if not level and open_ and SECRET not in operation.holds:
                 continue
             # Whoever knows several ids that belong together was given them, as in a link.
             sure = level == 2 and not operation.by_name and not facts.matched

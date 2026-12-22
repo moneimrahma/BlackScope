@@ -27,6 +27,7 @@ from .access import (
     Facts,
     Operation,
     Place,
+    held,
     judge,
     model,
     single,
@@ -160,6 +161,7 @@ MADE = re.compile(
 OWNED = re.compile(
     rb"(?im)^[ \t]*[\"`]?(user|owner|author|creator|created_?by|account|customer|member|tenant|org|organi[sz]ation|workspace|team|patient)_?(?:id)?[\"`]?(?:\s|$)"
 )
+FIELD_NAME = re.compile(rb"(?m)^[ \t]*[\"`]?([A-Za-z_]\w*)")
 DIRECT = frozenset("user owner author creator created_by createdby".split())
 PASSWORD = re.compile(rb"(?i)password|passwd|last_?login|email_?verified")
 PERSON = re.compile(rb"AbstractUser|AbstractBaseUser|UserMixin|UserTable")
@@ -296,7 +298,8 @@ def tables(content):
 
 
 def owners(found):
-    """(name, words for an owner, whether it is a person who signs in) for each table."""
+    """(name, words for an owner, whether it is a person who signs in, what its fields
+    hold) for each table."""
     result = []
     for name, body in found:
         body = body.replace(b",", b"\n")
@@ -306,7 +309,8 @@ def owners(found):
         }
         person = bool(PASSWORD.search(body))
         spelled = model(name.decode("ascii", "replace"))
-        result.append((spelled, tuple(sorted(words)), person))
+        fields = held(n.decode("ascii", "replace") for n in FIELD_NAME.findall(body))
+        result.append((spelled, tuple(sorted(words)), person, fields))
     return tuple(result)
 
 
@@ -369,7 +373,11 @@ class App:
         self.sources, self.locate = sources, locate
         self.units = {}
         self.flow = Flow(self)
-        listed = [table for source in sources.values() for table in source.owned]
+        tables = [table for source in sources.values() for table in source.owned]
+        listed = [table[:3] for table in tables]
+        self.fields = {}
+        for name, _, _, fields in tables:
+            self.fields[name] = self.fields.get(name, frozenset()) | fields
         mine, self.others = belongs(listed)
         self.flow.owned |= mine
         self.entries = []
@@ -2471,6 +2479,10 @@ class App:
                 operation.joined = query.place not in seen.given and (
                     query.place in seen.joined
                 )
+                names = {name for place, name in seen.held if place == query.place}
+                operation.holds = held(names)
+                if query.kind == READ and "" not in names:
+                    operation.holds |= self.fields.get(query.model, frozenset())
                 noted.append((query, operation))
                 facts.operations.append(operation)
                 if query.marks & {USER, CRED}:
