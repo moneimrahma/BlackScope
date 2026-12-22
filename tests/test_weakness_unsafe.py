@@ -395,6 +395,10 @@ class Secrets(Case):
         for test in ("insecure", "verify_ssl == False", "skip_verify", "not verify"):
             self.silent(text.format(test), "a.py")
 
+        text = "f(env.isProduction && !{} ? {{ rejectUnauthorized: false }} : false);"
+        self.one(text.format("isSSLDisabled"), "tls.certificate-check")
+        self.silent(text.format("disableSslVerification"))
+
     def test_calls_in_remarks_of_go(self):
         key = 'package a\n\nvar key = []byte("secret")\n'
         for use in (

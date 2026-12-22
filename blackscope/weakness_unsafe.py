@@ -165,9 +165,13 @@ BUILD_FILE = re.compile(
 UNCHECKED = frozenset(
     "insecure unverified unsafe untrusted no non noverify verifying".split()
 )
-# These words next to that of a certificate name an option that says what it does.
+# These words next to that of a certificate name an option that says what it does. One
+# that switches encryption off altogether, such as SSL_DISABLED, is about something else.
 OPTED = frozenset(
-    "bypass skip ignore no not non disable disabled strict unsafe check verify validate".split()
+    "bypass skip ignore strict unsafe check verify validate verification validation".split()
+)
+NOT_VERIFIED = frozenset(
+    "bypass skip ignore strict no not non disable disabled unsafe".split()
 )
 CERTIFICATES = frozenset("ssl tls cert certs certificate certificates".split())
 # A function that only looks at how a server answers.
@@ -819,7 +823,7 @@ class Look:
                 or found & CERTIFICATES
                 and found & OPTED
                 or "verify" in found
-                and found & OPTED - {"verify", "validate", "check"}
+                and found & NOT_VERIFIED
             ):
                 return True
         return False
