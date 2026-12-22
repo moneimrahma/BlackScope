@@ -92,12 +92,14 @@ WEAK = frozenset(
     "hunter2 password passwd pass secret postgres root admin user guest test port token none null true "
     "false mysql redis mongo mongodb default pwd username db".split()
 )
+# A sentence about addresses, such as https://name:api-token@host.
+SPOKEN = re.compile(r"(?i)pass|token|secret|user|e-?mail|key")
 LOCAL = re.compile(
     r"(?i)localhost|127\.[0-9.]+|0\.0\.0\.0|\[?::1\]?|host\.docker\.internal|"
     r"(?:.*\.)?(?:example|test|invalid|local|localhost)|(?:.*\.)?example\.(?:com|org|net)"
 )
 # The usual first choice, which is mostly a default that a person replaces.
-COMMON = re.compile(r"(?i)pass(?:word|w0rd)?[0-9]{0,6}[!.@#$*]{0,3}")
+COMMON = re.compile(r"(?i).*(?:pass|pswd|pwd|admin|user|demo|agent).*")
 # What the last words of a name say about its value.
 LOGIN = {("password",), ("passwd",), ("pwd",), ("passphrase",), ("passcode",)}
 KEYS = {
@@ -123,7 +125,7 @@ ENDINGS = frozenset(
     "default fallback hmac value dev prod production local str string text raw plain".split()
 )
 OPEN = frozenset(
-    "website public publishable anon anonymous csrf xsrf site pub challenge version page "
+    "website public publishable anon anonymous csrf xsrf site pub challenge placeholder dummy mock fake version page "
     "cursor redacted masked blank".split()
 )
 # rootPasswordSecretKey: the name of a field in a secret that is kept elsewhere.
@@ -135,6 +137,11 @@ SERVER_ONLY = frozenset(
 BROWSER = re.compile(
     r"(?:NEXT_PUBLIC|VITE|REACT_APP|EXPO_PUBLIC|NUXT_PUBLIC|GATSBY|PUBLIC|VUE_APP)_"
     r"([A-Z0-9_]{2,100})"
+)
+
+# A build tool puts these into the browser. exposed knows which of them are secrets.
+BUILT_IN = re.compile(
+    r"(?:[A-Z]{2,4}_)?(?:REACT_APP|NEXT_PUBLIC|EXPO_PUBLIC|NUXT_PUBLIC|VITE)_"
 )
 
 
@@ -179,6 +186,8 @@ def real(text, kind):
         or re.match(r"[a-z][a-z0-9+.-]*://|[./~@#$]", text)
     ):
         return False
+    if re.fullmatch(r"[A-Z0-9]+(?:_[A-Z0-9]+)+", text):
+        return False  # The name of a setting.
     if KNOWN.match(text):
         return False  # formats says more about it.
     digits, letters = re.search("[0-9]", text), re.search("[A-Za-z]", text)
@@ -189,6 +198,8 @@ def real(text, kind):
             return False
         if re.fullmatch(r"[a-z]+(?:[_.-][a-z0-9]+)*|[A-Za-z]+", text):
             return False
+        if re.fullmatch(r"[A-Za-z]+[?!.:]+|\w+(?:[.|:]\w+)+.*", text):
+            return False  # A question to a person, a path of names or a rule.
         return bool(letters and (digits or re.search(r"[!@#$%^&*?]", text)))
     if re.search(r"[\[\](){}\\|<>]", text):
         return False
@@ -197,6 +208,18 @@ def real(text, kind):
     if re.fullmatch(r"[A-Za-z]+[0-9]{0,2}(?:[-_.:/][A-Za-z]+[0-9]{0,2})*", text):
         return False
     return entropy(text) > 3
+
+
+def drawn(text):
+    """Whether a value looks drawn by a machine. Names and words do not."""
+    parts = re.split(r"[^A-Za-z0-9]+", text)
+    words = sum(len(w) for p in parts for w in re.findall(r"[A-Z]?[a-z]{4,}", p))
+    return len(text) >= 16 and entropy(text) > 3.2 and words < len(text) / 3
+
+
+def sure(text, kind):
+    """Whether the value alone shows a secret in use. Otherwise a person must look."""
+    return drawn(text) if kind != "login" else not COMMON.fullmatch(text)
 
 
 def payload(token):
@@ -260,7 +283,7 @@ def _line(line):
             and "[" not in host
         ):
             continue
-        if password.startswith("$"):
+        if password.startswith("$") or SPOKEN.search(password):
             continue
         if not sample(password) and len(password) > 3 and password != match["user"]:
             yield match.start(), "address-with-password", True
@@ -300,6 +323,7 @@ READ_ELSEWHERE = (
 SAMPLE_FILE = re.compile(
     r"(?i)(?:.*/)?[^/]*(?:example|sample|template|swagger|openapi|postman|\.dist|\.defaults?|schema|\.lock|\block\b)[^/]*"
     r"|.*\.(?:md|mdx|rst|txt|adoc|html?(?:\.\w+)?|css|scss|less|svg|csv|tsv|po|pot|map|snap|ipynb)"
+    r"|(?:.*/)?(?:package|composer|tsconfig|bower|manifest)\.json"
     r"|(?:.*/)?(?:locales?|i18n|lang|translations?|docs?|examples?|samples?)/.*"
 )
 PLAIN = re.compile(
@@ -319,7 +343,7 @@ BARE = re.compile(
 )
 COMMENT = re.compile(r"\s*(?:#|//|\*|/\*|<!--|--|;)")
 READS = re.compile(
-    r"\$[({A-Za-z]|[$#%]\{|\{\{|!(?:Ref|Sub|vault|secret)|^(?:ENC|arn:|vault:|op://|ssm:)"
+    r"\$[$({A-Za-z]|[$#%]\{|\{\{|!(?:Ref|Sub|vault|secret)|^(?:ENC|arn:|vault:|op://|ssm:)"
 )
 
 
@@ -348,10 +372,10 @@ def pairs(path, text):
 
 def _named(name, value):
     kind = meaning(name)
-    if kind is None or READS.search(value):
+    if kind is None or READS.search(value) or BUILT_IN.match(name):
         return None
     if real(value, "login" if kind == "login" else "key"):
-        return not COMMON.fullmatch(value)
+        return sure(value, kind)
     if kind == "signing" and len(value) > 11 and not re.search(r"\s", value):
         if (
             re.search("[-_][^-_]+[-_]", value)

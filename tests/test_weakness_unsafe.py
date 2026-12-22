@@ -25,6 +25,9 @@ VALUES = {
     "AWS": AWS,
     "SAMPLE": "your-password" + "-here",
     "LOGIN": "amy@" + "shop-host.net",
+    "PATH": "e2e.random" + "Password",
+    "RANGE": "work:" + "^0.7.18a",
+    "SETTING": "SHOP_GRANT" + "_TOKEN_2",
     "FIELD": "current-" + "password",
 }
 STRIPE = "sk_" + "live_" + "4fQ9sVb2Lk8Rz1Xw7Tn3"
@@ -122,6 +125,18 @@ class Secrets(Case):
             ("tokenFixtures.ts", 'const token = "@RANDOM@";'),
             ("values.yaml", "rootPasswordSecretKey: store-root-password"),
             ("a.py", 'class Q(BaseSettings):\n    include_secret: str = "false"'),
+            (
+                "package.json",
+                '{"dependencies": {"@shop/server-token": "@RANGE@"}}',
+            ),
+            ("Rule.php", "$x = ['password' => 'required|string|min:8'];"),
+            ("app.ts", 'const o = { forgotPassword: "Forgot?" };'),
+            ("app.ts", 'const o = { RANDOM_PASSWORD: "@PATH@" };'),
+            ("start.sh", 'PASSWORD="shop-$$"'),
+            ("app.ts", 'const ENV_GRANT_TOKEN = "@SETTING@";'),
+            ("app.ts", 'const PLACEHOLDER_TOKEN = "@RANDOM@";'),
+            (".env.production", 'REACT_APP_MAPS_API_KEY="@RANDOM@"'),
+            ("de.json", '{"hint": "https://name:api-token@tracker.shop-host.net/"}'),
             ("app.ts", 'const APPS_CHALLENGE_TOKEN = "@RANDOM@";'),
             (
                 "app.ts",
@@ -135,6 +150,16 @@ class Secrets(Case):
         self.one('const o = { password: "Password12!" };', "secret.value", "check")
         self.one("password: Password12!", "secret.value", "check", "a.yml")
 
+    def test_a_value_that_nobody_drew_is_a_question(self):
+        for path, text in (
+            ("app.ts", 'const apiKey = "shop-main-store-key-v2x9";'),
+            ("app.yml", "token: shop-main-store-key-v2x9"),
+            ("app.ts", 'const password = "Admin#2024";'),
+            (".env.agent", "PASSWORD=@PASSWORD@"),
+        ):
+            with self.subTest(text=text):
+                self.one(text, "secret.value", "check", path)
+
     def test_a_list_of_samples_is_one_question(self):
         rows = "".join(
             f'  {{ code: {i}, secret: "{RANDOM[i:]}" }},\n' for i in range(1, 5)
@@ -142,9 +167,7 @@ class Secrets(Case):
         self.one(f"const orders = [\n{rows}];", "secret.value", "check", line=2)
 
     def test_a_list_of_accounts_is_one_result(self):
-        rows = "".join(
-            f'    "u{i}": {{"password": "{PASSWORD}{i}"}},\n' for i in range(4)
-        )
+        rows = "".join(f'    "u{i}": {{"password": "@PASSWORD@"}},\n' for i in range(4))
         self.one(f"USERS = {{\n{rows}}}", "secret.value", path="a.py", line=2)
 
     def test_formats(self):
@@ -313,6 +336,8 @@ class Settings(Case):
         both = "import ssl\nc.check_hostname = False\nc.verify_mode = ssl.CERT_NONE"
         self.one(both, "tls.certificate-check", path="a.py", line=2)
 
+        self.silent("use(authenticationMiddleware({ rejectUnauthorized: false }));")
+
     def test_a_password_over_plain_http(self):
         call = 'fetch("http://{}/login", {{ headers: {{ Authorization: t }} }});'
         self.one(call.format("api.shop-host.net"), "http.credentials")
@@ -384,6 +409,11 @@ class Settings(Case):
             "cors({ origin: (o, done) => done(null, true), credentials: true });",
             "cors.any-origin",
         )
+        self.one(
+            "const c = on ? { origin: true, credentials: true } : null;",
+            "cors.any-origin",
+            "check",
+        )
         self.one('cors({ origin: "*", credentials: true });', "cors.star", "check")
         self.one(
             'app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True)',
@@ -434,6 +464,7 @@ class Settings(Case):
         self.one(flask + main.format("debug=True"), "debug", "check", "a.py")
         host = 'debug=True, host="0.0.0.0"'
         self.one(flask + main.format(host), "debug", path="a.py")
+        self.silent(flask + 'app.run(debug=True, host="127.0.0.1")', "a.py")
         self.silent(flask + 'app.run(debug=os.getenv("DEBUG") == "1")', "a.py")
 
     def test_django(self):

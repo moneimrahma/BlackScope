@@ -54,6 +54,7 @@ MAX_FOLLOWED = 12
 EVERYWHERE = ("0.0.0.0", "::")  # noqa: S104
 STAR = "Browsers refuse this combination. Does a library send the visitor's own origin back instead?"
 OPTIONAL = "Is this choice off by default, and which servers get it?"
+OPTIONAL_ORIGIN = "Who chooses this setting, and is it off by default?"
 SHOWN = "Does this code also run for real, or is it only a sample?"
 LIVE_SETTING = "Is the setting always there when the program runs for real?"
 SAMPLE = "Is this value used, or is it only a sample?"
@@ -104,17 +105,20 @@ DEVELOPMENT_FILE = re.compile(
 )
 # A description of an interface, full of examples.
 INTERFACE = re.compile(r"[\s{]*(?:#[^\n]*\n\s*)*[\"']?(?:openapi|swagger)[\"']?\s*:")
-DEVELOPMENT_ENV = re.compile(r"(?i)(?:.*/)?\.env\.(?:dev|development|local|test|ci)")
+# Every .env.name but those of a server that runs for real.
+DEVELOPMENT_ENV = re.compile(
+    r"(?i)(?:.*/)?\.env\.(?!prod|production|live|staging|sandbox)[^/]*"
+)
 DEVELOPMENT_FOLDER = re.compile(r"(?i)(?:^|/)(?:dev|development|local)/")
 TEST_FILE = re.compile(
-    r"(?i)(?:^|.*/)(?:(?:[a-z0-9]+[-_])*tests?|__\w+__|testing|testing[-_]support|factories|[\w-]*fixtures?(?:__)?|integration|[\w-]*test[-_]?utils?|__tests__|__mocks__|spec|specs|testdata|fixtures|e2e|"
-    r"cypress|playwright)/.*|(?:.*/)?(?:test_[^/]*|[^/]*_test\.py|tests?\.py|(?-i:test[A-Z])\w*\.[cm]?[jt]sx?|conftest\.py|"
+    r"(?i)(?:^|.*/)(?:(?:[a-z0-9]+[-_])*tests?|__\w+__|testing|testing[-_]support|factories|[\w-]*fixtures?(?:__)?|integration|[\w-]*test[-_]?utils?|__tests__|__mocks__|spec|specs|testdata|fixtures|(?:[a-z0-9]+[-_])*e2e(?:[-_][a-z0-9]+)*|"
+    r"cypress|playwright)/.*|(?:.*/)?(?:test[-_][^/]*|[^/]*_test\.py|tests?\.py|(?-i:test[A-Z])\w*\.[cm]?[jt]sx?|conftest\.py|"
     r"[^/]*[.-][a-z]{0,10}(?:test|spec|stories|mock)\.[cm]?[jt]sx?|[\w-]*test[-_]utils?\.[^/]*|[\w.-]*fixtures?\.[^/]*|"
     r"(?:vitest|jest|playwright|cypress)(?:[._-]?setup)?\.[^/]*)"
 )
 # Code that shows how something works, or fills an empty database.
 SHOWN_FILE = re.compile(
-    r"(?i)(?:^|.*/)(?:[\w-]*examples?|samples?|demos?|docs?|tutorials?|seeds?|seeders?)/.*"
+    r"(?i)(?:^|.*/)(?:[\w-]*examples?|samples?|demos?|docs?|tutorials?|seeds?|seeders?|playgrounds?)/.*"
     r"|(?:.*/)?[^/]*(?:seed|populate|example|sample|placeholders|swagger|openapi|postman)[^/]*|.*\.mdx?"
 )
 # A tool that a person starts, which has its own copy of a key for local use.
@@ -122,13 +126,15 @@ BUILD_FILE = re.compile(
     r"(?i)(?:.*/)?[^/]*(?:webpack|rollup|esbuild|codegen|gulpfile|gruntfile|vite\.config)[^/]*"
 )
 # A setting whose name says that it loosens a check.
+PEOPLE = frozenset("authentication authenticate permission middleware".split())
 TRACES = re.compile(r"(?i)stack_?trace|traceback|debug")
 LOOSENS = frozenset(
-    "insecure unauthorized bypass skip ignore allow untrusted signed verify strict".split()
+    "insecure unauthorized bypass skip ignore allow untrusted signed verify strict "
+    "validation validate loopback localhost local".split()
 )
 SHOWS = frozenset("sample samples example examples preview mock dummy fixture".split())
 ANSWERS = re.compile(
-    r"(?i)(?:\w*(?:res|resp|response|reply)|rep|ctx|c|h|context|event|this|self)(?:$|[.(])"
+    r"(?i)(?:\w*(?:res|resp|response|reply)|rep|ctx|c|h|context)(?:$|[.(])"
 )
 TOOL_FILE = re.compile(r"(?i)(?:.*/)?(?:scripts?|tools?)/.*")
 # Something in the pipeline is owned by the check of workflows.
@@ -227,7 +233,7 @@ class Look:
         self.inside = None  # the function that is looked at
         self.lines, self.accepted, self.sent = text.split("\n"), {}, {}
         self.around, self.guarded, self.main = [], False, False
-        self.loosened, self.held = False, {}
+        self.loosened, self.optional, self.held = False, False, {}
         self.collect()
 
     # Names
@@ -633,16 +639,17 @@ class Look:
         self.guarded, self.main, self.loosened = guarded, main, loosened
 
     def either(self, node):
-        guarded, loosened = self.guarded, self.loosened
+        guarded, loosened, optional = self.guarded, self.loosened, self.optional
         choice = isinstance(node, Choice)
         *first, last = (
             [node.test, Group(items=[node.yes, node.no])] if choice else node.items
         )
         self.guarded = guarded or self.live(first)
+        self.optional = optional or choice
         self.loosened = loosened or self.loosens(first)
         for item in (*first, last):
             self.visit(item)
-        self.guarded, self.loosened = guarded, loosened
+        self.guarded, self.loosened, self.optional = guarded, loosened, optional
 
     def decorated(self, node):
         for mark in node.decorators:
@@ -697,10 +704,10 @@ class Look:
             )
         elif secrets.real(text, kind if kind == "login" else "key"):
             self.held.setdefault(name, set()).add(line)
-            if secrets.COMMON.fullmatch(text):
-                self.add("secret-value", value, CHECK, SAMPLE)
-            else:
+            if secrets.sure(text, kind):
                 self.add("secret-value", value, FOUND)
+            else:
+                self.add("secret-value", value, CHECK, SAMPLE)
         elif kind == "signing" and len(text) > 7 and not re.search(r"\s", text):
             if (
                 re.search(r"[-_0-9]", text)
@@ -737,7 +744,10 @@ class Look:
                 if kind and secrets.real(
                     other.value, "login" if kind == "login" else "key"
                 ):
-                    self.add("secret-value", other, FOUND)
+                    if secrets.sure(other.value, kind):
+                        self.add("secret-value", other, FOUND)
+                    else:
+                        self.add("secret-value", other, CHECK, SAMPLE)
 
     def signer(self, value, node):
         """A key that signs or encrypts. Any fixed text is a weakness here."""
@@ -965,7 +975,10 @@ class Look:
             return
         if self.guarded or self.test:
             return
-        if value.get("host") in EVERYWHERE:
+        host = value.get("host")
+        if host not in EVERYWHERE and secrets.LOCAL.fullmatch(str(host)):
+            return
+        if host in EVERYWHERE:
             self.add(
                 "debug-on",
                 node.named["debug"],
@@ -1001,7 +1014,10 @@ class Look:
             "sameSite": node.named.get("samesite")
             or (Const(value="lax") if lax else None),
         }
-        self.cookie(node, key, {k: v for k, v in rows.items() if v is not None}, False)
+        rows = {k: v for k, v in rows.items() if v is not None}
+        # A manager of cookies may add its own settings.
+        base = name_of(getattr(node.func, "base", None)) or ""
+        self.cookie(node, key, rows, "cookie" in base.lower())
 
     def javascript_call(self, node, name, last):
         args = node.args
@@ -1126,7 +1142,9 @@ class Look:
 
     def options(self, node):
         rows, _ = self.rows(node)
-        self.unsafe_option(rows)
+        # authenticate({ rejectUnauthorized: false }) is about people.
+        if not self.around or not PEOPLE & set(secrets.words(self.around[-1])):
+            self.unsafe_option(rows)
         if "origin" in rows and self.fixed(rows.get("credentials")) is True:
             for option in self.possible(rows["origin"]):
                 value = option.value if isinstance(option, Const) else None
@@ -1135,7 +1153,15 @@ class Look:
                     or isinstance(option, Function)
                     and self.lets_all(option)
                 ):
-                    self.add("any-origin-with-credentials", rows["origin"])
+                    if self.optional:
+                        self.add(
+                            "any-origin-with-credentials",
+                            rows["origin"],
+                            CHECK,
+                            OPTIONAL_ORIGIN,
+                        )
+                    else:
+                        self.add("any-origin-with-credentials", rows["origin"])
                 elif value == "*":
                     self.add(
                         "star-with-credentials",
@@ -1655,7 +1681,11 @@ class Look:
             if tuple(found[-1:]) in DRAWN or tuple(found[-2:]) in DRAWN:
                 if self.once(("marker", name), lambda n=name: self.marker(n)):
                     return
-                if found == ["session", "id"] or found[-1] in ("salt", "nonce", "pin"):
+                if found[-2:] == ["session", "id"] or found[-1] in (
+                    "salt",
+                    "nonce",
+                    "pin",
+                ):
                     self.add(
                         "weak-random",
                         node,
@@ -1738,7 +1768,7 @@ class Look:
 
 
 STARTS_WITH = ("startsWith", "startswith")
-PEER = ("getPeerCertificate", "getPeerX509Certificate", "fingerprint256")
+PEER = ("getPeerCertificate", "getPeerX509Certificate", "fingerprint256", "authorized")
 WEB = {"http://", "https://"}
 
 
