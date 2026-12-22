@@ -1,147 +1,93 @@
 # BlackScope
 
-**You build it. I test it. You fix it.**
+BlackScope is a command-line tool that does two jobs, privately and offline:
 
-BlackScope helps founders and authorized reviewers turn security configuration
-observations into a private, evidence-linked action list. No source code,
-credentials, GPU or API key required.
+1. **Reviews a security configuration.** It takes the settings you or a permitted
+   check recorded, such as HTTPS, browser headers and cookies, and writes a private
+   report: what is missing, why it may matter, what to do first and what is unknown.
+2. **Manages findings that others prepared.** It imports results from a manual
+   review or a scanner, shows which ones name evidence, helps you merge
+   duplicates, and tracks each one until a second reviewer signs off the fix.
 
-| Mode | What it does |
+**BlackScope does not find vulnerabilities in applications.** It does not scan,
+crawl, attack, sign in or read source code. A missing setting in a report is a
+point to decide on, not a proven weakness.
+
+| It is for | It is not for |
 | --- | --- |
-| **Offline · default** | Evaluate typed operator observations or run a synthetic assessment. No network. |
-| **Rehearsal · local only** | Run a fictional application twice over isolated HTTPS, compare private reports and optionally simulate consent. No listener, DNS or public network. |
-| **HTTPS · opt-in** | With separate authorization, make one verified HTTPS GET to exactly `/` or `/.well-known/security.txt`. Observe TLS, certificate expiry, browser and cookie attributes or public contact and policy markers. |
-| **Experimental · advice** | Inert `review --mock`, manual `explain --provider exchange`, or [explicitly consented local selection](docs/prompt-injection-defenses.md#optional-local-selection) over a private Unix socket. No generated prose. |
-| **Unsupported** | Discovery, redirects, crawling, authenticated requests, active vulnerability tests, remote inference and automatic publication. |
+| Founders and small teams who want a short, honest list of what to look at | Anyone looking for a scanner or a penetration test |
+| Reviewers who have written permission and need to keep evidence, decisions and consent in order | Reviewing a system without its owner's permission |
+| Teams with scanner output or review notes that nobody has sorted yet | Proving that a product is secure or compliant |
 
-This is a [development candidate](CHANGELOG.md), tested with **isolated
-synthetic data**, not real organizations. [Workshop member tests](docs/rehearsal.md#member-conformance)
-check only the fictional app's behavior. Neither those tests nor the
-[benchmark](docs/benchmark.md) demonstrate vulnerability discovery.
-No LLM is bundled or verified.
+This is a [development version](CHANGELOG.md) without a published release. It has
+been tested with fictional data only, never on a real organization.
 
-## Try it
+## Try it in ten minutes
 
-Use Ubuntu 24.04 x86-64, Python 3.12 with `venv` and pip, system OpenSSL 3,
-and a private non-root account. From a
-reviewed checkout:
+You need Linux on x86-64 with Python 3.12 or newer, Git and OpenSSL. On a fresh
+Ubuntu, first run `sudo apt-get install git openssl python3-venv`.
 
 ```sh
-python3.12 -m venv .venv
-. .venv/bin/activate
-python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.txt
-python -m pip install --no-build-isolation --no-index .
-python -m pip check
-blackscope --help
+git clone https://github.com/moneimrahma/BlackScope.git
+cd BlackScope
+python3 scripts/install.py
+export PATH="$HOME/.local/bin:$PATH"
+blackscope doctor
+python3 scripts/demo.py
 ```
 
-Installation fetches the pinned build backend and linter. Keep private files
-outside the checkout. For offline preflight and verified wheel and source
-builds from a reviewed commit, see [Contributing](CONTRIBUTING.md).
+**Do not skip the `export` line.** Without it the terminal answers
+`blackscope: command not found`. Run it again in each new terminal, or log out and
+in once if your system adds `~/.local/bin` by itself, as Ubuntu does.
 
-### Run the isolated application
+The installer downloads one build tool and checks its hash. `doctor` checks that
+your computer has what BlackScope needs. The demo uses no network and only fictional
+data. It prints every command it runs, reviews a small web application before and
+after a fix, takes imported findings from first report to closure, and ends with the
+paths of the reports. Afterwards, `blackscope status` lists your records and what
+to do next with each.
 
-The following **synthetic only** exercise explicitly simulates permission for
-one local teaching draft. Omit `--approve-synthetic-outline` and the last
-`cat` to withhold it. Run in a private terminal:
+The [tutorial](docs/tutorial.md) explains what you saw, what to try next and how to
+clean up. To look before you install, open the example reports:
 
-```sh
-(
-  set -eu
-  umask 077
-  cd "$HOME"
-  comparison=$(blackscope rehearse --approve-synthetic-outline)
-  before=$(printf '%s' "$comparison" | python -c 'import json,sys; print(json.load(sys.stdin)["before"])')
-  after=$(printf '%s' "$comparison" | python -c 'import json,sys; print(json.load(sys.stdin)["after"])')
-  cat ".blackscope/$before/report.md" ".blackscope/$after/report.md"
-  blackscope compare "$before" "$after"
-  cat ".blackscope/$before/education.md"
-)
-```
+- Configuration review: [Markdown](examples/reports/configuration-review.md),
+  [JSON](examples/reports/configuration-review.json)
+- Imported findings: [Markdown](examples/reports/findings.md),
+  [JSON](examples/reports/findings.json), [SARIF](examples/reports/findings.sarif)
 
-Startup and shutdown are automatic. Expect five initial observations, zero
-in the hardened profile and four comparisons marked unknown. See
-[what was exercised](docs/rehearsal.md) and the
-[private pilot checklist](docs/pilot.md). No external assessment is authorized
-by these instructions.
+## What to expect
 
-### Run a synthetic assessment
+- **Permission comes first.** Every record starts with a permission that has an
+  owner, a purpose and an end date. When it ends or is withdrawn, use stops.
+- **People decide.** Claims such as "fixed" or "critical" from an imported file
+  never change a finding's state. BlackScope records the names and evidence
+  references people type. It does not verify either.
+- **Nothing is published or deleted for you.** Records stay in `~/.blackscope` as
+  plain files only your account can read. They are not encrypted.
+- **Offline unless you say otherwise.** One optional command,
+  [`collect`](docs/https.md), makes a single HTTPS request to one address, and only
+  with a separate permission. No AI model is included. An experimental option can
+  [ask a local one](docs/prompt-injection-defenses.md#optional-local-selection) to
+  choose between fixed explanations.
 
-```sh
-id=$(blackscope init --demo)
-blackscope validate "$id"
-blackscope assess "$id"
-blackscope review "$id"
-blackscope review "$id" --mock
-fingerprint=$(blackscope report "$id")
-folder="$HOME/.blackscope/$id"
-cat "$folder/report.md"
-```
+## Documentation
 
-The example has three **informational-severity observations**, all low confidence.
-For instance, `evidence.json#/controls/hsts` records `false`. The operator
-should confirm HTTPS coverage before increasing Strict Transport Security
-duration. This does **not** prove a vulnerability. The other two observations
-concern SameSite policy and a security contact.
-Use `blackscope explain "$id" --provider exchange --rule hsts` to inspect
-the minimal request locally. Nothing is sent. See the [exchange contract](docs/prompt-injection-defenses.md).
-For a second demo, [compare two synthetic snapshots](docs/assessment-workflow.md#compare-two-snapshots).
-
-Run `blackscope retention "$id"` privately to see the managed filenames and
-deletion deadline. **Nothing is automatically deleted.** Follow the
-[manual deletion procedure](docs/assessment-workflow.md#private-retention)
-for each sealed demo, rehearsal, offline or HTTPS ID. This is not secure erasure.
-
-### Simulate separate consent
-
-Read the report first. **Only for the built-in demo**, simulate notification,
-acknowledgment, closure and permission to share the HSTS observation:
-
-```sh
-blackscope approve "$id" --rule hsts --report-sha256 "$fingerprint" \
-  --founder-notified --acknowledged --remediation-confirmed --publication-approved
-cat "$folder/education.md"
-```
-
-This produces a **local draft**, not a public post. New demo and rehearsal
-receipts label consent and closure as simulated. For an operator or HTTPS review,
-never attest to a step that did not happen. Authorization to review is not
-permission to publish. Follow the [private workflow](docs/assessment-workflow.md).
-
-### Separately authorized HTTPS metadata
-
-The [collection guide](docs/https.md) explains the explicit authorization
-contract, one-attempt limit and network safeguards. Neither `--demo` nor
-`--authorization` can enable HTTPS. A failed attempt never falls back to HTTP,
-ignores certificate errors or follows a link. Use `blackscope revoke "$id"`
-to block further review and collection on a local assessment.
-
-## How it works
-
-| Stage | Boundary |
+| To | Read |
 | --- | --- |
-| Authorize | Check exact assets, exclusions, activity, time window and status. |
-| Assess | Validate an offline snapshot or collect narrowly scoped metadata. Discard response text and cookie values. |
-| Review | Bind per-assessment evidence to authorization and check hashes before reporting. |
-| Explain | Optionally select fixed advisory text without changing evidence or reports. |
-| Report | Generate private JSON and Markdown from a single set of observations. |
-| Disclose | Require separate human attestations for one observation and render only fixed educational copy. |
+| Install, upgrade, remove, or install without a network | [Install](docs/install.md) |
+| Learn the commands, exit codes and recovery | [Command line](docs/cli.md) |
+| Review your own configuration | [Assessment workflow](docs/assessment-workflow.md) |
+| Import and track findings | [Findings](docs/findings.md) |
+| Know what it cannot do | [Limitations](docs/limitations.md), [threat model](docs/threat-model.md) |
+| See how it is built and tested | [Architecture](docs/architecture.md), [benchmark](docs/benchmark.md), [audits](docs/audits.md) |
 
-Records stay under `~/.blackscope/<id>/`. HTTPS mode exposes the requested
-host to DNS and the ordinary request and source IP to the server. Keep your
-inputs and terminal private. Permissions are not
-encryption, hashes are not signatures, and missing controls remain unknown.
-Read [architecture](docs/architecture.md), [threat model](docs/threat-model.md),
-[prompt injection defenses](docs/prompt-injection-defenses.md) and
-[limitations](docs/limitations.md) before use.
+## Take part
 
-## Participate
-
-- **Founders:** use the public *Hacking Your Startup* interest form under
-  Issues → New issue. Share public information only. This is not authorization.
-- **Reviewers:** read [Responsible use](RESPONSIBLE_USE.md) and
-  [Security and disclosure](SECURITY.md). Keep findings private.
-- **Contributors:** with system OpenSSL 3, run `python -m unittest discover -s tests -v` and follow
-  [Contributing](CONTRIBUTING.md).
+- Found a security flaw in BlackScope? Follow [Security](SECURITY.md), not an issue.
+- Want to change something? Start with [Contributing](CONTRIBUTING.md).
+- Reviewing for someone else? Read [Responsible use](RESPONSIBLE_USE.md) and the
+  [pilot checklist](docs/pilot.md) first.
+- Run a startup and interested in a review? Use the public interest form under
+  **Issues**. Share public information only. It does not grant permission.
 
 [Apache License 2.0](LICENSE) · [Notice](NOTICE) · [Third-party inventory](THIRD_PARTY_LICENSES.md)

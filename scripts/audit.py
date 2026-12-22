@@ -20,6 +20,11 @@ SECRET = re.compile(
     rb"sk-[a-zA-Z0-9_-]{30,}|(?i:(?:password|api_key|token)['\"]?\s*[:=]\s*['\"][^'\"\n]{12,})"
 )
 DEMO_DIGEST = "8b0764a9da5fc5b3ccfd7377f7ba94d34114f0173ffec08dbf98ee10ab257a18"
+EXAMPLE_REPORTS = Path("examples/reports")
+EXAMPLE_IDS = {
+    b"00000000000000000000000000000001",
+    b"2c1ec1ad02fbb3021d3c6e5a25ba308a",
+}
 PRIVATE_FIELDS = (
     {"owner", "reference", "assets", "activities"},
     {"assessment_id", "authorization"},
@@ -50,6 +55,13 @@ def check_file(path, data):
         check(
             sha256(data).hexdigest() == DEMO_DIGEST,
             "Review changed demo authorization",
+        )
+        return
+    if path.parent == EXAMPLE_REPORTS and path.name != "README.md":
+        found = set(re.findall(rb"\b[0-9a-f]{32}\b", data))
+        check(
+            found and found <= EXAMPLE_IDS,
+            "Only reports written by scripts/examples.py belong here",
         )
         return
     check(

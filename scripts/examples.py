@@ -1,0 +1,126 @@
+"""Check the example reports in examples/reports, or write them again.
+
+Runs scripts/demo.py with the source in this checkout and an empty temporary home.
+Only the clock, the random IDs and the test certificate's end date are fixed, so
+the same code always writes the same files. Everything else is the normal command.
+"""
+
+import argparse
+import difflib
+import os
+import subprocess
+import sys
+import tempfile
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+
+ROOT = Path(__file__).resolve().parent.parent
+REPORTS = ROOT / "examples/reports"
+START = datetime(2026, 1, 5, 9, 0, tzinfo=UTC)
+LAUNCHER = """#!{python}
+import sys
+sys.path.insert(0, {root!r})
+from scripts.examples import command
+sys.exit(command({clock!r}))
+"""
+
+
+def command(clock):
+    """Run one blackscope command, one minute after the previous one."""
+    import ssl
+    import uuid
+
+    from blackscope import policy
+
+    clock = Path(clock)
+    ids = iter(range(1, 100))
+
+    def advance(_=None):
+        clock.write_text(str(int(clock.read_text()) + 1))
+
+    def now():
+        return START + timedelta(minutes=int(clock.read_text()))
+
+    advance()
+    policy.now = now
+    uuid.uuid4 = lambda: uuid.UUID(int=next(ids))
+    expiry = (START + timedelta(days=1)).timestamp()
+    ssl.cert_time_to_seconds = lambda _: expiry
+
+    from blackscope import cli, rehearsal
+
+    rehearsal.time = SimpleNamespace(monotonic=rehearsal.time.monotonic, sleep=advance)
+    return cli.main()
+
+
+def generate():
+    """Return the demo's output and the example files it leads to."""
+    with tempfile.TemporaryDirectory() as tmp:
+        home = Path(tmp).resolve()
+        clock = home / "clock"
+        clock.write_text("0")
+        launcher = home / "bin/blackscope"
+        launcher.parent.mkdir()
+        launcher.write_text(
+            LAUNCHER.format(python=sys.executable, root=str(ROOT), clock=str(clock))
+        )
+        launcher.chmod(0o700)
+        done = subprocess.run(
+            [sys.executable, str(ROOT / "scripts/demo.py")],
+            env={"HOME": str(home), "PATH": f"{launcher.parent}{os.pathsep}/usr/bin"},
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        if done.returncode:
+            raise SystemExit(done.stdout + "The demo failed.")
+        paths = [
+            Path(line.strip())
+            for line in done.stdout.splitlines()
+            if line.startswith(f"    {home}")
+        ]
+        review, _, *exports = paths
+        files = {
+            "configuration-review.md": review.read_bytes(),
+            "configuration-review.json": review.with_suffix(".json").read_bytes(),
+        }
+        files |= {path.name: path.read_bytes() for path in exports}
+        return done.stdout, files
+
+
+def differences(files):
+    lines = []
+    for name, data in sorted(files.items()):
+        path = REPORTS / name
+        saved = path.read_text().splitlines() if path.exists() else []
+        lines += difflib.unified_diff(
+            saved, data.decode().splitlines(), f"saved/{name}", f"now/{name}", "", "", 1
+        )
+    return lines
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--write", action="store_true", help="replace the examples")
+    args = parser.parse_args()
+    _, files = generate()
+    lines = differences(files)
+    if args.write:
+        REPORTS.mkdir(exist_ok=True)
+        for name, data in files.items():
+            (REPORTS / name).write_bytes(data)
+        print(f"Wrote {len(files)} files. Read the difference before you commit.")
+    elif lines:
+        print("\n".join(lines))
+        raise SystemExit(
+            "The examples are out of date. If the change is intended, run: "
+            "python scripts/examples.py --write"
+        )
+    else:
+        print(f"{len(files)} examples match.")
+
+
+if __name__ == "__main__":
+    main()

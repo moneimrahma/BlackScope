@@ -20,6 +20,30 @@ for its separate consent and response limits. Reporting and disclosure are share
    and mode 0600, even when supplying fictional inputs. The built-in demo
    takes no snapshot file.
 
+## Built-in example
+
+This needs no input files. The record is marked as synthetic:
+
+```sh
+id=$(blackscope init --demo)
+blackscope assess "$id"
+fingerprint=$(blackscope report "$id")
+cat "$HOME/.blackscope/$id/report.md"
+```
+
+It has three informational observations with low confidence. Read the report
+before the next step. **Only for this example**, simulate that the founder was
+told, answered, fixed the problem and agreed to share one lesson:
+
+```sh
+blackscope approve "$id" --rule hsts --report-sha256 "$fingerprint" \
+  --founder-notified --acknowledged --remediation-confirmed --publication-approved
+cat "$HOME/.blackscope/$id/education.md"
+```
+
+This writes a local draft and publishes nothing. In a real review, never confirm a
+step that did not happen. Permission to review is not permission to publish.
+
 ## Repeatable example with operator inputs
 
 The files in `examples/synthetic_demo/` are fictional. From the checkout:
@@ -130,7 +154,7 @@ private folder. `report` prints the SHA-256 of `report.json`. Retain that
 fingerprint privately. Reports are point-in-time records, not updated on approval.
 Notify the founder privately, record acknowledgment, independently check closure
 and obtain separate consent for one topic. Preserve those records outside
-BlackScope. Use the README approval command only with that rule and fingerprint.
+BlackScope. Use the [approval command](#built-in-example) only with that rule and fingerprint.
 `approval.json` records the operator's attestations; `education.md` contains
 generic teaching points, no account details. Recheck consent and context before
 manually sharing; stop on withdrawal. Nothing is uploaded.
