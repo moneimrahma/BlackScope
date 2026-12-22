@@ -1094,6 +1094,7 @@ class HeaderTests(unittest.TestCase):
             ("compose.yml", compose.replace(".", "worker") % "app", "check"),
             ("compose.yml", data.replace("postgres", "shop/a"), "check"),
             ("compose.yml", compose % "root", "found"),
+            ("e2e/compose.yml", compose.replace(".", "..") % "app", "found"),
             ("k8s/a.yaml", example, "found"),
             ("chart/a.yaml", "{{ if .a }}\n  runAsNonRoot: true\n{{ end }}", None),
             ("k8s/a.yaml", pod % "true", None),

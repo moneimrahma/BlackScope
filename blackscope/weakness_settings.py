@@ -16,7 +16,7 @@ from . import weakness_platforms as platforms
 from . import weakness_workflows as workflows
 from .weakness import CHECK, FOUND, MAX_STEPS, Step, Weakness
 from .weakness_settings_words import FACTS, KINDS, PLACES, REASONS
-from .weakness_spots import BROKEN, COMPLEX, Spot
+from .weakness_spots import BROKEN, COMPLEX, Spot, for_development
 from .weakness_yaml import read as read_yaml
 
 NAME = "settings"
@@ -338,8 +338,10 @@ QUIET = ("development-file",)
 def _root(facts):
     """Compare images that run as root with what other files say about the user."""
     images = {path: found for path, found in facts.items() if found.image}
-    everywhere = any(found.user for found in facts.values())
-    named = set().union(*(found.users for found in facts.values()))
+    # What tests and the own machine use does not protect the app that goes live.
+    live = [found for path, found in facts.items() if not for_development(path)]
+    everywhere = any(found.user for found in live)
+    named = set().union(*(found.users for found in live))
     for path, found in images.items():
         if everywhere or path in named:
             found.spots = [spot for spot in found.spots if spot.kind != ROOT]
