@@ -1031,6 +1031,120 @@ class Rulings(Case):
         entries, _, _ = scan(code)
         self.assertEqual([e["algorithm"] for e in entries], ["SHA-2"])
 
+    def test_objects_keep_their_own_fields(self):
+        two = "Plan old = new Plan(1024), now = new Plan(3072); "
+        make = 'KeyPairGenerator.getInstance("RSA").initialize(%s);'
+        plain = "int bits; Plan(int b) { bits = b; } int bits() { return bits; } "
+        base = "static class Base { int bits; Base(int b) { this.bits = b; } "
+        for members, body, size, bits in (
+            (f"class Plan {{ {plain} }}", two, "now.bits", 3072),
+            (f"class Plan {{ {plain} }}", two, "now.bits()", 3072),
+            (f"class Plan {{ {plain} }}", two, "old.bits()", 1024),
+            (f"class Plan {{ {plain} }}", two + "old.bits = 512;", "now.bits", 3072),
+            (
+                f"class Plan {{ {plain} void set(int n) {{ bits = n; }} }}",
+                two + "old.set(512); now.set(4096);",
+                "now.bits",
+                4096,
+            ),
+            # Either object is possible.
+            (
+                f"class Plan {{ {plain} }}",
+                "Plan now = b ? new Plan(1024) : new Plan(3072);",
+                "now.bits",
+                1024,
+            ),
+            (
+                f"class Plan {{ {plain} }} void use(Plan p) {{ {make % 'p.bits()'} }}",
+                two + "use(now);",
+                None,
+                3072,
+            ),
+            (
+                f"class Plan {{ {plain} }} void use(Plan p) {{ {make % 'p.bits()'} }}",
+                two + "use(now); use(old);",
+                None,
+                1024,
+            ),
+            (
+                f"class Plan {{ {plain} }} Plan of(int n) {{ return new Plan(n); }}",
+                "Plan old = of(1024), now = of(3072);",
+                "now.bits",
+                3072,
+            ),
+            ("record Plan(int bits) {}", two, "now.bits()", 3072),
+            (
+                "record Plan(int bits, String hash) "
+                '{ Plan(int bits) { this(bits, "SHA-384"); } }',
+                two,
+                "now.bits()",
+                3072,
+            ),
+            (
+                "class Plan { int bits; Plan() { this(1024); } "
+                "Plan(int b) { bits = b; } }",
+                "Plan old = new Plan(), now = new Plan(3072);",
+                "now.bits",
+                3072,
+            ),
+            # Two constructors with one argument each.
+            (
+                "class Plan { String name; int bits; Plan(String n) { name = n; } "
+                "Plan(int b) { if (b > 0) bits = b; else bits = 4096; } }",
+                two,
+                "now.bits",
+                3072,
+            ),
+            (
+                f"{base} int bits() {{ return bits; }} }} "
+                "static class Plan extends Base { Plan(int b) { super(b); } }",
+                two,
+                "now.bits()",
+                3072,
+            ),
+            (
+                "class Plan { int bits = 1024; }",
+                "Plan old = new Plan(), now = new Plan(); now.bits = 3072;",
+                "now.bits",
+                3072,
+            ),
+            (
+                f"class Plan {{ {plain} }} "
+                "Plan old = new Plan(1024), now = new Plan(3072);",
+                "",
+                "now.bits",
+                3072,
+            ),
+            (
+                "enum Plan { OLD(1024), NOW(3072); final int bits; "
+                "Plan(int b) { bits = b; } Plan(String s) { this(512); } }",
+                "",
+                "Plan.NOW.bits",
+                3072,
+            ),
+        ):
+            use = make % size if size else ""
+            code = (
+                f"import java.security.*;\nclass A {{\n{members}\n"
+                f"void f(boolean b) throws Exception {{ {body} {use} }}\n}}"
+            )
+            entries, _, problem = scan(code)
+            self.assertIsNone(problem, code)
+            self.assertEqual(
+                [e["parameters"] for e in entries], [{"key_bits": bits}], code
+            )
+
+    def test_constructor_with_any_number_of_arguments(self):
+        code = (
+            "import java.security.*;\nclass A {\n"
+            "class Plan { String[] names; Plan(String... n) { names = n; } }\n"
+            "void f() throws Exception {\n"
+            'Plan p = new Plan("SHA-384", "SHA-512");\n'
+            "MessageDigest.getInstance(p.names[0]);\n}\n}"
+        )
+        entries, _, _ = scan(code)
+        self.assertEqual([e["algorithm"] for e in entries], ["SHA-2"])
+
     def test_too_many_key_settings(self):
         start = 'var g = KeyPairGenerator.getInstance("RSA"); '
         for body, partial in (

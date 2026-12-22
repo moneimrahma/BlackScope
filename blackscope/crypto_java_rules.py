@@ -526,13 +526,13 @@ def initialize(asked):
 
 def _only_here(flow, thing):
     """Whether a variable of this function has the object, and no field."""
-    fields = flow.type.names if flow.type else {}
-    flow.steps += sum(map(len, (fields, *flow.scopes[flow.base :])))
-    return any(
-        thing in options(value)
-        for scope in flow.scopes[flow.base :]
-        for value in scope.values()
-    ) and not any(thing in options(value) for value in fields.values())
+    flow.steps += sum(map(len, flow.scopes))
+    here = [
+        any(thing in options(value) for value in scope.values())
+        for scope in flow.scopes
+    ]
+    outside = any(here[: flow.base]) or "kept" in thing.data
+    return any(here) and not outside
 
 
 def handed(owner):
@@ -2161,7 +2161,7 @@ RULES = Rules(
         "System": "java.lang.System",
     },
     own=("this",),
-    constructors=(),
+    constructors=("<init>(){count}",),
     implicit=True,
     assigns_outward=True,
 )

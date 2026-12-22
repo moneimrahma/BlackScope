@@ -240,6 +240,12 @@ class Tokens:
         return line, offset - self.lines[line - 1] + 1
 
 
+class Getter(Return):
+    """The only statement of a method that is called in this file: return a field."""
+
+    __slots__ = ()
+
+
 class Frame:
     """What one class declares, needed to tell its own methods from others."""
 
@@ -275,6 +281,7 @@ class Reader:
         self.broken, self.nested, self.cut = tokens.broken, False, False
         self.frames, self.classes = [], defaultdict(list)
         self.qualified, self.returns, self.called = [], [], set()
+        self.made = []
         self.method = None
         self.side, self.chosen = [], []
         self.enums, self.words = set(), frozenset(self.texts)
@@ -505,7 +512,7 @@ class Reader:
         """One member of a class, or whatever else stands there."""
         if self.accept(";", end):
             return []
-        modifiers = self.modifiers(end)
+        self.modifiers(end)
         if self.at >= end:
             return []
         if self.is_class(self.at):
@@ -530,11 +537,10 @@ class Reader:
                     self.texts[after], start, after, after + 1, end, frame
                 )
             self.at = after
-            final = "final" in modifiers or frame.kind == "interface"
-            return self.declarators(start, after, end, None if final else frame)
+            return self.declarators(start, after, end)
         return self.statement(end)
 
-    def declarators(self, start, after, end, keep=None):
+    def declarators(self, start, after, end):
         """name = value, name = value;"""
         found = []
         field = self.frames[-1] if self.method is None else None
@@ -552,10 +558,6 @@ class Reader:
                 value = self.typed(value, start, after)
             if field is not None:
                 field.fields.append(name.name)
-            if keep is not None and keep.node is not None:
-                # What methods store in the field is known only later on.
-                own = Attr(base=Name(name="this"), name=name.name)
-                value = Either(items=[value, own]) if value else own
             found.append(Assign(*self.place(after), name, value, True))
             if not self.accept(",", end):
                 break
@@ -662,12 +664,26 @@ class Reader:
             self.cut = True
             return [node]
         first = frame.first[previous]
+        if name == "<init>":
+            # Which one runs is not known here, so each is a path of the first.
+            if frame.overloads[previous] == 1:
+                first.body = [Branch(paths=[first.body], complete=True)]
+            self.other_maker(first, node)
+            return []
         call = Call(
             func=Name(name=node.name),
             args=[Name(name=parameter) for parameter, _ in first.parameters],
         )
         first.body.append(Return(value=call))
         return [node]
+
+    def other_maker(self, first, other):
+        given = [Name(name=name) for name, _ in first.parameters]
+        named = [
+            Assign(target=Name(name=name), value=value, declares=True)
+            for (name, _), value in zip(other.parameters, given, strict=False)
+        ]
+        first.body[0].paths.append([*named, *other.body])
 
     def class_(self, end):
         """A class, interface, enum, record or annotation type."""
@@ -695,6 +711,7 @@ class Reader:
             self.fail()
             self.at += 1
         node = Class(name.line, name.column, name.name, [])
+        node.bases = [Name(name=base) for base in frame.supers]
         if self.text() != "{" or self.at >= end:
             self.fail()
             return node
@@ -849,8 +866,11 @@ class Reader:
     def stored(self, maker, args):
         """Which field gets which argument, if the constructor only stores it."""
         places = {name: index for index, (name, _) in enumerate(maker.parameters)}
-        found = {}
-        for node in maker.body:
+        found, body = {}, maker.body
+        if len(body) == 1 and isinstance(body[0], Branch):
+            # The first of several constructors with as many parameters.
+            body = body[0].paths[0]
+        for node in body:
             if isinstance(node, Assign) and isinstance(node.value, Name):
                 field, index = self.field(node.target), places.get(node.value.name)
                 if field and index is not None:
@@ -859,9 +879,10 @@ class Reader:
 
     def finish(self):
         """Connect calls and classes once the whole file is known."""
-        known, varargs = {}, {}
+        known, varargs, fields = {}, {}, set()
         for frames in self.classes.values():
             for frame in frames:
+                fields.update(frame.fields)
                 known |= frame.methods
                 varargs |= frame.varargs
         if self.enums:
@@ -879,10 +900,18 @@ class Reader:
             else:
                 func = Either(items=[func, Name(name=full)])
             self.own_call(call, func, full)
+        for name, count, call in self.made:
+            for frame in self.classes[name]:
+                if full := frame.find("<init>", count):
+                    self.own_call(call, call.func, full)
+                    break
         for method, node in self.returns:
-            if method.name.partition("#")[0] in self.called and isinstance(
-                node.value, (Name, Attr, Either)
-            ):
+            if method.name.partition("#")[0] not in self.called:
+                continue
+            if method.body == [node] and self.field(node.value) in fields:
+                # The core follows this for each object, if it is a plain Return.
+                method.body = [Getter(value=node.value)]
+            elif isinstance(node.value, (Name, Attr, Either)):
                 node.value = Call(func=Name(name=QUIET), args=[node.value])
         self.count = 0
         for frames in [*self.classes.values()]:
@@ -1515,10 +1544,11 @@ class Reader:
         if text in ("this", "super"):
             self.at += 1
             if self.text() == "(" and self.at < end:
-                base = self.name(index, "this")
-                if text == "super" and self.frames[-1].supers:
-                    base = self.name(index, self.frames[-1].supers[0])
-                return self.called_with(index, Attr(base=base, name="<init>"), end)
+                frame, func = self.frames[-1], self.name(index, text)
+                call = Call(*self.place(index), func, self.arguments(end))
+                for name in [frame.name] if text == "this" else frame.supers[:1]:
+                    self.made.append((name, len(call.args), call))
+                return call
             return self.name(index, "this")
         if self.word(index) or text in PRIMITIVES:
             # A type with [] or <> before .class or ::new, not a value.
@@ -1601,16 +1631,15 @@ class Reader:
         if self.text() != "(":
             self.fail()
             return Other()
+        call = Call(*self.place(start), node, self.arguments(end))
         if last in self.declared:
-            func = Attr(base=node, name="<init>")
-            call = Either(items=[self.called_with(start, func, end), node])
-        else:
-            call = Call(*self.place(start), node, self.arguments(end))
+            self.made.append((last, len(call.args), call))
         if self.text() == "{" and self.at < end:
             close = self.closing(self.at, end)
             inner = Class(*self.place(self.at), None, [])
             frame = Frame(None)
             frame.supers = [last] if last in self.declared else []
+            inner.bases = [Name(name=base) for base in frame.supers]
             self.at += 1
             self.class_body(inner, frame, close)
             self.classes[None].append(frame)
