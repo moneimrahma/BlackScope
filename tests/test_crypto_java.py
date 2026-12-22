@@ -1145,6 +1145,23 @@ class Rulings(Case):
         entries, _, _ = scan(code)
         self.assertEqual([e["algorithm"] for e in entries], ["SHA-2"])
 
+    def test_growing_texts_come_to_an_end(self):
+        for body in (
+            'String a(String s) { while (b) { s = s + "_"; } return s; } '
+            "String b(String s) { return a(b(s)); }",
+            'void a(String s, String t) { a((s == null ? "" : s + ".") + t, t); }',
+            'void a(String s) { a(s + "    "); }',
+            "void a(int n) { a(n + 1); }",
+        ):
+            code = (
+                f"import java.security.*;\nclass A {{ {body}\n"
+                'void f() throws Exception { a(""); a(1); '
+                'MessageDigest.getInstance("SHA-" + "1"); } }'
+            )
+            entries, _, problem = scan(code)
+            self.assertIsNone(problem, body)
+            self.assertEqual([e["algorithm"] for e in entries], ["SHA-1"], body)
+
     def test_too_many_key_settings(self):
         start = 'var g = KeyPairGenerator.getInstance("RSA"); '
         for body, partial in (

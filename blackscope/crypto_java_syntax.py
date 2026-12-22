@@ -682,6 +682,7 @@ class Reader:
         named = [
             Assign(target=Name(name=name), value=value, declares=True)
             for (name, _), value in zip(other.parameters, given, strict=False)
+            if name != value.name
         ]
         first.body[0].paths.append([*named, *other.body])
 

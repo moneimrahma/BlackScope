@@ -13,6 +13,8 @@ class _Flow(Flow):
     def __init__(self, rules):
         super().__init__(rules)
         self.handlers[Getter] = self._getter
+        # Texts and numbers that a + has made, and the places that had a part in it.
+        self.made_at = {}
 
     def _getter(self, node):
         """Constants that this only passes on are reported where they are used."""

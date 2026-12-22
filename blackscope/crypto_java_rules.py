@@ -659,9 +659,35 @@ def _pieces(asked, value):
     return found
 
 
+def _again(asked, parts):
+    """Leave a gap for what this same place has had a part in, as in s = s + "_".
+
+    Without this a text or number grows for as long as anyone looks.
+    """
+    here, made_at = id(asked.node), asked.flow.made_at
+    kept = []
+    for i, part in enumerate(parts):
+        longer = any(p not in ("", 0) for o in parts[:i] + parts[i + 1 :] for p in o)
+        kept.append([GAP if longer and here in made_at.get(p, ()) else p for p in part])
+    return kept
+
+
+def _made(asked, parts, found):
+    """Remember the places where a text or number was put together."""
+    made_at = asked.flow.made_at
+    places = {id(asked.node)}
+    for piece in (piece for part in parts for piece in part):
+        if len(places) < MAX_CHOICES:
+            places |= made_at.get(piece, set())
+    for item in found:
+        known = made_at.setdefault(item, set())
+        if len(known) < MAX_CHOICES:
+            known |= places
+
+
 def _joined(asked, parts):
     """Every text that the parts can form together, in order."""
-    found = [""]
+    found, parts = [""], _again(asked, parts)
     for part in parts:
         found = [f"{old}{new}" for old in found for new in part]
         if len(found) > MAX_CHOICES:
@@ -669,6 +695,7 @@ def _joined(asked, parts):
             found[MAX_CHOICES:] = [GAP]
         if max(map(len, found)) > MAX_TEXT:
             return None
+    _made(asked, parts, found)
     # The place that passed a part to this function stays the place to report.
     value = merged(*[Lit(text, asked.passed) for text in found])
     return replace(value, picked=asked.picked) if isinstance(value, Many) else value
@@ -679,7 +706,11 @@ def _concat(asked):
     _taken(asked)
     parts = [_pieces(asked, value) for value in asked.args]
     if all(len(part) == 1 and type(part[0]) is int for part in parts):
-        return Lit(min(sum(part[0] for part in parts), 1 << 32))
+        if any(GAP in part for part in _again(asked, parts)):
+            return None
+        total = min(sum(part[0] for part in parts), 1 << 32)
+        _made(asked, parts, [total])
+        return Lit(total)
     if any(isinstance(text, str) and text != GAP for part in parts for text in part):
         return _joined(asked, parts)
     return None
