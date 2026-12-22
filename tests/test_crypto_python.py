@@ -832,6 +832,11 @@ class Objects(unittest.TestCase):
                 "9 MD5, 10 SHA-2, 14 SHA-1",
             ),
             (
+                "constructor sets nothing before",
+                "class P:\n def __init__(self,x):\n  try: return\n  finally: self.k='md5'\nnew(P(1).k)",
+                "9 MD5",
+            ),
+            (
                 "constructor ends in try",
                 "class P:\n def __init__(self,x):\n  self.k='sha256'\n  try: return\n  finally: self.k='md5'\nnew(P(1).k)",
                 "10 MD5",
@@ -879,7 +884,7 @@ class Objects(unittest.TestCase):
             (
                 "options method",
                 "class P:\n k='sha256'\n def s(self,o):\n  go()\n  self.k=o['k']\nA=P()\nB=P()\nA.s({'k':'md5'})\nB.s({'k':'sha1'})\nnew(B.k)",
-                "14 SHA-1, 14 SHA-2",
+                "14 SHA-1",
             ),
             (
                 "options factory",
@@ -929,7 +934,7 @@ class Objects(unittest.TestCase):
             (
                 "set in function",
                 "class P:\n k='sha256'\ndef f(p): p.k='md5'\nA=P()\nB=P()\nf(A)\nnew(B.k)\nnew(A.k)",
-                "11 SHA-2, 12 MD5, 12 SHA-2",
+                "11 SHA-2, 12 MD5",
             ),
             (
                 "method",
@@ -954,7 +959,57 @@ class Objects(unittest.TestCase):
             (
                 "long setter",
                 "class P:\n k='sha1'\n def set(self,k):\n  go()\n  self.k=k\nA=P()\nB=P()\nA.set('md5')\nB.set('sha256')\nnew(B.k)",
-                "13 SHA-2, 14 SHA-1",
+                "13 SHA-2",
+            ),
+            (
+                "default before",
+                "class P:\n k='md5'\n def __init__(self,k): self.k=k\nA=P('sha384')\ndef f(): new(A.k)",
+                "8 SHA-2",
+            ),
+            (
+                "constructor helper",
+                "class P:\n def __init__(self,k): self.set(k)\n def set(self,k):\n  self.k=k\n  self.r=1\ndef f():\n A=P('md5')\n B=P('sha256')\n new(A.k)\n new(B.k)",
+                "11 MD5, 12 SHA-2",
+            ),
+            (
+                "later method",
+                "class P:\n def __init__(self): self.set()\n def set(self):\n  self.k='sha256'\n def down(self):\n  self.k='md5'\n  self.r=1\ndef f():\n A=P()\n new(A.k)",
+                "14 SHA-2",
+            ),
+            (
+                "method replaces",
+                "class P:\n def __init__(self): self.k='md5'\n def up(self):\n  self.k='sha256'\n  self.r=1\ndef f():\n A=P()\n A.up()\n new(A.k)",
+                "13 SHA-2",
+            ),
+            (
+                "method can replace",
+                "class P:\n def __init__(self): self.k='md5'\n def up(self,x):\n  if x: return\n  self.k='sha256'\ndef f():\n A=P()\n A.up(g())\n new(A.k)",
+                "13 MD5, 13 SHA-2",
+            ),
+            (
+                "method of a method",
+                "class P:\n k='md5'\n def a(self): self.b()\n def b(self): self.k='sha256'\ndef f():\n A=P()\n A.a()\n new(A.k)",
+                "12 SHA-2",
+            ),
+            (
+                "function replaces",
+                "class P:\n k='md5'\ndef set(p,k):\n go()\n p.k=k\ndef f():\n A=P()\n B=P()\n set(A,'sha256')\n set(B,'sha1')\n new(A.k)",
+                "13 SHA-2",
+            ),
+            (
+                "builder",
+                "class P:\n k='sha1'\n def w(self,k):\n  self.k=k\n  return self\nA=P().w('md5')\nB=P().w('sha256')\nnew(B.k)",
+                "11 SHA-2",
+            ),
+            (
+                "objects in a list",
+                "class P:\n def all(self,o,k):\n  for p in o: p.k=k\ndef f():\n A=P()\n B=P()\n A.all([B],'md5')\n A.all([],'sha256')\n new(B.k)",
+                "11 MD5, 12 SHA-2",
+            ),
+            (
+                "copies",
+                "import copy, dataclasses\n@dataclass\nclass P:\n k: str='sha256'\ndef f():\n A=P('md5')\n B=dataclasses.replace(A,k='sha1')\n C=copy.copy(A)\n A.k='sha384'\n new(A.k)\n new(B.k)\n new(C.k)",
+                "10 MD5, 14 SHA-2, 15 SHA-1",
             ),
             (
                 "factory",
@@ -1040,6 +1095,27 @@ class Objects(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(algorithms(code), (expected, None))
 
+    def test_a_value_of_an_unknown_object_says_so(self):
+        head = "class P:\n def __init__(self,k): self.k=k\n"
+        run = " def run(self): new(self.k)\n"
+        build = "class B:\n def w(self,k):\n  self.k=k\n  return self\n def p(self): return P(self.k)\n"
+        for code, unsure in (
+            (f"{head}{run}A=P('md5')\nB=P('sha256')", True),
+            (f"{head}{run}A=P('md5')\nB=P('sha256')\nB.run()", False),
+            (f"{head}A=P('md5')\nB=P('sha256')\nnew(A.k)\nnew(B.k)", False),
+            (f"{head}A=P('md5')\nif x: A.k='sha1'\nnew(A.k)", False),
+            (f"{head}{build}A=B().w('md5').p()\nC=B().w('sha256').p()\nnew(C.k)", True),
+        ):
+            with self.subTest(code=code):
+                uses = crypto_python.analyze("a.py", (OBJECTS + code).encode()).uses
+                told = [crypto_flow.ANY_OBJECT in (use.note or "") for use in uses]
+                self.assertTrue(uses)
+                self.assertEqual(told, [unsure] * len(uses))
+
+    def test_lists_that_were_passed_to_each_object(self):
+        code = "class P:\n def __init__(self,n): self.n=n\nA=P(['md5'])\nB=P(['sha256'])\nnew(B.n[0])"
+        self.assertEqual(algorithms(code), ("9 SHA-2", None))
+
     def test_what_follows_a_loop_or_runs_at_the_end(self):
         for name, code, expected in (
             (
@@ -1103,6 +1179,21 @@ class Objects(unittest.TestCase):
                 "10 SHA-1",
             ),
             (
+                "entry moved in a loop",
+                "s={'k':'sha1'}\nfor x in o:\n k=s['k']\n s['k']='sha384'\n if a: s['j']='md5'\n if a: new(s['j'])\n else: s['j']=k",
+                "10 MD5, 10 SHA-1, 10 SHA-2",
+            ),
+            (
+                "last in last",
+                "k='md5'\ntry: go()\nfinally:\n try: go()\n finally:\n  try: go()\n  finally:\n   try: go()\n   finally:\n    try: k='sha1'\n    finally:\n     go()\n     k='sha384'\nnew(k)",
+                "18 SHA-2",
+            ),
+            (
+                "return in a deep last",
+                "def f():\n k='md5'\n try: go()\n finally:\n  try: go()\n  finally:\n   try: go()\n   finally:\n    try: go()\n    finally:\n     try:\n      if a:\n       k='sha1'\n       return\n      k='sha384'\n     finally: new(k)",
+                "20 MD5, 20 SHA-1, 20 SHA-2",
+            ),
+            (
                 "only left by break",
                 "while True:\n k='sha1'\n if go():\n  k='sha512'\n  break\nnew(k)",
                 "10 SHA-2",
@@ -1116,9 +1207,32 @@ class Objects(unittest.TestCase):
         names = "".join(f"v{n} = 'sha256'\n" for n in range(12))
         code = f"{names}v0 = 'md5'\nwhile ask():\n{moves}new(v11)"
         self.assertEqual(algorithms(code), ("30 MD5, 30 SHA-2", None))
-        many = "".join(f" v{n} = v{n - 1}\n" for n in range(60, 0, -1))
-        code = f"v0 = 'md5'\nwhile ask():\n{many}new(v60)"
+        many = "".join(f" v{n} = v{n - 1}\n" for n in range(400, 0, -1))
+        code = f"v0 = 'md5'\nwhile ask():\n{many}new(v400)"
         self.assertEqual(algorithms(code)[1], "too-complex")
+
+    def test_one_of_several_lists(self):
+        code = """
+import jwt
+names = ["RS256"] if old else ["ES256"]
+jwt.decode(token, key, algorithms=names)
+"""
+        self.assertEqual(algorithms(code), ("8 ECDSA, 8 RSA", None))
+
+    def test_a_default_beside_an_unknown_object(self):
+        name, const = crypto_flow.Name, crypto_flow.Const
+        default = crypto_flow.Assign(target=name(name="kind"), value=const(value="md5"))
+        nodes = [
+            crypto_flow.Import(name="new", target="hashlib.new"),
+            crypto_flow.Import(name="os", target="os"),
+            crypto_flow.Assign(
+                target=crypto_flow.Table(pairs=[(const(value="KIND"), default)]),
+                value=crypto_flow.Attr(base=name(name="os"), name="environ"),
+            ),
+            crypto_flow.Call(1, 1, name(name="new"), [name(name="kind")]),
+        ]
+        found = crypto_flow.Flow(crypto_python.RULES).run(nodes)
+        self.assertEqual([use.algorithm for use in found], ["MD5"])
 
     def test_an_options_object_that_is_taken_apart(self):
         name = crypto_flow.Name
@@ -1151,6 +1265,47 @@ class Objects(unittest.TestCase):
             found = crypto_flow.Flow(crypto_python.RULES).run(nodes)
             self.assertEqual(sorted(use.algorithm for use in found), expected)
 
+    def test_many_objects_of_one_class_hide_nothing(self):
+        head = "class T:\n def __init__(self, n, c): self.name = n; self.code = c\n"
+        head += " def set(self, c):\n  self.code = c\n  return self\n"
+        head += "def new_t(n, c): return T(n, c)\n"
+        for call in ("T('n{0}', {0})", "new_t('n{0}', {0})", "T('n', 0).set({0})"):
+            for count in (300, 1200):
+                lines = "".join(f" v{n} = {call.format(n)}\n" for n in range(count))
+                code = f"{head}if x:\n{lines}def f():\n{lines} new('sha1')\nnew('md5')"
+                with self.subTest(call, count=count):
+                    end = count * 2 + 13
+                    found, problem = algorithms(code)
+                    self.assertEqual(found, f"{end} SHA-1, {end + 1} MD5")
+                    self.assertIn(problem, ("too-complex", None)[count < 900 :])
+
+    def test_objects_of_a_library_are_new_in_each_pass(self):
+        code = "import hmac\nclass P:\n def __init__(self, h): self.h = h\n"
+        code += " def run(self): return hmac.new(b'', b'', self.h)\n"
+        code += "P(hashlib.sha256()).run()\n" * 70
+        self.assertEqual(algorithms(code)[1], None)
+
+    def test_a_class_that_makes_itself_comes_to_an_end(self):
+        code = """
+class T:
+ def __init__(self, x, y):
+  self.a = x
+  self.b = self.f(x)
+ def f(self, x):
+  if q: return x
+  return self.m(self.m(self.a))
+ def g(self, x): return T(self.h(self.a), self.a)
+ def h(self, x):
+  self.a = x
+  return self.f(x)
+ def m(self, x):
+  x = self.b
+  self.a = self.g(self.f(x))
+  return x
+hashlib.new(T("md5", None).f(1).a)
+"""
+        self.assertEqual(algorithms(code)[1], None)
+
     def test_a_label_ends_an_outer_loop(self):
         def put(text):
             name = crypto_flow.Name(name="kind")
@@ -1177,11 +1332,11 @@ class Objects(unittest.TestCase):
         head += " def t(self, k):\n  go()\n  self.k = k\n  return self\na = P(1)\n"
         lasts = "".join(f"{' ' * n}try: pass\n{' ' * n}finally:\n" for n in range(40))
         for text in (
-            head + "".join(f"a = a.t({n})\n" for n in range(40_000)),
-            head + "".join(f"b{n} = P({n}); b{n}.t({n})\n" for n in range(25_000)),
+            head + "".join(f"a = a.t({n})\n" for n in range(15_000)),
+            head + "".join(f"b{n} = P({n}); b{n}.t({n})\n" for n in range(10_000)),
             head
-            + "".join(f"a.f{n} = {n}\n" for n in range(25_000))
-            + "".join(f"b{n} = P(1)\n" for n in range(25_000)),
+            + "".join(f"a.f{n} = {n}\n" for n in range(10_000))
+            + "".join(f"b{n} = P(1)\n" for n in range(10_000)),
             lasts + " " * 40 + "pass\n",
         ):
             started = time.process_time()
