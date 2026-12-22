@@ -74,6 +74,13 @@ class Typed(Node):
     type: Node = None
 
 
+@dataclass(slots=True, eq=False)
+class Tested(Node):
+    """Values that are only compared or tested. Naming a function here is no use."""
+
+    items: list = field(default_factory=list)
+
+
 @dataclass(slots=True)
 class Known(Node):
     """Names of var declarations in inner blocks. The whole function knows them."""
@@ -594,7 +601,7 @@ class Reader:
         self.i += 1
         items = [self.expression(close)] if self.i < close else []
         items = self.rest(close, items)
-        return self.other(items, self.height)
+        return self.low(Tested(items=items), self.height + 1)
 
     def body(self, end):
         """The one statement of an if or a loop."""
@@ -904,7 +911,7 @@ class Reader:
                 node = self.binary(end)
             height = max(height, self.height)
             (tests if self.what[self.i] == "?" else results).append(node)
-        node = Either(items=[Other(items=tests), *results])
+        node = Either(items=[Tested(items=tests), *results])
         node = self.low(node, height + 2)
         return node
 
@@ -972,11 +979,11 @@ class Reader:
         if used <= {"||", "??"}:
             return Either(items=items)
         if used == {"&&"}:
-            return Either(items=[Other(items=items[:-1]), items[-1]])
+            return Either(items=[Tested(items=items[:-1]), items[-1]])
         (mark,) = used if len(used) == 1 else ("",)
         if mark in JOINS:
             return Join(*place, mark, items)
-        return Other(items=items)
+        return Tested(items=items)
 
     def operand(self, end):
         """Marks in front, a value, and what is called or read on it."""
@@ -995,7 +1002,7 @@ class Reader:
             return Other()
         first = self.i
         node = self.chain(self.primary(end), first, end)
-        return node if plain else self.other([node], self.height)
+        return node if plain else self.low(Tested(items=[node]), self.height + 1)
 
     def primary(self, end):
         what, i = self.what, self.i
@@ -1059,7 +1066,6 @@ class Reader:
         """.name, [key], (arguments) and a template behind a value."""
         what = self.what
         line, column = self.at(start)
-        named = None
         while self.i < end:
             i, word, height = self.i, what[self.i], self.height
             if word == "?." and what[i + 1] in ("(", "["):
@@ -1069,16 +1075,11 @@ class Reader:
                     self.i += 1
                     self.unclear = True
                     break
-                named = i + 1
                 self.i += 2
-                node = self.low(Attr(line, column, node, what[named]), height + 1)
+                node = self.low(Attr(line, column, node, what[i + 1]), height + 1)
             elif word == "(" and calls:
-                place = line, column
-                if isinstance(node, Attr) and named is not None:
-                    there = self.at(named)
-                    place = there if there[0] != line else place
                 args = self.arguments()
-                node = Call(*place, node, args)
+                node = Call(line, column, node, args)
                 node = self.low(node, max(height, self.height) + 1)
             elif word == "[":
                 close = self.match[i]

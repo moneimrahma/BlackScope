@@ -27,7 +27,7 @@ from .crypto_flow import (
     merged,
     options,
 )
-from .crypto_javascript_reader import Known, Reader, Typed
+from .crypto_javascript_reader import Known, Reader, Tested, Typed
 from .crypto_javascript_rules import (
     LOOPS,
     RULES,
@@ -51,7 +51,11 @@ class JavaScriptFlow(Flow):
 
     def __init__(self, rules):
         super().__init__(rules)
-        self.handlers |= {Typed: self._typed, Known: self._known}
+        self.handlers |= {
+            Typed: self._typed,
+            Known: self._known,
+            Tested: lambda node: self.statements(node.items),
+        }
         # TLS settings of all objects by their place, and those a rule has read.
         self.settings, self.settled, self.places = {}, set(), {}
 

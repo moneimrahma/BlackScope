@@ -310,7 +310,7 @@ FOUND = (
         await jose.jwtDecrypt(token, key, { keyManagementAlgorithms: ["ECDH-ES"] });
         await jose.jwtVerify(token, jose.createRemoteJWKSet(address));
         """,
-        "3 RSA Q signature",
+        "2 RSA Q signature",
         "6 EdDSA Q signature",
         "7 RSA QO key-exchange-or-encryption",
         "8 ECDSA Q signature",
@@ -767,10 +767,12 @@ NOTHING = (
         import tls from "tls";
         import { createHash, getHashes } from "crypto";
         import jwt from "jsonwebtoken";
+        import md5 from "md5";
         if (socket.getProtocol() === "TLSv1" || tls.DEFAULT_MIN_VERSION === "TLSv1") stop();
         if (options.minVersion === "TLSv1" || ["TLSv1", "TLSv1.1"].includes(version)) stop();
         switch (algorithm) { case "md5": case "RS256": stop(); }
         createHash(name === "md5" ? "sha256" : "sha512");
+        if (md5) ready = typeof md5 === "function" && !md5 || chosen === md5;
         if (getHashes().includes("md5") || jwt.decode(token).header.alg !== "RS256") stop();
         """,
     ),
@@ -987,6 +989,19 @@ class Details(unittest.TestCase):
         entry = self.one(code)
         self.assertEqual((entry["line"], entry["parameters"]), (3, {"key_bits": 2048}))
         self.assertEqual(entry["purpose"], "key-exchange-or-encryption")
+
+    def test_a_call_over_several_lines_is_placed_at_its_start(self):
+        for call in (
+            'c\n  .createHash(\n    "md5",\n  )\n  .update(data)',
+            'c\n  .webcrypto\n  .subtle.digest(\n"SHA-1", data)',
+            'new j.SignJWT(\n{})\n  .setProtectedHeader({\n alg: "RS256" })\n  .sign(k)',
+        ):
+            with self.subTest(call):
+                code = (
+                    'const c = require("crypto"), j = require("jose");\n\n const x = '
+                )
+                entry = self.one(code + call, "a.js")
+                self.assertEqual((entry["line"], entry["column"]), (3, 12))
 
     def test_every_line_end_counts_once(self):
         code = 'const c = require("crypto");\r\n\r// two\n  c.createHash("md5")'
