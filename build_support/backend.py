@@ -21,6 +21,10 @@ MODULES = {
     for name in (
         "__init__",
         "_workshop",
+        "access",
+        "access_flow",
+        "access_reader",
+        "access_routes",
         "advisory",
         "assessment",
         "check",
@@ -89,6 +93,7 @@ MODULES = {
         "stopping",
         "storage",
         "weakness",
+        "weakness_access",
         "weakness_advice",
         "weakness_brief",
         "weakness_code",
