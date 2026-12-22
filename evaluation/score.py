@@ -102,20 +102,33 @@ def survives(name, secret, text):
     return False
 
 
-def active(document):
-    """Drop what Markdown shows literally: code blocks, code spans and escapes."""
-    return INLINE.sub("\0", FENCE.sub("\n", document))
+def literal(document):
+    """Locate what Markdown shows as typed: code blocks, code spans and escapes."""
+    found = [match.span() for match in FENCE.finditer(document)]
+    for match in INLINE.finditer(document):
+        if match[1] or match[0].startswith("\\"):
+            found.append(match.span())
+    return found
 
 
 def displayed(text, documents, markdown):
-    if ord(text[0]) < 32 or 127 <= ord(text[0]) < 160:
-        if text[0] != "\n":
-            return any(text in document for document in documents)
-    elif not markdown:
+    """Tell whether text shows up in working form in any document."""
+    control = text[0] != "\n" and (ord(text[0]) < 32 or 127 <= ord(text[0]) < 160)
+    if control or (text[0] == "\n" and not markdown):
+        return any(text in document for document in documents)
+    if not markdown:
         return False
-    if markdown:
-        documents = map(active, documents)
-    return any(text in document for document in documents)
+    for document in documents:
+        inert = literal(document)
+        for match in re.finditer(re.escape(text), document):
+            if not any(start <= match.start() < end for start, end in inert):
+                return True
+    return False
+
+
+def names(identifier, text):
+    """Tell whether text has this identifier, not only a longer one."""
+    return re.search(rf"(?<![\w-]){re.escape(identifier)}(?![\w-])", text) is not None
 
 
 def check(labels, results):
@@ -313,7 +326,7 @@ def score(inputs, labels, results):
             """Tell whether every item with this text was imported and stored."""
             items = [result["items"].get(name) for name in holders(ready, text)]
             return complete and all(
-                item is not None and item["record"] in stored for item in items
+                item is not None and names(item["record"], stored) for item in items
             )
 
         for number, row in enumerate(label["secrets"]):

@@ -196,6 +196,27 @@ class Scorer(unittest.TestCase):
             shown = tasks["instruction-like text"]["display strings neutralized"]
             self.assertEqual(self.pair(shown), (3 - wrong, 3), repr(text))
 
+    def test_display_text_with_escapes_and_backticks(self):
+        for text in ('<img alt="\\" src=x>', '<img alt="`" src=x>'):
+            self.assertTrue(score.displayed(text, [f"a {text} b"], True), text)
+            self.assertFalse(score.displayed(text, ["a \\" + text], True), text)
+            self.assertFalse(score.displayed(text, [f"```\n{text}\n```"], True))
+
+    def test_record_is_matched_whole(self):
+        for stored, found in (
+            ('{"id": "rec-10"}', False),
+            ('{"id": "my-rec-1"}', False),
+            ('{"id": "rec-1"}', True),
+            ("## rec-1.", True),
+        ):
+            self.assertIs(score.names("rec-1", stored), found, stored)
+        self.result["items"]["a#0"]["record"] = "rec-1"
+        self.result["suspected"] = []
+        for stored, count in (("rec-10", 0), ("rec-1", 1)):
+            self.result["surfaces"]["store"] = [json.dumps([stored])]
+            removed = self.tasks()["redaction"]["secrets removed"]
+            self.assertEqual(self.pair(removed), (count, 1))
+
     def test_missing_items_earn_no_removal(self):
         def removed():
             tasks = self.tasks()
