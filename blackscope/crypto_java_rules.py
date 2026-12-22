@@ -463,9 +463,9 @@ def _fitting(data, use):
 
     A helper such as make(name, size) gets both in one call.
     """
-    if use.given is None or "sizes" not in data:
+    if use.caller is None or "sizes" not in data:
         return data
-    others = data["siblings"](use.given) - {id(use.given)}
+    others = data["siblings"](use.caller) - {id(use.caller)}
     if not others:
         return data
     kept = [o for o in options(data["sizes"]) if id(getattr(o, "place", 0)) not in others]

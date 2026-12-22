@@ -586,7 +586,7 @@ class Asked:
     def __init__(self, flow, node, api, owner, args, named, places):
         self.flow, self.node, self.api, self.owner = flow, node, api, owner
         self.args, self.named, self.places = args, named, places
-        self.passed = self.origin = self.given = None
+        self.passed = self.origin = self.caller = None
         self.picked = self.unsure = False
         # Options that a field holds in some object of a class, by their id.
         self.shared = ()
@@ -630,7 +630,7 @@ class Asked:
             self.flow.mentioned.pop(id(option), None)
             place = getattr(option, "place", None)
             if place is not None and place is self.passed:
-                self.given = place
+                self.caller = place
                 if self.flow.moves(option, self.node):
                     self.origin = place
         return found
@@ -738,7 +738,7 @@ class Asked:
         use = self.flow.report(
             self.api, named, place, picked=self.picked, unsure=self.unsure
         )
-        use.loose, use.given = loose, self.given
+        use.loose, use.caller = loose, self.caller
         return use
 
     def hint(self, name, kind, note=None, *, place=None):

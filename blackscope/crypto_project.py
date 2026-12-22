@@ -296,6 +296,20 @@ class Project:
                         wanted[number] |= local
         return found.values()
 
+    def _common(self):
+        """Names of methods that several classes of the project have."""
+        seen, found = set(), set()
+        for file in self.files:
+            for part in file.outline.parts:
+                names = {name for member in part.members for name in member.names}
+                found |= names & seen
+                seen |= names
+        return found
+
+    def knows(self, number, file):
+        """Whether a file imports from this one, without others in between."""
+        return number == file.number or number in self.importers.get(file.number, ())
+
     def _index(self):
         """Where each name is used that some file of the project sets."""
         wanted = {
@@ -306,6 +320,7 @@ class Project:
                 wanted.update(part.offers)
                 wanted.update(name for m in part.members for name in m.names)
         found = defaultdict(list)
+        self.common = self._common()
         for file in self.files:
             for index, part in enumerate(file.outline.parts):
                 for word in wanted.intersection(part.words):
@@ -364,7 +379,7 @@ class Group:
         self.parts = {core.number: None}  # None: all of it
         self.size = self.count = 0
         self.cut = False
-        self.waiting, self.seen, self.words = [], set(), set()
+        self.waiting, self.seen, self.words = [], set(), defaultdict(set)
         self.unused = defaultdict(list)  # methods that no name calls so far
         self.called = set()
         self.kept, self.passes, self.modules = None, None, {}
@@ -419,11 +434,18 @@ class Group:
             whole = self.project.files[number].outline.parts[index]
             for place, member in enumerate(whole.members):
                 (name,) = member.names
-                if name in self.words:
+                if self.named(name, number):
                     self.include((number, index, place), depth + 1)
                 else:
                     self.unused[name].append((number, index, place))
         self.open(item, depth)
+
+    def named(self, name, number):
+        """Whether a part names this method of a file, as far as names can show it."""
+        if name not in self.project.common:
+            return name in self.words
+        file = self.project.files[number]
+        return any(self.project.knows(n, file) for n in self.words.get(name, ()))
 
     def grow(self):
         while self.waiting:
@@ -435,10 +457,14 @@ class Group:
         """Add what a part needs: names of its own file, and of those it imports."""
         file, part = self.project.files[item[0]], self.part(item)
         for word in part.words:
-            if word not in self.words:
-                self.words.add(word)
-                for method in self.unused.pop(word, ()):
-                    self.include(method, depth + 1)
+            if file.number not in self.words.get(word, ()):
+                self.words[word].add(file.number)
+                waiting = self.unused.pop(word, ())
+                for method in waiting:
+                    if self.named(word, method[0]):
+                        self.include(method, depth + 1)
+                    else:
+                        self.unused[word].append(method)
             for index in file.sets.get(word, ()):
                 self.include((file.number, index, None), depth + 1)
             found = self.project.near(file, word)
@@ -560,7 +586,8 @@ class Group:
             near = self.project.users(file)
             for name in names:
                 found = self.project.index.get(name.rpartition(".")[2], ())
-                found = [place for place in found if place[0] in near and place != item]
+                far = 1 if name in self.project.common else MAX_FAR
+                found = [p for p in found if near.get(p[0], far + 1) <= far and p != item]
                 if len(found) > MAX_CALLERS:
                     self.cut = True
                 found.sort(key=lambda p: (near[p[0]], *p[:2], -1 if p[2] is None else p[2]))
