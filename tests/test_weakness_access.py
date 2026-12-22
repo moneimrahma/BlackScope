@@ -55,6 +55,9 @@ class Apps(unittest.TestCase):
     def test_python(self):
         self.check(access_cases.PYTHON)
 
+    def test_shapes_of_real_apps(self):
+        self.check(access_cases.SHAPES)
+
     def test_results_name_places_and_no_code(self):
         files = {
             "app/api/orders/[id]/route.ts": (

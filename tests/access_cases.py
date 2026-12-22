@@ -604,3 +604,408 @@ def b():
     if not hmac.compare_digest(sign(request.data), request.headers["X-Sig"]): abort(400)
     order = Order.query.get(request.json["id"]); order.paid = True; db.session.commit()
 """
+
+SHAPES = r"""
+##### prisma user written but not looked for|O
+=== app/api/notes/[id]/route.ts
+import { auth } from "@/auth";
+export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const session = await auth();
+  if (!session?.user) return Response.json({}, { status: 401 });
+  const body = await req.json();
+  const n = await prisma.note.update({ where: { id }, data: { text: body.text, editedBy: session.user.id } });
+  return Response.json(n);
+}
+##### user id from the body|O
+=== app/api/profile/route.ts
+import { auth } from "@/auth";
+export async function POST(req: Request) {
+  const session = await auth();
+  if (!session) return new Response(null, { status: 401 });
+  const { userId, name } = await req.json();
+  await prisma.user.update({ where: { id: userId }, data: { name } });
+  return Response.json({ ok: true });
+}
+##### early find then check of null|
+=== app/api/notes/[id]/route.ts
+export async function DELETE(req, { params }) {
+  const user = await getCurrentUser();
+  if (!user) return new Response(null, { status: 401 });
+  const note = await prisma.note.findFirst({ where: { id: params.id, authorId: user.id } });
+  if (!note) return new Response(null, { status: 404 });
+  await prisma.note.delete({ where: { id: params.id } });
+}
+##### ownership helper unresolved|
+=== app/api/notes/[id]/route.ts
+import { assertOwner } from "@acme/access";
+export async function DELETE(req, { params }) {
+  const user = await requireUser();
+  await assertOwner(user, params.id);
+  await prisma.note.delete({ where: { id: params.id } });
+}
+##### express class controller|O S
+=== src/app.ts
+import express from "express";
+import { orderRouter } from "./routes";
+const app = express();
+app.use("/api", orderRouter);
+=== src/routes.ts
+import { Router } from "express";
+import { OrderController } from "./controller";
+import { authenticate } from "./auth";
+export const orderRouter = Router();
+const c = new OrderController();
+orderRouter.get("/orders/:id", authenticate, c.show);
+orderRouter.delete("/orders/:id", c.remove.bind(c));
+=== src/controller.ts
+import { OrderService } from "./service";
+export class OrderController {
+  private service = new OrderService();
+  show = async (req: Request, res: Response) => { res.json(await this.service.byId(req.params.id)); };
+  async remove(req: Request, res: Response) { await this.service.remove(req.params.id); res.end(); }
+}
+=== src/service.ts
+import { db } from "./db";
+export class OrderService {
+  async byId(id: string) { const [row] = await db("orders").where({ id }); return row; }
+  async remove(id: string) { return db("orders").where("id", id).del(); }
+}
+=== src/db.ts
+import knex from "knex";
+export const db = knex({ client: "pg" });
+=== src/auth.ts
+import jwt from "jsonwebtoken";
+export const authenticate = (req, res, next) => {
+  const h = req.headers["authorization"];
+  jwt.verify(h, process.env.JWT_SECRET!, (err, user) => { if (err) return res.sendStatus(403); req.user = user; next(); });
+};
+##### sqlite in one file|O S
+=== index.js
+const express = require("express");
+const Database = require("better-sqlite3");
+const session = require("express-session");
+const db = new Database("app.db");
+const app = express();
+app.use(session({ secret: process.env.S }));
+function mustLogin(req, res, next) { if (!req.session.user) { return res.redirect("/login"); } next(); }
+app.get("/messages/:id", mustLogin, (req, res) => { const m = db.prepare("SELECT * FROM messages WHERE id = ?").get(req.params.id); res.json(m); });
+app.get("/inbox", mustLogin, (req, res) => { res.json(db.prepare("SELECT * FROM messages WHERE recipient_id = ?").all(req.session.user.id)); });
+app.post("/messages/:id/delete", (req, res) => { db.prepare("DELETE FROM messages WHERE id = ?").run(req.params.id); res.end(); });
+##### supabase server helper in other file|
+=== app/actions.ts
+"use server";
+import { createClient } from "@/utils/supabase/server";
+export async function removeNote(id: string) { const supabase = await createClient(); await supabase.from("notes").delete().eq("id", id); }
+=== utils/supabase/server.ts
+import { createServerClient } from "@supabase/ssr";
+import { cookies } from "next/headers";
+export async function createClient() { const store = await cookies(); return createServerClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, { cookies: { getAll() { return store.getAll(); } } }); }
+##### supabase admin helper in other file|S
+=== app/actions.ts
+"use server";
+import { supabaseAdmin } from "@/lib/admin";
+export async function removeNote(id: string) { await supabaseAdmin.from("notes").delete().eq("id", id); }
+=== lib/admin.ts
+import { createClient } from "@supabase/supabase-js";
+export const supabaseAdmin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
+=== app/login/page.tsx
+import { auth } from "@clerk/nextjs";
+##### flask jwt extended|O S
+=== app.py
+from flask import Flask, request, jsonify
+from flask_jwt_extended import jwt_required, get_jwt_identity
+from models import Task
+app = Flask(__name__)
+@app.route("/tasks/<int:task_id>", methods=["PUT"])
+@jwt_required()
+def update(task_id):
+    task = Task.query.get_or_404(task_id)
+    task.title = request.json["title"]
+    db.session.commit()
+@app.route("/tasks", methods=["GET"])
+@jwt_required()
+def mine():
+    return jsonify([t.to_dict() for t in Task.query.filter_by(user_id=get_jwt_identity()).all()])
+@app.route("/tasks/<int:task_id>", methods=["DELETE"])
+def remove(task_id):
+    task = Task.query.get_or_404(task_id)
+    db.session.delete(task)
+    db.session.commit()
+##### fastapi async sqlalchemy|O
+=== main.py
+from fastapi import FastAPI, Depends, HTTPException
+from sqlalchemy import select
+app = FastAPI()
+async def current(request: Request):
+    user = await decode_session(request.cookies.get("session"))
+    if not user:
+        raise HTTPException(401)
+    return user
+@app.get("/invoices/{invoice_id}")
+async def show(invoice_id: int, user: User = Depends(current), db: AsyncSession = Depends(get_db)):
+    result = await db.execute(select(Invoice).where(Invoice.id == invoice_id))
+    return result.scalar_one_or_none()
+@app.get("/safe/{invoice_id}")
+async def safe(invoice_id: int, user: User = Depends(current), db: AsyncSession = Depends(get_db)):
+    result = await db.execute(select(Invoice).where(Invoice.id == invoice_id, Invoice.user_id == user.id))
+    return result.scalar_one_or_none()
+##### django function manual check|O
+=== a/urls.py
+from . import views
+urlpatterns = [path("doc/<int:doc_id>", views.doc), path("own/<int:doc_id>", views.own)]
+=== a/views.py
+def doc(request, doc_id):
+    if not request.user.is_authenticated:
+        return redirect("login")
+    d = Document.objects.get(id=doc_id)
+    return JsonResponse({"t": d.text})
+def own(request, doc_id):
+    if not request.user.is_authenticated:
+        return redirect("login")
+    d = request.user.documents.get(id=doc_id)
+    return JsonResponse({"t": d.text})
+##### drf modelviewset signed no owner|O
+=== a/urls.py
+from .views import InvoiceViewSet
+router.register("invoices", InvoiceViewSet)
+urlpatterns = router.urls
+=== a/views.py
+from rest_framework import viewsets, permissions
+class InvoiceViewSet(viewsets.ModelViewSet):
+    queryset = Invoice.objects.all()
+    permission_classes = [permissions.IsAuthenticated]
+##### dev only and public signup|
+=== app.py
+from flask import Flask
+from flask_login import login_user, login_required
+app = Flask(__name__)
+@app.post("/register")
+def register():
+    user = User(email=request.form["email"]); db.session.add(user); db.session.commit(); login_user(user)
+@app.get("/blog/<slug>")
+def post(slug):
+    return Post.query.filter_by(slug=slug).first_or_404().body
+##### node sqlite tied|
+=== server.js
+import express from "express";
+import { DatabaseSync } from "node:sqlite";
+const db = new DatabaseSync("a.db");
+const app = express();
+const notes = express.Router();
+notes.use((req, res, next) => { if (!req.session.userId) return res.sendStatus(401); next(); });
+notes.get("/:id", (req, res) => {
+  const note = db.prepare('SELECT id FROM notes WHERE id = ? AND owner_id = ?').get(req.params.id, req.session.userId);
+  if (!note) return res.sendStatus(404);
+  res.json(note);
+});
+notes.delete("/:id", (req, res) => { db.prepare('DELETE FROM notes WHERE id = ? AND owner_id = ?').run(req.params.id, req.session.userId); res.end(); });
+app.use("/notes", notes);
+##### sql user only written|O
+=== server.js
+const app = require("express")();
+app.put("/orders/:id", requireAuth, async (req, res) => {
+  await pool.query("UPDATE orders SET note = $1, updated_by = $2 WHERE id = $3", [req.body.note, req.user.id, req.params.id]); res.end(); });
+##### guard from a package learned from siblings|S
+=== server.js
+const app = require("express")();
+const { gate } = require("@acme/web");
+app.put("/orders/:id", gate, async (req, res) => { await prisma.order.update({ where: { id: req.params.id } }); });
+app.put("/orders/:id/x", gate, async (req, res) => { await prisma.order.update({ where: { id: req.params.id } }); });
+app.delete("/orders/:id", async (req, res) => { await prisma.order.delete({ where: { id: req.params.id } }); });
+##### page that only looks whether the record is there|S
+=== app/(main)/links/[linkId]/page.tsx
+import { prisma } from "@/lib/prisma";
+import { LinkPage } from "./LinkPage";
+export default async function Page({ params }) { const { linkId } = await params;
+  const link = await prisma.invoice.findUnique({ where: { id: linkId } });
+  if (!link) return null;
+  return <LinkPage linkId={linkId} />; }
+=== app/(main)/bills/[billId]/page.tsx
+import { prisma } from "@/lib/prisma";
+export default async function Page({ params }) { const { billId } = await params;
+  const bill = await prisma.invoice.findUnique({ where: { id: billId } });
+  if (!bill) return null;
+  return <Bill bill={bill} />; }
+=== app/api/x/route.ts
+import { auth } from "@/auth";
+export async function GET() { const s = await auth(); if (!s) return new Response("", { status: 401 }); return Response.json(1); }
+##### members of the team in the address|O
+=== pages/api/teams/[teamId]/move.ts
+import { getServerSession } from "next-auth/next";
+export default async function handle(req, res) {
+  const session = await getServerSession(req, res, options);
+  if (!session) return res.status(401).end();
+  const { teamId } = req.query;
+  const team = await prisma.team.findUnique({ where: { id: teamId }, include: { users: { where: { userId: session.user.id } } } });
+  if (!team || team.users.length === 0) return res.status(403).end();
+  await prisma.document.updateMany({ where: { id: { in: req.body.ids }, teamId }, data: { folderId: req.body.folderId } });
+  res.json({}); }
+=== pages/api/documents/[id]/move.ts
+import { getServerSession } from "next-auth/next";
+export default async function handle(req, res) {
+  const session = await getServerSession(req, res, options);
+  if (!session) return res.status(401).end();
+  await prisma.document.update({ where: { id: req.query.id }, data: { folderId: req.body.folderId } });
+  res.json({}); }
+##### groups of routes that a project makes itself|S
+=== server/groups.ts
+class RouteGroup {
+  constructor(first) { this.first = first; }
+  delete(url, ...steps) { this.routes.push({ url, steps: [...this.first, ...steps] }); return this; }
+}
+class RouteGroups { group(...first) { const made = new RouteGroup(first); return made; } }
+export async function adminOnly(ctx, next) { if (!ctx.state.user?.admin) ctx.throw(403, "Admin only"); return next(); }
+const groups = new RouteGroups();
+export const adminRoutes = groups.group(adminOnly);
+export const publicRoutes = groups.group();
+=== server/layouts.ts
+import { adminRoutes, publicRoutes } from "./groups";
+async function remove(ctx) { await prisma.invoice.delete({ where: { id: ctx.params.id } }); ctx.status = 204; }
+adminRoutes.delete("/api/invoices/:id", remove);
+publicRoutes.delete("/api/open/invoices/:id", remove);
+##### role that the neighbours ask for|R R?
+=== server/groups.ts
+import express from "express";
+const router = express.Router();
+function signedIn(req, res, next) { if (!req.session.userId) return res.status(401).end(); next(); }
+function adminOnly(req, res, next) { if (!req.session.isAdmin) return res.status(403).end(); next(); }
+router.use(signedIn);
+router.get("/groups/:id", adminOnly, async (req, res) => res.json(await prisma.group.findUnique({ where: { id: req.params.id } })));
+router.post("/groups", adminOnly, async (req, res) => res.json(await prisma.group.create({ data: { name: req.body.name } })));
+router.delete("/groups/:id", adminOnly, async (req, res) => res.json(await prisma.group.delete({ where: { id: req.params.id } })));
+router.get("/groups", async (req, res) => res.json(await prisma.group.findMany()));
+router.post("/groups/:id/apps", async (req, res) => res.json(await prisma.group.update({ where: { id: req.params.id }, data: { apps: req.body.apps } })));
+##### file written beside routes with a check|S S?
+=== server/upload.js
+const app = require("express")();
+const fs = require("fs");
+module.exports = function (secureFnc) {
+  app.get("/api/project", secureFnc, (req, res) => res.json(store));
+  app.post("/api/project", secureFnc, (req, res) => { store.set(req.body); res.end(); });
+  app.get("/api/devices", secureFnc, (req, res) => res.json(store.devices));
+  app.post("/api/media", (req, res) => { fs.writeFileSync("/srv/media/" + req.body.name, req.body.data); res.json({}); });
+  app.post("/api/restart", (req, res) => { runtime.restart(); res.json({}); });
+};
+const login = (req, res, next) => { if (!req.session.userId) return res.status(401).end(); next(); };
+app.get("/me", login, (req, res) => res.json(1));
+##### user as a field of the class around a route|
+=== main.py
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi_utils.cbv import cbv
+router = APIRouter()
+def get_admin(token: str = Depends(OAuth2PasswordBearer(tokenUrl="/login"))):
+    user = read_token(token)
+    if not user.is_admin: raise HTTPException(status_code=403)
+    return user
+class AdminBase:
+    user: User = Depends(get_admin)
+@cbv(router)
+class Invoices(AdminBase):
+    @router.delete("/invoices/{key}")
+    def remove(self, key: int):
+        self.session.delete(self.session.get(Invoice, key))
+##### view that hands on to functions with a check|
+=== views.py
+from django.http import JsonResponse
+from django.urls import path
+def with_key(view):
+    def inner(request, *args, **kwargs):
+        try: request.project = Project.objects.get(api_key=request.headers["X-Api-Key"])
+        except Project.DoesNotExist: return JsonResponse({}, status=401)
+        return view(request, *args, **kwargs)
+    return inner
+@with_key
+def make(request):
+    return JsonResponse({"id": Ticket.objects.create(project=request.project).id})
+@with_key
+def every(request):
+    return JsonResponse({"tickets": list(Ticket.objects.filter(project=request.project))})
+def tickets(request):
+    if request.method == "POST": return make(request)
+    return every(request)
+urlpatterns = [path("api/tickets/", tickets)]
+##### check that is a method of the record|O
+=== models.py
+from django.db import models
+class Shelf(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    def raise_not_deletable(self, viewer):
+        if self.user != viewer: raise PermissionDenied()
+=== views.py
+from django.contrib.auth.decorators import login_required
+from django.shortcuts import get_object_or_404
+from django.urls import path
+from models import Shelf
+@login_required
+def good(request, key):
+    shelf = get_object_or_404(Shelf, id=key)
+    shelf.raise_not_deletable(request.user)
+    shelf.delete()
+@login_required
+def bad(request, key):
+    shelf = get_object_or_404(Shelf, id=key)
+    shelf.delete()
+urlpatterns = [path("a/<int:key>", good), path("b/<int:key>", bad)]
+##### checks of base classes and blueprints|S
+=== auth.py
+from flask import Blueprint, abort, request
+from flask_login import current_user
+from flask_restful import Resource
+def login_needed(view):
+    def inner(*args, **kwargs):
+        try: g.current_user = read_token(request.headers["Authorization"])
+        except ValueError: return dict(message="Wrong token"), 403
+        return view(*args, **kwargs)
+    return inner
+def admin_needed(view):
+    def inner(*args, **kwargs):
+        if current_user.role_admin(): return view(*args, **kwargs)
+        abort(403)
+    return inner
+class SafeResource(Resource):
+    method_decorators = [login_needed]
+def check_token():
+    try: request.environ["issuer"] = read_token(request.headers["X-Token"])["sub"]
+    except ValueError: return "Wrong token", 401
+class SafeBlueprint(Blueprint):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.before_request(check_token)
+=== resources.py
+from flask import Blueprint
+from flask.views import MethodView
+from flask_login import login_required
+from flask_restful import Api, Resource
+from auth import SafeBlueprint, SafeResource, admin_needed
+api = Api(Blueprint("invoices", __name__))
+class Invoices(SafeResource):
+    def get(self): return Invoice.query.all()
+class OpenInvoices(Resource):
+    def get(self): return Invoice.query.all()
+api.add_resource(Invoices, "/invoices")
+api.add_resource(OpenInvoices, "/open/invoices")
+class Clean(MethodView):
+    def post(self): db.session.add(Invoice()); db.session.commit()
+def blueprint():
+    bp = SafeBlueprint("clean", __name__, url_prefix="/clean")
+    bp.add_url_rule("/", view_func=Clean.as_view("clean"), methods=["POST"])
+    return bp
+admin = Blueprint("admin", __name__)
+@admin.route("/accounts/<int:key>", methods=["DELETE"])
+@login_required
+@admin_needed
+def remove_account(key):
+    db.session.delete(Account.query.get(key)); db.session.commit()
+##### key that the whole server shares|
+=== main.py
+from fastapi import FastAPI, Request
+app = FastAPI()
+key = settings.auth_string.value()
+@app.middleware("http")
+async def check(request: Request, call_next):
+    if request.headers.get("Authorization") != key: return JSONResponse(status_code=401)
+    return await call_next(request)
+@app.delete("/invoices/{invoice_id}")
+def remove(invoice_id: int): db.delete(db.get(Invoice, invoice_id))
+"""

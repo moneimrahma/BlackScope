@@ -1134,7 +1134,11 @@ class Flow:
         return EMPTY
 
     def _try(self, node, names):
+        before, self.seen.identified = self.seen.identified, False
         self.many(node.body, names)
+        if self.seen.identified and any(refusal(path) for path in node.handlers):
+            self.signed(node)  # try: user = read_token(...) except: return "", 401
+        self.seen.identified |= before
         for path in node.handlers:
             self.many(path, names)
         self.many(node.orelse, names)
@@ -2123,6 +2127,17 @@ def leaves(paths):
         elif isinstance(node, Try):
             waiting += node.body
     return False
+
+
+def refusal(nodes):
+    """Whether a way ends with an answer or an error, and not with nothing."""
+    return any(
+        isinstance(node, Exit)
+        and not node.loop
+        or isinstance(node, Return)
+        and isinstance(node.value, (Call, Group))
+        for node in nodes
+    )
 
 
 def only_on(nodes):
