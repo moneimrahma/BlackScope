@@ -84,9 +84,12 @@ folder, so you can tell whether two runs used the same rules.
 - BlackScope checks what version the program says it is, not whether that is true. The
   install line above checks its hash once.
 - A program or link inside the folder to be checked is refused.
-- Ctrl-C, a termination request and a closed terminal end it with everything it started.
-  So does the end of BlackScope itself, also by `kill -9`. The temporary folder then stays,
-  and `blackscope status` names it.
+- Ctrl-C, a termination request, a closed terminal and the 15-minute limit end the program
+  and what it started in the same process group. A program that it starts in a session or
+  group of its own keeps running, and BlackScope does not tell you. In two traced runs with
+  the options BlackScope uses, Opengrep 2.2.0 started no other program.
+- The same holds if BlackScope itself is killed, for example by `kill -9`. The temporary
+  folder then stays, and `blackscope status` names it.
 - What it writes stays in a private temporary folder and is removed. BlackScope keeps
   the rule's own text, the path, line and column. It leaves out Opengrep's messages and
   code excerpts, because they can contain your source code or a key.
