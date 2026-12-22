@@ -328,6 +328,8 @@ def _line(line):
             continue
         if match["user"].startswith("$") or password == "x-oauth-basic":  # noqa: S105
             continue
+        if LOCAL.fullmatch(match["user"]) and password.isdigit():
+            continue  # http://localhost:8080@other.example shows a trick.
         if re.search(r"[${}]", password) or SPOKEN.search(password):
             continue
         if not sample(password) and len(password) > 3 and password != match["user"]:

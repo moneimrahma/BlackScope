@@ -347,6 +347,9 @@ class Secrets(Case):
         files = {"certs/a.key": key, "certs/b.key": key}
         self.assertEqual(len(found(files)), 1)
 
+    def test_an_address_that_shows_a_trick(self):
+        self.silent("// as in http://localhost:8790@shop.org")
+
     def test_folders_of_a_course(self):
         text = "import jwt from 'jsonwebtoken';\njwt.sign(user, 'secret');"
         for folder in (
