@@ -5,7 +5,7 @@ the file are only looked up in crypto_catalog and in the tables here.
 """
 
 import re
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from . import crypto_catalog as catalog
 from .crypto_analysis import COMPLEX, DEFAULT, LOADED_KEY
@@ -152,6 +152,8 @@ TINK_KEYS = (
 # What an elliptic key pair generator makes when it only gets a size.
 CURVE_SIZES = {n: f"P-{n}" for n in (192, 224, 256, 384, 521)}
 FINITE = ("RSA", "DSA", "DH", "ElGamal")
+# Calls on different paths that set up one generator.
+MAX_SETTINGS = 64
 
 
 # Names. Each function takes a text of the file and returns a Named or None.
@@ -447,22 +449,26 @@ def describe(text):
     return {}
 
 
-def settle(uses, data):
-    """Add the size, curve or set that a later call gives to a key."""
+def settle(uses, found, dropped=()):
+    """Give a key the size, curve or set that it was set to. Of several, the weakest."""
     for use in uses:
-        wanted = data.get("algorithm")
-        if "key_bits" in data and use.algorithm in FINITE:
-            # Set twice, in two branches: the weaker one is possible.
-            old = use.parameters.get("key_bits", data["key_bits"])
-            use.parameters["key_bits"] = min(old, data["key_bits"])
-        elif "curve" in data and use.algorithm in ("EC", "ECDSA", "ECDH"):
-            known = (use.parameters.get("curve", data["curve"]), data["curve"])
-            use.parameters["curve"] = min(known, key=catalog.CURVE_BITS.get)
-        elif wanted == use.algorithm and "set" in data:
-            use.parameters["set"] = data["set"]
-        for family in (("X25519", "X448"), ("EdDSA", "Ed25519", "Ed448")):
-            if use.algorithm in family and wanted in family:
-                use.algorithm, use.note = wanted, None
+        for name, known, rank in (
+            ("key_bits", FINITE, None),
+            ("curve", ("EC", "ECDSA", "ECDH"), catalog.CURVE_BITS.get),
+        ):
+            if use.algorithm in known:
+                values = [data[name] for data in found if name in data]
+                if values:
+                    use.parameters[name] = min(values, key=rank)
+                elif any(name in data for data in dropped):
+                    use.parameters.pop(name, None)
+        for data in found:
+            wanted = data.get("algorithm")
+            if wanted == use.algorithm and "set" in data:
+                use.parameters["set"] = data["set"]
+            for family in (("X25519", "X448"), ("EdDSA", "Ed25519", "Ed448")):
+                if use.algorithm in family and wanted in family:
+                    use.algorithm, use.note = wanted, None
 
 
 def spec(asked, value):
@@ -482,17 +488,46 @@ def spec(asked, value):
     return data
 
 
-def _settled(uses, data):
-    curve = {k: v for k, v in data.items() if k != "key_bits"}
-    settle(uses, curve)
-    settle(uses, {k: v for k, v in data.items() if k == "key_bits"})
+@dataclass(slots=True, eq=False)
+class Setting:
+    """One call that sets up a generator, and the paths it is on."""
+
+    data: dict
+    paths: list
+    used: bool = False
+
+    def before(self, paths):
+        """Whether code on these paths always runs after this call."""
+        return len(paths) <= len(self.paths) and all(
+            a is b for a, b in zip(paths, self.paths, strict=False)
+        )
 
 
 def initialize(asked):
+    """A later call replaces an earlier one, unless a path or a key still has it."""
+    owner, flow = asked.owner, asked.flow
+    if isinstance(owner, Thing) and asked.args:
+        paths = [flow.scopes[flow.base], *flow.changes]
+        new = Setting(spec(asked, asked.args[0]), paths)
+        now, kept, dropped = options(owner.data.get("now")), [], []
+        for old in owner.data.get("settings", ()):
+            gone = old in now and not old.used and old.before(paths)
+            (dropped if gone else kept).append(old)
+        if len(kept) >= MAX_SETTINGS:
+            flow.problem = COMPLEX
+            return owner
+        owner.data["settings"] = [*kept, new]
+        flow._put(owner.data, "now", new)
+        settle(owner.uses, [s.data for s in (*kept, new)], [s.data for s in dropped])
+    return owner
+
+
+def generates(asked):
+    """The key that is made has the settings of this moment."""
     if isinstance(asked.owner, Thing):
-        for value in asked.args[:1]:
-            _settled(asked.owner.uses, spec(asked, value))
-    return asked.owner
+        for setting in options(asked.owner.data.get("now")):
+            setting.used = True
+    return same(PAIR)(asked)
 
 
 def named_spec(asked):
@@ -1716,8 +1751,8 @@ CALLS = Calls(
         **{f"{name}.getInstance": rule for name, rule in JCA.items()},
         f"{GENERATOR}.initialize": initialize,
         f"{GENERATOR}.init": initialize,
-        f"{GENERATOR}.generateKeyPair": same(PAIR),
-        f"{GENERATOR}.genKeyPair": same(PAIR),
+        f"{GENERATOR}.generateKeyPair": generates,
+        f"{GENERATOR}.genKeyPair": generates,
         f"{GENERATOR}.generateParameters": same(SPEC),
         **{f"{PAIR}.{name}": same(KEY) for name in ("getPrivate", "getPublic")},
         **{

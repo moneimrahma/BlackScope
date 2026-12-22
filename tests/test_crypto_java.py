@@ -900,6 +900,62 @@ class Rulings(Case):
             entry = self.one('var g = KeyPairGenerator.getInstance("RSA"); ' + body)
             self.assertEqual(entry["parameters"], {"key_bits": bits}, body)
 
+    def test_later_key_setting_replaces_earlier(self):
+        made = "g.generateKeyPair(); "
+        for body, bits in (
+            ("g.initialize(1024); g.initialize(4096);", 4096),
+            ("g.initialize(4096); g.initialize(1024);", 1024),
+            ("if (b) g.initialize(1024); g.initialize(4096);", 4096),
+            ("g.initialize(1024); if (b) g.initialize(4096);", 1024),
+            (
+                "if (b) g.initialize(1024); else g.initialize(2048); "
+                "g.initialize(4096);",
+                4096,
+            ),
+            (
+                "if (b) { g.initialize(1024); return g.generateKeyPair(); } "
+                "g.initialize(4096);",
+                1024,
+            ),
+            (f"g.initialize(1024); {made} g.initialize(4096); {made}", 1024),
+            (f"g.initialize(1024); g.initialize(4096); {made}", 4096),
+            ("g.initialize(1024); g.initialize(size());", None),
+            (
+                "try { g.initialize(1024); } catch (Exception e) { } "
+                "g.initialize(4096);",
+                4096,
+            ),
+        ):
+            entry = self.one('var g = KeyPairGenerator.getInstance("RSA"); ' + body)
+            expected = {"key_bits": bits} if bits else {}
+            self.assertEqual(entry["parameters"], expected, body)
+        for first, second in (("256", "521"), ("521", "256")):
+            entry = self.one(
+                'var g = KeyPairGenerator.getInstance("EC"); '
+                f'g.initialize(new ECGenParameterSpec("secp{first}r1")); '
+                f'g.initialize(new ECGenParameterSpec("secp{second}r1"));'
+            )
+            self.assertEqual(entry["parameters"], {"curve": f"P-{second}"})
+
+    def test_key_settings_in_two_methods(self):
+        code = (
+            "import java.security.*;\nclass A {\n"
+            'KeyPairGenerator g = KeyPairGenerator.getInstance("RSA");\n'
+            "void a() { g.initialize(1024); }\nvoid b() { g.initialize(4096); }\n}"
+        )
+        entries, _, _ = scan(code)
+        self.assertEqual([e["parameters"] for e in entries], [{"key_bits": 1024}])
+
+    def test_too_many_key_settings(self):
+        start = 'var g = KeyPairGenerator.getInstance("RSA"); '
+        for body, partial in (
+            ("if (b) g.initialize(2048);", True),
+            ("g.initialize(2048);", False),
+        ):
+            entries, _, problem = scan(inside(start + body * 2000))
+            self.assertEqual(entries[0]["parameters"], {"key_bits": 2048})
+            self.assertEqual(problem is not None, partial)
+
     def test_two_key_types(self):
         jwt = "import java.security.*; import java.security.interfaces.*; import io.jsonwebtoken.Jwts;\n"
         code = inside(
