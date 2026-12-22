@@ -590,8 +590,11 @@ class Flow:
                 self.inputs.pop((unit.id, number), None)
                 continue
             kinds = unit.types.get(number, ())
-            if number in unit.defaults and self.given(unit, number, rules):
-                for kind in kinds:  # page: Page = Depends()
+            given = number in unit.defaults and self.given(unit, number, rules)
+            if given:
+                for kind in (
+                    () if given.args or given.named else kinds
+                ):  # page: Page = Depends()
                     target = self.resolve(unit, kind)
                     if target and target.path:
                         made = self.method((target.path, target.name), "__init__")
@@ -616,7 +619,7 @@ class Flow:
         self.enqueue(target)
 
     def given(self, unit, number, rules):
-        """Whether the default says that the framework makes the value itself."""
+        """The call in the default which says that the framework makes the value."""
         return self.made(unit.defaults[number], rules)
 
     def made(self, value, rules):
@@ -627,8 +630,8 @@ class Flow:
                     e[1][0] == "name"
                     and self.named(rules, e[1][1], e[2]) in rules.gives
                 ):
-                    return True
-        return False
+                    return site
+        return None
 
     def plain(self, unit, kind, rules):
         target = self.resolve(unit, kind)
