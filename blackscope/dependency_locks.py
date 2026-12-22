@@ -1,0 +1,988 @@
+"""Read which exact package versions a project's lock files name.
+
+Everything here is untrusted text. Nothing is installed, resolved or looked up. A reader
+says for each package whether only development needs it, if the files show that.
+"""
+
+import json
+import re
+import tomllib
+from dataclasses import dataclass, field
+
+from .dependency_versions import order
+
+NPM, PYPI, GO, MAVEN = "npm", "PyPI", "Go", "Maven"
+BROKEN = "broken-syntax"
+NESTED = "nested-too-deeply"
+UNSUPPORTED = "unsupported-lock-file"
+MAX_PACKAGES = 50_000
+NPM_NAME = re.compile(r"(?:@[A-Za-z0-9._~-]{1,100}/)?[A-Za-z0-9._~-]{1,214}")
+PYTHON_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,200}[A-Za-z0-9])?")
+GO_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._~/-]{0,300}")
+MAVEN_NAME = re.compile(r"[A-Za-z0-9_.-]{1,150}:[A-Za-z0-9_.-]{1,150}")
+NAMES = {NPM: NPM_NAME, PYPI: PYTHON_NAME, GO: GO_NAME, MAVEN: MAVEN_NAME}
+VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9.!+_-]{0,100}")
+# Groups that by their name do not go live. Of any other group nothing is said.
+DEVELOPMENT = re.compile(
+    r"(?:dev|develop|development|tests?|testing|lint(?:ing)?|linters?|format(?:ting)?|"
+    r"docs?|documentation|typing|types|type-?check(?:ing)?|mypy|ci|coverage|cov|"
+    r"pre-?commit|bench(?:mark)?s?|examples?|notebooks?|jupyter)",
+    re.IGNORECASE,
+)
+
+
+class Broken(ValueError):
+    """The file does not have the form that its name promises."""
+
+
+@dataclass(slots=True)
+class Package:
+    """One version in one file. development and direct are None if it is not known."""
+
+    ecosystem: str
+    name: str
+    version: str
+    line: int
+    development: bool | None = None
+    direct: bool | None = None
+    patched: bool = False
+    # go.sum also lists versions that are not used in the end.
+    guess: bool = False
+
+
+@dataclass(slots=True)
+class Graph:
+    """Who needs whom, for a lock file that does not say what development needs.
+
+    answers: what is asked for, as (name, range), to the number of a block. needs: what
+    each block asks for. places: where each block stands in Lock.packages, or None.
+    """
+
+    answers: dict = field(default_factory=dict)
+    needs: list = field(default_factory=list)
+    places: list = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class Lock:
+    packages: list = field(default_factory=list)
+    graph: Graph | None = None
+    # Packages from Git, an address or a folder. No package index knows their versions.
+    elsewhere: int = 0
+    # What the file asks for without naming one version.
+    loose: int = 0
+    # go.mod names every module since Go 1.17. Before, go.sum has to help.
+    whole: bool = True
+    problem: str | None = None
+
+
+class _Lines:
+    """The line of each name, looked for in the order in which the names come."""
+
+    def __init__(self, text):
+        self.text, self.position, self.counted, self.number = text, 0, 0, 1
+        self.missing = 0
+
+    def at(self, position):
+        if position < self.counted:
+            self.counted, self.number = 0, 1
+        self.number += self.text.count("\n", self.counted, position)
+        self.counted = position
+        return self.number
+
+    def value(self, name):
+        """The next place where the name is a value."""
+        found = self.text.find(f'"{name}"', self.position)
+        if found < 0:
+            return self.number
+        self.position = found + len(name)
+        return self.at(found)
+
+    def key(self, name):
+        """The next place where the name is the key of an object or a list."""
+        quoted, start = json.dumps(name, ensure_ascii=False), self.position
+        # A name that is written in another way is not found. Do not look for ever.
+        for _ in range(20 if self.missing < 20 else 0):
+            found = self.text.find(quoted, start)
+            if found < 0:
+                self.missing += 1
+                break
+            start = found + len(quoted)
+            rest = self.text[start : start + 20].lstrip()
+            if rest[:1] == ":" and rest[1:].lstrip()[:1] in ("{", "["):
+                self.position = start
+                return self.at(found)
+        return self.number
+
+
+def _object(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _list(value):
+    return value if isinstance(value, list) else []
+
+
+def _text(value):
+    return value if isinstance(value, str) else ""
+
+
+def _json(text):
+    try:
+        value = json.loads(text)
+    except ValueError:
+        raise Broken from None
+    if not isinstance(value, dict):
+        raise Broken
+    return value
+
+
+def _toml(text):
+    try:
+        return tomllib.loads(text)
+    except ValueError:
+        raise Broken from None
+
+
+def _reach(starts, following):
+    """Everything that can be reached from the starts."""
+    seen, waiting = set(starts), list(starts)
+    while waiting:
+        for name in following(waiting.pop()):
+            if name not in seen:
+                seen.add(name)
+                waiting.append(name)
+    return seen
+
+
+class _Found:
+    """Collect packages. The same version twice in one file is one package."""
+
+    def __init__(self, ecosystem):
+        self.ecosystem, self.lock, self.known = ecosystem, Lock(), {}
+
+    def add(self, name, version, line, *, development=None, direct=None, patched=False):
+        name, version = _text(name), _text(version)
+        if not NAMES[self.ecosystem].fullmatch(name) or not VERSION.fullmatch(version):
+            self.lock.elsewhere += 1
+            return None
+        if self.ecosystem == PYPI:
+            name = _normal(name)
+        old, place = self.known.get((name, version), (None, None))
+        if old is None:
+            if len(self.known) >= MAX_PACKAGES:
+                raise MemoryError
+            old = Package(
+                self.ecosystem, name, version, line, development, direct, patched
+            )
+            self.known[name, version] = old, len(self.lock.packages)
+            self.lock.packages.append(old)
+            return len(self.lock.packages) - 1
+        # One place that goes live is enough, and one unknown place leaves it unknown.
+        if False in (old.development, development):
+            old.development = False
+        elif None in (old.development, development):
+            old.development = None
+        old.direct = old.direct or direct
+        old.patched = old.patched and patched
+        return place
+
+
+# --- npm ----------------------------------------------------------------------------
+
+LIVE = ("dependencies", "optionalDependencies", "peerDependencies")
+ELSEWHERE = re.compile(
+    r"(?:git|github|gitlab|bitbucket|file|link|portal|workspace|exec)(?:\+[a-z]+)?:|"
+    r"git@|https?://(?:[^/]*@)?(?:codeload\.)?(?:github|gitlab)\.com/",
+    re.IGNORECASE,
+)
+MODULES = "node_modules/"
+
+
+def _outside(address):
+    """Whether a package was fetched from somewhere that is no package index.
+
+    Every index of npm packages has /-/ in the address of a file.
+    """
+    return bool(ELSEWHERE.match(address)) or (
+        address.startswith(("http:", "https:")) and "/-/" not in address
+    )
+
+
+def _aliased(name, version):
+    """npm:other@1.2.3 is a package that is installed under another name."""
+    if version.startswith("npm:"):
+        other, _, version = version[4:].rpartition("@")
+        return (other or name), version
+    return name, version
+
+
+def package_lock(text):
+    content = _json(text)
+    found, lines = _Found(NPM), _Lines(text)
+    if isinstance(content.get("packages"), dict):
+        _npm_packages(content["packages"], found, lines)
+    else:
+        _npm_tree(_object(content.get("dependencies")), found, lines)
+    return found.lock
+
+
+def _npm_packages(packages, found, lines):
+    direct = set()
+    for place, entry in packages.items():
+        if MODULES in place:
+            continue
+        for kind in (*LIVE, "devDependencies"):
+            for name in _object(_object(entry).get(kind)):
+                inner = f"{place}/{MODULES}{name}"
+                direct.add(inner if place and inner in packages else MODULES + name)
+    for place, entry in packages.items():
+        entry = _object(entry)
+        if MODULES not in place or entry.get("link"):
+            continue
+        line = lines.key(place)
+        if _outside(_text(entry.get("resolved"))):
+            found.lock.elsewhere += 1
+            continue
+        found.add(
+            entry.get("name") or place.rpartition(MODULES)[2],
+            entry.get("version"),
+            line,
+            development=entry.get("dev") is True,
+            direct=place in direct,
+        )
+
+
+def _npm_tree(tree, found, lines):
+    """The form before npm 7. Each package can hold its own packages."""
+    levels = [iter(tree.items())]
+    while levels:
+        step = next(levels[-1], None)
+        if step is None:
+            levels.pop()
+            continue
+        name, entry = step[0], _object(step[1])
+        line, version = lines.key(name), _text(entry.get("version"))
+        if (
+            "://" in version
+            or _outside(version)
+            or _outside(_text(entry.get("resolved")))
+        ):
+            found.lock.elsewhere += 1
+        else:
+            found.add(
+                *_aliased(name, version), line, development=entry.get("dev") is True
+            )
+        levels.append(iter(_object(entry.get("dependencies")).items()))
+
+
+# --- pnpm ---------------------------------------------------------------------------
+
+
+def _yaml(text):
+    """Yield (line, names above, name, value) for the plain YAML that tools write.
+
+    Lists, long texts and anything else that is no "name: value" line are passed over.
+    """
+    above = []
+    for number, line in enumerate(text.split("\n"), 1):
+        if line.startswith("---"):
+            above = []
+            continue
+        if line.startswith(": "):
+            line = "  " + line[2:]
+        body = line.lstrip(" ")
+        depth, complex_key = len(line) - len(body), body.startswith("? ")
+        if complex_key:
+            body = body[2:]
+        if not body or body[0] in "#-":
+            continue
+        if body[0] in "'\"":
+            end = body.find(body[0], 1)
+            name, rest = body[1:end], body[end + 1 :].lstrip()
+            if end < 0 or not (rest.startswith(":") or complex_key):
+                continue
+            value = rest[1:].strip()
+        elif complex_key:
+            name, value = body.strip(), ""
+        else:
+            name, mark, value = body.partition(": ")
+            if not mark:
+                if not body.rstrip().endswith(":"):
+                    continue
+                name = body.rstrip()[:-1]
+            value = value.strip()
+        while above and above[-1][0] >= depth:
+            above.pop()
+        if len(above) > 50:
+            raise RecursionError
+        yield number, tuple(entry[1] for entry in above), name, value.strip("'\"")
+        above.append((depth, name))
+
+
+PNPM_OLD = re.compile(r"/((?:@[^/@()]+/)?[^/@()]+)/([^/_()]+)(?:_.*)?")
+PNPM_KEY = re.compile(r"/?((?:@[^/@()]+/)?[^/@()]+)@([^()]+)(\(.*)?")
+
+
+def _pnpm_key(key):
+    """(name, version, whether it was changed by a patch) or None."""
+    if match := PNPM_OLD.fullmatch(key):
+        return match[1], match[2], False
+    if (match := PNPM_KEY.fullmatch(key)) and ":" not in match[2]:
+        return match[1], match[2], "(patch_hash=" in (match[3] or "")
+    return None
+
+
+def _pnpm_target(name, version):
+    """The key in snapshots that a dependency leads to."""
+    if old := PNPM_OLD.fullmatch(version):
+        return f"{old[1]}@{old[2]}"
+    version = version.removeprefix("/")
+    plain = version.partition("(")[0]
+    if "@" in plain[1:]:
+        return version
+    # Before pnpm 8 the peers came after an underscore.
+    return f"{name}@{version if '(' in version else version.partition('_')[0]}"
+
+
+def pnpm_lock(text):
+    found = _Found(NPM)
+    flags, places, needs = {}, {}, {}
+    starts, development, direct, layout = set(), set(), set(), None
+    for line, above, name, value in _yaml(text):
+        if not above:
+            if name == "lockfileVersion":
+                layout = value
+            continue
+        section = above[0]
+        if section == "packages" and len(above) == 1:
+            places[name] = line
+        elif section == "packages" and len(above) == 2 and name == "dev":
+            flags[above[1]] = value == "true"
+        elif section == "snapshots" and len(above) == 1:
+            needs.setdefault(name, set())
+        elif section == "snapshots" and len(above) == 3 and above[2] in LIVE:
+            needs.setdefault(above[1], set()).add(_pnpm_target(name, value))
+        else:
+            # importers has a level for each project, older files have none.
+            kinds = above[2:] if section == "importers" else above
+            if not kinds or kinds[0] not in (*LIVE, "devDependencies"):
+                continue
+            if len(kinds) == 1 and value and not value.startswith("{"):
+                target = value
+            elif len(kinds) == 2 and name == "version":
+                name, target = kinds[1], value
+            else:
+                continue
+            target = _pnpm_target(name, target)
+            direct.add(target)
+            (development if kinds[0] == "devDependencies" else starts).add(target)
+    if layout is None:
+        raise Broken
+    live = _reach(starts, lambda key: needs.get(key, ()))
+    known = _reach(development, lambda key: needs.get(key, ())) | live
+    short = {key.partition("(")[0] for key in live}
+    reached = {key.partition("(")[0] for key in known}
+    named = {key.partition("(")[0] for key in direct}
+    patches = {key.partition("(")[0] for key in needs if "(patch_hash=" in key}
+    for key, line in places.items():
+        parts = _pnpm_key(key)
+        if parts is None:
+            found.lock.elsewhere += 1
+            continue
+        name, version, patched = parts
+        plain = f"{name}@{version}"
+        if key in flags:
+            only = flags[key]
+        elif needs and plain in reached:
+            only = plain not in short
+        else:
+            only = None
+        found.add(
+            name,
+            version,
+            line,
+            development=only,
+            direct=plain in named or None,
+            patched=patched or plain in patches,
+        )
+    return found.lock
+
+
+# --- Yarn ---------------------------------------------------------------------------
+
+YARN_NAME = re.compile(r"((?:@[^/@\s]+/)?[^/@\s]+)@(.*)")
+
+
+def _yarn_blocks(text):
+    """Yield (line, asked names, fields, needed) for each block, in both forms."""
+    block = None
+    for number, line in enumerate(text.split("\n"), 1):
+        line = line.rstrip("\r")
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if line[0] != " ":
+            if block:
+                yield block
+            block = None
+            if line.endswith(":") and not line.startswith("__metadata"):
+                asked = [part.strip(' "') for part in line[:-1].split(",")]
+                block, group = (number, asked, {}, []), None
+            continue
+        if block is None:
+            continue
+        depth = len(line) - len(line.lstrip(" "))
+        body = line.strip()
+        if body[0] == '"':
+            name, _, value = body[1:].partition('"')
+        else:
+            name, _, value = body.partition(" ")
+            name = name.removesuffix(":")
+        value = value.lstrip(": ").strip('"')
+        if depth == 2:
+            group = name
+            block[2][name] = value
+        elif depth == 4 and group in ("dependencies", "optionalDependencies"):
+            block[3].append((name, value))
+    if block:
+        yield block
+
+
+def yarn_lock(text):
+    found, graph = _Found(NPM), Graph()
+    blocks = list(_yarn_blocks(text))
+    if not blocks and "yarn lockfile" not in text and "__metadata" not in text:
+        raise Broken
+    for index, (line, asked, fields, needed) in enumerate(blocks):
+        for match in filter(None, map(YARN_NAME.fullmatch, asked)):
+            graph.answers[match[1], match[2].removeprefix("npm:")] = index
+        graph.needs.append([(n, asks.removeprefix("npm:")) for n, asks in needed])
+        graph.places.append(_yarn_package(found, line, asked[0], fields))
+    found.lock.graph = graph
+    return found.lock
+
+
+def _yarn_package(found, line, asked, fields):
+    resolution = fields.get("resolution", "")
+    match = YARN_NAME.fullmatch(resolution or asked)
+    if not match:
+        found.lock.elsewhere += 1
+        return None
+    name, source = match.groups()
+    patched = source.startswith("patch:")
+    if resolution and not patched and not source.startswith("npm:"):
+        found.lock.elsewhere += not source.startswith("workspace:")
+        return None
+    if not resolution:
+        if ELSEWHERE.match(source) or _outside(fields.get("resolved", "")):
+            found.lock.elsewhere += 1
+            return None
+        if source.startswith("npm:"):
+            name = _aliased(name, source)[0]
+    # Yarn itself brings some patches along. They repair no weakness.
+    patched = patched and "builtin<" not in source
+    return found.add(name, fields.get("version", ""), line, patched=patched)
+
+
+# --- Bun ----------------------------------------------------------------------------
+
+BUN_TOKEN = re.compile(
+    r"(?P<text>\"(?:[^\"\\\n]|\\.)*+\"?)|(?P<comment>//[^\n]*+|/\*(?:[^*]|\*(?!/))*+\*/)|"
+    r"(?P<comma>,(?=\s*+[\]}]))"
+)
+
+
+def _bun_parents(key):
+    """The key itself, then what lies around it: a/@b/c, a, and at last nothing."""
+    parts = re.findall(r"@[^/]+/[^/]+|[^/]+", key)
+    for size in range(len(parts), 0, -1):
+        yield "/".join(parts[:size]) + "/"
+    yield ""
+
+
+def bun_lock(text):
+    content = _json(
+        BUN_TOKEN.sub(lambda match: match["text"] if match["text"] else "", text)
+    )
+    packages = _object(content.get("packages"))
+    found, lines = _Found(NPM), _Lines(text)
+
+    def target(key, name):
+        for place in _bun_parents(key):
+            if place + name in packages:
+                return place + name
+        return None
+
+    def following(key):
+        for part in _list(packages[key])[1:]:
+            for kind in LIVE:
+                for name in _object(_object(part).get(kind)):
+                    if place := target(key, name):
+                        yield place
+
+    live, development = set(), set()
+    for entry in _object(content.get("workspaces")).values():
+        entry = _object(entry)
+        for kind in (*LIVE, "devDependencies"):
+            for name in _object(entry.get(kind)):
+                place = target(_text(entry.get("name")), name)
+                if place:
+                    (development if kind == "devDependencies" else live).add(place)
+    goes_live = _reach(live, following)
+    only_development = _reach(development, following)
+    patched = _object(content.get("patchedDependencies"))
+    for key, entry in packages.items():
+        line = lines.key(key)
+        full = _text((_list(entry) or [""])[0])
+        name, _, version = full.rpartition("@")
+        found.add(
+            name,
+            version,
+            line,
+            development=(
+                False if key in goes_live else True if key in only_development else None
+            ),
+            direct=True if key in live | development else None,
+            patched=full in patched,
+        )
+    return found.lock
+
+
+# --- Python -------------------------------------------------------------------------
+
+TABLE = re.compile(r"^\[\[[ \t]*packages?[ \t]*\]\]", re.MULTILINE)
+
+
+def _tables(text, entries):
+    """Each package with the line on which its table begins."""
+    lines = _Lines(text)
+    starts = [lines.at(match.start()) for match in TABLE.finditer(text)]
+    if len(starts) != len(entries):
+        starts = [1] * len(entries)
+    return zip(starts, map(_object, entries), strict=True)
+
+
+def _by_group(groups, main):
+    """Whether only development needs it, judged by the names of its groups."""
+    groups = [_text(group) for group in _list(groups)]
+    if main in groups:
+        return False
+    if groups and all(DEVELOPMENT.fullmatch(group) for group in groups):
+        return True
+    return None
+
+
+def _normal(name):
+    return re.sub(r"[-_.]+", "-", _text(name)).lower()
+
+
+def poetry_lock(text):
+    entries, found = _list(_toml(text).get("package")), _Found(PYPI)
+    graph = Graph()
+    for index, (line, entry) in enumerate(_tables(text, entries)):
+        graph.answers[_normal(entry.get("name")), ""] = index
+        needed = _object(entry.get("dependencies"))
+        graph.needs.append([(_normal(name), "") for name in needed])
+        graph.places.append(None)
+        source = _object(entry.get("source")).get("type")
+        if source in ("git", "directory", "file", "url"):
+            found.lock.elsewhere += 1
+            continue
+        if "groups" in entry:
+            only = _by_group(entry["groups"], "main")
+        elif "category" in entry:
+            only = {"dev": True, "main": False}.get(_text(entry["category"]))
+        else:
+            # Poetry 1.5 to 1.8 say nothing here, so pyproject.toml has to.
+            only, found.lock.graph = None, graph
+        place = found.add(
+            entry.get("name"), entry.get("version"), line, development=only
+        )
+        graph.places[index] = place
+    return found.lock
+
+
+def pdm_lock(text):
+    entries, found = _list(_toml(text).get("package")), _Found(PYPI)
+    for line, entry in _tables(text, entries):
+        if entry.keys() & {"git", "path", "url", "hg", "svn", "bzr"}:
+            found.lock.elsewhere += 1
+            continue
+        only = _by_group(entry.get("groups"), "default")
+        found.add(entry.get("name"), entry.get("version"), line, development=only)
+    return found.lock
+
+
+def pylock(text):
+    entries, found = _list(_toml(text).get("packages")), _Found(PYPI)
+    for line, entry in _tables(text, entries):
+        if entry.keys() & {"vcs", "directory", "archive"}:
+            found.lock.elsewhere += 1
+            continue
+        found.add(entry.get("name"), entry.get("version"), line)
+    return found.lock
+
+
+def uv_lock(text):
+    entries = [_object(entry) for entry in _list(_toml(text).get("package"))]
+    found, named = _Found(PYPI), {}
+    for index, entry in enumerate(entries):
+        named.setdefault(_text(entry.get("name")), []).append(index)
+
+    def targets(wanted):
+        for need in map(_object, _list(wanted)):
+            for index in named.get(_text(need.get("name")), ()):
+                if need.get("version") in (None, entries[index].get("version")):
+                    yield index
+
+    def following(index):
+        entry = entries[index]
+        yield from targets(entry.get("dependencies"))
+        for wanted in _object(entry.get("optional-dependencies")).values():
+            yield from targets(wanted)
+
+    own = [
+        index
+        for index, entry in enumerate(entries)
+        if _object(entry.get("source")).keys() & {"editable", "virtual", "directory"}
+    ]
+    live, development, unclear = set(), set(), set()
+    for index in own:
+        live.update(following(index))
+        groups = _object(entries[index].get("dev-dependencies"))
+        for group, wanted in groups.items():
+            chosen = development if DEVELOPMENT.fullmatch(group) else unclear
+            chosen.update(targets(wanted))
+    goes_live = _reach(live, following)
+    not_clear = _reach(unclear, following)
+    only_development = _reach(development, following)
+    for index, (line, entry) in enumerate(_tables(text, entries)):
+        if index in own:
+            continue
+        if "registry" not in _object(entry.get("source")):
+            found.lock.elsewhere += 1
+            continue
+        if index in goes_live:
+            only = False
+        else:
+            only = True if index in only_development - not_clear else None
+        found.add(
+            entry.get("name"),
+            entry.get("version"),
+            line,
+            development=only,
+            direct=index in live | development | unclear if own else None,
+        )
+    return found.lock
+
+
+def pipfile_lock(text):
+    content, found, lines = _json(text), _Found(PYPI), _Lines(text)
+    for section, only in (("default", False), ("develop", True)):
+        for name, entry in _object(content.get(section)).items():
+            line, version = lines.key(name), _text(_object(entry).get("version"))
+            if version.startswith("=="):
+                found.add(name, version.lstrip("= "), line, development=only)
+            else:
+                found.lock.elsewhere += 1
+    return found.lock
+
+
+PINNED = re.compile(
+    r"\s*+([A-Za-z0-9][A-Za-z0-9._-]*+)\s*+(?:\[[^\]]*+\])?\s*+={2,3}\s*+"
+    r"([A-Za-z0-9][A-Za-z0-9.!+_-]*+)\s*+(?:;.*|--.*|\#.*|\\)?"
+)
+
+
+LOOSE = re.compile(
+    r"\s*+[A-Za-z0-9][A-Za-z0-9._-]*+\s*+(?:\[[^\]]*+\]\s*+)?(?:[<>=!~;#@]|\Z)"
+)
+
+
+def requirements(text):
+    """pip's requirements format. Only a line that allows one version names it."""
+    found = _Found(PYPI)
+    for number, line in enumerate(text.split("\n"), 1):
+        if match := PINNED.fullmatch(line.rstrip()):
+            found.add(match[1], match[2], number)
+        elif LOOSE.match(line):
+            found.lock.loose += 1
+    return found.lock
+
+
+# --- Go -----------------------------------------------------------------------------
+
+GO_VERSION = re.compile(r"go\s++1\.([0-9]{1,4})")
+GO_SUM = re.compile(r"(\S++) (v[^\s/]++) h1:\S++")
+
+
+def go_mod(text):
+    """The versions that Go chose. replace puts another module in the place of one."""
+    found, section = _Found(GO), None
+    needed, replaced, language = [], {}, 0
+    for number, line in enumerate(text.split("\n"), 1):
+        code, _, remark = line.partition("//")
+        words = [word.strip('"`') for word in code.split()]
+        if not words:
+            continue
+        if match := GO_VERSION.match(code.strip()):
+            language = int(match[1])
+        if words[-1] == "(":
+            section = words[0]
+            continue
+        if words == [")"]:
+            section = None
+            continue
+        kind, words = (section, words) if section else (words[0], words[1:])
+        if kind == "require" and len(words) == 2:
+            needed.append((number, *words, "indirect" not in remark))
+        elif kind == "replace" and "=>" in words:
+            middle = words.index("=>")
+            replaced[tuple(words[:middle])] = words[middle + 1 :]
+    if not language and not needed and "module" not in text:
+        raise Broken
+    for number, name, version, direct in needed:
+        other = replaced.get((name, version), replaced.get((name,)))
+        if other is not None and len(other) != 2:
+            found.lock.elsewhere += 1
+            continue
+        name, version = other or (name, version)
+        found.add(name, version.removeprefix("v"), number, direct=direct)
+    found.lock.whole = language >= 17
+    return found.lock
+
+
+def go_sum(text):
+    """The highest version of each module. Go most likely uses it, but not surely."""
+    found, last = _Found(GO), {}
+    for number, line in enumerate(text.split("\n"), 1):
+        if match := GO_SUM.match(line):
+            version = match[2].removeprefix("v")
+            place = order(GO, version)
+            if place and (match[1] not in last or last[match[1]][0] < place):
+                last[match[1]] = place, version, number
+    for name, (_, version, number) in last.items():
+        found.add(name, version, number)
+    for package in found.lock.packages:
+        package.guess = True
+    return found.lock
+
+
+# --- Java ---------------------------------------------------------------------------
+
+GRADLE_LINE = re.compile(r"([^\s:#=]++:[^\s:=]++):([^\s:=]++)(?:=(\S*+))?\s*+")
+GRADLE_TOOLS = re.compile(
+    r"test.*|.*Test[A-Z].*|(?:.*[a-z])?(?:checkstyle|pmd|spotbugs|jacoco|ktlint|detekt|"
+    r"errorprone|spotless)[a-zA-Z]*|.*annotationProcessor|.*AnnotationProcessor|classpath",
+)
+
+
+def gradle_lock(text):
+    """Every line names the configurations that a version belongs to."""
+    found = _Found(MAVEN)
+    for number, line in enumerate(text.split("\n"), 1):
+        if not (match := GRADLE_LINE.fullmatch(line)):
+            continue
+        places = [place for place in (match[3] or "").split(",") if place]
+        only = None
+        if places:
+            only = all(GRADLE_TOOLS.fullmatch(place) for place in places)
+        found.add(match[1], match[2], number, development=only)
+    return found.lock
+
+
+PURL = re.compile(r"pkg:maven/([^/@?]++)/([^/@?]++)@([^/@?]++)(?:\?.*+)?")
+
+
+def maven_lock(text):
+    """lockfile.json of the Maven Lockfile plugin. Other files have this name as well."""
+    try:
+        content = _json(text)
+    except Broken:
+        return Lock()
+    found, lines = _Found(MAVEN), _Lines(text)
+    if not isinstance(content.get("dependencies"), list) or "groupId" not in text:
+        return found.lock
+    waiting = [(entry, True) for entry in reversed(content["dependencies"])]
+    while waiting:
+        entry, direct = waiting.pop()
+        entry = _object(entry)
+        if match := PURL.fullmatch(_text(entry.get("artifact"))):
+            line, group = lines.value(match[0]), match[1]
+            name, version = match[2], match[3]
+        else:
+            name, group = _text(entry.get("artifactId")), _text(entry.get("groupId"))
+            line, version = lines.value(name), entry.get("version")
+        if entry.get("included") is not False:
+            found.add(
+                f"{group}:{name}",
+                version,
+                line,
+                development=entry.get("scope") == "test",
+                direct=direct,
+            )
+        children = _list(entry.get("children"))
+        waiting += [(child, False) for child in reversed(children)]
+    return found.lock
+
+
+# --- What a project asks for ----------------------------------------------------------
+
+NAMED = re.compile(r"\s*+([A-Za-z0-9][A-Za-z0-9._-]*+)")
+
+
+@dataclass(slots=True)
+class Asked:
+    """What a manifest asks for, as (name, range): for the program and for development."""
+
+    live: set = field(default_factory=set)
+    development: set = field(default_factory=set)
+
+
+def package_json(text):
+    content, asked = _json(text), Asked()
+    for kind in (*LIVE, "devDependencies"):
+        chosen = asked.development if kind == "devDependencies" else asked.live
+        for name, version in _object(content.get(kind)).items():
+            if isinstance(version, str):
+                chosen.add((name, version.removeprefix("npm:")))
+    return asked
+
+
+def pyproject(text):
+    content, asked = _toml(text), Asked()
+    project = _object(content.get("project"))
+    poetry = _object(_object(content.get("tool")).get("poetry"))
+    groups = [(True, project.get("dependencies"))]
+    groups += [
+        (True, g) for g in _object(project.get("optional-dependencies")).values()
+    ]
+    groups += [(True, list(_object(poetry.get("dependencies"))))]
+    groups += [(False, list(_object(poetry.get("dev-dependencies"))))]
+    for name, group in _object(content.get("dependency-groups")).items():
+        groups.append((not DEVELOPMENT.fullmatch(name), group))
+    for name, group in _object(poetry.get("group")).items():
+        needed = list(_object(_object(group).get("dependencies")))
+        groups.append((not DEVELOPMENT.fullmatch(name), needed))
+    for live, names in groups:
+        for match in map(NAMED.match, filter(None, map(_text, _list(names)))):
+            if match and match[1].lower() != "python":
+                chosen = asked.live if live else asked.development
+                chosen.add((_normal(match[1]), ""))
+    return asked
+
+
+XML_ASKS = re.compile(r"<dependency>")
+GRADLE_ASKS = re.compile(
+    r"^[ \t]*+(?:\w*[iI]mplementation|\w*[aA]pi|compile|runtime|\w*[oO]nly)\b[ (]",
+    re.MULTILINE,
+)
+
+
+def pom_xml(text):
+    return Asked({("", "")} if XML_ASKS.search(text) else set())
+
+
+def gradle(text):
+    return Asked({("", "")} if GRADLE_ASKS.search(text) else set())
+
+
+def settle(lock, manifests):
+    """Work out what only development needs, with the manifests of the same project."""
+    graph = lock.graph
+    if graph is None or not any(asked.live | asked.development for asked in manifests):
+        return
+
+    def numbers(pairs):
+        return {graph.answers[pair] for pair in pairs if pair in graph.answers}
+
+    def reach(starts):
+        return _reach(starts, lambda index: numbers(graph.needs[index]))
+
+    live = numbers(pair for asked in manifests for pair in asked.live)
+    tools = numbers(pair for asked in manifests for pair in asked.development)
+    goes_live = reach(live)
+    known = goes_live | reach(tools)
+    answers = {}
+    for index, place in enumerate(graph.places):
+        if place is not None:
+            only = index not in goes_live if index in known else None
+            answers.setdefault(place, []).append(only)
+            if index in live | tools:
+                lock.packages[place].direct = True
+    for place, only in answers.items():
+        lock.packages[place].development = (
+            False if False in only else None if None in only else True
+        )
+
+
+# --- Files --------------------------------------------------------------------------
+
+FILES = {
+    "package-lock.json": package_lock,
+    "npm-shrinkwrap.json": package_lock,
+    "pnpm-lock.yaml": pnpm_lock,
+    "yarn.lock": yarn_lock,
+    "bun.lock": bun_lock,
+    "poetry.lock": poetry_lock,
+    "uv.lock": uv_lock,
+    "pdm.lock": pdm_lock,
+    "pipfile.lock": pipfile_lock,
+    "go.mod": go_mod,
+    "go.sum": go_sum,
+    "gradle.lockfile": gradle_lock,
+    "buildscript-gradle.lockfile": gradle_lock,
+    "lockfile.json": maven_lock,
+}
+PYLOCK = re.compile(r"pylock(?:\.[^./]+)?\.toml")
+REQUIREMENTS = re.compile(
+    r"(?:.*/)?(?:[^/]*requirements[^/]*\.txt|requirements/[^/]+\.txt)"
+)
+# Its content is binary, so it can only be named.
+UNREADABLE = "bun.lockb"
+MANIFESTS = {
+    "package.json": package_json,
+    "pyproject.toml": pyproject,
+    "pom.xml": pom_xml,
+    "build.gradle": gradle,
+    "build.gradle.kts": gradle,
+}
+
+
+def reader(path):
+    path = path.lower()
+    name = path.rpartition("/")[2]
+    if PYLOCK.fullmatch(name):
+        return pylock
+    if REQUIREMENTS.fullmatch(path):
+        return requirements
+    return FILES.get(name)
+
+
+def _for_development(path):
+    """requirements-dev.txt says in its name what it is for."""
+    words = re.split(r"[-_./]+", path.lower().removesuffix(".txt"))
+    return any(DEVELOPMENT.fullmatch(word) for word in words[-3:])
+
+
+def read(path, text):
+    """Return the Lock of a lock file or the Asked of a manifest."""
+    name = path.lower().rpartition("/")[2]
+    if name == UNREADABLE:
+        return Lock(problem=UNSUPPORTED)
+    if name in MANIFESTS:
+        try:
+            return MANIFESTS[name](text)
+        except (Broken, RecursionError):
+            return Asked()
+    chosen = reader(path)
+    try:
+        lock = chosen(text)
+    except Broken:
+        return Lock(problem=BROKEN)
+    except RecursionError:
+        return Lock(problem=NESTED)
+    if chosen is requirements and _for_development(path) or name.startswith("buildscr"):
+        for package in lock.packages:
+            package.development = True
+    return lock

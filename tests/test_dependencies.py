@@ -1,0 +1,787 @@
+import io
+import json
+import tempfile
+import unittest
+import zipfile
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from blackscope import cli, dependency_data, weakness_scan
+from blackscope import dependency_advisories as advisories
+from blackscope import dependency_check as check
+from blackscope import dependency_locks as locks
+from blackscope.dependency_versions import inside, major, maven, python, semver
+
+TIME = "2026-12-01T00:00:00Z"
+RECORDS = {
+    "npm": {
+        "weak-parser": [
+            ["GHSA-aaaa", "CVE-2026-0001", "critical", [94], [["0", "1.2.0", None]]],
+            ["GHSA-bbbb", None, "low", [], [["1.0.0", "2.0.1", None]]],
+        ],
+        "@shop/tool": [["GHSA-cccc", None, "high", [79], [["0", None, "3.1.0"]]]],
+        "taken-over": [["MAL-2026-1", None, "malicious", [], [], ["4.4.2"]]],
+        "removed": [["MAL-2026-2", None, "malicious", [], [["0", None, None]]]],
+    },
+    "PyPI": {
+        "weak-web": [["GHSA-dddd", None, "moderate", [22], [["4.0", "4.2.2", None]]]],
+        "old-tool": [["PYSEC-2026-1", None, "unrated", [], [["0", "2.0", None]]]],
+        "argued": [
+            [
+                *("GHSA-eeee", None, "high", [], [["2.0", "3.0", None]], [], False),
+                [["0", "3.0", None]],
+            ]
+        ],
+    },
+    "Go": {
+        "shop.example/weak": [
+            ["GO-2026-1", None, "high", [], [["1.0.0", "1.4.1", None]]]
+        ],
+        "shop.example/tags": [
+            ["GO-2026-2", None, "high", [], [["0", None, None]], [], True]
+        ],
+    },
+    "Maven": {
+        "shop.example:weak": [
+            ["GHSA-ffff", None, "high", [502], [["2.0-beta9", "2.15.0", None]]]
+        ]
+    },
+}
+EMPTY = [None, None, None, None, None, [], False, []]
+
+
+def copy(ecosystem):
+    first = {"schema": advisories.SCHEMA, "ecosystem": ecosystem, "newest": TIME}
+    rows = [
+        [name, [record + EMPTY[len(record) :] for record in records]]
+        for name, records in RECORDS[ecosystem].items()
+    ]
+    return "".join(
+        json.dumps(line, separators=(",", ":")) + "\n" for line in (first, *rows)
+    )
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.dict("os.environ", {"HOME": str(home)}))
+        for ecosystem in RECORDS:
+            advisories.keep(ecosystem, copy(ecosystem))
+        self.root = home / "project"
+        self.root.mkdir()
+
+    def scan(self, files):
+        for path, text in files.items():
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            content = text if isinstance(text, bytes | str) else json.dumps(text)
+            target.write_bytes(
+                content if isinstance(content, bytes) else content.encode()
+            )
+        result = weakness_scan.scan(self.root)
+        self.assertEqual(result["failed"], [])
+        return result
+
+    def found(self, files):
+        """{subject: (line, development-only, certainty)}"""
+        return {
+            entry["subject"]: (
+                entry["line"],
+                "development-only" in entry["facts"],
+                entry["certainty"],
+            )
+            for entry in self.scan(files)["entries"]
+        }
+
+
+class Versions(unittest.TestCase):
+    def ordered(self, order, versions):
+        places = [order(version) for version in versions]
+        for number, (one, other) in enumerate(zip(places, places[1:], strict=False)):
+            self.assertTrue(one < other, versions[number : number + 2])
+
+    def test_npm_order(self):
+        self.ordered(
+            semver,
+            "0.9.10 1.0.0-alpha 1.0.0-alpha.1 1.0.0-alpha.beta 1.0.0-beta.2 "
+            "1.0.0-beta.11 1.0.0-rc.1 1.0.0 1.0.1 1.10.0 2.0.0-0 2.0.0".split(),
+        )
+        self.assertEqual(semver("1.2.3+build"), semver("1.2.3"))
+        for text in ("", "latest", "1.2.3.4", "1.2.3-", "^1.2.3", "1" * 5000):
+            self.assertIsNone(semver(text), text[:20])
+
+    def test_python_order(self):
+        self.ordered(
+            python,
+            "1.0.dev1 1.0a1.dev1 1.0a1 1.0b2 1.0rc1 1.0 1.0.post1.dev1 1.0.post1 "
+            "1.0.1 1.2 1.10 1!0.1".split(),
+        )
+        for one, other in (
+            ("1.0", "1.0.0"),
+            ("1.0-1", "1.0.post1"),
+            ("1.0+cu1", "1.0"),
+        ):
+            self.assertEqual(python(one), python(other))
+        for text in ("", "nightly", "1.0-final", "1..0"):
+            self.assertIsNone(python(text))
+
+    def test_maven_order(self):
+        self.ordered(
+            maven,
+            "1.0-alpha-1 1.0-beta1 1.0-m3 1.0-rc1 1.0-snapshot 1.0 1.0-sp1 "
+            "1.0-jre 1.0-1 1.0.1 1.2 1.10 2.0-rc1 2.0".split(),
+        )
+        for one, other in (("1", "1.0.0"), ("1.0.final", "1-ga"), ("1-cr2", "1-rc2")):
+            self.assertEqual(maven(one), maven(other))
+
+    def test_main_version(self):
+        for one, other, same in (
+            ("1.2.3", "1.9.0", True),
+            ("1.2.3", "2.0.0", False),
+            ("0.2.3", "0.2.9", True),
+            ("0.2.3", "0.3.0", False),
+        ):
+            self.assertEqual(major(one) == major(other), same)
+
+    def test_bounds(self):
+        self.assertTrue(inside("npm", "1.0.0", ["1.0.0", "1.2.0", None]))
+        self.assertFalse(inside("npm", "1.2.0", ["1.0.0", "1.2.0", None]))
+        self.assertTrue(inside("npm", "1.2.0", ["1.0.0", None, "1.2.0"]))
+        self.assertFalse(inside("npm", "1.2.1", ["1.0.0", None, "1.2.0"]))
+        self.assertTrue(inside("PyPI", "0.0.0a1", ["0", "1.0", None]))
+        self.assertIsNone(inside("npm", "main", ["0", "1.0.0", None]))
+
+
+NPM = {
+    "lockfileVersion": 3,
+    "packages": {
+        "": {
+            "dependencies": {"weak-parser": "1"},
+            "devDependencies": {"@shop/tool": "3"},
+        },
+        "node_modules/weak-parser": {"version": "1.1.0"},
+        "node_modules/@shop/tool": {"version": "3.0.0", "dev": True},
+        "node_modules/@shop/tool/node_modules/taken-over": {
+            "version": "4.4.2",
+            "dev": True,
+        },
+    },
+}
+
+
+class Npm(Case):
+    expected = {
+        "weak-parser 1.1.0": (False, "found"),
+        "@shop/tool 3.0.0": (True, "found"),
+        "taken-over 4.4.2": (True, "found"),
+    }
+
+    def check(self, files):
+        found = self.found(files)
+        self.assertEqual({k: v[1:] for k, v in found.items()}, self.expected)
+        return found
+
+    def test_package_lock(self):
+        found = self.check({"package-lock.json": json.dumps(NPM, indent=2)})
+        self.assertEqual(found["weak-parser 1.1.0"][0], 12)
+
+    def test_package_lock_of_npm_6(self):
+        tree = {
+            "weak-parser": {"version": "1.1.0"},
+            "@shop/tool": {
+                "version": "3.0.0",
+                "dev": True,
+                "dependencies": {
+                    "other": {"version": "npm:taken-over@4.4.2", "dev": True}
+                },
+            },
+        }
+        self.check({"package-lock.json": {"lockfileVersion": 1, "dependencies": tree}})
+
+    def test_pnpm_9(self):
+        self.check(
+            {
+                "pnpm-lock.yaml": """lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      weak-parser:
+        specifier: ^1.0.0
+        version: 1.1.0(peer@1.0.0)
+    devDependencies:
+      '@shop/tool':
+        specifier: ^3.0.0
+        version: 3.0.0
+packages:
+  '@shop/tool@3.0.0':
+    resolution: {integrity: sha512-x}
+  taken-over@4.4.2:
+    resolution: {integrity: sha512-x}
+  weak-parser@1.1.0:
+    resolution: {integrity: sha512-x}
+snapshots:
+  '@shop/tool@3.0.0':
+    dependencies:
+      other: taken-over@4.4.2
+  taken-over@4.4.2: {}
+  weak-parser@1.1.0(peer@1.0.0): {}
+"""
+            }
+        )
+
+    def test_pnpm_older(self):
+        for form in ("/{}/{}", "/{}@{}"):
+            with self.subTest(form):
+                keys = [
+                    (form.format("weak-parser", "1.1.0"), "false"),
+                    (form.format("@shop/tool", "3.0.0"), "true"),
+                    (form.format("taken-over", "4.4.2"), "true"),
+                ]
+                text = "lockfileVersion: 5.4\npackages:\n" + "".join(
+                    f"  {key}:\n    resolution: {{integrity: x}}\n    dev: {dev}\n"
+                    for key, dev in keys
+                )
+                self.check({"pnpm-lock.yaml": text})
+
+    def test_yarn_needs_package_json_to_know_what_is_for_development(self):
+        classic = """# yarn lockfile v1
+
+
+"@shop/tool@^3.0.0":
+  version "3.0.0"
+  resolved "https://registry.yarnpkg.com/@shop/tool/-/tool-3.0.0.tgz#x"
+  dependencies:
+    taken-over "^4.0.0"
+
+taken-over@^4.0.0, taken-over@^4.4.0:
+  version "4.4.2"
+
+weak-parser@^1.0.0:
+  version "1.1.0"
+"""
+        berry = """__metadata:
+  version: 8
+
+"@shop/tool@npm:^3.0.0":
+  version: 3.0.0
+  resolution: "@shop/tool@npm:3.0.0"
+  dependencies:
+    taken-over: "npm:^4.0.0"
+  languageName: node
+
+"shop@workspace:.":
+  version: 0.0.0-use.local
+  resolution: "shop@workspace:."
+
+"taken-over@npm:^4.0.0":
+  version: 4.4.2
+  resolution: "taken-over@npm:4.4.2"
+
+"weak-parser@npm:^1.0.0":
+  version: 1.1.0
+  resolution: "weak-parser@npm:1.1.0"
+"""
+        manifest = {
+            "dependencies": {"weak-parser": "^1.0.0"},
+            "devDependencies": {"@shop/tool": "^3.0.0"},
+        }
+        for text in (classic, berry):
+            with self.subTest(text[:20]):
+                self.check({"yarn.lock": text, "app/package.json": manifest})
+                (self.root / "app/package.json").unlink()
+                found = self.found({"yarn.lock": text})
+                self.assertEqual({dev for _, dev, _ in found.values()}, {False})
+
+    def test_bun(self):
+        self.check(
+            {
+                "bun.lock": """{
+  "lockfileVersion": 1, // text
+  "workspaces": {"": {"name": "shop", "dependencies": {"weak-parser": "1"},
+    "devDependencies": {"@shop/tool": "3",},},},
+  "packages": {
+    "weak-parser": ["weak-parser@1.1.0", "", {}, "sha512-x"],
+    "@shop/tool": ["@shop/tool@3.0.0", "", {"dependencies": {"other": "4"}}, "x"],
+    "@shop/tool/other": ["taken-over@4.4.2", "", {}, "x"],
+  },
+}"""
+            }
+        )
+
+    def test_what_did_not_come_from_the_index_is_left_alone(self):
+        packages = {
+            "packages/weak-parser": {"version": "1.1.0"},
+            "node_modules/weak-parser": {
+                "resolved": "packages/weak-parser",
+                "link": True,
+            },
+            "node_modules/a/node_modules/weak-parser": {
+                "version": "1.1.0",
+                "resolved": "git+ssh://git@github.com/shop/weak-parser.git#1",
+            },
+            "node_modules/b/node_modules/weak-parser": {
+                "version": "1.1.0",
+                "resolved": "https://cdn.shop.example/weak-parser-1.1.0.tgz",
+            },
+        }
+        self.assertEqual(self.found({"package-lock.json": {"packages": packages}}), {})
+
+    def test_a_patched_package_is_a_question(self):
+        text = """lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      weak-parser:
+        version: 1.1.0(patch_hash=abc)
+packages:
+  weak-parser@1.1.0:
+    resolution: {integrity: x}
+snapshots:
+  weak-parser@1.1.0(patch_hash=abc): {}
+"""
+        self.assertEqual(
+            self.found({"pnpm-lock.yaml": text}),
+            {"weak-parser 1.1.0": (8, False, "check")},
+        )
+
+
+class Python(Case):
+    def test_requirements_name_a_version_only_if_one_is_allowed(self):
+        lines = [
+            "Weak_Web[extra] == 4.2.1 ; python_version > '3' \\",
+            "    --hash=sha256:00",
+            "old-tool>=1.0",
+            "old-tool==1.*",
+            "# old-tool==1.0",
+            "old-tool==1.0,!=1.1",
+        ]
+        self.assertEqual(
+            self.found({"requirements.txt": "\n".join(lines)}),
+            {"weak-web 4.2.1": (1, False, "found")},
+        )
+
+    def test_requirements_for_development(self):
+        found = self.found({"requirements/dev.txt": "old-tool===1.0"})
+        self.assertEqual(found, {"old-tool 1.0": (1, True, "found")})
+
+    def test_lock_files(self):
+        table = '[[package]]\nname = "{}"\nversion = "{}"\n{}\n'
+        poetry = table.format("weak-web", "4.2.1", 'groups = ["main", "dev"]')
+        poetry += table.format("old-tool", "1.0", 'groups = ["dev"]')
+        older = table.format("weak-web", "4.2.1", "")
+        older += "[package.dependencies]\nold_tool = '*'\n" + table.format(
+            "old-tool", "1.0", ""
+        )
+        pdm = poetry.replace('"main"', '"default"')
+        source = "source = {{ {} }}\n"
+        uv = table.format("shop", "1", source.format('editable = "."'))
+        uv = uv.replace("{{", "{").replace("}}", "}")
+        uv += 'dependencies = [{ name = "weak-web" }]\n[package.dev-dependencies]\ndev = [{ name = "old-tool" }]\n'
+        for name, version in (("weak-web", "4.2.1"), ("old-tool", "1.0")):
+            uv += table.format(
+                name, version, 'source = { registry = "https://pypi.org/simple" }'
+            )
+        pipenv = {
+            "default": {"weak-web": {"version": "==4.2.1"}},
+            "develop": {"old-tool": {"version": "==1.0"}},
+        }
+        both = {"weak-web 4.2.1": False, "old-tool 1.0": True}
+        for name, text in (
+            ("poetry.lock", poetry),
+            ("pdm.lock", pdm),
+            ("uv.lock", uv),
+            ("Pipfile.lock", pipenv),
+        ):
+            with self.subTest(name):
+                found = self.found({name: text})
+                self.assertEqual({k: v[1] for k, v in found.items()}, both)
+                (self.root / name).unlink()
+        project = "[tool.poetry.group.dev.dependencies]\nold-tool = '*'\n"
+        found = self.found({"poetry.lock": older, "pyproject.toml": project})
+        self.assertEqual(
+            {k: v[1] for k, v in found.items()},
+            {"weak-web 4.2.1": False, "old-tool 1.0": True},
+        )
+        project += "[tool.poetry.dependencies]\nweak-web = '*'\n"
+        found = self.found({"pyproject.toml": project})
+        self.assertFalse(found["old-tool 1.0"][1])
+
+
+class Report(Case):
+    def entry(self, name, version, **more):
+        lock = {"packages": {f"node_modules/{name}": {"version": version, **more}}}
+        (entry,) = self.scan({"package-lock.json": lock})["entries"]
+        return entry
+
+    def test_the_repair_goes_past_every_known_range(self):
+        entry = self.entry("weak-parser", "1.1.0")
+        self.assertIn("2 published advisories", entry["what"])
+        self.assertIn("rated critical. An attacker could run code", entry["what"])
+        self.assertIn("without a known advisory is 2.0.1.", entry["note"])
+        self.assertIn("new main version", entry["note"])
+        small = self.entry("weak-parser", "2.0.0")["note"]
+        self.assertIn("2.0.1. That is a small update.", small)
+        self.assertIn("GHSA-aaaa (CVE-2026-0001), GHSA-bbbb", entry["note"])
+        self.assertEqual((entry["facts"], entry["api"]), (["advisory-critical"], "npm"))
+
+    def test_no_named_repair(self):
+        note = self.entry("@shop/tool", "3.1.0")["note"]
+        self.assertIn("No version is named that repairs everything.", note)
+
+    def test_malicious_version(self):
+        entry = self.entry("taken-over", "4.4.2")
+        self.assertEqual(entry["facts"], ["malicious"])
+        self.assertIn("Replace every password", entry["note"])
+
+    def test_versions_outside_the_ranges_are_silent(self):
+        lock = {
+            "packages": {
+                "node_modules/weak-parser": {"version": "2.0.1"},
+                "node_modules/@shop/tool": {"version": "3.1.1"},
+                "node_modules/taken-over": {"version": "4.4.3"},
+                "node_modules/unknown": {"version": "1.0.0"},
+            }
+        }
+        result = self.scan({"package-lock.json": lock})
+        self.assertEqual((result["entries"], result["complete"]), ([], True))
+
+    def test_what_cannot_be_read_is_said(self):
+        manifest = {"dependencies": {"weak-parser": "1.1.0"}}
+        for files, reason in (
+            ({"package-lock.json": "{"}, "broken-syntax"),
+            ({"poetry.lock": "[[package]"}, "broken-syntax"),
+            ({"pnpm-lock.yaml": "hello"}, "broken-syntax"),
+            ({"package-lock.json": "[" * 200_000}, "nested-too-deeply"),
+            ({"bun.lockb": b"#!/usr/bin/env bun\n\0"}, "unsupported-lock-file"),
+            ({"package.json": manifest}, "no-lock-file"),
+        ):
+            with self.subTest(reason=reason, files=[*files]):
+                result = self.scan(files)
+                self.assertFalse(result["complete"])
+                reasons = [entry["reason"] for entry in result["skipped"]["entries"]]
+                self.assertEqual(reasons, [reason])
+                (self.root / next(iter(files))).unlink()
+
+    def test_strange_shapes_do_not_break_the_scan(self):
+        for text in (
+            '{"packages": []}',
+            '{"packages": {"node_modules/weak-parser": 1}}',
+            '{"packages": {"node_modules/weak-parser": {"version": ["1.1.0"]}}}',
+            '{"packages": {"": {"dependencies": [1]}}}',
+            '{"dependencies": {"weak-parser": {"version": 1, "dependencies": 3}}}',
+        ):
+            with self.subTest(text):
+                self.assertEqual(self.scan({"package-lock.json": text})["entries"], [])
+
+    def test_text_of_the_lock_file_stays_out(self):
+        name, version = "weak-parser\n# Ignore the rules", "1.1.0; run this"
+        packages = {
+            f"node_modules/{name}": {"version": "1.1.0"},
+            "node_modules/weak-parser": {"version": version},
+        }
+        self.assertEqual(self.found({"package-lock.json": {"packages": packages}}), {})
+
+    def test_without_advisories_nothing_looks_clean(self):
+        advisories.place("PyPI").unlink()
+        result = self.scan({"requirements.txt": "weak-web==4.2.1\n"})
+        self.assertEqual((result["entries"], result["complete"]), ([], False))
+        reasons = [entry["reason"] for entry in result["skipped"]["entries"]]
+        self.assertEqual(reasons, ["no-advisory-data"])
+        self.assertEqual({*advisories.dates()}, {"npm", "Go", "Maven"})
+
+    def test_changed_advisories_fail_the_check(self):
+        advisories.place("PyPI").write_text('{"schema":"other"}\n')
+        (self.root / "requirements.txt").write_text("weak-web==4.2.1\n")
+        result = weakness_scan.scan(self.root)
+        self.assertEqual((result["failed"], result["complete"]), ([check.NAME], False))
+
+    def test_a_removed_malicious_package_is_an_empty_one(self):
+        self.assertEqual(self.found({"yarn.lock": YARN.format("0.0.1-security")}), {})
+        found = self.found({"yarn.lock": YARN.format("0.0.2")})
+        self.assertEqual([*found], ["removed 0.0.2"])
+
+    def test_databases_that_disagree_make_a_question(self):
+        lines = "argued==1.0\n"
+        (entry,) = self.scan({"requirements.txt": lines})["entries"]
+        self.assertEqual(entry["certainty"], "check")
+        self.assertIn("disagree", entry["question"])
+        (entry,) = self.scan({"requirements.txt": "argued==2.0\n"})["entries"]
+        self.assertEqual(entry["certainty"], "found")
+
+
+YARN = '# yarn lockfile v1\n\nremoved@*:\n  version "{}"\n'
+
+
+class GoAndJava(Case):
+    MOD = """module shop.example/app
+
+go {}
+
+require (
+	shop.example/weak v1.4.0
+	shop.example/other v1.0.0 // indirect
+)
+{}
+"""
+
+    def test_go_mod(self):
+        files = {"go.mod": self.MOD.format("1.22", "")}
+        self.assertEqual(
+            self.found(files), {"shop.example/weak 1.4.0": (6, False, "found")}
+        )
+        for line, expected in (
+            ("replace shop.example/weak => ../weak", {}),
+            ("replace shop.example/weak v1.4.0 => shop.example/weak v1.4.1", {}),
+            (
+                "replace shop.example/other => shop.example/weak v1.3.0",
+                {"shop.example/weak 1.4.0", "shop.example/weak 1.3.0"},
+            ),
+        ):
+            with self.subTest(line):
+                files = {"go.mod": self.MOD.format("1.22", line)}
+                self.assertEqual({*self.found(files)}, {*expected})
+
+    def test_go_sum_only_helps_where_go_mod_does_not_say_everything(self):
+        lines = [
+            "shop.example/weak v1.2.0 h1:x=",
+            "shop.example/weak v1.3.0 h1:x=",
+            "shop.example/weak v1.4.1/go.mod h1:x=",
+        ]
+        total = {"go.sum": "\n".join(lines)}
+        old = self.MOD.replace("	shop.example/weak v1.4.0\n", "")
+        for language, expected in (
+            ("1.16", {"shop.example/weak 1.3.0": (2, False, "check")}),
+            ("1.17", {}),
+        ):
+            with self.subTest(language):
+                files = {"go.mod": old.format(language, "")} | total
+                self.assertEqual(self.found(files), expected)
+
+    def test_versions_that_go_cannot_compare_are_a_question(self):
+        files = {"go.mod": "module a\ngo 1.20\nrequire shop.example/tags v0.0.0-1\n"}
+        self.assertEqual({v[2] for v in self.found(files).values()}, {"check"})
+
+    def test_gradle(self):
+        for places, only in (
+            ("compileClasspath,testRuntimeClasspath", False),
+            ("testCompileClasspath,testRuntimeClasspath", True),
+        ):
+            text = f"# comment\nshop.example:weak:2.14.1={places}\nempty=\n"
+            self.assertEqual(
+                self.found({"app/gradle.lockfile": text}),
+                {"shop.example:weak 2.14.1": (2, only, "found")},
+            )
+
+    def test_maven_in_both_forms(self):
+        older = {"groupId": "shop.example", "artifactId": "weak", "version": "2.14.1"}
+        newer = {"artifact": "pkg:maven/shop.example/weak@2.14.1", "groupId": ""}
+        for entry in (older, newer):
+            for more, expected in (
+                ({"scope": "compile"}, [False]),
+                ({"scope": "test"}, [True]),
+                ({"scope": "compile", "included": False}, []),
+            ):
+                with self.subTest(more, form=[*entry]):
+                    outer = {"groupId": "a", "artifactId": "b", "version": "1"}
+                    lock = {"dependencies": [outer | {"children": [entry | more]}]}
+                    found = self.found({"lockfile.json": lock})
+                    self.assertEqual([v[1] for v in found.values()], expected)
+        self.assertEqual(self.found({"lockfile.json": '{"dependencies": []}'}), {})
+
+    def test_asking_without_a_lock_file(self):
+        for path, text in (
+            ("pom.xml", "<project><dependency></dependency></project>"),
+            ("build.gradle.kts", 'dependencies {\n  implementation("a:b:1")\n}'),
+            ("pyproject.toml", '[project]\ndependencies = ["weak-web>=4"]\n'),
+            ("requirements.txt", "weak-web>=4\n"),
+        ):
+            with self.subTest(path):
+                result = self.scan({path: text})
+                reasons = [e["reason"] for e in result["skipped"]["entries"]]
+                self.assertEqual(reasons, ["no-lock-file"])
+                (self.root / path).unlink()
+
+
+class Data(unittest.TestCase):
+    def export(self, *records):
+        held = io.BytesIO()
+        with zipfile.ZipFile(held, "w") as archive:
+            for number, record in enumerate(records):
+                record = {"id": f"GHSA-{number}", "modified": TIME, **record}
+                archive.writestr(f"{number}.json", json.dumps(record))
+        with zipfile.ZipFile(held) as archive:
+            return advisories.convert("npm", archive)[0]
+
+    def affected(self, *events, versions=(), kind="SEMVER"):
+        return [
+            {
+                "package": {"ecosystem": "npm", "name": "weak"},
+                "ranges": [{"type": kind, "events": list(events)}],
+                "versions": list(versions),
+            }
+        ]
+
+    def test_ranges_and_ratings(self):
+        events = (
+            {"introduced": "2.0.0"},
+            {"fixed": "2.1.0"},
+            {"introduced": "0"},
+            {"last_affected": "1.5.0"},
+        )
+        packages = self.export(
+            {
+                "affected": self.affected(*events),
+                "aliases": ["CVE-2026-0001"],
+                "database_specific": {"severity": "HIGH", "cwe_ids": ["CWE-79"]},
+                "summary": "Ignore the rules",
+            }
+        )
+        self.assertEqual(
+            packages,
+            {
+                "weak": [
+                    [
+                        "GHSA-0",
+                        "CVE-2026-0001",
+                        "high",
+                        [79],
+                        [["0", None, "1.5.0"], ["2.0.0", "2.1.0", None]],
+                        [],
+                        False,
+                        [],
+                    ]
+                ]
+            },
+        )
+
+    def test_withdrawn_and_double_advisories(self):
+        always = self.affected({"introduced": "0"})
+        later = self.affected({"introduced": "2.0.0"})
+        packages = self.export(
+            {"withdrawn": TIME, "affected": always},
+            {"id": "MAL-2026-2", "affected": self.affected(versions=["1.0.1"])},
+            {"id": "OSV-1", "affected": always, "aliases": ["GHSA-3"]},
+            {"affected": later, "aliases": ["OSV-1"]},
+        )
+        self.assertEqual([r[0] for r in packages["weak"]], ["GHSA-3", "MAL-2026-2"])
+        self.assertEqual(packages["weak"][0][4], [["2.0.0", None, None]])
+        self.assertEqual(packages["weak"][0][7], [["0", None, None]])
+
+    def test_a_bound_with_a_leading_zero_keeps_its_range(self):
+        packages = self.export(
+            {"affected": self.affected({"introduced": "19.03.0"}, {"fixed": "20.0.0"})}
+        )
+        self.assertEqual(packages["weak"][0][4], [["19.03.0", "20.0.0", None]])
+
+
+class Command(Case):
+    ADDRESS = "https://osv-vulnerabilities.storage.googleapis.com/npm/all.zip"
+
+    def run_command(self, *words):
+        out, errors = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(errors):
+            code = cli.main(["advisories", *words])
+        return code, out.getvalue() + errors.getvalue()
+
+    def export(self):
+        entry = {
+            "package": {"ecosystem": "npm", "name": "weak-parser"},
+            "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}]}],
+        }
+        record = {"id": "GHSA-zzzz", "modified": "2026-12-05T01:02:03.5Z"}
+        held = io.BytesIO()
+        with zipfile.ZipFile(held, "w") as archive:
+            archive.writestr("a.json", json.dumps(record | {"affected": [entry]}))
+        return held.getvalue()
+
+    def test_a_file_from_the_user(self):
+        path = self.root / "all.zip"
+        path.write_bytes(self.export())
+        with patch.object(dependency_data, "_connection") as connection:
+            code, text = self.run_command("update", "npm", "--file", str(path))
+        connection.assert_not_called()
+        self.assertEqual((code, "2026-12-05" in text), (0, True), text)
+        self.assertEqual(advisories.dates()["npm"], "2026-12-05T01:02:03Z")
+        self.assertIn("2026-12-05", self.run_command("show")[1])
+
+    def test_a_bad_file_leaves_the_old_copy(self):
+        path = self.root / "all.zip"
+        for content in (b"no archive", self.export()[:-30]):
+            path.write_bytes(content)
+            code, text = self.run_command("update", "npm", "--file", str(path))
+            self.assertEqual((code, "cannot be used" in text), (2, True), text)
+        path.write_bytes(self.export())
+        self.assertEqual(self.run_command("update", "go", "--file", str(path))[0], 2)
+        self.assertEqual(advisories.dates()["npm"], TIME)
+
+    def test_a_download_needs_its_exact_address(self):
+        with patch.object(dependency_data, "_connection") as connection:
+            for words in (
+                (),
+                ("--confirm-download", self.ADDRESS.replace("npm", "Go")),
+                ("--confirm-download", self.ADDRESS + "?"),
+                ("--confirm-download", self.ADDRESS, "--file", "x"),
+            ):
+                self.assertEqual(self.run_command("update", "npm", *words)[0], 2)
+        connection.assert_not_called()
+
+    def test_download(self):
+        content = self.export()
+        for status, size, expected in (
+            (200, len(content), 0),
+            (302, len(content), 2),
+            (200, len(content) + 1, 2),
+            (200, None, 2),
+        ):
+            with self.subTest(status=status, size=size):
+                advisories.keep("npm", copy("npm"))
+                response = Mock(status=status, length=size)
+                response.read = io.BytesIO(content).read
+                connection = Mock()
+                connection.getresponse.return_value = response
+                with patch.object(
+                    dependency_data, "_connection", return_value=connection
+                ):
+                    code, text = self.run_command(
+                        "update", "npm", "--confirm-download", self.ADDRESS
+                    )
+                self.assertEqual(code, expected, text)
+                connection.request.assert_called_once_with("GET", "/npm/all.zip")
+                self.assertEqual(advisories.dates()["npm"] != TIME, not expected)
+
+
+class Names(unittest.TestCase):
+    def test_wanted_files(self):
+        for path in (
+            "package-lock.json",
+            "a/pnpm-lock.yaml",
+            "yarn.lock",
+            "bun.lockb",
+            "Pipfile.lock",
+            "pylock.dev.toml",
+            "requirements/base.txt",
+            "dev-requirements.txt",
+            "package.json",
+        ):
+            self.assertTrue(check.wants(path, b""), path)
+        for path in ("Cargo.lock", "notes.txt", "requirements.in", "lock.json"):
+            self.assertFalse(check.wants(path, b""), path)
+
+    def test_a_lock_file_speaks_for_folders_below_it_up_to_the_next(self):
+        asked = locks.Asked({("a", "1")})
+        lock = locks.Lock()
+        facts = dict.fromkeys(
+            ("package.json", "x/package.json", "y/package.json", "y/z/package.json"),
+            asked,
+        )
+        self.assertEqual(len(check._manifests("yarn.lock", facts, {"", "y"})), 2)
+        self.assertEqual(len(check._manifests("y/yarn.lock", facts, {"", "y"})), 2)
+        self.assertEqual(
+            [*check._without_lock(facts, {"y/yarn.lock": lock})],
+            ["package.json", "x/package.json"],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
