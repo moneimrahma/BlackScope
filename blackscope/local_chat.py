@@ -98,6 +98,9 @@ class AuthorizationChanged(Denied):
     """Permission failure, never a provider failure."""
 
 
+UNCHECKED = "The record could not be checked"
+
+
 class Delivery:
     """Remember whether a request left, for every way a command can end."""
 
@@ -111,6 +114,10 @@ class Delivery:
             )
         return "Nothing was sent to the local service"
 
+    def after(self, reason):
+        """The reason for a refusal, then what had left by then."""
+        return f"{reason}. {self.note()}"
+
     @contextmanager
     def told(self):
         """Add the note to a denial or an interruption after an attempt."""
@@ -123,10 +130,8 @@ class Delivery:
         except (Denied, OSError, ValueError, RuntimeError, OverflowError) as error:
             if not self.tried:
                 raise
-            known = isinstance(error, Denied)
-            reason = str(error) if known else "The record could not be checked"
-            told = f"{reason}. {self.note()}"
-            raise Denied(told) from None
+            reason = str(error) if isinstance(error, Denied) else UNCHECKED
+            raise Denied(self.after(reason)) from None
 
 
 def _exchange(packet, current, seconds, delivery):

@@ -19,8 +19,8 @@ from blackscope import (
     cli,
     doctor,
     errors,
-    findings_suggest,
     guidance,
+    local_chat,
     policy,
     recovery,
     reporting,
@@ -480,10 +480,10 @@ class Messages(Home):
         self.assertEqual({r for r in found if errors.guidance(r) is None}, set())
 
     def test_a_refusal_keeps_its_explanation_after_the_delivery_note(self):
-        delivery = findings_suggest.Delivery()
-        for sent in (None, SimpleNamespace(sent=False), SimpleNamespace(sent=True)):
-            delivery.request = sent
-            for reason in ("Authorization revoked", findings_suggest.UNCHECKED):
+        delivery = local_chat.Delivery()
+        for sent in (False, True):
+            delivery.sent = sent
+            for reason in ("Authorization revoked", local_chat.UNCHECKED):
                 self.assertIsNotNone(errors.guidance(reason))
                 self.assertEqual(
                     errors.guidance(delivery.after(reason)), errors.guidance(reason)
