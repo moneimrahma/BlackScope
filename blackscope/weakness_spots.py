@@ -22,7 +22,7 @@ PUBLIC_NAME = re.compile(
 SAMPLE = re.compile(
     r"(?i)change|replace|example|sample|dummy|placeholder|fake|mock|your|insert|todo|"
     r"xxx|\*\*\*|test|build|insecure|\.\.\.|not[-_]?(?:a|real|used|set)|redacted|"
-    r"local|develop|<|>|\$|\{\{|%\(|(.)\1{5}"
+    r"local|develop|<|>|\$|\{\{|%\(|0123456789|123456789|abcdefgh|(.)\1{5}"
 )
 # Values that anyone would try first.
 WEAK = frozenset(
@@ -168,7 +168,7 @@ def development_server(command):
 DEV_PART = re.compile(
     r"(?i)(?:^|[/._-])(?:dev|devel|develop|development|local|test|tests|testing|ci|e2e|"
     r"example|examples|sample|samples|demo|override|debug|devcontainer|docs|playground|"
-    r"integration|playwright|cypress|circleci|codesandbox|gitpod|builder)(?=[/._-]|\Z)"
+    r"integration|benchmark|benchmarks|playwright|cypress|circleci|codesandbox|gitpod|builder)(?=[/._-]|\Z)"
 )
 LIVE_PART = re.compile(
     r"(?i)(?:^|[/._-])(?:prod|production|live|release|deploy|staging)(?=[/._-]|\Z)"

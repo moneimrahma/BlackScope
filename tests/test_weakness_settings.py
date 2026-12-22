@@ -341,6 +341,30 @@ class PlatformTests(unittest.TestCase):
         self.assertEqual(results({"a.js": code.replace(" args", " // args")}), set())
 
 
+class RepeatedTests(unittest.TestCase):
+    TEXT = "services:\n  a:\n    image: x\n    security_opt: ['seccomp:unconfined']\n"
+
+    def test_a_weak_result_is_told_once(self):
+        files = {f"{i}/compose.yml": self.TEXT for i in range(30)}
+        (found,), _ = look(files)
+        self.assertEqual((found.path, found.certainty), ("0/compose.yml", "found"))
+        self.assertEqual(len(found.steps), 12)
+        self.assertEqual(found.steps[0].path, "1/compose.yml")
+        two = look({"a.dev.yml": self.TEXT, "compose.dev.yml": self.TEXT})[0]
+        self.assertEqual([w.certainty for w in two], ["check"])
+
+    def test_made_up_keys(self):
+        text = "services:\n  a:\n    image: x\n    environment:\n      API_TOKEN: {}\n"
+        for path, value, certainty in (
+            ("compose.yml", "Zq7Lm2Xw9Rt4Kp8V", "found"),
+            ("e2e_tests/compose.yml", "Zq7Lm2Xw9Rt4Kp8V", "check"),
+            (".ci/compose.yml", "Zq7Lm2Xw9Rt4Kp8V", "check"),
+            ("compose.yml", "0123456789abcdefABCD", None),
+        ):
+            expected = {(5, "secret-in-settings", certainty)} if certainty else set()
+            self.assertEqual(results({path: text.format(value)}), expected, path)
+
+
 class WorkflowTests(unittest.TestCase):
     PATH = ".github/workflows/a.yml"
     CHECKOUT = (
@@ -643,6 +667,8 @@ class SupabaseTests(unittest.TestCase):
         for start in ("in schema app", "", "for role someone in schema public"):
             other = closed.replace("in schema public", start)
             self.check(other + self.MAKE, expected=[missing])
+        everywhere = default.replace(" in schema public", "").format("grant", "to")
+        self.check(closed + everywhere + self.MAKE, expected=[missing])
         owner = closed.replace("in schema", "for role postgres in schema")
         self.check(owner + self.MAKE)
         both = self.MAKE + "revoke all on notes, public.other from anon, authenticated;"
@@ -921,6 +947,26 @@ class HeaderTests(unittest.TestCase):
             "b/middleware.ts": 'h.set("Content-Security-Policy", "frame-ancestors")',
         }
         self.assertEqual(results(two), bare)
+
+    def test_a_builder_needs_a_page(self):
+        for name in ("vite", "@angular/core", "react-router-dom"):
+            app = {"a/package.json": self.APP.replace('"next"', f'"{name}"')}
+            self.assertEqual(results(app), set())
+            for page in ("a/index.html", "a/src/index.html"):
+                found = results(app | {page: "<p>"})
+                self.assertEqual(found, {(3, "no-frame-rule", "found")})
+            self.assertEqual(results(app | {"docs/index.html": "<p>"}), set())
+
+    def test_a_header_in_a_tool_is_not_for_the_app_beside_it(self):
+        tool = self.APP.replace('"next"', '"vite"')
+        files = {
+            "a/package.json": self.APP,
+            "b/package.json": tool,
+            "b/server.ts": 'h.set("X-Frame-Options", "DENY")',
+        }
+        self.assertEqual(results(files), {(3, "no-frame-rule", "found")})
+        shared = {"package.json": tool, "server.ts": files["b/server.ts"]}
+        self.assertEqual(results({"a/package.json": self.APP} | shared), set())
 
     def test_frames_without_accounts(self):
         app = {"web/package.json": self.APP.replace(', "next-auth": "5"', "")}

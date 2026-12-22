@@ -24,6 +24,10 @@ what to do first, what was not examined and where the private report is. `--json
 prints the whole report instead. `--delete-by TIME` sets when your use ends, 30 days
 from now if you leave it out.
 
+`advisories` keeps public advisories, so that lock files can be compared with them. Only
+`advisories update` with a confirmed address downloads anything. See
+[Packages with known advisories](dependencies.md).
+
 `crypto scan` is the cryptography part of `check` alone. `crypto show` prints a saved
 summary again. The exit code is 0 for a finished scan, whatever it found.
 

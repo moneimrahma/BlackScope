@@ -80,6 +80,8 @@ def read(file):
             headers.frame_sign(file.content),
             signs_in=bool(headers.SIGN_IN.search(file.content)),
         )
+        if name == "index.html":
+            facts.frame = headers.Headers(page=True)
         if file.language:
             facts.sandbox = headers.sandbox_off(path, file.content)
     whole = _read(facts, file, path, name)
@@ -98,7 +100,12 @@ def read(file):
         and facts.schemas is None
         and not (
             facts.frame
-            and (facts.frame.frame or facts.frame.app or facts.frame.signs_in)
+            and (
+                facts.frame.frame
+                or facts.frame.app
+                or facts.frame.signs_in
+                or facts.frame.page
+            )
         )
     ):
         return None
@@ -268,13 +275,24 @@ def _database(facts, project):
             yield path, spot, subject
 
 
+# Weak results that projects often repeat in many files. They are told once.
+ONCE = ("container-guard-off",)
+
+
 def connect(project):
     facts = project.facts(NAME)
     flows = {path: found for path, found in facts.items() if found.workflow}
     workflows.connect(flows)
+    first = {}
     for path, found in facts.items():
         for spot in found.spots:
-            yield _weakness(path, spot, library=found.library)
+            if spot.kind in ONCE:
+                first.setdefault((spot.kind, spot.certainty), []).append((path, spot))
+            else:
+                yield _weakness(path, spot, library=found.library)
+    for (path, spot), *others in first.values():
+        spot.steps = [(p, s.line, s.column, "also-here") for p, s in others]
+        yield _weakness(path, spot)
     for path, spot, subject in _database(facts, project):
         library = "supabase.storage" if subject == "storage.objects" else None
         yield _weakness(path, spot, subject, library)
