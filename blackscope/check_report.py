@@ -1,0 +1,715 @@
+"""One result from the whole scan: what to fix, what to ask, cryptography, what was not read.
+
+The report holds BlackScope's own words. From the scanned code it holds names of files
+and, in subject, names such as a package. Both are data and are written out inert.
+"""
+
+import json
+import os
+import textwrap
+
+from . import crypto_report, weakness_recommend
+from .crypto_analysis import UNSUPPORTED
+from .crypto_catalog import CLASSES, OUTDATED, PURPOSES, UNKNOWN, VULNERABLE
+from .crypto_recommend import recommend
+from .crypto_report import REASON_TEXT, where
+from .crypto_scan import LIMITS as CRYPTO_LIMITS
+from .crypto_scan import inventory
+from .crypto_walk import MAX_PATH, ON_PURPOSE, shown
+from .doctor import version
+from .findings_export import escape
+from .guidance import many
+from .policy import stamp
+from .weakness import CHECK, FOUND, SEVERITIES
+
+SCHEMA = "blackscope-check/1"
+LIMITS = (
+    "Each result is an observation by BlackScope, not a confirmed vulnerability. A person has to decide.",
+    "Nothing found does not mean that nothing is there. BlackScope knows certain frameworks and kinds of weaknesses, and it does not see how the program runs.",
+    "Files that were skipped or read only in part can hold more.",
+    "A result that is missing from a later scan is not present in that scan. That does not show that it was fixed.",
+    *CRYPTO_LIMITS[2:3],
+    *CRYPTO_LIMITS[5:7],
+)
+LANGUAGES = {
+    "go": "Go",
+    "java": "Java",
+    "python": "Python",
+    "javascript": "JavaScript or TypeScript",
+}
+PARTS = {
+    "access": "routes and their sign-in and owner checks",
+    "dependencies": "packages with published advisories",
+    "fields": "fields that a visitor may not set or see, and uploads",
+    "flow": "the way of input through the code",
+    "java-access": "routes of Java applications and their checks",
+    "java-settings": "settings of Java applications",
+    "names": "names across files",
+    "settings": "settings of containers, workflows and databases",
+    "unsafe": "secrets and unsafe settings in the code",
+    **{key: f"the way of input through {name} code" for key, name in LANGUAGES.items()},
+}
+# Lists of packages that say too little, or that nothing can be compared with.
+PACKAGES = {
+    "no-lock-file": "nothing says which exact versions are used",
+    "unsupported-lock-file": "the exact versions are in a form that cannot be read",
+    "package-not-compared": "some have no name or version that can be compared",
+    "no-advisory-data": "no advisories are kept here, see blackscope advisories",
+}
+# How much the terminal shows. The report has everything.
+FULL, SHORT, QUESTIONS, REASONS, STEPS = 3, 7, 4, 5, 4
+WIDTH = 88
+MOST_PLACES = 100
+UPDATE = "update-package"
+UNREAD = "Not all code and settings were read, so there may be more."
+
+
+def report(at, directory, result, *, source=None):
+    """The complete report, still without a record ID. The rest is written from it."""
+    items = []
+    for entry in result["weaknesses"]:
+        level, reason = weakness_recommend.severity(entry)
+        items.append(_plain(entry) | {"severity": level, "severity_reason": reason})
+    steps, sources = weakness_recommend.recommend(items)
+    crypto, more = _cryptography(result)
+    wanted = {}
+    for step in steps:
+        for key in step["items"]:
+            wanted.setdefault(key, []).append(step["id"])
+    items = [item | {"recommendations": wanted.get(item["id"], [])} for item in items]
+    known = {entry["id"] for entry in sources}
+    return {
+        "schema": SCHEMA,
+        "date": stamp(at),
+        "tool": {"name": "blackscope", "version": version()},
+        "directory": shown(os.path.basename(directory))[:MAX_PATH] or "/",
+        "source": source,
+        "complete": result["complete"],
+        "summary": {
+            "files": result["files"],
+            "found": _levels(items, FOUND),
+            "to_check": _levels(items, CHECK),
+            "in_test_code": sum(item["test_code"] for item in items),
+            "cryptography": crypto["summary"]["findings"],
+            "not_kept": result["not_kept"],
+            "failed": result["failed"],
+            "cryptography_only": result["cryptography_only"],
+        },
+        "recommendations": steps,
+        "items": items,
+        "cryptography": crypto,
+        "read_in_part": result["read_in_part"],
+        "advisories": result["advisories"],
+        "skipped": result["skipped"],
+        "sources": [*sources, *(e for e in more if e["id"] not in known)],
+        "limits": list(LIMITS),
+    }
+
+
+def _plain(entry):
+    """The sentences without their last period, because some detectors leave it out."""
+    steps = [step | {"what": step["what"].rstrip(".")} for step in entry["steps"]]
+    subject = entry["subject"] and shown(entry["subject"])
+    return entry | {
+        "what": entry["what"].rstrip("."),
+        "steps": steps,
+        "subject": subject,
+    }
+
+
+def _levels(items, certainty):
+    chosen = [
+        item["severity"]
+        for item in items
+        if item["certainty"] == certainty and not item["test_code"]
+    ]
+    return {level: chosen.count(level) for level in SEVERITIES}
+
+
+def _cryptography(result):
+    found = [entry for entry in result["entries"] if entry["classes"]]
+    steps, sources = recommend(found)
+    wanted = {}
+    for step in steps:
+        for key in step["items"]:
+            wanted.setdefault(key, []).append(step["id"])
+    classes = {name: sum(name in e["classes"] for e in found) for name in CLASSES}
+    summary = {
+        "findings": sum(bool({VULNERABLE, OUTDATED} & {*e["classes"]}) for e in found),
+        "classes": classes,
+        "purposes": {n: sum(n == e["purpose"] for e in found) for n in PURPOSES},
+        "in_test_code": sum(entry["test_code"] for entry in found),
+        "hints": result["hint_count"],
+    }
+    return {
+        "summary": summary,
+        "recommendations": steps,
+        "items": [e | {"recommendations": wanted.get(e["id"], [])} for e in found],
+        "inventory": inventory(result["entries"]),
+        "hints": result["hints"],
+    }, sources
+
+
+def cryptography(report):
+    """The part about cryptography, in the form of a report of `crypto scan`."""
+    part = report["cryptography"]
+    kept = ("record_id", "date", "tool", "directory", "source", "complete")
+    return (
+        {name: report[name] for name in (*kept, "skipped", "sources") if name in report}
+        | part
+        | {"summary": part["summary"] | {"files": report["summary"]["files"]}}
+        | {"general": None, "limits": [], "part": True}
+    )
+
+
+def causes(report, certainty):
+    """Each recommendation with its results of one certainty, outside test code."""
+    items = {item["id"]: item for item in report["items"]}
+    result = []
+    for step in report["recommendations"]:
+        held = [items[key] for key in step["items"]]
+        held = [i for i in held if i["certainty"] == certainty and not i["test_code"]]
+        if held:
+            result.append((step, held))
+    order = {name: place for place, name in enumerate(SEVERITIES)}
+    for _, held in result:
+        held.sort(key=lambda i: (order[i["severity"]], i["path"], i["line"]))
+    # A cause can hold results of both kinds, so its rank is that of what is shown.
+    result.sort(key=lambda entry: order[entry[1][0]["severity"]])
+    return _packages(result)
+
+
+def _packages(causes):
+    """Updates of the same severity as one cause. The same advice holds for all."""
+    result, together = [], {}
+    for step, held in causes:
+        if not step["id"].startswith(UPDATE):
+            result.append((step, held))
+            continue
+        level = held[0]["severity"]
+        if level not in together:
+            together[level] = step | {"packages": []}, []
+            result.append(together[level])
+        joined, entries = together[level]
+        entries += held
+        joined["packages"].append(held[0]["subject"] or "a package")
+        if (count := len(joined["packages"])) > 1:
+            joined["title"] = f"Update {count} packages with published advisories"
+    return result
+
+
+def questions(report):
+    """Points for a person, with equal questions together: [(question, results)]."""
+    result = {}
+    for _, held in causes(report, CHECK):
+        for item in held:
+            result.setdefault(item["question"], []).append(item)
+    return list(result.items())
+
+
+def _count(levels):
+    parts = [f"{levels[name]} {name}" for name in SEVERITIES if levels[name]]
+    return ", ".join(parts)
+
+
+def headline(report):
+    """What was found, in one or two sentences."""
+    summary = report["summary"]
+    found, check = summary["found"], summary["to_check"]
+    missing = f"{many(len(summary['failed']), 'part')} of the check did not finish."
+    if total := sum(found.values()):
+        problem = many(total, "likely problem")
+        yield f"Found {problem} to fix: {_count(found)}."
+        if summary["failed"]:
+            yield missing
+    elif summary["failed"]:
+        yield f"No problem was found, but {missing}"
+    else:
+        yield "No problem was found that the code itself shows."
+    if total := sum(check.values()):
+        yield f"{many(total, 'more point')} {'needs' if total == 1 else 'need'} an answer from a person."
+
+
+def _some(names, most, word="more"):
+    text, more = ", ".join(names[:most]), len(names) - most
+    return f"{text} and {more} {word}" if more > 0 else text
+
+
+def _names(items, most):
+    """The first places, each once, and how many more there are."""
+    places = list(dict.fromkeys(map(where, items)))
+    one = len(places) - most == 1
+    return _some(places, most, "more place" if one else "more places")
+
+
+def _way(item, most=None):
+    """The steps from input to danger, without neighbors on the same line and text."""
+    steps = [
+        step
+        for number, step in enumerate(item["steps"])
+        if not number or step != item["steps"][number - 1]
+    ]
+    if most and len(steps) > most:
+        left = len(steps) - most + 1
+        return [*steps[:1], left, *steps[-(most - 2) :]]
+    return steps
+
+
+def _first(text, size=200):
+    """Whole sentences from the start of a text, at least one."""
+    result = ""
+    for sentence in text.replace(". ", ".\n").split("\n"):
+        if result and len(result) + len(sentence) >= size:
+            break
+        result = f"{result} {sentence}".strip()
+    return result
+
+
+def _wrapped(label, text):
+    first = f"{'':<5}{label:<8}"
+    return textwrap.wrap(
+        text,
+        WIDTH,
+        initial_indent=first,
+        subsequent_indent=" " * len(first),
+        break_long_words=False,
+        break_on_hyphens=False,
+    ) or [first]
+
+
+def _detailed(number, step, held):
+    item = held[0]
+    yield f"  {number}. {item['severity'].upper():<6}  {step['title']}", "bold"
+    places = _names(held, 2)
+    if len(step.get("packages", ())) > 1:
+        yield from _wrapped("Which:", _some(step["packages"], 6))
+    elif item["subject"]:
+        places = f"{item['subject']} in {places}"
+    yield from _wrapped("Where:", places)
+    way = _way(item, STEPS)
+    if len(way) > 1:
+        yield f"{'':5}From input to danger:"
+        for one in way:
+            if isinstance(one, int):
+                yield f"{'':7}... {many(one, 'more step')}"
+            else:
+                yield f"{'':7}{where(one)}  {one['what']}"
+    else:
+        yield from _wrapped("Seen:", item["what"])
+    yield from _wrapped("Risk:", _first(step["could"]))
+    yield from _wrapped("Fix:", _first(step["replacement"]))
+
+
+def _to_fix(report):
+    found = causes(report, FOUND)
+    if not found:
+        return
+    yield ""
+    yield "Fix, the most serious first:", "bold"
+    for number, (step, held) in enumerate(found[:FULL], 1):
+        yield from _detailed(number, step, held)
+    rest = found[FULL:]
+    for number, (step, held) in enumerate(rest[: SHORT - FULL], FULL + 1):
+        yield f"  {number}. {held[0]['severity'].upper():<6}  {step['title']}"
+        named = step.get("packages") or ()
+        yield f"{'':5}{_some(named, 4) if len(named) > 1 else _names(held, 2)}"
+    if left := rest[SHORT - FULL :]:
+        places = sum(len(held) for _, held in left)
+        yield f"  And {many(len(left), 'more cause')} with {many(places, 'place')}, in the report."
+
+
+def _to_ask(report):
+    asked = questions(report)
+    if not asked:
+        return
+    yield ""
+    yield "Only a person can answer these:", "bold"
+    for number, (question, held) in enumerate(asked[:QUESTIONS], 1):
+        yield from textwrap.wrap(
+            f"{number}. {question}",
+            WIDTH,
+            initial_indent="  ",
+            subsequent_indent="     ",
+        )
+        yield f"{'':5}{_names(held, 2)}"
+    if left := asked[QUESTIONS:]:
+        places = sum(len(held) for _, held in left)
+        yield f"  And {many(len(left), 'more question')} about {many(places, 'place')}, in the report."
+
+
+def _crypto_lines(report):
+    part = cryptography(report)
+    yield ""
+    yield "Cryptography:", "bold"
+    yield f"  {crypto_report.found(part)}."
+    items = {item["id"]: item for item in part["items"]}
+    if part["recommendations"]:
+        step = part["recommendations"][0]
+        named = [items[key] for key in step["items"]]
+        yield f"  Start with: {step['title']}"
+        yield f"    {_names(named, 2)}"
+        if more := len(part["recommendations"]) - 1:
+            yield f"  And {many(more, 'more step')}, in the report."
+
+
+def unread(report):
+    """What was not read or not judged, the important reasons first, as sentences."""
+    summary = report["summary"]
+    counts, part = report["skipped"]["counts"], report["read_in_part"]
+    for name in summary["failed"]:
+        yield f"Not judged: {PARTS.get(name, name)}. This part did not finish, so its results are missing"
+    if summary["not_kept"]:
+        yield f"{many(summary['not_kept'], 'result')} above the limit, not kept"
+    for name, count in summary["cryptography_only"].items():
+        yield f"{many(count, LANGUAGES[name] + ' file')} read for cryptography and secrets only"
+    for name in sorted(part, key=lambda n: (n not in PACKAGES, -part[n], n)):
+        if name in PACKAGES:
+            yield f"Packages not checked for known weaknesses in {many(part[name], 'file')}: {PACKAGES[name]}"
+        else:
+            yield f"{many(part[name], 'file')} read only in part: {REASON_TEXT[name]}"
+    for name in sorted(counts, key=lambda n: (-counts[n], n)):
+        if name == UNSUPPORTED:
+            yield f"{many(counts[name], 'file')} read for secrets at most: {REASON_TEXT[name]}"
+        elif name not in ON_PURPOSE:
+            yield f"{many(counts[name], 'file')} not read: {REASON_TEXT[name]}"
+
+
+def _on_purpose(report):
+    counts = report["skipped"]["counts"]
+    names = sorted((n for n in counts if n in ON_PURPOSE), key=lambda n: -counts[n])
+    total = sum(counts[name] for name in names)
+    if total:
+        kinds = ", ".join(REASON_TEXT[name] for name in names[:3])
+        yield f"{many(total, 'file')} left out on purpose: {kinds}{' and others' if names[3:] else ''}"
+
+
+def _not_read(report):
+    important = list(unread(report))
+    lines = [*important[:REASONS], *_on_purpose(report)]
+    if lines:
+        yield ""
+        yield "Not read, or not judged:", "bold"
+        yield from (f"  {line}" for line in lines)
+    if (left := len(important) - REASONS) > 0:
+        yield f"  And {many(left, 'more reason')}, in the report."
+
+
+def compared(report):
+    """How new the advisories are that packages were compared with, or nothing."""
+    if "dependencies" in report["summary"]["failed"] or not report["advisories"]:
+        return ""
+    days = ", ".join(f"{day} ({name})" for name, day in report["advisories"].items())
+    return f"Packages compared with advisories published until {days}."
+
+
+def terminal(report):
+    """The summary for a person with one minute."""
+    summary = report["summary"]
+    yield (
+        f"{report['record_id']}  code check of {crypto_report.subject(report)}",
+        "bold",
+    )
+    yield crypto_report.coverage(report)
+    if text := compared(report):
+        yield text
+    bad = summary["found"]["high"] or summary["found"]["medium"]
+    first, *more = headline(report)
+    yield (first, "red") if bad else first
+    yield from more
+    if summary["in_test_code"]:
+        yield f"{summary['in_test_code']} more in test code, listed in the report."
+    if not report["complete"]:
+        yield UNREAD, "yellow"
+    yield from _to_fix(report)
+    yield from _to_ask(report)
+    yield from _crypto_lines(report)
+    yield from _not_read(report)
+
+
+def closing():
+    yield ""
+    yield "These are observations, not confirmed vulnerabilities. Nothing found does not mean"
+    yield "that nothing is there."
+
+
+def _place(item):
+    """One result with its path, in Markdown."""
+    text = f"- {escape(item['path'])}, line {item['line']}: "
+    if item["subject"]:
+        text += f"**{escape(item['subject'])}**. "
+    text += f"{escape(item['what'])}. Severity {item['severity']}: {escape(item['severity_reason'])}"
+    if item["test_code"]:
+        text += " In test code."
+    if item["note"]:
+        text += f" {escape(item['note'])}"
+    text += f" ({item['id']})\n"
+    way = _way(item)
+    if len(way) > 1:
+        for step in way:
+            text += f"  - {escape(step['path'])}, line {step['line']}: {escape(step['what'])}\n"
+    return text
+
+
+def _places(held):
+    text = "".join(map(_place, held[:MOST_PLACES]))
+    if left := len(held) - MOST_PLACES:
+        text += (
+            f"- {many(left, 'more place')}, in check-report.json\n" if left > 0 else ""
+        )
+    return text
+
+
+def _advice(step):
+    text = ""
+    for label, name in (
+        ("What is wrong", "why"),
+        ("Change to", "replacement"),
+        ("Start with", "first_step"),
+        ("How to check the change", "check"),
+    ):
+        if step.get(name):
+            text += f"**{label}:** {escape(step[name])}\n\n"
+    for example in step.get("examples", ()):
+        text += f"**{escape(example['for'])}:** {escape(example['text'])}\n\n"
+        if example["code"]:
+            text += f"```\n{example['code'].rstrip()}\n```\n\n"
+    for label, name in (
+        ("What else must change", "also_change"),
+        ("Do not", "avoid"),
+        *((("Library support", "libraries"),) if not step.get("examples") else ()),
+    ):
+        if step.get(name):
+            text += f"**{label}:**\n\n"
+            text += "".join(f"- {escape(line)}\n" for line in step[name]) + "\n"
+    return text
+
+
+def _sources(step):
+    if not step["sources"]:
+        return ""
+    return f"Sources: {', '.join(step['sources'])}, listed at the end.\n"
+
+
+def _fixes(report):
+    text = "\n## Fix, the most serious first\n"
+    found = causes(report, FOUND)
+    if not found:
+        return text + f"\n{next(headline(report))}\n"
+    for number, (step, held) in enumerate(found, 1):
+        level = held[0]["severity"].capitalize()
+        text += f"\n### {number}. {level}: {escape(step['title'])}\n\n"
+        text += f"**What a stranger could do:** {escape(step['could'])}\n\n"
+        text += f"**{many(len(held), 'place')}:**\n\n{_places(held)}\n"
+        text += _advice(step) + _sources(step)
+    return text
+
+
+def _asked(report):
+    asked = causes(report, CHECK)
+    if not asked:
+        return ""
+    text = "\n## Only a person can answer these\n\n"
+    text += "BlackScope saw something that may be right on purpose. They are not counted as problems.\n"
+    for number, (step, held) in enumerate(asked, 1):
+        text += f"\n### Question {number}: {escape(step['title'])}\n\n"
+        groups = {}
+        for item in held:
+            groups.setdefault(item["question"], []).append(item)
+        for question, some in groups.items():
+            text += f"**{escape(question)}**\n\n{_places(some)}\n"
+        text += (
+            f"**What a stranger could do if it is not:** {escape(step['could'])}\n\n"
+        )
+        text += _advice(step) + _sources(step)
+    return text
+
+
+def markdown(report):
+    subject = crypto_report.subject(report)
+    part = cryptography(report)
+    limit = "" if report["complete"] else f" {UNREAD}"
+    text = f"""# BlackScope · Private code check
+
+Record {report["record_id"]}, {report["date"]}
+
+Private. This report says where your code may be weak.
+
+## Summary
+
+**Checked:** {escape(subject)}
+
+**Result:** {" ".join(headline(report))}
+
+**Cryptography:** {crypto_report.found(part)}.
+
+**Coverage:** {crypto_report.coverage(report)}{limit}
+"""
+    if days := compared(report):
+        text += f"\n**Packages:** {days}\n"
+    text += _fixes(report) + _asked(report)
+    text += "\n## Cryptography\n" + crypto_report.body(part)
+    tests = [item for item in report["items"] if item["test_code"]]
+    if tests:
+        text += f"\n## Weaknesses in test code\n\n{_places(tests)}"
+    text += "\n## Not read, or not judged\n\n"
+    lines = [*unread(report), *_on_purpose(report)]
+    text += "".join(f"- {escape(line)}\n" for line in lines) or "Every file was read.\n"
+    text += crypto_report.listed(report)
+    text += "\n## Limits\n\n"
+    text += "".join(f"- {escape(line)}\n" for line in report["limits"])
+    return text + crypto_report.sources(report)
+
+
+def findings(report):
+    """The file for `blackscope findings import`, and how many results did not fit."""
+    steps = {step["id"]: step for step in report["recommendations"]}
+    seen, result, size = {}, [], 0
+    for item in report["items"]:
+        ask = f" Question: {item['question']}" if item["question"] else ""
+        kind = "Seen in the code" if item["certainty"] == FOUND else "To be checked"
+        way = " Way: " + ", ".join(map(where, item["steps"])) if item["steps"] else ""
+        subject = f" ({item['subject']})" if item["subject"] else ""
+        advice = [steps[key] for key in item["recommendations"]]
+        # Counted like in crypto_report, because an ID looks like a key to the import.
+        same = item["path"], item["class"], subject
+        seen[same] = seen.get(same, 0) + 1
+        entry = {
+            "source_id": f"{item['path']} / {item['class']}{subject} / {seen[same]}",
+            "title": f"{item['title']}{subject}",
+            "category": item["class"],
+            "component": item["path"],
+            "severity": "informational" if item["test_code"] else item["severity"],
+            "description": (
+                f"{item['what']}. {kind}{', in test code' if item['test_code'] else ''}. "
+                f"Observed by a code scan, not a confirmed vulnerability.{ask}{way}"
+            ),
+            "evidence": [
+                {
+                    "reference": f"{item['path']}:{item['line']}:{item['column']}",
+                    "kind": "source location",
+                }
+            ],
+            "remediation": "\n".join(
+                f"{a['title']}. {a['replacement']}" for a in advice
+            ),
+        }
+        size += len(json.dumps(entry)) + 400
+        if len(result) == crypto_report.MAX_FINDINGS or size > crypto_report.MAX_BYTES:
+            break
+        result.append(entry)
+    document, left = crypto_report.findings(
+        cryptography(report), crypto_report.MAX_FINDINGS - len(result), size
+    )
+    left += len(report["items"]) - len(result)
+    document["findings"] = result + document["findings"]
+    document["source"]["name"] = "BlackScope code check"
+    return document, left
+
+
+LEVELS = {"high": "error", "medium": "warning", "low": "note"}
+SCORES = {"high": "8.0", "medium": "5.0", "low": "2.0"}
+
+
+def _location(place, column=None):
+    region = {"startLine": place["line"]}
+    if column:
+        region["startColumn"] = column
+    return {
+        "physicalLocation": {
+            "artifactLocation": {"uri": _address(place["path"])},
+            "region": region,
+        }
+    }
+
+
+def _address(path):
+    from urllib.parse import quote
+
+    return quote(path, safe="/")
+
+
+def _sarif_result(item, rule, level, text):
+    return {
+        "ruleId": rule,
+        "level": "note" if item["test_code"] else level,
+        "message": {"text": text},
+        "locations": [_location(item, item["column"])],
+        "partialFingerprints": {"blackscope/v1": item["id"]},
+    }
+
+
+def sarif(report):
+    """Every result for tools that read SARIF 2.1.0, such as code scanning in CI."""
+    rules, results = {}, []
+    for item in report["items"]:
+        rule = f"{item['class']}/{item['certainty']}"
+        rules.setdefault(
+            rule,
+            {
+                "id": rule,
+                "shortDescription": {"text": item["title"]},
+                "properties": {
+                    "security-severity": SCORES[item["severity"]],
+                    "tags": [
+                        "security",
+                        *(f"external/cwe/cwe-{number:03}" for number in item["cwe"]),
+                    ],
+                },
+            },
+        )
+        asks = item["certainty"] == CHECK
+        text = f"{item['what']}. {item['question'] or ''}".strip()
+        if item["subject"]:
+            text = f"{item['subject']}: {text}"
+        level = "note" if asks else LEVELS[item["severity"]]
+        result = _sarif_result(item, rule, level, text)
+        result["properties"] = {"certainty": item["certainty"]}
+        if len(item["steps"]) > 1:
+            way = [
+                {"location": _location(s) | {"message": {"text": s["what"]}}}
+                for s in item["steps"]
+            ]
+            result["codeFlows"] = [{"threadFlows": [{"locations": way}]}]
+        results.append(result)
+    for item in report["cryptography"]["items"]:
+        names = [n for n in (OUTDATED, VULNERABLE, UNKNOWN) if n in item["classes"]]
+        if not names:
+            continue
+        rule = f"cryptography/{names[0]}"
+        meaning = crypto_report.CLASS_TEXT[names[0]]
+        rules.setdefault(
+            rule,
+            {
+                "id": rule,
+                "shortDescription": {"text": f"Cryptography: {meaning}"},
+                "properties": {"tags": ["security", "cryptography"]},
+            },
+        )
+        level = "warning" if names[0] == OUTDATED else "note"
+        text = f"{item['algorithm']}: {meaning}. Found as {item['api']}."
+        results.append(_sarif_result(item, rule, level, text))
+    driver = report["tool"] | {"rules": [rules[name] for name in sorted(rules)]}
+    driver["name"] = "BlackScope"
+    return {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {"driver": driver},
+                "results": results,
+                "invocations": [
+                    {
+                        "executionSuccessful": True,
+                        "toolExecutionNotifications": [
+                            {"level": "warning", "message": {"text": line}}
+                            for line in unread(report)
+                        ],
+                    }
+                ],
+            }
+        ],
+        "properties": {
+            "blackscope/recordId": report["record_id"],
+            "blackscope/complete": report["complete"],
+        },
+    }

@@ -1,10 +1,9 @@
-"""check and crypto scan from end to end, on fictional code in temporary folders."""
+"""crypto scan from end to end, on fictional code in temporary folders."""
 
 import io
 import itertools
 import json
 import os
-import shutil
 import signal
 import subprocess
 import sys
@@ -21,35 +20,11 @@ from blackscope import (
     crypto_scan,
     crypto_store,
     crypto_walk,
-    general_check,
 )
 from blackscope.crypto_analysis import Analysis, Hint, Use
 
 CRASH = Path(__file__).with_name("crash.py")
 WEAK = "import hashlib\nhashlib.md5(b'fictional')\n"
-SARIF = {
-    "version": "2.1.0",
-    "runs": [
-        {
-            "tool": {"driver": {"name": "Fictional scanner", "version": "1"}},
-            "results": [
-                {
-                    "ruleId": "fictional-rule",
-                    "level": "warning",
-                    "message": {"text": "A fictional weakness"},
-                    "locations": [
-                        {
-                            "physicalLocation": {
-                                "artifactLocation": {"uri": "app.py"},
-                                "region": {"startLine": 1},
-                            }
-                        }
-                    ],
-                }
-            ],
-        }
-    ],
-}
 
 
 class Code(unittest.TestCase):
@@ -75,7 +50,7 @@ class Code(unittest.TestCase):
         self.errors = err.getvalue()
         return out.getvalue()
 
-    def scan(self, *args, command=("check",)):
+    def scan(self, *args, command=("crypto", "scan")):
         text = self.call(*command, self.code, "--confirm-permission", "--json", *args)
         return json.loads(text)
 
@@ -87,19 +62,18 @@ class Code(unittest.TestCase):
 
 
 class Records(Code):
-    def test_both_commands_save_one_private_record(self):
-        for command in (("check",), ("crypto", "scan")):
-            report = self.scan(command=command)
+    def test_a_scan_saves_one_private_record(self):
+        for show in (("crypto", "show"), ("show",)):
+            report = self.scan()
             key = report["record_id"]
             folder = self.root / key
             self.assertEqual(self.places(report), [("app.py", 2, "MD5")])
-            self.assertEqual(report["general"] is None, command[0] == "crypto")
             for path in folder.iterdir():
                 self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             stored = (folder / crypto_store.REPORT).read_text()
             self.assertEqual(json.loads(stored), report)
-            self.assertEqual(self.call("crypto", "show", key, "--json"), stored)
-            self.assertIn("1 outdated", self.call("crypto", "show", key))
+            self.assertEqual(self.call(*show, key, "--json"), stored)
+            self.assertIn("1 outdated", self.call(*show, key))
             view = json.loads(self.call("status", key, "--json"))["records"][0]
             self.assertEqual(view["condition"], "normal")
             self.assertEqual(view["scan"]["findings"], 1)
@@ -276,84 +250,6 @@ class Records(Code):
         texts = " ".join(found.values())
         self.assertEqual(texts.count("Key size:"), 1)
         self.assertEqual(texts.count("Curve: P-192."), 1)
-
-
-class General(Code):
-    def test_results_of_a_scanner_are_tracked_with_ours(self):
-        def fake(directory, workspace, **_):
-            self.workspace = workspace
-            self.assertEqual(workspace.stat().st_mode & 0o777, 0o700)
-            return {
-                "status": "done",
-                "findings": 1,
-                "sarif": json.dumps(SARIF).encode(),
-            }
-
-        with (
-            patch.object(general_check, "run", fake),
-            patch.object(general_check, "text", lambda result: ["1 result."]),
-        ):
-            report = self.scan()
-        self.assertFalse(self.workspace.exists())
-        tracked = report["general"]["record_id"]
-        listed = json.loads(self.call("findings", "list", tracked, "--json"))
-        self.assertEqual(len(listed["items"]), 2)
-        self.assertNotIn("sarif", report["general"])
-
-    def test_the_workspace_goes_away_after_a_failure(self):
-        def fail(directory, workspace, **_):
-            self.workspace = workspace
-            (workspace / "copy").mkdir()
-            raise KeyboardInterrupt
-
-        with patch.object(general_check, "run", fail):
-            self.call("check", self.code, "--confirm-permission", code=130)
-        self.assertFalse(self.workspace.exists())
-        self.assertFalse(self.root.exists() and os.listdir(self.root))
-
-
-class Checkout(Code):
-    commit = "0123456789abcdef" * 2 + "01234567"
-
-    def test_the_commit_is_read_without_git(self):
-        self.write(".git/HEAD", "ref: refs/heads/feature/one\n")
-        self.write(".git/refs/heads/feature/one", self.commit + "\n")
-        source = self.scan()["source"]
-        self.assertEqual(
-            source,
-            {"repository": None, "commit": self.commit, "branch": "feature/one"},
-        )
-        (self.code / ".git/refs/heads/feature/one").unlink()
-        self.write(".git/packed-refs", f"{self.commit} refs/heads/feature/one\n")
-        self.assertEqual(self.scan()["source"], source)
-        self.write(".git/HEAD", self.commit)
-        self.assertIsNone(self.scan()["source"]["branch"])
-
-    def test_a_hostile_git_folder_says_nothing(self):
-        secret = self.home / "secret"
-        secret.write_text("private words\n")
-        for head in ("ref: refs/heads/../../../secret", "x" * 9000, "\x1b[31m", ""):
-            self.write(".git/HEAD", head)
-            self.assertIsNone(self.scan()["source"])
-        (self.code / ".git/HEAD").unlink()
-        os.mkfifo(self.code / ".git/HEAD")
-        self.assertIsNone(self.scan()["source"])
-
-    def test_a_link_inside_the_git_folder_leads_nowhere(self):
-        token = "ab" * 20
-        outside = self.home / "private"
-        outside.mkdir()
-        (outside / "token").write_text(token)
-        (outside / "HEAD").write_text(token)
-        git = self.code / ".git"
-        self.write(".git/HEAD", "ref: refs/heads/token\n")
-        (git / "refs").mkdir()
-        (git / "refs/heads").symlink_to(outside)
-        self.assertNotIn(token, self.call("check", self.code, "--confirm-permission"))
-        self.assertIsNone(self.scan()["source"])
-        shutil.rmtree(git)
-        git.symlink_to(outside)
-        self.assertIsNone(self.scan()["source"])
 
 
 class Fictional:

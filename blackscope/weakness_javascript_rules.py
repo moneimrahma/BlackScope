@@ -9,7 +9,18 @@ Short names stand for objects that many libraries have in the same form:
 
 import re
 
-from .weakness_rules import HOST, START, WHOLE, Clean, Guard, Rules, Sink, Source
+from . import weakness_units
+from .weakness_rules import (
+    HOST,
+    START,
+    WHOLE,
+    WORDED,
+    Clean,
+    Guard,
+    Rules,
+    Sink,
+    Source,
+)
 
 QUERY = Source("Input: part of the address of the request", "query")
 PATH_PART = Source("Input: part of the path of the request", "path")
@@ -29,7 +40,7 @@ RAW = Source("Input: part of the address of the request", "raw")
 BROWSER = "browser"
 ADDRESS = Source("Input: part of the address of the page", BROWSER)
 OWN = Source("Input: part of the address of the page", "own")
-POSTED = Source("Input: message of another window", BROWSER)
+POSTED = Source(weakness_units.POSTED, BROWSER)
 SERVER = tuple(
     "body field query path place segment raw header cookie file input".split()
 )
@@ -236,6 +247,8 @@ SOURCES = {
     "lambda.event.pathParameters": PATH_PART,
     "lambda.event.headers": HEADER,
     "unzipper.entry.path": ARCHIVED,
+    "unzipper.Open.buffer().files.*.path": ARCHIVED,
+    "unzipper.Open.file().files.*.path": ARCHIVED,
     "yauzl.entry.fileName": ARCHIVED,
     "tar.header.name": ARCHIVED,
     # In the browser
@@ -251,8 +264,25 @@ SOURCES = {
     "react-router-dom.useSearchParams()": ADDRESS,
     "react-router-dom.useParams()": ADDRESS,
     "react-router.useSearchParams()": ADDRESS,
+    "react-router.useLocation().search": ADDRESS,
+    "react-router.useLocation().hash": ADDRESS,
+    "react-router-dom.useLocation().search": ADDRESS,
+    "react-router-dom.useLocation().hash": ADDRESS,
     "react-router.useParams()": ADDRESS,
     "browser.message.data": POSTED,
+    # Vue, Nuxt, Svelte and Astro
+    **{f"vue.route.{part}": ADDRESS for part in ("query", "params", "hash")},
+    "$route.query": ADDRESS,
+    "$route.params": ADDRESS,
+    "$route.hash": ADDRESS,
+    "svelte.page.url.searchParams": ADDRESS,
+    "svelte.page.url.hash": ADDRESS,
+    "svelte.page.params": ADDRESS,
+    "Astro.url.searchParams": QUERY,
+    "Astro.url.search": RAW,
+    "Astro.url.href": RAW,
+    "Astro.params": PATH_PART,
+    "Astro.cookies.get()": COOKIE,
 }
 
 QUERIES = (
@@ -427,6 +457,11 @@ KINDS = {
     "mongodb.Db()": "mongodatabase",
     "mongodatabase.collection()": "mongo",
     "mongodatabase.db()": "mongodatabase",
+    "marsdb.Collection()": "mongo",
+    "nedb()": "mongo",
+    "@seald-io/nedb()": "mongo",
+    "monk().get()": "mongo",
+    "monk().create()": "mongo",
     "mongoose.connection.collection()": "mongo",
     "mongoose.connection.db": "mongodatabase",
     # Supabase
@@ -440,6 +475,15 @@ KINDS = {
     "@supabase/auth-helpers-nextjs.createPagesServerClient()": "supabase",
     "@supabase/supabase-js.SupabaseClient()": "supabase",
     **{f"supabase.{name}()": "supabase" for name in QUERIES},
+    # Vue, Nuxt, Svelte and Astro
+    "vue-router.useRoute()": "vue.route",
+    "useRoute()": "vue.route",
+    "this.$route": "vue.route",
+    "#imports.useRoute()": "vue.route",
+    "#app.useRoute()": "vue.route",
+    "$app/stores.page": "svelte.page",
+    "$app/state.page": "svelte.page",
+    "Astro.request": "fetch.request",
     # Clients for requests
     "axios.create()": "axios",
     "got.extend()": "got",
@@ -484,6 +528,18 @@ RAW = (
     "whereRaw andWhereRaw orWhereRaw havingRaw andHavingRaw orHavingRaw orderByRaw "
     "groupByRaw joinRaw fromRaw columnRaw"
 ).split()
+COMMANDS = (
+    "query",
+    "execute",
+    "executeQuery",
+    "executeSql",
+    "queryRaw",
+    "rawQuery",
+    "runQuery",
+    "prepare",
+    "run",
+    "unsafe",
+)
 TYPES = (
     "text/html",
     "text/html; charset=utf-8",
@@ -565,6 +621,8 @@ SINKS = {
     "supabase.or": (
         Sink("sql-injection", (0,), FILTER, "supabase.or", cwe=943, kinds=SERVER),
     ),
+    # Whatever the object is, a text like this can only be meant for a database.
+    **{f"*.{name}": sql("database.query", part=WORDED) for name in COMMANDS},
     # Document databases
     **{
         f"mongo.{name}": (
@@ -574,6 +632,12 @@ SINKS = {
         for name in MONGO
     },
     "mongo.aggregate": operators("mongodb.aggregate", 0),
+    # Whatever the object is, this field only means one thing.
+    **{
+        f"*.{name}": sql(f"mongodb.{name}", "0.$where", what=WHERE)
+        for name in MONGO
+        if name.startswith("find") or name == "count"
+    },
     # Shell
     "child_process.exec": shell("child_process.exec"),
     "child_process.execSync": shell("child_process.execSync"),
@@ -703,6 +767,10 @@ SINKS = {
     "handlebars.SafeString": markup("handlebars.SafeString"),
     "*.bypassSecurityTrustHtml": markup("angular.bypassSecurityTrustHtml"),
     # Where a visitor is sent
+    "vHtml": markup("vue.v-html"),
+    "svelteHtml": markup("svelte.@html"),
+    "astroHtml": markup("astro.set:html"),
+    "Astro.redirect": sent("Astro.redirect"),
     "node.response.redirect": (
         *sent("express.redirect", 0, framework="express"),
         *sent("express.redirect", 1, framework="express"),
@@ -760,6 +828,7 @@ ASSIGNED = {
     "*.srcdoc": markup("srcdoc"),
     "<>.dangerouslySetInnerHTML": markup("react.dangerouslySetInnerHTML", "0.__html"),
     "<>.srcDoc": markup("react.srcDoc"),
+    "<>.href": (Sink("open-redirect", (0,), SENT, "react.href", START, kinds=LINKED),),
     "location.href": sent("location.href"),
     "location": sent("location"),
     "window.location": sent("location"),
@@ -775,6 +844,15 @@ QUOTED = Clean(frozenset(("command-injection", TEXT)))
 IS_TEXT = Clean(frozenset((TEXT,)))
 SAFE = Clean()
 CLEANERS = {
+    **{
+        f"{library}.{name}": Clean(frozenset((weakness_units.WORKED_OUT,)))
+        for library in ("path", "path.posix", "path.win32", "path/posix", "path/win32")
+        for name in ("join", "resolve", "normalize")
+    },
+    **each(
+        ("fs.realpathSync", "fs.realpath", "fs/promises.realpath"),
+        Clean(frozenset((weakness_units.WORKED_OUT,))),
+    ),
     **each(
         (
             *("Number", "parseInt", "parseFloat", "BigInt", "Boolean", "Date"),
@@ -937,6 +1015,7 @@ DROPS = frozenset(
             "*.status",
             "*.next",
         ),
+        *("localStorage.getItem", "sessionStorage.getItem", "*.getItem"),
         *("*.findUnique", "*.findFirst", "*.findMany", "*.findOne", "*.findById"),
         *("*.findUniqueOrThrow", "*.findFirstOrThrow", "*.create", "*.createMany"),
         *("*.update", "*.updateMany", "*.upsert", "*.delete", "*.deleteMany", "*.save"),
@@ -964,6 +1043,8 @@ DROPS = frozenset(
         ),
         *("fetch", "axios", "axios.get", "axios.post", "axios.request", "axios.put"),
         *("got", "got.get", "got.post", "node-fetch", "fs.readFile", "fs.readFileSync"),
+        *("fs.createReadStream", "fs-extra.readFile", "fs-extra.createReadStream"),
+        *("*.getObject", "*.readFile", "*.createReadStream", "*.download"),
         *("fs/promises.readFile", "fs.existsSync", "fs.statSync", "*.verify", "*.sign"),
         *("jsonwebtoken.sign", "stripe.webhooks.constructEvent", "*.constructEvent"),
         *("*.isValid", "*.exec", "*.redirect", "*.json", "Response.json"),
@@ -985,7 +1066,7 @@ DROPS = frozenset(
         ),
         *("*.sendMail", "*.getServerSession", "*.auth", "*.getUser", "*.getSession"),
     )
-) - {"*.json", "*.exec"}
+) - {"*.json", "*.exec"} | {"*.post", "*.put", "*.patch"}
 
 
 # A short name begins with ~, so that it is never taken for a name in the code.

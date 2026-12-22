@@ -77,6 +77,9 @@ HOSTNAME = "The name in the certificate is not compared with the server"
 OLD = "Does this version of Commons Lang use SecureRandom here? Older ones do not."
 SWITCH = "Is this only switched on for tests or for systems on the same machine?"
 PICTURE = "Is this only for a picture that keeps programs away, and not for a sign-in?"
+NAMED = (
+    "Does this make a secret, such as a token or a key, as the name of its class says?"
+)
 CONSTANT = re.compile(rb"Random|Trust|Verifier|VERIFIER")
 
 
@@ -186,7 +189,7 @@ class Random:
                 if secret(name):
                     self.spot(node, source, name)
                 elif secret(self.home) and GENERIC.fullmatch(name):
-                    self.spot(node, source, name + self.home)
+                    self.spot(node, (source[0], source[1] or NAMED), name)
                 else:
                     self.found.helpers.setdefault(name, (self.line(node), *source))
         elif isinstance(node, Call) and node.args:
@@ -293,7 +296,7 @@ class Random:
             return
         self.seen = True
         api, question = source
-        if question is None and "captcha" in name.lower():
+        if question in (None, NAMED) and "captcha" in (name + self.home).lower():
             question = PICTURE
         column = max(1, node.column or 1)
         row = "weak-random", self.line(node), column, api, question, RANDOM

@@ -11,7 +11,7 @@ holds the tests and paths the bodies, one more than tests if there is an else.
 import ast
 from dataclasses import dataclass, field
 
-from . import crypto_javascript, crypto_python
+from . import crypto_javascript, crypto_python, weakness_components
 from .crypto_flow import (
     Assign,
     Attr,
@@ -262,6 +262,17 @@ def dotted(node):
     return ".".join([node.name, *reversed(parts)])
 
 
+def is_exports(node):
+    """Whether x in x = node becomes module.exports, as in x = module.exports = {}."""
+    for _ in range(4):
+        if not isinstance(node, Assign):
+            break
+        if is_exports(node.target):
+            return True
+        node = node.value
+    return dotted(node) == "module.exports" if isinstance(node, Attr) else False
+
+
 LISTS = {"list", "List", "set", "Set", "Sequence", "tuple", "Tuple", "frozenset"}
 # Calls that only run a function somewhere else: the position of that function.
 RELAYS = {
@@ -289,6 +300,10 @@ class Rest(str):
     """The name of a parameter that takes all further arguments."""
 
 
+class Yield(Other):
+    """yield x, which is what a caller gets one after the other."""
+
+
 class PythonReader(crypto_python.Reader):
     """marks: what stands in Annotated[...] behind the type of a parameter."""
 
@@ -300,6 +315,22 @@ class PythonReader(crypto_python.Reader):
         if isinstance(annotation, (ast.Subscript, ast.BinOp)):
             annotation = Plainer().visit(annotation)
         return super().typed(annotation, value)
+
+    def filled(self, node):
+        """total: ClassVar[int] = 5 is not set by the constructor, nor is _x in a model."""
+        names = {
+            getattr(base, "attr", getattr(base, "id", None)) for base in node.bases
+        }
+        body = [
+            item
+            for item in node.body
+            if not isinstance(item, ast.AnnAssign)
+            or "ClassVar" not in ast.dump(item.annotation)
+            and not (
+                "BaseModel" in names and getattr(item.target, "id", "").startswith("_")
+            )
+        ]
+        return super().filled(ast.ClassDef(**{**vars(node), "body": body}))
 
     def parameters(self, args):
         """def f(a, *more, key): what stands behind a goes into more, not into key."""
@@ -366,6 +397,11 @@ class PythonReader(crypto_python.Reader):
         if not marks:
             return found
         return Decorated(*self.at(node), marks, found)
+
+    def _Yield(self, node):
+        return Yield(*self.at(node), [self.read(node.value)] if node.value else [])
+
+    _YieldFrom = _Yield
 
     def _FunctionDef(self, node):
         found = super()._FunctionDef(node).items[-1]
@@ -454,16 +490,21 @@ MARKS = {"typeof": "typeof", "+": "Number", "-": "Number", "~": "Number"}
 class Markup(Tokens):
     """Tokens that also say which tags and attributes stand in JSX."""
 
-    def jsx(self, position, depth, in_tag, angles):
-        text, size = self.text, len(self.text)
+    def jsx(self, position, depth, in_tag, angles, outer):
+        text, size, last = self.text, len(self.text), ""
         while position < size:
             start = position
             if in_tag:
                 match = IN_TAG.match(text, position)
                 position = match.end()
+                before, last = last, last if match[0].isspace() else match[0]
                 if match["end"]:
                     self.add(SELF_END, start)
                     depth, in_tag = depth - 1, False
+                elif match["mark"] == "<" and before == "=" and not angles:
+                    outer, in_tag, depth = (*outer, depth), False, 0
+                    position = start
+                    continue
                 elif match["mark"] == "<":
                     angles += 1
                 elif match["mark"] == ">" and angles:
@@ -474,7 +515,7 @@ class Markup(Tokens):
                 elif angles:
                     continue
                 elif match["mark"] == "{":
-                    self.push("{", start, (depth, True, 0))
+                    self.push("{", start, (depth, True, 0, outer))
                     self.value = False
                     return position
                 elif text[start] in "\"'" and position > start + 1:
@@ -487,7 +528,7 @@ class Markup(Tokens):
                     break
                 start = position
                 if text[position] == "{":
-                    self.push("{", position, (depth, False, 0))
+                    self.push("{", position, (depth, False, 0, outer))
                     self.value = False
                     return position + 1
                 closing = CLOSING_TAG.match(text, position)
@@ -500,7 +541,10 @@ class Markup(Tokens):
                     self.add(TAG, start, match[0] if named else None)
                     position = match.end() if named else position + 1
                     depth, in_tag, angles = depth + 1, True, 0
-            if depth <= 0 and not in_tag:
+            if depth <= 0 and not in_tag and outer:
+                *rest, depth = outer
+                outer, in_tag, last = tuple(rest), True, ""
+            elif depth <= 0 and not in_tag:
                 index, _, _ = self.pop()
                 self.match[index] = len(self.what)
                 self.match[len(self.what)] = index
@@ -519,6 +563,9 @@ class JavaScriptReader(crypto_javascript.Reader):
     def __init__(self, tokens):
         super().__init__(tokens)
         self.marks = {}
+
+    def further(self, name):
+        return Rest(name)
 
     @staticmethod
     def joined(items, used):
@@ -633,6 +680,7 @@ class JavaScriptReader(crypto_javascript.Reader):
         self.i += 1
         root = Element(*self.at(start))
         stack, in_tag, height, levels = [root], False, 0, 0
+        around = []  # how many tags are open around an element as a bare value
         while self.i < close:
             i, word = self.i, what[self.i]
             pairs = stack[-1].pairs
@@ -640,7 +688,11 @@ class JavaScriptReader(crypto_javascript.Reader):
             if word == TAG:
                 node = Element(*self.at(i), tag=self.tag(i))
                 # Too many levels are put side by side.
-                pairs.append((None, node))
+                if in_tag and pairs and pairs[-1][0]:
+                    pairs[-1] = pairs[-1][0], node  # a=<b />
+                    around.append(len(stack))
+                else:
+                    pairs.append((None, node))
                 stack.append(node if len(stack) < MAX_TAGS else stack[-1])
                 levels, in_tag = max(levels, len(stack)), True
             elif word == ATTRIBUTE:
@@ -653,6 +705,9 @@ class JavaScriptReader(crypto_javascript.Reader):
                 in_tag = False
                 if len(stack) > 1:
                     stack.pop()
+                if around and around[-1] == len(stack):
+                    around.pop()
+                    in_tag = True
             elif word == "{":
                 end = self.match[i]
                 spread = what[self.i] == "..."
@@ -831,6 +886,8 @@ def language(path, head=b""):
     more = MORE.get(low[low.rfind(".") :]) if "." in low else None
     if more:
         return more[0]
+    if low.endswith(weakness_components.SUFFIXES):
+        return TYPESCRIPT
     if low.endswith(crypto_javascript.SUFFIXES):
         return TYPESCRIPT if low.endswith(crypto_javascript.TYPED) else JAVASCRIPT
     return None
@@ -851,12 +908,15 @@ def read(file):
     more = MORE.get(path[path.rfind(".") :])
     if more:
         return more[1](file)
-    typed = path.endswith(crypto_javascript.TYPED)
+    typed = path.endswith((*crypto_javascript.TYPED, *weakness_components.SUFFIXES))
     elements = not typed or path.endswith(".tsx")
-    text = crypto_javascript.decode(file.content)
+    text, cut = crypto_javascript.decode(file.content), False
+    if path.endswith(weakness_components.SUFFIXES):
+        text, cut = weakness_components.script(path, text)
     reader = JavaScriptReader(Markup(text, typed=typed, elements=elements))
     body = reader.read()
-    return Code(file.language, body, reader.problem(), reader.marks)
+    problem = reader.problem() or ("too-complex" if cut else None)
+    return Code(file.language, body, problem, reader.marks)
 
 
 __all__ = [

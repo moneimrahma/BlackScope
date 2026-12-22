@@ -24,8 +24,11 @@ def found(files):
         result = weakness_scan.scan(folder)
     assert not result["failed"], result["failed"]
     assert result["complete"], result["skipped"]
-    # These small apps have no sign-in, which is for the tests of access.
-    checks = "missing-sign-in-check", "missing-owner-check", "missing-role-check"
+    # Other detectors have tests of their own for what these small apps lack.
+    checks = (
+        *("missing-sign-in-check", "missing-owner-check", "missing-role-check"),
+        *("client-decides", "private-data-exposed", "unsafe-upload"),
+    )
     return [entry for entry in result["entries"] if entry["class"] not in checks]
 
 

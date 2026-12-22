@@ -111,7 +111,7 @@ class OneFile(test_crypto_check.Code):
                 self.assert_restored()
         with self.given(endless):
             text = self.call("check", self.code, "--confirm-permission")
-        self.assertIn("1 too complex to read within the limits", text)
+        self.assertIn("1 file not read: too complex to read within the limits", text)
 
     def test_a_file_that_takes_too_much_memory_is_skipped(self):
         self.write("b.fictional", "x")
@@ -152,7 +152,7 @@ class OneFile(test_crypto_check.Code):
         self.assert_restored()
 
     def test_a_stop_just_after_a_file_ends_as_a_stop(self):
-        command = ["check", str(self.code), "--confirm-permission"]
+        command = ["crypto", "scan", str(self.code), "--confirm-permission"]
         done = subprocess.run(
             [sys.executable, "-B", "-c", STOPPED, *command],
             env=os.environ | {"PYTHONPATH": str(test_crypto_check.CRASH.parents[1])},

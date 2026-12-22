@@ -1,40 +1,23 @@
-00000000000000000000000000000001  code scan of code_check
-Examined 7 of 8 files.
-Found: 8 quantum-vulnerable, 3 outdated. Also 1 with a post-quantum name.
-  1 of all these in test code
-  2 hints, not counted, listed in the report
+00000000000000000000000000000001  code check of code_check
+Examined 6 of 8 files, and 1 only in part.
+No problem was found that the code itself shows.
+Not all code and settings were read, so there may be more.
 
-What to do, in this order:
-  1. Turn off TLS versions below 1.2
-     src/server.ts:10
-  2. Replace MD5, SHA-1 and older hashes
-     src/notes.ts:13, tests/notes.test.ts:6
-  3. Use a hybrid post-quantum key exchange in TLS
-     deploy/nginx.conf:5
-  4. Keep the hybrid first and plan the end of the classical fallback
-     src/server.ts:11
-  5. Use a hybrid with ML-KEM for encryption and key agreement in your code
-     src/notes.ts:9
-  6. Prepare signed tokens with ML-DSA
-     src/session.ts:6, src/session.ts:13
-  7. Prepare signatures with ML-DSA
-     reports/weekly.py:12
-  8. Find out what these keys are for
-     reports/weekly.py:8
+Cryptography:
+  8 quantum-vulnerable, 3 outdated. Also 1 with a post-quantum name.
+  Start with: Turn off TLS versions below 1.2
+    src/server.ts:10
+  And 7 more steps, in the report.
 
-Not examined:
-  1 neither code nor known settings
-
-Other weaknesses:
-  Other weaknesses, such as injection, missing access checks and leaked keys, were not checked: Opengrep is not installed. To install it:
-    curl -fL -o ~/.local/bin/opengrep https://github.com/opengrep/opengrep/releases/download/v2.2.0/opengrep_linux_x86 && echo "c5c4eaa125fb86348107e90faedee4fb8dfcd69b02eede3d035a7dd798e73a74 $HOME/.local/bin/opengrep" | sha256sum -c && chmod 755 ~/.local/bin/opengrep
-  Then name a folder with rules: --general-rules FOLDER. See docs/general-check.md in the source checkout.
+Not read, or not judged:
+  Packages not checked for known weaknesses in 1 file: nothing says which exact versions are used
+  1 file left out on purpose: neither code nor known settings
 
 Private files, for you only:
-  Report:       ~/.blackscope/00000000000000000000000000000001/crypto-report.md
+  Report:       ~/.blackscope/00000000000000000000000000000001/check-report.md
   Fix brief:    ~/.blackscope/00000000000000000000000000000001/brief.txt
                 Give it to your developer or paste it into your coding assistant.
-  Track fixes:  blackscope findings import ID ~/.blackscope/00000000000000000000000000000001/crypto-findings.json
   Delete later: blackscope retention 00000000000000000000000000000001
 
-Nothing found does not mean that nothing is there.
+These are observations, not confirmed vulnerabilities. Nothing found does not mean
+that nothing is there.
