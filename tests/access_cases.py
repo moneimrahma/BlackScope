@@ -2154,4 +2154,120 @@ def c(request, team_id, pk):
 from django.urls import path
 from . import views
 urlpatterns = [path("a/<team_id>/<pk>", views.a), path("b/<team_id>/<pk>", views.b), path("c/<team_id>/<pk>", views.c)]
+##### own decorators, a connection in g, and hooks|O R S S T T
+=== app.py
+import sqlite3
+from functools import wraps
+from flask import Flask, abort, g, request, session
+app = Flask(__name__)
+def get_db():
+    if "db" not in g:
+        g.db = sqlite3.connect("a.db")
+    return g.db
+def login_required(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        g.member = get_db().execute("SELECT id, role FROM users WHERE id = ?", (session.get("uid"),)).fetchone()
+        if g.member is None:
+            abort(401)
+        return view(*args, **kwargs)
+    return wrapped
+def admin_required(view):
+    @wraps(view)
+    @login_required
+    def wrapped(*args, **kwargs):
+        if g.member[1] != "admin":
+            abort(403)
+        return view(*args, **kwargs)
+    return wrapped
+@app.post("/admin/a/<int:i>")
+@admin_required
+def a(i):
+    get_db().execute("DELETE FROM users WHERE id = ?", (i,))
+    return "ok"
+@app.post("/admin/b/<int:i>")
+@admin_required
+def b(i):
+    get_db().execute("DELETE FROM bills WHERE id = ?", (i,))
+    return "ok"
+@app.post("/admin/role/<int:i>")
+@login_required
+def role(i):
+    get_db().execute("UPDATE users SET role = ? WHERE id = ?", (request.form["role"], i))
+    return "ok"
+@app.post("/admin/export")
+def export():
+    return get_db().execute("SELECT * FROM invoices").fetchall()
+=== shop.py
+from flask import Blueprint, abort, request
+from .app import get_db, login_required
+shop = Blueprint("shop", __name__)
+@shop.post("/invoices/<int:i>")
+@login_required
+def invoice(i):
+    get_db().execute("DELETE FROM invoices WHERE id = ?", (i,))
+    return "ok"
+@shop.post("/open/<int:i>")
+def open_one(i):
+    get_db().execute("DELETE FROM invoices WHERE id = ?", (i,))
+    return "ok"
+@shop.post("/hooks/payment")
+def paid():
+    get_db().execute("UPDATE invoices SET paid = 1 WHERE id = ?", (request.get_json()["id"],))
+    return "ok"
+=== hooks.js
+const express = require("express");
+const app = express();
+const r = express.Router();
+r.post("/payment", (req, res) => {
+  db.prepare("UPDATE invoices SET paid = 1 WHERE id = ?").run(req.body.id);
+  res.end();
+});
+app.use("/hooks", r);
+##### a service sends messages to an address with its name|T?
+=== app.js
+const app = require("express")();
+app.post("/api/stripe", (req, res) => {
+  db.prepare("UPDATE invoices SET paid = 1 WHERE id = ?").run(req.body.id);
+  res.end();
+});
+##### a table whose owner stands in the program|O
+=== app.js
+const app = require("express")();
+const { requireAuth } = require("./auth");
+db.exec("CREATE TABLE IF NOT EXISTS parcels (id INTEGER PRIMARY KEY, user_id INTEGER, recipient TEXT)");
+db.exec("CREATE TABLE colours (id INTEGER PRIMARY KEY, name TEXT)");
+app.get("/parcels/:id", requireAuth, (req, res) => {
+  res.json(db.prepare("SELECT * FROM parcels WHERE id = ?").get(req.params.id));
+});
+app.get("/colours/:id", requireAuth, (req, res) => {
+  res.json(db.prepare("SELECT * FROM colours WHERE id = ?").get(req.params.id));
+});
+##### the session is checked, but not the token of an invitation|T
+=== app/api/join/route.ts
+import { cookies } from "next/headers";
+import { jwtVerify, decodeJwt } from "jose";
+async function getUser() {
+  const token = (await cookies()).get("s")?.value;
+  if (!token) return null;
+  const { payload } = await jwtVerify(token, secret, { algorithms: ["HS256"] });
+  return prisma.user.findUnique({ where: { id: Number(payload.sub) } });
+}
+export async function POST(req: Request) {
+  const user = await getUser();
+  if (!user) return Response.json({}, { status: 401 });
+  const { token } = await req.json();
+  const invite = decodeJwt(token);
+  await prisma.user.update({ where: { id: user.id }, data: { teamId: Number(invite.teamId) } });
+  return Response.json({});
+}
+export async function PUT(req: Request) {
+  const user = await getUser();
+  if (!user) return Response.json({}, { status: 401 });
+  const { token } = await req.json();
+  const invite = decodeJwt(token);
+  await jwtVerify(token, keys[invite.kind], { algorithms: ["HS256"] });
+  await prisma.user.update({ where: { id: user.id }, data: { teamId: Number(invite.teamId) } });
+  return Response.json({});
+}
 """

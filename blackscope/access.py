@@ -73,6 +73,11 @@ SIGNING = frozenset(
 )
 JOINED = re.compile(r"(?i)sign-?_?(in|up|out)|log-?_?(in|out)")
 HOOK = frozenset(("webhook", "webhooks"))
+# Services that send messages, when the address is only their name: POST /api/stripe
+SENDERS = frozenset(
+    "stripe paddle lemonsqueezy github gitlab bitbucket slack twilio sendgrid mailgun "
+    "postmark resend svix clerk shopify paypal mollie razorpay paystack telegram".split()
+)
 OWNERS = re.compile(
     r"(?i)(?:user|owner|author|creator|created_?by|account|customer|member|tenant|org|"
     r"organi[sz]ation|workspace|team|patient|uploaded_?by|clerk|profile)_?(?:id)?"
@@ -237,7 +242,15 @@ def is_public(facts):
 
 
 def is_webhook(facts):
-    return bool(HOOK & {*words(facts.pattern), *words(facts.name)})
+    parts = words(facts.pattern)
+    return bool(
+        HOOK & {*parts, *words(facts.name)} or "hooks" in parts or _named(facts)
+    )
+
+
+def _named(facts):
+    parts = words(facts.pattern)
+    return facts.method == "POST" and bool(SENDERS.intersection(parts[-1:]))
 
 
 def _result(
@@ -494,7 +507,7 @@ def _webhook(facts):
     writes = [o for o in facts.operations if o.kind != READ]
     return _result(
         UNVERIFIED,
-        FOUND if writes and not facts.handed else CHECK,
+        FOUND if writes and not facts.handed and not _named(facts) else CHECK,
         HIGH if writes else MEDIUM,
         facts,
         "webhook-not-verified",

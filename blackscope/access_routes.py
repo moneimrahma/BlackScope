@@ -138,6 +138,10 @@ PRISMA = re.compile(rb"(?ms)^model[ \t]+(\w+)[ \t]*\{(.{0,20000}?)^\}")
 TABLE = re.compile(
     rb"(?is)create\s+table\s+(?:if\s+not\s+exists\s+)?(?:[\"`]?\w+[\"`]?\.)?[\"`]?(\w+)[\"`]?\s*\((.{0,4000}?)\)\s{0,100};"
 )
+# The same in the text of a program: db.exec("CREATE TABLE ...")
+MADE = re.compile(
+    rb"(?is)create\s+table\s+(?:if\s+not\s+exists\s+)?[\"`]?(\w+)[\"`]?\s*\((.{0,4000}?)\)\s{0,100}[;'\"`]"
+)
 OWNED = re.compile(
     rb"(?im)^[ \t]*[\"`]?(?:user|owner|author|creator|created_?by|account|customer|member|tenant|org|organi[sz]ation|workspace|team|patient)_?id[\"`]?\s"
 )
@@ -248,6 +252,7 @@ def pack(content):
         elif current and PYTHON_OWNED.match(line):
             owned.append(model(current.decode("ascii", "replace")))
             current = None
+    owned += owners(MADE.findall(content))
     return Source(
         zlib.compress(content, 1),
         bool(ROUTE_WORDS.search(content)),
@@ -261,9 +266,12 @@ def pack(content):
 
 def tables(content):
     """The tables of a Prisma schema or of SQL that have a field for an owner."""
-    found = [*PRISMA.findall(content), *TABLE.findall(content)]
+    return Source(owned=owners([*PRISMA.findall(content), *TABLE.findall(content)]))
+
+
+def owners(found):
     names = [name for name, body in found if OWNED.search(body.replace(b",", b"\n"))]
-    return Source(owned=tuple(model(name.decode("ascii", "replace")) for name in names))
+    return tuple(model(name.decode("ascii", "replace")) for name in names)
 
 
 def last(node):
@@ -2343,7 +2351,14 @@ class App:
             (place, word)
             for place, word in seen.tokens.items()
             if not (seen.proved and word in (UNSIGNED, OFF))
-            and not flow.peeked.get(place, {""}) <= PEEKS
+            # The session was checked, but this token came with the form.
+            or place in seen.sent
+            and not seen.proof
+        ]
+        facts.tokens = [
+            token
+            for token in facts.tokens
+            if not flow.peeked.get(token[0], {""}) <= PEEKS
         ]
         facts.addresses = [*seen.addresses.items()]
         facts.guards = [*seen.guards]

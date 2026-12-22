@@ -163,6 +163,9 @@ INSISTS = re.compile(
     r"(?i).*_?or_?(?:throw|fail|404|abort)|one|scalar_?one|one_?or_?raise"
 )
 LOGS = frozenset("console logger log logging winston pino print".split())
+SENT = frozenset("body json formData form query params searchParams args".split())
+PRIVILEGED = re.compile(r"(?i)(?:super_?)?admin(?:istrator)?|superuser|moderator|staff")
+STORE = re.compile(r"(?i)_?(?:db|database|conn|connection|cursor|pool|sql|pg)")
 # Decorators that check nothing.
 PLAIN = frozenset(
     "property staticmethod classmethod wraps lru_cache cache cached_property contextmanager "
@@ -398,6 +401,8 @@ class Seen:
         self.refused = False  # something here can end the request
         self.hashed = False  # a signature is computed, which is no check yet
         self.proved = False  # the signature of a token is checked
+        self.sent = set()  # Places where a token out of a form or address is read
+        self.proof = False  # the signature of such a token is checked
         self.placed = {}  # what the server itself put on the request
         self.steps = 0
         self.testing, self.touched = 0, None
@@ -418,6 +423,8 @@ class Seen:
         self.guards |= other.guards
         self.placed |= other.placed
         self.tokens |= other.tokens
+        self.sent |= other.sent
+        self.proof |= other.proof
         self.addresses |= other.addresses
         self.scopes += other.scopes
         self.links |= other.links
@@ -1194,8 +1201,12 @@ class Flow:
             if USER in side and not others and other.path:
                 if OWNERS.fullmatch(other.path[-1]):
                     self.seen.owner = True  # this.get_object().owner == request.user
-            if ROLE in side:
-                self.seen.role = True
+            if ROLE in side or (
+                (USER in side or values[i].kind == "session")
+                and len(values) == 2
+                and PRIVILEGED.fullmatch(other.text or "")
+            ):
+                self.seen.role = True  # g.user[1] != "admin"
             if CRED in side and (ENV in others or REC in others):
                 self.seen.secret = self.seen.verified = True
             if (
@@ -1535,7 +1546,12 @@ class Flow:
                 )
         if REC in around and USER in known and RECORD_CHECKS.fullmatch(name):
             self.seen.owner = True
-        if base is None or base.kind not in ("request", "session"):
+        if (
+            base is None
+            or base.kind not in ("request", "session")
+            or base.path
+            and STORE.fullmatch(base.path[-1])  # g.db, req.db, request.state.db
+        ):
             found = self.database(target, base, name, args, named, node)
             if found is not None:
                 return found
@@ -1827,7 +1843,11 @@ class Flow:
             return None
         self.seen.identified = True
         self.seen.proved |= word is None
+        sent = bool(args and SENT.intersection(args[0].path))
+        self.seen.proof |= sent and word is None
         if word:
+            if sent:
+                self.seen.sent.add(self.place(node))
             self.seen.tokens.setdefault(self.place(node), word)
             return replace(user, kind="token", given={"token": self.place(node)})
         return user
@@ -1949,6 +1969,8 @@ class Flow:
             and not DB_SESSION.fullmatch(name)
             and not ABOUT_RIGHTS.fullmatch(name)
         )
+        # A function that comes back, as from a decorator, is followed on its own.
+        checks = checks and not isinstance(result.made, Function)
         if checks and before[:2] == after[:2] and before[3:] == after[3:]:
             if after[2] > before[2] or USER in marks(result):
                 # The name says that it checks, but not how. That is not for us to deny.
