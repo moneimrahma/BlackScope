@@ -89,7 +89,7 @@ class Records(Code):
             stored = (folder / crypto_store.REPORT).read_text()
             self.assertEqual(json.loads(stored), report)
             self.assertEqual(self.call("crypto", "show", key, "--json"), stored)
-            self.assertIn("app.py:2", self.call("crypto", "show", key) + "app.py:2")
+            self.assertIn("1 outdated", self.call("crypto", "show", key))
             view = json.loads(self.call("status", key, "--json"))["records"][0]
             self.assertEqual(view["condition"], "normal")
             self.assertEqual(view["scan"]["findings"], 1)
