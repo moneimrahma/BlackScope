@@ -174,6 +174,7 @@ STRINGS = frozenset(
 )
 # shelf.raise_not_deletable(user), note.visible_to(user)
 CASTS = frozenset("Number parseInt String int str UUID BigInt ObjectId".split())
+SAME_TEXT = frozenset("toString trim strip lower upper toLowerCase toUpperCase".split())
 RECORD_CHECKS = re.compile(
     r"(?i)(?:raise|check|ensure|assert|require|verify|is|can|has|user)_?.*|"
     r".*(?:able|allowed|visible|belongs)_?(?:to|by|for)?"
@@ -1471,6 +1472,8 @@ class Flow:
         if REQ in around and base.query is None and name in ("get", "pop", "getlist"):
             if args and args[0].text and base.kind is None:
                 return Value(marks=around, path=(*base.path, args[0].text)[-MAX_PATH:])
+        if REQ in around and name in SAME_TEXT and base.query is None and not everyone:
+            return replace(base, table=None, text=None)
         if name in CASTS and base is None and len(args) == 1 and REQ in args[0].marks:
             return replace(args[0], table=None, text=None)
         if base is not None and base.kind == "request":
