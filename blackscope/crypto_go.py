@@ -52,7 +52,6 @@ from .crypto_go_reader import (
     Method,
     Reader,
 )
-from .crypto_outline import outline
 
 LANGUAGE = "go"
 SUFFIXES = (".go",)
@@ -110,8 +109,8 @@ class Following(Flow):
     keep all values. escaping has the pointer parameters that a function gives on.
     """
 
-    def __init__(self, linker=None):
-        super().__init__(RULES, linker)
+    def __init__(self):
+        super().__init__(RULES)
         self.handlers |= {
             Address: self._address,
             Followed: self._followed,
@@ -403,39 +402,13 @@ class Following(Flow):
         return found
 
 
-def _nodes(content, names=None, *more):
-    """The statements of a file, its Reader, and why part of it was left out."""
-    reader = Reader(content, {**(names or {}), **PACKAGES}, RULES.library, *more)
-    nodes = reader.file()
-    return nodes, reader, NESTED if reader.nested else BROKEN if reader.broken else None
-
-
-def read(path, content, start=0, outside=None, names=None):
-    """Return the statements of a file, and why part of it was left out, or None.
-
-    outside: what the other files of its package say. names: of packages, by their path.
-    """
-    nodes, _, problem = _nodes(content, names, outside, start)
-    return nodes, problem
-
-
-def follow(linker):
-    """A Flow through several files, see crypto_project."""
-    return Following(linker)
-
-
 def analyze(path, content):
-    nodes, reader, problem = _nodes(content)
+    reader = Reader(content, PACKAGES)
+    nodes = reader.file()
     flow = Following()
-    uses = flow.run(nodes) + directives(reader)
-    # The files of a package see each other. A test can have a package of its own.
-    found = outline(nodes, f"{path.rpartition('/')[0]} {reader.package}")
-    for index in reader.missing:
-        found.parts[index].names = ()
-    found.given = reader.given
-    problem = problem or flow.problem
-    more = found, tuple(flow.wanting), flow.carried()
-    return Analysis(LANGUAGE, uses, flow.hints(), problem, *more)
+    uses = flow.run(nodes)
+    problem = NESTED if reader.nested else BROKEN if reader.broken else flow.problem
+    return Analysis(LANGUAGE, uses + directives(reader), flow.hints(), problem)
 
 
 def wants(path, head):

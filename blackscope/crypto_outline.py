@@ -76,7 +76,7 @@ class Part:
 class Outline:
     """exports: (name, name in the file or in target, target or None).
 
-    package: of a Java or Go file."""
+    package: of a Java file."""
 
     parts: list = field(default_factory=list)
     exports: list = field(default_factory=list)
@@ -430,7 +430,7 @@ def set_by(node):
                 if isinstance(target, Name):
                     found[target.name] = None
                 elif isinstance(target, Attr) and isinstance(target.base, Name):
-                    # A method of Go, or a function added to a class.
+                    # A function that is added to a class.
                     found[f"{target.base.name}.{target.name}"] = None
                 elif isinstance(target, Assign):
                     targets.append(target.target)

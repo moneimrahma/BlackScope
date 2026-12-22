@@ -154,9 +154,6 @@ def decode(content):
         return content.decode("utf-8-sig", "replace"), False
 
 
-VERSION = re.compile(r"v[0-9]{1,4}")
-
-
 def module(path):
     """The import path without its major version, so that one rule covers them all."""
     if path.startswith("gopkg.in/"):
@@ -190,34 +187,15 @@ class Method(Function):
     called: str | None = None
 
 
-@dataclass(slots=True)
-class Given:
-    """What the files of a package need to know of each other: the names of its types,
-    and the fields of its structs."""
-
-    types: set = field(default_factory=set)
-    layouts: dict = field(default_factory=dict)
-
-    def add(self, other):
-        self.types |= other.types
-        self.layouts = {**other.layouts, **self.layouts}
-
-
 def bare(node):
     return node.value if isinstance(node, (Address, Followed)) else node
 
 
 class Reader:
-    """names maps an import path to the package name, if they differ.
+    """names maps an import path to the package name, if they differ."""
 
-    library says whether an import path is one that the rules know. outside is what the
-    other files of the package say, a Given. start is added to the number of each line.
-    """
-
-    def __init__(self, content, names, library=None, outside=None, start=0):
-        self.packages, self.library = names, library or (lambda path: True)
-        self.outside, self.start = outside or Given(), start
-        self.package, self.functions = None, []
+    def __init__(self, content, names):
+        self.packages = names
         self.kinds, self.values, self.lines, self.columns = [], [], [], []
         self.partners, self.directives = {}, []
         text, valid = decode(content)
@@ -227,9 +205,9 @@ class Reader:
         self.header = self.switched = False
         self.pending, self.results = [], [[]]
         self.imports, self.dotted, self.count = {}, False, 0
-        self.given, self.wanted, self.unnamed = Given(), {}, []
+        self.declared, self.wanted = set(), {}
+        self.layouts, self.unnamed, self.functions = {}, [], []
         self.label, self.around, self.leaving = None, [], [(0, [])]
-        self.words = None  # every name in the file, once it is needed
         self.tests = Tests()
         # In const ( ... ): the number of the line, and where the last values begin.
         self.number, self.repeats = None, None
@@ -240,7 +218,7 @@ class Reader:
     def tokens(self, text):
         kinds, values = self.kinds, self.values
         lines, columns = self.lines, self.columns
-        line, start, position, opened = 1 + self.start, 0, 0, []
+        line, start, position, opened = 1, 0, 0, []
         waiting = {"(": 0, "[": 0, "{": 0}
         while position < len(text):
             again = position
@@ -380,7 +358,6 @@ class Reader:
         while self.kind == ";":
             self.i += 1
         if self.take("package"):
-            self.package = self.values[self.i] if self.kind == "name" else None
             self.take("name")
             self.stop()
         while self.i < self.end:
@@ -398,24 +375,23 @@ class Reader:
                 self.broken = True
                 nodes += self.statements(once=True)
                 self.i += self.kind in ("case", "default")
-        layouts = {**self.outside.layouts, **self.given.layouts}
         for function in self.functions:
             function.forms = {
-                name: form if form in ("", "*") else "struct" if form in layouts else ""
+                name: form
+                if form in ("", "*")
+                else "struct"
+                if form in self.layouts
+                else ""
                 for name, form in function.forms.items()
             }
         for shape, place, values, node in self.unnamed:
-            names = layouts.get(shape.name, ())
+            names = self.layouts.get(shape.name, ())
             if len(names) == len(values):
                 named = dict(zip(names, values, strict=True))
                 node.items = [Call(*place, shape, [], named)]
-        # The place of a type of another file stays, so that the others keep theirs.
-        self.missing = range(len(imports), len(imports) + len(self.wanted))
+        missing = [] if self.dotted else self.wanted.items()
         known = [
-            Other()
-            if self.dotted or name in self.given.types or name in self.outside.types
-            else Class(*place, name)
-            for name, place in self.wanted.items()
+            Class(*place, name) for name, place in missing if name not in self.declared
         ]
         return imports + known + types + nodes
 
@@ -453,19 +429,12 @@ class Reader:
         path = self.values[self.i] if self.kind == "text" else None
         if not self.take("text") or not path:
             return []
-        target, last = module(path), path.rpartition("/")[2]
-        usual = self.packages.get(target, target.rpartition("/")[2])
-        if last != usual and VERSION.fullmatch(last):
-            self.words = self.words or set(self.values)
-            usual = last if last in self.words else usual  # package v1
-        if not self.library(target):
-            target = path
-        usual = self.packages.get(path, usual)
+        target = module(path)
         if name == ".":
             self.dotted = True
             return [Import(*place, None, target, target)]
         if name is None:
-            name = usual
+            name = self.packages.get(target, target.rpartition("/")[2])
         self.imports[name] = target
         return [Import(*place, name, target, target)]
 
@@ -529,11 +498,11 @@ class Reader:
                 self.i = min(closed + 1, self.end)
         if self.kind == "=":
             self.i += 1
-        self.given.types.add(name)
+        self.declared.add(name)
         if self.kind == "struct" and self.after(self.i + 1) == "{":
             self.i += 1
             known = self.within(self.fields) or []
-            self.given.layouts[name] = [field for field, _ in known]
+            self.layouts[name] = [field for field, _ in known]
             fields = [
                 Assign(target=Name(name=field), value=value, declares=True)
                 for field, shape in known
