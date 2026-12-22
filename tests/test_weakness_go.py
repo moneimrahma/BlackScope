@@ -24,10 +24,10 @@ def line_of(files, path, text):
 
 
 class Go(unittest.TestCase):
-    def check(self, files, *expected):
+    def check(self, files, *expected, complete=True):
         """expected: (rule, certainty, path, part of the line)."""
         result = scan(files)
-        self.assertEqual((result["failed"], result["complete"]), ([], True), result)
+        self.assertEqual((result["failed"], result["complete"]), ([], complete), result)
         self.assertEqual(
             sorted(
                 (e["class"], e["certainty"], e["path"], e["line"])
@@ -38,7 +38,7 @@ class Go(unittest.TestCase):
         )
         return result["entries"]
 
-    def handler(self, body, *expected, imports="", more=""):
+    def handler(self, body, *expected, imports="", more="", complete=True):
         """The body of one net/http handler."""
         names = "".join(f'\t"{name}"\n' for name in ["net/http", *imports.split()])
         text = (
@@ -48,7 +48,9 @@ class Go(unittest.TestCase):
             + '\n}\n\nfunc main() {\n\thttp.HandleFunc("/show", show)\n}\n'
         )
         return self.check(
-            {"main.go": text}, *((r, c, "main.go", part) for r, c, part in expected)
+            {"main.go": text},
+            *((r, c, "main.go", part) for r, c, part in expected),
+            complete=complete,
         )
 
 
@@ -701,11 +703,63 @@ class Checks(Go):
             more=textwrap.dedent(more),
         )
 
-    def test_helpers_of_tests(self):
+    def test_code_that_is_nested_too_deep(self):
+        cases = "\n".join(f'case "{i}":\n\tb += "a"' for i in range(1500))
+        self.handler(
+            f'b := r.FormValue("a")\nswitch b {{\n{cases}\n}}\nos.Remove(b)',
+            ("path-traversal", "found", "os.Remove"),
+            imports="os",
+        )
         self.handler(
             'os.Remove(r.FormValue("a"))',
-            imports="os testing",
-            more="func Use(t *testing.T) {}",
+            ("path-traversal", "found", "os.Remove"),
+            imports="os",
+            more="var deep = b" + ".c" * 900,
+            complete=False,
+        )
+
+    def test_helpers_of_tests(self):
+        helper = """
+            package apptest
+
+            import (
+            \t"net/http"
+            \t"net/http/httptest"
+            \t"os"
+            )
+
+            func Serve(w http.ResponseWriter, r *http.Request) {
+            \tos.Remove(r.FormValue("a"))
+            }
+
+            func Start() *httptest.Server {
+            \treturn httptest.NewServer(http.HandlerFunc(Serve))
+            }
+        """
+        own = {"go.mod": "module example.test/app\n", "apptest/server.go": helper}
+        used = """
+            package main
+
+            import (
+            \t"net/http"
+
+            \t"example.test/app/apptest"
+            )
+
+            func main() {
+            \thttp.HandleFunc("/", apptest.Serve)
+            \thttp.ListenAndServe(":8080", nil)
+            }
+        """
+        self.check(own)
+        found = "path-traversal", "found", "apptest/server.go", "os.Remove"
+        self.check({**own, "main.go": used}, found)
+        # An app can answer requests with a recorder as well.
+        self.handler(
+            'os.Remove(r.FormValue("a"))',
+            ("path-traversal", "found", "os.Remove"),
+            imports="os net/http/httptest",
+            more="func record() { httptest.NewRecorder() }",
         )
 
     def test_a_part_of_the_address_holds_no_slash(self):

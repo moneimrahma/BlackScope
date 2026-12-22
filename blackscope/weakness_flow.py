@@ -256,7 +256,10 @@ class Flow:
             if (whole := project.linked(language)) is not None:
                 self.linked[language] = whole.names
                 for path, code in whole.trees():
-                    self.files[path] = weakness_units.build(path, code)
+                    try:
+                        self.files[path] = weakness_units.build(path, code)
+                    except RecursionError:
+                        project.partial(path, "too-complex")
         self.units = {u.id: u for f in self.files.values() for u in f.units}
         self.results = defaultdict(dict)
         self.returns = defaultdict(dict)
@@ -1468,14 +1471,15 @@ class Flow:
     def called_back(self, unit, site, target, receiver):
         """The entry for what a function gives that this one got as a parameter. Only
         who handed it over knows that, as for fn in retry(fn)."""
-        if receiver is None or self.units[target[1]].owner:
-            return None
-        base = receiver[1]
-        if base[0] != "param" or base[1] != unit.id:
+        if site.aims or self.units[target[1]].owner:
             return None
         for item in self.solve(unit, site.func):
-            at, own, path, exact, *_ = item
-            if own == base and exact and not at and target in self.handed(base, path):
+            at, base, path, exact, *_ = item
+            if base[:2] != ("param", unit.id) or not exact or at:
+                continue
+            if receiver is not None and base != receiver[1]:
+                continue
+            if target in self.handed(base, path):
                 return entry(base, (*path, CALLED)[: weakness_units.MAX_PATH])
         return None
 

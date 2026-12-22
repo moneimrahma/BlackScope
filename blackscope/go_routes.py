@@ -273,7 +273,10 @@ class Finder:
         key = function, tuple(id(a) if a is not None else 0 for a in args), id(receiver)
         if key in self.done:
             return self.done[key]
-        if depth > MAX_DEPTH or function in self.active or self.runs > MAX_RUNS:
+        if function in self.active:
+            return None
+        if depth > MAX_DEPTH or self.runs > MAX_RUNS:
+            self.world.cut.add(function.path)
             return None
         self.done[key] = self.done[function] = None
         self.active.add(function)
@@ -292,8 +295,11 @@ class Finder:
                     value = Router(KINDS[kind[1]], known=False)
             frame.names[number] = value
             number += 1
-        for entry in node.body or ():
-            self.visit(entry, frame)
+        try:
+            for entry in node.body or ():
+                self.visit(entry, frame)
+        except RecursionError:
+            self.world.cut.add(function.path)
         self.active.discard(function)
         self.done[key] = frame.result
         return frame.result
@@ -331,7 +337,10 @@ class Finder:
     def table(self, node, frame):
         """A loop over a list of routes that is written in the code."""
         rows = self.rows(node.base)
-        if not rows or len(node.targets) != 2 or len(rows) > MAX_NODES:
+        if not rows or len(node.targets) != 2:
+            return False
+        if len(rows) > MAX_NODES:
+            self.world.cut.add(frame.function.path)
             return False
         target = node.targets[1]
         for row in rows:
@@ -801,6 +810,8 @@ class Finder:
         )
         if len(self.routes) < MAX_ROUTES:
             self.routes.append(found)
+        else:
+            self.world.cut.add(path)
         return found
 
 

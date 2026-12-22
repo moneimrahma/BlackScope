@@ -25,7 +25,8 @@ from .crypto_go_reader import module
 from .go_library import BASIC, CALLBACKS, CHAINED, ITEMS, SAME, TYPES, member
 
 MAX_HOPS = 12
-MAX_TARGETS = 8
+MAX_TARGETS = 24
+MAX_LEVELS = 12  # types embedded in each other
 BUILTIN = frozenset(
     "append cap clear close complex copy delete imag len make max min new panic print "
     "println real recover".split()
@@ -134,12 +135,7 @@ class World:
         self.packages, self.types, self.folders = {}, {}, {}
         self.functions, self.busy = [], set()
         self.wide = False  # filled by go_link when it is needed
-        # Files that only help tests, whatever their names are.
-        self.tests = {
-            path
-            for path, file in files.items()
-            if TESTS.intersection(library for _, library in file.imports)
-        }
+        self.cut = set()  # files of which something was left out
         for path, file in files.items():
             if path.endswith("_test.go"):
                 continue
@@ -154,8 +150,38 @@ class World:
                 self._imports(source)
         for function in self.functions:
             self._sign(function)
+        self.tests = self.helpers()
 
     # Packages
+
+    def helpers(self):
+        """Files that only help tests, whatever their names are."""
+        files = [s for package in self.packages.values() for s in package.sources]
+        found = {
+            s.path for s in files if TESTS.intersection(p for _, p in s.file.imports)
+        }
+        used = {s.package for s in files if s.path not in found}
+        used |= {
+            self.found(path)
+            for s in files
+            if s.path not in found
+            for _, path in s.file.imports
+        }
+        taken = {}
+        for function in self.functions:
+            kinds = [strip(kind) for kind in function.signature[1]]
+            asks = any(k and str(k[1]).startswith("testing.") for k in kinds)
+            taken[function.path] = taken.get(function.path, True) and asks
+        return {
+            s.path
+            for s in files
+            if s.path in found
+            and (
+                taken.get(s.path)
+                or s.package not in used
+                and self.packages[s.package].name != "main"
+            )
+        }
 
     def place(self, folder):
         """The import path of a folder."""
@@ -348,7 +374,7 @@ class World:
         ("library", full name, type), or None."""
         level, seen = [strip(kind)], set()
         outside = None
-        for _ in range(6):
+        for _ in range(MAX_LEVELS):
             following = []
             for kind in level:
                 kind = strip(self.alias(kind))
@@ -395,7 +421,15 @@ class World:
             if not following:
                 break
             level = following
+        else:
+            self.short(kind)
         return outside
+
+    def short(self, kind):
+        kind = strip(kind)
+        entry = self.types.get(kind[1]) if kind and kind[0] == "named" else None
+        if entry:
+            self.cut.add(entry.source.path)
 
     @staticmethod
     def _unlisted(kind, name):
@@ -437,16 +471,21 @@ class World:
             function = self._promoted(entry, name)
             if function and function not in found:
                 found.append(function)
+        if len(found) > MAX_TARGETS:
+            self.cut.add(under[1].path)
         return ("method", tuple(found[:MAX_TARGETS]), self.shape(shape, under[1]))
 
     def _promoted(self, entry, name):
         """The method of a type, also one of a type that is embedded in it."""
         if name in entry.methods:
             return entry.methods[name]
-        level = [("named", entry.full, ())]
-        for _ in range(4):
+        level, seen = [("named", entry.full, ())], set()
+        for _ in range(MAX_LEVELS):
             following = []
             for kind in level:
+                if kind in seen:
+                    continue
+                seen.add(kind)
                 under = self.under(kind)
                 if not under or under[0] != "struct":
                     continue
@@ -490,7 +529,7 @@ class World:
                 if full in table:
                     return table[full]
                 entry = self.types.get(full)
-                if entry is None or depth > 6:
+                if entry is None or depth > MAX_LEVELS:
                     return set()
                 table[full] = found = set(entry.methods)
                 under = self.under(("named", full, ()))

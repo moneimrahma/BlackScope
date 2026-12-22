@@ -16,7 +16,6 @@ from .weakness import CHECK, FOUND, Step, Weakness
 NAME = "go"
 LANGUAGE = "go"
 EXTRA = {LANGUAGE: go_rules.RULES}
-MAX_RESULTS = 500
 
 
 def wants(path, head):
@@ -42,6 +41,8 @@ def connect(project):
         return
     yield from routes(linked.world)
     yield from Places(linked.world).find()
+    for path in sorted(linked.world.cut):
+        project.partial(path, "too-complex")
 
 
 # Routes
@@ -73,7 +74,7 @@ def routes(world):
         if one.reason != "neighbours-need-sign-in" or one.steps[0][0] not in checked
     ]
     found += go_access.roles(every)
-    for one in found[:MAX_RESULTS]:
+    for one in found:
         steps, inner = [], calls.get(one.steps[0][0], {}) if one.steps else {}
         for place, text in one.steps:
             call = inner.get(place)
@@ -178,13 +179,13 @@ class Places:
             self.secrets(function, numbers, calls)
         for function in functions:
             self.origins(function)
-            self.connections(function, flat(function.node.body or ()), False)
+            self.reach(function, function.node.body or ())
         for package in self.world.packages.values():
             for source in package.sources:
                 if source.path in self.world.tests:
                     continue
-                self.connections(source, flat(source.file.values), False)
-        return self.found[:MAX_RESULTS]
+                self.reach(source, source.file.values)
+        return self.found
 
     def inside(self, function):
         """The random numbers and the calls of the project in one function."""
@@ -295,6 +296,12 @@ class Places:
         )
 
     # Connections
+
+    def reach(self, place, body):
+        try:
+            self.connections(place, flat(body), False)
+        except RecursionError:
+            self.world.cut.add(place.path)
 
     def connections(self, place, nodes, asked, inside=None):
         inside = inside or getattr(place, "node", None)

@@ -41,7 +41,7 @@ NAMED = "named"
 ON, OFF = "on", "off"
 SWITCH = {"true": frozenset((ON,)), "false": frozenset((OFF,))}
 NOTHING = frozenset()
-MAX_DEPTH = 9
+MAX_DEPTH = 20
 MAX_LOOKS = 60_000
 MAX_PLACES = 60
 WHO = (
@@ -275,11 +275,17 @@ class Reader:
         if key in self.known:
             return self.known[key]
         self.looks += 1
-        if depth > MAX_DEPTH or function in self.active or self.looks > MAX_LOOKS:
+        if function in self.active:
+            return Seen()
+        if depth > MAX_DEPTH or self.looks > MAX_LOOKS:
+            self.world.cut.add(function.path)
             return Seen()
         self.active.add(function)
         body = Body(self, function, depth)
-        body.read(given)
+        try:
+            body.read(given)
+        except RecursionError:
+            self.world.cut.add(function.path)
         self.active.discard(function)
         if depth == 0 or not self.active:
             self.known[key] = body.seen

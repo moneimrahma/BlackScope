@@ -205,7 +205,10 @@ class Linked:
         modules = {posixpath.dirname(path): facts for path, facts in modules.items()}
         self.world = go_types.World(files, modules)
         for function in self.world.functions:
-            go_types.resolve(self.world, function)
+            try:
+                go_types.resolve(self.world, function)
+            except RecursionError:
+                self.world.cut.add(function.path)
         self.names = {}
         for package in self.world.packages.values():
             for name, entry in package.names.items():
@@ -244,10 +247,16 @@ def trees(known):
                 yield source.path, Code(LANGUAGE, [], None)
                 continue
             body = [Class(node.line, 1, node.name) for node in source.file.types]
-            body += _values(known, source)
-            for function in by_path.get(source.path, ()):
-                body.append(Lower(known, function).function())
             broken = BROKEN if source.file.broken else None
+            try:
+                body += _values(known, source)
+            except RecursionError:
+                known.cut.add(source.path)
+            for function in by_path.get(source.path, ()):
+                try:
+                    body.append(Lower(known, function).function())
+                except RecursionError:
+                    known.cut.add(source.path)
             yield source.path, Code(LANGUAGE, body, broken)
 
 
@@ -527,9 +536,10 @@ class Lower:
             paths.append((test, self.block(body)))
         # A switch is a row of ifs. The default is the last else, wherever it stands.
         rest = next((body for test, body in paths if test is None), [])
-        for test, body in reversed([p for p in paths if p[0] is not None]):
-            branch = Branch(test.line, 1, [test], [body, rest], complete=True)
-            rest = [branch]
+        paths = [p for p in paths if p[0] is not None]
+        if paths:
+            tests, bodies = [test for test, _ in paths], [body for _, body in paths]
+            rest = [Branch(tests[0].line, 1, tests, [*bodies, rest], complete=True)]
         whole = Block(node.line, 1, rest, scoped=True, always=True, leaves=True)
         return self.scoped(node.line, [*first, *before, whole])
 
