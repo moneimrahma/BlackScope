@@ -294,6 +294,29 @@ class Order(unittest.TestCase):
             with self.subTest(expected=expected):
                 self.assertEqual(self.chosen(entry)[0][0], expected)
 
+    def test_old_algorithms_in_protocol_settings_are_removed_not_rewritten(self):
+        setting = "remove-old-protocol-algorithm"
+        cases = (
+            (item("3DES", EXCHANGE, api="ssl.SSLContext.set_ciphers"), setting),
+            (item("RC4", EXCHANGE, language="nginx"), setting),
+            (item("SHA-1", language="openssh", api="KexAlgorithms"), setting),
+            (
+                item("DH", EXCHANGE, language="openssl", parameters={"key_bits": 1024}),
+                setting,
+            ),
+            (
+                item("3DES", EXCHANGE, api="Crypto.Cipher.DES3.new"),
+                "replace-old-cipher",
+            ),
+            (item("SHA-1", api="hashlib.sha1"), "replace-old-hash"),
+        )
+        for entry, expected in cases:
+            with self.subTest(entry=entry):
+                self.assertEqual(self.chosen(entry)[0][0], expected)
+        text = json.dumps(recommend([cases[0][0]])[0])
+        self.assertNotIn("nonce", text)
+        self.assertNotIn("AESGCM", text)
+
     def test_a_purpose_that_cannot_be_is_a_question(self):
         for entry in (item("Ed25519", EXCHANGE), item("X25519", SIGNATURE)):
             self.assertEqual(self.chosen(entry), [("find-out-purpose", 5)])

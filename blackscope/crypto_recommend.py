@@ -86,6 +86,7 @@ SOURCES = {
         RFC + "9155",
     ),
     "rfc-9325": ("RFC 9325, recommendations for TLS. November 2022", RFC + "9325"),
+    "tls-1.3": ("RFC 9846, TLS 1.3. July 2026", RFC + "9846"),
     "rfc-9881": ("RFC 9881, ML-DSA in certificates. Final, October 2025", RFC + "9881"),
     "rfc-9909": (
         "RFC 9909, SLH-DSA in certificates. Final, 2025",
@@ -275,6 +276,58 @@ RULES = {
         },
         "Set the lowest version to TLS 1.2 where this program chooses it.",
     ),
+    "remove-old-protocol-algorithm": Rule(
+        OUTDATED_TODAY,
+        "Remove outdated algorithms from TLS and SSH settings",
+        "A connection may still agree on an algorithm whose weaknesses matter today, without any quantum computer.",
+        "The default list of a current library or server, without the outdated names. In TLS 1.3 all ciphers are AES-GCM, AES-CCM or ChaCha20-Poly1305.",
+        "List which clients still use the outdated names, for example from the server log. Then remove them in a test system.",
+        (
+            "Old partners and devices that know only the outdated algorithm must be updated or will no longer connect.",
+            "Look for the same setting in load balancers and proxies in front of this code.",
+        ),
+        "Connect with a current client and confirm that it works. Offer only the outdated algorithm and confirm that the connection is refused.",
+        (
+            "Do not lower the security level of the library to keep an old client working.",
+            "Do not write a longer list of your own if the default of the library is enough.",
+        ),
+        ("rfc-9325", "rfc-7465", "nist-sp-800-131a", "tls-1.3"),
+        {
+            "python": (
+                "Remove set_ciphers and set_ecdh_curve and use ssl.create_default_context(), or take the outdated names out of the list.",
+                ("python-ssl",),
+            ),
+            "javascript": (
+                "In Node.js, remove the options ciphers, dhparam and ecdhCurve to use the defaults, or take the outdated names out.",
+                ("node-tls",),
+            ),
+            "go": (
+                "Remove CipherSuites and CurvePreferences from tls.Config to use the defaults of Go.",
+                ("go-tls",),
+            ),
+            "java": (
+                "Remove the fixed lists of cipher suites and groups to use the defaults of the JDK, or take the outdated names out.",
+                ("java-names",),
+            ),
+            "nginx": (
+                "Take the outdated names out of ssl_ciphers and ssl_ecdh_curve. Without these settings nginx uses its own defaults.",
+                ("nginx-ssl",),
+            ),
+            "apache": (
+                "Take the outdated names out of SSLCipherSuite and SSLOpenSSLConfCmd.",
+                ("apache-ssl",),
+            ),
+            "openssl": (
+                "Take the outdated names out of CipherString and Groups.",
+                ("openssl-conf",),
+            ),
+            "openssh": (
+                "Take the outdated names out of Ciphers, MACs and KexAlgorithms, or remove the lines to use the defaults of OpenSSH.",
+                ("openssh-config",),
+            ),
+        },
+        "Take the outdated names out of the list, or remove the list to use the default.",
+    ),
     "replace-old-cipher": Rule(
         OUTDATED_TODAY,
         "Replace outdated ciphers",
@@ -310,16 +363,6 @@ RULES = {
             "java": (
                 'Cipher.getInstance("AES/GCM/NoPadding") with a new 12 byte nonce for each message.',
                 ("java-names",),
-            ),
-            "nginx": (
-                "Remove the old names from ssl_ciphers. Without the setting nginx uses its own default.",
-                ("nginx-ssl",),
-            ),
-            "apache": ("Remove the old names from SSLCipherSuite.", ("apache-ssl",)),
-            "openssl": ("Remove the old names from CipherString.", ("openssl-conf",)),
-            "openssh": (
-                "Remove the old names from Ciphers, or remove the line to use the default of OpenSSH.",
-                ("openssh-config",),
             ),
         },
         "Choose AES-256 in GCM mode where this file or program chooses the cipher.",
@@ -363,10 +406,6 @@ RULES = {
             ),
             "go": ("crypto/sha256.", ("go-sha256",)),
             "java": ('MessageDigest.getInstance("SHA-256").', ("java-names",)),
-            "openssh": (
-                "Remove the names with md5 or sha1 from MACs, KexAlgorithms or the algorithm lists, or remove the line to use the default of OpenSSH.",
-                ("openssh-config",),
-            ),
         },
         "Choose SHA-256 where this file or program chooses the hash.",
     ),
@@ -916,15 +955,27 @@ TOKEN = re.compile(r"(?i)jw[tsek]|jose")
 TLS = re.compile(r"(?i)(?<![a-z])(?:ssl|tls|https)")
 
 
+def _protocol(item):
+    """Whether the item belongs to SSH or TLS, or None."""
+    if item["language"] == "openssh" or SSH.search(item["api"]):
+        return "ssh"
+    if item["language"] in ("nginx", "apache", "openssl") or TLS.search(item["api"]):
+        return "tls"
+    return None
+
+
 def _outdated(item):
     """What is weak today. Empty if the item does not show the reason."""
     algorithm, parameters = item["algorithm"], item["parameters"]
+    signs = item["purpose"] in (SIGNATURE, CERTIFICATE)
+    protocol = _protocol(item) and not signs
     if algorithm in VERSIONS:
         return ["replace-old-tls-version"]
     if algorithm in CIPHERS:
-        return ["replace-old-cipher"]
+        return ["remove-old-protocol-algorithm" if protocol else "replace-old-cipher"]
     if algorithm in WEAK_HASHES:
-        signs = item["purpose"] in (SIGNATURE, CERTIFICATE)
+        if protocol:
+            return ["remove-old-protocol-algorithm"]
         return ["replace-old-signature-hash" if signs else "replace-old-hash"]
     found = []
     if parameters.get("signature_hash") in WEAK_HASHES:
@@ -932,7 +983,8 @@ def _outdated(item):
     bits = parameters.get("key_bits")
     short = bits is not None and bits < SMALLEST.get(algorithm, 0)
     if short or CURVE_BITS.get(parameters.get("curve"), 256) < 224:
-        found.append("replace-short-key")
+        choice = protocol and item["purpose"] == EXCHANGE
+        found.append("remove-old-protocol-algorithm" if choice else "replace-short-key")
     return found
 
 
@@ -945,8 +997,7 @@ def _vulnerable(item):
         fits = True
     if purpose == UNKNOWN or not fits:
         return "find-out-purpose"
-    ssh = item["language"] == "openssh" or SSH.search(api)
-    tls = item["language"] in ("nginx", "apache", "openssl") or TLS.search(api)
+    ssh, tls = _protocol(item) == "ssh", _protocol(item) == "tls"
     if purpose == EXCHANGE:
         if ssh:
             return "hybrid-key-exchange-ssh"
