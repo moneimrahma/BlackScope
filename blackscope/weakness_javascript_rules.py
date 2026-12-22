@@ -660,7 +660,7 @@ SINKS = {
     ),
     # Code and templates
     "eval": code("eval"),
-    "Function": code("Function"),
+    "Function": code("Function", "*"),
     "vm.runInNewContext": code("vm.runInNewContext"),
     "vm.runInThisContext": code("vm.runInThisContext"),
     "vm.runInContext": code("vm.runInContext"),
@@ -845,13 +845,13 @@ IS_TEXT = Clean(frozenset((TEXT,)))
 SAFE = Clean()
 CLEANERS = {
     **{
-        f"{library}.{name}": Clean(frozenset((weakness_units.WORKED_OUT,)))
+        f"{library}.{name}": Clean(frozenset((weakness_units.WORKED_OUT, TEXT)))
         for library in ("path", "path.posix", "path.win32", "path/posix", "path/win32")
         for name in ("join", "resolve", "normalize")
     },
     **each(
         ("fs.realpathSync", "fs.realpath", "fs/promises.realpath"),
-        Clean(frozenset((weakness_units.WORKED_OUT,))),
+        Clean(frozenset((weakness_units.WORKED_OUT, TEXT))),
     ),
     **each(
         (
