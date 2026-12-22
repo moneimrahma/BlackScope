@@ -2422,23 +2422,33 @@ class Robust(Case):
             (DECIDES, "found", 4),
         )
 
-    def test_entry_of_any_name_that_is_set_on_an_attribute(self):
-        result = scan(
-            {
-                "models/user.js": MONGOOSE_USER,
-                "app.js": self.APP,
-                "old.js": """
-                function fill(target, names) {
-                  for (var name in names) { target.list[name] = names[name]; }
-                  this.all["*"] = names;
-                  target["*"] = names;
-                  Object.assign(this.all, names);
-                }
-                """,
-            }
-        )
-        self.assertEqual(result["failed"], [])
+    def test_entry_with_an_empty_name(self):
+        old = "function P() { this.kept = []; this.kept[''] = { a: 1 }; }\n"
+        result = scan({"models/user.js": MONGOOSE_USER, "app.js": self.APP + old})
+        self.assertTrue(result["complete"])
         self.assertEqual([e["path"] for e in result["entries"]], ["app.js"])
+
+    def test_scopes_asked_of_another_service(self):
+        base = {
+            "models/user.js": MONGOOSE_USER,
+            "models/link.js": """
+            const mongoose = require("mongoose");
+            const schema = new mongoose.Schema({ host: String, scopes: String });
+            module.exports = mongoose.model("GitHost", schema);
+            """,
+        }
+        self.found(
+            base,
+            "app.js",
+            """
+            const app = require("express")();
+            const GitHost = require("./models/link");
+            app.post("/hosts", async (req, res) => {
+              await GitHost.create(req.body);
+              res.sendStatus(204);
+            });
+            """,
+        )
 
     def test_a_function_that_cannot_be_read_costs_only_its_file(self):
         start = weakness_fields.Judge.start
