@@ -1499,7 +1499,24 @@ class Hostile(Case):
     def test_names_of_the_reader_cannot_be_used(self):
         self.nothing('class A { void a() { $.typed("MD5"); $typed("MD5"); $(); } }')
 
+    def test_a_strange_method_loses_no_other_use(self):
+        for code, problem in (
+            ("void f() { AlgorithmParameterSpec.setKeySize(1); }", None),
+            ("int g() { int g() { return 2; } return 1; }", "broken-syntax"),
+            ("Signature g() { B g(", "broken-syntax"),
+        ):
+            entries, _, found = scan(
+                "import java.security.*; import java.security.spec.*; class W { void w()"
+                ' throws Exception { MessageDigest.getInstance("MD5"); } } class A { '
+                + code
+                + " }"
+            )
+            names = [entry["algorithm"] for entry in entries]
+            self.assertEqual((names, found), (["MD5"], problem), code)
+
     def test_work_grows_with_the_file_only(self):
+        fields = " ".join(f"int a{n};" for n in range(3000))
+        getters = " ".join(f"int g{n}() {{ return b; }}" for n in range(1000))
         for start, repeated in (
             (HEAD, "("),
             (HEAD, "a<"),
@@ -1516,6 +1533,11 @@ class Hostile(Case):
             ("", "class A { "),
             ("class A { ", "void m(int a) { m(1); } "),
             ('enum A { A("MD5")', ', B("MD5")'),
+            ("class B { ", "new A(1); } class A { } class B { "),
+            (f"class A {{ {fields} }} class B implements A", ", A"),
+            (f"enum A {{ {getters} A() {{ ", "x = y; "),
+            (f"enum A {{ {'a, ' * 9000}; A() {{ ", "x = y; "),
+            (f"enum A {{ {'a(1), ' * 9000}; int b; A(int c) {{ b = c; }} ", getters),
         ):
             started = time.process_time()
             scan(start + repeated * (100_000 // len(repeated)))
