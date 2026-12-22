@@ -92,8 +92,11 @@ class _Lines:
 
     def value(self, name):
         """The next place where the name is a value."""
+        if self.missing >= 20:
+            return self.number
         found = self.text.find(f'"{name}"', self.position)
         if found < 0:
+            self.missing += 1
             return self.number
         self.position = found + len(name)
         return self.at(found)
