@@ -11,7 +11,8 @@ entries. An entry says where something sits in the value and where it comes from
     exact   False if the entry is only part of a text or passed through something
     lead    the fixed text in front of it. "\0" stands for text that is not known
     clean   rules for which it is safe, and tests whose meaning is decided later:
-            ("test", unit, call, argument, result) and ("done", unit, call, argument)
+            ("test", unit, call, argument, result) and ("done", unit, call, argument).
+            ("not", key): the entry of this name was replaced
 """
 
 from dataclasses import dataclass, field
@@ -93,10 +94,16 @@ def read(value, key):
     """The part of a value behind .key or [key]."""
     found = set()
     for at, base, path, exact, lead, clean in value:
+        if not at and any(label[0] == "not" for label in clean):
+            if ("not", key) in clean:
+                continue
+            clean = frozenset(label for label in clean if label[0] != "not")
         if at:
             if EVERY in (at[0], key) or at[0] == key:
                 found.add((at[1:], base, path, exact, lead, clean))
-        elif base[0] in ("const", "pattern") and not (base[0] == "pattern" and not path):
+        elif base[0] in ("const", "pattern") and not (
+            base[0] == "pattern" and not path
+        ):
             continue
         elif exact and len(path) < MAX_PATH:
             found.add((at, base, (*path, key), exact, lead, clean))
@@ -108,6 +115,12 @@ def read(value, key):
 def put(value, key, item):
     """A value with item at key, instead of what was there."""
     kept = {e for e in value if not (e[0] and e[0][0] == key and key != EVERY)}
+    if key != EVERY:
+        # What is not known in detail does not have the old item any more.
+        kept = {
+            e if e[0] or e[1][0] in WRITTEN else (*e[:5], e[5] | {("not", key)})
+            for e in kept
+        }
     placed = {((key, *e[0])[:MAX_PATH], *e[1:]) for e in item}
     return union(kept, placed)
 
@@ -174,6 +187,8 @@ class Site:
     named: dict
     aims: tuple = ()
     kind: str = "call"  # or "set" for a property, and "tag" for a template
+    before: frozenset | None = None  # the object before the dot
+    name: str | None = None  # the method behind it
 
 
 @dataclass(slots=True)
@@ -301,7 +316,7 @@ class Body:
                 return NOTHING
             for one in own:
                 found = one[5] if found is None else found & one[5]
-        return found or NOTHING
+        return frozenset(label for label in found or () if label[0] != "not")
 
     def hoist(self, body):
         """Functions are known in the whole body, also before their place."""
@@ -589,10 +604,12 @@ class Body:
         if found is None or self.env is None:
             return
         name, path = found
-        value = self.look(name)
         if path and path[-1] in HOSTS:
             # url.hostname was tested, so the address as a whole is known.
-            self.label(node.base, labels - {"*"} | (HOSTED if "*" in labels else labels), depth)
+            self.label(
+                node.base, labels - {"*"} | (HOSTED if "*" in labels else labels), depth
+            )
+        value = self.look(name)
         if path:
             inner = value
             for part in path:
@@ -1043,7 +1060,8 @@ class Body:
         for name, item in node.named.items():
             named[name] = self.value(item)
         aims = node.targets if isinstance(node, Aimed) else ()
-        result = self.site(node, func, args, named, aims)
+        before = self.value(node.func.base) if isinstance(node.func, Attr) else None
+        result = self.site(node, func, args, named, aims, before=before)
         if isinstance(node.func, Attr) and node.func.name in FILLS:
             values = [v for v, _ in args] + [*named.values()]
             if node.func.name in ("extend", "update"):
@@ -1054,7 +1072,9 @@ class Body:
                 self.fill(node.func.base, (EVERY,), value, base)
         return result
 
-    def site(self, node, func, args, named, aims=(), kind="call", name=None):
+    def site(
+        self, node, func, args, named, aims=(), kind="call", name=None, before=None
+    ):
         """Note a call and return its result. The same call is noted once."""
         unit = self.unit
         number = self.sites.get((id(node), name) if kind == "set" else id(node))
@@ -1068,10 +1088,15 @@ class Body:
             key = (id(node), name) if kind == "set" else id(node)
             self.sites[key] = number
             line, column = node.line or unit.line, node.column or 1
-            unit.sites.append(Site(line, column, func, args, named, aims, kind))
+            method = node.func.name if before is not None else None
+            unit.sites.append(
+                Site(line, column, func, args, named, aims, kind, before, method)
+            )
         else:
             known, unit.again = unit.sites[number], True
             known.func = union(known.func, func)
+            if before is not None:
+                known.before = union(known.before or NOTHING, before)
             for index, (value, _) in enumerate(args[: len(known.args)]):
                 known.args[index] = (
                     union(known.args[index][0], value),

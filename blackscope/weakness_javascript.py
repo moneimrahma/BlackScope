@@ -33,7 +33,9 @@ PAGE_FILE = re.compile(
 )
 OLD_PAGE = re.compile(rf"(?:^|.*/)pages/(?!api/).*{CODE}")
 MIDDLEWARE = re.compile(rf"(?:.*/)?(?:middleware|proxy){CODE}")
-SVELTE = re.compile(r"(?:.*/)?(?:\+(?:page|layout)\.server|\+server|hooks\.server)\.[jt]s")
+SVELTE = re.compile(
+    r"(?:.*/)?(?:\+(?:page|layout)\.server|\+server|hooks\.server)\.[jt]s"
+)
 REMIX = re.compile(rf"(?:.*/)?(?:routes/.*|root|route){CODE}")
 NEST = {
     "@nestjs/common.Body": BODY,
@@ -127,7 +129,12 @@ def _marked(flow, unit, number, marks):
                 for item in flow.solve(module, value)
                 if item[1][0] == "name"
             }
-            if pipes & {"ParseIntPipe", "ParseUUIDPipe", "ParseBoolPipe", "ParseFloatPipe"}:
+            if pipes & {
+                "ParseIntPipe",
+                "ParseUUIDPipe",
+                "ParseBoolPipe",
+                "ParseFloatPipe",
+            }:
                 continue
             for item in flow.solve(module, site.func):
                 name = item[1][1] if item[1][0] == "name" else None
@@ -303,7 +310,9 @@ def stricter(flow, unit, site, receiver, args, named):
     value = of_schema(flow, unit, site)
     if not value:
         return None
-    return {(a, b, p, x, lead, c | ALWAYS): t for (a, b, p, x, lead, c), t in value.items()}
+    return {
+        (a, b, p, x, lead, c | ALWAYS): t for (a, b, p, x, lead, c), t in value.items()
+    }
 
 
 PATTERN_ENDS = re.compile(r"/\^[^|]*\$/[a-z]*|/\^\((?:[^()]|\([^()]*\))*\)\$/[a-z]*")
@@ -359,7 +368,9 @@ def parsed(wrap=None, number=0):
 
     def give(flow, unit, site, receiver, args, named):
         if number:
-            value = {i: t for i, t in args[0][0].items() if i[1] == SCHEMA} if args else {}
+            value = (
+                {i: t for i, t in args[0][0].items() if i[1] == SCHEMA} if args else {}
+            )
         else:
             value = of_schema(flow, unit, site)
         if not value or len(args) <= number:
@@ -386,8 +397,21 @@ def fitted(given, schema, wrap=None):
 
 def _schemas():
     found = {}
-    for library in ("zod", "zod.z", "zod/v4", "zod/v4.z", "zod/v3.z", "yup", "joi", "valibot",
-                    "superstruct", "@hapi/joi", "@hono/zod-openapi.z", "zod/mini", "celebrate.Joi"):
+    for library in (
+        "zod",
+        "zod.z",
+        "zod/v4",
+        "zod/v4.z",
+        "zod/v3.z",
+        "yup",
+        "joi",
+        "valibot",
+        "superstruct",
+        "@hapi/joi",
+        "@hono/zod-openapi.z",
+        "zod/mini",
+        "celebrate.Joi",
+    ):
         for name in PLAIN:
             found[f"{library}.{name}"] = labelled(ALWAYS)
             found[f"{library}.coerce.{name}"] = labelled(ALWAYS)
@@ -425,7 +449,9 @@ def piped(flow, unit, site, receiver, args, named):
             if item[1] == SCHEMA:
                 found[item] = trail
                 labels |= item[5] if not item[0] else NOTHING
-    return {(a, b, p, x, lead, c | labels): t for (a, b, p, x, lead, c), t in found.items()}
+    return {
+        (a, b, p, x, lead, c | labels): t for (a, b, p, x, lead, c), t in found.items()
+    }
 
 
 SPECIAL = {
@@ -542,7 +568,9 @@ def matched(flow, unit, site, argument, holds, depth):
     """/^[a-z]+$/.test(x)"""
     if argument != 0 or not holds:
         return NOTHING
-    texts = [e[1][1] for e in flow.solve(unit, site.func, depth + 1) if e[1][0] == "pattern"]
+    texts = [
+        e[1][1] for e in flow.solve(unit, site.func, depth + 1) if e[1][0] == "pattern"
+    ]
     return EVERYTHING if texts and all(map(strict_pattern, texts)) else NOTHING
 
 
@@ -578,7 +606,11 @@ def replaced(flow, unit, site, receiver, args, named):
         if listed and "g" in patterns[0].rpartition("/")[2]:
             if not DANGER.search(listed[1].replace("\\-", "")) and "." not in listed[1]:
                 labels = EVERYTHING
-            elif "/" not in listed[1] and "\\S" not in listed[1] and "\\W" not in listed[1]:
+            elif (
+                "/" not in listed[1]
+                and "\\S" not in listed[1]
+                and "\\W" not in listed[1]
+            ):
                 labels = frozenset(("path-traversal", "xss"))
         elif "<" in str(patterns[0]) and "&lt;" in texts[0]:
             labels = frozenset(("xss",))

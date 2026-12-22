@@ -345,8 +345,7 @@ class Flow:
     def based(self, unit, base, depth):
         kind = base[0]
         if kind == "call":
-            owner = self.units[base[1]]
-            if owner is not unit:
+            if base[1] != self.unit:
                 self.use("call", base[1], base[2])
             return self.results.get((base[1], base[2]), {})
         if kind == "var":
@@ -405,9 +404,8 @@ class Flow:
         """Look up names, and fields of objects of the project."""
         at, base, path, exact, lead, clean = item
         if base[0] == "name":
-            for base2, path2, at2 in self.name(unit, base[1], path, depth):
-                key = (*at, *at2), base2, path2, exact, lead, clean
-                yield key
+            for inner in self.name(unit, base[1], path, depth):
+                yield from self.compose((at, None, (), exact, lead, clean), inner)
             return
         if base[0] == "module" and exact:
             names = [*takewhile(str.isidentifier, path)]
@@ -417,10 +415,8 @@ class Flow:
                 full = self.named(rules, target.name, path[len(names) :])
                 yield at, self.source(rules, full, unit), (), exact, lead, clean
             elif target is not None and target.name:
-                for base2, path2, at2 in self.own(
-                    target, path[len(names) :], False, depth
-                ):
-                    yield (*at, *at2), base2, path2, exact, lead, clean
+                for inner in self.own(target, path[len(names) :], False, depth):
+                    yield from self.compose((at, None, (), exact, lead, clean), inner)
             else:
                 yield item
             return
@@ -432,16 +428,18 @@ class Flow:
                 for inner in [*some]:
                     outer = at, None, path[1:], exact, lead, clean
                     for found in self.compose(outer, inner):
-                        if found[1][0] != "new" or not found[2]:
+                        if found[1][0] not in ("new", "name") or not found[2]:
                             yield found
+                        elif depth < MAX_DEPTH:
+                            yield from self.normal(unit, found, depth + 4)
         yield item
 
     def name(self, unit, name, path, depth):
-        """What a written name with a path is: (base, path, place in the value)."""
+        """The entries that a written name with a path stands for."""
         rules = self.language(unit)
         if name.startswith("library:"):
             full = self.named(rules, name[8:], path)
-            yield self.source(rules, full, unit), (), ()
+            yield entry(self.source(rules, full, unit))
             return
         whole = [name]
         for key in path:
@@ -454,10 +452,10 @@ class Flow:
         target = self.project.resolve(unit.id[0], text.removesuffix("()"))
         if target is None:
             full = self.named(rules, name, path)
-            yield self.source(rules, full, unit), (), ()
+            yield entry(self.source(rules, full, unit))
         elif target.path is None:
             full = self.named(rules, target.name + "()" * called, rest)
-            yield self.source(rules, full, unit), (), ()
+            yield entry(self.source(rules, full, unit))
         else:
             yield from self.own(target, rest, called, depth)
 
@@ -469,12 +467,12 @@ class Flow:
         first, _, inner = target.name.partition(".")
         path = (*(inner.split(".") if inner else ()), *rest)
         if target.name in facts.names and not rest and "." in target.name:
-            yield ("unit", (target.path, facts.names[target.name])), (), ()
+            yield entry(("unit", (target.path, facts.names[target.name])))
         elif first in facts.classes:
             kind = "new" if called else "class"
-            yield (kind, target.path, first), path, ()
+            yield entry((kind, target.path, first), path)
         elif first in facts.names and first not in facts.units[0].vars:
-            yield ("unit", (target.path, facts.names[first])), path, ()
+            yield entry(("unit", (target.path, facts.names[first])), path)
         elif first in facts.units[0].vars and depth < MAX_DEPTH:
             self.use("var", (target.path, 0), first)
             module = facts.units[0]
@@ -485,11 +483,12 @@ class Flow:
                         yield self.read_name(module, found)
 
     def read_name(self, unit, item):
-        at, base, path, *_ = item
+        at, base, path, exact, lead, clean = item
         if base[0] == "name" and path:
             rules = self.language(unit)
-            return self.source(rules, self.named(rules, base[1], path), unit), (), at
-        return base, path, at
+            base = self.source(rules, self.named(rules, base[1], path), unit)
+            return at, base, (), exact, lead, clean
+        return item
 
     @staticmethod
     def named(rules, name, path):
@@ -515,7 +514,7 @@ class Flow:
             return clean
         found = set()
         for label in clean:
-            if isinstance(label, str):
+            if isinstance(label, str) or label[0] == "not":
                 found.add(label)
             elif label in self.tests:
                 found |= self.tests[label]
@@ -622,6 +621,8 @@ class Flow:
                 found[base] = None
             elif base[0] == "pattern" and path:
                 found["name", "~pattern." + path[-1]] = before
+        if not found and site.name:
+            found["name", "?." + site.name] = None
         known = [t for t in found if t[0] != "name" or not t[1].startswith("?")]
         if known:
             found = {t: found[t] for t in known}
@@ -885,6 +886,8 @@ class Flow:
     @staticmethod
     def object(site):
         """The value before the dot of a call."""
+        if site.before is not None:
+            return site.before
         return frozenset(
             (at, base, path[:-1], exact, lead, clean)
             for at, base, path, exact, lead, clean in site.func
@@ -946,7 +949,8 @@ class Flow:
         def written(key):
             if isinstance(key, str) and key[0].isdigit():
                 value = {
-                    ((), *i[1:]): t for i, t in self.argument(sink, key, args, named).items()
+                    ((), *i[1:]): t
+                    for i, t in self.argument(sink, key, args, named).items()
                 }
             elif isinstance(key, int):
                 value = args[key][0] if key < len(args) else {}

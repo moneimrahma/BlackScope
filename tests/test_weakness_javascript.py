@@ -19,7 +19,9 @@ class Flow(unittest.TestCase):
 
     def handler(self, body, *expected, head="", path="app.js"):
         """The body of one Express route. Lines count from its first line."""
-        text = f"{EXPRESS}{head}\napp.post('/x/:id', async (req, res) => {{\n{body}\n}})\n"
+        text = (
+            f"{EXPRESS}{head}\napp.post('/x/:id', async (req, res) => {{\n{body}\n}})\n"
+        )
         first = text[: text.index(body)].count("\n")
         self.check({path: text}, *((rule, path, first + n) for rule, n in expected))
 

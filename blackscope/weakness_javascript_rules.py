@@ -66,9 +66,7 @@ def operators(api, *args):
 
 
 def path(api, *args, **more):
-    return (
-        Sink("path-traversal", args or (0,), PATH, api, kinds=SERVER, **more),
-    )
+    return (Sink("path-traversal", args or (0,), PATH, api, kinds=SERVER, **more),)
 
 
 def fetched(api, *args):
@@ -93,7 +91,17 @@ def shell(api, *args):
     return (Sink("command-injection", args or (0,), SHELL, api),)
 
 
-SHELLS = ("sh", "bash", "zsh", "cmd", "cmd.exe", "powershell", "pwsh", "/bin/sh", "/bin/bash")
+SHELLS = (
+    "sh",
+    "bash",
+    "zsh",
+    "cmd",
+    "cmd.exe",
+    "powershell",
+    "pwsh",
+    "/bin/sh",
+    "/bin/bash",
+)
 
 
 def spawned(api):
@@ -117,7 +125,18 @@ def methods(start, names, make):
 
 
 HTTP = ("get", "post", "put", "patch", "delete", "head", "options", "request", "del")
-ROUTED = ("get", "post", "put", "patch", "delete", "all", "use", "head", "options", "del")
+ROUTED = (
+    "get",
+    "post",
+    "put",
+    "patch",
+    "delete",
+    "all",
+    "use",
+    "head",
+    "options",
+    "del",
+)
 
 # What a request holds
 
@@ -433,7 +452,15 @@ RAW = (
     "whereRaw andWhereRaw orWhereRaw havingRaw andHavingRaw orHavingRaw orderByRaw "
     "groupByRaw joinRaw fromRaw columnRaw"
 ).split()
-TYPES = ("text/html", "text/html; charset=utf-8", "text/html;charset=utf-8", "text/html; charset=UTF-8", "text/html;charset=UTF-8", "application/xhtml+xml", "image/svg+xml")
+TYPES = (
+    "text/html",
+    "text/html; charset=utf-8",
+    "text/html;charset=utf-8",
+    "text/html; charset=UTF-8",
+    "text/html;charset=UTF-8",
+    "application/xhtml+xml",
+    "image/svg+xml",
+)
 TYPE_KEYS = ("content-type", "Content-Type", "Content-type")
 
 
@@ -451,13 +478,31 @@ SINKS = {
         for kind, api, names in (
             ("pgdb", "pg", ("query",)),
             ("mysqldb", "mysql", ("query", "execute")),
-            ("sqlitedb", "sqlite", ("run", "get", "all", "each", "exec", "prepare", "query")),
+            (
+                "sqlitedb",
+                "sqlite",
+                ("run", "get", "all", "each", "exec", "prepare", "query"),
+            ),
             ("libsql", "libsql", ("execute", "executeMultiple")),
             ("mssqldb", "mssql", ("query", "batch")),
             ("mssqlpool", "mssql", ("query", "batch")),
             ("cassandra", "cassandra", ("execute",)),
             ("clickhouse", "clickhouse", ("query", "exec", "command")),
-            ("pgpromise", "pg-promise", ("query", "any", "one", "none", "many", "oneOrNone", "manyOrNone", "result", "multi")),
+            (
+                "pgpromise",
+                "pg-promise",
+                (
+                    "query",
+                    "any",
+                    "one",
+                    "none",
+                    "many",
+                    "oneOrNone",
+                    "manyOrNone",
+                    "result",
+                    "multi",
+                ),
+            ),
             ("sequelizedb", "sequelize", ("query",)),
             ("typeormdb", "typeorm", ("query",)),
         )
@@ -577,12 +622,25 @@ SINKS = {
     "superagent": fetched("superagent", 1),
     **{
         f"{library}.{name}": fetched(f"{library}.{name}", 0, "0.url", "0.uri")
-        for library in ("axios", "got", "ky", "needle", "request", "superagent", "request-promise")
+        for library in (
+            "axios",
+            "got",
+            "ky",
+            "needle",
+            "request",
+            "superagent",
+            "request-promise",
+        )
         for name in (*HTTP, "stream")
     },
     **{
         f"{library}.{name}": fetched(f"{library}.{name}", 0, "0.host", "0.hostname")
-        for library in ("http", "https", "follow-redirects.http", "follow-redirects.https")
+        for library in (
+            "http",
+            "https",
+            "follow-redirects.http",
+            "follow-redirects.https",
+        )
         for name in ("get", "request")
     },
     "*.goto": fetched("page.goto", 0),
@@ -685,13 +743,36 @@ CLEANERS = {
         (
             *("Number", "parseInt", "parseFloat", "BigInt", "Boolean", "Date"),
             *("Number.parseInt", "Number.parseFloat", "isNaN", "Math.floor"),
-            *("Math.round", "Math.min", "Math.max", "Math.abs", "Math.ceil", "Math.trunc"),
-            *("typeof", "crypto.randomUUID", "mongoose.Types.ObjectId", "mongodb.ObjectId"),
+            *(
+                "Math.round",
+                "Math.min",
+                "Math.max",
+                "Math.abs",
+                "Math.ceil",
+                "Math.trunc",
+            ),
+            *(
+                "typeof",
+                "crypto.randomUUID",
+                "mongoose.Types.ObjectId",
+                "mongodb.ObjectId",
+            ),
             *("mongoose.Types.ObjectId.createFromHexString", "Date.parse"),
             *("bcrypt.hash", "bcrypt.hashSync", "bcryptjs.hash", "bcryptjs.hashSync"),
             *("bcrypt.compare", "bcryptjs.compare", "argon2.hash", "argon2.verify"),
-            *("slugify", "@sindresorhus/slugify", "jsonwebtoken.verify", "jose.jwtVerify"),
-            *("*.digest", "*.getTime", "*.toISOString", "*.toFixed", "*.toLocaleDateString"),
+            *(
+                "slugify",
+                "@sindresorhus/slugify",
+                "jsonwebtoken.verify",
+                "jose.jwtVerify",
+            ),
+            *(
+                "*.digest",
+                "*.getTime",
+                "*.toISOString",
+                "*.toFixed",
+                "*.toLocaleDateString",
+            ),
         ),
         SAFE,
     ),
@@ -710,13 +791,23 @@ CLEANERS = {
     "shescape.quote": QUOTED,
     **each(
         (
-            *("dompurify.sanitize", "isomorphic-dompurify.sanitize", "DOMPurify.sanitize"),
+            *(
+                "dompurify.sanitize",
+                "isomorphic-dompurify.sanitize",
+                "DOMPurify.sanitize",
+            ),
             *("sanitize-html", "xss", "xss.filterXSS", "escape-html", "he.encode"),
             *("he.escape", "html-entities.encode", "lodash.escape", "lodash/escape"),
             *("validator.escape", "underscore.escape", "ejs.escapeXML"),
             *("handlebars.escapeExpression", "handlebars.Utils.escapeExpression"),
-            *("react-dom/server.renderToString", "react-dom/server.renderToStaticMarkup"),
-            *("react-dom/server.renderToPipeableStream", "react-dom/server.renderToReadableStream"),
+            *(
+                "react-dom/server.renderToString",
+                "react-dom/server.renderToStaticMarkup",
+            ),
+            *(
+                "react-dom/server.renderToPipeableStream",
+                "react-dom/server.renderToReadableStream",
+            ),
             *("serialize-javascript", "devalue", "jsesc", "lodash.escapeRegExp"),
         ),
         ESCAPED,
@@ -724,9 +815,19 @@ CLEANERS = {
     **each(
         (
             *("mysql.escape", "mysql2.escape", "mysqldb.escape", "sqlstring.escape"),
-            *("mysql.escapeId", "mysql2.escapeId", "mysqldb.escapeId", "pg.escapeLiteral"),
+            *(
+                "mysql.escapeId",
+                "mysql2.escapeId",
+                "mysqldb.escapeId",
+                "pg.escapeLiteral",
+            ),
             *("pg.escapeIdentifier", "pgdb.escapeLiteral", "pgdb.escapeIdentifier"),
-            *("sequelizedb.escape", "pg-format", "pg-format.literal", "pg-format.ident"),
+            *(
+                "sequelizedb.escape",
+                "pg-format",
+                "pg-format.literal",
+                "pg-format.ident",
+            ),
             *("mongo-sanitize", "express-mongo-sanitize.sanitize", "sqlstring.format"),
             *("mysql.format", "mysql2.format"),
         ),
@@ -738,7 +839,11 @@ GUARDS = {
     **each(
         (
             *("Number.isInteger", "Number.isSafeInteger", "Number.isFinite"),
-            *("uuid.validate", "mongoose.Types.ObjectId.isValid", "mongodb.ObjectId.isValid"),
+            *(
+                "uuid.validate",
+                "mongoose.Types.ObjectId.isValid",
+                "mongodb.ObjectId.isValid",
+            ),
             *("mongoose.isValidObjectId", "validator.isUUID", "validator.isInt"),
             *("validator.isNumeric", "validator.isAlphanumeric", "validator.isAlpha"),
             *("validator.isMongoId", "validator.isIn", "validator.isHexadecimal"),
@@ -752,23 +857,77 @@ GUARDS = {
 # Calls whose result says something about the input, but does not hold it
 DROPS = frozenset(
     (
-        *("*.length", "*.includes", "*.indexOf", "*.startsWith", "*.endsWith", "*.test"),
-        *("*.has", "*.some", "*.every", "*.localeCompare", "*.hasOwnProperty", "*.size"),
+        *(
+            "*.length",
+            "*.includes",
+            "*.indexOf",
+            "*.startsWith",
+            "*.endsWith",
+            "*.test",
+        ),
+        *(
+            "*.has",
+            "*.some",
+            "*.every",
+            "*.localeCompare",
+            "*.hasOwnProperty",
+            "*.size",
+        ),
         *("*.findIndex", "*.lastIndexOf", "*.charCodeAt", "*.search", "*.equals"),
-        *("Array.isArray", "Object.hasOwn", "console.*", "*.emit", "*.status", "*.next"),
+        *(
+            "Array.isArray",
+            "Object.hasOwn",
+            "console.*",
+            "*.emit",
+            "*.status",
+            "*.next",
+        ),
         *("*.findUnique", "*.findFirst", "*.findMany", "*.findOne", "*.findById"),
         *("*.findUniqueOrThrow", "*.findFirstOrThrow", "*.create", "*.createMany"),
         *("*.update", "*.updateMany", "*.upsert", "*.delete", "*.deleteMany", "*.save"),
-        *("*.findByPk", "*.findAll", "*.findOneBy", "*.findOneAndUpdate", "*.updateOne"),
-        *("*.findByIdAndUpdate", "*.deleteOne", "*.insertOne", "*.insertMany", "*.count"),
-        *("*.aggregate", "*.groupBy", "*.$transaction", "*.query", "*.execute", "*.fetch"),
+        *(
+            "*.findByPk",
+            "*.findAll",
+            "*.findOneBy",
+            "*.findOneAndUpdate",
+            "*.updateOne",
+        ),
+        *(
+            "*.findByIdAndUpdate",
+            "*.deleteOne",
+            "*.insertOne",
+            "*.insertMany",
+            "*.count",
+        ),
+        *(
+            "*.aggregate",
+            "*.groupBy",
+            "*.$transaction",
+            "*.query",
+            "*.execute",
+            "*.fetch",
+        ),
         *("fetch", "axios", "axios.get", "axios.post", "axios.request", "axios.put"),
         *("got", "got.get", "got.post", "node-fetch", "fs.readFile", "fs.readFileSync"),
         *("fs/promises.readFile", "fs.existsSync", "fs.statSync", "*.verify", "*.sign"),
         *("jsonwebtoken.sign", "stripe.webhooks.constructEvent", "*.constructEvent"),
         *("*.isValid", "*.exec", "*.redirect", "*.json", "Response.json"),
-        *("next/server.NextResponse.json", "*.log", "*.info", "*.warn", "*.error", "*.debug"),
-        *("Response", "next/server.NextResponse", "Error", "TypeError", "*.rpc", "*.send"),
+        *(
+            "next/server.NextResponse.json",
+            "*.log",
+            "*.info",
+            "*.warn",
+            "*.error",
+            "*.debug",
+        ),
+        *(
+            "Response",
+            "next/server.NextResponse",
+            "Error",
+            "TypeError",
+            "*.rpc",
+            "*.send",
+        ),
         *("*.sendMail", "*.getServerSession", "*.auth", "*.getUser", "*.getSession"),
     )
 ) - {"*.json", "*.exec"}
