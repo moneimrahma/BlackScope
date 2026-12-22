@@ -21,7 +21,7 @@ def project(report, rule):
     }
 
 
-def interpret(report, rule, *, consent, current):
+def interpret(report, rule, *, consent, current, delivery):
     require(consent is True, "Explicit private local inference consent required")
     request = project(report, rule)
     item = next(item for item in report["findings"] if item["rule"] == rule)
@@ -39,7 +39,7 @@ def interpret(report, rule, *, consent, current):
         "tokens": None,
     }
     try:
-        content, tokens = local_chat.complete(request, current)
+        content, tokens = local_chat.complete(request, current, delivery)
         answer = decode(content.encode())
         exact(answer, ("rule", "choice"))
         choice = answer["choice"]
@@ -47,9 +47,10 @@ def interpret(report, rule, *, consent, current):
     except local_chat.AuthorizationChanged:
         raise
     except (Denied, OSError, ValueError, RuntimeError, OverflowError):
-        return result
+        return result | {"sent": delivery.sent}
     return result | {
         "status": "local selection (unverified)",
         "advice": options[choice],
         "tokens": tokens,
+        "sent": delivery.sent,
     }

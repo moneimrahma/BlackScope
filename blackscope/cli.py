@@ -16,6 +16,7 @@ from . import (
     doctor,
     errors,
     findings_cli,
+    local_chat,
     recovery,
     retention,
     status,
@@ -126,20 +127,26 @@ def run_explain(args):
             "Authorization changed during explanation",
         )
 
-    if args.provider == "local":
-        from .interpretation import interpret
+    delivery = local_chat.Delivery()
+    with delivery.told():
+        if args.provider == "local":
+            from .interpretation import interpret
 
-        if args.response is not None:
-            raise Denied("Response files require manual exchange")
-        advice = interpret(
-            result, args.rule, consent=args.confirm_local, current=current
-        )
-    else:
-        if args.confirm_local:
-            raise Denied("Local consent requires the local provider")
-        advice = explain(result, args.rule, args.response)
-    output = encode(advice).decode()
-    current()
+            if args.response is not None:
+                raise Denied("Response files require manual exchange")
+            advice = interpret(
+                result,
+                args.rule,
+                consent=args.confirm_local,
+                current=current,
+                delivery=delivery,
+            )
+        else:
+            if args.confirm_local:
+                raise Denied("Local consent requires the local provider")
+            advice = explain(result, args.rule, args.response)
+        output = encode(advice).decode()
+        current()
     console.result(output)
 
 
