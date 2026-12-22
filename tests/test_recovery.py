@@ -213,6 +213,9 @@ class Killed(Store):
         for key in self.each_kill(self.reported, "revoke", ID):
             files = self.files(key)
             complete = any(b'"revoked"' in data for data in files.values())
+            if complete:
+                self.call("review", key, code=2)
+                self.call("report", key, code=2)
             view = self.settle(key)
             if complete:
                 self.assertEqual(view["permission"]["state"], "withdrawn")
@@ -380,6 +383,7 @@ class Refusals(Store):
         self.call("recover", key, "--confirm", code, code=2)
         self.assertTrue((folder / "evidence.json").exists())
         self.assertIn("evidence.json", self.call("recover", key))
+        self.call("status", "CANARY", code=2)
 
     def test_signal_after_second_write_keeps_the_pair(self):
         key = self.call("init", "--demo")

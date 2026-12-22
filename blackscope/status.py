@@ -141,6 +141,7 @@ def _next(record, context, result):
 
 def describe(key, at=None):
     """Never raises for a damaged record. A missing one raises FileNotFoundError."""
+    require(re.fullmatch("[0-9a-f]{32}", key), "Invalid assessment ID")
     at = now() if at is None else at
     record = _blank(key)
     try:

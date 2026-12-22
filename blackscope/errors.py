@@ -15,6 +15,7 @@ from .recovery import BUSY, FILES
 from .storage import LIMIT, regular, store
 
 GENERIC = "Invalid or incomplete record"
+MISSING = object()
 
 STATUS = "blackscope status"
 DOCTOR = "blackscope doctor"
@@ -277,6 +278,10 @@ REASONS = {
         DOCTOR,
     ),
     "Lab shutdown failed": ("The fictional application did not stop cleanly.", DOCTOR),
+    "Withdrawal was started but not finished": (
+        "Someone tried to withdraw permission and the command was interrupted. The record is blocked until that is settled.",
+        "blackscope recover {id}",
+    ),
     BUSY: (
         "Records are changed by one command at a time.",
         "Wait for the other command to finish, then repeat this one.",
@@ -509,36 +514,53 @@ def _record_problem(args, record):
     return None
 
 
+def _find_problem(args):
+    """Look at each record the command names. Prefer the one that explains it."""
+    result = None, None, None
+    for key in (getattr(args, "id", None), getattr(args, "after", None)):
+        if not isinstance(key, str) or not re.fullmatch("[0-9a-f]{32}", key):
+            continue
+        try:
+            record = status.describe(key)
+        except FileNotFoundError:
+            return key, MISSING, None
+        except Exception:
+            record = None
+        problem = _record_problem(args, record)
+        if problem or result[0] is None:
+            result = key, record, problem
+        if problem:
+            break
+    return result
+
+
 def explain(args, error, before):
     """Return (reason, [lines]). Never raises for a damaged record."""
     if isinstance(error, Usage):
         return str(error), [f"Why:  {error.why}", f"Next: {error.help_command}"]
     title = reason(error)
-    key = getattr(args, "id", None)
-    known = key if isinstance(key, str) and re.fullmatch("[0-9a-f]{32}", key) else None
-    record = None
-    missing = False
-    if known:
-        try:
-            record = status.describe(known)
-        except FileNotFoundError:
-            missing = True
-        except Exception:
-            record = None
     found = REASONS.get(title)
-    if missing:
+    known, record, problem = _find_problem(args)
+    if record is MISSING:
         title = "No such record"
         found = (
             "There is no record with this ID in ~/.blackscope.",
             "List your records: blackscope status",
         )
+    elif (
+        record
+        and record["condition"] == "interrupted"
+        and args.command != "recover"
+        and title not in (BUSY, "Disk is full")
+    ):
+        found = problem
     elif args.command == "collect" and record and record["attempt"] == "spent":
         spent = "The one permitted request is used, whether or not an answer arrived."
         detail = f" {found[0]}" if found else ""
         found = (spent + detail, "Do not try again. See blackscope status {id}")
     elif title in ("Already written", GENERIC) or found is None:
         found = (
-            _record_problem(args, record)
+            problem
             or _input_problem(args)
             or found
             or (

@@ -220,7 +220,8 @@ def run_status(args):
 
 def run_recover(args):
     if args.confirm is None:
-        plan = recovery.plan(args.id)
+        with recovery.activity(alone=True):
+            plan = recovery.plan(args.id)
         if plan is None:
             console.result("Nothing to recover. This record was not interrupted.")
             return
@@ -370,6 +371,18 @@ COMMANDS = {
         "Run retention first and copy its inventory_sha256. The ID stays reserved. This is not secure erasure.",
     ),
 }
+
+
+USES_PERMISSION = (
+    "validate",
+    "assess",
+    "collect",
+    "review",
+    "report",
+    "compare",
+    "explain",
+    "approve",
+)
 
 
 def arguments(name, command):
@@ -575,7 +588,7 @@ def hint(args):
     else:
         try:
             steps = status.describe(key)["next"]
-        except FileNotFoundError:
+        except (Denied, OSError):
             return
         if not steps:
             return
@@ -593,6 +606,10 @@ def execute(args):
     if args.command in ("status", "doctor", "recover"):
         return args.run(args) or 0
     with recovery.activity(create=args.command in ("init", "rehearse")):
+        if args.command in USES_PERMISSION:
+            for key in (args.id, getattr(args, "after", None)):
+                if key is not None:
+                    recovery.require_no_pending_withdrawal(key)
         return args.run(args) or 0
 
 

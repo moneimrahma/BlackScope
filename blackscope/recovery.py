@@ -133,6 +133,20 @@ def _withdrawal(folder, name, key):
         return False
 
 
+def require_no_pending_withdrawal(key):
+    """An interrupted withdrawal still blocks use until the operator settles it."""
+    folder = workspace(key)
+    names = os.listdir(folder)
+    require(
+        "revoked.json" in names
+        or not any(
+            TEMPORARY.fullmatch(name) and _withdrawal(folder, name, key)
+            for name in names
+        ),
+        "Withdrawal was started but not finished",
+    )
+
+
 def _ended(folder, key, names):
     if "revoked.json" in names:
         return True
