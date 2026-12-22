@@ -116,6 +116,7 @@ class Reader:
         self.cases = {}  # case and default by id: the node, whether it is default
         self.labels = {}  # of several labels for one statement, the last stands for all
         self.last = 0  # finally blocks around this place
+        self.flat = False  # whether last statements stand behind their try
         self.heritage = 0, -1  # where the last class header was looked for
 
     def read(self):
@@ -453,7 +454,9 @@ class Reader:
         if isinstance(node, Table):
             pairs = []
             for name, value in node.pairs:
-                if isinstance(name, Const) and isinstance(name.value, str):
+                if name is None:
+                    pairs.append((None, self.target(value)))
+                elif isinstance(name, Const) and isinstance(name.value, str):
                     item = self.target(value)
                     if isinstance(value, Assign):
                         # {name: item = default}
@@ -531,6 +534,8 @@ class Reader:
                 found.append(None if name else target)
             elif isinstance(name, Const) and isinstance(name.value, str):
                 found.append((name, target))
+            elif what[before] == "...":
+                found.append((None, target))
             elif target is not None:
                 more.insert(0, Assign(*self.where(target), target, None, True))
             if self.i == before:
@@ -785,6 +790,7 @@ class Reader:
         last = parts.get("finally", [])
         if self.last < MAX_LAST:
             node.last, last = last, []
+        self.flat = self.flat or bool(last)
         return self.low(Block(body=[node, *last], always=True), height + 2)
 
     def _switch(self, end):

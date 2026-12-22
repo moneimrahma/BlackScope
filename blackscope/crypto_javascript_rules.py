@@ -19,6 +19,7 @@ from .crypto_catalog import (
     Named,
 )
 from .crypto_flow import (
+    Asked,
     Attr,
     Lit,
     Local,
@@ -27,6 +28,7 @@ from .crypto_flow import (
     Rules,
     Seq,
     Thing,
+    bound,
     joined,
     merged,
     options,
@@ -1165,6 +1167,19 @@ def first(asked):
     return asked.value(0)
 
 
+def borrowed(asked):
+    """createHash.call(crypto, "md5"): the first argument is only the object."""
+    owner, args, kind = asked.owner, asked.args[1:], asked.api.rpartition(".")[2]
+    if kind == "bind":
+        return bound(
+            Asked(asked.flow, asked.node, asked.api, None, [owner, *args], {}, {})
+        )
+    if kind == "apply":
+        lists = [o for o in options(asked.value(1)) if isinstance(o, Seq)]
+        args = lists[0].values if len(lists) == 1 else []
+    return asked.flow._library(owner, asked.node, args, {}, {})
+
+
 def later(asked):
     """promise.then(function): the function gets the value itself."""
     owner = asked.owner
@@ -1612,6 +1627,7 @@ CALLS = Calls(
         ),
         "Object.assign": assigned,
         **{f"Object.{kind}": entries(kind) for kind in ("values", "keys", "entries")},
+        **{f"function.{kind}": borrowed for kind in ("apply", "bind", "call")},
         "promise.then": later,
         "promise.catch": same,
         "promise.finally": same,
