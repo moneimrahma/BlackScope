@@ -303,7 +303,7 @@ ADVICE = {
         + OWN_DATA,
         (
             "Do not check only the beginning or the end of the address as text. https://api.example.com.example.net begins like an allowed one.",
-            "Do not try to list all forbidden addresses in place of the allowed ones. There are many ways to write the same address.",
+            "Where a fixed list is possible, do not try to list all forbidden addresses in place of the allowed ones. There are many ways to write the same address.",
         ),
         ("cwe-918", "owasp-ssrf"),
     ),
@@ -376,8 +376,8 @@ ADVICE = {
         HIGH,
         "Everybody who knows the address can use it.",
         "Check the sign-in inside every route that needs one",
-        "This route or action reads or changes private data, and no check of who is asking was seen.",
-        "A stranger who knows or guesses the address could read or change the data without an account.",
+        "This route or action reads or changes private data, starts a program or writes a file, and no check of who is asking was seen.",
+        "A stranger who knows or guesses the address could do the same without an account.",
         "Check the session on the server at the start of the route or action, or in one place that all private routes pass. Hiding a button or redirecting in the page is no protection, because the address can be called directly.",
         "Write down for each route who may use it: everybody, every signed-in person, or admins only.",
         (
@@ -474,7 +474,7 @@ ADVICE = {
         "Check the signature of the sender with its own library before you use the content. The signature covers the exact bytes that were sent, so read the raw body first and parse it only after the check.",
         "Look up in the settings of the sender where the signing secret of this webhook is. Put it into the settings of the server. The user does this, not the assistant.",
         (
-            "If the secret is missing or empty, the app must not start. With an empty secret everybody can calculate the signature.",
+            "If the secret is missing or empty, the app must refuse every message. With an empty secret everybody can calculate the signature.",
             "The same message can arrive twice. Store the ID of each message and do nothing the second time.",
             "A webhook has no session, so it must stay open for the sender. The signature is its sign-in check.",
         ),
@@ -503,7 +503,7 @@ ADVICE = {
             "Search for the same value in other files, settings and chat messages.",
             "Add .env to .gitignore, and keep an example file with the names only.",
         ),
-        "Start the app without the setting: it must stop with a clear message that names the missing setting, but no value. Start it with the new secret: it must work. Check at the service that the old one is refused.",
+        "Start the app without the setting: it must stop, or answer only with errors, and its log must name the missing setting, but no value. If the project has a build, run it without the setting too: it must still work. Start it with the new secret: it must work. Check at the service that the old one is refused.",
         (
             "Do not print the old or the new value, also not in a test, a commit message or a chat.",
             "Do not move the secret into another file that is committed.",
@@ -519,12 +519,12 @@ ADVICE = {
         "Keep server secrets out of the browser",
         "A secret that belongs on the server is built into the code that every visitor downloads.",
         "Every visitor can read it with the tools of the browser and use it like your own server.",
-        "Make a new secret, because the old one is already public. Keep it on the server only, and let the page call a route of your own, which checks the sign-in and then uses the secret.",
+        "Make a new secret, because the old one is already public. Keep it on the server only, and let the page call a route of your own, which uses the secret.",
         "Find out whether this value is really secret. Some keys are made for the browser, such as the publishable keys of Stripe and Supabase. Those may stay.",
         (
             "Replace the secret at the service. Changing the name of the setting is not enough.",
             "Publish the app again. Old builds and caches still hold the old value.",
-            "The new route needs a sign-in check and a limit, or strangers use your account through it.",
+            "The new route needs a sign-in check, or strangers use your account through it. A form that visitors without an account use, such as a newsletter, must stay open and needs a limit instead.",
         ),
         "Build the app, then search the files for the browser for the name of the setting and the beginning of the key: nothing may be found. Then check that the feature still works.",
         (
@@ -763,8 +763,8 @@ ADVICE = {
         "HttpOnly keeps it away from scripts, Secure sends it only over https, and SameSite=Lax leaves it out when other sites start a change.",
         "Check whether any script in the page reads this cookie. A session cookie should not be read there.",
         (
-            "With Secure the cookie is not sent over http. For development on localhost most browsers make an exception. If yours does not, switch it by the environment.",
-            "Behind a proxy the framework must know that the visitor uses https.",
+            "With Secure the cookie is not sent over http. Most browsers make an exception for localhost, but some libraries, such as express-session, do not. There, switch Secure off by the environment for development and tests only.",
+            "Behind a proxy the framework must know that the visitor uses https. Otherwise some libraries send no cookie, and nobody can sign in.",
             "SameSite=Strict signs people out when they come from a link. Lax is right for most apps.",
         ),
         "Sign in and look at the cookie in the tools of the browser: HttpOnly, Secure and SameSite must be there. Check sign-in, sign-out and a visit through a link from another site.",
@@ -949,6 +949,7 @@ ADVICE = {
         "Read the advisory and check whether your app uses the part it describes. If it does, do this before other updates.",
         (
             "A new main version can change how the package works. Read its notes and make that a step of its own.",
+            "Packages that belong together, such as Flask and Werkzeug, move in one step. If the installer says that the versions do not fit together, raise the other package it names as well.",
             "Commit the lock file, and let the server install exactly from it.",
         ),
         "Install from the lock file, run the tests and go once through the main features. Then scan again.",

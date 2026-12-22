@@ -9,7 +9,7 @@ from . import weakness_java_patterns as patterns
 from .weakness import Step
 from .weakness_flow import HOST, PASSED, add, longer
 from .weakness_java_calls import Calls, between
-from .weakness_java_rules import KINDS, LOCATION, MARKUP, RULES, SENT, SQL
+from .weakness_java_rules import CHOSEN, KIND, KINDS, LOCATION, MARKUP, RULES, SENT, SQL
 from .weakness_java_units import EQUAL, plain, textual
 from .weakness_rules import Sink
 from .weakness_units import EVERY, NOTHING, UNKNOWN, entry
@@ -243,6 +243,10 @@ class Flow(weakness_flow.Flow):
         """Only methods that lie behind a known input are looked at here."""
         return ()
 
+    def first_needed(self):
+        """Nothing is left aside here: wanted already says which methods matter."""
+        return {*self.units}
+
     def language(self, unit):
         return self.table
 
@@ -344,7 +348,8 @@ class Flow(weakness_flow.Flow):
 
     def targets(self, unit, site, depth=0):
         found, count = {}, len(site.args)
-        plain_func = frozenset((*e[:5], NOTHING) for e in site.func)
+        # In the order in which they are written, so that every run looks alike.
+        plain_func = tuple(dict.fromkeys((*e[:5], NOTHING) for e in site.func))
         for item in [*self.solve(unit, plain_func, depth)]:
             at, base, path, exact, lead, clean = item
             if at:
@@ -378,6 +383,8 @@ class Flow(weakness_flow.Flow):
         sure = [t for t in found if t[0] != "name" or not t[1].startswith(weak)]
         if sure:
             found = {t: found[t] for t in sure}
+        if len(found) > weakness_flow.MAX_TARGETS:
+            self.project.partial(unit.id[0], "too-complex")
         return [*found.items()][: weakness_flow.MAX_TARGETS]
 
     def fitting(self, unit, site, targets, depth):
@@ -637,7 +644,7 @@ class Flow(weakness_flow.Flow):
         place = *at, *at2
         if len(place) > weakness_units.MAX_PATH:
             return ()  # not known in such detail, and the whole object is not input
-        lead = (lead + lead2)[: weakness_units.MAX_LEAD]
+        lead = weakness_units.led(lead, lead2)
         clean = clean | clean2 if clean and clean2 else clean or clean2
         return ((place, base, path2, exact and exact2, lead, clean),)
 
@@ -753,6 +760,9 @@ class Flow(weakness_flow.Flow):
         if not self.passing:
             given = [{i: t for i, t in v.items() if i[1][0] == "unit"} for v in given]
         front = UNKNOWN if last in INSIDE else ""
+        if last in ("replace", "replaceAll", "replaceFirst") and len(given) == 2:
+            front = self.ahead(before, given[0])
+            given = given[1:]  # what is looked for does not stay in the text
         for value in given:
             for item, trail in value.items():
                 at, base, path, _, lead, clean = item
@@ -761,6 +771,18 @@ class Flow(weakness_flow.Flow):
                     new = place, base, path, False, front + lead, clean | labels
                     add(result, new, trail)
         self.callbacks(unit, site, before, given, result)
+
+    @staticmethod
+    def ahead(text, wanted):
+        """What stands before the place that a text puts something else into."""
+        whole, part = (
+            [i[1][1] for i in value if i[1][0] == "const" and not i[0]]
+            for value in (text, wanted)
+        )
+        fixed = all(i[1][0] in ("const", "name") for i in text)
+        if fixed and len(whole) == len(part) == 1 and str(part[0]) in str(whole[0]):
+            return str(whole[0]).partition(str(part[0]))[0][: weakness_units.MAX_LEAD]
+        return UNKNOWN
 
     @staticmethod
     def is_field(item):
@@ -922,7 +944,10 @@ class Flow(weakness_flow.Flow):
         if sinks and sinks[0].rule == "ssrf" and self.guarded(unit, site):
             sinks = tuple(replace(sink, check=CLIENT_QUESTION) for sink in sinks)
         if sinks and sinks[0].api == LOCATION and not self.sends_on(unit, site):
-            return
+            header = self.said(unit, site.args[0][0]) if len(site.args) > 1 else ""
+            if header.lower() != "content-type":
+                return
+            sinks = (replace(CHOSEN, args=(1,)),)
         if sinks and sinks[0].rule == "command-injection":
             self.command(unit, site, sinks[0], args)
             return
@@ -1231,6 +1256,8 @@ class Flow(weakness_flow.Flow):
                 return
             if sink.rule == "xss" and base[1] in ("file", "body"):
                 return
+            if sink.api == KIND and (item[4] or base[1] == "header"):
+                return  # the kind begins with fixed text, or is what a browser asks for
             if "checked" in item[5]:
                 sink = replace(sink, check=CHECKED_QUESTION)
             elif sink.rule == "path-traversal" and "beside" in item[5]:

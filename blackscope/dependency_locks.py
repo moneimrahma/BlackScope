@@ -8,6 +8,7 @@ import json
 import posixpath
 import re
 import tomllib
+from collections import deque
 from dataclasses import dataclass, field
 
 from .crypto_settings_manifests import MAX_DEPTH, XML
@@ -57,19 +58,24 @@ class Package:
     guess: bool = False
     # Only a profile of pom.xml asks for it, and not in every build.
     optional: bool = False
+    # (what the project asks for, what needs this one in the end, whether there are more ways)
+    through: tuple | None = None
 
 
 @dataclass(slots=True)
 class Graph:
-    """Who needs whom, for a lock file that does not say what development needs.
+    """Who needs whom, for a lock file that does not say what the project asks for.
 
-    answers: what is asked for, as (name, range), to the number of a block. needs: what
+    answers: what is asked for, as (name, range), to the numbers of the blocks that can be
+    meant. It is one if the file says which version was chosen. needs: what
     each block asks for. places: where each block stands in Lock.packages, or None.
+    rated: whether the file itself says what development needs.
     """
 
     answers: dict = field(default_factory=dict)
     needs: list = field(default_factory=list)
     places: list = field(default_factory=list)
+    rated: bool = False
 
 
 @dataclass(slots=True)
@@ -165,6 +171,46 @@ def _reach(starts, following):
                 seen.add(name)
                 waiting.append(name)
     return seen
+
+
+def _lead(packages, places, groups, following):
+    """Say for each package how the project gets it: the shortest way from what it asks for.
+
+    places: {name of a node: its place in packages, or None}. groups: the nodes that the
+    project asks for, those for the program first.
+    """
+    direct, ways = set().union(*groups), {}
+    for group in groups:
+        waiting = deque(sorted(group))
+        while waiting:
+            node = waiting.popleft()
+            for other in following(node):
+                if other in direct or other == node:
+                    continue
+                if other in ways:
+                    ways[other][2] |= ways[other][1] != node
+                else:
+                    ways[other] = [ways[node][0] if node in ways else node, node, False]
+                    waiting.append(other)
+    for way in ways.values():
+        # What needs it stands before it, and may itself come in more ways.
+        way[2] |= way[1] in ways and ways[way[1]][2]
+    names = {
+        node: packages[place].name
+        for node, place in places.items()
+        if place is not None
+    }
+    for node in names:
+        package = packages[places[node]]
+        if node in direct:
+            package.direct = True
+        elif node in ways:
+            first, last, more = ways[node]
+            way, old = (names.get(first), names.get(last)), package.through
+            package.direct = package.direct or False
+            package.through = (
+                (*old[:2], True) if old and old[:2] != way else (*way, more)
+            )
 
 
 class _Found:
@@ -268,14 +314,25 @@ def package_lock(text):
 
 
 def _npm_packages(packages, found, lines):
-    direct = set()
+    live, development, places = set(), set(), {}
     for place, entry in packages.items():
         if MODULES in place:
             continue
         for kind in (*LIVE, "devDependencies"):
+            chosen = development if kind == "devDependencies" else live
             for name in _object(_object(entry).get(kind)):
                 inner = f"{place}/{MODULES}{name}"
-                direct.add(inner if place and inner in packages else MODULES + name)
+                chosen.add(inner if place and inner in packages else MODULES + name)
+    direct = live | development
+
+    def following(place):
+        for kind in LIVE:
+            for name in _object(_object(packages.get(place)).get(kind)):
+                around = place if len(place) < 2000 else ""
+                while around and f"{around}/{MODULES}{name}" not in packages:
+                    around = around[: max(around.rfind(MODULES) - 1, 0)]
+                yield f"{around}/{MODULES}{name}" if around else MODULES + name
+
     for place, entry in packages.items():
         entry = _object(entry)
         if MODULES not in place:
@@ -285,7 +342,7 @@ def _npm_packages(packages, found, lines):
             # The folder that a link leads to stands in the file as well.
             found.lock.unread += not source or source not in packages
             continue
-        found.add(
+        places[place] = found.add(
             entry.get("name") or place.rpartition(MODULES)[2],
             entry.get("version"),
             line,
@@ -293,6 +350,7 @@ def _npm_packages(packages, found, lines):
             direct=place in direct,
             foreign=_outside(source),
         )
+    _lead(found.lock.packages, places, (live, development), following)
 
 
 def _npm_tree(tree, found, lines):
@@ -359,6 +417,8 @@ def _yaml(text):
         above.append((depth, name))
 
 
+PNPM_PEERS = re.compile(r"/((?:@[^/@()]+/)?[^/@()]+)/([^/()]+)")
+KINDS = [(kind,) for kind in LIVE[:2]]
 PNPM_OLD = re.compile(r"/((?:@[^/@()]+/)?[^/@()]+)/([^/_()]+)(?:_.*)?")
 PNPM_KEY = re.compile(r"/?((?:@[^/@()]+/)?[^/@()]+)@([^()]+)(\(.*)?")
 
@@ -384,8 +444,23 @@ def _pnpm_target(name, version):
     return f"{name}@{version if '(' in version else version.partition('_')[0]}"
 
 
+def _pnpm_plain(key):
+    parts = _pnpm_key(key)
+    return f"{parts[0]}@{parts[1]}" if parts else key.partition("(")[0]
+
+
+def _pnpm_node(key, name=None):
+    """One name for a package with its peers, for a key or for what a name leads to."""
+    if match := PNPM_PEERS.fullmatch(key):
+        return f"{match[1]}@{match[2]}"
+    key = key.removeprefix("/")
+    whole = name is None or "@" in key.partition("(")[0][1:]
+    return key if whole else f"{name}@{key}"
+
+
 def pnpm_lock(text):
-    found = _Found(NPM)
+    found, links, stands, asks = _Found(NPM), {}, {}, ([], [])
+    plains = {}
     flags, places, needs, versions = {}, {}, {}, {}
     starts, development, direct, layout = set(), set(), set(), None
     for line, above, name, value in _yaml(text):
@@ -402,8 +477,13 @@ def pnpm_lock(text):
             versions[above[1]] = value
         elif section == "snapshots" and len(above) == 1:
             needs.setdefault(name, set())
-        elif section == "snapshots" and len(above) == 3 and above[2] in LIVE:
-            needs.setdefault(above[1], set()).add(_pnpm_target(name, value))
+        elif section in ("snapshots", "packages") and above[2:] in KINDS:
+            target = _pnpm_target(name, value)
+            node, other = _pnpm_node(above[1]), _pnpm_node(value, name)
+            links.setdefault(node, []).append(other)
+            plains[node], plains[other] = _pnpm_plain(above[1]), _pnpm_plain(target)
+            if section == "snapshots":
+                needs.setdefault(above[1], set()).add(target)
         else:
             # importers has a level for each project, older files have none.
             kinds = above[2:] if section == "importers" else above
@@ -415,7 +495,9 @@ def pnpm_lock(text):
                 name, target = kinds[1], value
             else:
                 continue
-            target = _pnpm_target(name, target)
+            node, target = _pnpm_node(target, name), _pnpm_target(name, target)
+            asks[kinds[0] == "devDependencies"].append(node)
+            plains[node] = _pnpm_plain(target)
             direct.add(target)
             (development if kinds[0] == "devDependencies" else starts).add(target)
     if layout is None:
@@ -442,7 +524,7 @@ def pnpm_lock(text):
             only = plain not in short
         else:
             only = None
-        found.add(
+        stands[plain] = found.add(
             name,
             version,
             line,
@@ -450,6 +532,8 @@ def pnpm_lock(text):
             direct=plain in named or None,
             patched=patched or plain in patches,
         )
+    stands = {node: stands.get(plain) for node, plain in plains.items()}
+    _lead(found.lock.packages, stands, asks, lambda node: links.get(node, ()))
     return found.lock
 
 
@@ -499,7 +583,7 @@ def yarn_lock(text):
         raise Broken
     for index, (line, asked, fields, needed) in enumerate(blocks):
         for match in filter(None, map(YARN_NAME.fullmatch, asked)):
-            graph.answers[match[1], match[2].removeprefix("npm:")] = index
+            graph.answers[match[1], match[2].removeprefix("npm:")] = [index]
         graph.needs.append([(n, asks.removeprefix("npm:")) for n, asks in needed])
         graph.places.append(_yarn_package(found, line, asked[0], fields))
     found.lock.graph = graph
@@ -574,7 +658,7 @@ def bun_lock(text):
                     (development if kind == "devDependencies" else live).add(place)
     goes_live = _reach(live, following)
     only_development = _reach(development, following)
-    patched = _object(content.get("patchedDependencies"))
+    patched, places = _object(content.get("patchedDependencies")), {}
     for key, entry in packages.items():
         line = lines.key(key)
         full = _text((_list(entry) or [""])[0])
@@ -582,7 +666,7 @@ def bun_lock(text):
         name, version = match.groups() if match else ("", "")
         if OWN.match(version):
             continue
-        found.add(
+        places[key] = found.add(
             name,
             version,
             line,
@@ -592,11 +676,13 @@ def bun_lock(text):
             direct=True if key in live | development else None,
             patched=full in patched,
         )
+    _lead(found.lock.packages, places, (live, development), following)
     return found.lock
 
 
 # --- Python -------------------------------------------------------------------------
 
+NAMED = re.compile(r"\s*+([A-Za-z0-9][A-Za-z0-9._-]*+)(?:\s*+\[([^\]]*+)\])?")
 TABLE = re.compile(r"^\[\[[ \t]*packages?[ \t]*\]\]", re.MULTILINE)
 
 
@@ -625,9 +711,9 @@ def _normal(name):
 
 def poetry_lock(text):
     entries, found = _list(_toml(text).get("package")), _Found(PYPI)
-    graph = Graph()
+    graph = found.lock.graph = Graph(rated=True)
     for index, (line, entry) in enumerate(_tables(text, entries)):
-        graph.answers[_normal(entry.get("name")), ""] = index
+        graph.answers.setdefault((_normal(entry.get("name")), ""), []).append(index)
         needed = _object(entry.get("dependencies"))
         graph.needs.append([(_normal(name), "") for name in needed])
         graph.places.append(None)
@@ -640,7 +726,7 @@ def poetry_lock(text):
             only = {"dev": True, "main": False}.get(_text(entry["category"]))
         else:
             # Poetry 1.5 to 1.8 say nothing here, so pyproject.toml has to.
-            only, found.lock.graph = None, graph
+            only, graph.rated = None, False
         place = found.add(
             entry.get("name"),
             entry.get("version"),
@@ -652,13 +738,27 @@ def poetry_lock(text):
     return found.lock
 
 
+def _extras(names):
+    return ",".join(
+        sorted(filter(None, (_normal(_text(name).strip()) for name in names)))
+    )
+
+
 def pdm_lock(text):
     entries, found = _list(_toml(text).get("package")), _Found(PYPI)
-    for line, entry in _tables(text, entries):
+    graph = found.lock.graph = Graph(rated=True)
+    for index, (line, entry) in enumerate(_tables(text, entries)):
+        key = _normal(entry.get("name")), _extras(_list(entry.get("extras")))
+        graph.answers.setdefault(key, []).append(index)
+        needed = map(NAMED.match, map(_text, _list(entry.get("dependencies"))))
+        graph.needs.append(
+            [(_normal(m[1]), _extras((m[2] or "").split(","))) for m in needed if m]
+        )
+        graph.places.append(None)
         packed = IS_PACKED.search(_text(entry.get("path")))
         if "path" in entry and not packed:
             continue
-        found.add(
+        graph.places[index] = found.add(
             entry.get("name"),
             entry.get("version"),
             line,
@@ -709,7 +809,7 @@ def uv_lock(text):
             chosen = development if DEVELOPMENT.fullmatch(group) else unclear
             chosen.update(targets(wanted))
     goes_live = _reach(live, following)
-    not_clear = _reach(unclear, following)
+    not_clear, places = _reach(unclear, following), {}
     only_development = _reach(development, following)
     for index, (line, entry) in enumerate(_tables(text, entries)):
         if index in own:
@@ -718,7 +818,7 @@ def uv_lock(text):
             only = False
         else:
             only = True if index in only_development - not_clear else None
-        found.add(
+        places[index] = found.add(
             entry.get("name"),
             entry.get("version"),
             line,
@@ -726,6 +826,8 @@ def uv_lock(text):
             direct=index in live | development | unclear if own else None,
             foreign="registry" not in _object(entry.get("source")),
         )
+    if own:
+        _lead(found.lock.packages, places, (live, unclear, development), following)
     return found.lock
 
 
@@ -866,9 +968,9 @@ def maven_lock(text):
     found, lines = _Found(MAVEN), _Lines(text)
     if not isinstance(content.get("dependencies"), list) or "groupId" not in text:
         return found.lock
-    waiting = [(entry, True) for entry in reversed(content["dependencies"])]
+    waiting = [(entry, None) for entry in reversed(content["dependencies"])]
     while waiting:
-        entry, direct = waiting.pop()
+        entry, way = waiting.pop()
         entry = _object(entry)
         if match := PURL.fullmatch(_text(entry.get("artifact"))):
             line, group = lines.value(match[0]), match[1]
@@ -876,22 +978,24 @@ def maven_lock(text):
         else:
             name, group = _text(entry.get("artifactId")), _text(entry.get("groupId"))
             line, version = lines.value(name), entry.get("version")
+        name = f"{group}:{name}"
         if entry.get("included") is not False:
-            found.add(
-                f"{group}:{name}",
+            place = found.add(
+                name,
                 version,
                 line,
                 development=entry.get("scope") == "test",
-                direct=direct,
+                direct=way is None,
             )
-        children = _list(entry.get("children"))
-        waiting += [(child, False) for child in reversed(children)]
+            if place is not None and way:
+                package = found.lock.packages[place]
+                package.through = package.through or (*way, False)
+        way = (way[0] if way else name), name
+        waiting += [(child, way) for child in reversed(_list(entry.get("children")))]
     return found.lock
 
 
 # --- What a project asks for ----------------------------------------------------------
-
-NAMED = re.compile(r"\s*+([A-Za-z0-9][A-Za-z0-9._-]*+)")
 
 
 @dataclass(slots=True)
@@ -1190,19 +1294,34 @@ def gradle(text):
 
 
 def settle(lock, manifests):
-    """Work out what only development needs, with the manifests of the same project."""
+    """Work out what the project asks for itself and what only development needs, with
+    the manifests of the same project."""
     graph = lock.graph
     if graph is None or not any(asked.live | asked.development for asked in manifests):
         return
 
-    def numbers(pairs):
-        return {graph.answers[pair] for pair in pairs if pair in graph.answers}
+    def numbers(pairs, sure=False):
+        chosen = (graph.answers.get(pair, ()) for pair in pairs)
+        return {
+            index for each in chosen if not sure or len(each) == 1 for index in each
+        }
 
     def reach(starts):
         return _reach(starts, lambda index: numbers(graph.needs[index]))
 
-    live = numbers(pair for asked in manifests for pair in asked.live)
-    tools = numbers(pair for asked in manifests for pair in asked.development)
+    asked = [
+        {pair for each in manifests for pair in each.live},
+        {pair for each in manifests for pair in each.development},
+    ]
+    _lead(
+        lock.packages,
+        dict(enumerate(graph.places)),
+        [numbers(pairs, sure=True) for pairs in asked],
+        lambda index: sorted(numbers(graph.needs[index], sure=True)),
+    )
+    if graph.rated:
+        return
+    live, tools = map(numbers, asked)
     goes_live = reach(live)
     known = goes_live | reach(tools)
     answers = {}
@@ -1210,8 +1329,6 @@ def settle(lock, manifests):
         if place is not None:
             only = index not in goes_live if index in known else None
             answers.setdefault(place, []).append(only)
-            if index in live | tools:
-                lock.packages[place].direct = True
     for place, only in answers.items():
         lock.packages[place].development = (
             False if False in only else None if None in only else True

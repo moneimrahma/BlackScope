@@ -341,11 +341,10 @@ class Advisories:
             hits = self.matching(name, version)
             if not hits:
                 return version
-            # A version that is only disputed must not hide the repair of a sure one. The
-            # repair is looked up again, so one with a known advisory is never named.
-            sure = any(doubt is None for _, _, doubt in hits)
-            fixes = [f for _, f, doubt in hits if f or not sure or doubt != DISPUTED]
-            if None in fixes:
+            # An advisory without a named repair must not hide the repair of another one.
+            # The version is looked up again, so one with a known advisory is never named.
+            fixes = [fixed for _, fixed, _ in hits if fixed]
+            if not fixes:
                 return None
             version = self._last(fixes)
         return None
