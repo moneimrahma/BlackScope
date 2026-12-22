@@ -125,6 +125,9 @@ class Rules:
     plain: frozenset = frozenset()
     # Input in a field counts for the object it was put into, not for its whole class.
     apart: bool = False
+    # Whether every call of the project is known, so that a value which no caller shows
+    # comes from the project itself. It is not asked who can set it.
+    closed: bool = False
     # vague(name) says that nothing is known about a library function. What comes out of
     # it may not be input any more, so a result that depends on it is a check.
     vague: object = None

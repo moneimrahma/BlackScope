@@ -316,6 +316,7 @@ class Site:
     before: frozenset | None = None  # the object before the dot
     name: str | None = None  # the method behind it
     awaited: bool = False
+    last: bool = False  # the function gives back what this call returns, and ends
 
 
 @dataclass(slots=True)
@@ -759,6 +760,10 @@ class Body:
     def _return(self, node):
         node.line = node.line or getattr(node.value, "line", None)
         value = self.value(node.value) if node.value is not None else NOTHING
+        if isinstance(node.value, Call) and len(value) == 1:
+            base = next(iter(value))[1]
+            if base[:2] == ("call", self.unit.id):
+                self.unit.sites[base[2]].last = True
         self.unit.returns = union(self.unit.returns, value)
         if self.unit.returns and self.unit.id not in self.unit.lines:
             self.unit.lines[self.unit.id] = node.line or self.unit.line

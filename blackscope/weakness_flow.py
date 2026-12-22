@@ -138,6 +138,7 @@ def together(first, second):
     merged.starts = first.starts or second.starts
     merged.validators = first.validators | second.validators
     merged.apart = first.apart or second.apart
+    merged.closed = first.closed or second.closed
     merged.vague = first.vague or second.vague
     merged.keeps = first.keeps | second.keeps
     merged.texts = first.texts + second.texts
@@ -267,6 +268,8 @@ class Flow:
         no caller shows what it is."""
         for key in sorted(self.sinks, key=repr):
             unit = self.units[key]
+            if self.language(unit).closed:
+                continue
             if self.spent():
                 self.project.partial(key[0], "too-complex")
                 continue
@@ -1188,14 +1191,15 @@ class Flow:
         for target, path, value in unit.effects:
             self.effect(unit, target, path, self.solve(unit, value))
 
-    def effect(self, unit, target, path, value):
-        """Something was put into an object that others may see."""
+    def effect(self, unit, target, path, value, last=False):
+        """Something was put into an object that others may see. last: the function ends
+        here, so that only its caller can still see it."""
         for item in self.solve(unit, target):
             at, base, inner, exact, *_ = item
             if at or not exact:
                 continue
             place = (*inner, *path)[: weakness_units.MAX_PATH]
-            if base[0] in ("new", "class"):
+            if base[0] in ("new", "class") and not last:
                 key = base[1], base[2], place[0]
                 left = ("param", "input") if self.language(unit).apart else ("param",)
                 put = {
@@ -1209,7 +1213,7 @@ class Flow:
                 put = {((*place, *e[0]), *e[1:]): t for e, t in value.items()}
                 key = base[1], base[2]
                 self.grow(self.effects, key, put, "effects", base[1])
-        for one in target:
+        for one in () if last else target:
             if one[1][0] == "call" and one[1][1] == unit.id and not one[0]:
                 place = (*one[2], *path)[: weakness_units.MAX_PATH]
                 put = {((*place, *e[0]), *e[1:]): t for e, t in value.items()}
@@ -1330,7 +1334,10 @@ class Flow:
                         if one[0] and one[1][0] in ("input", "param"):
                             add(put, one, longer(before, step, *trail))
             for (at, *rest), trail in put.items():
-                self.effect(unit, given, at[:1], {(at[1:], *rest): trail})
+                put_in = {(at[1:], *rest): trail}
+                self.effect(unit, given, at[:1], put_in, site.last)
+            if site.last:
+                continue
             key = unit.id, (number, index)
             self.grow(self.results, key, put, "call", *key)
 

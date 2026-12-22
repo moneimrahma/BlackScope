@@ -481,6 +481,7 @@ DROPS = frozenset(
         *("crypto/sha256.Sum256", "crypto/md5.Sum", "crypto/sha1.Sum"),
         *("golang.org/x/crypto/bcrypt.GenerateFromPassword", "hash.Hash.Sum"),
         *("os.Getenv", "os.LookupEnv", "os.ReadFile", "os.Open", "os.Create"),
+        *("os.File.Name", "os.File.Stat"),
         *("os.Stat", "os.Lstat", "os.OpenFile", "io/ioutil.ReadFile", "os.ReadDir"),
         *("github.com/google/uuid.Parse", "github.com/google/uuid.MustParse"),
         *("time.Parse", "net.ParseIP", "github.com/golang-jwt/jwt.Parse"),
@@ -531,6 +532,7 @@ RULES = Rules(
     guards=GUARDS,
     drops=DROPS,
     apart=True,
+    closed=True,
     vague=vague,
     # What such a call gets as text is a sink of its own. The rest goes in as a value.
     builders=(f"{SQUIRREL}.", "xorm.io/builder."),
