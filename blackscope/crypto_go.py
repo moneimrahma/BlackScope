@@ -1170,6 +1170,7 @@ def appended(asked):
     for value in asked.args:
         for option in options(value) or (None,):
             found = option.values if isinstance(option, Seq) else [option]
+            asked.flow.steps += min(len(found), MAX_ITEMS) // 4
             items.update(dict.fromkeys(found[:MAX_ITEMS]))
     return Seq(list(items)[:MAX_ITEMS])
 
@@ -1211,6 +1212,8 @@ def each(asked):
     base = asked.value(0)
     found = []
     for option in options(base):
+        if isinstance(option, (Seq, Rows)):
+            asked.flow.steps += len(option.values)
         if isinstance(option, Seq):
             found += option.values
         elif isinstance(option, Rows):
