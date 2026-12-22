@@ -49,7 +49,7 @@ DEFAULT_SSH = (
 )
 DEFAULT_ACME = (
     "The library chooses the key. Version 0.62.0 of golang.org/x/crypto makes ECDSA "
-    "keys on P-256."
+    "keys on P-256, and RSA keys with 2048 bits for clients without ECDSA."
 )
 DEFAULT_OPENPGP = (
     "The code does not name the kind of key, so the installed library chooses. "
