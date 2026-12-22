@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from .weakness import Fix
+from .weakness import CHECK, HIGH, LOW, MEDIUM
 
 DAY = "2026-12-22"
 DOCKER_USER = (
@@ -95,6 +95,27 @@ REASONS = {
     "until-a-day": "Everyone has access until the day in the rule.",
     "browsers-refuse": "Browsers refuse this pair, so it does not work and invites a worse fix.",
 }
+
+
+# What a reason says in the words that all detectors share.
+FACTS = {
+    "development-file": ("development-only",),
+    "read-only": ("read-only",),
+    "copy-only": ("read-only",),
+    "any-account": ("needs-sign-in",),
+}
+
+
+@dataclass(slots=True, frozen=True)
+class Fix:
+    """What to change. sources: (title, address, day it was checked)."""
+
+    problem: str
+    harm: str
+    change: str
+    also: tuple = ()
+    test: str = ""
+    sources: tuple = ()
 
 
 @dataclass(slots=True, frozen=True)
@@ -220,6 +241,17 @@ KINDS = {
         DOCKER_SAFE,
     ),
     "database-port-open": _kind(
+        "unsafe-container",
+        250,
+        "The port of a database is open on every address of the machine.",
+        LIVE,
+        "On a server a stranger can reach the database directly. Docker opens the port even if ufw blocks it.",
+        "Remove ports. Services of the same file reach the database by its name. For your own computer use 127.0.0.1:5432:5432, in Kubernetes type ClusterIP.",
+        "From another computer a connection to the port must fail.",
+        DOCKER_PORTS,
+        also=("Set a long password that is not in the file.",),
+    ),
+    "open-database-without-password": _kind(
         "unsafe-container",
         250,
         "The port of a database is open on every address of the machine.",
@@ -362,6 +394,16 @@ KINDS = {
         "The line must end in 40 hexadecimal digits.",
         GITHUB,
     ),
+    "action-from-a-branch-with-secrets": _kind(
+        "unsafe-workflow",
+        829,
+        "An action of someone else is used from a branch, so its code can change at any time.",
+        "Do you trust everyone who can write to that project?",
+        "Whoever controls that project can run code in your workflow.",
+        "Name the full commit after the @ and keep the version in a comment.",
+        "The line must end in 40 hexadecimal digits.",
+        GITHUB,
+    ),
     "table-without-rules": _kind(
         "open-database-rules",
         284,
@@ -394,6 +436,16 @@ KINDS = {
         SUPABASE,
     ),
     "policy-everyone-reads": _kind(
+        "open-database-rules",
+        284,
+        "A policy lets everyone read all rows of a table.",
+        "Is every column of this table meant for everyone?",
+        "Strangers can read all rows, with every column.",
+        "Compare the row with the user: using ((select auth.uid()) = user_id). Keep public columns in a table of their own.",
+        "Signed in as another user, a request must not return the row.",
+        SUPABASE,
+    ),
+    "policy-everyone-reads-private": _kind(
         "open-database-rules",
         284,
         "A policy lets everyone read all rows of a table.",
@@ -511,6 +563,26 @@ KINDS = {
         "In the emulator a read without an account must be refused.",
         FIREBASE,
     ),
+    "rules-everyone-reads-files": _kind(
+        "open-database-rules",
+        284,
+        "A Firebase rule lets everyone read.",
+        "Is everything stored there meant for everyone?",
+        "Strangers can read and list the data without an account.",
+        "Allow reading only to the owner, or keep public fields in a collection of their own.",
+        "In the emulator a read without an account must be refused.",
+        FIREBASE,
+    ),
+    "rules-everyone-reads-private": _kind(
+        "open-database-rules",
+        284,
+        "A Firebase rule lets everyone read.",
+        "Is everything stored there meant for everyone?",
+        "Strangers can read and list the data without an account.",
+        "Allow reading only to the owner, or keep public fields in a collection of their own.",
+        "In the emulator a read without an account must be refused.",
+        FIREBASE,
+    ),
     "rules-any-account": _kind(
         "open-database-rules",
         284,
@@ -570,3 +642,32 @@ KINDS = {
         NEXT,
     ),
 }
+
+STRANGERS = frozenset(
+    (
+        *("open-database-without-password", "workflow-injection", "stranger-code-run"),
+        *("table-without-rules", "table-rules-disabled", "policies-switched-off"),
+        *("policy-everyone-reads-private", "policy-everyone-writes"),
+        *("policy-trusts-user-data", "view-shows-accounts", "rules-open-to-everyone"),
+        *("rules-in-test-mode", "rules-everyone-reads-private"),
+    )
+)
+HARDENING = frozenset(
+    (
+        *("runs-as-root", "container-guard-off", "host-namespace", "all-write-rights"),
+        *("action-from-a-branch", "policy-everyone-reads", "rules-everyone-reads"),
+        *("any-origin-with-cookies", "no-frame-rule"),
+    )
+)
+# Here a person or a commit stands in between if the result is only a check.
+STOPPED = ("workflow-injection", "stranger-code-run")
+
+
+def severity(kind, certainty, facts=()):
+    """high: strangers reach data or run code. low: hardening. medium: between them."""
+    if kind in HARDENING or "development-only" in facts or "read-only" in facts:
+        return LOW
+    if kind in STRANGERS:
+        stopped = kind in STOPPED and certainty == CHECK
+        return MEDIUM if stopped or "needs-sign-in" in facts else HIGH
+    return LOW if kind == "policy-anyone-adds" and "needs-sign-in" in facts else MEDIUM

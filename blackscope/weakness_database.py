@@ -9,7 +9,7 @@ from bisect import bisect_right
 from dataclasses import dataclass, field
 
 from .weakness_logic import Condition
-from .weakness_spots import CHECK, FOUND, HIGH, LOW, MEDIUM, Spot
+from .weakness_spots import CHECK, FOUND, Spot
 
 TOKEN = re.compile(
     r"(?P<space>\s+|--[^\n]*)|(?P<long>/\*)|(?P<dollar>\$(?:[A-Za-z_]\w*)?\$)"
@@ -508,7 +508,7 @@ def judged(database):
                 )
                 if table.switched_off:
                     kind = "table-rules-disabled"
-                yield path, Spot(kind, *place, FOUND, HIGH, "public-key"), short
+                yield path, Spot(kind, *place, FOUND, "public-key"), short
         guarded = any(p.restrictive for p in table.policies.values())
         if schema in database.exposed or name == "storage.objects":
             if table.secured:
@@ -524,7 +524,7 @@ def judged(database):
         if "auth.users" in view.sources:
             yield (
                 path,
-                Spot("view-shows-accounts", *place, FOUND, HIGH, "public-key"),
+                Spot("view-shows-accounts", *place, FOUND, "public-key"),
                 short,
             )
         elif any(
@@ -536,14 +536,14 @@ def judged(database):
         ):
             yield (
                 path,
-                Spot("view-without-rules", *place, CHECK, MEDIUM, "public-key"),
+                Spot("view-without-rules", *place, CHECK, "public-key"),
                 short,
             )
     for place, names in database.buckets:
         if any(PRIVATE.search(name) for name in names):
             yield (
                 place[0],
-                Spot("public-bucket", *place[1:], CHECK, MEDIUM, "public-files"),
+                Spot("public-bucket", *place[1:], CHECK, "public-files"),
                 None,
             )
 
@@ -570,7 +570,6 @@ def _policy_spot(name, policy, guarded):
             "policy-trusts-user-data",
             *policy.place[1:],
             FOUND,
-            HIGH,
             "account-takeover",
         )
     command, storage = policy.command, name == "storage.objects"
@@ -595,18 +594,17 @@ def _policy_spot(name, policy, guarded):
             return (
                 None
                 if storage or level == SIGNED
-                else Spot("policy-everyone-reads", *place, CHECK, LOW, "maybe-public")
+                else Spot("policy-everyone-reads", *place, CHECK, "maybe-public")
             )
-        severity = HIGH if level == OPEN else MEDIUM
         reason = "public-key" if level == OPEN else "any-account"
-        return Spot("policy-everyone-reads", *place, CHECK, severity, reason)
+        return Spot("policy-everyone-reads-private", *place, CHECK, reason)
     if command == "insert":
         if level == SIGNED:
-            return Spot("policy-anyone-adds", *place, CHECK, LOW, "any-account")
-        return Spot("policy-anyone-adds", *place, CHECK, MEDIUM, "public-key")
+            return Spot("policy-anyone-adds", *place, CHECK, "any-account")
+        return Spot("policy-anyone-adds", *place, CHECK, "public-key")
     if level == OPEN:
-        return Spot("policy-everyone-writes", *place, certainty, HIGH, "public-key")
-    return Spot("policy-everyone-writes", *place, certainty, MEDIUM, "any-account")
+        return Spot("policy-everyone-writes", *place, certainty, "public-key")
+    return Spot("policy-everyone-writes", *place, certainty, "any-account")
 
 
 # Files

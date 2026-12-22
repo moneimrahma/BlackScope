@@ -4,7 +4,6 @@ import re
 from dataclasses import dataclass, field
 
 FOUND, CHECK = "found", "check"
-HIGH, MEDIUM, LOW = "high", "medium", "low"
 BROKEN = "broken-syntax"
 COMPLEX = "too-complex"
 UNSUPPORTED = "unsupported-language"
@@ -46,7 +45,6 @@ class Spot:
     line: int
     column: int
     certainty: str
-    severity: str
     reason: str
     steps: list = field(default_factory=list)
 

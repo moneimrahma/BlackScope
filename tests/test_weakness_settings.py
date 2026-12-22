@@ -11,7 +11,7 @@ from unittest import mock
 from blackscope import weakness_settings as settings
 from blackscope.weakness import File
 from blackscope.weakness_scan import Project
-from blackscope.weakness_settings_words import KINDS, REASONS
+from blackscope.weakness_settings_words import KINDS, REASONS, severity
 from blackscope.weakness_yaml import Map, Scalar, items, pairs, read, read_json
 
 # Looks real, and is only made up for these tests.
@@ -32,11 +32,14 @@ def look(files):
 
 
 def results(files):
-    return {(w.line, w.key, w.certainty, w.severity) for w in look(files)[0]}
+    return {
+        (w.line, w.api, w.certainty, severity(w.api, w.certainty, w.facts))
+        for w in look(files)[0]
+    }
 
 
 def kinds(path, text):
-    return {(w.line, w.key) for w in look({path: text})[0]}
+    return {(w.line, w.api) for w in look({path: text})[0]}
 
 
 class YamlTests(unittest.TestCase):
@@ -192,7 +195,11 @@ class ComposeTests(unittest.TestCase):
         weak = (
             '      - "5432:5432"\n    environment:\n      POSTGRES_PASSWORD: postgres\n'
         )
-        self.check(image + weak, (5, name, "found", "high"), path="compose.prod.yaml")
+        self.check(
+            image + weak,
+            (5, "open-database-without-password", "found", "high"),
+            path="compose.prod.yaml",
+        )
 
     def test_rights(self):
         start = "    image: app\n"
@@ -357,7 +364,7 @@ class WorkflowTests(unittest.TestCase):
         same = "github.event.pull_request.head.repo.full_name == github.repository"
         self.check(job(run, on=target, more=f"    if: {same}\n"))
         label = "    if: contains(github.event.pull_request.labels.*.name, 'ok')\n"
-        self.check(job(run, on=target, more=label), (10, ran, "check", "high"))
+        self.check(job(run, on=target, more=label), (10, ran, "check", "medium"))
         by_hand = "      - run: |\n          gh pr checkout 1\n          make test\n"
         self.check(job(by_hand, on="issue_comment"), (8, ran, *found))
         merge = run.replace(
@@ -385,7 +392,7 @@ class WorkflowTests(unittest.TestCase):
             }
         )
         self.assertEqual(
-            [(w.path, w.line, w.severity) for w in found], [(action, 4, "high")]
+            [(w.path, w.line, w.certainty) for w in found], [(action, 4, "found")]
         )
         self.assertEqual([(s.path, s.line) for s in found[0].steps], [(self.PATH, 8)])
 
@@ -495,7 +502,9 @@ class SupabaseTests(unittest.TestCase):
         )
         self.policy("for select using (true)", (reads, "check", "low"))
         self.policy(
-            "for select using (true)", (reads, "check", "high"), table="user_profiles"
+            "for select using (true)",
+            (reads + "-private", "check", "high"),
+            table="user_profiles",
         )
         self.policy("for insert with check (true)", (adds, "check", "medium"))
         self.policy("for insert with check (auth.uid() = owner)")
@@ -579,7 +588,7 @@ class FirebaseTests(unittest.TestCase):
 
         check(
             {".read": True, ".write": True},
-            (3, "rules-everyone-reads"),
+            (3, "rules-everyone-reads-private"),
             (4, "rules-open-to-everyone"),
         )
         check({".read": "auth != null"}, (3, "rules-any-account"))

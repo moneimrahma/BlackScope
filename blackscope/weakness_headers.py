@@ -7,8 +7,6 @@ from .crypto_javascript_tokens import KINDS, TEXT, Tokens
 from .weakness_spots import (
     CHECK,
     FOUND,
-    LOW,
-    MEDIUM,
     Spot,
     development_server,
     secret_name,
@@ -124,9 +122,7 @@ def _both(names):
         and origin[0].strip() == "*"
         and given[0].strip().lower() == "true"
     ):
-        return Spot(
-            "any-origin-with-cookies", *origin[1], FOUND, LOW, "browsers-refuse"
-        )
+        return Spot("any-origin-with-cookies", *origin[1], FOUND, "browsers-refuse")
     return None
 
 
@@ -164,7 +160,6 @@ def next_config(source, typed):
                                 "secret-for-the-browser",
                                 *tokens.place(near),
                                 CHECK,
-                                MEDIUM,
                                 "page-readers",
                             )
                         )
@@ -237,7 +232,7 @@ def procfile(source):
         name, _, command = line.partition(":")
         kind = development_server(command) if name.strip() == "web" else None
         if kind:
-            spots.append(Spot(kind, row, 1, CHECK, MEDIUM, "shows-internals"))
+            spots.append(Spot(kind, row, 1, CHECK, "shows-internals"))
     return spots, True
 
 
@@ -265,4 +260,4 @@ def missing(files):
             return  # A shared file or a server in front sets it for all.
     for folder, path in sorted(folders.items()):
         if folder not in ruled:
-            yield path, Spot("no-frame-rule", *files[path].app, FOUND, LOW, "hardening")
+            yield path, Spot("no-frame-rule", *files[path].app, FOUND, "hardening")

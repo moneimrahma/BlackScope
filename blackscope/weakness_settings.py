@@ -14,12 +14,11 @@ from . import weakness_firebase as firebase
 from . import weakness_headers as headers
 from . import weakness_workflows as workflows
 from .weakness import CHECK, MAX_STEPS, Step, Weakness
-from .weakness_settings_words import KINDS, PLACES, REASONS
+from .weakness_settings_words import FACTS, KINDS, PLACES, REASONS
 from .weakness_spots import BROKEN, COMPLEX, Spot
 from .weakness_yaml import read as read_yaml
 
 NAME = "settings"
-FIXES = {(kind.rule, name): kind.fix for name, kind in KINDS.items()}
 DOCKERFILE = re.compile(
     r"(?i)(?:.*/)?(?:(?:docker|container)file(?:[._-][^/]*)?|[^/]*\.(?:docker|container)file)"
 )
@@ -113,7 +112,7 @@ def _read(facts, file, path, name):
     elif name == "config.toml" and database.group(path):
         lines, facts.schemas = database.config(_text(file))
         facts.spots = [
-            Spot("function-without-sign-in", line, 1, CHECK, "medium", "no-account")
+            Spot("function-without-sign-in", line, 1, CHECK, "no-account")
             for line in lines
         ]
     elif headers.NEXT.fullmatch(path):
@@ -239,12 +238,12 @@ def _weakness(path, spot, subject=None):
         line=spot.line,
         column=spot.column,
         certainty=spot.certainty,
-        severity=spot.severity,
         what=kind.what,
-        reason=REASONS[spot.reason],
+        note=REASONS[spot.reason],
+        facts=FACTS.get(spot.reason, ()),
         steps=steps,
         question=kind.question if spot.certainty == CHECK else None,
-        framework=spot.kind,
+        api=spot.kind,
         subject=subject[:120] if subject else None,
         cwe=kind.cwe,
         key=spot.kind,

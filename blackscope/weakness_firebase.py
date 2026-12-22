@@ -5,7 +5,7 @@ from bisect import bisect_right
 from datetime import date
 
 from .weakness_logic import Condition
-from .weakness_spots import CHECK, FOUND, HIGH, LOW, MEDIUM, Spot
+from .weakness_spots import CHECK, FOUND, Spot
 from .weakness_yaml import Map, Scalar, pairs, read_json, text
 
 TOKEN = re.compile(
@@ -173,8 +173,8 @@ def rules(source, today):
             level = judge.level(condition) if condition else OPEN
             spot = _spot(level, verbs, "".join(stack), storage, judge.timed)
             if spot:
-                kind, certainty, severity, reason = spot
-                spots.append(Spot(kind, *place(word), certainty, severity, reason))
+                kind, certainty, reason = spot
+                spots.append(Spot(kind, *place(word), certainty, reason))
             index = end
             continue
         index += 1
@@ -187,31 +187,28 @@ def _spot(level, verbs, where, storage, timed):
     every = bool(re.fullmatch(r"/\{\w+=\*\*\}", where))
     if level == OPEN:
         if timed and (writes or every):
-            return "rules-in-test-mode", FOUND, HIGH, "until-a-day"
+            return "rules-in-test-mode", FOUND, "until-a-day"
         if writes and verbs <= {"create"} and not every:
-            return "rules-anyone-adds", CHECK, MEDIUM, "no-account"
+            return "rules-anyone-adds", CHECK, "no-account"
         if writes:
-            return "rules-open-to-everyone", FOUND, HIGH, "no-account"
+            return "rules-open-to-everyone", FOUND, "no-account"
         if every:
-            return (
-                "rules-everyone-reads",
-                CHECK if storage else FOUND,
-                MEDIUM if storage else HIGH,
-                "no-account",
-            )
+            if storage:
+                return "rules-everyone-reads-files", CHECK, "no-account"
+            return "rules-everyone-reads-private", FOUND, "no-account"
         if PRIVATE.search(where) and not storage:
-            return "rules-everyone-reads", CHECK, HIGH, "no-account"
-        return "rules-everyone-reads", CHECK, LOW, "maybe-public"
+            return "rules-everyone-reads-private", CHECK, "no-account"
+        return "rules-everyone-reads", CHECK, "maybe-public"
     if level == SIGNED:
         if every and (writes or not storage):
-            return "rules-any-account", FOUND, MEDIUM, "any-account"
+            return "rules-any-account", FOUND, "any-account"
         if (
             verbs - READS - {"create"}
             or PRIVATE.search(where)
             and not storage
             and verbs - {"create"}
         ):
-            return "rules-any-account", CHECK, MEDIUM, "any-account"
+            return "rules-any-account", CHECK, "any-account"
     return None
 
 

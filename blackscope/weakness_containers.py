@@ -6,10 +6,7 @@ from dataclasses import dataclass, field
 from .weakness_spots import (
     CHECK,
     FOUND,
-    HIGH,
     LIVE_PART,
-    LOW,
-    MEDIUM,
     WEAK,
     Spot,
     development_server,
@@ -231,9 +228,7 @@ def dockerfile(path, source):
     for step in steps:
         if step.name == "RUN":
             for offset, kind in shell(step.text):
-                spots.append(
-                    Spot(kind, *step.at(offset), FOUND, MEDIUM, "wrong-answer")
-                )
+                spots.append(Spot(kind, *step.at(offset), FOUND, "wrong-answer"))
         if id(step) in inside:
             if step.name == "ENV":
                 spots += _variables(path, step)
@@ -246,16 +241,14 @@ def dockerfile(path, source):
         kind = development_server(_command(start))
         if kind:
             place = start.line, start.column
-            spots.append(Spot(kind, *place, CHECK, MEDIUM, "shows-internals"))
+            spots.append(Spot(kind, *place, CHECK, "shows-internals"))
     return spots, clean
 
 
 def _sandbox(source, at):
     match = SANDBOX.search(source)
     if match:
-        yield Spot(
-            "browser-sandbox-off", *at(match.start()), FOUND, MEDIUM, "second-mistake"
-        )
+        yield Spot("browser-sandbox-off", *at(match.start()), FOUND, "second-mistake")
 
 
 def _variables(path, step):
@@ -266,13 +259,10 @@ def _variables(path, step):
                 kind,
                 *step.at(offset),
                 FOUND,
-                MEDIUM,
                 "shows-internals" if kind == "debug-variable" else "wrong-answer",
             )
         elif secret_name(name) and real_value(value):
-            yield Spot(
-                "secret-in-image", *step.at(offset), FOUND, MEDIUM, "image-readers"
-            )
+            yield Spot("secret-in-image", *step.at(offset), FOUND, "image-readers")
 
 
 def _arguments(final):
@@ -288,7 +278,6 @@ def _arguments(final):
                         "secret-in-image",
                         *step.at(offset),
                         FOUND,
-                        MEDIUM,
                         "image-readers",
                     )
                 else:
@@ -297,9 +286,7 @@ def _arguments(final):
             for match in USED.finditer(step.text):
                 if match[1] in given and match[0][0] != "\\":
                     place = given.pop(match[1])
-                    spot = Spot(
-                        "build-argument-secret", *place, FOUND, MEDIUM, "image-readers"
-                    )
+                    spot = Spot("build-argument-secret", *place, FOUND, "image-readers")
                     spot.steps.append(("", *step.at(match.start()), "used-here"))
                     yield spot
 
@@ -316,7 +303,7 @@ def _user(path, chain, final):
     if user:
         who = user.text.strip().strip("\"'").partition(":")[0].lower()
         if who in ("root", "0"):
-            yield Spot("runs-as-root", user.line, user.column, FOUND, LOW, "hardening")
+            yield Spot("runs-as-root", user.line, user.column, FOUND, "hardening")
         return
     if base in STEPS_DOWN or "nonroot" in tag or "nonroot" in base or "rootless" in tag:
         return
@@ -334,9 +321,7 @@ def _user(path, chain, final):
     sure = known and starts and not script
     if known or starts:
         certainty = FOUND if sure else CHECK
-        yield Spot(
-            "runs-as-root", place.line, place.column, certainty, LOW, "hardening"
-        )
+        yield Spot("runs-as-root", place.line, place.column, certainty, "hardening")
 
 
 # Compose
@@ -388,12 +373,10 @@ def _service(path, service):
             yield _power("powerful-capability", entry, dev)
     for entry in listed(service.get("security_opt")):
         if re.fullmatch(r"(?:seccomp|apparmor)[:=]\s*unconfined", text(entry)):
-            yield Spot("container-guard-off", *_place(entry), FOUND, LOW, "hardening")
+            yield Spot("container-guard-off", *_place(entry), FOUND, "hardening")
     for name in ("network_mode", "pid", "ipc"):
         if text(service.get(name)) == "host":
-            yield Spot(
-                "host-namespace", *_place(service.key(name)), CHECK, LOW, "hardening"
-            )
+            yield Spot("host-namespace", *_place(service.key(name)), CHECK, "hardening")
     for entry in items(service.get("volumes")):
         if isinstance(entry, Map):
             source, place = text(entry.get("source")), entry.get("source")
@@ -408,13 +391,11 @@ def _service(path, service):
     for name, value, place in variables:
         kind = switched(name, _filled(value))
         if kind == "certificate-check-off":
-            yield Spot(kind, *_place(place), FOUND, MEDIUM, "wrong-answer")
+            yield Spot(kind, *_place(place), FOUND, "wrong-answer")
         elif kind and not dev:
-            yield Spot(kind, *_place(place), CHECK, MEDIUM, "shows-internals")
+            yield Spot(kind, *_place(place), CHECK, "shows-internals")
         elif secret_name(name) and real_value(value):
-            yield Spot(
-                "secret-in-settings", *_place(place), FOUND, MEDIUM, "code-readers"
-            )
+            yield Spot("secret-in-settings", *_place(place), FOUND, "code-readers")
     for name in ("command", "entrypoint"):
         for entry in listed(service.get(name)):
             yield from _sandbox(
@@ -422,15 +403,13 @@ def _service(path, service):
                 entry.at if isinstance(entry, Scalar) else None,
             )
     if text(service.get("user")).partition(":")[0] in ("root", "0") and not dev:
-        yield Spot(
-            "runs-as-root", *_place(service.key("user")), FOUND, LOW, "hardening"
-        )
+        yield Spot("runs-as-root", *_place(service.key("user")), FOUND, "hardening")
 
 
 def _power(kind, node, dev):
     if dev:
-        return Spot(kind, *_place(node), CHECK, LOW, "development-file")
-    return Spot(kind, *_place(node), FOUND, MEDIUM, "second-mistake")
+        return Spot(kind, *_place(node), CHECK, "development-file")
+    return Spot(kind, *_place(node), FOUND, "second-mistake")
 
 
 def _mount(source, place, closed, image, dev):
@@ -487,14 +466,14 @@ def _ports(path, service, image, variables, dev):
             continue
         open_to_all = _without_password(image, service, variables)
         if dev:
-            yield Spot(
-                "database-port-open", *_place(entry), CHECK, LOW, "development-file"
-            )
+            yield Spot("database-port-open", *_place(entry), CHECK, "development-file")
         elif open_to_all and LIVE_PART.search(path):
-            yield Spot("database-port-open", *_place(entry), FOUND, HIGH, "no-password")
+            yield Spot(
+                "open-database-without-password", *_place(entry), FOUND, "no-password"
+            )
         else:
             reason = "no-password" if open_to_all else "one-password"
-            yield Spot("database-port-open", *_place(entry), FOUND, MEDIUM, reason)
+            yield Spot("database-port-open", *_place(entry), FOUND, reason)
 
 
 def _without_password(image, service, variables):
@@ -587,7 +566,6 @@ def _exposed(service, dev):
                         "database-port-open",
                         *_place(entry),
                         CHECK,
-                        LOW,
                         "development-file",
                     )
                     if dev
@@ -595,7 +573,6 @@ def _exposed(service, dev):
                         "database-port-open",
                         *_place(entry),
                         FOUND,
-                        MEDIUM,
                         "one-password",
                     )
                 )
@@ -604,9 +581,7 @@ def _exposed(service, dev):
 def _pod(spec, dev):
     for name in ("hostNetwork", "hostPID", "hostIPC"):
         if text(spec.get(name)) == "true":
-            yield Spot(
-                "host-namespace", *_place(spec.key(name)), CHECK, LOW, "hardening"
-            )
+            yield Spot("host-namespace", *_place(spec.key(name)), CHECK, "hardening")
     outer = spec.get("securityContext")
     images = set()
     for group in ("initContainers", "containers"):
@@ -631,7 +606,6 @@ def _pod(spec, dev):
                             "runs-as-root",
                             *_place(holder.key("runAsUser")),
                             FOUND,
-                            LOW,
                             "hardening",
                         )
                     break
@@ -643,15 +617,14 @@ def _pod(spec, dev):
                 name, value = text(entry.get("name")), text(entry.get("value"))
                 kind = switched(name, value)
                 if kind == "certificate-check-off":
-                    yield Spot(kind, *_place(entry), FOUND, MEDIUM, "wrong-answer")
+                    yield Spot(kind, *_place(entry), FOUND, "wrong-answer")
                 elif kind and not dev:
-                    yield Spot(kind, *_place(entry), CHECK, MEDIUM, "shows-internals")
+                    yield Spot(kind, *_place(entry), CHECK, "shows-internals")
                 elif secret_name(name) and real_value(value):
                     yield Spot(
                         "secret-in-settings",
                         *_place(entry),
                         FOUND,
-                        MEDIUM,
                         "code-readers",
                     )
             for name in ("command", "args"):

@@ -7,9 +7,6 @@ from .weakness_logic import Condition
 from .weakness_spots import (
     CHECK,
     FOUND,
-    HIGH,
-    LOW,
-    MEDIUM,
     Spot,
     real_value,
     secret_name,
@@ -341,7 +338,6 @@ class Call:
     line: int
     column: int
     certainty: str
-    severity: str
     reason: str
     sources: frozenset = frozenset()  # own inputs that are passed on
 
@@ -356,7 +352,6 @@ class Facts:
 @dataclass(slots=True)
 class Risk:
     certainty: str
-    severity: str
     reason: str
 
 
@@ -382,7 +377,7 @@ class Workflow:
         key = kind, *place
         if key not in self.spots:
             self.spots[key] = Spot(
-                kind, *place, risk.certainty, risk.severity, risk.reason, list(steps)
+                kind, *place, risk.certainty, risk.reason, list(steps)
             )
 
     def scalars(self, node):
@@ -425,24 +420,15 @@ class Workflow:
         reached = events & sources
         own = bool(self.job_on_own_machine(job))
         if reached & STRONG:
-            severity = LOW if rights == "no-rights" else HIGH
-            reason = "read-only" if rights == "no-rights" else rights
-            certainty = FOUND
+            if rights == "no-rights":
+                return Risk(FOUND, "read-only")
             if job.get("environment"):
-                severity, certainty, reason = (
-                    min(severity, MEDIUM, key="low medium high".split().index),
-                    CHECK,
-                    "approval",
-                )
-            elif guards.asked:
-                certainty, reason = CHECK, "asked-first"
-            return Risk(certainty, severity, reason)
+                return Risk(CHECK, "approval")
+            return Risk(CHECK, "asked-first") if guards.asked else Risk(FOUND, rights)
         if reached & WEAK_EVENTS:
-            if own:
-                return Risk(FOUND, MEDIUM, "own-machine")
-            return Risk(FOUND, LOW, "copy-only")
+            return Risk(CHECK, "own-machine") if own else Risk(FOUND, "copy-only")
         if "push" in reached:
-            return Risk(CHECK, LOW if rights == "no-rights" else MEDIUM, "after-merge")
+            return Risk(CHECK, "after-merge")
         return None
 
     @staticmethod
@@ -463,7 +449,7 @@ class Workflow:
             self.add(
                 "all-write-rights",
                 self.root.key("permissions"),
-                Risk(FOUND, LOW, "hardening"),
+                Risk(FOUND, "hardening"),
             )
         guards, memo = {}, {}
         jobs = {
@@ -509,13 +495,11 @@ class Workflow:
             self.add(
                 "all-write-rights",
                 job.key("permissions"),
-                Risk(FOUND, LOW, "hardening"),
+                Risk(FOUND, "hardening"),
             )
         own = self.job_on_own_machine(job)
         if own is not None and events & WEAK_EVENTS:
-            self.add(
-                "own-machine-for-strangers", own, Risk(CHECK, MEDIUM, "own-machine")
-            )
+            self.add("own-machine-for-strangers", own, Risk(CHECK, "own-machine"))
         uses = job.get("uses")
         if isinstance(uses, Scalar):
             self.called(uses.text, job.get("with"), job, guard, events, rights, env, {})
@@ -529,9 +513,9 @@ class Workflow:
         """One variable: a switched-off check, or a secret that stands in the file."""
         kind = switched(key.text, text(value))
         if kind == "certificate-check-off":
-            self.add(kind, key, Risk(FOUND, MEDIUM, "wrong-answer"))
+            self.add(kind, key, Risk(FOUND, "wrong-answer"))
         elif secret_name(key.text) and real_value(text(value)):
-            self.add("secret-in-settings", key, Risk(FOUND, MEDIUM, "code-readers"))
+            self.add("secret-in-settings", key, Risk(FOUND, "code-readers"))
 
     def steps(self, steps, job, guard, events, rights, env):
         outputs, fetched = {}, None
@@ -548,7 +532,7 @@ class Workflow:
                 self.injected(scalar, job, guard, here, rights, inside, outputs)
             if isinstance(run, Scalar):
                 for offset, kind in shell(run.text):
-                    self.add(kind, run, Risk(FOUND, MEDIUM, "wrong-answer"), offset)
+                    self.add(kind, run, Risk(FOUND, "wrong-answer"), offset)
             if action.startswith("./"):
                 self.called(
                     text(uses),
@@ -569,11 +553,11 @@ class Workflow:
                 outputs[text(step.get("id")).lower()] = action
         if fetched:
             node, risk, _, offset = fetched
-            if risk.severity != LOW:
+            if risk.reason not in ("read-only", "copy-only"):
                 self.add(
                     "stranger-code-fetched",
                     node,
-                    Risk(CHECK, MEDIUM, risk.reason),
+                    Risk(CHECK, risk.reason),
                     offset,
                 )
 
@@ -595,12 +579,11 @@ class Workflow:
             return
         if version in ("main", "master", "develop", "dev", "HEAD", "latest"):
             secret = any("secrets." in s.text for s in self.scalars(step))
-            risk = (
-                Risk(FOUND, MEDIUM, "secrets")
-                if secret
-                else Risk(FOUND, LOW, "hardening")
-            )
-            self.add("action-from-a-branch", uses, risk)
+            if secret:
+                risk = Risk(FOUND, "secrets")
+                self.add("action-from-a-branch-with-secrets", uses, risk)
+            else:
+                self.add("action-from-a-branch", uses, Risk(FOUND, "hardening"))
 
     # Text
 
@@ -653,7 +636,7 @@ class Workflow:
                 if len(self.facts.calls) >= MAX_CALLS:
                     self.whole = False
                 elif risk or inputs:
-                    risk = risk or Risk("", "", "")
+                    risk = risk or Risk("", "")
                     self.facts.calls.append(
                         Call(
                             target,
@@ -661,7 +644,6 @@ class Workflow:
                             key.line,
                             key.column,
                             risk.certainty,
-                            risk.severity,
                             risk.reason,
                             inputs,
                         )
@@ -807,14 +789,14 @@ def connect(files):
     waiting, seen = [], set()
     for path, reading in files.items():
         for call in reading.facts.calls:
-            if call.severity:
+            if call.reason:
                 waiting.append(
                     (path, call, call, [(path, call.line, call.column, "passed-here")])
                 )
     while waiting:
         path, call, origin, steps = waiting.pop()
         target = _target(path, call.target, files)
-        key = target, call.name, origin.severity, origin.certainty
+        key = target, call.name, origin.reason
         if target is None or key in seen or len(steps) > 6:
             continue
         seen.add(key)
@@ -830,7 +812,6 @@ def connect(files):
                         line,
                         column,
                         origin.certainty,
-                        origin.severity,
                         origin.reason,
                         list(steps),
                     )
