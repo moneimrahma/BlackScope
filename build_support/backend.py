@@ -2,6 +2,7 @@
 
 import base64
 import csv
+import gzip
 import hashlib
 import io
 import stat
@@ -40,6 +41,9 @@ LICENSES = {"LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.md"}
 SOURCES = (
     MODULES | LICENSES | {"README.md", "pyproject.toml", "build_support/backend.py"}
 )
+
+
+TIMESTAMP = 315532800  # 1980-01-01 UTC, the earliest date a wheel can hold
 
 
 def require(ok):
@@ -96,6 +100,31 @@ def verify_wheel(path, info, files):
     require(not rows)
 
 
+def repack_sdist(path):
+    """Fix dates and store without compression, whose output varies by zlib build."""
+    output = io.BytesIO()
+    with (
+        tarfile.open(path, "r:gz") as built,
+        gzip.GzipFile("", "wb", 0, output, TIMESTAMP) as stream,
+        tarfile.open(fileobj=stream, mode="w", format=tarfile.PAX_FORMAT) as archive,
+    ):
+        for member in built:
+            member.mtime = TIMESTAMP
+            member.pax_headers = {}
+            archive.addfile(member, built.extractfile(member))
+    path.write_bytes(output.getvalue())
+
+
+def repack_wheel(path):
+    output = io.BytesIO()
+    with zipfile.ZipFile(path) as built, zipfile.ZipFile(output, "w") as archive:
+        for member in built.infolist():
+            entry = zipfile.ZipInfo(member.filename)
+            entry.external_attr = member.external_attr
+            archive.writestr(entry, built.read(member))
+    path.write_bytes(output.getvalue())
+
+
 def build(destination, *, wheel):
     inputs = sources()
     version = tomllib.loads(inputs["pyproject.toml"].decode())["project"]["version"]
@@ -111,6 +140,7 @@ def build(destination, *, wheel):
             if wheel:
                 name = buildapi.build_wheel(tmp)
                 require(name == prefix + "-py3-none-any.whl")
+                repack_wheel(root / name)
                 files = {key: inputs[key] for key in MODULES}
                 for key in LICENSES:
                     files[f"{info}/licenses/{key}"] = inputs[key]
@@ -120,6 +150,7 @@ def build(destination, *, wheel):
             else:
                 name = buildapi.build_sdist(tmp)
                 require(name == prefix + ".tar.gz")
+                repack_sdist(root / name)
                 verify_sdist(
                     root / name,
                     prefix,

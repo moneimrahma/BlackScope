@@ -127,9 +127,16 @@ def files():
         workflows == [Path(".github/workflows/checks.yml")], "Review workflow inventory"
     )
     check(stat.S_ISREG(workflows[0].lstat().st_mode), "Unexpected workflow file")
-    text = workflows[0].read_text()
-    for required in ("permissions: {}", "runs-on: ubuntu-24.04", "timeout-minutes: 5"):
-        check(required in text, "Missing workflow restriction")
+    text = workflows[0].read_text().replace("${{ matrix.python }}", "")
+    lines = [line.strip() for line in text.splitlines()]
+    runners = [line for line in lines if line.startswith("runs-on:")]
+    check(
+        [line for line in lines if line.startswith("permissions:")]
+        == ["permissions: {}"]
+        and set(runners) == {"runs-on: ubuntu-24.04"}
+        and lines.count("timeout-minutes: 5") == len(runners),
+        "Missing workflow restriction",
+    )
     for forbidden in (
         "pull_request_target",
         "secrets.",
@@ -161,6 +168,10 @@ def build(commit, destination):
         for name in (wheel, sdist):
             with (destination / name).open("xb") as output:
                 output.write((Path(stage) / name).read_bytes())
+        with (destination / "SHA256SUMS").open("x") as output:
+            for name in (wheel, sdist):
+                digest = sha256((destination / name).read_bytes()).hexdigest()
+                output.write(f"{digest}  {name}\n")
 
 
 def packages():
@@ -175,8 +186,13 @@ def packages():
         },
         "Review backend",
     )
-    requirements = Path("requirements-ci.txt").read_text().splitlines()
-    check(len(requirements) == len(PINS), "Review CI dependencies")
+    build = Path("requirements-build.txt").read_text().splitlines()
+    include, *lint = Path("requirements-ci.txt").read_text().splitlines()
+    requirements = build + lint
+    check(
+        include == "-r requirements-build.txt" and len(requirements) == len(PINS),
+        "Review CI dependencies",
+    )
     for (package, version), requirement in zip(PINS.items(), requirements, strict=True):
         prefix = f"{package}=={version} --hash=sha256:"
         check(requirement.startswith(prefix), "Unexpected CI pin")
