@@ -60,7 +60,10 @@ def _permission(context, names, at):
 def _other_kind(folder, record):
     """Describe a record that this module does not manage, or return None."""
     try:
-        source = load(folder / "authorization.json")["source"]
+        context = load(folder / "authorization.json")
+        source = context["source"]
+        seal = context.pop("seal")
+        require(seal == digest(context), "Authorization changed")
     except UNREADABLE:
         return None
     if type(source) is not str or source in KINDS:

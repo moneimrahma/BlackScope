@@ -110,4 +110,5 @@ and `set_defaults(run=function)`. `function(args)` prints its result with
 refuse. Then add one line to `EXTENSIONS` in `cli.py`. To give a refusal its own
 explanation, add its text to `errors.REASONS`. If the group keeps its own kind of
 record, add a read-only function to `status.OTHER_KINDS`. Until then `status` lists
-such a record as another kind and `recover` refuses it.
+such a record as another kind. `recover` refuses any record that holds file names
+missing from `recovery.FILES`, whatever its kind.

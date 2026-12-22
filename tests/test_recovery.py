@@ -438,6 +438,9 @@ class Status(Store):
         path = self.root / key / "authorization.json"
         record = json.loads(path.read_bytes()) | {"source": "CANARY"}
         path.write_bytes(policy.encode(record))
+        self.assertIn("DO NOT USE", self.call("status"))
+        del record["seal"]
+        path.write_bytes(policy.encode(record | {"seal": policy.digest(record)}))
         (self.root / key / "other.json").touch(mode=0o600)
         text = self.call("status")
         self.assertIn("other kind of record", text)
