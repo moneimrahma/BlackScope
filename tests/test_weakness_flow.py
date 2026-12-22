@@ -200,10 +200,11 @@ class Unsure(unittest.TestCase):
             (f"if len(u) > 9: return ''\n{get}", sure),
             (f"if not isinstance(u, str): return ''\n{get}", sure),
             (f"print(u)\nremember(u)\n{get}", sure),
+            (f"if not Address(u): return ''\n{get}", sure),
             (f"if request.args.get('safe'): address_ok('a')\n{get}", sure),
         ):
             with self.subTest(body):
-                head = "from lists import address_ok, assert_reachable, remember\nimport guard"
+                head = "from lists import address_ok, assert_reachable, remember\nimport guard\nclass Address:\n    def __init__(self, u): self.u = u"
                 self.assertEqual(self.certainty(body, head), expected)
 
     def test_what_a_library_makes(self):

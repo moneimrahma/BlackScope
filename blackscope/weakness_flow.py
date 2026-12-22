@@ -1354,9 +1354,9 @@ class Flow:
 
     def doubts(self, target, rules, kind):
         """Whether a call may refuse bad values in a way that nobody followed."""
-        name = target[1] if target[0] == "name" else self.units[target[1]].name
         if target[0] not in ("name", "unit"):
             return False
+        name = target[1] if target[0] == "name" else self.units[target[1]].name
         last = name.rpartition(".")[2]
         if target[0] == "name" and kind == "test" and name.startswith("?"):
             if last in SEARCHES:  # a pattern that is put together elsewhere
