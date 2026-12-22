@@ -89,7 +89,8 @@ default of the library.
 | 4 | Other signatures and certificates | They are at risk only once a large quantum computer exists |
 | 5 | No rank | Something must be found out first, or a draft algorithm should move to the final one |
 
-The number of a step in the readable report is not its `order`, because ranks can be missing.
+The readable report and the fix brief number the steps from 1 and say which of them have
+equal rank. That number is not the `order`.
 Entries with the same `order` are ties, listed in `tied_with`. Their sequence in the
 report means nothing. One place can be in two recommendations: RSA with 1024 bits is too
 short today and also needs a post-quantum replacement.
@@ -192,6 +193,8 @@ A weak value **can be reported although it is not used** when:
   the loop skips.
 - a value passes through a chain of several functions and objects before it is used. An
   earlier setting can be reported, even if your code replaced it at the start of the chain.
+- two values go through the same helper function, such as one that trims a name. What the
+  helper returns can stand for both of them.
 - a value is shared by the whole file. A function sets it and then calls another function
   that sets it again. The earlier value can be reported.
 - a JavaScript class adds its own defaults to the options it gets, as in
