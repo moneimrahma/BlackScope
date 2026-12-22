@@ -148,6 +148,7 @@ class Space:
     def __init__(self, project, space):
         self.project, self.space = project, space
         self.routes, self.names = (), SimpleNamespace(modules={})
+        self.unread = project.unread
 
     def facts(self, name):
         return self.space.files
@@ -384,7 +385,7 @@ class Flow(weakness_flow.Flow):
         if sure:
             found = {t: found[t] for t in sure}
         if len(found) > weakness_flow.MAX_TARGETS:
-            self.project.partial(unit.id[0], "too-complex")
+            self.partial(unit.id[0], "too-complex")
         return [*found.items()][: weakness_flow.MAX_TARGETS]
 
     def fitting(self, unit, site, targets, depth):

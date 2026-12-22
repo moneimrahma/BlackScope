@@ -1670,7 +1670,20 @@ class Access(Go):
     def test_a_role_that_is_handed_to_a_middleware(self):
         more = """
             func authenticate(role string) func(http.Handler) http.Handler {
-                return jwtauth.Authenticator(role)
+                return func(next http.Handler) http.Handler {
+                    return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+                        _, claims, err := jwtauth.FromContext(r.Context())
+                        if err != nil {
+                            http.Error(w, "no", http.StatusUnauthorized)
+                            return
+                        }
+                        for _, one := range claims["groups"].([]string) {
+                            if one == role {
+                                next.ServeHTTP(w, r)
+                            }
+                        }
+                    })
+                }
             }
 
             func main() {"""
