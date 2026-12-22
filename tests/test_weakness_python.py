@@ -819,6 +819,9 @@ class Limits(unittest.TestCase):
         self.assertTrue(result["complete"])
         self.assertEqual([e["line"] for e in result["entries"]], [6])
 
+    def test_what_a_dependency_gives(self):
+        self.check({"api.py": DEPENDS, "pages.py": PAGE})
+
     def test_a_file_with_the_name_of_a_library_hides_nothing(self):
         app = (
             "import os\nfrom flask import Flask, request\napp = Flask(__name__)\n"
@@ -896,6 +899,77 @@ class Limits(unittest.TestCase):
         self.assertIn(one, kept)
         self.assertEqual(project.parts, {"a.py": "too-complex"})
 
+
+PAGE = """class Page:
+    def __init__(self, sort: str, size: int = 5):
+        self.sort = sort
+        self.size = size
+
+
+class Shop:
+    def __init__(self, name):
+        self.name = name
+
+    def ping(self, host):
+        return "ping " + host
+"""
+
+DEPENDS = """import subprocess
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, Request
+
+from pages import Page, Shop
+
+router = APIRouter()
+
+
+def wanted(host: str):
+    return "ping " + host
+
+
+def fixed(host: str):
+    return "ping localhost"
+
+
+def sent(request: Request):
+    return request.query_params["q"]
+
+
+def deeper(q: str = Depends(sent)):
+    return "ping " + q
+
+
+def shop():
+    return Shop("one")
+
+
+Wanted = Annotated[str, Depends(wanted)]
+
+
+@router.get("/a")
+def a(one: str = Depends(wanted), two: str = Depends(fixed)):
+    subprocess.run(one, shell=True)  # problem
+    subprocess.run(two, shell=True)  # fine
+
+
+@router.get("/b")
+def b(one: Wanted, two: Annotated[str, Depends(deeper)]):
+    subprocess.run(one, shell=True)  # problem
+    subprocess.run(two, shell=True)  # problem
+
+
+@router.get("/c")
+def c(page: Page = Depends()):
+    subprocess.run(f"ls {page.size}", shell=True)  # fine
+    subprocess.run(f"ls {page.sort}", shell=True)  # problem
+
+
+@router.get("/d")
+def d(host: str, shop: Annotated[Shop, Depends(shop)]):
+    subprocess.run(shop.name, shell=True)  # fine
+    subprocess.run(shop.ping(host), shell=True)  # problem
+"""
 
 if __name__ == "__main__":
     unittest.main()

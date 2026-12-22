@@ -228,6 +228,7 @@ class Flow:
         self.order, self.now = {}, (0, -1)
         self.found = {}
         self.callers = defaultdict(set)  # {unit: (unit, number) of each call}
+        self.dependencies = set()  # units that a framework calls for a parameter
         self.harmless = set()  # parameters of handlers that hold no text of a visitor
         self.reporters = set()  # units in which input met a dangerous call
         self.writers = defaultdict(set)  # {field: units that put something into it}
@@ -577,26 +578,42 @@ class Flow:
                 view = rules.views.get(name)
                 if view and self.applies(view, args, named):
                     self.views[unit.id] = view
-                source = rules.handlers.get(name)
-                if source is None:
-                    continue
-                for number in range(1 if unit.owner else 0, len(unit.params)):
-                    part = address(args, unit.params[number])
-                    self.harmless.add((unit.id, number))
-                    if part in NUMBERS:
-                        self.inputs.pop((unit.id, number), None)
-                        continue
-                    kinds = unit.types.get(number, ())
-                    if number in unit.defaults and self.given(unit, number, rules):
-                        continue
-                    if kinds and all(self.plain(unit, k, rules) for k in kinds):
-                        continue
-                    if part and part != "path":
-                        clean = source.clean | {SEGMENT}
-                        one = Source(source.what, source.kind, clean)
-                        self.inputs[unit.id, number] = one
-                        continue
-                    self.inputs[unit.id, number] = source
+                if source := rules.handlers.get(name):
+                    self.fed(unit, source, args, rules)
+
+    def fed(self, unit, source, args, rules):
+        """The parameters of this function are what a visitor sends."""
+        for number in range(1 if unit.owner else 0, len(unit.params)):
+            part = address(args, unit.params[number])
+            self.harmless.add((unit.id, number))
+            if part in NUMBERS:
+                self.inputs.pop((unit.id, number), None)
+                continue
+            kinds = unit.types.get(number, ())
+            if number in unit.defaults and self.given(unit, number, rules):
+                for kind in kinds:  # page: Page = Depends()
+                    target = self.resolve(unit, kind)
+                    if target and target.path:
+                        made = self.method((target.path, target.name), "__init__")
+                        self.depended(made, source, rules)
+                continue
+            if kinds and all(self.plain(unit, k, rules) for k in kinds):
+                continue
+            if part and part != "path":
+                clean = source.clean | {SEGMENT}
+                one = Source(source.what, source.kind, clean)
+                self.inputs[unit.id, number] = one
+                continue
+            self.inputs[unit.id, number] = source
+
+    def depended(self, target, source, rules):
+        """A framework calls this function itself, with what a visitor sends."""
+        unit = self.units.get(target)
+        if unit is None or target in self.dependencies:
+            return
+        self.dependencies.add(target)
+        self.fed(unit, source, [], rules)
+        self.enqueue(target)
 
     def given(self, unit, number, rules):
         """Whether the default says that the framework makes the value itself."""
@@ -787,7 +804,7 @@ class Flow:
             maker = self.units[owner.id[0], 0]
             value = self.solve(maker, owner.defaults[number], depth + 1)
             for item, trail in value.items():
-                if item[1][0] in WRITTEN:
+                if item[1][0] in WRITTEN or item[1][0] in ("input", "new"):
                     add(found, item, trail)
         if owner.owner and number == 0:
             add(found, entry(("new", *owner.owner)), ())
@@ -848,7 +865,10 @@ class Flow:
         if target.path is None:
             return {entry(("name", target.name + "()")): ()}
         facts = self.files.get(target.path)
-        if facts and target.name in facts.units[0].vars:
+        if facts and target.name in {*facts.units[0].vars} - {*facts.classes}:
+            maker = facts.units[0]
+            if self.made(maker.vars[target.name], self.language(unit)):
+                return self.solve(maker, maker.vars[target.name], 1)
             return self.behind(unit, ("name", kind), (), 1)
         return {entry(("new", target.path, target.name)): ()}
 
@@ -1442,10 +1462,16 @@ class Flow:
         if not unknown and name in rules.gives:
             for value, _ in args[rules.gives[name] :][:1]:
                 for item in [*value]:
+                    source = rules.handlers.get(name)
                     if item[1][0] == "unit" and not item[2]:
+                        if source:
+                            self.depended(item[1][1], source, rules)
                         some = self.enter(unit, site, item[1][1], None, [], {})
                         result.update(some)
                     elif item[1][0] == "class":
+                        made = self.method(item[1][1:], "__init__")
+                        if source and made:
+                            self.depended(made, source, rules)
                         result[entry(("new", *item[1][1:]))] = ()
         if name.startswith(rules.builders):
             return result
