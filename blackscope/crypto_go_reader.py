@@ -6,6 +6,7 @@ token is looked at a fixed number of times, so time grows with the size of the f
 """
 
 import re
+from dataclasses import dataclass
 
 from .crypto_flow import (
     Assign,
@@ -23,6 +24,7 @@ from .crypto_flow import (
     Index,
     Join,
     Name,
+    Node,
     Other,
     Return,
     Table,
@@ -102,6 +104,8 @@ ENDINGS = frozenset(
         for form in ("", "f", "ln")
     )
 )
+# These run the deferred code first.
+UNWINDING = ("panic", "Goexit", "Panic", "Panicf", "Panicln")
 CONSTANTS = {"nil": None, "true": True, "false": False}
 ESCAPE = re.compile(
     r"\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|([0-7]{3})|(.))"
@@ -153,6 +157,24 @@ def module(path):
     return re.sub(r"/v[0-9]{1,4}(?=/|\Z)", "", path)
 
 
+@dataclass(slots=True, eq=False)
+class Address(Node):
+    """&value"""
+
+    value: Node = None
+
+
+@dataclass(slots=True, eq=False)
+class Followed(Node):
+    """*value"""
+
+    value: Node = None
+
+
+def bare(node):
+    return node.value if isinstance(node, (Address, Followed)) else node
+
+
 class Reader:
     """names maps an import path to the package name, if they differ."""
 
@@ -170,6 +192,9 @@ class Reader:
         self.declared, self.wanted = set(), {}
         self.layouts, self.unnamed = {}, []
         self.label, self.around, self.leaving = None, [], [(0, [])]
+        # How a function gets each parameter, by the id of the function: "*" for a
+        # pointer, the name of a type of this package, or "" for anything else.
+        self.pointed, self.passed = False, {}
 
     # Tokens
 
@@ -491,11 +516,12 @@ class Reader:
         parameters, results, shapes = self.signature()
         if self.kind != "{":
             return Other() if not named else None
-        own, shape = receiver or (None, None)
-        given = [(n, self.typed(t)) for n, t in (*parameters, *results)]
+        own, shape, form = receiver or (None, None, "")
+        given = [(n, self.typed(t)) for n, t, _ in (*parameters, *results)]
+        forms = {n: f for n, _, f in (*parameters, (own, shape, form))}
         if own and own != "_":
             given.append((own, self.typed(shape)))
-        self.results.append([n for n, _ in results])
+        self.results.append([n for n, *_ in results])
         self.leaving.append((self.depth + 1, []))
         body = self.within(self.statements) or []
         body = self.last(body, self.leaving.pop()[1])
@@ -510,8 +536,11 @@ class Reader:
             self.wanted.setdefault(shape.name, place)
             method = Attr(*place, Name(*place, shape.name), name)
             value = Function(*place, None, given, body, receiver=own)
+            self.passed[id(value)] = forms
             return Assign(target=method, value=value)
-        return Function(*place, None if receiver else name, given, body)
+        value = Function(*place, None if receiver else name, given, body)
+        self.passed[id(value)] = forms
+        return value
 
     @staticmethod
     def last(body, leaving):
@@ -530,7 +559,13 @@ class Reader:
         shape = self.type()
         if self.kind == ",":
             self.i += 1
-        return name, shape
+        return name, shape, self.form(shape)
+
+    def form(self, shape):
+        """How a value of the type that was just read is passed, see passed."""
+        if self.pointed:
+            return "*"
+        return shape.name if isinstance(shape, Name) else ""
 
     def signature(self):
         if self.kind != "(":
@@ -543,7 +578,7 @@ class Reader:
         return parameters, [], shapes
 
     def parameters(self):
-        """Names with their types, and all types."""
+        """Names with their types and how they are passed, and all types."""
         found, waiting, shapes = [], [], []
         while self.i < self.end:
             before, following = self.i, self.after(self.i + 1)
@@ -558,7 +593,7 @@ class Reader:
                 name = self.values[self.i]
                 self.i += 1
                 shape = self.type()
-                found += [(n, shape) for n in (*waiting, name)]
+                found += [(n, shape, self.form(shape)) for n in (*waiting, name)]
                 shapes[len(shapes) - len(waiting) :] = [shape] * (len(waiting) + 1)
                 waiting = []
             else:
@@ -576,7 +611,7 @@ class Reader:
         return self.deeper(self.type_here)
 
     def type_here(self):
-        listed = False
+        listed, pointed = False, self.kind == "*"
         while self.kind in ("*", "[", "...", "<-"):
             if self.kind == "[":
                 listed = True
@@ -612,6 +647,7 @@ class Reader:
             self.i = min(self.partners[self.i + 1] + 1, self.end)
         else:
             self.broken = True
+        self.pointed = pointed
         return Group(items=[shape]) if listed and shape else shape
 
     def length(self):
@@ -697,9 +733,13 @@ class Reader:
             called = self.kind == "func"
             node = self.expression()
             depth, leaving = self.leaving[-1]
-            late = kind == "defer" and called and self.depth == depth
-            if late and len(leaving) < MAX_DEFERS and not node.args:
-                leaving.append((self.temporary().name, node))
+            if not called:
+                return [node]
+            if not isinstance(node, Call):
+                self.broken = True
+            elif kind == "defer" and isinstance(node.func, Function) and not node.args:
+                if self.depth == depth and len(leaving) < MAX_DEFERS:
+                    leaving.append((self.temporary().name, node))
             return [node]
         if kind in ("break", "continue", "goto", "fallthrough"):
             self.i += 1
@@ -708,7 +748,11 @@ class Reader:
                 self.i += 1
             return self.left(kind, label) if kind in ("break", "continue") else []
         found = self.simple()
-        return [*found, Exit()] if found and self.is_ending(found[-1]) else found
+        ending = self.ending(found[-1]) if found else None
+        if ending is None:
+            return found
+        late = self.unwound() if ending in UNWINDING else []
+        return [*found, *(late or [Exit()])]
 
     def returned(self):
         self.i += 1
@@ -718,9 +762,12 @@ class Reader:
         else:
             values = self.expressions()
             value = values[0] if len(values) == 1 else Group(items=values)
+        return [Return(value=value), *self.unwound()]
+
+    def unwound(self):
+        """The way to the code that was deferred last."""
         _, leaving = self.leaving[-1]
-        ends = [Exit(loop=True, label=label) for label, _ in leaving[-1:]]
-        return [Return(value=value), *ends]
+        return [Exit(loop=True, label=label) for label, _ in leaving[-1:]]
 
     def left(self, kind, label):
         """Break or continue. A loop with a last part goes there to continue."""
@@ -733,12 +780,14 @@ class Reader:
         return [Exit()]
 
     @staticmethod
-    def is_ending(node):
+    def ending(node):
+        """The name of a call that does not come back."""
         func = node.func if isinstance(node, Call) else None
         if isinstance(func, Name):
-            return func.name == "panic"
+            return func.name if func.name == "panic" else None
         base = func.base if isinstance(func, Attr) else None
-        return isinstance(base, Name) and (base.name, func.name) in ENDINGS
+        known = isinstance(base, Name) and (base.name, func.name) in ENDINGS
+        return func.name if known else None
 
     def simple(self):
         items = self.expressions()
@@ -751,11 +800,12 @@ class Reader:
             return self.assigned(items, self.expressions(), kind == ":=")
         if kind in ("++", "--"):
             self.i += 1
-            return [Assign(target=item, value=Other()) for item in items]
+            return [Assign(target=bare(item), value=Other()) for item in items]
         if kind in CHANGES:
             self.i += 1
             value = self.expression()
-            return [value, *(Assign(target=item, value=Other()) for item in items)]
+            changed = [Assign(target=bare(item), value=Other()) for item in items]
+            return [value, *changed]
         if kind == "<-":
             self.i += 1
             items.append(self.expression())
@@ -922,6 +972,7 @@ class Reader:
 
     @staticmethod
     def by_type(shapes, subject):
+        shapes = [bare(shape) for shape in shapes]
         body = [
             Call(shape.line, shape.column, Name(name=ASSERTED), [Other(), shape])
             for shape in shapes
@@ -986,12 +1037,19 @@ class Reader:
         return total
 
     def operand(self):
-        signs = set()
+        signs = []
         while self.kind in SIGNS:
-            signs.add(self.kind)
+            signs.append(self.kind)
             self.i += 1
         node = self.primary()
-        return node if signs <= {"*", "&", "+"} else Other(items=[node])
+        if not set(signs) <= {"*", "&", "+"}:
+            return Other(items=[node])
+        last = next((sign for sign in signs if sign != "+"), None)
+        if last is None or isinstance(node, (Const, Other)):
+            return node
+        return (Address if last == "&" else Followed)(
+            node.line, node.column, bare(node)
+        )
 
     def primary(self):
         kind, place = self.kind, self.here()
@@ -1033,6 +1091,8 @@ class Reader:
         else:
             self.type()
         if self.kind == "{":
+            if isinstance(inner, Name) and self.kinds[self.i - 2] == "*":
+                inner = Address(value=inner)
             return self.content(kind, inner)
         if self.kind == "(":
             given = self.within(self.arguments) or [Other()]
@@ -1044,6 +1104,8 @@ class Reader:
         links = 0
         while True:
             kind = self.kind
+            if kind in (".", "(", "["):
+                node = bare(node)
             if kind == ".":
                 node = self.selected(node, place)
             elif kind == "(":
@@ -1157,6 +1219,8 @@ class Reader:
         if self.kind != "{":
             return self.expression()
         place = self.here()
+        if isinstance(inner, Address):
+            return Address(*place, self.literal(inner.value, place))
         if isinstance(inner, (Name, Attr)):
             return self.literal(inner, place)
         elided = inner.items[0] if isinstance(inner, Group) else None

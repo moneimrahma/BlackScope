@@ -819,6 +819,30 @@ func j() (bits int) {
 func k() { rsa.GenerateKey(rand.Reader, j()) } //= RSA qo ?
 """)
 
+    def test_a_panic_runs_deferred_code(self):
+        for ending, more in (
+            ("panic(text)", "o"),
+            ("log.Panicf(text)", "o"),
+            ("os.Exit(1)", ""),
+        ):
+            with self.subTest(ending):
+                self.check(f"""
+func f(x bool) {{
+	bits := 4096
+	defer func() {{ rsa.GenerateKey(rand.Reader, bits) }}() //= RSA q{more} ?
+	if x {{ bits = 1024; {ending} }}
+	bits = 3072
+}}
+""")
+
+    def test_deferred_code_that_is_not_called(self):
+        for word in ("defer", "go"):
+            entries, _, problem = scan(
+                HEAD + f"func f() {{ md5.New(); {word} func() {{}} }}"
+            )
+            self.assertEqual([e["algorithm"] for e in entries], ["MD5"])
+            self.assertEqual(problem, "broken-syntax")
+
     def test_two_objects_of_one_type(self):
         self.check("""
 type plan struct { bits int; lowest uint16; sum crypto.Hash }
@@ -886,6 +910,114 @@ func f() { other := plan{bits: 3072}; other.weaken() }
 func g() { rsa.GenerateKey(rand.Reader, chosen.bits) } //= RSA q ?
 """)
 
+    def test_a_copy_leaves_the_first_object_alone(self):
+        for change in (
+            "a.strengthen()",
+            "strong(1, a)",
+            "func(p plan) { p.bits = 4096 }(a)",
+            "b := a.with(4096); b.bits = 3072",
+            "b, n := a, 0; b.bits = 4096",
+            "b := box{plan: a}; b.plan.bits = 4096",
+            "b := []plan{a}; b[0].bits = 4096",
+            'b := map[string]plan{"b": a}; b["b"].bits = 4096',
+            "b := append(list, a); b[1].bits = 4096",
+            "for _, b := range []plan{a} { b.bits = 4096 }",
+        ):
+            with self.subTest(change):
+                self.check(f"""
+type plan struct {{ bits int }}
+type box struct {{ plan plan }}
+var list = []plan{{{{bits: 3072}}}}
+func (p plan) strengthen() {{ p.bits = 4096 }}
+func (p plan) with(bits int) plan {{ p.bits = bits; return p }}
+func strong(n int, p plan) {{ p.bits = 4096 }}
+func f() {{
+	a := plan{{1024}}
+	{change}
+	rsa.GenerateKey(rand.Reader, a.bits) //= RSA qo ?
+}}
+""")
+        self.check("""
+type plan struct { bits int }
+type box struct { plan plan }
+func (p *plan) strengthen() { p.bits = 4096 }
+func strong(p *plan) { p.bits = 4096 }
+func f() {
+	a, b, c := plan{1024}, &plan{1024}, box{plan: plan{1024}}
+	a.strengthen()
+	rsa.GenerateKey(rand.Reader, a.bits) //= RSA q ?
+	strong(b)
+	rsa.GenerateKey(rand.Reader, b.bits) //= RSA q ?
+	d := c
+	d.plan.bits = 4096
+	rsa.GenerateKey(rand.Reader, c.plan.bits) //= RSA qo ?
+	e := plan{1024}
+	e.bits = 3072
+	g := e
+	rsa.GenerateKey(rand.Reader, g.bits) //= RSA q ?
+}
+""")
+
+    def test_a_copy_of_a_struct_is_an_object_of_its_own(self):
+        self.check("""
+type plan struct { bits int }
+type box struct { plan plan }
+var standard = plan{bits: 1024}
+func (p plan) with(bits int) plan { p.bits = bits; return p }
+func (p *plan) same() *plan { return p }
+func given(p plan) {
+	p.bits = 3072
+	rsa.GenerateKey(rand.Reader, p.bits) //= RSA q ?
+}
+func f(x bool) {
+	mine := standard
+	mine.bits = 3072
+	rsa.GenerateKey(rand.Reader, mine.bits) //= RSA q ?
+	rsa.GenerateKey(rand.Reader, standard.bits) //= RSA qo ?
+	given(standard)
+	other := standard.with(4096)
+	rsa.GenerateKey(rand.Reader, other.bits) //= RSA q ?
+	first := box{plan: standard}
+	second := first
+	second.plan.bits = 3072
+	rsa.GenerateKey(rand.Reader, second.plan.bits) //= RSA q ?
+	rsa.GenerateKey(rand.Reader, first.plan.bits) //= RSA qo ?
+	pointer := &plan{bits: 1024}
+	copied := *pointer
+	copied.bits = 3072
+	rsa.GenerateKey(rand.Reader, copied.bits) //= RSA q ?
+	rsa.GenerateKey(rand.Reader, pointer.bits) //= RSA qo ?
+	again := pointer.same()
+	again.bits = 4096
+	rsa.GenerateKey(rand.Reader, pointer.bits) //= RSA q ?
+	either := plan{bits: 1024}
+	if x { either = plan{bits: 2048} }
+	last := either
+	last.bits = 3072
+	rsa.GenerateKey(rand.Reader, last.bits) //= RSA q ?
+}
+""")
+
+    def test_a_pointer_sees_what_the_struct_gets(self):
+        self.check("""
+type plan struct { bits int }
+func reset(p *plan) { *p = plan{bits: 1024} }
+func f() {
+	a, b, c := plan{bits: 3072}, plan{bits: 3072}, plan{bits: 3072}
+	reset(&a)
+	rsa.GenerateKey(rand.Reader, a.bits) //= RSA qo ?
+	to := &b
+	b = plan{bits: 1024}
+	rsa.GenerateKey(rand.Reader, to.bits) //= RSA qo ?
+	for _, p := range []*plan{&c} { p.bits = 1024 }
+	rsa.GenerateKey(rand.Reader, c.bits) //= RSA qo ?
+	list := []*plan{{bits: 3072}}
+	first := list[0]
+	first.bits = 1024
+	rsa.GenerateKey(rand.Reader, list[0].bits) //= RSA qo ?
+}
+""")
+
     def test_a_written_type_stays_when_the_value_is_unknown(self):
         self.check("""
 type server struct { key *ecdh.PrivateKey }
@@ -927,6 +1059,26 @@ func f(x bool) {{
 {grown}
 	exec.Command("openssl", args...) //? openssl-program
 }}
+""")
+
+    def test_the_places_in_a_list_after_append(self):
+        self.check("""
+func f(x bool) {
+	n := 1024
+	sizes := append([]int{n, n}, 4096)
+	rsa.GenerateKey(rand.Reader, sizes[1]) //= RSA qo ?
+	rsa.GenerateKey(rand.Reader, sizes[2]) //= RSA q ?
+	if x { n = 2048 }
+	sizes = append([]int{4096}, n, 3072)
+	rsa.GenerateKey(rand.Reader, sizes[1]) //= RSA qo ?
+	rsa.GenerateKey(rand.Reader, sizes[2]) //= RSA q ?
+	if x { sizes = []int{1024, 1024, 1024, 1024} }
+	sizes = append(sizes, 4096)
+	rsa.GenerateKey(rand.Reader, sizes[3]) //= RSA qo ?
+	suites := []uint16{tls.TLS_AES_128_GCM_SHA256}
+	if x { suites = append(suites, other) }
+	server.TLSConfig.CipherSuites = append(suites, tls.TLS_AES_256_GCM_SHA384) //= unknown u exchange
+}
 """)
 
     def test_a_loop_over_a_list_uses_every_entry(self):

@@ -15,10 +15,13 @@ from .crypto_analysis import (
 )
 from .crypto_catalog import CERTIFICATE, EXCHANGE, SIGNATURE, UNKNOWN, Named
 from .crypto_flow import (
+    DOES,
+    MAX_GIVEN,
     Asked,
-    Attr,
+    Assign,
+    Either,
     Flow,
-    Index,
+    Group,
     Lit,
     Local,
     Many,
@@ -32,15 +35,28 @@ from .crypto_flow import (
     Type,
     certain,
     fixed,
+    joined,
     leaves,
     merged,
     options,
 )
-from .crypto_go_reader import ASSERTED, BYTES, COMPARED, EACH, TYPED, ZERO, Reader
+from .crypto_go_reader import (
+    ASSERTED,
+    BYTES,
+    COMPARED,
+    EACH,
+    TYPED,
+    ZERO,
+    Address,
+    Followed,
+    Reader,
+)
 
 LANGUAGE = "go"
 SUFFIXES = (".go",)
 MAX_ITEMS = 500
+MAX_PLACES = 10
+MAX_INSIDE = 3
 KEY = "go.key"
 CURVE = "go.curve"
 DEFAULT_GROUPS = (
@@ -76,17 +92,29 @@ REMOVED = "Go {} removed this setting, so it only matters for older versions."
 OLD_SUITES = "Go uses this list for TLS 1.2 and older only."
 
 
+# Whether an object is a struct at its own place, or known through pointers.
+VALUE, POINTER, OPEN = "value", "pointer", "open"
+
+
 class Following(Flow):
     """groups remembers the settings objects that get their groups later on.
 
     checking holds the functions that look at the algorithm of a token themselves.
+
+    A struct is copied where a pointer is not. pointers has the objects that are only
+    known through pointers, and addressed those that have a pointer as well. Nobody
+    knows whether b := a copies one of these, so then it is in shared, and its fields
+    keep all values. escaping has the pointer parameters that a function gives on.
     """
 
-    def __init__(self, rules):
-        super().__init__(rules)
+    def __init__(self, reader):
+        super().__init__(RULES)
+        self.handlers |= {Address: self._address, Followed: self._followed}
+        self.reader = reader
         self.groups = set()
         self.checking, self.inside = set(), None
-        self.shared = set()
+        self.made_at, self.originals, self.escaping = {}, {}, set()
+        self.pointers, self.addressed, self.shared = set(), set(), set()
 
     def _body(self, local, defaults):
         self.inside = id(local.node)
@@ -99,16 +127,232 @@ class Following(Flow):
     def _attribute(self, node):
         return visible(super()._attribute(node))
 
-    def _assign(self, node):
-        """b := a can be a copy or the same object, so a field keeps both values."""
-        value = super()._assign(node)
-        if isinstance(node.value, (Name, Attr, Index)):
-            self.shared.update(leaves(value))
+    def _address(self, node):
+        value = self.value(node.value)
+        for option in options(value):
+            if isinstance(option, Object):
+                if self.is_new(option, node.value):
+                    self.pointers.add(option)
+                else:
+                    self.has_pointer(option)
         return value
+
+    def _followed(self, node):
+        return self.copied(self.value(node.value), node, always=True)
+
+    def _store(self, target, value, node):
+        if isinstance(target, Followed):
+            known = self.value(target.value)
+            objects = [o for o in options(known) if isinstance(o, Object)]
+            sources = [o for o in options(value) if isinstance(o, Object)]
+            if objects and sources:
+                for name, found in self.contents(sources, node, 1).items():
+                    for item in objects:
+                        self._member(item, name, found, item is known)
+                return
+            super()._store(target.value, value, node)
+            return
+        if isinstance(node, Assign) and target is node.target:
+            value = self.copied(value, node.value)
+        if self.addressed and not isinstance(target, Group):
+            value = self.replaced(target, value, node)
+        super()._store(target, value, node)
+
+    def replaced(self, target, value, node):
+        """a = b with structs changes what the pointers to a see."""
+        sources = [o for o in options(value) if isinstance(o, Object)]
+        states = {self.state(o) for o in sources}
+        if not states or states == {POINTER}:
+            return value
+        if isinstance(target, Name) and node.declares:
+            known = self.scopes[-1].get(target.name)
+        else:
+            known = self.value(target)
+        objects = [o for o in options(known) if o in self.addressed]
+        if not objects or known is value:
+            return value
+        sure = states == {VALUE} and len(objects) == len(options(known))
+        for name, found in self.contents(sources, node, 1).items():
+            for item in objects:
+                self._member(item, name, found, sure and item is known)
+        return known if sure else merged(value, *objects)
+
+    def _group(self, node):
+        found = super()._group(node)
+        pairs = zip(found.values, node.items, strict=True)
+        found.values = [self.copied(value, item) for value, item in pairs]
+        return found
+
+    def _table(self, node):
+        found = super()._table(node)
+        items = {id(key): item for key, item in node.pairs}
+        for name, (value, key) in found.values.items():
+            found.values[name] = self.copied(value, items[id(key)]), key
+        return found
+
+    def _new(self, kind, node, args, named):
+        named = {
+            name: self.copied(value, node.named.get(name, node))
+            for name, value in named.items()
+        }
+        return super()._new(kind, node, args, named)
+
+    def _object(self, node, kind, root):
+        found = super()._object(node, kind, root)
+        self.made_at[found] = node
+        self.shared.discard(found)
+        for known in (self.pointers, self.addressed):
+            known.discard(found)
+            if root in known:
+                known.add(found)
+        return found
+
+    def _return(self, node):
+        super()._return(node)
+        for option in options(self.returns[-1]):
+            if isinstance(option, Object) and self.state(option) == POINTER:
+                self.escape(option)
+
+    def _affect(self, local, node, passed):
+        """What a function does to a copy is not seen outside, unless it returns it."""
+        forms = self.reader.passed[id(local.node)]
+        effects = self.known.get((DOES, local), ()), self.facts.get((DOES, local), ())
+        changed = {name for known in effects for name, _ in known}
+        for name, value in list(passed.items()):
+            if forms.get(name) in self.reader.layouts:
+                if name in changed:
+                    passed[name] = self.copied(value, node, always=True, name=name)
+            elif (id(local.node), name) in self.escaping:
+                for option in options(value):
+                    if isinstance(option, Object):
+                        self.has_pointer(option)
+        super()._affect(local, node, passed)
 
     def _member(self, item, name, value, alone=True, own=True):
         alone = alone and self.shared.isdisjoint(leaves(item))
+        if isinstance(item, Object) and item.of and item not in self.addressed:
+            own = own and self.form(item) not in self.reader.layouts
         super()._member(item, name, value, alone, own)
+
+    def _publish(self, value, depth=0):
+        self.steps += len(options(value)) // 8
+        super()._publish(value, depth)
+
+    def is_new(self, item, node):
+        """Whether this expression made the object."""
+        made_at = self.made_at.get(item)
+        places = node.items if isinstance(node, Either) else [node]
+        return made_at is not None and any(made_at is place for place in places)
+
+    def form(self, item):
+        """How the function got this parameter."""
+        return self.reader.passed.get(id(item.maker.node), {}).get(item.name, "")
+
+    def state(self, item):
+        if item in self.addressed:
+            return OPEN
+        if item in self.pointers:
+            return POINTER
+        if not item.of:
+            return VALUE
+        form = self.form(item)
+        if form == "*":
+            return POINTER
+        if form in self.reader.layouts:
+            return VALUE
+        self.steps += len(item.of)
+        return POINTER if self.pointers.issuperset(item.of) else OPEN
+
+    def has_pointer(self, item):
+        """Something else can have a pointer to this object from now on."""
+        state = self.state(item)
+        if state == VALUE:
+            self.addressed.add(item)
+            if item.root is not None and item.root is not item.kind:
+                self.addressed.add(item.root)
+        elif state == POINTER:
+            self.escape(item)
+
+    def escape(self, item):
+        if item.of:
+            key = id(item.maker.node), item.name
+            self.again |= key not in self.escaping
+            self.escaping.add(key)
+
+    def copied(self, value, node, *, always=False, name=None, depth=0):
+        """The value as another place gets it: a struct as a new object."""
+        found = []
+        for option in options(value):
+            if (
+                not isinstance(option, Object)
+                or not depth
+                and self.is_new(option, node)
+            ):
+                continue
+            state = VALUE if always else self.state(option)
+            if state == VALUE:
+                found.append(option)
+            elif state == OPEN:
+                self.share(option)
+            else:
+                self.escape(option)
+        if not found:
+            return value
+        kinds = {o if isinstance(o, Type) else o.kind for f in found for o in leaves(f)}
+        if len(kinds) > 1 or depth > MAX_INSIDE:
+            for option in found:
+                self.share(option)
+            return value
+        fields = self.contents(found, node, depth + 1)
+        many = [value] if isinstance(value, Many) else []
+        if any(o.picked or o.cut for o in many):
+            for field, known in fields.items():
+                if isinstance(known, Many):
+                    fields[field] = replace(known, picked=value.picked, cut=value.cut)
+        # A copy of a copy counts as one of the first object, so there is an end to them.
+        first = frozenset().union(*(self.originals.get(o, (o,)) for o in found))
+        new = self._object(node, *kinds, (first, id(node), name, depth))
+        self.originals[new] = first
+        self._begin(new, fields)
+        rest = [o for o in options(value) if o not in found]
+        return merged(new, *rest, limit=MAX_GIVEN)
+
+    def contents(self, items, node, depth):
+        """The fields of objects, as a copy of one of them gets them."""
+        names = {}
+        for item in items:
+            names |= item.names
+            for leaf in leaves(item):
+                kind = leaf if isinstance(leaf, Type) else leaf.kind
+                names |= leaf.names if leaf is not kind else {}
+                own = {
+                    n: None for n, v in kind.names.items() if not isinstance(v, Local)
+                }
+                names |= own
+                for facts in (self.known, self.facts):
+                    names |= dict.fromkeys(facts.get(kind, ()))
+        self.steps += len(names) * len(items)
+        return {
+            name: self.copied(
+                joined([self._field(item, name, node) for item in items]),
+                node,
+                name=name,
+                depth=depth,
+            )
+            for name in names
+        }
+
+    def share(self, item):
+        """There can be a copy of this object, and of those inside it."""
+        waiting = leaves(item)
+        while waiting:
+            item, _ = waiting.popitem()
+            if item in self.shared or not isinstance(item, Object):
+                continue
+            self.shared.add(item)
+            self.steps += len(item.names)
+            for name in item.names:
+                waiting |= leaves(self._read(item, name))
 
     def _call(self, node):
         return visible(super()._call(node))
@@ -147,7 +391,7 @@ class Following(Flow):
 def analyze(path, content):
     reader = Reader(content, PACKAGES)
     nodes = reader.file()
-    flow = Following(RULES)
+    flow = Following(reader)
     uses = flow.run(nodes)
     problem = NESTED if reader.nested else BROKEN if reader.broken else flow.problem
     return Analysis(LANGUAGE, uses + directives(reader), flow.hints(), problem)
@@ -569,7 +813,9 @@ def open_ended(value, texts):
     """Whether a part of a list is not visible."""
     if empty(value):
         return False
-    return len(texts) < len(value.values) if isinstance(value, Seq) else not texts
+    if isinstance(value, Seq):
+        return None in value.values or len(texts) < len(value.values)
+    return not texts
 
 
 TLS_FIELDS = {
@@ -1165,14 +1411,29 @@ def openpgp_use(purpose):
 
 
 def appended(asked):
-    """append(list, more...)"""
-    items = {}
-    for value in asked.args:
-        for option in options(value) or (None,):
-            found = option.values if isinstance(option, Seq) else [option]
-            asked.flow.steps += min(len(found), MAX_ITEMS) // 4
-            items.update(dict.fromkeys(found[:MAX_ITEMS]))
-    return Seq(list(items)[:MAX_ITEMS])
+    """append(list, more...)
+
+    If one of them can be several lists, each of their items can be at every place.
+    """
+    items, several, length = [], False, 0
+    for value, node in zip(asked.args, asked.node.args, strict=False):
+        value = asked.flow.copied(value, node)
+        lists, rest = asked.split(value)
+        found = [option.values for option in lists]
+        if rest is not None or not lists:
+            found.append([rest])
+        several = several or len(found) > 1
+        length += max(map(len, found))
+        for part in found:
+            asked.flow.steps += min(len(part), MAX_ITEMS) // 4
+            items += part[:MAX_ITEMS]
+    if not several:
+        return Seq(items[:MAX_ITEMS])
+    distinct = dict.fromkeys(items)
+    every = merged(*distinct, limit=MAX_ITEMS)
+    places = min(length, MAX_PLACES, 1 + 100 // max(len(options(every)), 1))
+    unknown = [None] if None in distinct else []
+    return Seq([every] * places + unknown if every is not None else unknown)
 
 
 def converted(asked):
@@ -1198,7 +1459,14 @@ def program(asked):
 
 
 def fresh(asked):
-    """new(tls.Config) or var settings Plan"""
+    """new(tls.Config)"""
+    found = zero(asked)
+    asked.flow.pointers.update(o for o in options(found) if isinstance(o, Object))
+    return found
+
+
+def zero(asked):
+    """var settings Plan"""
     made = [
         asked.flow._new(option, asked.node, [], {})
         for option in options(asked.value(0))
@@ -1594,6 +1862,7 @@ CALLS = {
     "go.append": appended,
     "go.same": converted,
     "go.new": fresh,
+    "go.zero": zero,
     "go.each": each,
     "go.bytes": plain_bytes,
     "os/exec.Command": program,
@@ -2071,7 +2340,7 @@ RULES = Rules(
         BYTES: "go.bytes",
         "append": "go.append",
         "new": "go.new",
-        ZERO: "go.new",
+        ZERO: "go.zero",
         EACH: "go.each",
         **dict.fromkeys(
             (":same", "int", "int64", "uint", "uint16", "uint32", "string"), "go.same"
