@@ -1992,9 +1992,22 @@ class Nest(Case):
             "return strip(body);",
         )
         self.assertIn("return strip(body)", helper)
+        copies = helper.replace(
+            "return strip(body);",
+            """return Object.keys(body).reduce((left, key) => {
+                    if (!hidden.has(key)) left[key] = body[key];
+                    return left;
+                  }, {});""",
+        )
+        copies = (
+            copies[: copies.index("function strip")]
+            + copies[copies.index("export class") :]
+        )
+        self.assertNotIn("delete", copies)
         for change, text, expected in (
             ("map", interceptor, ()),
             ("map", helper, ()),
+            ("map", copies, ()),
             ("tap", interceptor, seen),
             ("map", logs, seen),
         ):

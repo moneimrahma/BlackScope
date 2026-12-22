@@ -450,8 +450,9 @@ class Judge:
             for does in body.does
         )
         texts = fixed_texts(values) if changes else set()
-        # delete body[name] and {name, ...rest}, omit(body, names), or a filter of entries
-        if texts & {"without", "omit", "fromEntries"}:
+        # delete body[name] and {name, ...rest}, omit(body, names), a filter of entries,
+        # or left[name] = body[name] for some of the names
+        if texts & {"without", "omit", "fromEntries", "*"}:
             for text in texts:
                 if protects(text) == SECRET:
                     self.stripped.add(text)
