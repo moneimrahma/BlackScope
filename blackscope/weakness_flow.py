@@ -2127,11 +2127,10 @@ class Flow:
                     position += 1
             else:
                 values = [named[first]] if first in named else []
-                for item, trail in named.get(weakness_units.NAMES, {}).items():
-                    if values:
-                        break
+                more = {} if values else named.get(weakness_units.NAMES, {})
+                for item, trail in more.items():
                     row = weakness_units.read(frozenset((item,)), first)
-                    values += [dict.fromkeys(row, trail)] if row else []
+                    values.append(dict.fromkeys(row, trail))
         found = {}
         for value in values:
             for item, trail in value.items():

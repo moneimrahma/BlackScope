@@ -10,6 +10,7 @@ import re
 
 from .weakness_python import chained, typed
 from .weakness_python_calls import REDIRECTED, SHOWN
+from .weakness_python_files import TOOL, tools
 from .weakness_rules import Source
 from .weakness_units import EVERY, NAMES, NOTHING, constants, entry, put, read
 
@@ -172,6 +173,11 @@ def starts(flow):
         for unit in facts.units[1:]:
             for number, start in parameters(flow, unit, libraries, unit.id in tied):
                 found[unit.id, number] = start
+        for unit in facts.units:
+            for one in tools(flow, unit):
+                for number in range(len(flow.units[one].params)):
+                    if number != flow.units[one].more:
+                        found.setdefault((one, number), TOOL)
     flow.memo.clear()
     flow.tests.clear()
     flow.variables.clear()

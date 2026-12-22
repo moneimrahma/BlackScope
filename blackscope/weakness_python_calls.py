@@ -359,7 +359,10 @@ SINKS = {
     "feedparser.parse": fetch("feedparser.parse"),
     **{
         f"boto3.{n}": fetch("boto3." + n, "endpoint_url")
-        for n in ("client", "resource", "session.Session().client", "Session().client")
+        for n in (
+            *("client", "resource", "session.Session().client", "Session().client"),
+            *("session.Session().resource", "Session().resource"),
+        )
     },
     "markupsafe.Markup": marks("markupsafe.Markup"),
     "flask.Markup": marks("markupsafe.Markup"),

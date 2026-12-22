@@ -11,6 +11,9 @@ LISTED = Source(
     "Input: name inside an archive or a bucket", "stored", ALL - {"path-traversal"}
 )
 FETCHED = Source("Input: downloaded file", "stored", ALL - {"unsafe-deserialization"})
+TOOL = Source("Input: argument of a tool that a model calls", "tool")
+SCHEMAS = frozenset(("schema", "parameters", "input_schema", "args_schema"))
+HANDLERS = frozenset(("handler", "func", "function", "fn"))
 MARKED = "Markup that was put together by hand is sent as data"
 
 
@@ -56,6 +59,17 @@ def data(api):
         return None
 
     return give
+
+
+def tools(flow, unit):
+    """register(name="read", schema=READ, handler=read): a model calls this function."""
+    for site in unit.sites:
+        if not SCHEMAS & {*site.named}:
+            continue
+        for name in HANDLERS & {*site.named}:
+            for item in flow.solve(unit, site.named[name]):
+                if item[1][0] == "unit" and not item[0] and not item[2]:
+                    yield item[1][1]
 
 
 STORES = {

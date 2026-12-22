@@ -11,7 +11,7 @@ from .weakness_python_calls import (
     SINKS,
     page,
 )
-from .weakness_python_files import ALL, FETCHED, LISTED, STORES
+from .weakness_python_files import ALL, FETCHED, LISTED, STORES, TOOL
 from .weakness_python_objects import OBJECTS, apart, excused, member, settles, starts
 from .weakness_rules import Rules, Source
 
@@ -25,7 +25,6 @@ FILE = Source("Input: uploaded file", "file")
 NAMED = Source(FILE.what, "file", frozenset(("path-traversal",)))
 ANYTHING = Source("Input: argument of a route", "input")
 
-TOOL = Source("Input: argument of a tool that a model calls", "tool")
 # A record that a visitor may have written before. A name that the server gives a file
 # is stored as well, and so are addresses that somebody saved to be opened.
 KEPT = frozenset(("path-traversal", "open-redirect"))
