@@ -11,6 +11,8 @@ from .policy import Denied, decode, encode, require
 LIMIT = 65536
 RETIRED = ".retired"
 TEMPORARY = re.compile("tmp[a-z0-9_]{8}")
+# Files the running command itself wrote or removed, as (record ID, name).
+WRITTEN = set()
 
 
 def require_absent(path, reason, *, dir_fd=None):
@@ -66,9 +68,22 @@ def workspace(key, *, create=False):
     require(re.fullmatch("[0-9a-f]{32}", key), "Invalid record ID")
     folder = store(create=create) / key
     if create:
-        folder.mkdir(mode=0o700)
+        with writing(folder, ""):
+            folder.mkdir(mode=0o700)
     trusted(folder)
     return folder
+
+
+@contextmanager
+def writing(folder, name):
+    """Note a write before it happens, so an interruption cannot hide it."""
+    mark = folder.name, name
+    WRITTEN.add(mark)
+    try:
+        yield
+    except OSError:
+        WRITTEN.discard(mark)
+        raise
 
 
 @contextmanager
@@ -112,7 +127,8 @@ def commit(folder, name, data, partial):
         stream.write(data)
         stream.flush()
         os.fsync(stream.fileno())
-    os.rename(staged, folder / name)
+    with writing(folder, name):
+        os.rename(staged, folder / name)
     descriptor = os.open(folder, os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         os.fsync(descriptor)
@@ -130,5 +146,6 @@ def save(path, value):
         stream.write(data)
         stream.flush()
         os.fsync(stream.fileno())
-        os.link(stream.name, path)
+        with writing(path.parent, path.name):
+            os.link(stream.name, path)
         os.fsync(fd)

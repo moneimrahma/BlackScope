@@ -14,7 +14,7 @@ from .findings_store import EXPORTS, is_event
 from .policy import Denied, authorize, decode, now, permit_findings
 from .recovery import BUSY, FILES
 from .retention import Unidentified
-from .storage import LIMIT, RETIRED, regular, store
+from .storage import LIMIT, RETIRED, WRITTEN, regular, store
 
 GENERIC = "Invalid or incomplete record"
 FINDINGS_ACTIVITY = "hold-imported-findings"
@@ -667,14 +667,16 @@ def changes(args, before):
 
 
 def _changes(key, before):
+    """Name only what this command wrote. Another one may have run meanwhile."""
     after = snapshot(key)
     if key is None:
-        new = len(after.keys() - before.keys())
+        new = len({record for record, _ in WRITTEN} & after.keys() - before.keys())
         if not new:
             return "No record was created."
         return f"{new} private record{'s were' if new > 1 else ' was'} created before it stopped. List with: blackscope status"
-    saved = sorted(name for name in after if after[name] != before.get(name))
-    gone = sorted(before.keys() - after.keys())
+    ours = {name for record, name in WRITTEN if record == key}
+    saved = sorted(n for n in ours & after.keys() if after[n] != before.get(n))
+    gone = sorted(ours & before.keys() - after.keys())
     if not saved and not gone:
         return "Nothing in the record was changed."
     parts = []
