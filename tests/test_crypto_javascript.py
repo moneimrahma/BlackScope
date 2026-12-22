@@ -633,6 +633,27 @@ FOUND = (
         "8 SHA-1 O unknown",
     ),
     (
+        "one of several possible options objects",
+        """
+        import { createHash, generateKeyPairSync } from "crypto";
+        import jwt from "jsonwebtoken";
+        const make = (options) => generateKeyPairSync("rsa", options);
+        make({ modulusLength: 3072 });
+        make({ modulusLength: 1024 });
+        jwt.sign(data, secret, ready ? { algorithm: "RS256" } : { algorithm: "ES256" });
+        const some = ready ? { hash: "md5" } : { size: 1 };
+        createHash({ hash: "sha1", ...some }.hash);
+        createHash(Object.assign({ hash: "md4" }, some).hash);
+        """,
+        "3 RSA QO unknown",
+        "6 ECDSA Q signature",
+        "6 RSA Q signature",
+        "8 MD5 O unknown",
+        "8 SHA-1 O unknown",
+        "9 MD4 O unknown",
+        "9 MD5 O unknown",
+    ),
+    (
         "code between other syntax",
         """
         import { createHash } from "crypto";
@@ -1126,6 +1147,68 @@ class Details(unittest.TestCase):
         code = 'const c = require("crypto");\r\n\r// two\n  c.createHash("md5")'
         entry = self.one(code.encode(), "a.cjs")
         self.assertEqual((entry["line"], entry["column"]), (4, 3))
+
+    def sizes(self, code):
+        entries, _, problem = scan(code, "src/app.ts")
+        self.assertIsNone(problem)
+        found = [e["parameters"].get("key_bits") for e in entries]
+        self.assertTrue(found, code)
+        return found
+
+    def test_only_what_can_be_there_after_a_loop_or_finally_counts(self):
+        start = 'const c = require("crypto"); let bits = 1024;\n'
+        end = '\nc.generateKeyPairSync("rsa", { modulusLength: bits });'
+        for code, size in (
+            ("for (;;) { bits = 4096; if (ready) break; }", 4096),
+            ("for (let i = 0; true; i++) { bits = 4096; if (i) break; }", 4096),
+            ("while (true) { bits = 4096; if (ready) break; }", 4096),
+            ("while (1) { if (ready) { bits = 4096; break; } bits = 2048; }", 4096),
+            ("do { bits = 4096; if (ready) break; } while (true);", 4096),
+            ("while (ready) { bits = 4096; if (old) break; }", 1024),
+            ("for (; ready; ) { bits = 4096; if (old) break; }", 1024),
+            ("a: for (;;) { while (true) { bits = 4096; break a; } }", 4096),
+            ("a: b: for (;;) { while (true) { bits = 4096; break a; } }", 4096),
+            ("a: for (;;) switch (x) { default: bits = 4096; break a; }", 4096),
+            ("a: { bits = 4096; if (ready) break a; bits = 2048; }", 2048),
+            (
+                "do { try { bits = 2048; break; } finally { bits = 4096; } } while (x);",
+                4096,
+            ),
+            (
+                "do { try { bits = 2048; continue; } finally { bits = 4096; } } while (x);",
+                4096,
+            ),
+        ):
+            with self.subTest(code):
+                self.assertEqual(self.sizes(start + code + end), [size])
+
+    def test_each_object_of_a_class_has_its_own_fields(self):
+        plan = """
+        const c = require("crypto");
+        class Plan {
+          constructor(bits, hash) { this.bits = bits; this.hash = hash; }
+          size() { return this.bits; }
+        }
+        class Large extends Plan { constructor(bits) { super(bits, "sha384"); } }
+        const old = new Plan(1024, "sha1"), now = new Plan(3072, "sha384");
+        """
+        use = 'c.generateKeyPairSync("rsa", { modulusLength: %s });'
+        for code, value, size in (
+            ("%s", "now.bits", 3072),
+            ("%s", "old.bits", 1024),
+            ("%s", "now.size()", 3072),
+            ("%s", "new Large(3072).bits", 3072),
+            ("%s", "new Large(1024).bits", 1024),
+            ("const some = ready ? old : now; %s", "some.bits", 1024),
+            ("now.bits = 4096; %s", "now.bits", 4096),
+            ("if (ready) now.bits = 1024; %s", "now.bits", 1024),
+            ("function go(plan) { %s } go(now);", "plan.bits", 3072),
+            ("export function go(plan: Plan) { %s }", "plan.bits", 1024),
+        ):
+            with self.subTest((code, value)):
+                self.assertEqual(self.sizes(plan + code % (use % value)), [size])
+        entries, _, _ = scan(plan + "c.createHash(now.hash);", "src/app.ts")
+        self.assertEqual([e["algorithm"] for e in entries], ["SHA-2"])
 
     def test_a_curve_and_a_weak_signature_hash_are_named(self):
         entry = self.one(

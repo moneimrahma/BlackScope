@@ -27,6 +27,7 @@ from .crypto_flow import (
     Rules,
     Seq,
     Thing,
+    joined,
     merged,
     options,
 )
@@ -56,12 +57,14 @@ class Partly:
 # Reading arguments
 
 
+def rows_in(value):
+    return [option for option in options(value) if isinstance(option, Rows)]
+
+
 def row(value, name):
     """A field of an options object and the place of its name."""
-    for option in options(value):
-        if isinstance(option, Rows) and name in option.values:
-            return option.values[name]
-    return None, None
+    found = [o.values[name] for o in rows_in(value) if name in o.values]
+    return joined(found) if found else (None, None)
 
 
 def has(value, name):
@@ -1236,19 +1239,20 @@ def assigned(asked):
     """Object.assign(target, ...): later objects win. The target itself changes."""
     flow, values = asked.flow, {}
     for value in asked.args[1:]:
-        for option in options(value):
-            if isinstance(option, Rows):
-                values.update(flow.some(option.values.items()))
-    for target in options(asked.value(0)):
+        flow.spread(values, value)
+    targets = options(asked.value(0))
+    for target in targets:
         if isinstance(target, Rows):
-            for name, (value, place) in values.items():
-                flow.replaced(target.values, name, place)
-                flow._store_field(target, name, value, place, asked.value(0))
+            fields = dict(target.values)
+            for value in asked.args[1:]:
+                flow.spread(fields, value)
+            for name in values:
+                flow._store_field(target, name, *fields[name], asked.value(0))
         else:
             for name, (value, place) in values.items():
                 if not isinstance(place, Attr):
                     place = Attr(place.line, place.column, None, name)
-                flow.fill(target, place, value)
+                flow.fill(target, place, value, len(targets) == 1)
     return asked.value(0) or Rows(values)
 
 

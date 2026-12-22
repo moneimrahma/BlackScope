@@ -4,6 +4,7 @@ from dataclasses import replace
 from itertools import islice
 
 from .crypto_analysis import COMPLEX, NESTED, Analysis
+from .crypto_catalog import WEAK_HASHES
 from .crypto_flow import (
     MAX_GIVEN,
     MAX_OPTIONS,
@@ -19,12 +20,14 @@ from .crypto_flow import (
     Local,
     Many,
     Name,
+    Object,
     Ref,
     Rows,
     Seq,
     Thing,
     Type,
     Typed,
+    joined,
     merged,
     options,
 )
@@ -44,6 +47,7 @@ SUFFIXES = (".js", ".mjs", ".cjs", ".jsx", *TYPED)
 # What a promise or a list can do with its value.
 PROMISE = ("then", "catch", "finally")
 LIST = (*LOOPS, "join")
+MAX_APART = 20  # possible option objects of one call that are looked at alone
 
 
 class JavaScriptFlow(Flow):
@@ -55,6 +59,7 @@ class JavaScriptFlow(Flow):
         # TLS settings of all objects by their place, and those a rule has read.
         self.settings, self.settled, self.places = {}, set(), {}
         self.written = {}  # the scope in which a setting was written
+        self.whole = False  # whether a call takes several possible objects together
         self.others = {}  # places that write the same field of an object
 
     def run(self, body):
@@ -66,6 +71,19 @@ class JavaScriptFlow(Flow):
                     Asked(self, node, "tls", None, [value], {}, {}), node.name
                 )
         return [use for use in self.uses.values() if not use.absorbed]
+
+    def report(self, api, named, place, *, picked=False):
+        """One call can get several option objects. The weakest size and hash count."""
+        use = super().report(api, named, place, picked=picked)
+        if use.algorithm == named.algorithm:
+            size, known = (
+                p.get("key_bits") for p in (named.parameters, use.parameters)
+            )
+            if size is not None and (known is None or size < known):
+                use.parameters["key_bits"] = size
+            if named.parameters.get("signature_hash") in WEAK_HASHES:
+                use.parameters["signature_hash"] = named.parameters["signature_hash"]
+        return use
 
     def some(self, values, limit=MAX_GIVEN):
         """As many values as are followed. The file says so if some are left out."""
@@ -90,19 +108,57 @@ class JavaScriptFlow(Flow):
             self._mention(value, inner)
         return value
 
-    def fill(self, owner, target, value):
+    def fill(self, owner, target, value, alone=True):
         """Set a field on something that is not an object literal."""
         if isinstance(owner, (Thing, Ref)):
             self._setting(owner, target, value)
-        elif isinstance(owner, Type):
-            owner.names[target.name] = merged(value, owner.names.get(target.name))
+        elif isinstance(owner, (Type, Object)):
+            self._member(owner, target.name, value, alone)
 
-    def replaced(self, rows, name, by):
+    def spread(self, rows, value):
+        """Copy the fields of an object. Of several, each can be the one that is there."""
+        found = [
+            dict(self.some(option.values.items()))
+            for option in options(value)
+            if isinstance(option, Rows)
+        ]
+        for name in dict.fromkeys(name for fields in found for name in fields):
+            known = [fields[name] for fields in found if name in fields]
+            always = len(known) == len(found)
+            for _, place in known:
+                self.replaced(rows, name, place, always)
+            if not always and name in rows:
+                known.insert(0, rows[name])
+            rows[name] = joined(known)
+
+    def _passed(self, args, named):
+        """Look at each of several option objects alone, so that they do not mix."""
+        found = super()._passed(args, named)
+        if self.whole:
+            return found
+        return [(call, one, rest) for call, a, rest in found for one in self.apart(a)]
+
+    def apart(self, args):
+        for index, value in enumerate(args):
+            rows = [o for o in options(value) if isinstance(o, Rows)]
+            if 1 < len(rows) <= MAX_APART:
+                self.steps += len(rows) * len(args)
+                rest = merged(*(o for o in options(value) if not isinstance(o, Rows)))
+                each = rows if rest is None else [*rows, rest]
+                return [[*args[:index], one, *args[index + 1 :]] for one in each]
+        return [args]
+
+    def _library(self, function, node, args, named, places):
+        # The first object of Object.assign changes, whichever it is.
+        self.whole = function.name == "Object.assign"
+        return super()._library(function, node, args, named, places)
+
+    def replaced(self, rows, name, by, always=True):
         """A setting that is written again right after has no effect of its own."""
         place = rows[name][1] if name in TLS_SETTINGS and name in rows else None
         if place is None or place is by:
             return
-        if self.written.get(id(place)) is self.scopes[-1]:
+        if always and self.written.get(id(place)) is self.scopes[-1]:
             self.settled.add(id(place))
         group = self.others.setdefault(id(place), {id(place): place})
         group[id(by)] = by
@@ -177,11 +233,7 @@ class JavaScriptFlow(Flow):
             value = self.value(item)
             if key is None:
                 # {...other}: later fields win
-                for option in options(value):
-                    if isinstance(option, Rows):
-                        for name, row in self.some(option.values.items()):
-                            self.replaced(rows, name, row[1])
-                            rows[name] = row
+                self.spread(rows, value)
                 continue
             name = self.value(key)
             self._mention(value, item)
@@ -213,10 +265,8 @@ class JavaScriptFlow(Flow):
                 value = self.value(item.value)
                 name = item.target.name
                 if name == "super":
-                    for base in options(value):
-                        if isinstance(base, Type):
-                            for inherited, known in base.names.items():
-                                found.names.setdefault(inherited, known)
+                    bases = [o for o in options(value) if isinstance(o, Type)]
+                    found.bases = tuple(bases)
                     found.names[name] = value
                 else:
                     if isinstance(item.value, (Const, Attr)):
