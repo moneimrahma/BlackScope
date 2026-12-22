@@ -1139,20 +1139,29 @@ class Judge:
 
     @staticmethod
     def stops_strangers(meaning):
-        """use(({ctx, next}) => { if (!ctx.user) throw ...; return next(...) })"""
+        """use(({ctx, next}) => { if (!ctx.user) throw ...; return next(...) })
+
+        Every way on to next has to come after a test or a check, so that a function
+        that only counts the users who are signed in does not stop the others.
+        """
         if isinstance(meaning, Res) and meaning.args:
             meaning = meaning.args[0]  # t.middleware(...)
         if not isinstance(meaning, Fun):
             return False
-        for does in meaning.body.does:
-            tested = strings([test for test, _ in does.guards])
-            if tested & {"user", "session", "userId", "auth"}:
-                return True
-            if does.kind == "call" and RIGHTS_CHECK.search(
-                words(" ".join(strings([does.value[1]])))
-            ):
-                return True
-        return False
+        calls = [does for does in meaning.body.does if does.kind == "call"]
+        goes_on = [
+            does.guards for does in calls if dotted_value(does.value[1]) == "next"
+        ]
+        checks = [
+            does.guards
+            for does in calls
+            if RIGHTS_CHECK.search(words(" ".join(strings([does.value[1]]))))
+        ]
+        return bool(goes_on) and all(
+            any(somebody(test, holds) for test, holds in guards)
+            or any(within_guards(check, guards) for check in checks)
+            for guards in goes_on
+        )
 
     def matters(self, call):
         """Whether anything goes into a function that could end badly there."""
@@ -1574,7 +1583,9 @@ class Judge:
     @staticmethod
     def asked_of_others(model, name):
         """The scopes of an access to another service are no rights in this app."""
-        return words(name) in ("scope", "scopes") and not person(model)
+        if words(name) not in ("scope", "scopes") or person(model):
+            return False
+        return any(OUTSIDE.fullmatch(words(field)) for field in model.fields)
 
     def shop(self, model):
         """Whether prices of this record can be looked up in another one."""
@@ -2141,6 +2152,29 @@ def dotted_value(value):
     return value[2] if value and value[0] == "attr" else value and value[1]
 
 
+def somebody(test, holds, level=0):
+    """Whether a test leaves only those who are signed in."""
+    if not test or level > 8:
+        return False
+    if test[0] == "mix":
+        return any(somebody(item, holds, level + 1) for item in test[1])
+    if test[0] == "test":
+        mark, items = test[1], test[2]
+        if mark == "not":
+            return somebody(items[0], not holds, level + 1)
+        if mark in ("and", "or", "??"):
+            found = [somebody(item, holds, level + 1) for item in items]
+            return any(found) if holds == (mark == "and") else all(found)
+        if mark in ("==", "!=", "is", "is not"):
+            empty = any(i and i[0] == "lit" and i[1] is None for i in items)
+            holds = holds == (mark in ("==", "is"))
+            return empty and any(somebody(i, not holds, level + 1) for i in items)
+        return False
+    return holds and bool(strings([test]) & {"user", "session", "userId", "auth"})
+
+
+# What a record has that keeps the access to another service.
+OUTSIDE = re.compile(r"(?:.* )?(?:client (?:id|secret)|(?:access|refresh) token)")
 TESTED = "a private name"
 RIGHTS_CHECK = re.compile(
     r"\b(?:permissions?|authori[sz]e|require (?:user|auth|role))\b"
@@ -2188,7 +2222,7 @@ def inner_of(spread, name, rec):
     """Whether rec is only in a spread record because of its entry name."""
     some = one(spread, Rec)
     return some is not None and any(
-        isinstance(i, Rec) and i.model is rec.model and i.line == rec.line
+        isinstance(i, Rec) and i.joined is rec.joined  # which copies have in common
         for i in leaves(some.joined.get(name))
         if some.joined
     )
