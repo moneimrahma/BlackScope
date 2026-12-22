@@ -21,7 +21,7 @@ from . import (
     weakness_uploads,
     weakness_values,
 )
-from .crypto_analysis import COMPLEX
+from .crypto_analysis import COMPLEX, FAILED
 from .weakness import CHECK, FOUND, Step, Weakness
 from .weakness_meaning import (
     REPLIES,
@@ -259,7 +259,7 @@ def connect(project):
 class Judge:
     def __init__(self, project):
         self.project = project
-        self.end = time.monotonic() + MAX_SECONDS
+        self.end = time.process_time() + MAX_SECONDS
         facts = project.facts(NAME)
         self.models = weakness_models.Models()
         tests = []
@@ -286,6 +286,7 @@ class Judge:
         self.filters = False  # something removes fields that a DTO does not name
         self.stripped = set()  # private fields that no answer of the app has
         self.logged = []
+        self.shared = {}  # {model: {place: (context, fields)}} of returned records
         self.uploads = weakness_uploads.Uploads(self)
         self.forms = weakness_forms.Forms(self)
         self.priced = any(
@@ -307,7 +308,7 @@ class Judge:
         for path, body in sorted(bodies, key=lambda found: not self.reached(*found)):
             self.begin()
             if not self.reader.cut:
-                self.start(path, body)
+                self.trying(path, self.start, path, body)
             if self.reader.cut or self.walks > MAX_WALKS:
                 self.project.partial(path, COMPLEX)
         self.end = None
@@ -315,19 +316,29 @@ class Judge:
         self.finish_logs()
         self.uploads.finish()
         self.forms.finish(Context)
+        self.finish_shared()
         return [*self.found.values()]
+
+    def trying(self, path, work, *args):
+        """Run something for one file. What it brings up costs only that file."""
+        try:
+            work(*args)
+        except MemoryError:
+            raise
+        except Exception:
+            self.project.partial(path, FAILED)
 
     def share(self, path, work, *args):
         """Run something with steps of its own, and say so if they were not enough."""
         self.begin()
-        work(*args)
+        self.trying(path, work, *args)
         if self.reader.cut:
             self.project.partial(path, COMPLEX)
 
     def begin(self):
         """Every function gets its own share, so that one cannot use up everything."""
         self.reader.fresh()
-        if self.end is not None and time.monotonic() > self.end:
+        if self.end is not None and time.process_time() > self.end:
             self.reader.cut = True
         self.walks = 0
 
@@ -362,7 +373,7 @@ class Judge:
                 frame = Frame(path)
                 for does in body.does:
                     if does.kind == "call":
-                        self.registers(path, does, frame, body)
+                        self.trying(path, self.registers, path, does, frame, body)
 
     def sets_body(self, path, body):
         """The names that middleware always writes into the body before next()."""
@@ -1110,6 +1121,8 @@ class Judge:
                 step = root.name.rpartition(".")[2]
             if step in ("input", "schema", "inputSchema", "validator") and args:
                 shape = self.reader.shape(args[0]) or UNKNOWN_SCHEMA
+            if step == "use" and args and self.stops_strangers(args[0]):
+                context = context.but(signed=True)
         around = context.but(
             admin=context.admin or bool(ADMIN.search(label)),
             signed=context.signed or bool(SIGNED.search(label)),
@@ -1120,6 +1133,32 @@ class Judge:
         pairs = (("input", whole), ("parsedInput", whole), ("data", whole))
         first = Obj((*pairs, ("ctx", Lib("trpc.ctx")), ("context", Lib("trpc.ctx"))))
         return (first,) if shape is not None else (), around
+
+    @staticmethod
+    def stops_strangers(meaning):
+        """use(({ctx, next}) => { if (!ctx.user) throw ...; return next(...) })
+
+        Every way on to next has to come after a test or a check, so that a function
+        that only counts the users who are signed in does not stop the others.
+        """
+        if isinstance(meaning, Res) and meaning.args:
+            meaning = meaning.args[0]  # t.middleware(...)
+        if not isinstance(meaning, Fun):
+            return False
+        calls = [does for does in meaning.body.does if does.kind == "call"]
+        goes_on = [
+            does.guards for does in calls if dotted_value(does.value[1]) == "next"
+        ]
+        checks = [
+            does.guards
+            for does in calls
+            if RIGHTS_CHECK.search(words(" ".join(strings([does.value[1]]))))
+        ]
+        return bool(goes_on) and all(
+            any(somebody(test, holds) for test, holds in guards)
+            or any(within_guards(check, guards) for check in checks)
+            for guards in goes_on
+        )
 
     def matters(self, call):
         """Whether anything goes into a function that could end badly there."""
@@ -1178,7 +1217,7 @@ class Judge:
         return context.signed or context.entry in self.reader.signed
 
     def add(self, rule, path, line, certainty, what, api, context, **more):
-        origin = more.pop("origin", None)
+        origin, group = more.pop("origin", None), more.pop("group", None)
         steps = []
         if origin is not None:
             steps.append(
@@ -1192,6 +1231,7 @@ class Judge:
         end = more.pop("end", None)
         if end:
             steps.append(Step(path, max(1, line), end))
+        steps += more.pop("also", ())
         facts = [
             f
             for f, on in (
@@ -1215,7 +1255,7 @@ class Judge:
             key=(subject or "")[:120],
             **more,
         )
-        key = rule, path, line, what
+        key = rule, path, line, what, group
         old = self.found.get(key)
         if old is None or old.certainty == CHECK and certainty == FOUND:
             self.found[key] = found
@@ -1476,6 +1516,8 @@ class Judge:
             if context.schema is not None and name not in context.schema:
                 continue
             why = entry.protected
+            if why == ROLE and self.asked_of_others(model, name):
+                continue
             if why in (ROLE, PLAN, STATE, MONEY, OWNER) and not self.kept_out(
                 whole, name, guards
             ):
@@ -1535,6 +1577,13 @@ class Judge:
             cwe=915,
         )
 
+    @staticmethod
+    def asked_of_others(model, name):
+        """The scopes of an access to another service are no rights in this app."""
+        if words(name) not in ("scope", "scopes") or person(model):
+            return False
+        return any(OUTSIDE.fullmatch(words(field)) for field in model.fields)
+
     def shop(self, model):
         """Whether prices of this record can be looked up in another one."""
         return bool(SHOPS.fullmatch(words(model.name))) and self.priced
@@ -1590,10 +1639,8 @@ class Judge:
         ):
             first = self.limited(first, context.schema[first.path[-1]])
         if why == ROLE:
-            if re.fullmatch(r"(?:scope|permission|group)s?", text) and not person(
-                model
-            ):
-                return
+            if text in ("scope", "scopes") and not person(model):
+                return  # What a key may do is chosen by the person whose key it is.
             allowed = self.allowed(first)
             if allowed is not None and not any(
                 ADMIN_VALUE.fullmatch(v) for v in allowed
@@ -1800,7 +1847,8 @@ class Judge:
                     if isinstance(i, FieldOf)
                     for s in self.secrets(i, 1)
                 ]
-            return [s for i in value.items for s in self.secrets(i, level + 1)]
+            found = [s for i in value.items for s in self.secrets(i, level + 1)]
+            return self.as_replaced(value, found) if value.kind == "any" else found
         if isinstance(value, Obj):
             return self.of_object(value, level)
         if isinstance(value, Rec):
@@ -1827,6 +1875,18 @@ class Judge:
             ):
                 return [(value.rec, [value.name], True)]
         return []
+
+    @staticmethod
+    def as_replaced(value, found):
+        """A name that another choice sets itself is hidden there, so it is unclear."""
+        hidden = replaced(value) if found else ()
+        some = []
+        for rec, names, single in found:
+            if there := [n for n in names if n in hidden]:
+                some.append((replace(rec, drop=rec.drop | {"*"}), there, single))
+            if left := [n for n in names if n not in hidden]:
+                some.append((rec, left, single))
+        return some
 
     def of_object(self, value, level):
         """Entries of an object. A later entry replaces one of a spread before it."""
@@ -1884,9 +1944,11 @@ class Judge:
             # A hash of a long random token is of little use to anybody.
             unclear = unclear or "*" in rec.drop
             unclear = unclear or all(TOKEN_HASH.fullmatch(words(n)) for n in strong)
-            certainty = FOUND if strong and not unclear else CHECK
             if not strong and (single or not person(rec.model)):
                 continue
+            # Who runs a database or a mail server may be shown its password.
+            unclear = unclear or not someone and (context.admin or self.signed(context))
+            certainty = FOUND if strong and not unclear else CHECK
             shown = ", ".join(sorted(strong or names)[:4])
             here = context.but(
                 steps=(
@@ -1894,6 +1956,12 @@ class Judge:
                     *context.steps,
                 )
             )
+            if certainty == CHECK:
+                place = path, line, RETURNS_ONE if single else RETURNS, api
+                same = self.shared.setdefault((rec.model.path, rec.model.name), {})
+                old = same.get(place, (here, frozenset()))
+                same[place] = old[0], old[1] | {*(strong or names)}
+                continue
             self.add(
                 "private-data-exposed",
                 path,
@@ -1903,8 +1971,41 @@ class Judge:
                 api,
                 here,
                 end="Returned to the visitor",
-                question=RETURNS_QUESTION if certainty == CHECK else None,
                 subject=f"{rec.model.name}: {shown}",
+                cwe=200,
+            )
+
+    def finish_shared(self):
+        """One question for each kind of record, however many routes return it."""
+        for (_, name), same in sorted(self.shared.items()):
+            places = sorted(same)
+            # One route can return several kinds. Another place says more, if there is one.
+            used = {(entry.path, entry.line) for entry in self.found.values()}
+            first = next((p for p in places if p[:2] not in used), places[0])
+            path, line, what, api = first
+            others = [
+                p for p in dict.fromkeys(p[:2] for p in places) if p != (path, line)
+            ]
+            fields = sorted(frozenset().union(*(names for _, names in same.values())))
+            more = "place" if len(others) == 1 else "places"
+            self.add(
+                "private-data-exposed",
+                path,
+                line,
+                CHECK,
+                what,
+                api,
+                same[first][0],
+                end="Returned to the visitor",
+                group=name,
+                also=[
+                    Step(p, max(1, at), "Returned here as well") for p, at in others[:6]
+                ],
+                question=RETURNS_QUESTION,
+                subject=f"{name}: {', '.join(fields[:4])}",
+                note=f"The same kind of record is returned in {len(others)} more {more}."
+                if others
+                else None,
                 cwe=200,
             )
 
@@ -2048,7 +2149,51 @@ def dotted_value(value):
     return value[2] if value and value[0] == "attr" else value and value[1]
 
 
+def somebody(test, holds, level=0):
+    """Whether a test leaves only those who are signed in."""
+    if not test or level > 8:
+        return False
+    if test[0] == "mix":
+        return any(somebody(item, holds, level + 1) for item in test[1])
+    if test[0] == "test":
+        mark, items = test[1], test[2]
+        if mark == "not":
+            return somebody(items[0], not holds, level + 1)
+        if mark in ("and", "or", "??"):
+            found = [somebody(item, holds, level + 1) for item in items]
+            return any(found) if holds == (mark == "and") else all(found)
+        if mark in ("==", "!=", "is", "is not"):
+            fixed = [i[1] for i in items if i and i[0] == "lit"]
+            holds = holds == (mark in ("==", "is"))
+            if not fixed or fixed[0] is False:
+                return False
+            # user !== null, or user.role === "admin", which nobody else can be
+            there = holds != (fixed[0] is None)
+            return there and any(somebody(i, True, level + 1) for i in items)
+        return False
+    return holds and bool(strings([test]) & {"user", "session", "userId", "auth"})
+
+
+# What a record has that keeps the access to another service.
+OUTSIDE = re.compile(r"(?:.* )?(?:client (?:id|secret)|(?:access|refresh) token)")
 TESTED = "a private name"
+RIGHTS_CHECK = re.compile(
+    r"\b(?:permissions?|authori[sz]e|require (?:user|auth|role))\b"
+)
+
+
+def strings(values):
+    """All fixed texts and names in some expressions."""
+    waiting, found = [*values], set()
+    for _ in range(20_000):
+        if not waiting:
+            break
+        item = waiting.pop()
+        if isinstance(item, str):
+            found.add(item)
+        elif isinstance(item, tuple):
+            waiting += item
+    return found
 
 
 def fixed_texts(values):
@@ -2078,8 +2223,25 @@ def inner_of(spread, name, rec):
     """Whether rec is only in a spread record because of its entry name."""
     some = one(spread, Rec)
     return some is not None and any(
-        i is rec for i in leaves(some.joined.get(name)) if some.joined
+        isinstance(i, Rec) and i.joined is rec.joined  # which copies have in common
+        for i in leaves(some.joined.get(name))
+        if some.joined
     )
+
+
+def replaced(value, level=0):
+    """The names that an object or a choice sets to something else than a record has."""
+    found = set()
+    if isinstance(value, Many) and value.kind == "any" and level < 8:
+        for item in value.items:
+            found |= replaced(item, level + 1)
+    elif isinstance(value, Obj) and level < 8:
+        for name, inner in value.pairs:
+            if name is None:
+                found |= replaced(inner, level + 1)
+            elif not any(isinstance(i, FieldOf) for i in leaves(inner)):
+                found.add(name)
+    return found
 
 
 def spelled(value, level=0):
