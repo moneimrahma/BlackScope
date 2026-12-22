@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 ANY = "any"  # anywhere in the text
 HOST = "host"  # a fixed scheme and host in front of the input make it safe
 START = "start"  # any fixed text in front of the input makes it safe
+FOLDER = "folder"  # anywhere, and two dots alone do harm as well
+TEXT = "text"  # as it is or in a longer text, not only handed to some library
 WHOLE = "whole"  # only the value itself, such as an object used as a query
 ALL = frozenset(("*",))  # in clean: for every rule
 
@@ -32,6 +34,7 @@ class Source:
 
     what: str
     kind: str = "input"
+    clean: frozenset = frozenset()  # rules for which this input is harmless
 
 
 @dataclass(slots=True, frozen=True)
@@ -73,12 +76,13 @@ class Clean:
 class Guard:
     """The call is a test. Where it holds, the argument is safe for these rules.
 
-    arg: position, or -1 for the object before the dot. holds: the result that is safe.
+    arg: position, or -1 for the object before the dot. name: of the argument. holds: the result that is safe.
     """
 
     rules: frozenset = ALL
     arg: int = 0
     holds: bool = True
+    name: str | None = None
 
 
 @dataclass(slots=True)
@@ -100,6 +104,49 @@ class Rules:
     kinds: dict = field(default_factory=dict)
     assigned: dict = field(default_factory=dict)
     drops: frozenset = frozenset()
+    # Beginnings of names whose results never hold input as text, such as query builders.
+    builders: tuple = ()
+    # Decorators by full name. The arguments of the function below are input.
+    handlers: dict = field(default_factory=dict)
+    # {decorator: Sink} for what the function below gives back to the visitor. when
+    # and unless are about the arguments of the decorator.
+    views: dict = field(default_factory=dict)
+    # Methods of unknown objects whose arguments come out again. None means all.
+    carries: frozenset | None = None
+    # Beginnings of names of functions that give back the text they get, or a part of it.
+    texts: tuple = ()
+    # Objects that an operator keeps, such as the path in Path(x) / y.
+    keeps: frozenset = frozenset()
+    # {name of a parameter: (library that the file imports, what the parameter is)}
+    params: dict = field(default_factory=dict)
+    # Calls that call a function they get, by its position, and give back its result.
+    gives: dict = field(default_factory=dict)
+    # Types that make an argument of a handler harmless, or that are no input.
+    plain: frozenset = frozenset()
+    # Input in a field counts for the object it was put into, not for its whole class.
+    apart: bool = False
+    # Functions of the language: starts(flow) says which parameters hold input, special
+    # works out calls by name, proofs says what a test by such a call shows.
+    starts: object = None
+    special: dict = field(default_factory=dict)
+    proofs: dict = field(default_factory=dict)
+    # {name of a call: what the function gets that it is given, by position}
+    hands: dict = field(default_factory=dict)
+    # Methods whose result can hold their arguments. If it is empty, all can. Functions
+    # of a library always can, but a method of an object that a call made, such as
+    # client.get(x), or of an unknown one, only if it is listed here.
+    passes: frozenset = frozenset()
+    # proves(flow, unit, kind): the rules that a function of the project settles by its
+    # name or by what it calls, such as isPrivateAddress. kind is "test" where its
+    # result was tested, "done" where it returned, and "" for the result itself.
+    proves: object = None
+    # settles(flow, unit): {full name of a source: rules for which it is safe there}
+    settles: object = None
+    # excused(flow, unit, site, sink): whether something else at this place makes the
+    # call harmless, such as a content type that is no page.
+    excused: object = None
+    # Decorators of a method that checks the fields of a model which they name.
+    validators: frozenset = frozenset()
 
 
 # A detector can add to the rules of the engine without a flow of its own. It has a dict

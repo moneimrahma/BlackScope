@@ -1,0 +1,1785 @@
+"""Turn the tree of one file into units: what each function does with its values.
+
+Nothing is decided here, because other files are not known yet. A value is a set of
+entries. An entry says where something sits in the value and where it comes from:
+
+    at      place inside the value: ("a", "b") for value.a.b, "*" for any entry
+    base    ("param", unit, number), ("call", unit, number), ("name", dotted name),
+            ("var", unit, name), ("unit", unit), ("class", path, name), ("const", value),
+            ("pattern", text) for a regular expression
+    path    what was read from the base, such as ("args",)
+    exact   False if the entry is only part of a text or passed through something
+    lead    the fixed text in front of it. "\0" stands for text that is not known
+    clean   rules for which it is safe, and tests whose meaning is decided later:
+            ("test", unit, call, argument, result) and ("done", unit, call, argument).
+            ("not", key): the entry of this name was replaced
+"""
+
+import re
+from dataclasses import dataclass, field
+from functools import lru_cache
+
+from .crypto_flow import (
+    Adjust,
+    Assign,
+    Attr,
+    Block,
+    Branch,
+    Call,
+    Class,
+    Const,
+    Either,
+    Exit,
+    Function,
+    Group,
+    Import,
+    Index,
+    Join,
+    Name,
+    Other,
+    Outward,
+    Return,
+    Table,
+    Try,
+    Typed,
+)
+from .weakness_code import (
+    Aimed,
+    Awaited,
+    Choice,
+    Compare,
+    Decorated,
+    Element,
+    Export,
+    Listing,
+    Logic,
+    Not,
+    Pattern,
+    Rest,
+    Results,
+    Spread,
+    Tagged,
+    children,
+    dotted,
+)
+
+MAX_ENTRIES = 48
+MAX_PATH = 5
+MAX_LEAD = 120
+MAX_CLEAN = 12
+MAX_WAYS = 6
+MAX_TEXT = 200
+MAX_CALLS = 20_000
+MAX_HANDED = 6
+# Where a request keeps what a visitor wrote. request.host is not among them.
+WRITES = frozenset(
+    "args form values json GET POST query query_params body params cookies data".split()
+)
+UNKNOWN = "\0"
+EVERY = "*"
+# Methods that put an argument into the object they are called on.
+FILLS = frozenset(
+    "append add push extend insert unshift update set setdefault appendleft".split()
+)
+NOTHING = frozenset()
+WRITTEN = ("const", "unit", "class", "pattern")
+# Fields of a parsed address, and what a test of them makes safe.
+HOSTS = frozenset(("netloc", "hostname", "host", "origin"))
+# Fields of an ipaddress object: whether a public address has it.
+ADDRESSES = {
+    "is_global": True,
+    **dict.fromkeys(("is_private", "is_loopback", "is_link_local"), False),
+    **dict.fromkeys(("is_reserved", "is_unspecified", "is_multicast"), False),
+}
+HOSTED = frozenset(("ssrf", "open-redirect"))
+SAME_TEXT = frozenset(
+    "toLowerCase toUpperCase trim toString String resolve normalize join relative "
+    "decodeURIComponent decodeURI URL parse basename dirname realpath realpathSync "
+    "replace slice".split()
+)
+# Parts of a parsed address, in which a browser and new URL encode < and quotes.
+ENCODED = frozenset(("pathname", "hostname", "protocol", "port", "origin"))
+# Fields of an uploaded file that the server sets, not the visitor.
+SERVER_MADE = frozenset(
+    "filepath path tempFilePath destination newFilename size hash key location".split()
+)
+# A label: a signature or a secret was checked before, so no stranger gets this far.
+SIGNED = "signed"
+SECRET = re.compile(r"(?i)secret|key|token|pass|auth|sign|cron")
+SETTINGS = frozenset(("process", "env", "serverEnv", "settings", "config"))
+VERIFIES = re.compile(
+    r"(?i)verif\w*(?:sign|webhook|ipn|hmac|receipt|slack|stripe|request|message|event|"
+    r"interaction)|(?:sign|webhook|hmac|receipt|ipn)\w*(?:verif|valid)|isvalidated|"
+    r"valid\w*(?:signature|webhook|hmac|receipt)|constructevent|timingsafeequal|"
+    r"compare_digest"
+)
+# A label: the fields of an object, spread into another one. No text by itself.
+FIELDS = "fields"
+# Functions that refuse a bad argument, so that what follows can rely on it.
+REFUSES = re.compile(
+    r"(?i)valid|check|assert|ensure|verif|safe|require|guard|resolveand"
+)
+BEHIND_HOST = frozenset(("searchParams", "pathname", "search", "hash"))
+PLACES = HOSTED | {"path-traversal"}
+# What only writes the same thing in another way.
+SAME = frozenset(
+    "lower strip casefold rstrip toLowerCase trim as_posix resolve absolute".split()
+)
+WRAPS = frozenset("str Path PurePath realpath abspath normpath String".split())
+# Behind the name of a parameter: what the caller gave, before url = url.strip().
+FIRST = " at first"
+# Calls that never come back.
+ENDS = {
+    "python": {"abort", "exit", "quit", "sys.exit", "os._exit", "flask.abort"},
+    "javascript": {"process.exit", "notFound", "redirect", "permanentRedirect"},
+}
+
+
+def entry(base, path=(), *, at=(), exact=True, lead="", clean=NOTHING):
+    return at, base, path, exact, lead, clean
+
+
+@lru_cache(maxsize=20_000)
+def place(e):
+    """An order that is the same in every run."""
+    return e[1][0] == "const", len(e[0]), repr(e[:5]), sorted(map(repr, e[5]))
+
+
+def tidy(unit, same):
+    """Values as tuples, so that every run looks at them in the same order. same keeps
+    one of each, as most values of a file stand in it many times."""
+
+    def one(part):
+        return same.setdefault(part, part)
+
+    def ordered(value):
+        found, texts = [], True
+        for e in sorted(value, key=place) if len(value) > 1 else value:
+            at, base, path, exact, lead, clean = e
+            if base[0] == "const" and not isinstance(base[1], str):
+                texts = False  # 1 and True are equal, but not the same
+                found.append(e)
+            else:
+                e = one(at), one(base), one(path), exact, one(lead), one(clean)
+                found.append(one(e))
+        return one(tuple(found)) if texts else tuple(found)
+
+    for site in unit.sites:
+        site.func = ordered(site.func)
+        site.args = [(ordered(value), spread) for value, spread in site.args]
+        site.named = {name: ordered(value) for name, value in site.named.items()}
+        site.before = None if site.before is None else ordered(site.before)
+    unit.returns = ordered(unit.returns)
+    unit.effects = [(ordered(t), path, ordered(v)) for t, path, v in unit.effects]
+    unit.decorators = [ordered(value) for value in unit.decorators]
+    for table in (unit.vars, unit.defaults):
+        for name, value in table.items():
+            table[name] = ordered(value)
+    for number, values in unit.marks.items():
+        unit.marks[number] = [ordered(value) for value in values]
+
+
+def known(value):
+    """A value without the labels that only hold until something else is put in."""
+    return frozenset(
+        e
+        if all(x[0] != "not" for x in e[5])
+        else (*e[:5], frozenset(x for x in e[5] if x[0] != "not"))
+        for e in value
+    )
+
+
+LEFT_OUT = set()  # says whether a value of the file that is read lost a part
+
+
+def union(*values):
+    found = frozenset().union(*values)
+    if len(found) <= MAX_ENTRIES:
+        return found
+    # What was tested in some ways only is as if it was not tested.
+    merged = {}
+    for e in found:
+        merged[e[:5]] = merged.get(e[:5], e[5]) & e[5]
+    # Constants are left out first. The order does not depend on the run.
+    kept = sorted(((*e, clean) for e, clean in merged.items()), key=place)
+    if any(entry[1][0] != "const" for entry in kept[MAX_ENTRIES:]):
+        LEFT_OUT.add(True)
+    return frozenset(kept[:MAX_ENTRIES])
+
+
+def read(value, key):
+    """The part of a value behind .key or [key]."""
+    found = set()
+    for at, base, path, exact, lead, clean in value:
+        if not at and any(label[0] == "not" for label in clean):
+            if ("not", key) in clean:
+                continue
+            clean = frozenset(label for label in clean if label[0] != "not")
+        if base[0] == "input" and base[1] == "file" and key in SERVER_MADE:
+            continue
+        if not at and FIELDS in clean:
+            clean -= {FIELDS}
+        if at:
+            if EVERY in (at[0], key) or at[0] == key:
+                found.add((at[1:], base, path, exact, lead, clean))
+        elif base[0] in ("const", "pattern") and not (
+            base[0] == "pattern" and not path
+        ):
+            continue
+        elif exact and len(path) < MAX_PATH:
+            found.add((at, base, (*path, key), exact, lead, clean))
+        else:
+            found.add((at, base, path, False, lead, clean))
+    return frozenset(found)
+
+
+def put(value, key, item):
+    """A value with item at key, instead of what was there."""
+    kept = {e for e in value if not (e[0] and e[0][0] == key and key != EVERY)}
+    if key != EVERY:
+        # What is not known in detail does not have the old item any more.
+        kept = {
+            e if e[0] or e[1][0] in WRITTEN else (*e[:5], e[5] | {("not", key)})
+            for e in kept
+        }
+    placed = {((key, *e[0])[:MAX_PATH], *e[1:]) for e in item}
+    return union(kept, placed)
+
+
+def put_path(value, path, item):
+    if len(path) == 1:
+        return put(value, path[0], item)
+    return put(value, path[0], put_path(read(value, path[0]), path[1:], item))
+
+
+def crowded(labels):
+    """Whether most labels only say which fields hold something else."""
+    return sum(label[0] != "not" for label in labels) < MAX_CLEAN
+
+
+def cleaned(value, labels):
+    if not labels:
+        return value
+    return frozenset(
+        (a, b, p, x, lead, c | labels if len(c) < MAX_CLEAN or crowded(c) else c)
+        for a, b, p, x, lead, c in value
+    )
+
+
+def flat(value):
+    """What a text or an unknown result made of this value can contain."""
+    return frozenset(
+        ((), base, path, False, UNKNOWN, clean)
+        for _, base, path, _, _, clean in value
+        if base[0] not in WRITTEN
+    )
+
+
+def constants(value):
+    return {b[1] for a, b, p, *_ in value if not a and not p and b[0] == "const"}
+
+
+def join(parts):
+    """Texts after each other. Each entry learns what stands in front of it."""
+    found, lead = set(), ""
+    for value in parts:
+        texts = {t for t in constants(value) if isinstance(t, (str, int))}
+        others = [e for e in value if e[1][0] != "const"]
+        for _, base, path, _, own, clean in others:
+            if base[0] in WRITTEN:
+                continue
+            found.add(((), base, path, False, (lead + own)[:MAX_LEAD], clean))
+        if len(texts) == 1 and not others:
+            lead += str(next(iter(texts)))
+        else:
+            lead += UNKNOWN
+        lead = lead[:MAX_LEAD]
+    if not found and UNKNOWN not in lead:
+        return frozenset((entry(("const", lead[:MAX_TEXT])),))
+    return union(found)
+
+
+@dataclass(slots=True)
+class Site:
+    """One call. aims: Targets that the language knows already.
+
+    args: (value, whether it is spread). target: names of the variables it is given.
+    """
+
+    line: int
+    column: int
+    func: frozenset
+    args: list
+    named: dict
+    aims: tuple = ()
+    kind: str = "call"  # or "set" for a property, and "tag" for a template
+    before: frozenset | None = None  # the object before the dot
+    name: str | None = None  # the method behind it
+    awaited: bool = False
+
+
+@dataclass(slots=True)
+class Unit:
+    """One function, or a file outside its functions. Its id is (path, number)."""
+
+    id: tuple
+    name: str
+    line: int
+    params: list = field(default_factory=list)
+    defaults: dict = field(default_factory=dict)
+    types: dict = field(default_factory=dict)
+    owner: tuple | None = None  # the class of a method: (path, name)
+    sites: list = field(default_factory=list)
+    returns: frozenset = NOTHING
+    # What it does to objects that it got: (value of the object, path in it, value).
+    effects: list = field(default_factory=list)
+    # Every value that a variable had, for functions inside and for other files.
+    vars: dict = field(default_factory=dict)
+    # What is known about parameters if it returns true or false, or at all.
+    holds: dict = field(default_factory=dict)
+    done: dict = field(default_factory=dict)
+    lines: dict = field(default_factory=dict)
+    decorators: list = field(default_factory=list)
+    # {number of a parameter: values of its decorators}, as @Body() in NestJS.
+    marks: dict = field(default_factory=dict)
+    words: frozenset = NOTHING  # "use server" and "use client"
+    rest: int | None = None  # the parameter that takes all further arguments
+    again: bool = False  # whether a call can get the result of a later one
+
+
+@dataclass(slots=True)
+class Kind:
+    """A class: methods by name with the id of the unit, and its bases as names."""
+
+    name: str
+    line: int
+    methods: dict = field(default_factory=dict)
+    bases: list = field(default_factory=list)
+    types: dict = field(default_factory=dict)  # {field: names of its written type}
+
+
+@dataclass(slots=True)
+class Units:
+    language: str
+    units: list
+    classes: dict
+    names: dict  # {name of a function: number of its unit}, with Class.method
+    cut: bool = False
+
+
+class Builder:
+    def __init__(self, path, language, marks=None):
+        self.path, self.language = path, language
+        self.units, self.classes, self.names = [], {}, {}
+        self.marks = marks or {}
+        self.waiting = []
+        self.cut = False
+
+    def build(self, body):
+        first = self.unit("", 1)
+        self.run(first, body, {}, ())
+        while self.waiting:
+            unit, node, scopes = self.waiting.pop()
+            env = {
+                name: frozenset((entry(("param", unit.id, number)),))
+                for number, name in enumerate(unit.params)
+            }
+            self.run(unit, node.body, env, scopes)
+        same = {}
+        for unit in self.units:
+            tidy(unit, same)
+        return Units(self.language, self.units, self.classes, self.names, self.cut)
+
+    def unit(self, name, line):
+        unit = Unit((self.path, len(self.units)), name, line or 1)
+        self.units.append(unit)
+        return unit
+
+    def run(self, unit, body, env, scopes):
+        Body(self, unit, env, scopes).run(body)
+
+
+class Body:
+    """Go through the statements of one unit with the values of its variables."""
+
+    def __init__(self, builder, unit, env, scopes):
+        self.builder, self.unit, self.env = builder, unit, env
+        # Units around this one, from the inside, with the names they define.
+        self.scopes = scopes
+        self.derived = {}
+        self.answers = {}  # tests whose result a variable holds
+        self.repeats = set()  # what repeated() gave for calls that a test cleaned
+        self.thrown = 0
+        self.outward = set()
+        self.exits = []  # values of the parameters where the function returns
+        self.results = {True: [], False: []}
+        self.leaving = []  # variables where a loop is left early
+        self.owner = None
+        self.sites = {}
+        self.nexts = {}
+        self.counted = False  # whether the test of a length is looked at
+        self.local = set(env)
+
+    def run(self, body):
+        self.hoist(body)
+        self.unit.words = frozenset(
+            node.value
+            for node in body
+            if isinstance(node, Const) and node.value in ("use server", "use client")
+        )
+        self.statements(body)
+        if self.env is not None:
+            self.exits.append(self.env)
+        unit = self.unit
+        for number, name in enumerate(unit.params):
+            base = "param", unit.id, number
+            values = [e.get(name + FIRST, e.get(name)) for e in self.exits]
+            unit.done[number] = self.common(values, base)
+        self.parts(unit.done, self.exits)
+        for result, found in self.results.items():
+            if not found:
+                continue
+            self.parts(unit.holds, found, result)
+            for number, name in enumerate(unit.params):
+                base = "param", unit.id, number
+                values = [e.get(name + FIRST, e.get(name)) for e in found]
+                labels = self.common(values, base)
+                if labels:
+                    unit.holds[number, result] = labels
+
+    def parts(self, table, exits, *result):
+        """The same for { url, base } as a parameter, and for data["url"]."""
+        if None in exits or not self.unit.params:
+            return
+        found = {}
+        for number, env in enumerate(exits):
+            here = {}
+            for value in env.values():
+                for at, base, path, _, _, clean in value:
+                    if (
+                        base[:2] == ("param", self.unit.id)
+                        and len(path) == 1
+                        and clean
+                        and (at == path or not at and len(value) == 1)
+                    ):
+                        place = base[2], path[0]
+                        here[place] = here.get(place, NOTHING) | clean
+            found = (
+                here
+                if not number
+                else {
+                    place: labels & here[place]
+                    for place, labels in found.items()
+                    if place in here
+                }
+            )
+        for place, labels in found.items():
+            if labels:
+                table[(place, *result) if result else place] = labels
+
+    @staticmethod
+    def common(values, base):
+        """Labels that every way out gives to a parameter that is still the same."""
+        ways = set()
+        for value in values:
+            own = [e for e in value or () if e[1] == base and not e[0] and not e[2]]
+            if not own:
+                return NOTHING
+            ways |= {frozenset(x for x in e[5] if x[0] != "not") for e in own}
+        if not ways or not all(ways):
+            return NOTHING
+        if len(ways) == 1:
+            return next(iter(ways))
+        if len(ways) > MAX_WAYS or all(isinstance(x, str) for way in ways for x in way):
+            return frozenset.intersection(*ways)
+        # What the tests mean is only known when all files are read.
+        parts = [tuple(sorted(way, key=repr)) for way in ways]
+        return frozenset((("both", *sorted(parts, key=repr)),))
+
+    def hoist(self, body):
+        """Functions are known in the whole body, also before their place."""
+        for node in body:
+            if isinstance(node, Decorated):
+                node = node.item
+            if isinstance(node, Outward):
+                self.outward.update(node.names)
+            if isinstance(node, Function) and node.name:
+                self.define(node)
+
+    # Statements
+
+    def statements(self, body):
+        for node in body:
+            if self.env is None:
+                return
+            self.statement(node)
+
+    def statement(self, node):
+        if node is None:
+            return
+        method = STATEMENTS.get(type(node))
+        if method is not None:
+            method(self, node)
+            return
+        if isinstance(node, Other) and not node.quiet:
+            for item in node.items:
+                if self.env is not None:
+                    self.statement(item)
+            return
+        before = len(self.unit.sites)
+        self.value(node)
+        if isinstance(node, Call) and len(self.unit.sites) > before:
+            self.checked(node)
+
+    def checked(self, node):
+        """A call whose result nobody takes may refuse a bad argument itself."""
+        number = self.sites.get(id(node))
+        if number is None:
+            return
+        for index, item in (*enumerate(node.args), *node.named.items()):
+            if self.key(item):
+                self.label(item, frozenset((("done", self.unit.id, number, index),)))
+        if VERIFIES.search((dotted(node.func) or "").rpartition(".")[2]):
+            self.vouched()
+        if dotted(node.func) in ENDS.get(self.builder.language, ()):
+            self.thrown += 1
+            self.env = None
+
+    def vouched(self):
+        """A signature or a secret is right. Everything that came with it is, too."""
+        if self.env is None:
+            return
+        self.env = {
+            name: cleaned(value, frozenset((SIGNED,)))
+            if any(e[1][0] not in WRITTEN for e in value)
+            else value
+            for name, value in self.env.items()
+        }
+        self.env[SIGNED + " "] = NOTHING
+
+    def settings(self, node):
+        """Whether a test is only about how the server is set up."""
+        waiting, found = [node], False
+        while waiting:
+            node = waiting.pop()
+            if isinstance(node, Name):
+                if node.name in self.env:
+                    return False
+                found = True
+            elif node is not None:
+                waiting += children(node)
+        return found
+
+    def secret(self, value):
+        """Whether this is a secret that only the server and its partner know."""
+        for _, base, path, *_ in value:
+            if base[0] != "name" or not SECRET.search(path[-1] if path else base[1]):
+                continue
+            if base[1] in SETTINGS if path else base[1].isupper():
+                return True
+        return False
+
+    def _function(self, node):
+        if node.name:
+            self.define(node)
+        else:
+            self.value(node)
+
+    def _decorated(self, node):
+        item = node.item
+        marks = [self.value(mark) for mark in node.decorators]
+        if isinstance(item, Function):
+            unit = self.define(item) if item.name else self.closure(item)
+            unit.decorators = marks
+        else:
+            self.statement(item)
+
+    def _class(self, node):
+        name = node.name or f"class {node.line}"
+        if node.name:
+            self.set_name(node.name, self.kind(node, name))
+        else:
+            self.kind(node, name)
+
+    def kind(self, node, name):
+        path = self.builder.path
+        found = self.builder.classes.get(name)
+        if found is None:
+            found = self.builder.classes[name] = Kind(name, node.line or 1)
+        bases = [dotted(base) for base in node.bases]
+        outer, self.owner = self.owner, (path, name)
+        for item in node.body:
+            marks, inner = [], item
+            if isinstance(item, Decorated):
+                marks, inner = [self.value(m) for m in item.decorators], item.item
+            if isinstance(inner, Function) and inner.name:
+                unit = self.closure(inner, owner=self.owner)
+                unit.decorators = marks
+                unit.name = f"{name}.{inner.name}"
+                found.methods.setdefault(inner.name, unit.id)
+                self.builder.names.setdefault(unit.name, unit.id[1])
+            elif isinstance(inner, Assign) and isinstance(inner.target, Name):
+                if inner.target.name == "super":
+                    bases.append(dotted(inner.value))
+                    continue
+                value = self.value(inner.value)
+                if isinstance(inner.value, Typed):
+                    found.types[inner.target.name] = self.types(inner.value.type)
+                self.unit.effects.append(
+                    (
+                        frozenset((entry(("class", path, name)),)),
+                        (inner.target.name,),
+                        value,
+                    )
+                )
+                for unit in (e[1][1] for e in value if e[1][0] == "unit"):
+                    found.methods.setdefault(inner.target.name, unit)
+            elif not isinstance(inner, Function):
+                self.statement(inner)
+        self.owner = outer
+        found.bases = [base for base in bases if base]
+        return frozenset((entry(("class", path, name)),))
+
+    def maker(self, node, name):
+        """An old class: function Store(db) { this.find = ... }, called with new."""
+        if self.builder.language == "python" or not name or not name[0].isupper():
+            return None
+        if not any(
+            isinstance(item, Assign)
+            and isinstance(item.target, Attr)
+            and isinstance(item.target.base, Name)
+            and item.target.base.name == "this"
+            for item in node.body
+        ):
+            return None
+        kind = self.builder.path, name
+        unit = self.closure(node, owner=kind)
+        found = self.builder.classes.setdefault(name, Kind(name, node.line or 1))
+        found.methods.setdefault("constructor", unit.id)
+        return frozenset((entry(("class", *kind)),))
+
+    def define(self, node):
+        made = self.maker(node, node.name)
+        if made:
+            self.set_name(node.name, made)
+            return self.sites[id(node)]
+        known = self.sites.get(id(node))
+        if known is None:
+            known = self.closure(node)
+            self.sites[id(node)] = known
+            if self.unit.id[1] == 0:
+                self.builder.names.setdefault(node.name, known.id[1])
+        self.set_name(node.name, frozenset((entry(("unit", known.id)),)))
+        return known
+
+    def closure(self, node, owner=None):
+        builder = self.builder
+        known = self.sites.get(id(node))
+        if isinstance(known, Unit):
+            return known
+        unit = builder.unit(node.name or "", node.line)
+        self.sites[id(node)] = unit
+        unit.owner = owner
+        names = [str(name) for name, _ in node.parameters]
+        if owner and builder.language != "python":
+            names.insert(0, "this")
+        elif node.receiver and node.receiver not in names:
+            names.insert(0, node.receiver)
+        unit.params = names
+        for name, _ in node.parameters:
+            if isinstance(name, Rest):
+                unit.rest = names.index(name)
+        for name, marks in builder.marks.get(id(node), {}).items():
+            if name in names:
+                unit.marks[names.index(name)] = [self.value(mark) for mark in marks]
+        for name, default in node.parameters:
+            number = names.index(name)
+            if isinstance(default, Typed):
+                kind = self.types(default.type)
+                if kind:
+                    unit.types[number] = kind
+                default = default.value
+            if default is None and name in builder.marks.get(id(node), {}):
+                calls = [
+                    m for m in builder.marks[id(node)][name] if isinstance(m, Call)
+                ]
+                unit.defaults[number] = union(*(self.value(call) for call in calls))
+            elif default is not None:
+                unit.defaults[number] = self.value(default)
+        scopes = ((self.unit, self.local), *self.scopes)
+        builder.waiting.append((unit, node, scopes))
+        return unit
+
+    @staticmethod
+    def types(node):
+        """The names of a written type."""
+        items = node.items if isinstance(node, Either) else [node]
+        return [name for name in map(dotted, items) if name]
+
+    def _assign(self, node):
+        if node.keeps:
+            return
+        value = None
+        if isinstance(node.value, Function):
+            value = self.maker(node.value, (dotted(node.target) or "").split(".")[-1])
+        if value is None:
+            value = self.value(node.value)
+        self.store(node.target, value, node.value)
+        self.prototype(node, value)
+        if isinstance(node.value, Call) and self.builder.language != "python":
+            name = (dotted(node.value.func) or "").rpartition(".")[2]
+            if REFUSES.search(name) and self.env is not None:
+                vouched = VERIFIES.search(name) and "construct" not in name
+                if not vouched:
+                    self.checked(node.value)
+
+    def prototype(self, node, value):
+        """Store.prototype.find = function () {...}"""
+        parts = (dotted(node.target) or "").split(".")
+        if len(parts) != 3 or parts[1] != "prototype":
+            return
+        kind = self.builder.classes.get(parts[0])
+        for one in value if kind else ():
+            if one[1][0] == "unit":
+                unit = self.builder.units[one[1][1][1]]
+                kind.methods.setdefault(parts[2], unit.id)
+                if unit.owner is None and "this" not in unit.params:
+                    self.shift(unit, (self.builder.path, parts[0]))
+
+    @staticmethod
+    def shift(unit, kind):
+        """Make a function a method, before its body is read."""
+        unit.owner = kind
+        unit.params.insert(0, "this")
+        for table in (unit.defaults, unit.types, unit.marks):
+            moved = {number + 1: value for number, value in table.items()}
+            table.clear()
+            table.update(moved)
+
+    def _return(self, node):
+        node.line = node.line or getattr(node.value, "line", None)
+        value = self.value(node.value) if node.value is not None else NOTHING
+        self.unit.returns = union(self.unit.returns, value)
+        if self.unit.returns and self.unit.id not in self.unit.lines:
+            self.unit.lines[self.unit.id] = node.line or self.unit.line
+        if node.value is not None:
+            last, said = value, node.value
+            if isinstance(said, Results) and said.items:
+                last = read(value, str(len(said.items) - 1))
+                said = said.items[-1]
+            always = next(iter(constants(last)), None) if len(last) == 1 else None
+            if isinstance(always, bool):
+                self.results[always].append(self.env)
+            else:
+                before = self.env
+                for result in (True, False):
+                    self.env = dict(before)
+                    self.assume(said, result)
+                    self.results[result].append(self.env)
+                self.env = before
+        if self.unit.decorators and value:
+            # What a framework gets from a view is like an argument of a call.
+            answer = node.value
+            if isinstance(answer, Group) and len(answer.items) in (2, 3):
+                value = self.value(answer.items[0])  # the text and its status
+            self.site(node, NOTHING, [(value, False)], {}, kind="return")
+        self.exits.append(self.env)
+        self.env = None
+
+    def _exit(self, node):
+        if node.loop or node.label:
+            self.leaving.append(self.env)
+        else:
+            self.thrown += 1
+        self.env = None
+
+    def _block(self, node):
+        self.hoist(node.body)
+        if not node.loop:
+            if node.always or not node.body:
+                before = len(self.leaving)
+                self.statements(node.body)
+                if node.leaves or node.label:
+                    self.env = self.met(self.env, *self.leaving[before:])
+                    del self.leaving[before:]
+                return
+        before, left, out = self.env, len(self.leaving), len(self.exits)
+        thrown = self.thrown
+        for _ in range(2 if node.loop else 1):
+            self.statements(node.body)
+            if (
+                node.loop
+                and self.env
+                and (self.thrown, len(self.exits)) > (thrown, out)
+            ):
+                # The loop refuses something. A check of every entry counts as a check.
+                self.env = self.met(self.env, *self.leaving[left:])
+                self.env = {**before, **self.env}
+            else:
+                self.env = self.met(before, self.env, *self.leaving[left:])
+            if self.env is None:
+                break
+            before = self.env
+        del self.leaving[left:]
+        self.statements(node.orelse)
+
+    def _branch(self, node):
+        tests, ends = [self.test(item) for item in node.first], []
+        self.value_of_tests(node.first)
+        for number, path in enumerate(node.paths):
+            start = dict(self.env)
+            if number < len(tests) and len(node.paths) - len(tests) in (0, 1):
+                self.env = dict(start)
+                self.assume(tests[number], True)
+                self.statements(path)
+                signed = SIGNED + " "
+                if self.env and signed in self.env and signed not in start:
+                    if self.settings(tests[number]):  # if (!SKIP_CHECK) verify(...)
+                        self.vouched()
+                        inside, self.env = self.env, start
+                        self.vouched()
+                        start, self.env = self.env, inside
+                ends.append(self.env)
+                self.env = start
+                self.assume(tests[number], False)
+            else:
+                self.env = dict(start)
+                self.statements(path)
+                ends.append(self.env)
+                self.env = start
+                if number == len(node.paths) - 1 and node.complete:
+                    self.env = None
+                    break
+        else:
+            if node.complete and len(node.paths) == len(tests):
+                self.env = None
+        self.env = self.met(self.env, *ends)
+
+    @staticmethod
+    def test(node):
+        while isinstance(node, Other) and len(node.items) == 1:
+            node = node.items[0]
+        return node
+
+    def value_of_tests(self, nodes):
+        for node in nodes:
+            self.value(node)
+
+    def _try(self, node):
+        before = dict(self.env)
+        self.statements(node.body)
+        middle = self.met(before, self.env)
+        self.statements(node.orelse)
+        ends = [self.env]
+        for handler in node.handlers:
+            self.env = dict(middle)
+            self.statements(handler)
+            ends.append(self.env)
+        after = self.met(*ends)
+        self.env = after if after is not None else dict(middle)
+        self.statements(node.last)
+        if after is None:
+            self.env = None
+
+    @staticmethod
+    def met(*paths):
+        """What the variables can be where several ways come together."""
+        paths = [path for path in paths if path is not None]
+        if len(paths) < 2:
+            return dict(paths[0]) if paths else None
+        found = {}
+        for name in dict.fromkeys(name for path in paths for name in path):
+            if "(" in name and not all(name in path for path in paths):
+                continue  # see repeated
+            values = {id(p[name]): p[name] for p in paths if name in p}
+            values = [*values.values()]
+            found[name] = values[0] if len(values) == 1 else union(*values)
+        return found
+
+    # Tests
+
+    def key(self, node):
+        """(name, path) of a variable or a field of it, or None."""
+        path = []
+        while isinstance(node, (Attr, Index)):
+            if isinstance(node, Index):
+                if not isinstance(node.key, Const):
+                    return None
+                path.append(str(node.key.value))
+            else:
+                path.append(node.name)
+            node = node.base
+        if isinstance(node, Name) and len(path) < MAX_PATH:
+            return node.name, tuple(reversed(path))
+        return None
+
+    def label(self, node, labels, depth=0):
+        """From here on this variable, and what it was made from, has these labels."""
+        node = self.bare(node)
+        same = self.repeated(node)
+        if same and self.env is not None and id(node) in self.sites:
+            result = entry(("call", self.unit.id, self.sites[id(node)]))
+            self.env[same] = cleaned(self.env.get(same, frozenset((result,))), labels)
+            self.repeats.add(same)
+            return
+        found = self.key(node)
+        if self.env is None:
+            return
+        script = self.builder.language != "python"
+        if found is None:
+            # if (ALLOWED.includes(x.trim())) says something about x.
+            for source in self.origins(node, None) if script and depth < 3 else ():
+                if self.key(source):
+                    self.label(source, labels, depth + 1)
+            return
+        name, path = found
+        if path and path[-1] in HOSTS:
+            # url.hostname was tested, so the address as a whole is known.
+            self.label(
+                node.base, labels - {"*"} | (HOSTED if "*" in labels else labels), depth
+            )
+        value = self.look(name)
+        if path:
+            inner = value
+            for part in path:
+                inner = read(inner, part)
+            self.env[name] = put_path(value, path, cleaned(inner, labels))
+            return  # url.scheme says nothing about the rest of the address
+        self.env[name] = cleaned(value, labels)
+        for source in self.derived.get(name, ()) if depth < 3 else ():
+            self.label(source, labels, depth + 1)
+
+    def assume(self, node, holds):
+        """Learn from a test that it is true or false."""
+        node = self.test(node)
+        if self.env is None or node is None:
+            return
+        if isinstance(node, Not):
+            self.assume(node.item, not holds)
+        elif isinstance(node, Assign):
+            self.assume(node.value, holds)
+        elif isinstance(node, Logic) and node.operator in ("and", "or"):
+            if (node.operator == "and") == holds:
+                for item in node.items:
+                    self.assume(item, holds)
+            else:
+                # One of them decides, and those before it did not.
+                before, ends = self.env, []
+                for number in range(len(node.items)):
+                    self.env = dict(before)
+                    for item in node.items[:number]:
+                        self.assume(item, not holds)
+                    self.assume(node.items[number], holds)
+                    ends.append(self.env)
+                self.env = self.met(*ends)
+        elif isinstance(node, Compare) and len(node.items) == 2:
+            self.compared(node, holds)
+        elif isinstance(node, Call):
+            number = self.sites.get(id(node))
+            if dotted(node.func) in ("any", "all") and len(node.args) == 1:
+                some = node.args[0]
+                if isinstance(some, Listing) and (holds or node.func.name == "any"):
+                    self.assume(some.items[-1], holds)
+            if isinstance(node.func, Attr) and node.func.name in ("some", "every"):
+                self.each(node, holds)
+            if dotted(node.func) == "len" and len(node.args) == 1:
+                inner = node.args[0]
+                if not isinstance(inner, Name) or inner.name not in self.derived:
+                    self.assume(inner, holds)
+                elif not self.counted:  # n = len(n) would never end
+                    self.counted = True
+                    self.assume(inner, holds)
+                    self.counted = False
+            if number is None:
+                return
+            name = (dotted(node.func) or "").rpartition(".")[2]
+            if holds and VERIFIES.search(name):
+                self.vouched()
+            for index, item in (*enumerate(node.args), *node.named.items()):
+                self.label(item, self.tested(number, index, holds))
+                for key, inner in self.fields(item):
+                    self.label(inner, self.tested(number, (index, key), holds))
+            if isinstance(node.func, Attr):
+                self.label(node.func.base, self.tested(number, -1, holds))
+        elif isinstance(node, Attr) and node.name in HOSTS:
+            if not holds:
+                self.hosted(node)
+        elif isinstance(node, Attr) and node.name in ADDRESSES:
+            if holds == ADDRESSES[node.name]:
+                self.hosted(node)
+        elif self.key(node) and isinstance(node, Name):
+            if not holds:
+                self.label(node, frozenset(("*",)), 3)  # nothing is in it
+            if node.name in self.answers:
+                answer = self.answers.pop(node.name)
+                self.assume(answer, holds)
+                self.answers[node.name] = answer
+            for source in self.derived.get(node.name, ()):
+                if isinstance(source, Call):
+                    self.assume(source, holds)
+                    number = self.sites.get(id(source))
+                    if holds and number is not None and isinstance(source.func, Attr):
+                        # const parts = x.match(PATTERN): the parts are as good as x.
+                        place = {"match": -1, "exec": 0}.get(source.func.name)
+                        if place is not None:
+                            self.label(node, self.tested(number, place, True), 3)
+
+    def each(self, node, holds):
+        """[A, B].some((one) => one === url.origin): what it says about url."""
+        test = node.args[0] if len(node.args) == 1 else None
+        if not isinstance(test, Function) or len(test.parameters) != 1:
+            return
+        body, name = test.body, test.parameters[0][0]
+        if len(body) != 1 or name in self.env:
+            return
+        given = getattr(body[0], "value", None) if type(body[0]) is Return else body[0]
+        if given is None:
+            return
+        listed = read(self.value(node.func.base), EVERY)
+        if self.visitors(listed):
+            return
+        self.env[name] = listed
+        self.value(given)
+        self.assume(given, holds)
+        if self.env is not None:
+            self.env.pop(name, None)
+
+    def fields(self, node):
+        """(name, value) of the variables in an object that is written in a call."""
+        for key, item in node.pairs if isinstance(node, Table) else ():
+            if isinstance(key, Const) and self.key(item):
+                yield str(key.value), item
+
+    def hosted(self, node):
+        """The host in an address is empty, or one that is known."""
+        base = node.base
+        sources = [base] if self.key(base) else self.origins(base, None)
+        for source in sources:
+            # entry[4][0] was tested, and entry was made from the address.
+            found = self.key(source)
+            self.label(Name(name=found[0]) if found else source, HOSTED)
+
+    def tested(self, number, index, holds):
+        return frozenset((("test", self.unit.id, number, index, holds),))
+
+    def compared(self, node, holds):
+        operator, (left, right) = node.operators[0], node.items
+        if operator in ("!=", "not in", "is not"):
+            holds = not holds
+        known = self.quiet(left), self.quiet(right)
+        if operator in ("in", "not in"):
+            if constants(known[0]) and not holds:
+                if ".." in constants(known[0]):
+                    self.label(right, frozenset(("path-traversal",)))
+            elif holds and not constants(known[0]) and self.apart(*known):
+                self.label(left, frozenset(("*",)))
+                self.about_host(left)
+        elif operator in ("==", "!=", "is", "is not"):
+            for one, other in (known, known[::-1]) if holds else ():
+                if self.secret(one) and any(e[1][0] != "const" for e in other):
+                    self.vouched()
+                    break
+            for one, other, value in ((left, right, known[1]), (right, left, known[0])):
+                self.type_of(self.test(one), value, holds)
+                if isinstance(self.test(one), Call):
+                    self.call_result(self.test(one), value, holds)
+                if holds and self.visitors(value):
+                    continue  # the visitor chooses both sides
+                if holds and (self.fixed(value) or self.apart(self.quiet(one), value)):
+                    self.about_host(self.test(one))
+                if holds and value and self.fixed(value):
+                    self.label(self.test(one), frozenset(("*",)))
+                elif holds and self.apart(self.quiet(one), value):
+                    self.label(self.test(one), PLACES)
+
+    def call_result(self, node, value, holds):
+        """f(x) == true, and x.indexOf(y) === 0 or !== -1."""
+        fixed = constants(value)
+        if len(fixed) == 1 and (one := next(iter(fixed))) in (True, False, None):
+            self.assume(node, holds == bool(one))
+
+    def type_of(self, node, value, holds):
+        """typeof x === "string": then it is no object, and a number is harmless."""
+        if not (holds and isinstance(node, Call) and dotted(node.func) == "typeof"):
+            return
+        labels = {"string": ("text",), "number": ("*",), "boolean": ("*",)}
+        for one in constants(value):
+            for item in node.args[:1]:
+                self.label(item, frozenset(labels.get(one, ())))
+
+    def about_host(self, node):
+        """A test of a host, also inside f"{url.scheme}://{url.netloc}"."""
+        for part in node.items if isinstance(node, Join) else (node,):
+            part = self.bare(part)
+            if isinstance(part, Attr) and part.name in HOSTS:
+                self.hosted(part)
+
+    @staticmethod
+    def apart(value, others):
+        """Whether a list does not come from what is looked for in it."""
+        bases = {e[1] for e in value}
+        return bool(others) and not any(e[1] in bases for e in others)
+
+    def visitors(self, value):
+        """request.args["host"] and request.args.get("host")"""
+        for _, base, path, *_ in value:
+            names = {*path}
+            if base[0] == "name":
+                names |= {*base[1].split(".")[1:]}
+            if base[0] == "call" and base[1] == self.unit.id:
+                for one in self.unit.sites[base[2]].func:
+                    names |= {*one[2]}
+                    if one[1][0] == "name":
+                        names |= {*one[1][1].split(".")[1:]}
+            if names & WRITES:
+                return True
+        return False
+
+    def fixed(self, value):
+        """Whether nothing in a value comes from a parameter or a call."""
+        if self.builder.language != "python":
+            return all(e[1][0] != "param" for e in value)
+        return all(e[1][0] in ("const", "name", "class", "unit", "var") for e in value)
+
+    def quiet(self, node):
+        """The value of a part of a test. Its calls are known already."""
+        return self.value(node)
+
+    # Variables
+
+    def look(self, name):
+        if name in self.env:
+            return self.env[name]
+        for unit, names in self.scopes:
+            if name in names and unit.id[1]:
+                return frozenset((entry(("var", unit.id, name)),))
+        return frozenset((entry(("name", name)),))
+
+    def hashes(self, node):
+        """Whether it is made by hashlib or hmac. Its update() keeps nothing."""
+        made = self.derived.get(node.name, ()) if isinstance(node, Name) else ()
+        names = [dotted(n.func) or "" for n in made if isinstance(n, Call)]
+        return any(name.startswith(("hashlib.", "hmac.")) for name in names)
+
+    def repeated(self, node):
+        """request.args.get("next") as text. It gives the same each time."""
+        if not isinstance(node, Call) or not isinstance(node.func, Attr):
+            return None
+        fixed = all(isinstance(item, Const) for item in node.args)
+        found = self.key(node.func.base) if node.func.name == "get" else None
+        if not found or not fixed or not node.args or node.named:
+            return None
+        return ".".join((found[0], *found[1], f"({node.args[0].value!r})"))
+
+    def set_name(self, name, value):
+        if self.env is None:
+            return
+        for same in self.repeats if self.repeats else ():
+            if same.startswith(name + "."):
+                self.env.pop(same, None)
+        self.local.add(name)
+        self.env[name] = value
+        unit = self.unit
+        if name in self.outward:
+            unit = next((u for u, names in self.scopes if name in names), unit)
+        unit.vars[name] = union(unit.vars.get(name, NOTHING), known(value))
+
+    def store(self, target, value, node=None):
+        if isinstance(target, Typed):
+            target = target.value or target
+        if isinstance(target, Name):
+            name, old = target.name, None
+            if self.env and name in self.unit.params:
+                old = self.env.get(name + FIRST, self.env.get(name))
+            self.set_name(name, value)
+            self.derived[name] = self.origins(node, name)
+            if old and self.uses(node, name):
+                # url = url.strip(): what is learned about url counts for the old one.
+                self.env[name + FIRST] = old
+                self.derived[name].append(Name(name=name + FIRST))
+            self.answers.pop(target.name, None)
+            if isinstance(self.test(node), (Compare, Logic, Not)):
+                self.answers[target.name] = self.test(node)
+        elif isinstance(target, (Attr, Index)):
+            self.set_field(target, value)
+            if self.builder.language != "python":
+                self.offer(target, value, node)
+        elif isinstance(target, Group):
+            for number, item in enumerate(target.items):
+                spread = isinstance(item, Spread)
+                self.store(
+                    item.value if spread else item,
+                    value if spread else read(value, str(number)),
+                    node,
+                )
+        elif isinstance(target, Table):
+            for key, item in target.pairs:
+                if key is None:
+                    self.store(item, value, node)
+                    continue
+                name = str(key.value) if isinstance(key, Const) else EVERY
+                self.store(item, read(value, name), node)
+        elif isinstance(target, Assign):
+            self.store(target.target, union(value, self.value(target.value)), node)
+
+    def uses(self, node, name):
+        """Whether a call like name.strip() or f(name) makes the value."""
+        waiting = [node]
+        for _ in range(8):
+            node = waiting.pop() if waiting else None
+            if self.key(node) == (name, ()):
+                return True
+            if isinstance(node, Call):
+                waiting += node.args[:1]
+                if isinstance(node.func, Attr):
+                    waiting.append(node.func.base)
+        return False
+
+    @staticmethod
+    def bare(node):
+        """The x of str(x), x.strip() and os.path.realpath(x)."""
+        while isinstance(node, Call):
+            name = (dotted(node.func) or "").rpartition(".")[2]
+            if isinstance(node.func, Attr) and node.func.name in SAME:
+                node = node.func.base
+            elif name in WRAPS and len(node.args) == 1:
+                node = node.args[0]
+            else:
+                break
+        return node
+
+    def offer(self, target, value, node):
+        """exports.x = y and module.exports = {...} make names for other files."""
+        name = dotted(target) if isinstance(target, Attr) else None
+        if name == "module.exports":
+            pairs = [("default", value)]
+            if isinstance(node, Table):
+                pairs = [
+                    (key.value, read(value, key.value))
+                    for key, item in node.pairs
+                    if isinstance(key, Const) and isinstance(key.value, str)
+                ]
+        elif name and name.startswith(("exports.", "module.exports.")):
+            pairs = [(name.rpartition("exports.")[2], value)]
+        else:
+            return
+        unit = self.builder.units[0]
+        for name, some in pairs:
+            units = [e[1][1][1] for e in some if e[1][0] == "unit" and not e[0]]
+            if units:
+                self.builder.names.setdefault(name, units[0])
+            if len(units) < len(some):
+                unit.vars[name] = union(unit.vars.get(name, NOTHING), some)
+
+    def origins(self, node, name):
+        """Variables that a value is made from, so that a test of it counts for them."""
+        found, waiting = [], [node]
+        while waiting and len(found) < 6:
+            node = waiting.pop()
+            if node is None or isinstance(node, (Function, Class, Table)):
+                continue
+            if self.key(node):
+                if self.key(node)[0] != name:
+                    found.append(node)
+                continue
+            if isinstance(node, Call):
+                found.append(node)
+                if self.builder.language != "python" and not self.keeps(node):
+                    continue
+                if isinstance(node.func, Attr):
+                    waiting.append(node.func.base)
+                waiting += node.args
+            else:
+                waiting += children(node)
+        return found
+
+    @staticmethod
+    def keeps(node):
+        """Whether the result of a call is still the same text, in another form."""
+        name = node.func.name if isinstance(node.func, (Name, Attr)) else ""
+        return name in SAME_TEXT
+
+    def set_field(self, target, value):
+        if isinstance(target, Index):
+            key = self.index_key(target.key)
+            self.value(target.key) if target.key is not None else None
+        else:
+            key = target.name
+        base = self.value(target.base)
+        if isinstance(target, Attr) or key != EVERY:
+            self.site(target, base, [(value, False)], {}, kind="set", name=key)
+        self.fill(target.base, (key,), value, base)
+
+    def fill(self, node, path, value, base):
+        """Something was put into an object."""
+        if self.builder.language != "python":
+            names = {path[0], node.name if isinstance(node, Attr) else ""}
+            if names & BEHIND_HOST:
+                return  # it does not change where an address leads
+        found = self.key(node)
+        if found is not None and self.env is not None:
+            name, inner = found
+            self.env[name] = put_path(self.look(name), (*inner, *path), value)
+            unit = self.unit
+            now = known(self.env[name])
+            unit.vars[name] = union(unit.vars.get(name, NOTHING), now)
+        if value and any(e[1][0] != "const" for e in base):
+            self.unit.effects.append((base, path, value))
+
+    # Values
+
+    def value(self, node):
+        if node is None or self.env is None:
+            return NOTHING
+        method = VALUES.get(type(node))
+        if method is not None:
+            return method(self, node)
+        found = [self.value(item) for item in children(node)]
+        if isinstance(node, Other) and not node.quiet:
+            return flat(union(*found)) if found else NOTHING
+        return NOTHING
+
+    def _const(self, node):
+        value = node.value
+        if isinstance(value, bytes):
+            value = value.decode("latin-1")
+        if isinstance(value, str):
+            value = value[:MAX_TEXT]
+        elif not isinstance(value, (int, bool, type(None))):
+            return NOTHING
+        return frozenset((entry(("const", value)),))
+
+    def _name(self, node):
+        return self.look(node.name)
+
+    def _attr(self, node):
+        return self.part(node, self.value(node.base))
+
+    def part(self, node, value):
+        value = read(value, node.name)
+        if self.builder.language == "python":
+            safe = frozenset(("path-traversal",)) if self.last_part(node) else NOTHING
+            return cleaned(value, safe)
+        if node.name == "length":
+            return NOTHING
+        if node.name in ENCODED:
+            return cleaned(value, frozenset(("xss",)))
+        return value
+
+    @staticmethod
+    def last_part(node):
+        """Path(x).name and path.stem hold no slash."""
+        if node.name in ("stem", "suffix"):
+            return True
+        made = dotted(node.base.func) if isinstance(node.base, Call) else None
+        return node.name == "name" and (made or "").endswith("Path")
+
+    @staticmethod
+    def index_key(node):
+        if isinstance(node, Const) and isinstance(node.value, (str, int)):
+            return str(node.value)
+        return EVERY
+
+    def _index(self, node):
+        if (dotted(node.base) or "").rpartition(".")[2] == "Annotated":
+            return self.annotated(node)
+        key = self.value(node.key) if node.key is not None else NOTHING
+        name, base = self.index_key(node.key), self.value(node.base)
+        if name == EVERY and 0 < len(key) <= 8 and len(constants(key)) == len(key):
+            # One of a few written names: handlers[isNew ? "create" : "update"]
+            return union(*(read(base, str(one)) for one in constants(key)))
+        return read(base, name)
+
+    def annotated(self, node):
+        """Annotated[Kind, Depends(x)]: what makes the value, and its type."""
+        items = node.key.items if isinstance(node.key, Group) else [node.key]
+        names = self.types(items[0]) if items else []
+        found = [frozenset(entry(("name", name + "()")) for name in names)]
+        found += [self.value(item) for item in items[1:] if isinstance(item, Call)]
+        return union(*found)
+
+    def _group(self, node):
+        found, sure = set(), True
+        for number, item in enumerate(node.items):
+            if isinstance(item, Spread):
+                found |= self.value(item.value)
+                sure = False
+                continue
+            key = str(number) if sure and number < 20 else EVERY
+            found |= {((key, *e[0])[:MAX_PATH], *e[1:]) for e in self.value(item)}
+        return union(found)
+
+    def _table(self, node):
+        found = NOTHING
+        for key, item in node.pairs:
+            if isinstance(item, Spread):
+                item = item.value
+                key = None
+            value = self.value(item)
+            if key is None or isinstance(key, Other) and not key.items:
+                own = {e if e[0] else (*e[:5], e[5] | {FIELDS}) for e in value}
+                found = union(found, own)
+                continue
+            name = self.index_key(key)
+            if name == EVERY:
+                self.value(key)
+            found = put(found, name, value)
+        return found
+
+    def _either(self, node):
+        return union(*(self.value(item) for item in node.items if not self.other(item)))
+
+    def other(self, node):
+        if isinstance(node, Other):
+            self.value(node)
+            return True
+        return False
+
+    def _logic(self, node):
+        values, before = [], self.env
+        self.env = dict(before)
+        for number, item in enumerate(node.items):
+            values.append(self.value(item))
+            if number < len(node.items) - 1 and node.operator != "??":
+                self.assume(item, node.operator == "and")
+        self.env = before
+        if node.operator == "and":
+            return values[-1]
+        return union(*values)
+
+    def _choice(self, node):
+        self.value(node.test)
+        before, values = self.env, []
+        for item, holds in ((node.yes, True), (node.no, False)):
+            self.env = dict(before)
+            self.assume(node.test, holds)
+            value = self.value(item)
+            if holds and isinstance(item, Call) and isinstance(node.test, Call):
+                # LIST.includes(f(x)) ? f(x) : "other"
+                for index, given in enumerate(node.test.args):
+                    number = self.sites.get(id(node.test))
+                    if number is not None and same(given, item):
+                        value = cleaned(value, self.tested(number, index, True))
+            values.append(value)
+        self.env = before
+        return union(*values)
+
+    def _not(self, node):
+        self.value(node.item)
+        return NOTHING
+
+    def _compare(self, node):
+        for item in node.items:
+            self.value(item)
+        return NOTHING
+
+    def _join(self, node):
+        values = [self.value(item) for item in node.items]
+        if node.operator in ("+", "text"):
+            if node.operator == "+" and any(e[0] for v in values for e in v):
+                return union(values[0], *(self.after(v) for v in values[1:]))
+            return join(values)
+        if node.operator == "%":
+            return self.percent(node, values)
+        if node.operator == "/":
+            lead = [frozenset((entry(("const", "/")),))]
+            return join([values[0], *lead, *values[1:]])
+        return NOTHING
+
+    @staticmethod
+    def after(value):
+        """The entries of a list that stand behind those of another list."""
+        return frozenset((("after", *e[0][1:]), *e[1:]) for e in value)
+
+    @staticmethod
+    def percent(node, values):
+        """ "a %s b" % (x, y): the text up to the first mark stands in front."""
+        texts = [t for t in constants(values[0]) if isinstance(t, str)]
+        lead = texts[0].partition("%")[0] if len(texts) == 1 else UNKNOWN
+        found = {
+            ((), base, path, False, (lead if number < 1 else lead + UNKNOWN), clean)
+            for at, base, path, _, _, clean in values[1]
+            for number in [int(at[0]) if at and at[0].isdigit() else 0]
+            if base[0] not in ("const", "unit", "class")
+        }
+        return union(found, flat(values[0]))
+
+    def _typed(self, node):
+        value = self.value(node.value)
+        if value:
+            return value
+        names = self.types(node.type) if node.type is not None else []
+        return frozenset(entry(("name", name + "()")) for name in names)
+
+    def _spread(self, node):
+        return self.value(node.value)
+
+    def _listing(self, node):
+        before = dict(self.env)
+        for item in node.body:
+            self.statement(item)
+            if isinstance(item, (Compare, Not, Logic, Call)):
+                self.assume(item, True)
+        found = [self.value(item) for item in node.items]
+        self.env = before
+        return put(NOTHING, EVERY, union(*found)) if found else NOTHING
+
+    def _lambda(self, node):
+        return frozenset((entry(("unit", self.closure(node).id)),))
+
+    def _kind(self, node):
+        return self.kind(node, node.name or f"class {node.line}")
+
+    def _wrapped(self, node):
+        if isinstance(node.item, Function):
+            unit = self.closure(node.item)
+            unit.decorators = [self.value(mark) for mark in node.decorators]
+            return frozenset((entry(("unit", unit.id)),))
+        return self.value(node.item)
+
+    def _set(self, node):
+        value = self.value(node.value)
+        self.store(node.target, value, node.value)
+        return value
+
+    def _adjust(self, node):
+        old = self.value(node.target)
+        if node.operator != "+":
+            self.value(node.value)
+            return old if node.after else NOTHING
+        new = self.value(node.value)
+        lists = any(e[0] for e in (*old, *new))
+        value = union(old, new) if lists else join([old, new])
+        self.store(node.target, value, node.value)
+        return value
+
+    def _element(self, node):
+        """A tag. A component is a function that gets the attributes as one object."""
+        given, component = NOTHING, isinstance(node.tag, (Name, Attr))
+        for name, item in node.pairs:
+            value = self.value(item)
+            if isinstance(item, Spread):
+                given = union(given, value)
+                continue
+            given = put(given, name or "children", value)
+            if name and not (name == "srcDoc" and self.boxed(node)):
+                base = frozenset((entry(("name", "<>")),))
+                self.site(node, base, [(value, False)], {}, kind="set", name=name)
+        if component:
+            self.site(node, self.value(node.tag), [(given, False)], {}, kind="element")
+        return NOTHING
+
+    @staticmethod
+    def boxed(node):
+        """<iframe sandbox="..."> cannot reach the page, unless it may do both."""
+        for name, item in node.pairs:
+            if name == "sandbox":
+                rights = str(item.value) if isinstance(item, Const) else ""
+                return not ("allow-scripts" in rights and "allow-same-origin" in rights)
+        return False
+
+    def _pattern(self, node):
+        return frozenset((entry(("pattern", node.text)),))
+
+    def _tagged(self, node):
+        func = self.value(node.tag)
+        text = node.text
+        items = text.items if isinstance(text, Join) else []
+        args = [(self.value(i), False) for i in items if not isinstance(i, Const)]
+        return self.site(node, func, args, {}, kind="tag")
+
+    def _call(self, node):
+        inner = node.func.base if isinstance(node.func, Attr) else None
+        if (
+            isinstance(inner, Call)
+            and node.func.name in ("unescape", "striptags")
+            and (dotted(inner.func) or "").endswith("Markup")
+            and len(inner.args) == 1
+        ):
+            return self.value(inner.args[0])  # plain text again
+        before = None
+        if isinstance(node.func, Attr):
+            # Only once, or a long a().b().c() would take twice the time at each dot.
+            before = self.value(node.func.base)
+            func = self.part(node.func, before)
+        else:
+            func = self.value(node.func)
+        args, named = [], {}
+        for item in node.args:
+            spread = isinstance(item, Spread)
+            args.append((self.value(item), spread))
+        for name, item in node.named.items():
+            named[name] = self.value(item)
+        aims = node.targets if isinstance(node, Aimed) else ()
+        result = self.site(node, func, args, named, aims, before=before)
+        if isinstance(node, Awaited):
+            self.unit.sites[next(iter(result))[1][2]].awaited = True
+        self.handed(node, args, result)
+        if self.repeats and (same := self.repeated(node)) in self.env:
+            return self.env[same]
+        if (
+            isinstance(node.func, Attr)
+            and node.func.name in FILLS
+            and not self.hashes(node.func.base)
+        ):
+            values = [v for v, _ in args] + [*named.values()]
+            if node.func.name in ("extend", "update"):
+                values = [read(v, EVERY) for v in values]
+            value = union(*values) if values else NOTHING
+            if value:
+                place = self.next(node, before)
+                self.fill(node.func.base, (place,), value, before)
+        return result
+
+    def next(self, node, base):
+        """The place that parts.append(x) fills, if the list was written here."""
+        if node.func.name not in ("append", "push", "extend"):
+            return EVERY
+        if id(node) not in self.nexts:
+            places = [int(e[0][0]) for e in base if e[0] and e[0][0].isdecimal()]
+            self.nexts[id(node)] = str(max(places) + 1) if places else EVERY
+        return self.nexts[id(node)]
+
+    def handed(self, node, args, result):
+        """fill(box, x): what the function puts into a list or an object made here."""
+        for index, item in enumerate(node.args[: MAX_HANDED if result else 0]):
+            known = self.env.get(item.name) if isinstance(item, Name) else None
+            if known is None or known and not any(e[0] for e in known):
+                continue
+            if all(e[1][0] == "const" for v, _ in args for e in v):
+                continue
+            base = "put", self.unit.id, next(iter(result))[1][2], index
+            self.env[item.name] = union(known, frozenset((entry(base),)))
+            unit = self.unit
+            now = union(unit.vars.get(item.name, NOTHING), self.env[item.name])
+            unit.vars[item.name] = now
+
+    def site(
+        self, node, func, args, named, aims=(), kind="call", name=None, before=None
+    ):
+        """Note a call and return its result. The same call is noted once."""
+        unit = self.unit
+        number = self.sites.get((id(node), name) if kind == "set" else id(node))
+        if name is not None:
+            func = read(func, name)
+        if number is None:
+            if len(unit.sites) >= MAX_CALLS:
+                self.builder.cut = True
+                return NOTHING
+            number = len(unit.sites)
+            key = (id(node), name) if kind == "set" else id(node)
+            self.sites[key] = number
+            line, column = node.line or unit.line, node.column or 1
+            method = node.func.name if before is not None else None
+            unit.sites.append(
+                Site(line, column, func, args, named, aims, kind, before, method)
+            )
+        else:
+            known, unit.again = unit.sites[number], True
+            known.func = union(known.func, func)
+            if before is not None:
+                known.before = union(known.before or NOTHING, before)
+            for index, (value, _) in enumerate(args[: len(known.args)]):
+                known.args[index] = (
+                    union(known.args[index][0], value),
+                    known.args[index][1],
+                )
+            for key, value in named.items():
+                known.named[key] = union(known.named.get(key, NOTHING), value)
+        return frozenset((entry(("call", unit.id, number)),))
+
+
+def same(one, other):
+    """Whether two expressions are written alike."""
+    if type(one) is not type(other):
+        return False
+    if isinstance(one, Name):
+        return one.name == other.name
+    if isinstance(one, Const):
+        return one.value == other.value
+    if isinstance(one, Attr):
+        return one.name == other.name and same(one.base, other.base)
+    if isinstance(one, Index):
+        return same(one.base, other.base) and same(one.key, other.key)
+    if isinstance(one, Call):
+        return (
+            same(one.func, other.func)
+            and len(one.args) == len(other.args)
+            and all(map(same, one.args, other.args))
+        )
+    return (
+        isinstance(one, Other)
+        and [*map(len, (one.items, other.items))] == [1, 1]
+        and same(one.items[0], other.items[0])
+    )
+
+
+def _nothing(self, node):
+    return None
+
+
+def _export(self, node):
+    if node.value is None:
+        return
+    if isinstance(node.value, (Function, Class, Decorated)):
+        value = self.value(node.value)
+    else:
+        value = self.value(node.value)
+    unit = self.unit
+    unit.vars[node.name] = union(unit.vars.get(node.name, NOTHING), value)
+    for e in value:
+        if e[1][0] == "unit" and node.name:
+            self.builder.names.setdefault(node.name, e[1][1][1])
+
+
+STATEMENTS = {
+    Function: Body._function,
+    Decorated: Body._decorated,
+    Class: Body._class,
+    Assign: Body._assign,
+    Return: Body._return,
+    Exit: Body._exit,
+    Block: Body._block,
+    Branch: Body._branch,
+    Try: Body._try,
+    Import: _nothing,
+    Outward: _nothing,
+    Export: _export,
+}
+VALUES = {
+    Const: Body._const,
+    Name: Body._name,
+    Attr: Body._attr,
+    Index: Body._index,
+    Group: Body._group,
+    Results: Body._group,
+    Table: Body._table,
+    Either: Body._either,
+    Logic: Body._logic,
+    Choice: Body._choice,
+    Not: Body._not,
+    Compare: Body._compare,
+    Join: Body._join,
+    Typed: Body._typed,
+    Spread: Body._spread,
+    Listing: Body._listing,
+    Pattern: Body._pattern,
+    Function: Body._lambda,
+    Class: Body._kind,
+    Decorated: Body._wrapped,
+    Assign: Body._set,
+    Adjust: Body._adjust,
+    Element: Body._element,
+    Tagged: Body._tagged,
+    Call: Body._call,
+    Aimed: Body._call,
+    Awaited: Body._call,
+}
+
+
+def build(path, code):
+    """The Units of one file. Everything in them can be copied by pickle."""
+    LEFT_OUT.clear()
+    found = Builder(path, code.language, code.marks).build(code.body)
+    found.cut = found.cut or bool(LEFT_OUT)
+    return found
