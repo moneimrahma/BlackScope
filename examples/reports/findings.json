@@ -54,7 +54,7 @@
       "description": "The booking page does not check who owns the booking.\nSeen in the fictional Paper Workshop application.",
       "duplicate_of": null,
       "duplicates": [
-        "F-fc180ad47659c0d2"
+        "F-8491638d78d46a3c"
       ],
       "evidence": [
         {
@@ -112,7 +112,7 @@
           "to": "closed"
         }
       ],
-      "id": "F-5b9429fbe58082b7",
+      "id": "F-521565ee1114b0a3",
       "location": null,
       "occurrences": [
         {
@@ -164,6 +164,78 @@
       "title": "Members can open another member's booking"
     },
     {
+      "category": "access-control",
+      "checks": [],
+      "component": "src/bookings.py",
+      "conflicts": [],
+      "description": "Record returned without an owner check.",
+      "duplicate_of": "F-521565ee1114b0a3",
+      "duplicates": [],
+      "evidence": [
+        {
+          "digest_malformed": false,
+          "held": true,
+          "kind": "location",
+          "reference": "src/bookings.py:42:5",
+          "reference_malformed": false,
+          "sha256": null
+        }
+      ],
+      "history": [
+        {
+          "action": "import",
+          "at": "2026-01-05T09:06:00Z",
+          "by": null,
+          "evidence": [],
+          "from": null,
+          "reason": null,
+          "sequence": 2,
+          "to": "external-report"
+        },
+        {
+          "action": "duplicate",
+          "at": "2026-01-05T09:10:00Z",
+          "by": "Ann Lee",
+          "evidence": [],
+          "from": "external-report",
+          "reason": "Same missing owner check",
+          "sequence": 3,
+          "target": "F-521565ee1114b0a3",
+          "to": "duplicate"
+        }
+      ],
+      "id": "F-8491638d78d46a3c",
+      "location": "src/bookings.py:42:5",
+      "occurrences": [
+        {
+          "claims": {},
+          "component": "src/bookings.py",
+          "format": "sarif",
+          "location": "src/bookings.py:42:5",
+          "position": "runs[0].results[0]",
+          "redactions": {},
+          "sequence": 2,
+          "severity": "high",
+          "source": "Example Analyzer",
+          "source_baseline": null,
+          "source_id": null,
+          "source_kind": null,
+          "source_version": "3.1"
+        }
+      ],
+      "present_in_latest_import": true,
+      "remediation": "Check the owner before returning a record.",
+      "reported_after_closure": false,
+      "rule": "access-control",
+      "severities": [
+        "high"
+      ],
+      "severity": "high",
+      "source_claims": [],
+      "state": "duplicate",
+      "title": "Missing owner check"
+    },
+    {
       "category": "debug-enabled",
       "checks": [],
       "component": "settings/sample.py",
@@ -193,7 +265,7 @@
           "to": "external-report"
         }
       ],
-      "id": "F-8f7399bbf9582ea5",
+      "id": "F-c463e43aeb5c03be",
       "location": "settings/sample.py:7",
       "occurrences": [
         {
@@ -263,7 +335,7 @@
           "to": "needs-evidence"
         }
       ],
-      "id": "F-e159d38d2dcd4c71",
+      "id": "F-d22e496b944badec",
       "location": null,
       "occurrences": [
         {
@@ -299,78 +371,6 @@
       ],
       "state": "needs-evidence",
       "title": "Sign-in form accepts unlimited attempts"
-    },
-    {
-      "category": "access-control",
-      "checks": [],
-      "component": "src/bookings.py",
-      "conflicts": [],
-      "description": "Record returned without an owner check.",
-      "duplicate_of": "F-5b9429fbe58082b7",
-      "duplicates": [],
-      "evidence": [
-        {
-          "digest_malformed": false,
-          "held": true,
-          "kind": "location",
-          "reference": "src/bookings.py:42:5",
-          "reference_malformed": false,
-          "sha256": null
-        }
-      ],
-      "history": [
-        {
-          "action": "import",
-          "at": "2026-01-05T09:06:00Z",
-          "by": null,
-          "evidence": [],
-          "from": null,
-          "reason": null,
-          "sequence": 2,
-          "to": "external-report"
-        },
-        {
-          "action": "duplicate",
-          "at": "2026-01-05T09:10:00Z",
-          "by": "Ann Lee",
-          "evidence": [],
-          "from": "external-report",
-          "reason": "Same missing owner check",
-          "sequence": 3,
-          "target": "F-5b9429fbe58082b7",
-          "to": "duplicate"
-        }
-      ],
-      "id": "F-fc180ad47659c0d2",
-      "location": "src/bookings.py:42:5",
-      "occurrences": [
-        {
-          "claims": {},
-          "component": "src/bookings.py",
-          "format": "sarif",
-          "location": "src/bookings.py:42:5",
-          "position": "runs[0].results[0]",
-          "redactions": {},
-          "sequence": 2,
-          "severity": "high",
-          "source": "Example Analyzer",
-          "source_baseline": null,
-          "source_id": null,
-          "source_kind": null,
-          "source_version": "3.1"
-        }
-      ],
-      "present_in_latest_import": true,
-      "remediation": "Check the owner before returning a record.",
-      "reported_after_closure": false,
-      "rule": "access-control",
-      "severities": [
-        "high"
-      ],
-      "severity": "high",
-      "source_claims": [],
-      "state": "duplicate",
-      "title": "Missing owner check"
     }
   ],
   "limits": [
