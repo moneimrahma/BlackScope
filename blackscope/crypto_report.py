@@ -118,6 +118,7 @@ def terminal(report, *, places=2):
     for entry in report["recommendations"]:
         yield f"  {step(entry, report)}: {entry['title']}"
         named = [where(items[key]) for key in entry["items"] if key in items]
+        named = list(dict.fromkeys(named))
         rest = len(named) - places
         more = f" and {many(rest, 'more place')}" if rest > 0 else ""
         yield f"    {', '.join(named[:places])}{more}"
@@ -194,7 +195,13 @@ def markdown(report):
     main = [item for item in report["items"] if not item["test_code"]]
     tests = [item for item in report["items"] if item["test_code"]]
     steps, skipped = report["recommendations"], report["skipped"]
-    first = steps[0]["title"] if steps else "Nothing was found that needs a decision."
+    first = (
+        steps[0]["title"]
+        if steps
+        else "No recommendation."
+        if report["items"]
+        else "Nothing was found that needs a decision."
+    )
     limit = (
         "" if report["complete"] else " It stopped at a limit, so files are missing."
     )
