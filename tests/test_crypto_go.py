@@ -9,7 +9,7 @@ import re
 import time
 import unittest
 
-from blackscope import crypto_scan
+from blackscope import crypto_catalog, crypto_scan
 from blackscope.crypto_go_reader import MAX_DEPTH, Reader
 
 PURPOSES = {
@@ -139,6 +139,12 @@ func f() (n int, err error) {
 	sign(other)
 	return
 }
+func fetch() (*rsa.PrivateKey, error) { return remote.Load() }
+func either(old bool) {
+	signer, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader) //= ECDSA q sign
+	if old { signer, _ = fetch() }
+	signer.Sign(rand.Reader, digest, crypto.SHA256) //= RSA q sign
+}
 """)
 
     def test_methods_of_a_type_from_another_file(self):
@@ -251,10 +257,10 @@ func modern() {
 	key.Decapsulate(text)
 	signer, _ := mldsa.GenerateKey(mldsa.MLDSA65()) //= ML-DSA p sign
 	signer.Sign(rand.Reader, text, nil)
-	hpke.MLKEM768X25519() //= ML-KEM hybrid p exchange
-	hpke.MLKEM768P256() //= ML-KEM hybrid p exchange
-	hpke.MLKEM1024P384() //= ML-KEM hybrid p exchange
-	hpke.NewKEM(0x647a) //= ML-KEM hybrid p exchange
+	hpke.MLKEM768X25519() //= MLKEM768-X25519 p exchange
+	hpke.MLKEM768P256() //= MLKEM768-P256 p exchange
+	hpke.MLKEM1024P384() //= MLKEM1024-P384 p exchange
+	hpke.NewKEM(0x647a) //= MLKEM768-X25519 p exchange
 	sha256.Sum256(text)
 }
 """)
@@ -347,7 +353,7 @@ func f() {
 func f() {
 	signer, _ := ssh.ParsePrivateKey(pem) //? loaded-key
 	c := &ssh.ClientConfig{Auth: keys(signer)}
-	c.KeyExchanges = []string{ //= ML-KEM hybrid p exchange | X25519 q exchange
+	c.KeyExchanges = []string{ //= mlkem768x25519-sha256 p exchange | X25519 q exchange
 		ssh.KeyExchangeMLKEM768X25519, "curve25519-sha256"}
 	c.Ciphers = []string{"aes128-ctr", "arcfour"} //= RC4 o exchange
 	c.MACs = []string{"hmac-sha1"}
@@ -599,6 +605,78 @@ func f(key *rsa.PrivateKey) {
 """)
         for entry in entries:
             self.assertIn("also signs", entry["note"])
+
+    def test_20_a_value_that_is_set_again(self):
+        self.check("""
+var size = 1024
+func f(x bool, n int) {
+	if x {
+		h := crypto.SHA1
+		h = crypto.SHA256
+		h.New()
+	}
+	bits := 1024
+	for bits = 3072; n < 9; n++ { rsa.GenerateKey(rand.Reader, bits) } //= RSA q ?
+	for i := range names { bits = 4096; rsa.GenerateKey(rand.Reader, bits) } //= RSA q ?
+	size = 3072
+	rsa.GenerateKey(rand.Reader, size) //= RSA q ?
+	other := 1024
+	switch n {
+	case 1:
+		other = 4096
+		rsa.GenerateKey(rand.Reader, other) //= RSA q ?
+	default:
+		other = 2048
+	}
+	rsa.GenerateKey(rand.Reader, other) //= RSA q ?
+	third := 1024
+	if err := g(); err != nil { return } else if x { third = 3072 } else { third = 4096 }
+	rsa.GenerateKey(rand.Reader, third) //= RSA q ?
+	fourth := 1024
+	if !x { fourth = 2048 } else { panic("too short") }
+	rsa.GenerateKey(rand.Reader, fourth) //= RSA q ?
+}
+""")
+
+    def test_20_both_values_that_are_possible(self):
+        self.check("""
+func f(x bool, n int) {
+	lowest := uint16(tls.VersionTLS10)
+	if x { lowest = tls.VersionTLS12 }
+	server.TLSConfig.MinVersion = lowest //= TLS 1.0 o exchange
+	bits := 4096
+	switch n {
+	case 1:
+		bits = 512
+		fallthrough
+	case 2:
+		rsa.GenerateKey(rand.Reader, bits) //= RSA qo ?
+	case 3:
+		bits = 1024
+		break
+	}
+	rsa.GenerateKey(rand.Reader, bits) //= RSA qo ?
+	other := 1024
+	for i := range names {
+		rsa.GenerateKey(rand.Reader, other) //= RSA qo ?
+		other = 4096
+	}
+	rsa.GenerateKey(rand.Reader, other) //= RSA qo ?
+	if x { h = md5.New } else if n > 2 { h = sha1.New } else { h = sha256.New }
+	h() //= MD5 o ? | SHA-1 o ?
+}
+""")
+
+    def test_18_a_lowest_version_of_tls_1_0_says_more(self):
+        entries = self.check("""
+func f() {
+	server.TLSConfig.MinVersion = tls.VersionTLS10 //= TLS 1.0 o exchange
+	server.TLSConfig.MinVersion = tls.VersionTLS11 //= TLS 1.1 o exchange
+}
+""")
+        self.assertEqual(
+            [e["note"] for e in entries], [crypto_catalog.NEWER_TOO, None]
+        )
 
     def test_choices_at_run_time_name_what_is_possible(self):
         entries = self.check("""

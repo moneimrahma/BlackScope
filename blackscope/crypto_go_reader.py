@@ -11,10 +11,12 @@ from .crypto_flow import (
     Assign,
     Attr,
     Block,
+    Branch,
     Call,
     Class,
     Const,
     Either,
+    Exit,
     Function,
     Group,
     Import,
@@ -29,6 +31,10 @@ from .crypto_flow import (
 MAX_DEPTH = 60
 MAX_CHAIN = 25
 MAX_TEXT = 4096
+# So many "else if" see the variables of the ones before them, and so many cases that
+# end in fallthrough are followed. This keeps the work in proportion to the file.
+MAX_ELSE = 20
+MAX_FALLS = 10
 # Names that no Go program can use, for what the rules need to know about.
 TYPED = ":typed"
 ASSERTED = ":asserted"
@@ -82,6 +88,13 @@ PLAIN_TYPES = frozenset(
         *("any", "bool", "byte", "comparable", "complex64", "complex128", "error"),
         *("float32", "float64", "int", "int8", "int16", "int32", "int64", "rune"),
         *("string", "uint", "uint8", "uint16", "uint32", "uint64", "uintptr"),
+    )
+)
+# Calls that do not come back
+ENDINGS = frozenset(
+    (("os", "Exit"), ("runtime", "Goexit"))
+    + tuple(
+        ("log", f"{kind}{form}") for kind in ("Fatal", "Panic") for form in ("", "f", "ln")
     )
 )
 CONSTANTS = {"nil": None, "true": True, "false": False}
@@ -630,7 +643,8 @@ class Reader:
         if self.kind != "{":
             self.broken = True
             return Block()
-        return Block(body=self.within(self.statements) or [], scoped=True)
+        body = self.within(self.statements) or []
+        return Block(body=body, scoped=True, always=True)
 
     def statement(self):
         kind = self.kind
@@ -663,8 +677,19 @@ class Reader:
             self.i += 1
             if self.kind == "name":
                 self.i += 1
+            if kind in ("break", "continue"):
+                return [Exit(loop=True, again=kind == "continue")]
             return []
-        return self.simple()
+        found = self.simple()
+        return [*found, Exit()] if found and self.is_ending(found[-1]) else found
+
+    @staticmethod
+    def is_ending(node):
+        func = node.func if isinstance(node, Call) else None
+        if isinstance(func, Name):
+            return func.name == "panic"
+        base = func.base if isinstance(func, Attr) else None
+        return isinstance(base, Name) and (base.name, func.name) in ENDINGS
 
     def simple(self):
         items = self.expressions()
@@ -755,23 +780,34 @@ class Reader:
         return nodes
 
     def condition(self):
-        body = []
+        arms, last = [], None
         while True:
             self.i += 1
-            body += self.heading()
-            body.append(self.block())
+            arms.append((self.heading(), self.block()))
             if self.kind != "else":
                 break
             self.i += 1
             if self.kind != "if":
-                body.append(self.block())
+                last = [self.block()]
                 break
-        return [Block(body=body, scoped=True)]
+        paths = [
+            [Block(body=[*heading, block], scoped=True, always=True)]
+            for heading, block in arms[MAX_ELSE:]
+        ]
+        complete = last is not None
+        if paths:
+            last = [Branch(paths=paths + ([last] if last else []), complete=complete)]
+        for heading, block in reversed(arms[:MAX_ELSE]):
+            paths = [[block], last] if last else [[block]]
+            branch = Branch(first=heading, paths=paths, complete=last is not None)
+            last = [Block(body=[branch], scoped=True, always=True)]
+        return last
 
     def repeated(self):
         self.i += 1
-        body = self.heading()
-        return [Block(body=[*body, self.block()], scoped=True)]
+        heading = self.heading()
+        body = Block(body=[self.block()], always=not heading, loop=True)
+        return [Block(body=[*heading, body], scoped=True, always=True)]
 
     def choice(self):
         select = self.kind == "select"
@@ -781,13 +817,15 @@ class Reader:
         by_type, self.switched = self.switched, outer
         subject = body[-1] if by_type and body else None
         if self.kind == "{":
-            body += self.within(self.clauses, select, subject) or []
+            paths, default = self.within(self.clauses, select, subject) or ([], False)
+            body.append(Branch(paths=paths, complete=select or default))
         else:
             self.broken = True
-        return [Block(body=body, scoped=True)]
+        return [Block(body=body, scoped=True, always=True, leaves=True)]
 
     def clauses(self, select, subject):
-        found = []
+        """What each case does, and whether there is a default."""
+        found, falling, default = [], [], False
         while self.i < self.end:
             if self.kind == ";":
                 self.i += 1
@@ -803,12 +841,21 @@ class Reader:
                     body = [Call(*place, Name(name=COMPARED), items)]
                 else:
                     body = self.by_type(self.expressions(), subject)
-            elif not self.take("default"):
+            elif self.take("default"):
+                default = True
+            else:
                 self.i += 1
                 continue
             self.take(":")
-            found.append(Block(body=body + self.statements(), scoped=True))
-        return found
+            block = Block(body=body + self.statements(), scoped=True, always=True)
+            # The statements before a fallthrough go on in the next case.
+            for path in falling:
+                path.append(block)
+            found.append([block])
+            last = self.i - 1 - (self.after(self.i - 1) == ";")
+            falls = self.after(last) == "fallthrough"
+            falling = [*falling, found[-1]][-MAX_FALLS:] if falls else []
+        return found, default
 
     @staticmethod
     def by_type(shapes, subject):

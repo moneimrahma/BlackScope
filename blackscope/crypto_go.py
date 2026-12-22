@@ -136,21 +136,29 @@ def wants(path, head):
 # What a value stands for
 
 
+FAMILIES = {"EC": "ECDSA", "X25519": "ECDH"}
+
+
 def visible(value):
-    """A visible object counts more than one of which only the type is written."""
+    """A visible object counts more than one of which only the type is written.
+
+    A type with another algorithm is another possibility and stays.
+    """
     if not isinstance(value, Many):
         return value
-    kinds = {
-        o.kind for o in value.options if isinstance(o, Thing) and TYPED not in o.data
-    }
-    if not kinds:
+    things = [o for o in value.options if isinstance(o, Thing)]
+    known = set()
+    for item in things:
+        if TYPED not in item.data:
+            family = FAMILIES.get(item.algorithm, item.algorithm)
+            known |= {(item.kind, None), (item.kind, family)}
+    double = [o for o in things if TYPED in o.data and (o.kind, o.algorithm) in known]
+    if not double:
         return value
-    kept = [
-        o
-        for o in value.options
-        if not (isinstance(o, Thing) and TYPED in o.data and o.kind in kinds)
-    ]
-    return replace(value, options=tuple(kept)) if len(kept) > 1 else kept[0]
+    kept = tuple(o for o in value.options if o not in double)
+    if len(kept) == 1 and not value.picked and not value.cut:
+        return kept[0]
+    return replace(value, options=kept)
 
 
 def thing(value):
@@ -497,8 +505,12 @@ def tls_version(asked, value, place=None):
     for passed, part in by_call(asked, value):
         for name in dict.fromkeys(tls_names(asked, part, VERSION_NUMBERS)):
             if name in catalog.ORDER:
-                only = OLD_ONLY if highest and name != "TLS 1.3" else None
-                asked.report(name, EXCHANGE, note=only, place=passed or place)
+                more = None
+                if highest and name != "TLS 1.3":
+                    more = OLD_ONLY
+                elif not highest and name in ("SSL 3.0", "TLS 1.0"):
+                    more = catalog.NEWER_TOO
+                asked.report(name, EXCHANGE, note=more, place=passed or place)
                 names.append(name)
     if not names and not empty(value):
         asked.report(UNKNOWN, EXCHANGE, place=place)
@@ -726,7 +738,8 @@ def curve_key(asked):
         asked.api = f"crypto/ecdh.{asked.api.rpartition('.')[2]}"
         for use in owner.uses:
             use.absorbed = use.loose
-        named = Named(owner.algorithm, EXCHANGE, dict(owner.data))
+        curve = {k: v for k, v in owner.data.items() if k == "curve"}
+        named = Named(owner.algorithm, EXCHANGE, curve)
         return pair(Thing(KEY, owner.algorithm, (asked.found(named),), owner.data))
     for use in owner.uses:
         use.loose = use.absorbed = False
@@ -959,9 +972,7 @@ def ssh_exchange(text):
         group = re.match("diffie-hellman-group([0-9]+)-", name)
         known = {"key_bits": size[group[1]]} if group and group[1] in size else {}
         return Named("DH", EXCHANGE, known)
-    if name.startswith("sntrup761x25519"):
-        return Named("sntrup761x25519", EXCHANGE, note=catalog.note("sntrup761x25519"))
-    found = catalog.post_quantum(name.removesuffix("-sha256"))
+    found = catalog.post_quantum(name)
     return found if found and found.purpose == EXCHANGE else None
 
 
@@ -1436,7 +1447,7 @@ NAMES = {
             ("X25519_HKDF_SHA256", "X25519"),
             ("X448_HKDF_SHA512", "X448"),
             ("X25519_KYBER768_DRAFT00", "X25519Kyber768Draft00"),
-            ("XWING", "MLKEM768-X25519"),
+            ("XWING", "X-Wing"),
         )
     },
 }
@@ -1852,7 +1863,7 @@ CALLS = {
         for name in ("GenerateKey", "NewKeyFromSeed", "Scheme", "SignTo", "Verify")
     },
     **{
-        f"{CIRCL}/kem/xwing.{name}": modern("MLKEM768-X25519")
+        f"{CIRCL}/kem/xwing.{name}": modern("X-Wing")
         for name in (
             *("GenerateKeyPair", "GenerateKeyPairPacked", "DeriveKeyPair"),
             *("Encapsulate", "Decapsulate", "Scheme"),
@@ -1881,7 +1892,7 @@ CALLS = {
         for name in ("GenerateKey", "NewKeyFromSeed", "Encapsulate", "Decapsulate")
     },
     **{
-        f"filippo.io/mlkem768/xwing.{name}": modern("MLKEM768-X25519", several=1)
+        f"filippo.io/mlkem768/xwing.{name}": modern("X-Wing", several=1)
         for name in ("GenerateKey", "NewKeyFromSeed", "Encapsulate", "Decapsulate")
     },
     "go.oqs.Init": oqs_start,
@@ -1893,7 +1904,7 @@ CALLS = {
         )
     },
     **{
-        f"{AGE}.{name}": modern("MLKEM768-X25519", several=1)
+        f"{AGE}.{name}": modern("ML-KEM hybrid", several=1)
         for name in (
             *("GenerateHybridIdentity", "ParseHybridIdentity"),
             "ParseHybridRecipient",
