@@ -316,6 +316,12 @@ class Reader:
             weak = WEAK & named(item) and not STRONG & named(item)
             if found.role and weak and not last:
                 found.role = False  # "at least an ordinary user" is only a sign-in
+            if not last and self.tells(item[0]):
+                # Authenticate("ROLE_ADMIN", settings)
+                for arg in args:
+                    asked = tokens(getattr(arg, "value", None) or "")
+                    if isinstance(arg, go.Text) and asked & STRONG and not asked & WEAK:
+                        found.signed = found.role = True
             if not (found.signed or found.role):
                 if not last or CHECKING.match(item[0].name.rpartition(".")[2]):
                     said = tokens(item[0].name)
@@ -1044,6 +1050,9 @@ def facts(world, found=None):
         for item in front:
             own.join(reader.layer(item), False)
             role = role or bool(ROLES & named(item))
+            for arg in () if isinstance(item, str) else getattr(item, "args", ()):
+                if isinstance(arg, go.Text):  # it says which role, also "ROLE_USER"
+                    role = role or bool(ROLES & tokens(arg.value or ""))
         role = role or own.role
         answer = reader.layer(handler, True)
         own.join(answer)

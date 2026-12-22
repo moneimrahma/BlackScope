@@ -519,12 +519,13 @@ class World:
         return found
 
     def implementing(self, kind, under):
-        """Types of the project that have all methods of an interface."""
+        """Types of the project that have all methods of an interface. What can only write
+        is mostly a file, a hash or a buffer of a library, so it stands for none of them."""
         cache = self.folders
         key = kind[1] if kind[0] == "named" else id(under[2])
         if key not in cache:
             wanted, found = self.names(under), []
-            if wanted:
+            if wanted and wanted != {"Write"}:
                 for full, methods in self.having().items():
                     if wanted <= methods:
                         found.append(self.types[full])

@@ -1667,6 +1667,26 @@ class Access(Go):
             """
         )
 
+    def test_a_role_that_is_handed_to_a_middleware(self):
+        more = """
+            func authenticate(role string) func(http.Handler) http.Handler {
+                return jwtauth.Authenticator(role)
+            }
+
+            func main() {"""
+        text = textwrap.dedent(APP).replace(
+            "ROUTES",
+            'r.With(authenticate("ROLE")).Get("/all/{id}", app.anyInvoice)',
+        )
+        text = text.replace("func main() {", textwrap.dedent(more).strip())
+        jwt = '"net/http"\n\n\t"github.com/go-chi/jwtauth/v5"'
+        text = text.replace('"net/http"', jwt)
+        question = "missing-owner-check", "check", "main.go", 'WHERE id = $1",'
+        for role, *found in (("ROLE_USER", question), ("ROLE_ADMIN",)):
+            with self.subTest(role):
+                files = {"main.go": text.replace('"ROLE"', f'"{role}"')}
+                self.check({**files, "auth/auth.go": AUTH}, *found)
+
     def test_a_route_without_a_sign_in(self):
         self.routes(
             """
