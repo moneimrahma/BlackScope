@@ -80,6 +80,26 @@ jobs:
           python -m unittest discover -s tests -v
           python -m tests.benchmark
 
+  openssl:
+    name: Tests on Ubuntu 26.04 with OpenSSL 3.5
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Fetch public commit without credentials
+        run: |
+          git init -q
+          git fetch --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Run the test suite with the system Python and OpenSSL
+        run: |
+          /usr/bin/python3 -m venv .venv
+          source .venv/bin/activate
+          python -c 'import ssl, sys; print(sys.version, ssl.OPENSSL_VERSION); assert ssl.OPENSSL_VERSION_INFO >= (3, 5)'
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.txt
+          python -m unittest discover -s tests -v
+          python -m tests.benchmark
+
   package:
     name: Reproducible build and documented install
     runs-on: ubuntu-24.04

@@ -131,13 +131,10 @@ that either machine was clean, or who made the build. Nothing is signed.
 | System | Result |
 | --- | --- |
 | Ubuntu 24.04, Python 3.12 to 3.15 | Full test suite, run on every change |
+| Ubuntu 26.04, Python 3.14, OpenSSL 3.5 | Full test suite, run on every change |
 | Ubuntu 24.04, Ubuntu 26.04 and Debian 13 containers | Every command in this guide, as written |
 | Fedora 43 container | Offline install and the fictional example |
 | ARM processors, macOS, Windows, WSL | Not supported. The installer refuses anything but Linux on x86-64. WSL was not tried. |
-
-On systems with OpenSSL 3.5, including Ubuntu 26.04 and Debian 13, three of
-the project's own tests for the fictional application fail. The commands in this
-guide are not affected. Use Ubuntu 24.04 to work on BlackScope.
 
 If a command answers `Unsafe private directory`, check your home directory with
 `ls -ld ~`. A shared-group mark (`s` in the permissions, the default on Alpine)

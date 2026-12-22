@@ -79,7 +79,7 @@ Each job runs without secrets, repository permissions or third-party actions.
 | --- | --- |
 | Source review and lint | No recognized secret or private record in the files, workflow limits kept, inventory current, code formatted |
 | Secret and workflow scan | Hash-checked Gitleaks and zizmor found nothing in this commit. History is not scanned. |
-| Tests | Suite and benchmark pass on each supported Python version |
+| Tests | Suite and benchmark pass on each supported Python version, and on Ubuntu 26.04 with OpenSSL 3.5 |
 | Reproducible build and documented install | Two builds match, and the commands in [Install](docs/install.md) work as written |
 | Upgrade and downgrade | Records from earlier builds survive |
 | Known advisories | No advisory for the pinned Python tools on that day. BlackScope has no runtime packages, so this says nothing about BlackScope's own code, Python, OpenSSL or the operating system. |
