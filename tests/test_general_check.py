@@ -342,6 +342,47 @@ class Results(Scanner):
         ):
             self.assertIn(line, text)
 
+    def test_an_unusable_rule_file_alone_makes_the_run_incomplete(self):
+        self.plan(messages="[00.1][WARNING]: skipping invalid rule config /x: x")
+        result, text = self.run_check()
+        self.assertEqual(result["status"], "incomplete")
+        self.assertIn("The run was not complete", text)
+
+    def test_private_records_and_the_workspace_are_left_out(self):
+        store = self.home / ".blackscope"
+        store.mkdir(mode=0o700)
+
+        def left_out(directory):
+            folder = self.workspace / "general"
+            words = general._command("opengrep", directory, self.rules, folder)
+            return [word for word in words if word.startswith("--exclude=/")]
+
+        self.assertEqual(left_out(self.code), [])
+        self.assertEqual(left_out(self.home), ["--exclude=/.blackscope"])
+        self.assertEqual(
+            left_out(self.base), ["--exclude=/home/.blackscope", "--exclude=/work"]
+        )
+        self.assertEqual(
+            general._inside(Path("/a/b [1]*/c"), Path("/a")),
+            ["--exclude=/b\\ \\[1\\]\\*/c"],
+        )
+
+    def test_what_the_import_would_refuse_is_made_smaller(self):
+        long = "d/" * 1500 + "app.py"
+        self.plan(
+            [
+                self.result(long),
+                *(self.result(line=n + 1, rule="wide") for n in range(1500)),
+            ],
+            [self.rule(), self.rule("wide", text="\u00e9" * 5000)],
+            ("app.py", long),
+        )
+        sarif = self.run_check()[0]["sarif"]
+        found = findings_import.read(sarif)["findings"]
+        wide = [f for f in found if f["rule"] == "wide"]
+        self.assertEqual({len(f["remediation"]) for f in wide}, {general.SHORT})
+        self.assertEqual({len(f["location"]["uri"]) for f in found}, {6, 1003})
+
     def test_too_many_results_are_cut_and_counted(self):
         most = findings_import.MAX_FINDINGS
         rules = [
@@ -400,6 +441,9 @@ class Failing(Scanner):
         sarif = whole["sarif"]
         for old, new in (
             (b'"ruleId": "sql"', b'"ruleId": "other"'),
+            (b'"ruleId": "sql"', b'"level": "error", "ruleId": "other"'),
+            (b'"id": "sql"', b'"id": 7'),
+            (b'"id": "sql"', b'"id": "\\u200b"'),
             (b'"startLine": 1', b'"startLine": "1"'),
             (b'"level": "error"', b'"level": "worst"'),
             (b'"locations": [', b'"places": ['),

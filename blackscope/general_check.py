@@ -38,6 +38,9 @@ RULE_FILES = 20_000
 RULE_BYTES = 64 * 1024 * 1024
 TEXT = 4000
 SHORT = 500
+# A record repeats the rule's text for each result, and one import has a size limit.
+STORED = 24 * 1024 * 1024
+LONGEST = 1000
 # The program still scanned and wrote its results: some files or rules had problems.
 PARTLY = (2, 3, 4, 5, 8)
 IGNORED_RULE_FILE = re.compile(rb"(?m)^.{0,40}skipping invalid rule config ")
@@ -143,7 +146,16 @@ def _version(program, options):
     return found[1].decode()
 
 
+def _inside(folder, directory):
+    """The pattern that leaves out one of BlackScope's own folders, if it is in there."""
+    if not folder.is_relative_to(directory):
+        return []
+    name = str(folder.relative_to(directory))
+    return ["--exclude=/" + re.sub(r"([][\\*?!# ])", r"\\\1", name)]
+
+
 def _command(program, directory, rules, folder):
+    own = [(Path.home() / ".blackscope").resolve(), folder.parent.resolve()]
     return [
         program,
         "scan",
@@ -156,6 +168,7 @@ def _command(program, directory, rules, folder):
         "--no-git-ignore",
         "--x-ignore-semgrepignore-files",
         *(f"--exclude={name}" for name in sorted(FOLDERS)),
+        *(word for path in own for word in _inside(path, directory)),
         f"--max-target-bytes={LARGEST}",
         "--no-rewrite-rule-ids",
         "--skip-invalid-configs",
@@ -181,17 +194,21 @@ def _read(path):
 def _relative(path, root):
     if not path.startswith(root + "/"):
         raise ValueError
-    return shown(path[len(root) + 1 :])
+    name = shown(path[len(root) + 1 :])
+    return name if len(name) <= LONGEST else name[:LONGEST] + "..."
 
 
 def _rule(rule):
     """The rule's own words. Results repeat them with pieces of the code filled in."""
+    name = rule["id"]
+    if not (isinstance(name, str) and name.isprintable() and 0 < len(name) <= 500):
+        raise ValueError
     text = rule["fullDescription"]["text"].strip()
     title = rule["shortDescription"]["text"].strip()
     if not title or title.startswith("Opengrep Finding: "):
-        title = text.partition("\n")[0] or rule["id"]
+        title = text.partition("\n")[0] or name
     level = rule.get("defaultConfiguration", {}).get("level", "warning")
-    return {"id": rule["id"], "title": title[:300], "text": text, "level": level}
+    return {"id": name, "title": title[:300], "text": text, "level": level}
 
 
 def _results(run, root):
@@ -263,7 +280,8 @@ def _collect(folder, root, version, code, errors):
         rules = {rule["id"]: _rule(rule) for rule in driver["rules"]}
         found = _results(run, root)
         for entry in found:
-            entry["level"] = entry["level"] or rules[entry["rule"]]["level"]
+            rule = rules[entry["rule"]]
+            entry["level"] = entry["level"] or rule["level"]
             entry["severity"] = SEVERITY[entry["level"]]
         scanned = {_relative(path, root) for path in other["paths"]["scanned"]}
         skipped = {
@@ -307,12 +325,18 @@ def _collect(folder, root, version, code, errors):
     data = None
     if kept:
         data = _sarif(version, rules, kept, TEXT)
-        if len(data) > MAX_BYTES:
+        size = {
+            name: len(json.dumps(rule["text"][:TEXT])) for name, rule in rules.items()
+        }
+        stored = sum(size[entry["rule"]] for entry in kept)
+        if len(data) > MAX_BYTES or stored > STORED:
             data = _sarif(version, rules, kept, SHORT)
         if len(data) > MAX_BYTES:
             raise programs.Failed("output")
+    files_not_usable = len(IGNORED_RULE_FILE.findall(errors))
     not_read = [why for why in skipped.values() if why not in (EXCLUDED, BROKEN)]
-    whole = not (code or partly or unusable or len(kept) < len(found))
+    problems = code, partly, unusable, files_not_usable, len(kept) < len(found)
+    whole = not any(problems)
     return {
         "status": "done" if whole else "incomplete",
         "findings": len(kept),
@@ -327,7 +351,7 @@ def _collect(folder, root, version, code, errors):
         "rules": {
             "used": len(rules),
             "not_usable": len(unusable),
-            "files_not_usable": len(IGNORED_RULE_FILE.findall(errors)),
+            "files_not_usable": files_not_usable,
         },
         "sarif": data,
     }

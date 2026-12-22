@@ -6,7 +6,6 @@ with goes to started.json.
 
 import json
 import os
-import shutil
 import signal
 import subprocess
 import sys
@@ -30,7 +29,7 @@ if plan.get("hang"):
 for option, name in (("--output=", "sarif"), ("--json-output=", "json")):
     (target,) = (a.removeprefix(option) for a in sys.argv if a.startswith(option))
     if (here / name).exists():
-        shutil.copyfile(here / name, target)
+        Path(target).write_bytes((here / name).read_bytes())
 if plan.get("signal"):
     os.kill(os.getpid(), signal.SIGKILL)
 sys.exit(plan["code"])
