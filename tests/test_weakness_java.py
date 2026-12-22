@@ -1,5 +1,7 @@
 import unittest
+from unittest import mock
 
+from blackscope import weakness_flow
 from tests.test_weakness_flow import found
 
 WEB = "package shop.web;\nimport org.springframework.web.bind.annotation.*;\n"
@@ -248,6 +250,15 @@ return null;"""
         self.route("response.sendRedirect(q);", ("open-redirect", 1))
         self.route('response.sendRedirect("/user/" + q);')
 
+    def test_a_place_in_an_address_that_is_filled(self):
+        for text, *expected in (
+            ('"http://HOST/a".replace("HOST", q)', ("ssrf", 1)),
+            ('"http://shop.example/HOST".replace("HOST", q)',),
+            ('Settings.address().replace("{id}", q)',),
+        ):
+            with self.subTest(text):
+                self.route(f"return new URL({text}).openStream();", *expected)
+
     def test_answers(self):
         head = "import org.springframework.web.bind.annotation.*;\n"
         method = (
@@ -467,6 +478,26 @@ class TestPlanStore { Object read(String name) throws Exception {
                     self.assertEqual(found({"A.java": text}), [])
                 except AssertionError as error:
                     self.assertIn("broken-syntax", str(error))
+
+
+class JavaLargeProjects(unittest.TestCase):
+    def test_a_way_through_other_classes_is_kept(self):
+        files = {
+            "A.java": """import org.springframework.web.bind.annotation.*;
+@RestController class A { Middle middle;
+  @GetMapping("/a") void a(@RequestParam String name) throws Exception { middle.pass(name); } }
+""",
+            "Middle.java": "interface Middle { void pass(String text); }\n",
+            "Impl.java": "class Impl implements Middle { Last last;\n"
+            "  public void pass(String text) { last.run(text); } }\n",
+            "Last.java": "class Last {\n"
+            '  void run(String text) throws Exception { Runtime.getRuntime().exec("ls " + text); } }\n',
+        }
+        small = found(files)
+        with mock.patch.object(weakness_flow, "MANY", 0):
+            large = found(files)
+        self.assertEqual([e["class"] for e in small], ["command-injection"])
+        self.assertEqual(small, large)
 
 
 if __name__ == "__main__":
