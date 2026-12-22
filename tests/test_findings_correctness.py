@@ -270,8 +270,8 @@ class History(Findings):
         grant = self.private(self.grant, "permission")
         root = self.folder.parent
         known = set(root.iterdir())
-        for broken in ("commit", "_valid"):
-            with patch(f"blackscope.findings_store.{broken}", side_effect=OSError):
+        for broken in ("findings_store.commit", "workflow.save", "storage.os.link"):
+            with patch(f"blackscope.{broken}", side_effect=OSError):
                 self.denied("init", "--authorization", grant)
             self.assertEqual(set(root.iterdir()), known)
         (self.folder / "findings-head.json").unlink()
@@ -279,6 +279,20 @@ class History(Findings):
         code, out, _ = self.raw("retention", self.key)
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out)["files"], ["authorization.json"])
+
+    def test_recovery_removes_only_a_record_that_never_had_a_permission(self):
+        self.start()
+        (self.folder / "authorization.json").unlink()
+        view = json.loads(self.raw("status", self.key, "--json")[1])["records"][0]
+        self.assertEqual(view["condition"], "interrupted")
+        self.start(native({}))
+        (self.folder / "authorization.json").unlink()
+        (self.folder / "findings-event-000001.json").unlink()
+        before = self.bytes()
+        view = json.loads(self.raw("status", self.key, "--json")[1])["records"][0]
+        self.assertEqual(view["condition"], "damaged")
+        self.assertEqual(self.raw("recover", self.key)[0], 2)
+        self.assertEqual(self.bytes(), before)
 
     def test_a_full_disk_after_the_change_does_not_report_a_failure(self):
         (item,) = self.start(native({}))

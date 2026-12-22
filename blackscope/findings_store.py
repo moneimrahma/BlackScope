@@ -12,7 +12,7 @@ from .findings_dedup import Matcher
 from .findings_import import MAX_BYTES, read
 from .findings_state import INCONSISTENT, Record, attest
 from .policy import Denied, decode, encode, exact, now, require, timestamp
-from .storage import LIMIT, commit, locked, regular, workspace
+from .storage import LIMIT, commit, locked, regular
 
 HEAD = "findings-head.json"
 PARTIAL = "findings.partial"
@@ -60,18 +60,12 @@ def initialize(path):
         grant = decode(raw)
     except (ValueError, RecursionError):
         raise Denied("The permission file is not valid JSON") from None
-    key = workflow.begin(grant, "findings", now())
-    folder = workspace(key)
-    try:
-        _valid(key)
-        with locked(folder, exclusive=True):
-            _head(folder, key, 0, None)
-    except BaseException:
-        for name in (PARTIAL, HEAD, "authorization.json"):
-            (folder / name).unlink(missing_ok=True)
-        folder.rmdir()
-        raise
-    return key
+    return workflow.begin(grant, "findings", now(), _start)
+
+
+def _start(folder, key):
+    with locked(folder, exclusive=True):
+        _head(folder, key, 0, None)
 
 
 def _input(path, size):
@@ -91,9 +85,9 @@ def _events(folder, key, names, *, unstarted=False):
     """Check that the history is complete and unedited, without judging content.
 
     Housekeeping relies on this alone, so later rule or wording changes cannot
-    make a record impossible to delete. The head exists from the start, so a
-    record without one lost files, or init was killed before it finished. Only
-    housekeeping accepts the second case, and only if there is no history.
+    make a record impossible to delete. The head is written before the
+    permission, so a record without one lost files, or is an empty one from an
+    earlier build. Only housekeeping accepts that, and only without history.
     """
     events = sorted(name for name in names if is_event(name))
     require(

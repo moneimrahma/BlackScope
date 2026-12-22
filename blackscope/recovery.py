@@ -16,9 +16,9 @@ from dataclasses import dataclass
 
 from . import workflow
 from .guidance import recorded
-from .policy import Denied, digest, now, require, timestamp
+from .policy import Denied, digest, encode, now, require, timestamp
 from .reporting import markdown
-from .storage import RETIRED, TEMPORARY, load, save, store, workspace
+from .storage import RETIRED, TEMPORARY, load, regular, save, store, workspace
 
 PAIRS = (
     ("evidence.json", "receipt.json"),
@@ -189,6 +189,17 @@ def _pair_step(folder, key, names):
     )
 
 
+def _unopened(folder, names):
+    """True if only what a findings record gets before its permission is there."""
+    if names - {"findings-head.json", "findings.partial"}:
+        return False
+    if "findings-head.json" not in names:
+        return True
+    first = {"record_id": folder.name, "events": 0, "sha256": None}
+    with regular(folder / "findings-head.json", private=True) as stream:
+        return stream.read() == encode(first)
+
+
 def plan(key):
     """Describe the one safe way to settle a record, or None. Changes nothing."""
     folder = workspace(key)
@@ -207,7 +218,8 @@ def plan(key):
         )
         fields["irreversible"] = tuple(sorted(names - {RETIRED}))
     elif "authorization.json" not in names:
-        require(not names, "Record files are missing")
+        require(_unopened(folder, names), "Record files are missing")
+        remove = tuple(sorted(infos))
         happened.append("The record was started but its permission was never saved.")
         effects.append(
             "Removes the empty record. No evidence or request can exist without a saved permission."
