@@ -332,7 +332,7 @@ Command options:
 ```text
 tool --db-password VALUE
 
-curl -u bob:VALUE https://a.example
+curl -u "ci:VALUE" https://a.example
 
 mysql -u root -pVALUE
 
