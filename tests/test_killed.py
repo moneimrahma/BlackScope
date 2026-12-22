@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -37,7 +38,7 @@ def late(lifeline, original=programs._guard):
 programs._guard = late
 command = ["/bin/sleep", "1000"]
 with programs.started(command, env={}, cwd="/", file_size=1):
-    time.sleep(1000)
+    time.sleep(10)
 """
 CLOSED = """
 import os
@@ -53,11 +54,16 @@ os.write(answer, out)
 """
 
 
+@contextmanager
 def python(script, *words, **options):
-    return subprocess.Popen(
+    with subprocess.Popen(
         [sys.executable, "-B", "-c", script, *map(str, words)],
         **{"stdout": subprocess.PIPE, "stderr": subprocess.PIPE} | options,
-    )
+    ) as child:
+        try:
+            yield child
+        finally:
+            child.kill()
 
 
 class Git(test_repository.Served):
