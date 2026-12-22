@@ -531,6 +531,19 @@ class Components(Flow):
             ("xss", "a.vue", 10),
         )
 
+    def test_an_element_whose_name_starts_with_style(self):
+        self.check(
+            {
+                "a.vue": (
+                    '<template>\n  <style-guide />\n  <p v-html="q" />\n</template>\n'
+                    "<script setup>\n"
+                    "const q = new URLSearchParams(location.search).get('q')\n"
+                    "</script>\n<style scoped>\na { b: c }\n</style>\n"
+                )
+            },
+            ("xss", "a.vue", 3),
+        )
+
     def test_a_store_only_in_markup(self):
         self.check(
             {

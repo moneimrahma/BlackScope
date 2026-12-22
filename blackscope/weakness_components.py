@@ -14,7 +14,7 @@ MAX_PLACES = 2000
 MAX_EXPRESSION = 4000
 # A tag is read as a whole, so that <!-- in a text of it, or in a script, is no comment.
 PART = re.compile(
-    r"<!--(?:-?>|.*?(?:-->|\Z))|<style\b.*?(?:</style\s*+>|\Z)|"
+    r"<!--(?:-?>|.*?(?:-->|\Z))|<style(?=[\s/>]).*?(?:</style\s*+>|\Z)|"
     r"<(?P<tag>/?[a-z][^\s>/\"']*+)"
     r"(?P<rest>(?:[^>\"']|\"[^\"]*+(?:\"|\Z)|'[^']*+(?:'|\Z))*+)>?|"
     r"\{\{(?:[^}\"'`]|\"[^\"\n]*+\"|'[^'\n]*+'|`[^`]*+`){0,150}+\}\}",
