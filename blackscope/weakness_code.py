@@ -122,6 +122,14 @@ class Aimed(Call):
 
 
 @dataclass(slots=True, eq=False)
+class Results(Group):
+    """Several results of one function. The last one says whether it went well.
+
+    Only for a language in which that is so, such as Go. A tuple is a Group.
+    """
+
+
+@dataclass(slots=True, eq=False)
 class Element(Node):
     """Markup in JSX. pairs: (name of the attribute, or None for content, value).
 
@@ -192,6 +200,7 @@ CHILDREN = {
     Function: ("body",),
     Class: ("bases", "body"),
     Group: ("items",),
+    Results: ("items",),
     Join: ("items",),
     Other: ("items",),
     Assign: ("target", "value"),
@@ -850,6 +859,7 @@ __all__ = [
     "Logic",
     "Not",
     "Pattern",
+    "Results",
     "Spread",
     "Tagged",
     "children",
