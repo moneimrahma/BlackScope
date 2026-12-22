@@ -100,6 +100,9 @@ ROLES = re.compile(
     r"role_?\w+|scope|scopes|org_?role|user_?role|access_?level|privileges?|moderator|rights|"
     r"capabilit(?:y|ies)|abilit(?:y|ies))s?"
 )
+DECIDES = re.compile(
+    r"(?i).*(?:allow|permit|permission|role|can|access|authori[sz]e|own|policy|enforce).*"
+)
 # What may be read before a signature is checked: how to check it, and until when.
 PEEKS = frozenset("exp iss kid aud iat nbf alg header typ".split())
 # Something in front of the views puts this on the request, by who is signed in.
@@ -128,7 +131,7 @@ SIGNATURE = re.compile(
     r"(?i)(?:verify|check|valid|assert|ensure|require|with).*(?:signature|qstash|webhook|hmac).*"
 )
 NO_CHECK = re.compile(
-    r"(?i)(?:.*(?:csrf|xsrf|frame_?guard|throttl|rate_?limit|captcha|turnstile|_?schema|_?input|_?dto).*|"
+    r"(?i)(?:.*(?:denied|exception|error|forbidden|unauthori[sz]ed)|.*(?:csrf|xsrf|frame_?guard|throttl|rate_?limit|captcha|turnstile|_?schema|_?input|_?dto).*|"
     r"initialize|session|start_?session|create_?session|destroy_?session|cookie_?session|"
     r"clerk_?middleware|clerk_?express_?with_?auth|next_?auth|better_?auth|to_?next_?js_?handler|"
     r"to_?node_?handler|create_?auth.*|.*oauth.*(?:scheme|bearer|client).*|o_?auth.*|sign_?(?:in|up|out)|"
@@ -173,6 +176,9 @@ CASTS = frozenset("Number parseInt String int str UUID BigInt ObjectId".split())
 RECORD_CHECKS = re.compile(
     r"(?i)(?:raise|check|ensure|assert|require|verify|is|can|has|user)_?.*|"
     r".*(?:able|allowed|visible|belongs)_?(?:to|by|for)?"
+)
+RECORD_RAISES = re.compile(
+    r"(?i)(?:raise|check|ensure|assert|require|verify|can|may)_?.*"
 )
 LIMITS = re.compile(
     r"(?i).*(?:rate_?limit|limiter|throttle|attempt|brute|lockout|too_?many|ban(?:ned)?$|blocked|failures).*"
@@ -284,6 +290,10 @@ QUERIES = frozenset(
     "queryRow select begin".split()
 )
 IDS = re.compile(r"(?i)id|pk|uuid|guid|key|number|.*[a-z_]id|.*Id|.*_?uuid|.*_pk|_id")
+# The visitor sends the password of the account he works with.
+PASSWORDS = re.compile(
+    r"(?i)(?:check|verify|compare|validate|is_?valid|match)_?password(?:_?hash)?|password_?(?:verify|matches)"
+)
 COMPARES = frozenset("eq like ilike arrayContains equal".split())
 JOINS = frozenset("and or and_ or_ Q not not_".split())
 TABLES = frozenset(
@@ -363,6 +373,7 @@ ON_REQUEST = ("request", "session")
 FLAGS = (
     *("signed", "role", "secret", "owner", "unsure", "verified", "identified"),
     "proved",
+    "maybe",
 )
 
 
@@ -373,6 +384,7 @@ class Seen:
         self.queries, self.guards = [], {}
         self.signed = self.role = self.secret = self.owner = False
         self.unsure = self.verified = self.identified = False
+        self.maybe = False  # something may check who this is, and nothing else
         self.tokens, self.addresses = {}, {}
         self.refused = False  # something here can end the request
         self.proved = False  # the signature of a token is checked
@@ -494,7 +506,8 @@ def merged(values):
         table = dict(table)
         for value in values:
             for name, item in (value.table or {}).items():
-                table.setdefault(name, item)
+                if table.get(name, EMPTY) is EMPTY:  # { user: null } says nothing
+                    table[name] = item
     return replace(first, marks=known, table=table)
 
 
@@ -1350,6 +1363,12 @@ class Flow:
         made = target.made
         if target.kind == "unread":
             self.seen.unsure = True
+        if (
+            PASSWORDS.fullmatch(name)
+            or "bcrypt" in "".join(target.path).lower()
+            and (name in ("compare", "compareSync", "checkpw", "verify"))
+        ):
+            self.seen.secret = True
         if name == "next" and args or REFUSES.fullmatch(name) or "jwtVerify" in name:
             self.seen.refused = True
         if name in ("require", "import") and base is None and args and args[0].text:
@@ -1392,6 +1411,8 @@ class Flow:
         around |= target.marks & {ROLE}  # user.is_admin()
         if base is not None and base.query is not None and base.query.of is not None:
             method = self.of_class(replace(base.query.of, kind="object"), name)
+            if REC in around and USER in known and RECORD_RAISES.fullmatch(name):
+                self.seen.owner = True
             if method is not None and isinstance(method.made, Function):
                 known_as = Value(marks=marks(base) | {REC}, kind="row", path=(name,))
                 return self.enter(
@@ -1475,7 +1496,11 @@ class Flow:
                 user = frozenset((USER,))
                 self.seen.identified = True
                 return Value(marks=user, path=(*target.path, "()")[-MAX_PATH:])
-            self.seen.unsure = True
+            if "crypto" in target.path:
+                return Value(marks=known, path=(*target.path, "()")[-MAX_PATH:])
+            if REQ in known or DECIDES.fullmatch(name):
+                self.seen.unsure = True
+            self.seen.maybe = True
         if any(v.kind == "request" for v in everyone):
             self.seen.handed |= name not in STRINGS
             # A library reads something from the request, such as a cookie.

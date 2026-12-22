@@ -1403,4 +1403,212 @@ export async function PUT(request: Request) {
 export async function DELETE() { await needUser(); await db.fee.deleteMany(); }
 export async function POST() { await needAdmin(); await db.fee.create({ data: { fee: 1 } }); }
 export async function GET() { await needUser(); return Response.json(await db.fee.findMany()); }
+
+##### middleware for some controllers|O S?
+=== package.json
+{"dependencies":{"@nestjs/common":"10"}}
+=== prisma/schema.prisma
+model Note {
+  id     String @id
+  orgId String
+}
+=== src/who.ts
+import { createParamDecorator, ExecutionContext } from "@nestjs/common";
+export const Context = createParamDecorator((_, context: ExecutionContext) => {
+  const { actor } = context.switchToHttp().getRequest();
+  if (!actor) throw new Error("no context");
+  return actor;
+});
+=== src/known.ts
+import { Injectable, NestMiddleware, UnauthorizedException } from "@nestjs/common";
+import { ThrottlerGuard } from "@nestjs/throttler";
+import { verify } from "jsonwebtoken";
+@Injectable()
+export class Known implements NestMiddleware {
+  use(req, res, next) {
+    const user = verify(req.headers.authorization, process.env.KEY!);
+    if (!user) throw new UnauthorizedException();
+    req.actor = user;
+    next();
+  }
+}
+@Injectable()
+export class Slow extends ThrottlerGuard { async getTracker(req) { return "one"; } }
+=== src/app.module.ts
+import { Module, MiddlewareConsumer } from "@nestjs/common";
+import { APP_GUARD } from "@nestjs/core";
+import { Known, Slow } from "./known";
+import { NotesController } from "./notes.controller";
+import { OpenController } from "./open.controller";
+const kept = [NotesController];
+@Module({ controllers: [OpenController, ...kept], providers: [{ provide: APP_GUARD, useClass: Slow }] })
+export class AppModule {
+  configure(consumer: MiddlewareConsumer) { consumer.apply(Known).forRoutes(...kept); }
+}
+=== src/notes.controller.ts
+import { Controller, Get, Delete, Param } from "@nestjs/common";
+import { PrismaClient } from "@prisma/client";
+import { Context } from "./who";
+const db = new PrismaClient();
+@Controller("notes")
+export class NotesController {
+  @Get(":id") one(@Context() { orgId }, @Param("id") id: string) { return db.note.findFirst({ where: { id, orgId } }); }
+  @Delete(":id") remove(@Param("id") id: string) { return db.note.delete({ where: { id } }); }
+}
+=== src/open.controller.ts
+import { Controller, Get, Param } from "@nestjs/common";
+import { PrismaClient } from "@prisma/client";
+const db = new PrismaClient();
+@Controller("open")
+export class OpenController {
+  @Get(":id") one(@Param("id") id: string) { return db.note.findFirst({ where: { id } }); }
+}
+##### only the named actions of a class have an address|O
+=== manage.py
+=== shop/models.py
+class Note(models.Model):
+    author = models.ForeignKey(User, on_delete=models.CASCADE)
+=== shop/views.py
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.viewsets import ModelViewSet
+from .models import Note
+class Notes(ModelViewSet):
+    permission_classes = [IsAuthenticated]
+    queryset = Note.objects.all()
+    def create(self, request): Note.objects.create(author=request.user)
+    def archive(self, request, pk): Note.objects.filter(pk=pk).update(archived=True)
+class Closed(ModelViewSet):
+    permission_classes = [IsAuthenticated]
+    queryset = Note.objects.all()
+    def create(self, request): Note.objects.create(author=request.user)
+=== shop/urls.py
+from django.urls import path
+from . import views
+urlpatterns = [
+    path("notes", views.Notes.as_view({"post": "create"})),
+    path("notes/<int:pk>/archive", views.Notes.as_view({"post": "archive"})),
+    path("closed", views.Closed.as_view({"post": "create"})),
+]
+
+##### a guard that looks for the member|O
+=== package.json
+{"dependencies":{"@nestjs/common":"10"}}
+=== prisma/schema.prisma
+model TeamNote {
+  id     String @id
+  teamId String
+}
+=== src/guards.ts
+import { CanActivate, ExecutionContext, ForbiddenException, Injectable, UnauthorizedException } from "@nestjs/common";
+import { AuthGuard } from "@nestjs/passport";
+import { PrismaClient } from "@prisma/client";
+@Injectable()
+export class SignedGuard extends AuthGuard("jwt") {}
+@Injectable()
+export class TeamGuard implements CanActivate {
+  constructor(private readonly prisma: PrismaClient) {}
+  async canActivate(context: ExecutionContext) {
+    const request = context.switchToHttp().getRequest();
+    const member = await this.prisma.teamMember.findFirst({ where: { teamId: request.params.teamId, userId: request.user.id } });
+    if (!member) throw new ForbiddenException();
+    return true;
+  }
+}
+=== src/notes.controller.ts
+import { Controller, Get, Param, UseGuards } from "@nestjs/common";
+import { PrismaClient } from "@prisma/client";
+import { SignedGuard, TeamGuard } from "./guards";
+@Controller("notes")
+export class NotesController {
+  constructor(private readonly prisma: PrismaClient) {}
+  @Get("team/:teamId") @UseGuards(SignedGuard, TeamGuard)
+  team(@Param("teamId") teamId: string) { return this.prisma.teamNote.findMany({ where: { teamId } }); }
+  @Get("bad/:teamId") @UseGuards(SignedGuard)
+  bad(@Param("teamId") teamId: string) { return this.prisma.teamNote.findMany({ where: { teamId } }); }
+}
+##### the view above compares the owner|O
+=== manage.py
+=== shop/models.py
+class Job(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+class Line(models.Model):
+    job = models.ForeignKey(Job, on_delete=models.CASCADE)
+=== shop/views.py
+from django.contrib.auth.decorators import login_required
+from .models import Job, Line
+@login_required
+def show(request, job_id):
+    job = get_object_or_404(Job, id=job_id)
+    if job.user != request.user: raise PermissionDenied()
+    return render(request, "job.html", {"job": job})
+@login_required
+def drop(request, job_id, line_id):
+    line = get_object_or_404(Line, id=line_id, job__id=job_id)
+    line.delete()
+    return redirect("job", job_id)
+=== shop/urls.py
+from django.urls import path
+from . import views
+urlpatterns = [path("jobs/<int:job_id>", views.show), path("jobs/<int:job_id>/<int:line_id>/drop", views.drop)]
+##### the password shows who it is|
+=== manage.py
+=== shop/models.py
+class Person(models.Model):
+    active = models.BooleanField()
+=== shop/views.py
+from .models import Person
+def wake(request):
+    person = Person.objects.get(email=request.POST["email"])
+    if not person.check_password(request.POST["password"]): return render(request, "wake.html")
+    person.active = True
+    person.save()
+    return redirect("/")
+=== shop/urls.py
+from django.urls import path
+from . import views
+urlpatterns = [path("wake", views.wake)]
+##### nothing here asks who it is|S?
+=== main.py
+from flask import Flask, Blueprint
+from flask_login import login_required
+app = Flask(__name__)
+docs = Blueprint("docs", __name__)
+mine = Blueprint("mine", __name__)
+app.register_blueprint(docs)
+app.register_blueprint(mine)
+@docs.get("/facts")
+def facts(): return render_template("a.html", owner=Account.query.first())
+@docs.get("/more")
+def more(): return "hello"
+@mine.get("/mine")
+@login_required
+def show(): return "you"
+
+##### a token for servers out of a table|
+=== package.json
+{"dependencies":{"@nestjs/common":"10"}}
+=== src/guards.ts
+import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from "@nestjs/common";
+import { PrismaClient } from "@prisma/client";
+@Injectable()
+export class ServerGuard implements CanActivate {
+  constructor(private readonly prisma: PrismaClient) {}
+  async canActivate(context: ExecutionContext) {
+    const request = context.switchToHttp().getRequest();
+    const token = request.headers["authorization"].split(" ")[1];
+    const known = await this.prisma.serverToken.findUnique({ where: { token } });
+    if (known === null) throw new UnauthorizedException();
+    return true;
+  }
+}
+=== src/people.controller.ts
+import { Controller, Delete, Param, UseGuards } from "@nestjs/common";
+import { PrismaClient } from "@prisma/client";
+import { ServerGuard } from "./guards";
+const db = new PrismaClient();
+@Controller("infra")
+@UseGuards(ServerGuard)
+export class PeopleController {
+  @Delete("users/:id") remove(@Param("id") id: string) { return db.invoice.delete({ where: { id } }); }
+}
 """

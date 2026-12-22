@@ -59,7 +59,7 @@ PUBLIC = frozenset(
     "login logout signin signout signup register registration forgot reset recover recovery "
     "verify verification confirm confirmation activate callback oauth oauth2 sso saml oidc "
     "webhook webhooks health healthz healthcheck ping status newsletter subscribe unsubscribe "
-    "notice about imprint privacy terms legal opensearch manifest favicon version "
+    "notice about imprint impressum nodeinfo privacy terms legal opensearch manifest favicon version "
     "waitlist contact feedback public csrf captcha otp magic token refresh authenticate "
     "authentication nextauth auth session sessions track tracking analytics pageview views "
     "view vote like likes metrics seed cron share shared embed preview checkout demo "
@@ -92,7 +92,8 @@ class Operation:
 
     model: the name of the table or class. by_request: an id from the request chooses the
     record. tied: the signed-in user is part of the query. governed: rules in the database
-    decide who may do this, as with a Supabase client that acts for the visitor.
+    decide who may do this, as with a Supabase client that acts for the visitor. Without
+    asked, a neighbour that compares the owner is found by the model alone.
     """
 
     kind: str
@@ -101,6 +102,7 @@ class Operation:
     by_request: bool = False
     tied: bool = False
     governed: bool = False
+    asked: frozenset = frozenset()  # names under which the visitor sent the ids
 
 
 @dataclass(slots=True)
@@ -257,7 +259,7 @@ MANY = 12  # routes from which on a project should show who owns what
 ORDER = {PROGRAM: 0, DELETE: 0, UPDATE: 1, FILE: 1, READ: 2, CREATE: 3}
 
 
-def _sign_in(facts, owned, has_sign_in):
+def _sign_in(facts, owned, has_sign_in, near=()):
     if facts.signed or facts.role or facts.secret or facts.unsure or facts.verified:
         return None
     if is_webhook(facts):
@@ -281,6 +283,10 @@ def _sign_in(facts, owned, has_sign_in):
             sure = level == 2
         else:
             sure = operation.kind != CREATE and (level or operation.by_request)
+            # Reading a page may tidy up, but then nobody chooses what is changed.
+            sure = sure and (
+                operation.by_request or facts.method not in ("GET", "PAGE")
+            )
         sure = bool(sure and has_sign_in)
         rank = not sure, ORDER[operation.kind]
         if best is None or rank < best[0]:
@@ -289,6 +295,9 @@ def _sign_in(facts, owned, has_sign_in):
         return None
     (guess, _), operation = best
     guess = guess or signs_up(facts)
+    if operation.kind == READ and near:
+        # Nothing here asks for a sign-in: these records may be meant for everybody.
+        guess |= not any(f.signed or f.role or f.secret or f.unsure for f in near)
     writes = operation.kind != READ
     question = (
         "Is this meant to work for people who are not signed in?"
@@ -310,7 +319,18 @@ def _sign_in(facts, owned, has_sign_in):
     )
 
 
-def _owner(facts, owned, many=False):
+def _compared(operation, near):
+    """Whether a route beside this one compares the owner of the same record."""
+    return operation.by_request and any(
+        other.by_request
+        and (other.model == operation.model or other.asked & operation.asked)
+        for facts in near
+        if facts.owner
+        for other in facts.operations
+    )
+
+
+def _owner(facts, owned, many=False, near=()):
     if not facts.signed or facts.owner or facts.role or facts.secret or facts.unsure:
         return
     if SIGNING & {*words(facts.pattern), *words(facts.name)}:
@@ -322,7 +342,8 @@ def _owner(facts, owned, many=False):
         if operation.kind in (CREATE, FILE, PROGRAM) or operation.model in seen:
             continue
         level = private(operation.model, owned)
-        if operation.kind == READ and not level:
+        beside = _compared(operation, near)
+        if operation.kind == READ and not level and not beside:
             continue
         seen.add(operation.model)
         admin = "admin" in words(facts.pattern)
@@ -331,6 +352,7 @@ def _owner(facts, owned, many=False):
         mine = level == 2 or PERSONAL.intersection(operation.model.split("_"))
         # An app of some size without such a field has one user, or does not show it.
         sure = operation.model in owned or not owned and mine and not many
+        sure |= beside and (operation.kind != READ or level > 0)
         yield _result(
             OWNER,
             FOUND if sure and not (admin or facts.distant or facts.partial) else CHECK,
@@ -387,6 +409,11 @@ def _role(facts, near, owned):
         return _alone(facts, near, asks) if around and not facts.operations else None
     operation = min(acts, key=lambda o: ORDER[o.kind])
     writes = operation.kind != READ
+    if any(_compared(o, near) for o in acts):
+        return None  # what is missing is a look at the owner
+    own = [o for o in facts.operations if o.tied]
+    if own and (not writes or any(o.by_request for o in own)):
+        return None  # the visitor works with what is his
     if around and not writes:
         # Members may often read what only a few may change.
         reads = [f for f in near if f.method in ("GET", "PAGE")]
@@ -508,9 +535,10 @@ def judge(routes, owned=(), has_sign_in=None):
         near = groups[facts.group or facts.place.path]
         others = [f for f in near if f is not facts]
         role = _role(facts, others, owned)
-        entrance = _sign_in(facts, owned, has_sign_in) or _beside(facts, others)
+        entrance = _sign_in(facts, owned, has_sign_in, others)
+        entrance = entrance or _beside(facts, others)
         single_ones = (entrance, _webhook(facts), role)
-        records = () if role else _owner(facts, owned, len(routes) > MANY)
+        records = () if role else _owner(facts, owned, len(routes) > MANY, others)
         for result in (*single_ones, *records, *_others(facts)):
             if result is not None:
                 key = result.rule, result.place
