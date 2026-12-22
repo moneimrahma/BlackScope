@@ -122,7 +122,7 @@ def strict(text):
     body = re.sub(r"\\.|\[[^\]]*\]|\|", lambda m: m[0].strip("|"), body)
     body = body.replace("\\.", "").replace("\\-", "").replace("\\w", "a")
     body = body.replace("\\d", "0").removeprefix("^").removeprefix("\\A")
-    body = body.removesuffix("$").removesuffix("\\Z")
+    body = body.removesuffix("$").removesuffix("\\Z").removesuffix("\\z")
     outside = re.sub(r"\[[^\]]*\]", "", body)
     return "[^" not in body and "." not in outside and not RISKY.search(body)
 
@@ -150,18 +150,46 @@ def matched(number, whole, begins=True):
             texts = constants(flow.solve(unit, site.args[0][0], depth + 1))
         if not number or not texts:
             texts = compiled(flow, unit, site, number, depth + 1)
-        texts = [t for t in texts if isinstance(t, str)]
-        ends = whole or all(str(t).endswith(("$", "\\Z")) for t in texts)
-        ends = ends and (begins or all(str(t).startswith(("^", "\\A")) for t in texts))
-        if not whole and any("|" in PARENTHESES.sub("", str(t)) for t in texts):
-            return NOTHING  # each side has only one of the two ends
-        if not texts or not ends or not all(map(strict, texts)):
-            return paths(texts, begins)
-        # ".." fits [a-z.]+, but not [a-z][a-z.]+.
-        dots = any(map(FIRST_DOT.match, map(str, texts)))
-        return PLAIN | {"code-injection"} if dots else EVERYTHING
+        return shown(texts, whole, begins)
 
     return prove
+
+
+def shown(texts, whole=False, begins=False):
+    """The rules for which a text is safe that fits one of these patterns."""
+    texts = [t for t in texts if isinstance(t, str)]
+    ends = whole or all(t.endswith(("$", "\\Z", "\\z")) for t in texts)
+    ends = ends and (begins or all(t.startswith(("^", "\\A")) for t in texts))
+    if not whole and any("|" in PARENTHESES.sub("", t) for t in texts):
+        return NOTHING  # each side has only one of the two ends
+    if not texts or not ends or not all(map(strict, texts)):
+        return paths(texts, begins)
+    # ".." fits [a-z.]+, but not [a-z][a-z.]+.
+    dots = any(map(FIRST_DOT.match, texts))
+    return PLAIN | {"code-injection"} if dots else EVERYTHING
+
+
+def described(flow, unit, site):
+    """Field(pattern="^[a-z]+$"): the framework refuses everything else."""
+    for name in ("pattern", "regex"):
+        if name in site.named:
+            texts = constants(flow.solve(unit, site.named[name], 1))
+            return shown([t for t in texts if t is not None])
+    return NOTHING
+
+
+PROMISES = {
+    **{
+        f"pydantic.{name}": described
+        for name in ("Field", "constr", "StringConstraints")
+    },
+    "pydantic.fields.Field": described,
+    "sqlmodel.Field": described,
+    **{
+        f"fastapi.{name}": described
+        for name in ("Query", "Path", "Body", "Form", "Header", "Cookie")
+    },
+}
 
 
 def counted(flow, unit, site, receiver, args, named):

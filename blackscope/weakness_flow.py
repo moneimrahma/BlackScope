@@ -149,7 +149,7 @@ def together(first, second):
 
     names = (
         *("sources", "cleaners", "guards", "kinds", "handlers", "params", "gives"),
-        *("special", "proofs", "hands", "views"),
+        *("special", "proofs", "hands", "views", "promises"),
     )
     merged = Rules(first.language, **{name: tables(name) for name in names})
     for name in ("sinks", "assigned"):
@@ -838,6 +838,9 @@ class Flow:
             value = frozenset((entry(base, clean=source.clean),))
             for kind in owner.types.get(number, ()):
                 value = self.shaped(owner, kind, value)
+            if number in owner.defaults:
+                labels = self.promised(owner, owner.defaults[number])
+                value = weakness_units.cleaned(value, labels)
             return dict.fromkeys(value, (step,))
         for kind in owner.types.get(number, ()):
             for item, trail in self.typed(owner, kind).items():
@@ -860,14 +863,22 @@ class Flow:
         target = self.resolve(unit, kind)
         facts = target and target.path and self.files.get(target.path)
         known = facts.classes.get(target.name) if facts else None
-        if known is None or depth > 8:
+        if depth > 8 or facts is None:
             return value
         maker, rules = facts.units[0], self.language(unit)
+        if known is None:  # Slug = Annotated[str, Field(pattern="[a-z]+")]
+            labels = self.promised(maker, maker.vars.get(target.name, ()))
+            return weakness_units.cleaned(value, labels)
         for base in known.bases:
             value = self.shaped(maker, base, value, depth + 1)
         for name, kinds in known.types.items():
             if kinds and all(self.plain(maker, one, rules) for one in kinds):
                 value = weakness_units.put(value, name, NOTHING)
+            elif len(kinds) == 1 and rules.promises:
+                some = weakness_units.read(value, name)
+                same = self.shaped(maker, kinds[0], some, depth + 1)
+                if same != some:
+                    value = weakness_units.put(value, name, same)
         for name, labels in self.checked(facts, known):
             some = weakness_units.read(value, name)
             some = weakness_units.cleaned(some, labels)
@@ -875,8 +886,15 @@ class Flow:
         return value
 
     def checked(self, facts, kind):
-        """(field, rules) that a method of a model such as @field_validator checks."""
+        """(field, rules) that a model checks: name = Field(pattern=...), and those of a
+        method such as @field_validator."""
         maker, rules = facts.units[0], self.language(facts.units[0])
+        for target, path, value in maker.effects if rules.promises else ():
+            if len(path) == 1 and any(
+                e[1] == ("class", maker.id[0], kind.name) for e in target
+            ):
+                if labels := self.promised(maker, value):
+                    yield path[0], labels
         for number in kind.methods.values() if rules.validators else ():
             unit = facts.units[number[1] if isinstance(number, tuple) else number]
             for one in [e for mark in unit.decorators for e in mark]:
@@ -892,6 +910,19 @@ class Flow:
                 for value, _ in site.args if labels else ():
                     for text in weakness_units.constants(value):
                         yield text, labels
+
+    def promised(self, unit, value):
+        """The rules for which a written description makes input safe."""
+        rules, found = self.language(unit), set()
+        for one in value if rules.promises else ():
+            if one[1][0] != "call" or one[0] or one[2]:
+                continue
+            maker = self.units[one[1][1]]
+            site = maker.sites[one[1][2]]
+            names = {e[1][1] for e in self.solve(maker, site.func) if e[1][0] == "name"}
+            if names & rules.promises.keys():
+                found |= rules.promises[min(names)](self, maker, site)
+        return frozenset(found)
 
     def imports(self, path, library):
         module = self.project.names.modules.get(path)
@@ -1215,7 +1246,8 @@ class Flow:
             if one in seen:
                 continue
             seen.add(one)
-            own = self.files[one[0]].classes[one[1]].methods.get(name)
+            own = self.files[one[0]].classes.get(one[1])
+            own = own and own.methods.get(name)
             if own and own != found:
                 made[own] = None
             waiting += self.inherit(one)
@@ -1430,13 +1462,19 @@ class Flow:
                 for number in range(position, end):
                     if callee.params[number] in named:
                         continue
-                    for item, trail in self.inside(value).items():
+                    if number == callee.rest:
+                        some = self.remaining(value, number - position)
+                    else:
+                        some = self.inside(value, number - position)
+                    for item, trail in some.items():
                         add(found[number], item, trail)
+                position += self.length(value)
                 continue
-            number = min(position, max(0, len(callee.params) - 1))
-            if callee.rest is not None:
-                number = min(number, callee.rest)
+            number, lead = min(position, max(0, len(callee.params) - 1)), ()
+            if callee.rest is not None and position >= callee.rest:
+                number, lead = callee.rest, (str(position - callee.rest),)
             for item, trail in value.items() if callee.params else ():
+                item = ((*lead, *item[0])[: weakness_units.MAX_PATH], *item[1:])
                 add(found[number], item, trail)
             position += 1
         for name, value in named.items():
@@ -1453,12 +1491,37 @@ class Flow:
         return {e: t for e, t in value.items() if not e[0] or e[0][0] not in parts}
 
     @classmethod
-    def inside(cls, value):
+    def inside(cls, value, place=None):
+        """What a list holds, or only what can stand at one place of it."""
         found = {}
         for item, trail in cls.whole(value).items():
+            if place is not None and item[0] and item[0][0].isdecimal():
+                if item[0][0] != str(place):
+                    continue
             for part in weakness_units.read(frozenset((item,)), EVERY):
                 add(found, part, trail)
         return found
+
+    @classmethod
+    def remaining(cls, value, place):
+        """The rest of a list, from one place on."""
+        found = {}
+        for item, trail in cls.whole(value).items():
+            if not (item[0] and item[0][0].isdecimal()):
+                for part in weakness_units.read(frozenset((item,)), EVERY):
+                    add(found, ((EVERY, *part[0]), *part[1:]), trail)
+            elif int(item[0][0]) >= place:
+                at = str(int(item[0][0]) - place), *item[0][1:]
+                add(found, (at, *item[1:]), trail)
+        return found
+
+    @staticmethod
+    def length(value):
+        """How many places a list has that was written out. 0 if nobody knows."""
+        places = [item[0][0] if item[0] else EVERY for item in value]
+        if not places or not all(place.isdecimal() for place in places):
+            return 0
+        return max(map(int, places)) + 1
 
     def enter(self, unit, site, target, receiver, args, named):
         """A call of a function of the project."""
@@ -1853,8 +1916,14 @@ class Flow:
                 number, values = int(first), []
                 position = 0
                 for value, spread in args:
+                    if spread and position + self.length(value) <= number:
+                        if not self.length(value):
+                            values.append(self.inside(value, number - position))
+                            break
+                        position += self.length(value)
+                        continue
                     if spread:
-                        values.append(self.inside(value))
+                        values.append(self.inside(value, number - position))
                         break
                     if position == number:
                         values.append(value)

@@ -153,6 +153,9 @@ class Rules:
     # of the project has from the library that the class is based on. None if it is
     # not known here.
     member: object = None
+    # {name of a call: function of the flow, the unit and the call}: the rules for which a
+    # value is safe that is described this way, such as Field(pattern="[a-z]+").
+    promises: dict = field(default_factory=dict)
     # Decorators of a method that checks the fields of a model which they name.
     validators: frozenset = frozenset()
 

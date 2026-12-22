@@ -1,6 +1,6 @@
 """What the web frameworks and libraries of Python do with input."""
 
-from .weakness_python import PROOFS, SPECIAL
+from .weakness_python import PROMISES, PROOFS, SPECIAL
 from .weakness_python_calls import (
     ASSIGNED,
     BUILDERS,
@@ -250,6 +250,7 @@ RULES = Rules(
         },
     },
     validators=frozenset(("pydantic.field_validator", "pydantic.validator")),
+    promises=PROMISES,
     carries=TEXTS,
     texts=GIVERS,
     keeps=frozenset(("pathlib.Path()",)),

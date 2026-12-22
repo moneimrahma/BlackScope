@@ -417,9 +417,9 @@ def member(flow, unit, kind, path):
     if path[0] == "object" and (model := held(flow, kind, "model")):
         return [entry(("new", *one), path[1:]) for one in model]
     rules, found = flow.language(unit), []
-    own = flow.files[kind[0]].classes[kind[1]].methods
+    own = flow.files[kind[0]].classes.get(kind[1])
     for base in bases:
-        if own and base.startswith(CLIENTS):
+        if own and own.methods and base.startswith(CLIENTS):
             continue  # a client of the project can check addresses itself
         full = flow.named(rules, base + "()", path)
         if not full.startswith(base + "()") or known(rules, full):

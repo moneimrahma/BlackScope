@@ -314,6 +314,20 @@ class PythonReader(crypto_python.Reader):
             annotation = Plainer().visit(annotation)
         return super().typed(annotation, value)
 
+    def _AnnAssign(self, node):
+        """name: Annotated[str, Field(pattern="[a-z]+")] says it like = Field(...)."""
+        kind = node.annotation
+        if isinstance(kind, ast.Subscript) and isinstance(kind.slice, ast.Tuple):
+            if node.value is None or isinstance(node.value, ast.Constant):
+                for mark in kind.slice.elts[1:]:
+                    if isinstance(mark, ast.Call) and any(
+                        k.arg in ("pattern", "regex") for k in mark.keywords
+                    ):
+                        value = self.typed(kind, self.read(mark))
+                        target = self.read(node.target)
+                        return Assign(target=target, value=value, keeps=True)
+        return super()._AnnAssign(node)
+
     def filled(self, node):
         """total: ClassVar[int] = 5 is not set by the constructor, nor is _x in a model."""
         names = {
@@ -448,7 +462,7 @@ class PythonReader(crypto_python.Reader):
             if not k.arg
         ]
         func = self.read(node.func)
-        name = dotted(func) or ""
+        name = dotted(func) or getattr(func, "name", None) or ""
         first = RELAYS.get(name, RELAYS.get(name.rpartition(".")[2]))
         if first is not None and len(args) > first:
             func, args = args[first], args[first + 1 :]
