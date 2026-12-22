@@ -8,6 +8,7 @@ compared with the list of files that were read, so nothing outside is ever reach
 import json
 import posixpath
 import re
+import sys
 from dataclasses import dataclass, field
 
 from .crypto_flow import (
@@ -334,6 +335,19 @@ def _named(found, name, value):
     found.exported.setdefault(name, (name, None))
 
 
+# A file with such a name and without what is asked for is not the one that is meant.
+LIBRARIES = sys.stdlib_module_names | frozenset(
+    ("django", "fastapi", "flask", "starlette", "sqlalchemy", "requests", "httpx")
+)
+# No file of a project can take the place of these when it runs.
+FIXED_PYTHON = frozenset(("builtins", "io", "os", "sys"))
+FIXED_NODE = frozenset(
+    "assert async_hooks buffer child_process cluster console crypto dgram dns events fs "
+    "http http2 https inspector module net os path perf_hooks process querystring readline "
+    "repl stream timers tls tty url util v8 vm worker_threads zlib".split()
+)
+
+
 def _library(module, name):
     module = module.removeprefix("node:")
     parts = [p for p in name.split(".") if p and p != "default"]
@@ -454,6 +468,8 @@ class Names:
         module = self.modules.get(path)
         if module is not None and module.language == PYTHON:
             return self._python(path, source, name, hops)
+        if source.removeprefix("node:").partition("/")[0] in FIXED_NODE:
+            return _library(source, name)
         place = self.locate(path, source)
         if place is None:
             return None if source.startswith(".") else _library(source, name)
@@ -497,6 +513,8 @@ class Names:
         )
         level = len(whole) - len(whole.lstrip("."))
         parts = whole[level:].split(".") if whole[level:] else []
+        if not level and parts and parts[0] in FIXED_PYTHON:
+            return Target(None, whole)
         for size in range(len(parts), -1 if level else 0, -1):
             place = self.locate(path, "." * level + ".".join(parts[:size]))
             if place is None:
@@ -504,7 +522,9 @@ class Names:
             rest = ".".join(parts[size:])
             if not rest:
                 return Target(place, "", 1)
-            return self._resolve(place, rest, hops + 1)
+            found = self._resolve(place, rest, hops + 1)
+            if found is not None or level or size > 1 or parts[0] not in LIBRARIES:
+                return found
         return None if level else Target(None, whole)
 
     def locate(self, path, source):

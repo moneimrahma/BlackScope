@@ -476,7 +476,7 @@ def stricter(flow, unit, site, receiver, args, named):
 
 PATTERN_ENDS = re.compile(r"/\^[^|]*\$/[a-z]*|/\^\((?:[^()]|\([^()]*\))*\)\$/[a-z]*")
 # What a safe text may be made of: no slash, quote, space, angle bracket, colon or dot.
-DANGER = re.compile(r"\\[SDWs]|\.(?![\w\\]*\])|[/<>'\"\`;:@&|\s]|\[\^")
+DANGER = re.compile(r"\\[SDWs]|\.(?![\w\\-]*\])|[/<>'\"\`;:@&|\s]|\[\^")
 
 
 def strict_pattern(text):
@@ -749,10 +749,17 @@ FIRM = re.compile(r"/\^(?:https\??:|\(\?:https\??\)):?(?:\\/){2}[\w\\.-]+(?:\\/|
 SUBDOMAIN = re.compile(r"/\^[^|]*\\\.[a-z0-9-]+\\\.[a-z]+\$/[a-z]*")
 
 
+NO_PATH = frozenset(
+    "command-injection sql-injection code-injection xss ssrf open-redirect".split()
+)
+
+
 def settled(text):
     """The rules for which a text is safe if this regular expression fits it."""
     if strict_pattern(text):
-        return EVERYTHING
+        first = re.match(r"/\^\(*\[([^\]]*)\]", text)
+        dots = first and "." in first[1]  # ".." is two of them
+        return NO_PATH if dots else EVERYTHING
     found = set()
     if PATTERN_ENDS.fullmatch(text):
         body = re.sub(

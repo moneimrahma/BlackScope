@@ -12,7 +12,13 @@ from collections import defaultdict
 from heapq import heappop, heappush
 from itertools import takewhile
 
-from . import stopping, weakness_code, weakness_registry, weakness_units
+from . import (
+    crypto_registry,
+    stopping,
+    weakness_code,
+    weakness_registry,
+    weakness_units,
+)
 from .crypto_analysis import FAILED
 from .weakness import CHECK, FOUND, MAX_STEPS, Step, Weakness
 from .weakness_rules import ANY, FOLDER, HOST, START, TEXT, WHOLE, Clean, Rules, Source
@@ -54,6 +60,7 @@ ASKED = {
 }
 # The scan stops a detector after 60. What was found until then is kept.
 SECONDS = 45
+MEMORY = crypto_registry.MEMORY * 3 // 4
 INPUT = "Input arrives here"
 PASSED = "It is handed to a function of the project"
 GIVEN = "The function hands it back"
@@ -188,6 +195,7 @@ class Flow:
         self.project = project
         self.rules = rules()
         self.start = time.process_time()
+        self.used, self.looks, self.full_up = crypto_registry._memory(), 0, False
         self.files, self.linked = {}, {}
         for path, found in project.facts(NAME).items():
             if found.language not in weakness_code.LINK:
@@ -258,6 +266,9 @@ class Flow:
         no caller shows what it is."""
         for key in sorted(self.sinks, key=repr):
             unit = self.units[key]
+            if self.spent():
+                self.project.partial(key[0], "too-complex")
+                continue
             if self.project.is_test(key[0]) or OWN.search(key[0]):
                 continue
             for (item, sink, _), hit in self.sinks[key].items():
@@ -372,6 +383,13 @@ class Flow:
         self.found = {}
         self.turns.clear()
 
+    def spent(self):
+        """Whether time or memory is used up. What was found until then is kept."""
+        self.looks += 1
+        if self.looks % 256 == 0 and crypto_registry._memory() > self.used + MEMORY:
+            self.full_up = True
+        return self.full_up or time.process_time() - self.start > SECONDS
+
     def settle(self, units):
         """Work on units until nothing changes. Returns whether the time was enough."""
         self.now = 0, -1
@@ -379,7 +397,7 @@ class Flow:
             self.enqueue(unit)
         while self.queue:
             stopping.check()
-            if time.process_time() - self.start > SECONDS:
+            if self.spent():
                 for path in sorted({key[0] for key in self.queued}):
                     self.project.partial(path, "too-complex")
                 self.queue.clear()
@@ -1233,13 +1251,16 @@ class Flow:
             position = 1
         for value, spread in args:
             if spread:
-                for number in range(position, len(callee.params)):
+                end = len(callee.params) if callee.rest is None else callee.rest + 1
+                for number in range(position, end):
                     if callee.params[number] in named:
                         continue
                     for item, trail in self.inside(value).items():
                         add(found[number], item, trail)
                 continue
             number = min(position, max(0, len(callee.params) - 1))
+            if callee.rest is not None:
+                number = min(number, callee.rest)
             for item, trail in value.items() if callee.params else ():
                 add(found[number], item, trail)
             position += 1
@@ -1658,7 +1679,9 @@ class Flow:
         if base[0] == "param":
             key = item, sink, place
             table = self.sinks[base[1]]
-            if key not in table and len(table) < MAX_VALUE * 4:
+            if key not in table and len(table) >= MAX_VALUE * 4:
+                self.project.partial(base[1][0], "too-complex")
+            elif key not in table:
                 way = steps if len(steps) > 1 or not trail else (*trail, *steps)
                 table[key] = Hit(sink, place, longer((), *way))
                 for unit in self.readers.get(("sinks", base[1]), ()):

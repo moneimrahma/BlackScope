@@ -55,6 +55,7 @@ from .weakness_code import (
     Logic,
     Not,
     Pattern,
+    Rest,
     Results,
     Spread,
     Tagged,
@@ -150,12 +151,25 @@ def place(e):
     return e[1][0] == "const", len(e[0]), repr(e[:5]), sorted(map(repr, e[5]))
 
 
-def ordered(value):
-    """The entries as a tuple, so that every run looks at them in the same order."""
-    return tuple(sorted(value, key=place) if len(value) > 1 else value)
+def tidy(unit, same):
+    """Values as tuples, so that every run looks at them in the same order. same keeps
+    one of each, as most values of a file stand in it many times."""
 
+    def one(part):
+        return same.setdefault(part, part)
 
-def tidy(unit):
+    def ordered(value):
+        found, texts = [], True
+        for e in sorted(value, key=place) if len(value) > 1 else value:
+            at, base, path, exact, lead, clean = e
+            if base[0] == "const" and not isinstance(base[1], str):
+                texts = False  # 1 and True are equal, but not the same
+                found.append(e)
+            else:
+                e = one(at), one(base), one(path), exact, one(lead), one(clean)
+                found.append(one(e))
+        return one(tuple(found)) if texts else tuple(found)
+
     for site in unit.sites:
         site.func = ordered(site.func)
         site.args = [(ordered(value), spread) for value, spread in site.args]
@@ -181,12 +195,21 @@ def known(value):
     )
 
 
+LEFT_OUT = set()  # says whether a value of the file that is read lost a part
+
+
 def union(*values):
     found = frozenset().union(*values)
     if len(found) <= MAX_ENTRIES:
         return found
-    # Constants go first. The order does not depend on the run.
-    kept = sorted(found, key=place)
+    # What was tested in some ways only is as if it was not tested.
+    merged = {}
+    for e in found:
+        merged[e[:5]] = merged.get(e[:5], e[5]) & e[5]
+    # Constants are left out first. The order does not depend on the run.
+    kept = sorted(((*e, clean) for e, clean in merged.items()), key=place)
+    if any(entry[1][0] != "const" for entry in kept[MAX_ENTRIES:]):
+        LEFT_OUT.add(True)
     return frozenset(kept[:MAX_ENTRIES])
 
 
@@ -328,6 +351,7 @@ class Unit:
     # {number of a parameter: values of its decorators}, as @Body() in NestJS.
     marks: dict = field(default_factory=dict)
     words: frozenset = NOTHING  # "use server" and "use client"
+    rest: int | None = None  # the parameter that takes all further arguments
     again: bool = False  # whether a call can get the result of a later one
     outer: tuple | None = None  # the id of the unit around it
 
@@ -380,8 +404,9 @@ class Builder:
             if self.changed.get((unit, name), 0) > time:
                 value = frozenset((entry(("var", unit, name)),))
             self.units[unit[1]].vars[key] = value
+        same = {}
         for unit in self.units:
-            tidy(unit)
+            tidy(unit, same)
         return Units(self.language, self.units, self.classes, self.names, self.cut)
 
     def note(self, unit, name, value):
@@ -697,12 +722,15 @@ class Body:
         unit = builder.unit(node.name or "", node.line)
         self.sites[id(node)] = unit
         unit.owner, unit.outer = owner, self.unit.id
-        names = [name for name, _ in node.parameters]
+        names = [str(name) for name, _ in node.parameters]
         if owner and builder.language != "python":
             names.insert(0, "this")
         elif node.receiver and node.receiver not in names:
             names.insert(0, node.receiver)
         unit.params = names
+        for name, _ in node.parameters:
+            if isinstance(name, Rest):
+                unit.rest = names.index(name)
         for name, marks in builder.marks.get(id(node), {}).items():
             if name in names:
                 unit.marks[names.index(name)] = [self.value(mark) for mark in marks]
@@ -1393,7 +1421,10 @@ class Body:
         return self.look(node.name)
 
     def _attr(self, node):
-        value = read(self.value(node.base), node.name)
+        return self.part(node, self.value(node.base))
+
+    def part(self, node, value):
+        value = read(value, node.name)
         if self.builder.language == "python":
             safe = frozenset(("path-traversal",)) if self.last_part(node) else NOTHING
             return cleaned(value, safe)
@@ -1637,7 +1668,13 @@ class Body:
             and len(inner.args) == 1
         ):
             return self.value(inner.args[0])  # plain text again
-        func = self.value(node.func)
+        before = None
+        if isinstance(node.func, Attr):
+            # Only once, or a long a().b().c() would take twice the time at each dot.
+            before = self.value(node.func.base)
+            func = self.part(node.func, before)
+        else:
+            func = self.value(node.func)
         args, named = [], {}
         for item in node.args:
             spread = isinstance(item, Spread)
@@ -1645,7 +1682,6 @@ class Body:
         for name, item in node.named.items():
             named[name] = self.value(item)
         aims = node.targets if isinstance(node, Aimed) else ()
-        before = self.value(node.func.base) if isinstance(node.func, Attr) else None
         result = self.site(node, func, args, named, aims, before=before)
         if isinstance(node, Awaited):
             self.unit.sites[next(iter(result))[1][2]].awaited = True
@@ -1662,8 +1698,8 @@ class Body:
                 values = [read(v, EVERY) for v in values]
             value = union(*values) if values else NOTHING
             if value:
-                base = self.value(node.func.base)
-                self.fill(node.func.base, (self.next(node, base),), value, base)
+                place = self.next(node, before)
+                self.fill(node.func.base, (place,), value, before)
         return result
 
     def next(self, node, base):
@@ -1812,4 +1848,7 @@ VALUES = {
 
 def build(path, code):
     """The Units of one file. Everything in them can be copied by pickle."""
-    return Builder(path, code.language, code.marks).build(code.body)
+    LEFT_OUT.clear()
+    found = Builder(path, code.language, code.marks).build(code.body)
+    found.cut = found.cut or bool(LEFT_OUT)
+    return found

@@ -505,6 +505,24 @@ function near(url) {
   return url;
 }
 
+const named = (id) => {
+  const pattern = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
+  return pattern.test(id);
+};
+
+app.get("/i", (req, res) => {
+  const id = String(req.query.id);
+  if (!id || !named(id)) return;
+  exec(`docker logs ${id}`);
+});
+
+app.get("/j", (req, res) => {
+  const id = String(req.query.id);
+  if (!/^[a-z.-]+$/.test(id)) return;
+  exec(`docker logs ${id}`);
+  res.sendFile(`/srv/${id}/x`); // problem
+});
+
 app.get("/n", (req, res) => {
   res.redirect(near(String(req.query.next)));
 });

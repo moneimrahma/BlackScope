@@ -549,7 +549,7 @@ def one(url, hosts, fallback=None):
     return fallback
 
 
-def first(*candidates, hosts=(), fallback=""):
+def first(*candidates, fallback, hosts=()):
     for candidate in candidates:
         if not candidate:
             continue
@@ -642,6 +642,7 @@ def joined(name):
     for place in (safe_join("/srv", one, name) for one in ("a", "b")):
         if place is not None:
             open(place)  # fine
+    open(safe_join(request.args["root"], "x"))  # problem
 
 
 @app.get("/files/<group>")
@@ -655,6 +656,22 @@ def said():
     if sent("x", box={"name": name}):
         os.system("ls " + name)  # fine
     os.system("ls " + name)  # problem
+
+
+def every(*commands, check=False):
+    os.system(" ".join(commands))  # problem
+
+
+def quiet(*commands, check=False):
+    os.system("ls" + str(check))  # fine
+
+
+@app.get("/v")
+def varied():
+    every("ls", request.args["d"])
+    every(*["ls", "a"], check=True)
+    quiet("ls", request.args["d"])
+    return ""
 
 
 def more(parts, value):
@@ -722,6 +739,9 @@ def begins():
     parts[0] = parts[1] = ""
     if url:
         requests.get(urlunsplit(parts))  # fine
+    if url:
+        requests.get(urlunsplit(("https", "", request.args["p"], "", "")))  # problem
+        requests.get(urlunsplit(("https", "a.example", request.args["p"], "", "")))  # fine
     return redirect(urlunsplit(parts))  # problem
 
 
@@ -741,6 +761,13 @@ def ends():
         os.system(q)  # problem
     if re.match(r"([a-z]+|x)$", q):
         os.system(q)  # fine
+    if re.fullmatch(r"[a-z.]+", q):
+        os.system(q)  # fine
+        open("/srv/" + q + "/x")  # problem
+    if re.match(r"^(?:[a-z.]+)$", q):
+        open("/srv/" + q + "/x")  # problem
+    if re.fullmatch(r"[a-z][a-z.]+", q):
+        open("/srv/" + q + "/x")  # fine
 """
 
 
@@ -755,6 +782,28 @@ class Unseen(unittest.TestCase):
 
 
 class Limits(unittest.TestCase):
+    def test_a_long_chain_takes_no_longer_than_its_length(self):
+        chain = "".join(f".add({n})" for n in range(150))
+        text = "import os\nfrom flask import Flask, request\napp = Flask(__name__)\n"
+        text += "@app.get('/')\ndef a():\n    os.system(request.args['x'])\n"
+        result = scan({"app.py": f"{text}    b(){chain}\n"})
+        self.assertTrue(result["complete"])
+        self.assertEqual([e["line"] for e in result["entries"]], [6])
+
+    def test_a_file_with_the_name_of_a_library_hides_nothing(self):
+        app = (
+            "import os\nfrom flask import Flask, request\napp = Flask(__name__)\n"
+            "@app.get('/')\ndef a():\n    os.system(request.args['x'])\n"
+        )
+        for name in ("os.py", "flask.py", "src/os.py"):
+            entries = scan({"app.py": app, name: ""})["entries"]
+            self.assertEqual([e["line"] for e in entries], [6], name)
+
+    def test_what_is_left_out_makes_the_file_partial(self):
+        calls = " or ".join(f"a{n}()" for n in range(60))
+        text = f"def a(x):\n    return {calls} or x\n"
+        self.assertFalse(scan({"app.py": text})["complete"])
+
     def test_values_settle(self):
         result = scan({"store.py": CIRCLE})
         self.assertTrue(result["complete"], result["skipped"])

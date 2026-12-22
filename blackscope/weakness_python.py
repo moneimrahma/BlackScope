@@ -45,20 +45,42 @@ def replaced(number):
 
 
 def rejoined(flow, unit, site, receiver, args, named):
-    """urlunsplit(["", "", ...]): a request with this address goes nowhere. A browser
-    still follows it to another host, because the path itself can be //evil.example."""
+    """urlunsplit([scheme, host, ...]) with a host that is written there.
+
+    With an empty scheme and host a request goes nowhere. A browser still follows such
+    an address to another host, because the path itself can be //evil.example.
+    """
     value = args[0][0] if args else {}
-    fixed = {e[0][:1] for e in value if e[1][0] == "const"}
     free = [e for e in value if e[1][0] in ("input", "param")]
+    texts = []
     for number in ("0", "1"):
-        if (number,) not in fixed or any(
+        texts.append({e[1][1] for e in value if e[0] == (number,) and is_text(e)})
+        if not texts[-1] or any(
             e[0][:1] in ((number,), ("*",)) or not e[0] and ("not", number) not in e[5]
             for e in free
         ):
             return None
-    result = {}
-    name, labels = "urllib.parse.urlunsplit", frozenset(("ssrf",))
+    if "" not in texts[1]:
+        labels = frozenset(("ssrf", "open-redirect"))
+    elif texts == [{""}, {""}]:
+        labels = frozenset(("ssrf",))
+    else:
+        return None
+    result, name = {}, "urllib.parse.urlunsplit"
     flow.through(unit, site, name, None, args, named, labels, result)
+    return result
+
+
+def is_text(e):
+    return e[1][0] == "const" and isinstance(e[1][1], str)
+
+
+def joined(flow, unit, site, receiver, args, named):
+    """safe_join(folder, name) looks at the name only, not at the folder."""
+    result = {}
+    labels = frozenset(("path-traversal",))
+    flow.through(unit, site, "os.path.join", None, args[:1], {}, frozenset(), result)
+    flow.through(unit, site, "os.path.join", None, args[1:], named, labels, result)
     return result
 
 
@@ -105,6 +127,7 @@ def strict(text):
     return "[^" not in body and "." not in outside and not RISKY.search(body)
 
 
+FIRST_DOT = re.compile(r"(?:\^|\\A|\(|\?:|\?P<\w+>)*\[[^\]]*\.")
 PARENTHESES = re.compile(r"\([^()]*\)|\[[^\]]*\]")
 
 
@@ -122,7 +145,11 @@ def matched(number, whole, begins=True):
         ends = ends and (begins or all(str(t).startswith(("^", "\\A")) for t in texts))
         if not whole and any("|" in PARENTHESES.sub("", str(t)) for t in texts):
             return NOTHING  # each side has only one of the two ends
-        return EVERYTHING if texts and ends and all(map(strict, texts)) else NOTHING
+        if not texts or not ends or not all(map(strict, texts)):
+            return NOTHING
+        # ".." fits [a-z.]+, but not [a-z][a-z.]+.
+        dots = any(map(FIRST_DOT.match, map(str, texts)))
+        return PLAIN | {"code-injection"} if dots else EVERYTHING
 
     return prove
 
@@ -195,6 +222,16 @@ SPECIAL = {
     "re.compile().sub": replaced(0),
     "enumerate": counted,
     "*.replace": swapped,
+    **dict.fromkeys(
+        (
+            "werkzeug.utils.safe_join",
+            "werkzeug.security.safe_join",
+            "flask.safe_join",
+            "flask.helpers.safe_join",
+            "django.utils._os.safe_join",
+        ),
+        joined,
+    ),
     "urllib.parse.urlunsplit": rejoined,
     "urllib.parse.urlunparse": rejoined,
     "*.get": typed,
