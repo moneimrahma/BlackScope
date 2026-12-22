@@ -527,9 +527,9 @@ class Body(weakness_units.Body):
             key = target.name
         self.fill(target.base, (key,), value, self.value(target.base))
 
-    def set_name(self, name, value):
+    def set_name(self, name, value, node=None):
         self.forget(name)
-        super().set_name(name, value)
+        super().set_name(name, value, node)
 
     def _return(self, node):
         env, self.returning = self.env, True
