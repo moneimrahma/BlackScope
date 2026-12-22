@@ -2426,6 +2426,8 @@ export async function GET(request, { params }) {
             ("if (!ctx.user) throw new Error();", "check"),
             ("if (!ctx.session || !ctx.user) throw new Error();", "check"),
             ("if (ctx.user === null) throw new Error();", "check"),
+            ('if (ctx.user?.role !== "member") throw new Error();', "check"),
+            ('if (ctx.user?.role === "guest") throw new Error();', "found"),
         ):
             with self.subTest(before):
                 self.found(
