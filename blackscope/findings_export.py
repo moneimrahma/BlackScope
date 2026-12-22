@@ -220,7 +220,7 @@ def _item(item):
         f"- Missing information: {', '.join(GAPS[name] for name in item['checks'] if name in GAPS) or NO_GAPS}",
     ]
     if "possible-secret" in item["checks"]:
-        lines.insert(2, "- **May still contain a secret.** Read the text below.")
+        lines.insert(3, "- **May still contain a secret.** Read the text below.")
     if item["conflicts"]:
         lines.append(f"- Conflicts between reports: {', '.join(item['conflicts'])}")
     if not item["present_in_latest_import"]:

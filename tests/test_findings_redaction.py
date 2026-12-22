@@ -472,6 +472,18 @@ class Doubt(test_findings.Findings):
             with self.subTest(text=text):
                 self.assertFalse(possible_secret(text))
 
+    def test_a_labeled_digest_is_not_flagged_but_a_bare_one_is(self):
+        digest = "0f" * 5 + "3c9d2a7b1e" + "4a5b6c7d8e9f" * 2
+        for size, text in (
+            (40, "The issue is fixed in %s."),
+            (40, "The fix was in %s."),
+            (32, "Its older hash is %s."),
+            (32, "Checksum: %s"),
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(possible_secret(text % digest[:size]))
+        self.assertTrue(possible_secret(f"We signed in with {digest[:32]}."))
+
     def test_a_marker_alone_is_not_a_reason_but_a_leftover_is(self):
         self.assertFalse(possible_secret("password=[redacted:assignment] in app.py"))
         self.assertTrue(possible_secret("token: [redacted:assignment] / x9Kq27Lw"))

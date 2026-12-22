@@ -392,8 +392,8 @@ tool --db-password VALUE
 - A value with `|`, in whole or in part, in tables, SQL, calls, `ENV`, `machine`, "was
   set to" and "Invalid token".
 - A value with `$`, `(`, `{` or `<`, sometimes, after `ENV`, `machine` and "was set to".
-- The rest of a value after a quote, `&`, `;`, `,`, `<` or a bracket inside it, where that
-  sign can end a value. This rest is often flagged, not always.
+- The rest of a value after a quote, `&`, `;`, `,`, `#`, `<` or a bracket inside it, where
+  that sign can end a value. This rest is often flagged, not always.
 
 Of 59,000 random values of 12 or 16 letters and digits, 2 stayed. The tests allow 1 in
 1,000.

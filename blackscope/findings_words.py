@@ -390,8 +390,8 @@ IDENTIFIED = re.compile(
 DIGESTS = re.compile(
     r"(?i)(?:sha-?[0-9]{0,3}|md5|digest|hash(?:es)?|checksums?|commits?|revision|rev|etag|"
     r"trace|span|request|build|uuid|guid|fingerprint|thumbprint|serial|blob|tree|compare|"
-    r"integrity|signature|object|image|layer|changeset|patch|git|snapshot|upstream|"
-    r"id)\b[\s\"'`:=@/([{#-]{0,6}(?:[\w./-]{1,40}@)?$"
+    r"integrity|signature|object|image|layer|changeset|patch|git|snapshot|upstream|fix(?:ed)?|"
+    r"id)\b(?:\s(?:is|was))?(?:\s(?:in|by|with))?[\s\"'`:=@/([{#-]{0,6}(?:[\w./-]{1,40}@)?$"
 )
 
 
