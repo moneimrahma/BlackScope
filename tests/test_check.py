@@ -1,5 +1,6 @@
 """check from end to end, on fictional code in temporary folders."""
 
+import io
 import json
 import os
 import re
@@ -9,11 +10,13 @@ import subprocess
 import sys
 import time
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
 from blackscope import (
     check,
+    cli,
     code_scan,
     crypto_registry,
     crypto_scan,
@@ -198,6 +201,21 @@ class Reading(Checked):
         self.assertIn("in.fictional:3  Input: a field of the form", shown)
         self.assertIn("a.fictional:3  Input reaches the fictional place", shown)
 
+    def test_many_packages_are_one_line(self):
+        rule = "known-vulnerable-dependency"
+        lines = [f"found {rule} package-{number} 1.0" for number in range(90)]
+        self.write("package.fictional", "\n".join(lines))
+        report = self.scan()
+        self.assertEqual(len(report["recommendations"]), 90)
+        shown = self.show(report)
+        self.assertEqual(shown.count("Update "), 1)
+        self.assertIn("Update 90 packages", shown)
+        self.assertIn("and 84 more", shown)
+        self.assertIn("package-89", self.text(report))
+        plan = (self.root / report["record_id"] / "brief.txt").read_text()
+        self.assertEqual(plan.partition("CRYPTOGRAPHY,")[0].count("HOW TO TEST"), 5)
+        self.assertIn("package-89", plan)
+
     def test_results_in_test_code_are_apart(self):
         self.write("tests/a.fictional", "found sql-injection\n")
         report = self.scan()
@@ -373,6 +391,7 @@ class Together(Checked):
 
 STARTED = """
 import os, sys, time
+from contextlib import redirect_stdout
 from pathlib import Path
 from blackscope import cli, crypto_registry
 def analyze(analyzer, path, content):

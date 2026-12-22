@@ -28,7 +28,7 @@ RECEIPT = "scan-receipt.json"
 PARTIAL = "scan.partial"
 FILES = re.compile(
     r"(?:crypto|check)-(?:report\.(?:json|md)|findings\.json)|scan-receipt\.json|"
-    r"scan\.partial|brief(?:-[a-z0-9-]{1,50})?\.txt"
+    r"scan\.partial|brief(?:-[a-z0-9-]{1,100})?\.txt"
 )
 MAX_FILE = 128 * 1024 * 1024
 DAYS = 30

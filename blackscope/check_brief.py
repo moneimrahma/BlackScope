@@ -4,6 +4,9 @@ from . import check_report, crypto_brief, crypto_report, weakness_brief
 from .guidance import many
 
 LINE = "=" * 72
+# Many packages need the same work, so the plan explains it only for the first ones.
+UPDATES = 5
+MOST_FILES = 100
 
 
 def _head(report, steps):
@@ -28,7 +31,13 @@ def briefs(report):
     plan = [_head(report, steps)]
     if steps:
         plan.append(weakness_brief.RULES)
+    updates = 0
     for number, (title, severity, task) in enumerate(steps, 1):
+        name = report["recommendations"][number - 1]["id"]
+        if name.startswith(check_report.UPDATE):
+            updates += 1
+            if updates > UPDATES:
+                task = "Work as in the steps for other packages. The places are in the report."
         plan.append(f"===== STEP {number} ({severity}): {title} =====\n\n{task}\n")
     if steps:
         plan.append(weakness_brief.DONE)
@@ -41,4 +50,5 @@ def briefs(report):
     elif not steps:
         plan.append("The check has no recommendation.\n")
     crypto.pop(crypto_brief.PLAN, None)
-    return {crypto_brief.PLAN: "\n".join(plan)} | weakness_brief.briefs(report) | crypto
+    single = list(weakness_brief.briefs(report).items())[:MOST_FILES]
+    return {crypto_brief.PLAN: "\n".join(plan)} | dict(single) | crypto

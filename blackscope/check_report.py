@@ -40,6 +40,7 @@ LANGUAGES = {
 FULL, SHORT, QUESTIONS, REASONS, STEPS = 3, 7, 4, 5, 4
 WIDTH = 88
 MOST_PLACES = 100
+UPDATE = "update-package"
 UNREAD = "Not all code and settings were read, so there may be more."
 
 
@@ -149,6 +150,25 @@ def causes(report, certainty):
         held.sort(key=lambda i: (order[i["severity"]], i["path"], i["line"]))
     # A cause can hold results of both kinds, so its rank is that of what is shown.
     result.sort(key=lambda entry: order[entry[1][0]["severity"]])
+    return _packages(result)
+
+
+def _packages(causes):
+    """Updates of the same severity as one cause. The same advice holds for all."""
+    result, together = [], {}
+    for step, held in causes:
+        if not step["id"].startswith(UPDATE):
+            result.append((step, held))
+            continue
+        level = held[0]["severity"]
+        if level not in together:
+            together[level] = step | {"packages": []}, []
+            result.append(together[level])
+        joined, entries = together[level]
+        entries += held
+        joined["packages"].append(shown(held[0]["subject"] or "a package"))
+        if (count := len(joined["packages"])) > 1:
+            joined["title"] = f"Update {count} packages with published advisories"
     return result
 
 
@@ -179,12 +199,16 @@ def headline(report):
         yield f"{many(total, 'more point')} {'needs' if total == 1 else 'need'} an answer from a person."
 
 
+def _some(names, most, word="more"):
+    text, more = ", ".join(names[:most]), len(names) - most
+    return f"{text} and {more} {word}" if more > 0 else text
+
+
 def _names(items, most):
     """The first places, each once, and how many more there are."""
     places = list(dict.fromkeys(map(where, items)))
-    more = len(places) - most
-    text = ", ".join(places[:most])
-    return f"{text} and {many(more, 'more place')}" if more > 0 else text
+    one = len(places) - most == 1
+    return _some(places, most, "more place" if one else "more places")
 
 
 def _way(item, most=None):
@@ -226,7 +250,9 @@ def _detailed(number, step, held):
     item = held[0]
     yield f"  {number}. {item['severity'].upper():<6}  {step['title']}", "bold"
     places = _names(held, 2)
-    if item["subject"]:
+    if len(step.get("packages", ())) > 1:
+        yield from _wrapped("Which:", _some(step["packages"], 6))
+    elif item["subject"]:
         places = f"{shown(item['subject'])} in {places}"
     yield from _wrapped("Where:", places)
     way = _way(item, STEPS)
@@ -254,7 +280,8 @@ def _to_fix(report):
     rest = found[FULL:]
     for number, (step, held) in enumerate(rest[: SHORT - FULL], FULL + 1):
         yield f"  {number}. {held[0]['severity'].upper():<6}  {step['title']}"
-        yield f"{'':5}{_names(held, 2)}"
+        named = step.get("packages") or ()
+        yield f"{'':5}{_some(named, 4) if len(named) > 1 else _names(held, 2)}"
     if left := rest[SHORT - FULL :]:
         places = sum(len(held) for _, held in left)
         yield f"  And {many(len(left), 'more cause')} with {many(places, 'place')}, in the report."
