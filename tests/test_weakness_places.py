@@ -463,6 +463,50 @@ def last():
     db.execute('SELECT * FROM t WHERE name = "' + none + '"')  # problem
     db.execute("SELECT * FROM t WHERE id = " + none)  # problem
 """
+COUNTED = """import re
+
+from psycopg2 import connect
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+db = connect()
+
+
+def ask(text):
+    return db.cursor().execute("SELECT * FROM birds WHERE name = '" + text + "'")
+
+
+@app.get("/a")
+def a():
+    return ask(re.sub("[']", "", request.args["name"]))  # fine
+
+
+@app.get("/b")
+def b():
+    name = re.sub("[']", "", request.args["name"], 1)
+    return db.cursor().execute("SELECT * FROM birds WHERE name = '" + name + "'")  # problem
+
+
+@app.get("/c")
+def c():
+    mark = "" if app.debug else request.args["mark"]
+    name = re.sub("[']", mark, request.args["name"])
+    return db.cursor().execute("SELECT * FROM birds WHERE name = '" + name + "'")  # problem
+
+
+@app.get("/d")
+def d():
+    name = request.args["name"].replace("'", "''", 1)
+    return db.cursor().execute("SELECT * FROM birds WHERE name = '" + name + "'")  # problem
+
+
+@app.get("/e")
+def e():
+    name = request.args["name"].replace("'", "''")
+    return db.cursor().execute("SELECT * FROM birds WHERE name = '" + name + "'")  # fine
+"""
 
 
 class Places(unittest.TestCase):
@@ -482,6 +526,7 @@ class Places(unittest.TestCase):
 
     def test_checks_that_prove_too_little(self):
         self.check({"app.py": LITTLE})
+        self.check({"app.py": COUNTED})
 
 
 del Base
