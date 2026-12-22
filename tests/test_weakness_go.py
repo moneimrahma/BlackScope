@@ -576,6 +576,54 @@ class Checks(Go):
             more=textwrap.dedent(more),
         )
 
+    def test_what_a_method_puts_into_its_object(self):
+        more = """
+            type Query struct{ text string }
+
+            var db *sql.DB
+            var one = &Query{}
+
+            func NewQuery() *Query { return &Query{} }
+            func Settings() *Query { return one }
+
+            func (q *Query) Add(part string) { q.text += part }
+            func (q *Query) Run() { db.Query("SELECT * FROM colours " + q.text) }
+        """
+        body = """
+            q := NewQuery()
+            q.Add(r.FormValue("sort"))
+            q.Run()
+        """
+        imports, more = "database/sql", textwrap.dedent(more)
+        found = "sql-injection", "found", "SELECT * FROM colours"
+        self.handler(body, found, imports=imports, more=more)
+        body = body.replace("NewQuery()", "Settings()")
+        self.handler(body, imports=imports, more=more)
+
+    def test_a_call_that_ends_the_function(self):
+        more = """
+            type Page struct{ shop string }
+
+            func (p *Page) enter(w http.ResponseWriter, r *http.Request) error {
+            	p.shop = r.FormValue("shop")
+            	return nil
+            }
+
+            func (p *Page) leave(w http.ResponseWriter, r *http.Request) error {
+            	http.Redirect(w, r, p.shop, 302)
+            	return nil
+            }
+
+            func serve(w http.ResponseWriter, r *http.Request) error {
+            	page := &Page{shop: "/"}
+            	if r.Method == "POST" {
+            		return page.enter(w, r)
+            	}
+            	return page.leave(w, r)
+            }
+        """
+        self.handler("serve(w, r)", more=textwrap.dedent(more))
+
 
 class Settings(Go):
     def test_cookies_and_origins(self):
@@ -1033,6 +1081,46 @@ class Access(Go):
         )
         self.check(
             files, ("missing-owner-check", "found", "main.go", "Delete(&Order{})")
+        )
+
+    def test_an_app_that_can_be_closed_to_the_public(self):
+        closed = """
+            type Shop struct{ private bool }
+
+            func (s *Shop) reads(next http.HandlerFunc) http.HandlerFunc {
+                return func(w http.ResponseWriter, r *http.Request) {
+                    if s.private {
+                        if auth.CurrentUser(r) == nil {
+                            http.Error(w, "sign in", http.StatusUnauthorized)
+                            return
+                        }
+                    }
+                    next(w, r)
+                }
+            }
+        """
+        text = """
+            shop := &Shop{}
+            r.Get("/invoices/{id}", shop.reads(app.anyInvoice))
+        """
+        text = textwrap.indent(textwrap.dedent(text).strip("\n"), " " * 8).strip()
+        files = {
+            "main.go": APP.replace("ROUTES", text) + closed.replace("\n    ", "\n"),
+            "auth/auth.go": AUTH,
+        }
+        self.check(files)
+        files["main.go"] = files["main.go"].replace("if s.private {", "{")
+        self.check(
+            files, ("missing-owner-check", "found", "main.go", 'WHERE id = $1",')
+        )
+
+    def test_what_everybody_may_see_of_others(self):
+        self.routes(
+            """
+            r.Use(auth.Required)
+            r.Get("/profiles/{id}", app.anyInvoice)
+            """,
+            ("missing-owner-check", "check", 'WHERE id = $1",'),
         )
 
 

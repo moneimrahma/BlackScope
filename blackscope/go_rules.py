@@ -4,6 +4,8 @@ Names are those that go_link writes: the import path without its major version, 
 and the method. A name with > in it has more in it that go_link has seen in the code.
 """
 
+import re
+
 from .go_checks import excused, proves
 from .weakness_rules import FOLDER, HOST, START, Clean, Guard, Rules, Sink, Source
 
@@ -524,6 +526,16 @@ def vague(name):
     )
 
 
+MAKES = re.compile(
+    r"(?i)(?:new|make|create|build|init|open|start|begin|from|with|parse)"
+)
+
+
+def shared(name):
+    """What makes an object says so by its name in Go, as in NewQuery."""
+    return not MAKES.match(name.rpartition(".")[2])
+
+
 RULES = Rules(
     "go",
     sources=SOURCES,
@@ -533,6 +545,7 @@ RULES = Rules(
     drops=DROPS,
     apart=True,
     closed=True,
+    shared=shared,
     vague=vague,
     # What such a call gets as text is a sink of its own. The rest goes in as a value.
     builders=(f"{SQUIRREL}.", "xorm.io/builder."),

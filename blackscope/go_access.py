@@ -17,6 +17,7 @@ from .access import (
     FOUND,
     MEDIUM,
     MESSAGES,
+    OWNER,
     SIGN_IN,
     Facts,
     Operation,
@@ -101,6 +102,10 @@ PROVES = (
     "github.com/stripe/stripe-go/webhook.ConstructEventWithOptions",
     "github.com/svix/svix-webhooks/go.Webhook.Verify",
 )
+MAY = frozenset(
+    "can may allowed access owns owner belongs permission permissions".split()
+)
+SURE = frozenset("permission permissions owns belongs".split())
 PARAMS = frozenset(
     "Param Params PathValue Vars URLParam ByName URLParamFromCtx".split()
 )
@@ -532,6 +537,14 @@ class Body:
                 return True
         return False
 
+    def optional(self):
+        """Whether an app only asks if its owner has closed it to the public."""
+        return any(
+            not labels - {ON, OFF}
+            and words_ & {"private", "public", "guest", "anonymous"}
+            for labels, words_ in self.tests
+        )
+
     def refused(self, node, status):
         """A refusal. The tests around it say what it depends on."""
         tests = self.tests
@@ -542,6 +555,9 @@ class Body:
         if FAILED in labels and USER not in labels:
             return  # it only puts an error into words
         if said & {"csrf", "xsrf", "origin", "captcha"} or not tests:
+            return
+        if self.optional():
+            self.seen.maybe = True
             return
         name = tokens(self.function.name if self.function else "")
         self.seen.guards.append(self.place(node))
@@ -677,6 +693,8 @@ class Body:
         gives = NOTHING
         for function in aim[:4]:
             found = self.reader.look(function, tuple(labels), self.depth + 1)
+            if found.signed and self.optional():
+                found = replace(found, signed=False, maybe=True)
             if self.looked and any(not o.tied for o in found.operations):
                 operations = [replace(o, tied=True) for o in found.operations]
                 found = replace(found, operations=operations)
@@ -703,21 +721,16 @@ class Body:
             near |= tokens(getattr(node.func.base, "name", "") or "")
         if ADDRESS in given and LIMITS & near:
             self.seen.addresses.append((self.place(node), "forwarded"))
+        if CHECKS & tokens(name) and any(
+            ROLES & tokens(getattr(arg, "name", "") or "") for arg in node.args
+        ):
+            self.seen.role = True  # require(ScopeWrite, handler)
         if ROLES & tokens(name) and USER in base | given:
             self.seen.role = self.seen.role or self.seen.signed
         if CHECKING.match(name) and CHECKS & tokens(name) and not self.seen.signed:
             self.seen.maybe = True
-        may = {
-            "can",
-            "may",
-            "allowed",
-            "access",
-            "owns",
-            "owner",
-            "belongs",
-            "permission",
-        }
-        if may & tokens(name) and given & {USER, ASKED}:
+        said = tokens(name)
+        if MAY & said and given & {USER, ASKED} or SURE & said and len(args) > 1:
             self.seen.owner = True
             self.seen.matched |= NAMED in given
         return gives
@@ -1028,6 +1041,10 @@ def certain(every, results):
         one = places.get(result.steps[0][0]) if result.steps else None
         if result.rule == SIGN_IN and one is not None and one.facts.verified:
             continue  # a message of another server with a signature
+        if result.rule == OWNER and result.certainty == FOUND and one is not None:
+            if PROFILES & {*words(one.facts.pattern), *words(one.facts.name)}:
+                question = "Is this what everybody may see of the others?"
+                result = replace(result, certainty=CHECK, question=question)
         if result.rule == SIGN_IN and result.certainty == FOUND and one is not None:
             own = [
                 o
@@ -1050,6 +1067,7 @@ def top(router):
     return id(router.real()) if router else None
 
 
+PROFILES = frozenset("profile profiles public feed".split())
 LOOKS = frozenset("list get search find query fetch show count".split())
 READS = frozenset(("GET", "HEAD", "OPTIONS"))
 # Routes about the person who asks. They need no role.

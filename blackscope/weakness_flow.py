@@ -58,6 +58,7 @@ ASKED = {
 }
 # The scan stops a detector after 60. What was found until then is kept.
 SECONDS = 45
+WHOLE_TIME = 54  # with reading the units of all files
 MEMORY = crypto_registry.MEMORY * 3 // 4
 INPUT = "Input arrives here"
 PASSED = "It is handed to a function of the project"
@@ -139,6 +140,7 @@ def together(first, second):
     merged.validators = first.validators | second.validators
     merged.apart = first.apart or second.apart
     merged.closed = first.closed or second.closed
+    merged.shared = first.shared or second.shared
     merged.vague = first.vague or second.vague
     merged.keeps = first.keeps | second.keeps
     merged.texts = first.texts + second.texts
@@ -196,7 +198,7 @@ class Flow:
     def __init__(self, project):
         self.project = project
         self.rules = rules()
-        self.start = time.process_time()
+        self.begun = time.process_time()
         self.used, self.looks, self.full_up = crypto_registry._memory(), 0, False
         self.files, self.linked = {}, {}
         for path, found in project.facts(NAME).items():
@@ -392,7 +394,10 @@ class Flow:
         self.looks += 1
         if self.looks % 256 == 0 and crypto_registry._memory() > self.used + MEMORY:
             self.full_up = True
-        return self.full_up or time.process_time() - self.start > SECONDS
+        now = time.process_time()
+        return (
+            self.full_up or now - self.start > SECONDS or now - self.begun > WHOLE_TIME
+        )
 
     def settle(self, units):
         """Work on units until nothing changes. Returns whether the time was enough."""
@@ -1327,6 +1332,8 @@ class Flow:
                 given = site.args[index][0]
             else:
                 given = site.named.get(callee.params[place], NOTHING)
+            if self.shared(unit, given):
+                continue
             put = {}
             for item, trail in [*self.effects[target, place].items()]:
                 if item[0] and item[1][0] in ("input", "param"):
@@ -1342,6 +1349,15 @@ class Flow:
                 continue
             key = unit.id, (number, index)
             self.grow(self.results, key, put, "call", *key)
+
+    def shared(self, unit, value):
+        shared = self.language(unit).shared
+        for _, base, *_ in value if shared else ():
+            if base[0] == "call" and base[1] == unit.id:
+                aims = unit.sites[base[2]].aims
+                if aims and aims[0].path and shared(aims[0].name):
+                    return True
+        return False
 
     def replaced(self, target, item, bound):
         """An entry in terms of the callee, in terms of the caller."""
