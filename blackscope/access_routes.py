@@ -2287,8 +2287,11 @@ class App:
                 if (
                     query.model == other.model
                     or query.asked & other.asked
-                    or not query.asked
-                    or not other.asked
+                    # The records of a class of views are chosen by its address.
+                    or any(query is one for one in entry.extra)
+                    # Reading is often how the other look-up gets what it needs.
+                    or query.kind == READ
+                    and not (query.asked and other.asked)
                 ):
                     operation.tied = True
         facts.partial = bool(scoped)

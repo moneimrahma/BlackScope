@@ -22,9 +22,9 @@ DETECTORS = (
     weakness_java_settings,
     weakness_settings,
     dependency_check,
-    weakness_unsafe,
     weakness_access,
     weakness_java_access,
+    weakness_unsafe,
 )
 # The module whose routes(project) lists the Routes. It is a detector as well.
 ROUTES = weakness_access

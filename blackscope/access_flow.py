@@ -63,6 +63,7 @@ MAX_STEPS = 60_000  # nodes for one route
 MAX_DONE = 50_000  # calls that are remembered
 LEFT = 40  # calls that are followed after something that may be a check
 MAX_PATH = 8
+MAX_PARTS = 2000  # values inside each other in a key for a call
 MAX_NAME = 80  # letters of a name that are looked at
 MAX_HOPS = 12  # files that pass a name on
 
@@ -173,6 +174,7 @@ STRINGS = frozenset(
 )
 # shelf.raise_not_deletable(user), note.visible_to(user)
 CASTS = frozenset("Number parseInt String int str UUID BigInt ObjectId".split())
+SAME_TEXT = frozenset("toString trim strip lower upper toLowerCase toUpperCase".split())
 RECORD_CHECKS = re.compile(
     r"(?i)(?:raise|check|ensure|assert|require|verify|is|can|has|user)_?.*|"
     r".*(?:able|allowed|visible|belongs)_?(?:to|by|for)?"
@@ -429,13 +431,15 @@ class NotKnown(Exception):
     pass
 
 
-def spelled(value, depth=0):
+def spelled(value, depth=0, left=None):
     """A value as a key: two values with the same key lead to the same results."""
-    table = value.table
+    table, left = value.table, left or [MAX_PARTS]
+    left[0] -= 1
     if (
         value.query is not None
         or value.given
         or depth > 4
+        or left[0] < 0
         or (table is not None and len(table) > 60)
         or (value.env is not None and value.env.around is not None)
     ):
@@ -447,10 +451,10 @@ def spelled(value, depth=0):
         value.text,
         value.column,
         id(value.made) if value.made is not None else 0,
-        value.own and spelled(value.own, depth + 1),
+        value.own and spelled(value.own, depth + 1, left),
         table is not None
-        and tuple((k, spelled(v, depth + 1)) for k, v in table.items()),
-        tuple(spelled(v, depth + 1) for v in value.inner),
+        and tuple((k, spelled(v, depth + 1, left)) for k, v in table.items()),
+        tuple(spelled(v, depth + 1, left) for v in value.inner),
     )
 
 
@@ -466,11 +470,17 @@ def copied(value, copies, depth=0):
     """The same value with queries and tables of its own."""
     if value.query is None and value.table is None:
         return value
+    place = id(value), depth
+    if copies is not None and place in copies:
+        return copies[place]
     table = value.table
     if table is not None and depth < 6:
         table = {k: copied(v, copies, depth + 1) for k, v in table.items()}
     query = value.query and copied_query(value.query, copies)
-    return replace(value, query=query, table=table)
+    result = replace(value, query=query, table=table)
+    if copies is not None:
+        copies[place] = result
+    return result
 
 
 def request():
@@ -513,10 +523,31 @@ def merged(values):
     return replace(first, marks=known, table=table)
 
 
-def by_request(value, name=None, depth=0):
+def inside(value, most):
+    """(name, value) of what is in a table, down to a depth. What stands in several
+    places comes once for each name, or tables in tables would take forever."""
+    level, seen = [(None, value)], set()
+    for depth in range(most + 1):
+        following = []
+        for name, one in level:
+            if (name, id(one)) not in seen:
+                seen.add((name, id(one)))
+                yield name, one, depth
+                if depth < most:
+                    following += (one.table or {}).items()
+        level = following
+
+
+def by_request(value, name=None):
     """Whether this part of a query looks for an id that the visitor chose."""
-    if value.table is not None and depth < 5:
-        return any(by_request(v, k, depth + 1) for k, v in value.table.items())
+    return any(
+        _by_request(one, name if key is None else key)
+        for key, one, depth in inside(value, 5)
+        if one.table is None or depth == 5
+    )
+
+
+def _by_request(value, name):
     if REQ not in marks(value) or USER in marks(value):
         return False
     if name is None or name.isdigit():
@@ -526,36 +557,30 @@ def by_request(value, name=None, depth=0):
     return bool(IDS.fullmatch(name)) and not re.fullmatch("(?i)client_?id", name)
 
 
-def conditions(value, depth=0):
+def conditions(value):
     """The marks of every condition inside what is read together with a record."""
-    found = NOBODY
-    for key, item in (value.table or {}).items() if depth < 6 else ():
-        found |= everything(item) if key == "where" else conditions(item, depth + 1)
-    return found
+    found = [everything(one) for key, one, _ in inside(value, 6) if key == "where"]
+    return NOBODY.union(*found)
 
 
-def asked(value, depth=0):
+def asked(value):
     """The names under which the visitor sent what is in this condition."""
-    if value.table is not None and depth < 5:
-        return NOBODY.union(*(asked(v, depth + 1) for v in value.table.values()))
-    if REQ not in value.marks or USER in value.marks or value.query is not None:
-        return NOBODY
-    name = value.path[-1] if value.path else ""
-    return frozenset((name,)) if name not in ("", "()") else NOBODY
+    found = set()
+    for _, one, depth in inside(value, 5):
+        if one.table is not None and depth < 5:
+            continue
+        if REQ in one.marks and USER not in one.marks and one.query is None:
+            found.add(one.path[-1] if one.path else "")
+    return frozenset(found - {"", "()"})
 
 
-def fields_of(value, depth=0):
+def fields_of(value):
     """The names of the fields in a condition."""
-    if value.table is None or depth > 4:
-        return NOBODY
-    found = frozenset(key for key in value.table if key and not key.isdigit())
-    return found.union(*(fields_of(v, depth + 1) for v in value.table.values()))
+    return frozenset(key for key, _, _ in inside(value, 5) if key and not key.isdigit())
 
 
-def everything(value, depth=0):
-    if value.table is None or depth > 5:
-        return marks(value)
-    return marks(value).union(*(everything(v, depth + 1) for v in value.table.values()))
+def everything(value):
+    return NOBODY.union(*(marks(one) for _, one, _ in inside(value, 6)))
 
 
 class Flow:
@@ -585,6 +610,7 @@ class Flow:
     def member(self, unit, name, hops=0):
         """What a file gives to others under this name."""
         if hops > MAX_HOPS:
+            self.project.partly.add(unit.path)
             return EMPTY
         if unit.python:
             if name in unit.names:
@@ -1446,6 +1472,8 @@ class Flow:
         if REQ in around and base.query is None and name in ("get", "pop", "getlist"):
             if args and args[0].text and base.kind is None:
                 return Value(marks=around, path=(*base.path, args[0].text)[-MAX_PATH:])
+        if REQ in around and name in SAME_TEXT and base.query is None and not everyone:
+            return replace(base, table=None, text=None)
         if name in CASTS and base is None and len(args) == 1 and REQ in args[0].marks:
             return replace(args[0], table=None, text=None)
         if base is not None and base.kind == "request":
@@ -1792,9 +1820,11 @@ class Flow:
 
     def follow(self, target, args, named, name):
         function, seen = target.made, self.seen
-        inside = any(function is known for known, _ in seen.calls)
-        if inside or len(seen.calls) >= MAX_CALLS:
+        again = any(function is known for known, _ in seen.calls)
+        if again or len(seen.calls) >= MAX_CALLS:
             seen.cut = True
+            if not again:
+                self.project.partly.add(target.unit.path)
             known = (
                 frozenset().union(*map(marks, (*args, *named.values())))
                 if args or named

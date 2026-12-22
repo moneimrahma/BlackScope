@@ -1700,4 +1700,29 @@ app.delete("/baskets/:id", async (req, res) => {
   await Order.destroy({ where: { id: req.params.id } });
   res.json({ price });
 });
+
+##### another id that goes through a method|O? O?
+=== app.js
+const express = require("express");
+const { requireAuth } = require("./auth");
+const app = express();
+app.use(requireAuth);
+app.delete("/a/:orderId/:invoiceId", async (req, res) => {
+  const order = await prisma.order.findFirst({ where: { id: req.params.orderId, userId: req.user.id } });
+  if (!order) return res.sendStatus(404);
+  await prisma.invoice.delete({ where: { id: req.params.invoiceId.toString() } });
+  res.end();
+});
+app.delete("/b/:orderId/:invoiceId", async (req, res) => {
+  const order = await prisma.order.findFirst({ where: { id: decoded(req.params.orderId), userId: req.user.id } });
+  if (!order) return res.sendStatus(404);
+  await prisma.invoice.delete({ where: { id: req.params.invoiceId } });
+  res.end();
+});
+app.delete("/c/:orderId", async (req, res) => {
+  const order = await prisma.order.findFirst({ where: { id: req.params.orderId.trim(), userId: req.user.id } });
+  if (!order) return res.sendStatus(404);
+  await prisma.invoice.deleteMany({ where: { orderId: req.params.orderId } });
+  res.end();
+});
 """
