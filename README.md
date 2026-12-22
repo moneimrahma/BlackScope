@@ -24,8 +24,8 @@ been tested with fictional data only, never on a real organization.
 
 ## Try it in ten minutes
 
-You need Linux on x86-64 with Python 3.12 or newer, Git and OpenSSL. On a fresh
-Ubuntu, first run `sudo apt-get install git openssl python3-venv`.
+You need Linux on x86-64 with Python 3.12 or newer, Git and OpenSSL. On a fresh Ubuntu,
+first run `sudo apt-get update` and `sudo apt-get install -y git openssl python3-venv`.
 
 ```sh
 git clone https://github.com/moneimrahma/BlackScope.git
