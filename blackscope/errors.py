@@ -441,6 +441,94 @@ REASONS = {
         "Another command is using this record.",
         "Wait for it to finish, then repeat this one.",
     ),
+    "That address is not accepted": (
+        "Only a repository on github.com can be downloaded, without a login, branch or file in its address.",
+        "Give https://github.com/OWNER/REPO, and a branch with --branch. For any other place, make a copy yourself and give its directory.",
+    ),
+    "Download options need a GitHub address": (
+        "A local directory is read as it is and nothing is downloaded.",
+        "Leave out --confirm-download, --branch and --commit.",
+    ),
+    "The download needs its own confirmation": (
+        "This is the one part of the check that uses the network. Nothing was contacted.",
+        "Repeat the command and add --confirm-download with the same address.",
+    ),
+    "The confirmed address is a different one": (
+        "The address after --confirm-download is not the one to be checked. Nothing was contacted.",
+        "Type the same address in both places.",
+    ),
+    "Give a branch or a commit, not both": (
+        "One download holds one state of the code.",
+        "Leave out --branch or --commit.",
+    ),
+    "The commit must be a full hash": (
+        "GitHub gives out a commit by its whole hash only.",
+        "Give all 40 characters, using 0-9 and a-f.",
+    ),
+    "That branch name is not accepted": (
+        "The name has a form or a character that is not supported here.",
+        "Give the full commit hash with --commit instead.",
+    ),
+    "Git is not installed": (
+        "Downloading a repository uses the git program, and it was not found on PATH.",
+        "Install git, or make a copy yourself and give its directory.",
+    ),
+    "Git does not work": (
+        "The git program on PATH could not be run or gave no version.",
+        "Check it with: git --version",
+    ),
+    "Git is too old": (
+        "The download needs options that git has since version 2.34.",
+        "Update git, or make a copy yourself and give its directory.",
+    ),
+    "Your git settings send this address elsewhere": (
+        "A url.insteadOf setting replaces exactly this address. Nothing was contacted.",
+        "Remove that setting, or make a copy yourself and give its directory.",
+    ),
+    "The repository was not found, or needs a login": (
+        "GitHub gives the same answer in both cases. BlackScope never asks for a login. It uses the one that git already has.",
+        "Check the address. For a private repository, set up git's login first, for example with: gh auth setup-git",
+    ),
+    "GitHub refused the login": (
+        "The login that git has does not allow reading this repository.",
+        "Check that your account may read it, then repeat the command.",
+    ),
+    "The repository has moved": (
+        "GitHub answered with another address, and it was not followed.",
+        "Open the address in a browser and use the one it leads to.",
+    ),
+    "The repository is empty": (
+        "It has no commit on its main branch.",
+        "Name a branch that has one with --branch.",
+    ),
+    "That branch is not in the repository": (
+        "GitHub has no branch with exactly this name there.",
+        "Check the name. Tags are not branches: use --commit for them.",
+    ),
+    "That commit is not in the repository": (
+        "GitHub does not give out this hash as a commit of this repository.",
+        "Copy the full hash of a commit from the repository.",
+    ),
+    "GitHub could not be reached": (
+        "The connection failed.",
+        "Check the network and any proxy, then repeat the command.",
+    ),
+    "The download did not succeed": (
+        "git stopped with an error. Its message is not shown, because it can contain text from outside.",
+        "Try git ls-remote with the same address to see the message.",
+    ),
+    "The download took too long": (
+        "A download may take 10 minutes, and reading it 5. Everything was stopped and removed.",
+        "Make a copy yourself and give its directory.",
+    ),
+    "The repository is too big": (
+        "Limits are 512 MiB to download, 1 GiB unpacked and 100,000 files, and 256 MiB of the disk must stay free. Everything was removed.",
+        "Make a copy yourself and give its directory.",
+    ),
+    "The downloaded copy cannot be read": (
+        "The repository holds data that git cannot list in the usual way.",
+        "Make a copy yourself and give its directory.",
+    ),
 }
 
 # What explain adds to a refusal once it tried to send a request.
