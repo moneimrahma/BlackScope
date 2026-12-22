@@ -297,6 +297,15 @@ class PythonReader(crypto_python.Reader):
             annotation = Plainer().visit(annotation)
         return super().typed(annotation, value)
 
+    def parameters(self, args):
+        """def f(a, *more, key): what stands behind a goes into more, not into key."""
+        found = super().parameters(args)
+        if args.vararg and args.kwonlyargs:
+            names = [name for name, _ in found]
+            more = found.pop(names.index(args.vararg.arg))
+            found.insert(names.index(args.kwonlyargs[0].arg), more)
+        return found
+
     def annotated(self, args):
         found = {}
         for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs):

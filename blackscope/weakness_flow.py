@@ -1238,6 +1238,8 @@ class Flow:
                         add(found[number], item, trail)
                 continue
             number = min(position, max(0, len(callee.params) - 1))
+            while number and callee.params[number] in named:
+                number -= 1  # def first(*targets, fallback) takes all in one
             for item, trail in value.items() if callee.params else ():
                 add(found[number], item, trail)
             position += 1

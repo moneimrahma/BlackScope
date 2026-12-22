@@ -549,7 +549,7 @@ def one(url, hosts, fallback=None):
     return fallback
 
 
-def first(*candidates, hosts=(), fallback=""):
+def first(*candidates, fallback, hosts=()):
     for candidate in candidates:
         if not candidate:
             continue
@@ -741,6 +741,11 @@ def ends():
         os.system(q)  # problem
     if re.match(r"([a-z]+|x)$", q):
         os.system(q)  # fine
+    if re.fullmatch(r"[a-z.]+", q):
+        os.system(q)  # fine
+        open("/srv/" + q + "/x")  # problem
+    if re.fullmatch(r"[a-z][a-z.]+", q):
+        open("/srv/" + q + "/x")  # fine
 """
 
 

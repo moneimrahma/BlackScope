@@ -122,7 +122,11 @@ def matched(number, whole, begins=True):
         ends = ends and (begins or all(str(t).startswith(("^", "\\A")) for t in texts))
         if not whole and any("|" in PARENTHESES.sub("", str(t)) for t in texts):
             return NOTHING  # each side has only one of the two ends
-        return EVERYTHING if texts and ends and all(map(strict, texts)) else NOTHING
+        if not texts or not ends or not all(map(strict, texts)):
+            return NOTHING
+        # ".." fits [a-z.]+, but not [a-z][a-z.]+.
+        dots = any(re.match(r"[\^\\A(]*\[[^\]]*\.", str(text)) for text in texts)
+        return PLAIN | {"code-injection"} if dots else EVERYTHING
 
     return prove
 
