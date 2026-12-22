@@ -1096,7 +1096,7 @@ class HeaderTests(unittest.TestCase):
             ("compose.yml", compose % "root", "found"),
             ("e2e/compose.yml", compose.replace(".", "..") % "app", "found"),
             ("k8s/a.yaml", example, "found"),
-            ("chart/a.yaml", "{{ if .a }}\n  runAsNonRoot: true\n{{ end }}", None),
+            ("chart/a.yaml", "{{ if .a }}\n  runAsNonRoot: true\n{{ end }}", "check"),
             ("k8s/a.yaml", pod % "true", None),
             ("k8s/a.yaml", pod % "false", "found"),
             ("chart/values.yaml", "securityContext:\n  runAsUser: 1001\n", None),
@@ -1176,6 +1176,12 @@ class HeaderTests(unittest.TestCase):
         (one,) = look(files)[0]
         self.assertEqual(
             (one.path, one.certainty, one.steps), ("web/Dockerfile", "found", ())
+        )
+
+        both = "services:\n  a:\n    build: .\n  b:\n    build: .\n    user: app\n"
+        self.assertEqual(
+            results({"Dockerfile": image, "compose.yml": both}),
+            {(1, "runs-as-root", "found")},
         )
 
     def test_root_is_said_once(self):

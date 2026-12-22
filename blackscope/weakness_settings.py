@@ -215,8 +215,9 @@ def _yaml(facts, file, path):
     source = _text(file)
     documents, whole = read_yaml(source)
     if maybe and not flow:
-        # In a template that is not YAML yet, the line has to do.
-        facts.user = named or not whole or containers.pod_user(documents)
+        facts.user = named or containers.pod_user(documents)
+        if not whole and not facts.user:
+            facts.users.add("")  # Whom the line is for is not known.
     if not whole and CHART.search(source) and not flow:
         return False
     if flow or action:

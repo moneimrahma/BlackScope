@@ -385,26 +385,26 @@ def compose_file(document):
 
 
 def users(path, document):
-    """The Dockerfiles whose app a compose file starts as another user than root.
+    """The Dockerfiles whose app a compose file only starts as another user than root.
     An empty name stands for an image that is not known to come from a Dockerfile."""
-    named = set()
+    named, root = set(), set()
     for _, service in pairs(document.get("services")):
         if (
             not isinstance(service, Map)
-            or text(service.get("user")).partition(":")[0] in ("", "root", "0")
             or base_name(text(service.get("image")))[0] in DATABASE_IMAGES
         ):
             continue
         build = service.get("build")
         inner = build if isinstance(build, Map) else None
         context = text(inner.get("context") if inner else build)
-        if build is None or "$" in context or ":" in context:
-            named.add("")
-            continue
         name = text(inner.get("dockerfile")) if inner else ""
         folder = path.rpartition("/")[0]
-        named.add(posixpath.normpath(f"./{folder}/{context}/{name or 'Dockerfile'}"))
-    return named
+        made = posixpath.normpath(f"./{folder}/{context}/{name or 'Dockerfile'}")
+        if build is None or "$" in context or ":" in context:
+            made = ""
+        user = text(service.get("user")).partition(":")[0]
+        (root if user in ("", "root", "0") else named).add(made)
+    return named - (root - {""})
 
 
 def pod_user(documents):
