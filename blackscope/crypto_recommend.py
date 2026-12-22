@@ -277,6 +277,48 @@ RULES = {
         },
         "Set the lowest version to TLS 1.2 where this program chooses it.",
     ),
+    "remove-suites-without-encryption": Rule(
+        OUTDATED_TODAY,
+        "Remove connection settings without encryption",
+        "A suite with NULL does not encrypt, so everybody who can see the connection can read what is sent.",
+        "The default list of a current library or server, without the names with NULL. In TLS 1.3 all ciphers are AES-GCM, AES-CCM or ChaCha20-Poly1305.",
+        "Find out why the suite is in the list, for example for a test or an old device. Check whether real connections use it.",
+        (
+            "Treat passwords, keys and tokens that were sent over such a connection as known to others, and replace them.",
+            "Partners and devices that know only this suite must be updated or will no longer connect.",
+            "Look for the same setting in load balancers and proxies in front of this code.",
+        ),
+        "Offer only suites without encryption and confirm that the connection is refused. With OpenSSL: openssl s_client -connect HOST:443 -tls1_2 -cipher 'eNULL:@SECLEVEL=0' must end with a handshake failure.",
+        (
+            "Do not keep the suite in the settings of a running system to look at its traffic.",
+            "Do not lower the security level of the library to keep an old client working.",
+        ),
+        ("rfc-9325", "tls-1.3"),
+        {
+            "python": (
+                "Take the names with NULL out of set_ciphers, or remove the call and use ssl.create_default_context().",
+                ("python-ssl",),
+            ),
+            "javascript": (
+                "In Node.js, remove the option ciphers. The default list leaves out suites without encryption, written as !eNULL.",
+                ("node-tls",),
+            ),
+            "java": (
+                "Take the names with _WITH_NULL_ out of the list of cipher suites, or remove the list to use the defaults of the JDK.",
+                ("java-names",),
+            ),
+            "nginx": ("Take the names with NULL out of ssl_ciphers.", ("nginx-ssl",)),
+            "apache": (
+                "Take the names with NULL out of SSLCipherSuite.",
+                ("apache-ssl",),
+            ),
+            "openssl": (
+                "Take the names with NULL out of CipherString.",
+                ("openssl-conf",),
+            ),
+        },
+        "Take the names with NULL out of the list, or remove the list to use the default.",
+    ),
     "remove-old-protocol-algorithm": Rule(
         OUTDATED_TODAY,
         "Remove outdated algorithms from TLS and SSH settings",
@@ -649,6 +691,7 @@ RULES = {
             "The protocol: ML-KEM is not a drop-in for RSA encryption or Diffie-Hellman. The receiver publishes a key, the sender gets a shared secret and a ciphertext, and sends the ciphertext along.",
             "Sizes: a public key of ML-KEM-768 has 1184 bytes and its ciphertext 1088. RSA with 2048 bits has 256. Check columns, headers and message limits.",
             "Everybody who sends to this key needs the new public key.",
+            "If the same key also signs, make a separate key for signatures and plan that change as its own step.",
         ),
         "Encrypt on one side and decrypt on the other. Change one byte and confirm that it fails. Confirm that nothing writes the old format any more and that old data can still be read until it is converted.",
         (
@@ -662,6 +705,7 @@ RULES = {
             "nist-fips-203",
             "nist-sp-800-227",
             "nist-ir-8547",
+            "nist-sp-800-57",
             "rfc-9936",
             "draft-hpke-pq",
         ),
@@ -979,6 +1023,8 @@ def _outdated(item):
     protocol = _protocol(item) and not signs
     if algorithm in VERSIONS:
         return ["replace-old-tls-version"]
+    if algorithm == "NULL cipher":
+        return ["remove-suites-without-encryption"]
     if algorithm in CIPHERS:
         return ["remove-old-protocol-algorithm" if protocol else "replace-old-cipher"]
     if algorithm in WEAK_HASHES:
@@ -1063,7 +1109,7 @@ def choose(item, beside=frozenset()):
         found.append(step)
     if item["algorithm"] in DRAFTS:
         found.append("move-from-draft-algorithm")
-    if item["algorithm"] == "sntrup761x25519":
+    if item["algorithm"].startswith("sntrup761x25519"):
         found.append("prefer-standard-ssh-hybrid")
     if UNKNOWN in classes:
         found.append("find-out-algorithm")
