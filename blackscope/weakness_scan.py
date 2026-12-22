@@ -6,7 +6,7 @@ from . import crypto_registry, stopping, weakness_code, weakness_names
 from . import weakness_registry as registry
 from .crypto_scan import is_test
 from .crypto_walk import Walk
-from .weakness import FOUND, RULES, SEVERITIES, File, Weakness
+from .weakness import FOUND, RULES, File, Weakness
 
 CONNECT_SECONDS = 60
 MAX_RESULTS = 10_000
@@ -79,7 +79,6 @@ def judge(project):
 def order(entry):
     return (
         is_test(entry.path),
-        SEVERITIES.index(entry.severity),
         entry.certainty != FOUND,
         entry.rule,
         entry.path,
@@ -89,7 +88,7 @@ def order(entry):
 
 
 def entries(found):
-    """Results in the report's form, the most severe first, with IDs that last."""
+    """Results in the report's form, with IDs that last. Severity is added later."""
     seen, result = {}, []
     unique = {(w.rule, w.path, w.line, w.column, w.subject): w for w in reversed(found)}
     for entry in sorted(unique.values(), key=order):
@@ -99,15 +98,15 @@ def entries(found):
         result.append(
             {
                 "id": "W-" + sha256(name.encode()).hexdigest()[:16],
-                "rule": entry.rule,
+                "class": entry.rule,
                 "title": RULES[entry.rule][0],
                 "cwe": [entry.cwe] if entry.cwe else list(RULES[entry.rule][1]),
                 "path": entry.path,
                 "line": entry.line,
                 "column": entry.column,
                 "certainty": entry.certainty,
-                "severity": entry.severity,
-                "reason": entry.reason,
+                "api": entry.api,
+                "language": weakness_code.language(entry.path),
                 "what": entry.what,
                 "steps": [
                     {"path": s.path, "line": s.line, "what": s.what}
@@ -115,7 +114,9 @@ def entries(found):
                 ],
                 "question": entry.question,
                 "framework": entry.framework,
+                "facts": list(entry.facts),
                 "subject": entry.subject,
+                "note": entry.note,
                 "test_code": is_test(entry.path),
             }
         )

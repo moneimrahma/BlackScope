@@ -37,7 +37,6 @@ MAX_ALIASES = 200
 LOOSE = re.compile(
     r'("(?:[^"\\]|\\.)*+")|//[^\n]*|/\*(?:[^*]|\*(?!/))*+\*/|,(?=\s*[}\]])'
 )
-FIXES = {}
 
 
 @dataclass(slots=True, frozen=True)

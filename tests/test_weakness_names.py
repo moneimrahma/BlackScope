@@ -94,16 +94,15 @@ class Scan(unittest.TestCase):
         from unittest import mock
 
         from blackscope import weakness_registry, weakness_scan
-        from blackscope.weakness import FOUND, HIGH, Weakness
+        from blackscope.weakness import FOUND, Weakness
 
         def connect(project):
             yield Weakness(
-                "ssrf", "a.py", project.resolve("a.py", "f").line, FOUND, HIGH, "x", "y"
+                "ssrf", "a.py", project.resolve("a.py", "f").line, FOUND, "x"
             )
 
         fake = SimpleNamespace(
             NAME="fake",
-            FIXES={},
             wants=lambda path, head: path == "Dockerfile",
             read=lambda file: len(file.content),
             connect=connect,
