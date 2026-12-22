@@ -769,22 +769,22 @@ class Hostile(unittest.TestCase):
         self.assertEqual(problem, "broken-syntax")
 
     def test_nothing_from_the_file_is_repeated(self):
-        secret = "fictional-secret-7f3a"
+        words = "only-in-this-file"
         entries, hints, _ = scan(
             HEAD
             + f"""
-const a = "{secret}"
+const a = "{words}"
 func f() {{
-	jwt.New(jwt.GetSigningMethod("{secret}")).SignedString([]byte("{secret}"))
-	c := ssh.ClientConfig{{User: "{secret}"}}
-	c.KeyExchanges = []string{{"{secret}"}}
-	exec.Command("{secret}/openssl")
-	hpke.NewKEM({secret!r})
+	jwt.New(jwt.GetSigningMethod("{words}")).SignedString([]byte("{words}"))
+	c := ssh.ClientConfig{{User: "{words}"}}
+	c.KeyExchanges = []string{{"{words}"}}
+	exec.Command("{words}/openssl")
+	hpke.NewKEM({words!r})
 }}
 """
         )
         self.assertTrue(entries and hints)
-        self.assertNotIn(secret, repr((entries, hints)))
+        self.assertNotIn(words, repr((entries, hints)))
 
     def test_work_grows_with_the_file_only(self):
         start = 'package demo\nimport ("crypto/tls"; "github.com/golang-jwt/jwt")\n'
