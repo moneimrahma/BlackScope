@@ -29,7 +29,7 @@ MAX_PASSES = 40
 MAX_REPEATS = 12
 MAX_LASTS = 3
 MAX_ROUNDS = 3
-MAX_EARLY = 3
+MAX_EARLY = 4
 MAX_SCOPES = 40
 MAX_BASES = 20
 MAX_NAME = 200
@@ -1339,9 +1339,9 @@ class Flow:
             for name, known in local.given.items():
                 self.steps += len(known)
                 local.given[name] = {
-                    item: None if steady(item) else True
+                    item: True if early or not steady(item) else None
                     for item, old in known.items()
-                    if not old or steady(item)
+                    if not old or steady(item) and not early
                 }
 
     def _line(self, kind):
