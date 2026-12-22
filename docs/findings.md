@@ -104,8 +104,8 @@ second one.
 A file near 5 MiB that is built to be slow can keep an import busy for over a minute.
 You can still `revoke` and `delete` while it is read. Two things have to wait:
 
-- While a large import saves, the record is locked for about 3 seconds. If `revoke` is
-  refused because the record is in use, repeat it.
+- While a large import saves, or a large record is exported, the record is locked for
+  about 3 to 4 seconds. If `revoke` is refused because the record is in use, repeat it.
 - `recover` is refused while an import runs, also for another record.
 
 From SARIF, BlackScope reads the tool name and version, rules, and each result's
@@ -359,8 +359,9 @@ the list says so:
 
 - A file path such as `config/app.yml` or a phrase of common words such as `the access
   is open`, in most of the formats. A host name such as `db.example.com`, in some.
-- A short number, a date, a network address, a version, or a common word or name such
-  as `access`, `access-control` or `accessToken`, in these formats:
+- A short number, a date, a network address, a version, or a common word or name, also
+  with digits, such as `access`, `access-control`, `accessToken`, `server12` or
+  `login2025`, in these formats:
 
 ```text
 Password (never expires): VALUE
@@ -387,18 +388,30 @@ Invalid token 'VALUE' for user bob
 tool --db-password VALUE
 ```
 
-- A name such as `accessToken` also in `WITH PASSWORD '...'` and `setPassword("...")`.
+- In tables, CSV and most of the formats just listed, also a web address, an address
+  with a port, and a common word with digits and a sign, such as `access2024!`. A date
+  with a time stays there too, and in some formats with separate fields or lists.
+- A value that looks like a function call, such as `name(2024)`, in some formats,
+  including `password=VALUE`.
+- Placeholders and fixed words such as `null`, `disabled`, `****`, `$PASSWORD` or
+  `<your password>`, in most of the formats.
+- A key word, or a name that contains one, such as `secret` or `accessToken`, in most of
+  the formats just listed, and in `WITH PASSWORD '...'` and `setPassword("...")`.
 - A passphrase with spaces. All of it can stay on the line below a heading and after
-  `ENV`, `machine` and "was set to". Everything after the first word can stay in URLs,
-  command options and `IDENTIFIED BY '...'`.
-- A value with `|`, in whole or in part, in tables, SQL, calls, `ENV`, `machine`, "was
-  set to" and "Invalid token".
+  `ENV`, `machine` and "was set to". It can also all stay after `;jsessionid=` and
+  `--db-password` when its first word is common. Everything after the first word can stay
+  in URLs, command options and `IDENTIFIED BY '...'`.
+- A value with `|`, in whole or in part, in tables, SQL, calls, command options, `ENV`,
+  `machine`, "was set to" and "Invalid token".
 - A value with `$`, `(`, `{` or `<`, sometimes, after `ENV`, `machine` and "was set to".
 - The rest of a value after a quote, `&`, `;`, `,`, `#`, `<` or a bracket inside it, where
   that sign can end a value. This rest is often flagged, not always.
 
-Of 59,000 random values of 12 or 16 letters and digits, 2 stayed. The tests allow 1 in
-1,000.
+Of 59,000 random values of 12 or 16 letters and digits, 2 stayed in one run and 3 in
+another. The tests allow 1 in 1,000. Values with signs such as `.`, `=`, `#` or `$` stay
+whole more often: up to about 13% after `ENV`, `machine` and "was set to", up to 11%
+after `;jsessionid=`, and up to about 2% in other formats. Part of such a value stayed in
+up to 12% of cases in a URL such as `?token=VALUE`, where `&` and `#` end the value.
 
 ### Only flagged
 
@@ -432,6 +445,10 @@ keeps its text, so importing again into it is not enough.
 
 ### Neither removed nor flagged
 
+Secrets in this list stay without a flag, unless the value looks random. Of random values of 16 letters
+and digits, about 60% were flagged in the login pairs, plain arguments, abbreviations and
+other languages below.
+
 - A short or word-like secret without a key word beside it:
 
 ```text
@@ -444,12 +461,10 @@ echo marblefence | gcloud secrets create api-token
 
 - A user name and password written as a pair, or passed as two plain arguments in code,
   without a word such as password beside them.
-- Rows of a database dump that do not name their columns, when the value does not look
-  random.
+- Rows of a database dump that do not name their columns.
 - A value after an abbreviation of password that is not among the key words above.
 - A passphrase of plain words that reads like a sentence about security.
-- Encoded or split secrets, unless the result looks random, and labels in languages other
-  than English.
+- Encoded or split secrets, and values after labels in languages other than English.
 - Personal names, postal addresses and confidential facts.
 - Phone numbers in local formats without a label.
 - Fingerprints from SARIF, commit IDs, UUIDs and labeled digests. They look random by
