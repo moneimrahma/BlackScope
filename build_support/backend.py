@@ -2,14 +2,15 @@
 
 import base64
 import csv
-import gzip
 import hashlib
 import io
 import stat
+import struct
 import tarfile
 import tempfile
 import tomllib
 import zipfile
+import zlib
 from contextlib import chdir
 from pathlib import Path
 
@@ -122,14 +123,20 @@ def repack_sdist(path):
     output = io.BytesIO()
     with (
         tarfile.open(path, "r:gz") as built,
-        gzip.GzipFile("", "wb", 0, output, TIMESTAMP) as stream,
-        tarfile.open(fileobj=stream, mode="w", format=tarfile.PAX_FORMAT) as archive,
+        tarfile.open(fileobj=output, mode="w", format=tarfile.PAX_FORMAT) as archive,
     ):
         for member in built:
             member.mtime = TIMESTAMP
             member.pax_headers = {}
             archive.addfile(member, built.extractfile(member))
-    path.write_bytes(output.getvalue())
+    data = output.getvalue()
+    parts = [struct.pack("<4BL2B", 31, 139, 8, 0, TIMESTAMP, 0, 255)]
+    for start in range(0, len(data), 65535):
+        block = data[start : start + 65535]
+        last = start + 65535 >= len(data)
+        parts += [struct.pack("<BHH", last, len(block), len(block) ^ 65535), block]
+    parts.append(struct.pack("<LL", zlib.crc32(data), len(data)))
+    path.write_bytes(b"".join(parts))
 
 
 def repack_wheel(path):

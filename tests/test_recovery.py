@@ -366,6 +366,70 @@ class Refusals(Store):
         self.assertFalse((folder / "receipt.json").exists())
         self.assertTrue(path.exists())
 
+    def test_a_recovery_that_cannot_finish_names_a_way_out(self):
+        def older(folder):
+            """0.1.0 stopped between its two report files."""
+            (folder / "report.md").unlink()
+            for name in ("authorization.json", "report.json"):
+                record = json.loads((folder / name).read_bytes())
+                for field in ("seal", "opened", "summary"):
+                    record.pop(field, None)
+                (folder / name).write_bytes(policy.encode(record))
+
+        def damaged(folder):
+            for name in ("receipt.json", "report.json", "report.md"):
+                (folder / name).unlink()
+            path = folder / "evidence.json"
+            path.write_bytes(path.read_bytes()[:-30])
+
+        for change in (older, damaged):
+            with self.subTest(change=change.__name__):
+                self.fresh()
+                key = self.call("init", "--demo")
+                self.call("assess", key)
+                self.call("report", key)
+                change(self.root / key)
+                code, err = self.code(key), io.StringIO()
+                with redirect_stderr(err):
+                    self.assertEqual(cli.main(["recover", key, "--confirm", code]), 2)
+                self.assertIn("Recovery cannot finish this record", err.getvalue())
+                command = err.getvalue().rpartition("blackscope ")[2].split()
+                self.assertEqual(command, ["retention", key, "--unverified"])
+                digest = json.loads(self.call(*command))["inventory_sha256"]
+                self.call(
+                    *("delete", key, "--confirm-delete", key),
+                    *("--inventory-sha256", digest, "--unverified"),
+                )
+
+    def test_recovery_never_removes_evidence_of_another_record(self):
+        for mixed in (False, True):
+            with self.subTest(mixed=mixed):
+                self.fresh()
+                key, other = (self.call("init", "--demo") for _ in range(2))
+                for each in (key, other):
+                    self.call("assess", each)
+                    self.call("revoke", each)
+                folder = self.root / key
+                (folder / "receipt.json").unlink()
+                self.assertIn("evidence.json", self.call("recover", key))
+                names = ("evidence.json",) if mixed else self.files(key)
+                for name in names:
+                    (folder / name).write_bytes((self.root / other / name).read_bytes())
+                before = self.files(key)
+                self.call("recover", key, code=2)
+                self.call("recover", key, "--confirm", "0" * 12, code=2)
+                self.assertEqual(self.files(key), before)
+
+    def test_plan_names_every_temporary_file_it_removes(self):
+        key = self.call("init", "--demo")
+        path = self.root / key / "tmp_notes_1"
+        path.write_text("mine")
+        path.chmod(0o600)
+        plan = self.call("recover", key)
+        self.assertIn("Removes temporary files: tmp_notes_1", plan)
+        self.assertIn("If one is yours, move it out first", plan)
+        self.assertTrue(path.exists())
+
     def test_plan_is_bound_to_the_record_and_waits_for_other_commands(self):
         key = self.call("init", "--demo")
         self.call("assess", key)

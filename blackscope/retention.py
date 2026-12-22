@@ -2,17 +2,26 @@
 
 import os
 import re
-from hashlib import sha256
+import sys
+from hashlib import file_digest
 
 from . import findings_store, workflow
 from .assessment import demo, synthetic
 from .guidance import recorded
 from .policy import Denied, digest, exact, now, require, timestamp
-from .recovery import recognized
+from .recovery import names_record, recognized
 from .reporting import markdown, outline
 from .storage import LIMIT, RETIRED, load, locked, regular, workspace
 
 SOURCES = ("synthetic", "lab", "operator", "https", "findings")
+
+
+class Unidentified(Denied):
+    """Nothing in the folder says which record it is. files lists what it holds."""
+
+    def __init__(self, files):
+        super().__init__("No file here says which record this is")
+        self.files = files
 
 
 def check_draft(folder, context, result, end):
@@ -131,26 +140,23 @@ def _check_records(folder, key, names):
 def unverified(folder, key, names):
     """Allow removal of a record whose content this version cannot check.
 
-    It must still be the named record and hold only private regular files of ours.
+    It must hold only private regular files of ours, and none may name another
+    record. The result says which files, if any, name this one.
     """
     require(names and all(map(recognized, names)), "Unrecognized file in record")
-    for name in names:
-        with regular(folder / name, private=True, limit=findings_store.limit(name)):
-            continue
-    context = {}
+    named_by = []
+    for name in sorted(names):
+        with regular(folder / name, private=True, limit=sys.maxsize) as stream:
+            if names_record(stream, name, key):
+                named_by.append(name)
+    context, source, expires = {}, None, None
     try:
         context = load(folder / "authorization.json", canonical=False)
-        stored = context["assessment_id"]
-    except (Denied, OSError, ValueError, RecursionError, KeyError, TypeError):
-        stored = key
-    require(stored == key, "Permission belongs to another record")
-    source, expires = None, None
-    try:
         if context["source"] in SOURCES:
             source = context["source"]
         deadline = timestamp(context["authorization"]["expires"])
         expires = context["authorization"]["expires"]
-    except (Denied, ValueError, KeyError, TypeError):
+    except (Denied, OSError, ValueError, RecursionError, KeyError, TypeError):
         deadline = None
     revoked = "revoked.json" in names
     return {
@@ -160,17 +166,22 @@ def unverified(folder, key, names):
         "due": revoked or (None if deadline is None else now() >= deadline),
         "revoked": revoked,
         "files": sorted(names),
+        "named_by": named_by,
+        "identified": bool(named_by),
         "verified": False,
     }
 
 
-def _summary(folder, key, names, accept):
+def _summary(folder, key, names, accept, unidentified):
     try:
         return _check_records(folder, key, names) | {"verified": True}
     except (Denied, OSError, ValueError, RecursionError, KeyError, TypeError):
         if not accept:
             raise
-    return unverified(folder, key, names)
+    summary = unverified(folder, key, names)
+    if not summary["identified"] and not unidentified:
+        raise Unidentified(summary["files"])
+    return summary
 
 
 def _identity(fd, name):
@@ -178,35 +189,44 @@ def _identity(fd, name):
     return info.st_dev, info.st_ino, info.st_ctime_ns
 
 
-def _inventory(folder, fd, key, accept):
+def _inventory(folder, fd, key, accept, unidentified):
     names = set(os.listdir(fd))
     identities = {name: _identity(fd, name) for name in names}
-    summary = _summary(folder, key, names, accept)
+    summary = _summary(folder, key, names, accept, unidentified)
     hashes = {}
     for name in summary["files"]:
-        limit = findings_store.limit(name)
+        limit = findings_store.limit(name) if summary["verified"] else sys.maxsize
         with regular(folder / name, private=True, limit=limit) as stream:
-            hashes[name] = sha256(stream.read(limit + 1)).hexdigest()
+            hashes[name] = file_digest(stream, "sha256").hexdigest()
     require(os.path.samestat(os.fstat(fd), folder.lstat()))
     require(identities == {name: _identity(fd, name) for name in os.listdir(fd)})
     bound = {"id": key, "files": hashes, "identities": identities}
     if not summary["verified"]:
-        bound["verified"] = False
+        bound.update(verified=False, identified=summary["identified"])
     summary["inventory_sha256"] = digest(bound)
     return summary, identities
 
 
-def inspect(key, *, accept_unverified=False):
+def inspect(key, *, accept_unverified=False, accept_unidentified=False):
     folder = workspace(key)
     with locked(folder, exclusive=True) as fd:
-        return _inventory(folder, fd, key, accept_unverified)[0]
+        return _inventory(folder, fd, key, accept_unverified, accept_unidentified)[0]
 
 
-def delete(key, confirmation, fingerprint, *, accept_unverified=False):
+def delete(
+    key,
+    confirmation,
+    fingerprint,
+    *,
+    accept_unverified=False,
+    accept_unidentified=False,
+):
     require(confirmation == key, "Repeat the exact record ID")
     folder = workspace(key)
     with locked(folder, exclusive=True) as fd:
-        summary, identities = _inventory(folder, fd, key, accept_unverified)
+        summary, identities = _inventory(
+            folder, fd, key, accept_unverified, accept_unidentified
+        )
         require(summary["inventory_sha256"] == fingerprint, "Inspect inventory again")
         marker = os.open(
             RETIRED,

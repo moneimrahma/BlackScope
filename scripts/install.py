@@ -5,10 +5,13 @@ virtual environment. Private records in ~/.blackscope are never touched.
 """
 
 import argparse
+import contextlib
 import hashlib
 import importlib.util
 import json
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -23,14 +26,20 @@ LAUNCHER = Path.home() / ".local/bin/blackscope"
 TARGET = CURRENT / "bin/blackscope"
 
 
+class Stop(Exception):
+    pass
+
+
 def stop(reason):
-    raise SystemExit("Not installed: " + reason)
+    raise Stop(reason)
 
 
 def run(*command):
+    """Python's own variables could make a check use code from somewhere else."""
     result = subprocess.run(
         [str(part) for part in command],
         cwd=str(SOURCE),
+        env={k: v for k, v in os.environ.items() if not k.startswith("PYTHON")},
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -57,6 +66,49 @@ def owned_launcher():
     return LAUNCHER.is_symlink() and os.readlink(str(LAUNCHER)) == str(TARGET)
 
 
+@contextlib.contextmanager
+def locked():
+    """Lock the program folder itself, so that nothing extra is left behind."""
+    import fcntl
+
+    BASE.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(BASE), os.O_RDONLY)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            same = os.path.samestat(os.fstat(fd), os.stat(str(BASE)))
+        except (BlockingIOError, FileNotFoundError):
+            same = False
+        if not same:
+            stop("another install or removal is running. Try again when it is done.")
+        try:
+            yield
+        finally:
+            with contextlib.suppress(OSError):
+                BUILDS.rmdir()
+            with contextlib.suppress(OSError):
+                BASE.rmdir()
+    finally:
+        os.close(fd)
+
+
+def remove_builds(keep=None):
+    """Only folders this script names, such as 0123456789ab-x1y2z3_4."""
+    for path in BUILDS.iterdir() if BUILDS.is_dir() else ():
+        if (
+            path != keep
+            and re.fullmatch("[0-9a-f]{12}-[a-z0-9_]{8}", path.name)
+            and path.is_dir()
+            and not path.is_symlink()
+        ):
+            shutil.rmtree(str(path))
+
+
+def check_user():
+    if os.geteuid() == 0:
+        stop("run this as the person who will use BlackScope, without sudo.")
+
+
 def check_system():
     if sys.version_info < (3, 12):
         stop(
@@ -66,6 +118,7 @@ def check_system():
         )
     if sys.platform != "linux" or os.uname().machine != "x86_64":
         stop("only Linux on x86-64 is supported.")
+    check_user()
     missing = [
         package
         for package, found in (
@@ -85,14 +138,26 @@ def reviewed_commit(allow_downgrade):
     commit = git("rev-parse", "--verify", "HEAD").stdout.strip()
     if not commit:
         stop("run this from a Git checkout of BlackScope that you own.")
-    if git("status", "--porcelain", "--untracked-files=no").stdout:
+    status = git("status", "--porcelain", "--untracked-files=no")
+    if status.returncode:
+        stop("Git cannot read this checkout. Run git status to see why.")
+    if status.stdout:
         stop("this checkout has local edits. Commit or undo them first.")
     try:
         installed = json.loads((CURRENT / "install.json").read_text())["commit"]
     except FileNotFoundError:
         return commit
-    newer = git("merge-base", "--is-ancestor", installed, commit).returncode == 0
-    if not newer and not allow_downgrade:
+    if allow_downgrade:
+        return commit
+    answer = git("merge-base", "--is-ancestor", installed, commit).returncode
+    shallow = git("rev-parse", "--is-shallow-repository").stdout.strip() != "false"
+    if answer not in (0, 1) or (answer == 1 and shallow):
+        stop(
+            f"cannot tell whether {commit[:12]} is newer than the installed "
+            f"{installed[:12]}, because this checkout lacks that part of the history. "
+            "Fetch it with git fetch --unshallow, or use a full clone."
+        )
+    if answer == 1:
         stop(
             f"{commit[:12]} does not follow the installed {installed[:12]}. "
             "An older build may refuse newer records. "
@@ -101,8 +166,16 @@ def reviewed_commit(allow_downgrade):
     return commit
 
 
+def write_launcher(build):
+    """Ignore PYTHONPATH and similar, which could run another copy."""
+    python = shlex.quote(str(build / "bin/python"))
+    path = build / "bin/blackscope"
+    path.write_text(f'#!/bin/sh\nexec {python} -I -m blackscope.cli "$@"\n')
+    path.chmod(0o755)
+    return path
+
+
 def install(args):
-    check_system()
     commit = reviewed_commit(args.allow_downgrade)
     print(f"Building {commit}")
     with tempfile.TemporaryDirectory() as tmp:
@@ -128,14 +201,14 @@ def install(args):
         if args.wheel_sha256 not in (None, fingerprint):
             stop("the wheel does not match --wheel-sha256.")
 
-        BUILDS.mkdir(parents=True, exist_ok=True)
+        BUILDS.mkdir(exist_ok=True)
         LAUNCHER.parent.mkdir(parents=True, exist_ok=True)
         build = Path(tempfile.mkdtemp(prefix=commit[:12] + "-", dir=str(BUILDS)))
         run(sys.executable, "-m", "venv", "--without-pip", build)
         pip = [python, "-m", "pip", "--python", build / "bin/python"]
         run(*pip, "install", "--no-index", "--no-deps", wheel)
         run(*pip, "check")
-        run(build / "bin/blackscope", "--help")
+        run(write_launcher(build), "--help")
         (build / "install.json").write_text(
             json.dumps({"commit": commit, "wheel_sha256": fingerprint}) + "\n"
         )
@@ -147,9 +220,7 @@ def install(args):
         os.replace(str(link), str(CURRENT))
         if not owned_launcher():
             LAUNCHER.symlink_to(TARGET)
-    for other in BUILDS.iterdir():
-        if other != build:
-            shutil.rmtree(str(other))
+    remove_builds(keep=build)
     print(f"Installed {LAUNCHER}")
     if str(LAUNCHER.parent) not in os.environ.get("PATH", "").split(os.pathsep):
         print('Add it to your PATH: export PATH="$HOME/.local/bin:$PATH"')
@@ -158,11 +229,10 @@ def install(args):
 def uninstall():
     if owned_launcher():
         LAUNCHER.unlink()
-    if CURRENT.is_symlink():
-        CURRENT.unlink()
-    if BASE.exists():
-        shutil.rmtree(str(BASE))
-    print("BlackScope removed. Private records in ~/.blackscope were not touched.")
+    for link in (CURRENT, BASE / "next"):
+        if link.is_symlink() and Path(os.readlink(str(link))).parent == BUILDS:
+            link.unlink()
+    remove_builds()
 
 
 if __name__ == "__main__":
@@ -176,7 +246,20 @@ if __name__ == "__main__":
     )
     parser.add_argument("--allow-downgrade", action="store_true")
     options = parser.parse_args()
+    try:
+        if options.uninstall:
+            check_user()
+        else:
+            check_system()
+        with locked():
+            if options.uninstall:
+                uninstall()
+            else:
+                install(options)
+    except Stop as error:
+        action = "removed" if options.uninstall else "installed"
+        raise SystemExit(f"Not {action}: {error}") from None
     if options.uninstall:
-        uninstall()
-    else:
-        install(options)
+        print("BlackScope removed. Private records in ~/.blackscope were not touched.")
+        if BASE.exists():
+            print(f"Files this script did not create are still in {BASE}")

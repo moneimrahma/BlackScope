@@ -10,7 +10,7 @@ never test collection against real organizations. Report security flaws through
 On Linux x86-64 with Python 3.12 or newer, from the checkout:
 
 ```sh
-python3.12 -m venv .venv
+python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.txt
 ```
@@ -78,8 +78,9 @@ Each job runs without secrets, repository permissions or third-party actions.
 | Job | What a pass means |
 | --- | --- |
 | Source review and lint | No recognized secret or private record in the files, workflow limits kept, inventory current, code formatted |
-| Secret and workflow scan | Hash-checked Gitleaks and zizmor found nothing in this commit. History is not scanned. |
+| Secret and workflow scan | Gitleaks and zizmor have the listed hashes and versions, find a planted problem each, and find nothing in this commit. History is not scanned. |
 | Tests | Suite and benchmark pass on each supported Python version, and on Ubuntu 26.04 with OpenSSL 3.5 |
-| Reproducible build and documented install | Two builds match, and the commands in [Install](docs/install.md) work as written |
+| Reproducible build, README and installer | Builds with the oldest and newest supported Python match, the README commands work as written, and a broken build is refused |
+| Install guide | The commands in [Install](docs/install.md) work as written, except those with placeholders |
 | Upgrade and downgrade | Records from earlier builds survive |
 | Known advisories | No advisory for the pinned Python tools on that day. BlackScope has no runtime packages, so this says nothing about BlackScope's own code, Python, OpenSSL or the operating system. |
