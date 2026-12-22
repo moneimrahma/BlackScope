@@ -70,6 +70,14 @@ class JavaShapes(unittest.TestCase):
         self.refused("response.sendError(401);", "response.flushBuffer();")
         self.refused(f"response.sendError(401); }} else {{ {work}", 'log.info("done");')
 
+    def test_very_many_refusals(self):
+        many = "if (a) { response.sendError(401); }\n" * 20_000
+        with tempfile.TemporaryDirectory() as folder:
+            text = SERVLET.replace("REFUSE", "return;").replace("REST", many)
+            Path(folder, "Main.java").write_text(text)
+            result = weakness_scan.scan(folder)
+        self.assertEqual(([], False), (result["failed"], result["complete"]))
+
     def test_what_hangs_on_another_condition(self):
         refuse = "response.sendError(401);"
         work = 'new Store().save(request.getParameter("rows"));'
@@ -117,6 +125,14 @@ class Main {{
         self.check(self.objects("Own", f"{name} {{ {other} }}"), asked)
         self.check(self.objects("ValidatingObjectInputStream"))
         self.check(self.objects("ObjectMapperReader"))
+        named = """import java.io.*; class Main {
+  static void read(byte[] data, java.util.function.Consumer<Object> use) throws Exception {
+    ObjectInputStream in = new KIND(new ByteArrayInputStream(data));
+    WHO.accept(OBJECT); use.accept(in.readObject()); } }
+"""
+        name = named.replace("KIND", "ObjectInputStream")
+        self.check(name.replace("WHO", "use").replace("OBJECT", "data"), asked)
+        self.check(name.replace("WHO", "in").replace("OBJECT", "Order.class"))
         file = "return new ObjectInputStream(new FileInputStream(name)).readObject();"
         self.check(
             "import java.io.*; class Main { static Object read(String name)"
