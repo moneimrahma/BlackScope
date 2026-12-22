@@ -43,7 +43,7 @@ ANY_OBJECT = (
     "belong to another object of the same class."
 )
 # Kinds of facts, see Flow.facts.
-LOOSE, MADE, DOES = "loose", "made", "does"
+LOOSE, MADE, DOES, GOT, SEEN = "loose", "made", "does", "got", "seen"
 
 
 @dataclass(slots=True, eq=False)
@@ -310,6 +310,8 @@ class Local:
     bound: bool = False
     # Whether something other than a constructor calls it on an object.
     outside: bool = False
+    # Whether it, or what it calls, reads objects that it neither made nor got.
+    looks: bool = False
     # The calls of it, by their id.
     calls: set = field(default_factory=set)
     # The objects for which a value came in, by the id of its place. Empty means any.
@@ -830,6 +832,8 @@ class Flow:
         self.fields, self.open = {}, {}
         # Fields that changed since the last call of a function in this file.
         self.unseen, self.looked = {}, self.loosenings
+        # Fields that changed since the last call of a function that looks at others.
+        self.fresh = {}
         self.own = self.receiver = None
         self.building, self.left, self.lasts = False, [], 0
 
@@ -875,7 +879,7 @@ class Flow:
             known.seen.append(value)
         place[name] = value
         if place is self.fields:
-            self.unseen[name] = None
+            self.unseen[name] = self.fresh[name] = None
 
     def _path(self, body, start=(), then=()):
         """Run one path. Return its changes, its end state or None, and what a handler
@@ -898,7 +902,7 @@ class Flow:
         end = None if self.ended else self._state(self.changes[-1:])
         for change in self.changes.pop().values():
             if change.place is self.fields:
-                self.unseen[change.name] = None
+                self.unseen[change.name] = self.fresh[change.name] = None
             if change.known:
                 change.place[change.name] = change.old
             else:
@@ -1237,6 +1241,7 @@ class Flow:
                 return
         for value in values:
             self._publish(value)
+        self._show()
         self._leaving()
 
     def _class(self, node):
@@ -1354,9 +1359,46 @@ class Flow:
             found = self.fields[item, name]
             if KEPT not in options(found):
                 return found
-            before = [self._held(leaf, name) for leaf in item.of or (item,)]
+            before = [self._seen(item, leaf, name) for leaf in item.of or (item,)]
             return joined([stripped(found), *before])
-        return joined([self._held(leaf, name) for leaf in item.of or (item,)])
+        return joined([self._seen(item, leaf, name) for leaf in item.of or (item,)])
+
+    def _seen(self, item, leaf, name):
+        """What an object holds for this function: what it was when a call passed it,
+        or what it was at any call that can come here."""
+        if not isinstance(leaf, Object) or leaf.maker is self.current:
+            return self._held(leaf, name)
+        local, facts = item.maker, (self.known, self.facts)
+        if item.of and local is self.current:
+            key = GOT, leaf, local
+            if any(name in found.get(key, ()) for found in facts):
+                return joined([self._fact(key, name), self._others(leaf, name)])
+            return self._held(leaf, name)
+        self._look()
+        if any(name in found.get((SEEN, leaf), ()) for found in facts):
+            known = any(name in found.get(leaf, ()) for found in facts)
+            last = self._held(leaf, name) if known else self._others(leaf, name)
+            return joined([last, self._fact((SEEN, leaf), name)])
+        return self._held(leaf, name)
+
+    def _look(self):
+        if self.current is not None and not self.current.looks:
+            self.current.looks = self.again = True
+
+    def _seen_by(self, local):
+        """A function that looks at objects of others can see those made here."""
+        if local.looks:
+            self._look()
+            self._show()
+
+    def _show(self):
+        """Remember what the objects made here hold at this place."""
+        self.steps += len(self.fresh)
+        for item, name in self.fresh:
+            if not item.of and item.maker is self.current:
+                if (item, name) in self.fields:
+                    self._learn((SEEN, item), name, self.fields[item, name])
+        self.fresh = {}
 
     def _shared(self, value):
         """Remember what a field holds in an object that nobody knows."""
@@ -1486,6 +1528,22 @@ class Flow:
                         item = option.values[item][0]
                     self._publish(item, depth + 1)
 
+    def _hand(self, value, local):
+        """The function that gets these objects sees them as they are at this call."""
+        for option in options(value):
+            if not isinstance(option, Object):
+                continue
+            for leaf in option.of or (option,):
+                if not isinstance(leaf, Object):
+                    continue
+                self.steps += len(leaf.names)
+                for name in leaf.names:
+                    known = self.fields.get((option, name), KEPT)
+                    if KEPT in options(known):
+                        known = stripped(known), self._seen(option, leaf, name)
+                        known = joined(known)
+                    self._learn((GOT, leaf, local), name, known)
+
     def _finish(self):
         """At the end of a function, others see what it leaves."""
         self.steps += len(self.fields)
@@ -1603,6 +1661,7 @@ class Flow:
         local = self._constructor(kind, len(args))
         if local is None:
             return named
+        self._seen_by(local)
         passed = self._given(local, args, named, node)
         if not self.apart:
             return {}
@@ -1658,6 +1717,7 @@ class Flow:
     def _called(self, local, node, args, named, receiver):
         """Call a function of this file. An object that it made belongs to this call."""
         self.steps += 5
+        self._seen_by(local)
         passed = self._given(local, args, named, node)
         if receiver is not None:
             name = local.node.receiver
@@ -1706,7 +1766,13 @@ class Flow:
             for item in leaves(option) or (option,):
                 if isinstance(item, Object):
                     new = self._object(node, item.kind, item)
-                    fields = {name: self._read(item, name) for name in item.names}
+                    names = {**dict.fromkeys(item.names), **option.names}
+                    fields = {
+                        name: self._read(option, name)
+                        if (option, name) in self.fields
+                        else self._seen(option, item, name)
+                        for name in names
+                    }
                     self._begin(new, {**fields, **named})
                     item = new
                 elif isinstance(item, Type):
@@ -2257,7 +2323,7 @@ class Flow:
         for option in options(value):
             if isinstance(option, (Rows, Seq)):
                 option.places[id(node)] = node
-        self._publish(value)
+        self._hand(value, local)
         self.steps += 2 + 2 * len(options(value))
         known = local.given.setdefault(name, {})
         for option in options(value):

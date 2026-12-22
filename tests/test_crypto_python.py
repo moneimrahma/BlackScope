@@ -1115,6 +1115,49 @@ class Objects(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(algorithms(code), (expected, None))
 
+    def test_an_object_is_seen_as_it_was_at_the_call(self):
+        head = "class P:\n def __init__(self): self.k='sha1'\n def set(self,k):\n  self.k=k\n  return self\n def run(self): return new(self.k)\nclass H:\n def __init__(self,t): self.t=t\n def go(self): new(self.t.k)\n"
+        for name, code, expected in (
+            ("set then use", "def f():\n p=P()\n p.set('sha256')\n p.run()", "SHA-2"),
+            ("fluent", "def f(): P().set('sha384').run()", "SHA-2"),
+            ("shared", "C=P()\nC.set('sha384')\ndef f(): new(C.k)\nC.run()", "SHA-2"),
+            (
+                "handed on",
+                "def a(p): b(p)\ndef b(p): new(p.k)\ndef f():\n p=P()\n p.set('sha256')\n p.run()\n a(p)",
+                "SHA-2",
+            ),
+            (
+                "each call",
+                "def b(p): new(p.k)\ndef f():\n p=P()\n p.set('md5')\n p.run()\n p.k='sha256'\n b(p)",
+                "MD5, SHA-2",
+            ),
+            (
+                "held by another object",
+                "def f():\n p=P()\n p.set('sha256')\n p.run()\n h=H(p)\n h.go()\n p.set('sha3_256')\n h.go()",
+                "SHA-2, SHA-3",
+            ),
+            (
+                "global between two calls",
+                "C=P()\ndef h(): new(C.k)\nC.k='md5'\nh()\nC.k='sha256'\nC.run()",
+                "MD5, SHA-2",
+            ),
+            (
+                "left in a branch",
+                "B=H(P())\nB.t.k='sha256'\nB.t.run()\ndef f(a):\n p=P().set('sha256')\n B.t=p\n if a:\n  p.k='md5'\n  return 1\n p.k='sha384'\ndef g(): B.go()",
+                "MD5, SHA-2",
+            ),
+            (
+                "changed in an endless loop",
+                "def f():\n p=P().set('sha256')\n p.run()\n h=H(p)\n while True:\n  p.k='md5'\n  h.go()\n  p.k='sha256'",
+                "MD5, SHA-2",
+            ),
+        ):
+            with self.subTest(name=name):
+                told = crypto_python.analyze("a.py", (OBJECTS + head + code).encode())
+                names = {use.algorithm for use in told.uses} - {"unknown"}
+                self.assertEqual(", ".join(sorted(names)), expected)
+                self.assertIsNone(told.problem)
+
     def test_a_value_of_an_unknown_object_says_so(self):
         head = "class P:\n def __init__(self,k): self.k=k\n"
         run = " def run(self): new(self.k)\n"
