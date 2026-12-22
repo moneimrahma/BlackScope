@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from scripts import guide_steps, install, offline_checks
 
-GUIDE = Path(__file__).resolve().parent.parent / "docs/install.md"
+ROOT = Path(__file__).resolve().parent.parent
 
 
 class Installer(unittest.TestCase):
@@ -145,11 +145,13 @@ class Installer(unittest.TestCase):
 
 
 class GuideSteps(unittest.TestCase):
-    def test_guide_runs_and_cannot_silently_become_empty(self):
-        text = GUIDE.read_text()
-        self.assertIn("scripts/install.py", guide_steps.steps(text))
+    def test_guides_cannot_silently_become_empty(self):
+        for name, required in guide_steps.REQUIRED.items():
+            text = (ROOT / name).read_text()
+            self.assertIn("scripts/install.py", guide_steps.steps(text, required))
+            with self.assertRaisesRegex(SystemExit, "Mark this block"):
+                guide_steps.steps(text.replace("```sh", "```bash"), required)
         for changed, reason in (
-            (text.replace("```sh", "```bash"), "Mark this block"),
             (text.replace("```sh", "```console"), "no longer runs"),
             (text.replace("```sh", "    "), "Mark this block"),
             (text.replace("py --uninstall", "py --help"), "no longer runs"),
@@ -157,7 +159,7 @@ class GuideSteps(unittest.TestCase):
             ("", "no longer runs"),
         ):
             with self.assertRaisesRegex(SystemExit, reason):
-                guide_steps.steps(changed)
+                guide_steps.steps(changed, required)
 
 
 class Scanners(unittest.TestCase):
@@ -179,7 +181,7 @@ class Scanners(unittest.TestCase):
 
         def snapshot(target):
             target.mkdir()
-            inventory = GUIDE.parent.parent / "dependencies.cdx.json"
+            inventory = ROOT / "dependencies.cdx.json"
             (target / inventory.name).write_bytes(inventory.read_bytes())
 
         with (

@@ -101,7 +101,7 @@ jobs:
           python -m tests.benchmark
 
   package:
-    name: Reproducible build and documented install
+    name: Reproducible build, README and installer
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -132,16 +132,11 @@ jobs:
           cat SHA256SUMS
           python -m pip wheel --no-index --no-deps --no-build-isolation -w "$RUNNER_TEMP/third" ./*.tar.gz
           cmp ./*.whl "$RUNNER_TEMP"/third/*.whl
-      - name: Follow docs/install.md word for word
+      - name: Follow the README and run the demonstration
         run: |
           git switch -q -C main
           git config --global "url.$PWD.insteadOf" https://github.com/moneimrahma/BlackScope.git
-          python3 -I scripts/guide_steps.py docs/install.md > "$RUNNER_TEMP/steps.sh"
-          cd "$(mktemp -d)"
-          bash -eux "$RUNNER_TEMP/steps.sh"
-      - name: Follow the README and run the demonstration
-        run: |
-          awk '/^```sh$/ {on=1; next} /^```$/ {on=0} on' README.md > "$RUNNER_TEMP/quick.sh"
+          python3 -I scripts/guide_steps.py README.md > "$RUNNER_TEMP/quick.sh"
           cd "$(mktemp -d)"
           bash -eux "$RUNNER_TEMP/quick.sh"
       - name: Exercise the installed command
@@ -183,6 +178,25 @@ jobs:
           grep 'broken build' "$RUNNER_TEMP/log"
           cp -r blackscope "$RUNNER_TEMP/bad/blackscope"
           PYTHONPATH="$RUNNER_TEMP/bad" "$HOME/.local/bin/blackscope" --help > /dev/null
+
+  guide:
+    name: Install guide on Ubuntu 26.04
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Fetch public commit without credentials
+        run: |
+          git init -q
+          git fetch --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Follow docs/install.md word for word
+        run: |
+          git switch -q -C main
+          git config --global "url.$PWD.insteadOf" https://github.com/moneimrahma/BlackScope.git
+          python3 -I scripts/guide_steps.py docs/install.md > "$RUNNER_TEMP/steps.sh"
+          cd "$(mktemp -d)"
+          bash -eux "$RUNNER_TEMP/steps.sh"
 
   upgrade:
     name: Upgrade and downgrade with old records
