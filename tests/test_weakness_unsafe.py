@@ -167,17 +167,28 @@ class Secrets(Case):
 
     def test_a_common_first_password_is_a_question(self):
         self.one('const o = { password: "Password12!" };', "secret.value", "check")
-        self.one("password: Password12!", "secret.value", "check", "a.yml")
+        # In a settings file it is there to be replaced.
+        self.silent("password: Password12!", "a.yml")
 
     def test_a_value_that_nobody_drew_is_a_question(self):
         for path, text in (
             ("app.ts", 'const apiKey = "shop-main-store-key-v2x9";'),
-            ("app.yml", "token: shop-main-store-key-v2x9"),
             ("app.ts", 'const password = "Admin#2024";'),
-            (".env.agent", "PASSWORD=@PASSWORD@"),
         ):
             with self.subTest(text=text):
                 self.one(text, "secret.value", "check", path)
+        for path, text in (
+            ("app.yml", "token: shop-main-store-key-v2x9"),
+            (".env.agent", "PASSWORD=@PASSWORD@"),
+            ("docker-compose.yml", "DB_PASSWORD: @PASSWORD@"),
+            ("app.ts", "const CONF_SECRET_KEY = 'client_secret_key';"),
+            ("app.ts", "const SIGNING_SECRET = 'webhook_store_v';"),
+            ("app.py", "RATES = {'change_password': '4/m/user'}"),
+            ("config/settings/dev.py", "SECRET_KEY = '@RANDOM@'"),
+            (".ci/run.py", "password = '@PASSWORD@'"),
+        ):
+            with self.subTest(text=text):
+                self.silent(text, path)
 
     def test_a_list_in_a_settings_file_is_one_question(self):
         rows = "".join(f"- token: @RANDOM@{i}\n" for i in range(4))
@@ -273,9 +284,31 @@ class Secrets(Case):
         text = "from flask import Flask\napp = Flask(__name__)\napp.secret_key = {}"
         self.one(text.format('"dev key"'), "secret.signing-key", "check", "a.py")
 
-    def test_a_label_of_a_fingerprint_is_a_question(self):
-        text = 'import { createHmac } from "node:crypto";\ncreateHmac("sha256", "abc");'
+    def test_a_label_of_a_fingerprint_is_no_key(self):
+        text = 'import { createHmac } from "node:crypto";\ncreateHmac("sha256", "{}");'
+        self.silent(text.replace("{}", "shop-label"))
+        self.one(text.replace("{}", "@RANDOM@"), "secret.signing-key", "check")
+
+    def test_a_key_that_only_hides_something_is_a_question(self):
+        text = 'import jwt from "jsonwebtoken";\nconst OBSCURE_KEY = "abc";\njwt.sign(x, OBSCURE_KEY);'
         self.one(text, "secret.signing-key", "check")
+
+    def test_a_remark_says_that_a_key_is_a_sample(self):
+        text = '# It holds no actual key, only one from the docs.\nX = {"k": "@AWS@"}'
+        self.one(text, "secret.aws-access-key", "check", "a.py")
+
+    def test_keys_that_nobody_can_use(self):
+        old, new = (
+            token(sub="u1", exp=1_600_000_000),
+            token(sub="u1", exp=9_999_999_999),
+        )
+        self.silent(f'x("{old}")')
+        self.one(f'x("{new}")', "secret.json-web-token", "check")
+        self.silent(f'x("{new}")', "api/user_test.go")
+        key = f"{BEGIN}\n{BODY}\n"
+        self.silent(key, "test/server.key")
+        files = {"certs/a.key": key, "certs/b.key": key}
+        self.assertEqual(len(found(files)), 1)
 
     def test_a_key_that_signs_counts_whatever_it_says(self):
         for path, text in (
@@ -310,6 +343,18 @@ class Secrets(Case):
             with self.subTest(text=text):
                 result = found(text, path)
                 self.assertEqual(result[0][2:], ("secret.fallback", "check"))
+
+    def test_a_text_for_a_key_that_is_only_sent_is_silent(self):
+        for path, text in (
+            ("a.ts", 'f({ apiKey: process.env.OPENAI_API_KEY || "sk-proj-" });'),
+            ("a.ts", 'f({ "X-API-Key": process.env.API_KEY || "NO-DEFINED" });'),
+            ("a.ts", 'const password = process.env.DB_PASSWORD || "postgres";'),
+            ("a.py", 'def connect(password="secret1"):\n    pass'),
+        ):
+            with self.subTest(text=text):
+                self.silent(text, path)
+        text = 'const p = process.env.ADMIN_PASSWORD || "admin";'
+        self.one(text, "secret.fallback", "check")
 
     def test_the_key_comes_from_another_file(self):
         use = 'import jwt from "jsonwebtoken";\nimport { KEY } from "./config";\n\njwt.sign(x, KEY);'
@@ -394,15 +439,19 @@ class Settings(Case):
         for path, text in (
             ("a.ts", "https.request({ rejectUnauthorized: false });"),
             ("a.ts", 'process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";'),
-            ("a.py", "import requests\nrequests.get(u, verify=False)"),
+            ("a.py", "import requests\nrequests.post(u, verify=False)"),
+            ("a.py", "import requests\nrequests.get(u, auth=a, verify=False)"),
             ("a.py", "import ssl\nc.verify_mode = ssl.CERT_NONE"),
         ):
             with self.subTest(text=text):
                 self.one(text, "tls.certificate-check", path=path)
         self.silent("https.request({ rejectUnauthorized: true });")
         self.silent("serve({ requestCert: false, rejectUnauthorized: false });")
+        self.silent(
+            "f(strict ? { rejectUnauthorized: true } : { rejectUnauthorized: false });"
+        )
         self.one(
-            "f(strict ? { rejectUnauthorized: true } : { rejectUnauthorized: false });",
+            "f(a ? { rejectUnauthorized: true } : { rejectUnauthorized: false });",
             "tls.certificate-check",
             "check",
         )
@@ -415,8 +464,6 @@ class Settings(Case):
 
     def test_a_choice_that_says_that_it_loosens_the_check(self):
         for path, text in (
-            ("a.ts", "f(o.allowSelfSigned ? { rejectUnauthorized: false } : {});"),
-            ("a.ts", "if (o.insecure) f({ rejectUnauthorized: false });"),
             ("a.ts", "const insecureAgent = f({ rejectUnauthorized: false });"),
             (
                 "a.py",
@@ -426,10 +473,31 @@ class Settings(Case):
                 "a.py",
                 "import ssl\nc.check_hostname = False\nc.verify_mode = ssl.CERT_REQUIRED",
             ),
-            ("codegen.ts", 'process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";'),
+            ("a.ts", "if (!isLocal) f({ rejectUnauthorized: false });"),
+            ("a.py", "import requests\nrequests.get(u, verify=False)"),
+            (
+                "a.py",
+                "import httpx\ndef f():\n    h = 'localhost' if x else y\n    httpx.post(h, verify=False)",
+            ),
+            (
+                "a.py",
+                "import httpx\ndef test_cipher():\n    httpx.post(h, verify=False)",
+            ),
+            (
+                "a.py",
+                "import ssl\nc.verify_mode = ssl.CERT_NONE\nc.check_hostname = False\ncheck(fingerprint)",
+            ),
         ):
             with self.subTest(text=text):
                 self.one(text, "tls.certificate-check", "check", path)
+        for path, text in (
+            ("a.ts", "f(o.allowSelfSigned ? { rejectUnauthorized: false } : {});"),
+            ("a.ts", "if (o.insecure) f({ rejectUnauthorized: false });"),
+            ("a.py", "import requests\nrequests.head(u, verify=False)"),
+            ("codegen.ts", 'process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";'),
+        ):
+            with self.subTest(text=text):
+                self.silent(text, path)
         self.one(
             "f(o.tls ? { rejectUnauthorized: false } : {});", "tls.certificate-check"
         )
@@ -437,6 +505,18 @@ class Settings(Case):
         self.one(both, "tls.certificate-check", path="a.py", line=2)
 
         self.silent("use(authenticationMiddleware({ rejectUnauthorized: false }));")
+
+    def test_the_branch_of_the_live_server(self):
+        off = "{ rejectUnauthorized: false }"
+        for text, certainty in (
+            (f'f(process.env.NODE_ENV === "production" ? {off} : false);', "found"),
+            (f"f(env.isProduction && !o.off ? {off} : false);", "found"),
+            (f'if (process.env.NODE_ENV === "production") f({off});', "found"),
+            (f'f(process.env.NODE_ENV === "production" ? {{}} : {off});', "check"),
+            (f'f(process.env.NODE_ENV !== "production" ? {off} : {{}});', "check"),
+        ):
+            with self.subTest(text=text):
+                self.one(text, "tls.certificate-check", certainty)
 
     def test_a_password_over_plain_http(self):
         call = 'fetch("http://{}/login", {{ headers: {{ Authorization: t }} }});'
@@ -489,6 +569,10 @@ class Settings(Case):
         self.one(python, "http.accepted-address", "check", "a.py", 4)
         self.silent(python.replace('("http", "https")', '("https",)'), "a.py")
         self.silent('if (baseUrl.startsWith("http://")) fail();\n' + send)
+        self.silent(
+            'const u = baseUrl.startsWith("http") ? baseUrl : `https://${baseUrl}`;\n'
+            + send
+        )
         self.silent({"src/form.ts": "/^https?:/.test(link);", "src/shop.ts": send})
 
     def test_session_cookies(self):
@@ -529,6 +613,11 @@ class Settings(Case):
         self.one(off, "csrf", path="a.py")
         self.silent(off + "def check():\n    csrf.protect()", "a.py")
 
+    def test_a_view_without_protection(self):
+        view = "@csrf_exempt\ndef save(request):\n    {}"
+        self.one(view.format("change(request.user)"), "csrf", "check", "a.py")
+        self.silent(view.format("change(request.body)"), "a.py")
+
     def test_any_origin_with_cookies(self):
         self.one("cors({ origin: true, credentials: true });", "cors.any-origin")
         self.one(
@@ -548,6 +637,7 @@ class Settings(Case):
         )
         echo = 'res.setHeader("Access-Control-Allow-Credentials", "true");\nres.setHeader("Access-Control-Allow-Origin", req.headers.origin);'
         self.one(echo, "cors.any-origin", "check", line=2)
+        self.one(echo + "\nshow(req.session.user);", "cors.any-origin", line=2)
         self.silent("if (allowed.includes(req.headers.origin)) {\n" + echo + "\n}")
         self.silent('cors({ origin: "https://shop.example", credentials: true });')
         self.silent('cors({ origin: "*" });')
@@ -559,8 +649,9 @@ class Settings(Case):
         draw = "const loadToken = Math.random().toString(36);\n"
         keep = "this.newest = loadToken;\n"
         self.silent(draw + keep + "if (this.newest === loadToken) show();")
-        self.one(draw + keep + "send(loadToken);", "random")
-        self.one(draw + "user.reset = loadToken;", "random")
+        self.silent(draw + "this.newToken = loadToken;\nif (x === loadToken) show();")
+        self.one(draw + keep + "send(loadToken);", "random", "check")
+        self.one(draw + "user.reset = loadToken;", "random", "check")
 
     def test_weak_random(self):
         for path, text in (
@@ -600,6 +691,15 @@ class Settings(Case):
         self.silent("function resetToken() { return wait(Math.random()); }")
         self.silent("function resetToken() { return { delay: Math.random() }; }")
         self.one("const token = `t-${Math.random()}`;", "random", "check")
+        self.silent("const token = `${Date.now()}-${Math.random()}`;")
+        self.silent("const nonce = Math.random();")
+        self.one("const nonce = Math.random();", "random", "check", "src/oauth/a.ts")
+        self.one(
+            "function makePassword() {\n  crypto.getRandomValues(b);\n  const at = Math.random();\n}",
+            "random",
+            "check",
+        )
+        self.silent("import random\napi_key = random.choice(api_keys)", "a.py")
         self.silent("const colour = Math.random();")
         self.silent("function makeIdForToken() { return Math.random(); }")
         self.silent("const token = crypto.randomUUID();")
@@ -625,6 +725,7 @@ class Settings(Case):
         base = "INSTALLED_APPS = []\n"
         self.one(base + "DEBUG = True", "debug", path="shop/settings.py", line=2)
         self.silent(base + "DEBUG = True", "shop/settings/local.py")
+        self.one(base + "DEBUG = True", "debug", "check", "shop/defaults.py")
         self.silent(base + "DEBUG = False", "shop/settings.py")
         middle = (
             'MIDDLEWARE = ["django.contrib.sessions.middleware.SessionMiddleware"{}]'
@@ -646,9 +747,8 @@ class Settings(Case):
         text = 'res.cookie("session", t);\nf({ rejectUnauthorized: false });'
         self.silent(text, "src/app.test.ts")
         self.silent(text, "src/_smoke_tests/app.ts")
-        self.one(
-            'const password = "@PASSWORD@";', "secret.value", "check", "examples/a.ts"
-        )
+        self.silent('const password = "@PASSWORD@";', "examples/a.ts")
+        self.silent(text, "examples/a.ts")
 
 
 class Limits(unittest.TestCase):

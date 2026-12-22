@@ -186,6 +186,11 @@ def echoes(name, text):
     return set(words(text)) <= {*words(name), *PLAIN_WORDS} and not text.isdigit()
 
 
+def spelled(text):
+    """Whether a value is only words, like the name under which something is stored."""
+    return bool(re.fullmatch(r"_?[A-Za-z]+(?:[-_][A-Za-z]+)*", text))
+
+
 def trusted(name, kind):
     """Whether a program trusts whoever knows this secret. A fixed text in its place
     matters then. A key that is only sent to another service opens nothing here."""
