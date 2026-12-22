@@ -118,6 +118,8 @@ SOURCES = {
     "flask.request.headers": HEADER,
     "flask.request.cookies": COOKIE,
     "flask.request.files": FILE,
+    "flask.request.referrer": HEADER,
+    "flask.request.user_agent": HEADER,
     "django.request.GET": QUERY,
     "django.request.POST": FIELD,
     "django.request.body": BODY,
@@ -139,9 +141,9 @@ SOURCES = {
 SERVER = tuple(
     "flask.request." + name
     for name in (
-        "method environ remote_addr endpoint blueprint referrer host host_url url_root "
+        "method environ remote_addr endpoint blueprint host host_url url_root "
         "base_url url path full_path script_root scheme is_json is_secure url_rule "
-        "content_type content_length mimetype user_agent"
+        "content_type content_length mimetype"
     ).split()
 )
 KINDS = {

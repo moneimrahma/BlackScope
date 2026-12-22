@@ -563,7 +563,9 @@ class Flow:
                         continue
                     if part and part != "path":
                         clean = source.clean | {SEGMENT}
-                        source = Source(source.what, source.kind, clean)
+                        one = Source(source.what, source.kind, clean)
+                        self.inputs[unit.id, number] = one
+                        continue
                     self.inputs[unit.id, number] = source
 
     def given(self, unit, number, rules):
@@ -1420,10 +1422,13 @@ class Flow:
         for item, trail in self.solve(unit, self.object(site)).items():
             add(before, item, trail)
         texts = [e[1][1] for e in before if e[1][0] == "const" and not e[0]]
+        known = any(e[1][0] == "name" and not e[0] for e in before)
         for item, trail in before.items():
             at, base, path, exact, lead, clean = item
             if base[0] not in ("input", "param"):
                 continue
+            if at and known and last not in READS:
+                continue  # request.POST is input, request.get_full_path() is not
             clean -= {FIELDS}
             keeps = exact and last in READS
             place = at[1:] if keeps else ()
