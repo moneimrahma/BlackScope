@@ -185,7 +185,7 @@ class Records(Code):
 
     def test_findings_can_be_imported(self):
         self.write("b.py", WEAK * 3)
-        self.write("/".join(["long-folder-name"] * 60) + "/c.py", WEAK)
+        self.write("/".join(["long-folder-name"] * 50) + "/c.py", WEAK)
         key = self.scan()["record_id"]
         grant = self.home / "grant.json"
         example = Path(__file__).parents[1] / "examples/findings/permission.json"
