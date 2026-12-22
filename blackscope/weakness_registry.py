@@ -5,8 +5,11 @@ from . import (
     weakness_code,
     weakness_flow,
     weakness_go,
+    weakness_java,
+    weakness_java_settings,
     weakness_names,
     weakness_settings,
+    weakness_unsafe,
 )
 from .crypto_analysis import MAX_SOURCE
 
@@ -15,8 +18,11 @@ DETECTORS = (
     weakness_names,
     weakness_flow,
     weakness_go,
+    weakness_java,
+    weakness_java_settings,
     weakness_settings,
     dependency_check,
+    weakness_unsafe,
 )
 # The module whose routes(project) lists the Routes. It is a detector as well.
 ROUTES = None
