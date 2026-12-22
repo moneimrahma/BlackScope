@@ -1542,6 +1542,63 @@ class Hostile(unittest.TestCase):
                 self.assertIn("MD5", [entry[1] for entry in found])
                 self.assertIsNone(problem)
 
+    def test_a_function_can_replace_a_name_outside_itself(self):
+        head = "import hashlib\nK = 'sha256'\ndef conf(k):\n global K\n K = k\n"
+        for name, code, expected in (
+            ("module", f"{head}conf('md5')\nhashlib.new(K)", ["MD5", "SHA-2"]),
+            ("never called", f"{head}hashlib.new(K)", ["SHA-2"]),
+            (
+                "set again",
+                f"{head}conf('md5')\nK = 'sha3_256'\nhashlib.new(K)",
+                ["SHA-3"],
+            ),
+            (
+                "read in a function",
+                f"{head}def use(): hashlib.new(K)\nconf('md5')\nuse()",
+                ["MD5", "SHA-2"],
+            ),
+            (
+                "called in a function",
+                f"{head}def f():\n conf('md5')\n hashlib.new(K)\nf()",
+                ["MD5", "SHA-2"],
+            ),
+            (
+                "through another function",
+                f"{head}def two(k): conf(k)\ntwo('md5')\nhashlib.new(K)",
+                ["MD5", "SHA-2"],
+            ),
+            (
+                "a local name is another one",
+                f"{head}def f():\n K = 'sha3_256'\n conf('md5')\n hashlib.new(K)\nf()",
+                ["SHA-3"],
+            ),
+            (
+                "fixed text",
+                "import hashlib\nK = 'sha256'\ndef weak():\n global K\n K = 'md5'\nweak()\nhashlib.new(K)",
+                ["MD5", "SHA-2"],
+            ),
+            (
+                "no value before",
+                "import hashlib\ndef conf(k):\n global K\n K = k\nconf('md5')\nhashlib.new(K)",
+                ["MD5"],
+            ),
+            (
+                "nonlocal",
+                "import hashlib\ndef f():\n K = 'sha256'\n def conf(k):\n  nonlocal K\n  K = k\n conf('md5')\n hashlib.new(K)\nf()",
+                ["MD5", "SHA-2"],
+            ),
+            (
+                "constructor",
+                "import hashlib\nK = 'sha256'\nclass C:\n def __init__(self, k):\n  global K\n  K = k\nC('md5')\nhashlib.new(K)",
+                ["MD5", "SHA-2"],
+            ),
+        ):
+            with self.subTest(name=name):
+                _, entries, _, problem = scan(code)
+                names = {entry["algorithm"] for entry in entries}
+                self.assertEqual(sorted(names), expected)
+                self.assertIsNone(problem)
+
     def test_an_argument_keeps_every_caller_after_a_branch(self):
         code = "import hashlib\ndef f(k):\n if a: k = 'sha256'\n hashlib.new(k)\n"
         found, _, _, problem = scan(code + "f('md5')\n" * 300)

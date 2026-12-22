@@ -44,6 +44,7 @@ ANY_OBJECT = (
 )
 # Kinds of facts, see Flow.facts.
 LOOSE, MADE, DOES, GOT, SEEN = "loose", "made", "does", "got", "seen"
+SETS = "sets"
 
 
 @dataclass(slots=True, eq=False)
@@ -147,6 +148,13 @@ class Assign(Node):
     declares: bool = False
     # Only a type is written here, so what the name already holds stays.
     keeps: bool = False
+
+
+@dataclass(slots=True, eq=False)
+class Outward(Node):
+    """This function sets these names outside itself, as after global in Python."""
+
+    names: list = field(default_factory=list)
 
 
 @dataclass(slots=True, eq=False)
@@ -691,6 +699,7 @@ class Flow:
             Assign: self._assign,
             Import: self._import,
             Block: self._block,
+            Outward: self._outward,
             Branch: self._branch,
             Try: self._try,
             Exit: self._exit,
@@ -836,6 +845,8 @@ class Flow:
         """Begin with the module or a function. Scopes from base on are its own."""
         self.scopes, self.base, self.type = scopes, len(scopes) - 1, owner
         self.changes, self.loops, self.outer = [], [], {}
+        # Names that this function sets outside itself although assigning is local.
+        self.outward = set()
         self.returns, self.ended, self.branch = [], False, 0
         # through: what was written to a field of one of several objects, by the value
         # that stands for them. names: these values, by the name of the field.
@@ -961,6 +972,10 @@ class Flow:
             if self.changes:
                 self.steps += len(change.seen) // 8
                 self.changes[-1][key].seen.update(change.seen)
+
+    def _outward(self, node):
+        if self.current is not None:
+            self.outward.update(node.names)
 
     def _block(self, node):
         if node.scoped:
@@ -1704,6 +1719,7 @@ class Flow:
             return named
         self._seen_by(local)
         passed = self._given(local, args, named, node)
+        self._replace(local, node, passed)
         if not self.apart:
             return {}
         names = {
@@ -1776,7 +1792,38 @@ class Flow:
             return value
         self._changed()
         self._affect(local, node, passed)
+        self._replace(local, node, passed)
         return self._results(local.result, local, node, passed)
+
+    def _replace(self, local, node, passed):
+        """Add what a call of this function stores in names outside it."""
+        key = SETS, local
+        names = {**self.known.get(key, {}), **self.facts.get(key, {})}
+        if not names:
+            return
+        inside = {id(scope): depth for depth, scope in enumerate(self.scopes)}
+        for name in names:
+            self.steps += len(local.scope[0])
+            scope = next(
+                (
+                    scope
+                    for scope in reversed(local.scope[0])
+                    if name in scope and id(scope) in inside
+                ),
+                None,
+            )
+            value = self._here_only(self._fact(key, name), local, node, passed)
+            value = self._results(value, local, node, passed)
+            if scope is None or value is None:
+                continue
+            if inside[id(scope)] >= self.base:
+                self._put(scope, name, joined([scope[name], value]))
+                continue
+            self._learn((SETS, self.current), name, value)
+            scope[name] = joined([scope[name], value])
+            own = self.scopes[self.base]
+            if name in own and name in self.outer:
+                self._put(own, name, joined([own[name], value]))
 
     def _short(self, local, passed):
         """Follow a function that only gets a field with the object it is for."""
@@ -2043,7 +2090,9 @@ class Flow:
             if kind is not None:
                 self._member(self._self() if kind is self.type else kind, name, value)
                 return
-        if self.rules.assigns_outward and not declares:
+        if (self.rules.assigns_outward or name in self.outward) and not declares:
+            if name in self.outward and not any(name in s for s in self.scopes):
+                self.scopes[0][name] = None
             for depth in range(len(self.scopes) - 1, -1, -1):
                 if name in self.scopes[depth]:
                     scope = self.scopes[depth]
@@ -2054,6 +2103,8 @@ class Flow:
             if name in self.outer and scope is self.scopes[self.base]:
                 outer = self.outer[name]
                 outer[name] = merged(value, outer.get(name))
+                if self.current is not None and value is not None:
+                    self._learn((SETS, self.current), name, value)
         elif top is self.scopes[self.base]:
             self.outer.pop(name, None)
         self._put(scope, name, value)

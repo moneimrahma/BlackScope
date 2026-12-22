@@ -29,6 +29,7 @@ from .crypto_flow import (
     Many,
     Name,
     Other,
+    Outward,
     Ref,
     Return,
     Rows,
@@ -255,6 +256,11 @@ class Reader:
             elif isinstance(node, (ast.Name, ast.Attribute)):
                 names.append(self.read(node))
         return Typed(type=Either(items=names), value=value) if names else value
+
+    def _Global(self, node):
+        return Outward(names=node.names)
+
+    _Nonlocal = _Global
 
     def _Compare(self, node):
         return Other(items=self.many([node.left, *node.comparators]), quiet=True)
