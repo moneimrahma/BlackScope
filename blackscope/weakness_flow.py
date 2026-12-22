@@ -92,8 +92,18 @@ def wants(path, head):
     return False  # weakness_registry gives it every file of a known language
 
 
+# Test code has no visitors, unless it has a server of its own.
+SERVES = re.compile(
+    rb"@(?!mock|pytest)[\w.]+\.(?:route|get|post|put|patch|delete|websocket|api_route)\(|"
+    rb"def \w+\((?:self, )?request\b|"
+    rb"\b(?:app|router|server|fastify)\.(?:get|post|put|patch|delete|all|use|route)\(|"
+    rb"\((?:req|request)(?:: \w+)?[,)]|@(?:Get|Post|Put|Patch|Delete)\(|"
+    rb"export (?:async )?function (?:GET|POST|PUT|PATCH|DELETE)\b"
+)
+
+
 def read(file):
-    if file.language not in rules():
+    if file.language not in rules() or file.test and not SERVES.search(file.content):
         return None
     if file.language in weakness_code.LINK:
         return file.code()

@@ -178,23 +178,25 @@ def scan(directory, *, private=None, left_out=None, progress=lambda text: None):
     if left_out:
         walk.add(left_out)
     facts, paths, unread = {}, [], {}
-    for count, (path, detectors, content) in enumerate(walk.files(), 1):
-        stopping.check()
-        some, problem = examine(path, detectors, content)
-        for name, value in some.items():
-            facts.setdefault(name, {})[path] = value
-        if problem and not some:
-            walk.skip(path, problem)
-        elif problem:
-            walk.partial(path, problem)
-        else:
-            walk.found += 1
-            walk.examined += 1
-        if problem:
-            unread[path] = problem
-        paths.append(path)
-        if count % 500 == 0:
-            progress(f"Read {count} files to look for weaknesses")
+    with crypto_registry.keeping() as kept:
+        for count, (path, detectors, content) in enumerate(walk.files(), 1):
+            stopping.check()
+            some, problem = examine(path, detectors, content)
+            for name, value in some.items():
+                facts.setdefault(name, {})[path] = value
+            if problem and not some:
+                walk.skip(path, problem)
+            elif problem:
+                walk.partial(path, problem)
+            else:
+                walk.found += 1
+                walk.examined += 1
+            if problem:
+                unread[path] = problem
+            paths.append(path)
+            if count % 500 == 0:
+                progress(f"Read {count} files to look for weaknesses")
+            kept()
     unread.update((e["path"], e["reason"]) for e in walk.entries)
     project = Project(facts, paths, unread)
     found, failed = judge(project)

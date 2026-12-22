@@ -105,6 +105,25 @@ def slash():
     return redirect(target)  # problem
 
 
+def known(name):
+    if name.upper() not in names():
+        raise ValueError("No")
+
+    def ask(host):
+        return requests.get(f"https://{host}/" + name.lower())  # fine
+
+    return [ask(f"{name}.shop.example")]
+
+
+def names():
+    return [one for one in os.environ if one.startswith("SHOP")]
+
+
+@app.get("/known")
+def of_known():
+    return known(request.args["name"])
+
+
 @app.get("/pattern")
 def pattern():
     target = request.args["next"]

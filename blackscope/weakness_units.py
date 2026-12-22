@@ -129,7 +129,8 @@ PAGE = frozenset(("window", "document", "location", "globalThis"))
 PLACES = HOSTED | {"path-traversal"}
 # What only writes the same thing in another way.
 SAME = frozenset(
-    "lower strip casefold rstrip toLowerCase trim as_posix resolve absolute".split()
+    "lower upper strip casefold rstrip toLowerCase toUpperCase trim as_posix resolve "
+    "absolute".split()
 )
 WRAPS = frozenset("str Path PurePath realpath abspath normpath String".split())
 # Behind the name of a parameter: what the caller gave, before url = url.strip().
@@ -172,8 +173,9 @@ def tidy(unit, same):
 
     for site in unit.sites:
         site.func = ordered(site.func)
-        site.args = [(ordered(value), spread) for value, spread in site.args]
-        site.named = {name: ordered(value) for name, value in site.named.items()}
+        site.args = tuple((ordered(value), spread) for value, spread in site.args)
+        named = {name: ordered(value) for name, value in site.named.items()}
+        site.named = named or same.setdefault("nothing", named)
         site.before = None if site.before is None else ordered(site.before)
     unit.returns = ordered(unit.returns)
     unit.effects = [(ordered(t), path, ordered(v)) for t, path, v in unit.effects]
@@ -183,6 +185,9 @@ def tidy(unit, same):
             table[name] = ordered(value)
     for number, values in unit.marks.items():
         unit.marks[number] = [ordered(value) for value in values]
+    for name in ("defaults", "types", "vars", "holds", "done", "lines", "marks"):
+        if not getattr(unit, name):
+            setattr(unit, name, same.setdefault("nothing", {}))
 
 
 def known(value):
@@ -339,7 +344,7 @@ class Site:
     line: int
     column: int
     func: frozenset
-    args: list
+    args: list | tuple
     named: dict
     aims: tuple = ()
     kind: str = "call"  # or "set" for a property, and "tag" for a template
