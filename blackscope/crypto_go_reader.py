@@ -359,6 +359,7 @@ class Reader:
             else:
                 self.broken = True
                 nodes += self.statements(once=True)
+                self.i += self.kind in ("case", "default")
         for shape, place, values, node in self.unnamed:
             names = self.layouts.get(shape.name, ())
             if len(names) == len(values):
