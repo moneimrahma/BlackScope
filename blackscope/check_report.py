@@ -45,6 +45,12 @@ PARTS = {
     "secrets": "secrets in the code",
     "settings": "settings of containers, workflows and databases",
 }
+# Lists of packages that say too little, or that nothing can be compared with.
+PACKAGES = {
+    "no-lock-file": "nothing says which exact versions are used",
+    "unsupported-lock-file": "the exact versions are in a form that cannot be read",
+    "no-advisory-data": "no advisories are kept here, see blackscope advisories",
+}
 # How much the terminal shows. The report has everything.
 FULL, SHORT, QUESTIONS, REASONS, STEPS = 3, 7, 4, 5, 4
 WIDTH = 88
@@ -340,8 +346,11 @@ def unread(report):
         yield f"{many(summary['not_kept'], 'result')} above the limit, not kept"
     for name, count in summary["cryptography_only"].items():
         yield f"{many(count, LANGUAGES[name] + ' file')} read for cryptography only"
-    for name in sorted(part, key=lambda n: (-part[n], n)):
-        yield f"{many(part[name], 'file')} read only in part: {REASON_TEXT[name]}"
+    for name in sorted(part, key=lambda n: (n not in PACKAGES, -part[n], n)):
+        if name in PACKAGES:
+            yield f"Packages not checked for known weaknesses in {many(part[name], 'file')}: {PACKAGES[name]}"
+        else:
+            yield f"{many(part[name], 'file')} read only in part: {REASON_TEXT[name]}"
     for name in sorted(counts, key=lambda n: (-counts[n], n)):
         if name not in ON_PURPOSE:
             yield f"{many(counts[name], 'file')} not read: {REASON_TEXT[name]}"

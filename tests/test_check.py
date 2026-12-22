@@ -258,6 +258,19 @@ class Reading(Checked):
         self.assertIn("read only in part", text)
         self.assertIn("Not all code and settings were read", text)
 
+    def test_packages_that_were_not_checked_never_look_safe(self):
+        def connect(project):
+            project.partial("a.fictional", "no-lock-file")
+            return []
+
+        self.write("a.fictional", "nothing\n")
+        self.detect(Lines(connect=connect))
+        report = self.scan()
+        self.assertFalse(report["complete"])
+        text = self.show(report)
+        self.assertIn("Packages not checked for known weaknesses in 1 file", text)
+        self.assertIn("nothing says which exact versions are used", text)
+
 
 class Guide(Checked):
     def test_every_file_option_and_field_of_the_guide_is_real(self):
