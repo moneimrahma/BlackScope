@@ -753,6 +753,8 @@ class Flow(weakness_flow.Flow):
         if not self.passing:
             given = [{i: t for i, t in v.items() if i[1][0] == "unit"} for v in given]
         front = UNKNOWN if last in INSIDE else ""
+        if last in ("replace", "replaceAll", "replaceFirst") and len(given) == 2:
+            front = self.ahead(before, given[0])
         for value in given:
             for item, trail in value.items():
                 at, base, path, _, lead, clean = item
@@ -761,6 +763,18 @@ class Flow(weakness_flow.Flow):
                     new = place, base, path, False, front + lead, clean | labels
                     add(result, new, trail)
         self.callbacks(unit, site, before, given, result)
+
+    @staticmethod
+    def ahead(text, wanted):
+        """What stands before the place that a text puts something else into."""
+        whole, part = (
+            [i[1][1] for i in value if i[1][0] == "const" and not i[0]]
+            for value in (text, wanted)
+        )
+        fixed = all(i[1][0] in ("const", "name") for i in text)
+        if fixed and len(whole) == len(part) == 1 and str(part[0]) in str(whole[0]):
+            return str(whole[0]).partition(str(part[0]))[0][: weakness_units.MAX_LEAD]
+        return UNKNOWN
 
     @staticmethod
     def is_field(item):

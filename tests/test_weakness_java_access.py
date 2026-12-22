@@ -122,6 +122,12 @@ class JavaAccess(unittest.TestCase):
             chain = CHAIN.replace("RULE", rule.replace("ADDRESS", address))
             self.notes(self.DELETE, *expected, chain=chain)
 
+    def test_the_folder_itself(self):
+        rule = '.regexMatchers("/notes/.*").permitAll().anyRequest().authenticated()'
+        body = "  @DeleteMapping void delete(@RequestParam Long id) {\n    notes.deleteById(id); }"
+        chain = CHAIN.replace("RULE", rule)
+        self.notes(body, ("missing-owner-check", 6, "found"), chain=chain)
+
     def test_roles(self):
         self.notes(self.DELETE, front="/admin/notes")
         self.notes("  @PreAuthorize(\"hasRole('ADMIN')\")\n" + self.DELETE)

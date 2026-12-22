@@ -190,7 +190,9 @@ def _simple(pattern):
     """A regular expression as an address with **, if it is that simple."""
     if pattern is None or not re.fullmatch(r"\^?(?:[\w/-]|\\[./-]|\.\*)*\$?", pattern):
         return None
-    return pattern.strip("^$").replace(".*", "**").replace("\\", "")
+    pattern = pattern.strip("^$").replace(".*", "**").replace("\\", "")
+    # An address that ends with /** also means the folder itself.
+    return pattern + "*" if pattern.endswith("/**") else pattern
 
 
 def _chain(method, values, found, ignoring):

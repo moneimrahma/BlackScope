@@ -893,6 +893,9 @@ class Body(weakness_units.Body):
         full = self.package(func)
         before = NOTHING if full else self.value(func.base)
         value = frozenset((entry(("name", full)),)) if full else read(before, func.name)
+        if not full and self.is_text(func.base):
+            # Also if nothing else is known of the text, what goes into it stays in it.
+            value |= {entry(("name", "java.lang.String()"), (func.name,))}
         args = [(self.value(item), False) for item in node.args]
         if func.name in EACH and len(node.args) == 1:
             self.each(func.base, self.sites.get(id(node.args[0])))

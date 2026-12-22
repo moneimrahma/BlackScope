@@ -248,6 +248,15 @@ return null;"""
         self.route("response.sendRedirect(q);", ("open-redirect", 1))
         self.route('response.sendRedirect("/user/" + q);')
 
+    def test_a_place_in_an_address_that_is_filled(self):
+        for text, *expected in (
+            ('"http://HOST/a".replace("HOST", q)', ("ssrf", 1)),
+            ('"http://shop.example/HOST".replace("HOST", q)',),
+            ('Settings.address().replace("{id}", q)',),
+        ):
+            with self.subTest(text):
+                self.route(f"return new URL({text}).openStream();", *expected)
+
     def test_answers(self):
         head = "import org.springframework.web.bind.annotation.*;\n"
         method = (
