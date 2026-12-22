@@ -24,9 +24,9 @@ EXAMPLE_REPORTS = Path("examples/reports")
 EXAMPLE_DIGESTS = {
     "configuration-review.json": "a6536d881a7f36e14d9b14fe8f7cc218409df273c8603bf81df7878455bacb14",
     "configuration-review.md": "90ad753957c8c8d8bcc13d96c3e1e968f752553a84c10d8052df69a3bc83e577",
-    "findings.json": "ff495efa26355f3a75b9d0644c5500060d6af64f2bb08b20f764545bdb265cb6",
-    "findings.md": "685ddbb77b69ed705739544d3561662cc23ccc636981c4ebf89bbed983eab97b",
-    "findings.sarif": "6f05ab6977da18b773a7f57f273177ec34ebea895c3e694a3ef637a70ee29be1",
+    "findings.json": "30bf479b04f362dfd957e162316292a7b901b7498256aa92253b447dd3ec181a",
+    "findings.md": "ca83d183d12ebe690e9a3f38efbd36b354b8c871440522c192d02a34a721e4d9",
+    "findings.sarif": "0f7e8cd9a58620056367fce1c64eb4edeab1f9bdac805fd832e66dd7fd67e412",
 }
 PRIVATE_FIELDS = (
     {"owner", "reference", "assets", "activities"},
