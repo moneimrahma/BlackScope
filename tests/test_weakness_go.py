@@ -1170,6 +1170,50 @@ class Doubts(Go):
             ("path-traversal", "check", "os.Remove"),
             imports="os strings",
         )
+        self.handler(
+            """
+            name := strings.Map(unicode.ToLower, r.FormValue("name"))
+            os.Remove("/srv/files/" + name)
+            """,
+            ("path-traversal", "found", "os.Remove"),
+            imports="os strings unicode",
+        )
+        self.handler(
+            """
+            if r.URL.Path != "/app.js" && r.URL.Path != "/app.css" {
+                r.URL.Path = "/index.html"
+            }
+            os.Remove(filepath.Join("/srv/files", r.URL.Path))
+            """,
+            ("path-traversal", "check", "os.Remove"),
+            imports="os path/filepath",
+        )
+        self.handler(
+            """
+            page := r.FormValue("page")
+            if page != "a.html" && page != "b.html" {
+                page = "a.html"
+            }
+            os.Remove(filepath.Join("/srv/files", page))
+            """,
+            imports="os path/filepath",
+        )
+        self.handler(
+            'http.Redirect(w, r, path.Join("/", r.FormValue("next")), 302)',
+            imports="path",
+        )
+        for text, *found in (
+            ("here.String()",),
+            ('here.Query().Get("q")', ("xss", "found", "w.Write")),
+        ):
+            self.handler(
+                """
+                here := *r.URL
+                w.Header().Set("Content-Type", "text/html")
+                w.Write([]byte("<a href='" + TEXT + "'>again</a>"))
+                """.replace("TEXT", text),
+                *found,
+            )
         for name, certainty in (("next", "found"), ("redirect_uri", "check")):
             self.handler(
                 f'http.Redirect(w, r, r.FormValue("{name}"), 302)',
@@ -1461,6 +1505,12 @@ class Settings(Go):
             self.check(
                 {path: client(rows)}, ("unsafe-transport", certainty, path, skip)
             )
+        read = client([skip]).replace(
+            "\treturn &kept",
+            "\tanswer, _ := kept.Get(place)\n\tseen = answer.TLS.PeerCertificates\n\treturn &kept",
+        )
+        self.check({path: read}, ("unsafe-transport", "check", path, skip))
+        self.check({"cmd/e2e-shop/main.go": client([skip])})
 
     def test_random_numbers(self):
         files = {
@@ -1691,6 +1741,32 @@ class Access(Go):
         open_ = ("missing-sign-in-check", "check", "main.go", "mux.HandleFunc")
         self.check({"main.go": text.replace("WRAPPED", "mux")}, open_)
         self.check({"main.go": text.replace("WRAPPED", "requireKey(mux)")})
+        kept = "var kept http.Handler = mux\n\tkept = requireKey(kept)\n\t"
+        lines = 'http.ListenAndServe(":8080", kept)'
+        self.check(
+            {
+                "main.go": text.replace(
+                    'http.ListenAndServe(":8080", WRAPPED)', kept + lines
+                )
+            }
+        )
+        # A check around another server says nothing about this one.
+        other = 'staff := http.NewServeMux()\n\tgo http.ListenAndServe(":81", requireKey(staff))\n\t'
+        self.check(
+            {
+                "main.go": text.replace(
+                    "http.Listen", other + "http.Listen", 1
+                ).replace("WRAPPED", "mux")
+            },
+            open_,
+        )
+        default = text.replace("mux := http.NewServeMux()", "").replace(
+            "mux.H", "http.H"
+        )
+        add = ("missing-sign-in-check", "check", "main.go", "http.HandleFunc")
+        self.check({"main.go": default.replace("WRAPPED", "nil")}, add)
+        wrapped = default.replace("WRAPPED", "requireKey(http.DefaultServeMux)")
+        self.check({"main.go": wrapped})
 
     def test_a_token_that_is_only_read(self):
         text = """

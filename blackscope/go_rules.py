@@ -435,7 +435,9 @@ NOT_INPUT = Clean()
 ENCODED = Clean(frozenset(("path-traversal", "xss", "open-redirect", "ssrf")))
 TIDY = Clean(frozenset(("without dots",)))
 CLEANERS = {
-    **dict.fromkeys(("path.Clean", "path.Join", "path/filepath.Clean"), TIDY),
+    **dict.fromkeys(("path.Clean", "path/filepath.Clean"), TIDY),
+    # What comes out of it never starts with two slashes.
+    "path.Join": Clean(frozenset(("without dots", "open-redirect"))),
     **dict.fromkeys(("path/filepath.Join", "path/filepath.Abs"), TIDY),
     "path/filepath.EvalSymlinks": TIDY,
     "builtin.number": NOT_INPUT,
@@ -447,13 +449,15 @@ CLEANERS = {
     "path/filepath.Ext": ANY_PATH,
     "path.Clean>rooted": ANY_PATH,
     "path/filepath.Clean>rooted": ANY_PATH,
-    "path.Join>rooted": ANY_PATH,
+    "path.Join>rooted": Clean(frozenset(("path-traversal", "open-redirect"))),
     "path/filepath.Join>rooted": ANY_PATH,
     "path/filepath.Localize": ANY_PATH,
     "github.com/cyphar/filepath-securejoin.SecureJoin": ANY_PATH,
     "mime/multipart.FileHeader.Filename": ANY_PATH,
     "mime/multipart.Part.FileName": ANY_PATH,
     "html.EscapeString": NO_MARKUP,
+    # The path is encoded again, and browsers encode the rest before they send it.
+    "net/url.URL.String": NO_MARKUP,
     "html/template.HTMLEscapeString": NO_MARKUP,
     "html/template.HTMLEscaper": NO_MARKUP,
     "html/template.JSEscapeString": NO_MARKUP,

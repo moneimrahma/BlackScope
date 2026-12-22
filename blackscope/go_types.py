@@ -40,7 +40,7 @@ SYSTEMS = re.compile(
     r"dragonfly|illumos|arm|arm64|386)\.go"
 )
 TEST_FILES = re.compile(
-    r"(?i)(?:^|/)(?:tests?|testdata|testutils?|e2e|mocks?|testing)/|_testing\.go$"
+    r"(?i)(?:^|/)(?:tests?|testdata|testutils?|e2e[\w-]*|mocks?|testing)/|_testing\.go$"
 )
 TESTS = frozenset(("testing", "net/http/httptest"))
 MODULE = re.compile(r"(?m)^[ \t]*module[ \t]+\"?([^\s\"]{1,300})")

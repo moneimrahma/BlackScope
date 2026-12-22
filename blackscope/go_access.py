@@ -9,7 +9,7 @@ result is one Facts for each route. access judges them, the same way for every l
 import re
 from dataclasses import dataclass, field, replace
 
-from . import go_routes
+from . import go_doubts, go_routes
 from . import go_syntax as go
 from .access import (
     CHECK,
@@ -1145,8 +1145,8 @@ def worth(world, every, results):
     """Leave out questions that the names around them answer: about owners for routes of
     administrators, lists that name no record, and functions such as loadOwnedOrder, and
     about a sign-in where the route is added together with something like LoginRequired or
-    the whole server is wrapped. Of many, the first few stand for the others."""
-    routes, functions, behind = {}, {}, wrapped(world)
+    its whole server is wrapped. Of many, the first few stand for the others."""
+    routes, functions, guarded = {}, {}, wrapped(world)
     for one in every:
         routes.setdefault(one.facts.place, one)
     for function in world.functions:
@@ -1171,7 +1171,7 @@ def worth(world, every, results):
         if result.rule == SIGN_IN:
             place = one.facts.place
             if one.facts.framework != "net/http" or not (
-                behind or beside(functions.get(place.path, ()), place.line)
+                beside(functions.get(place.path, ()), place.line, guarded)
             ):
                 asked[SIGN_IN].append(result)
             continue
@@ -1196,12 +1196,15 @@ def worth(world, every, results):
     return kept
 
 
-def beside(functions, line):
-    """Whether the call that adds a route also names a check, such as LoginRequired."""
+def beside(functions, line, guarded):
+    """Whether the call that adds a route also names a check, such as LoginRequired, or
+    adds it to a server with a check around it."""
     for function in functions:
         for call in go_routes.walk(function.node.body or ()):
             if not isinstance(call, go.Call) or call.line != line:
                 continue
+            if servers(function, getattr(call.func, "base", None)) & guarded:
+                return True
             waiting, said = [*call.args], []
             while waiting:
                 node = waiting.pop()
@@ -1217,34 +1220,50 @@ def beside(functions, line):
     return False
 
 
-SERVER = "named", "net/http.ServeMux"
+SERVERS = ("named", "net/http.ServeMux"), ("named", "net/http.Handler")
 
 
 def wrapped(world):
-    """Whether a check is put around a whole server, as in auth(settings, mux)."""
+    """The servers that a check is put around as a whole, as in auth(settings, mux)."""
+    found = set()
     for function in world.functions:
-        nodes = [*go_routes.walk(function.node.body or ())]
-        served = any(
-            (strip(node.type) or ())[:2] == SERVER
-            for node in nodes
-            if isinstance(node, (go.Ident, go.Select)) and isinstance(node.type, tuple)
-        )
-        for call in nodes if served else ():
+        for call in go_routes.walk(function.node.body or ()):
             if isinstance(call, go.Call) and GUARDS.search(
                 getattr(call.func, "name", "") or ""
             ):
                 for arg in call.args:
-                    kind = (strip(arg.type) or ())[:2]
-                    if isinstance(arg, (go.Ident, go.Select)) and kind in (
-                        SERVER,
-                        ("named", "net/http.Handler"),
-                    ):
-                        return True
-    return False
+                    known = getattr(arg, "name", "") == "DefaultServeMux"
+                    if known or (strip(arg.type) or ())[:2] in SERVERS:
+                        found |= servers(function, arg)
+    return found
+
+
+def servers(function, node):
+    """Names for the servers that an expression can stand for: a field, a variable of the
+    package, or a variable of this function and what was put into it."""
+    found, waiting = set(), [node]
+    while waiting:
+        node = waiting.pop()
+        if isinstance(node, go.Select):
+            found.add((node.name, (strip(node.base.type) or ())[:2]))
+        elif isinstance(node, go.Ident) and not isinstance(node.aim, int):
+            key = node.name, function.package
+            if node.name == "http":  # http.HandleFunc adds to the server of the library
+                key = "DefaultServeMux", ("package", "net/http")
+            found.add(key)
+        elif isinstance(node, go.Ident) and (id(function), node.aim) not in found:
+            found.add((id(function), node.aim))
+            for one in go_routes.walk(function.node.body or ()):
+                if isinstance(one, (go.Assign, go.Declare)):
+                    aims = go_doubts.targets(one, True)
+                    if node.aim in aims and len(aims) == len(one.values):
+                        waiting.append(one.values[aims.index(node.aim)])
+    return found
 
 
 GUARDS = re.compile(
-    r"(?i)auth(?!or(?!i[sz]))|log(?:ged)?_?in_?(?:required|only)|require|protect|signed_?in|"
+    r"(?i)auth(?!or(?!i[sz]))|log(?:ged)?_?in_?(?:required|only)|protect|signed_?in|"
+    r"require_?(?:log|sign|session|user|admin|owner|member|role|perm|key|token|access|api)|"
     r"admin_?(?:only|required)|session_?(?:check|required)"
 )
 

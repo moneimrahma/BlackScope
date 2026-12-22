@@ -62,6 +62,9 @@ class Doubts:
         if self.before(way[0][1], steps[0].line):
             return EARLY
         for node in walk(way[0][1].node.body or ()):
+            if isinstance(node, go.Assign) and node.line < steps[0].line:
+                if any(getattr(one, "name", "") == "Path" for one in node.targets):
+                    return TESTED  # the address is replaced before it is read
             if node.line == steps[0].line:
                 said = getattr(node, "value", None) or getattr(node, "name", None)
                 if isinstance(said, str) and CLIENTS.search(said):
@@ -360,6 +363,11 @@ class Look:
         if any(
             isinstance(node, go.Call)
             and node.aim in (("strings.Map",), ("bytes.Map",))
+            and not (
+                getattr(node.args[0], "name", "").startswith("To")
+                if node.args
+                else True
+            )
             and (
                 within(node, self.start, self.ends)
                 or any(map(self.mentions, node.args))

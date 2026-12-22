@@ -148,7 +148,7 @@ SHOWN = re.compile(
     r"(?:[/_.-]|$)"
 )
 TIMES = re.compile(r"time\.")
-LOOKS = frozenset(("VerifyConnection", "VerifyPeerCertificate", "PeerCertificates"))
+LOOKS = frozenset(("VerifyConnection", "VerifyPeerCertificate"))
 MADE = "A predictable random number is made here"
 USED = "It becomes a secret value here"
 RANDOM_WHAT = "A secret value is made from math/rand, whose numbers can be worked out"
@@ -527,8 +527,10 @@ class Places:
             names |= {one for one in getattr(node, "names", ()) if isinstance(one, str)}
         names -= {"InsecureSkipVerify", "InsecureIgnoreHostKey"}
         # Kept beside the functions it is one of several, and with certificates of its
-        # own it is often for a server, which does not use this setting.
-        asked = asked or getattr(place, "node", None) is None or "Certificates" in names
+        # own it is often for a server, which does not use this setting. The function may
+        # also look at the certificate that came.
+        asked = asked or getattr(place, "node", None) is None
+        asked = asked or bool(names & {"Certificates", "PeerCertificates"})
         asked = asked or any(isinstance(n, str) and SWITCHES.search(n) for n in names)
         ssh = "ssh" in api
         what = (
