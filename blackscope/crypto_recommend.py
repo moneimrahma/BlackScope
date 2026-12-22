@@ -556,7 +556,7 @@ RULES = {
         ("nist-fips-203", "rfc-10042", "openssh-pq", "openssh-notes"),
         {
             "openssh": (
-                "Remove a fixed KexAlgorithms line to use the default, or put mlkem768x25519-sha256 first in it.",
+                "Remove a fixed KexAlgorithms line to use the default, or add mlkem768x25519-sha256 to it. Put it first on the client, because the order of the client decides.",
                 ("openssh-pq", "openssh-config"),
             ),
         },
@@ -941,7 +941,7 @@ RULES = {
         ("nist-fips-203", "rfc-10042", "openssh-pq"),
         {
             "openssh": (
-                "Remove a fixed KexAlgorithms line to use the default, or put mlkem768x25519-sha256 first in it.",
+                "Remove a fixed KexAlgorithms line to use the default, or add mlkem768x25519-sha256 to it. Put it first on the client, because the order of the client decides.",
                 ("openssh-pq", "openssh-config"),
             ),
         },
