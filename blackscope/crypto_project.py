@@ -113,7 +113,7 @@ class Project:
         self.nodes, self.held = OrderedDict(), 0
         self.around = {file.number: self._around(file) for file in files}
         self.importers = self._importers()
-        self.index = self._index()
+        self.index, self.writers = self._index(), self._writers()
         self.takers = self._takers()
 
     # Files
@@ -346,6 +346,23 @@ class Project:
         return found
 
 
+    def _writers(self):
+        """The parts that set a name from outside, by that name."""
+        wanted = {
+            name
+            for file in self.files
+            for part in file.outline.parts
+            for name in (*part.names, *part.fields)
+        }
+        found = defaultdict(list)
+        for file in self.files:
+            for index, part in enumerate(file.outline.parts):
+                for number, item in ((None, part), *enumerate(part.members)):
+                    for name in wanted.intersection(item.writes):
+                        found[name].append((file.number, index, number))
+        return found
+
+
 class Packages(Project):
     """Files of Java. All classes of a package see each other."""
 
@@ -541,7 +558,17 @@ class Group:
                     self.include((number, index, place), depth + 1)
                 else:
                     self.unused[name].append((number, index, place))
+            self.writers(self.project.files[number], whole, depth)
         self.open(item, depth)
+
+    def writers(self, file, part, depth):
+        """Add what sets a variable or a field of a class from somewhere else."""
+        for name in (*part.names, *part.fields):
+            for place in self.project.writers.get(name, ())[:MAX_CALLERS]:
+                kind = None if name in part.names else part.names
+                if self.project.knows(place[0], file) and place not in self.seen:
+                    if kind is None or any(k in self.part(place).words for k in kind):
+                        self.include(place, depth + 1)
 
     def named(self, name, number):
         """Whether a part names this method of a file, as far as names can show it."""
@@ -589,19 +616,18 @@ class Group:
                     self.want(found[0], word, part, depth + 1)
 
     def load(self, file, index, module, inner, part, depth):
-        found = self.project.loaded(file, module, inner)
-        if found is None:
-            return
         if index is not None:
             self.include((file.number, index, None), depth)
-        self.want(*found, part, depth + 1)
+        found = self.project.loaded(file, module, inner)
+        if found:
+            self.want(*found, part, depth + 1)
 
     def want(self, file, name, part, depth, hops=0):
         """Add what a name of a file stands for. No name stands for the module."""
         if hops > MAX_HOPS:
             return
         if self.project.go:
-            self.packaged(file, (name,) if name else part.words, depth)
+            self.shared(file, (name,) if name else part.words, depth)
             return
         if not name:
             if file.whole:
@@ -658,7 +684,7 @@ class Group:
         if inner:
             self.want(inner, "", part, depth, hops + 1)
 
-    def packaged(self, file, names, depth):
+    def shared(self, file, names, depth):
         """Names of a package of Go. The methods of a type count if they are named."""
         package = file.outline.package
         for name in names:
@@ -729,7 +755,7 @@ class Group:
         """Yield the statements of each file. It comes after those that it imports."""
         if self.passes is not flow.module:
             self.passes = flow.module  # a new one if the flow starts again
-            self.tops, self.values_, self.whole_ = {}, {}, {}
+            self.tops, self.values_, self.whole_, self.last = {}, {}, {}, {}
             self.packages = defaultdict(dict)
             for number in self.parts:
                 self.tops[number] = {}
@@ -809,16 +835,19 @@ class Group:
         return self.project.files[node.line // LINES]
 
     def note(self, key, value):
-        """Remember what was read from a file, to see if it changes later."""
-        self.asked[key] = {o for o in options(value) if steady(o)}
-        return value
+        """What a file reads from another. That can be set by a third one, later on."""
+        known = options(value)
+        later = [option for option in self.last.get(key, ()) if option not in known]
+        self.asked[key] = {o for o in (*known, *later) if steady(o)}
+        return joined([value, *later]) if later else value
 
     def settle(self, flow):
-        """Another pass is needed if a file got something else than there is now."""
+        """Another pass is needed if there is something now that a file did not get."""
+        self.last = {}
         for (number, name), before in self.asked.items():
             value = self.look(flow, self.project.files[number], name)
-            now = {o for o in options(value) if steady(o)}
-            flow.again = flow.again or now != before
+            now = self.last[number, name] = [o for o in options(value) if steady(o)]
+            flow.again = flow.again or not before.issuperset(now)
 
     def imported(self, flow, node):
         """Give the names of an import their values. Return whether that was done."""
@@ -903,12 +932,18 @@ class Group:
     def get(self, flow, file, name):
         return self.note((file.number, name), self.look(flow, file, name))
 
+    def top(self, file):
+        """The names of a file, or of all files of a package of Go."""
+        if self.project.go:
+            return self.packages.get(file.outline.package)
+        return self.tops.get(file.number)
+
     def look(self, flow, file, name, hops=0):
         """What a name of a file holds now. No name stands for the module."""
         number = file.number
         if hops > MAX_HOPS:
             return None
-        top, whole = self.tops.get(number, {}), self.whole_.get(number)
+        top, whole = self.top(file) or {}, self.whole_.get(number)
         if not name:
             if whole is not None:
                 return whole
@@ -962,7 +997,7 @@ class Group:
     def store(self, flow, base, name, value):
         file = self.project.by_path[base.path]
         if self.project.python or self.project.go:
-            top = self.tops.get(file.number)
+            top = self.top(file)
             if top is not None:
                 flow._put(top, name, joined([top.get(name), value]))
         elif base.name == "module" and name == "exports":

@@ -50,7 +50,8 @@ class Part:
     it is a statement of Python, and that the module has no name in anything else.
     members: the methods that can be left out, if it is a class. They count for
     themselves only. stores: it is a method that sets a field. offers: names of
-    functions in an object literal.
+    functions in an object literal. writes: names that it sets outside itself, such as
+    BITS for config.BITS = 1024. fields: what the body of a class or an object sets.
     """
 
     names: tuple = ()
@@ -62,6 +63,8 @@ class Part:
     members: list = field(default_factory=list)
     stores: bool = False
     offers: tuple = ()
+    writes: tuple = ()
+    fields: tuple = ()
 
 
 @dataclass(slots=True)
@@ -77,8 +80,9 @@ class Outline:
     given: object = None
 
 
-def outline(body, package=None, words=()):
-    """words: names that a reader has seen and left out, for every statement."""
+def outline(body, package=None, words=(), outward=True):
+    """words: names that a reader has seen and left out, for every statement. outward:
+    whether a function can set a name outside itself without saying so."""
     found = Outline(package=package)
     for statement in body:
         whole = holder(statement)
@@ -87,11 +91,13 @@ def outline(body, package=None, words=()):
             name = method(item)
             if name and not name.startswith("<init>") and name not in MAKERS:
                 methods[id(item)] = name
-        part = _part(found, statement, methods, words)
+        part = _part(found, statement, methods, words, outward)
         part.names = tuple(set_by(statement))
+        inner = (n for i in whole.body for n in set_by(i)) if whole else keys(statement)
+        part.fields = tuple(dict.fromkeys(inner))
         for item in whole.body if whole else ():
             if id(item) in methods:
-                inner = _part(found, item, {}, ())
+                inner = _part(found, item, {}, (), outward)
                 inner.names = (plain(methods[id(item)]),)
                 part.members.append(inner)
         found.parts.append(part)
@@ -103,9 +109,10 @@ def plain(name):
     return intern(name.partition("()")[0])
 
 
-def _part(found, node, left_out, words):
+def _part(found, node, left_out, words, outward):
     """What stands below a node, without the methods in left_out."""
     part, words, loads, offers = Part(), dict.fromkeys(words), {}, []
+    writes = {}
     waiting, first, last, size = [node], 0, 0, 0
     while waiting:
         node = waiting.pop()
@@ -130,6 +137,12 @@ def _part(found, node, left_out, words):
                 words[intern(node.local)] = None
             waiting.append(node.value)
         elif kind is not Const:
+            if kind is Outward:
+                writes.update(dict.fromkeys(node.names))
+            elif kind in (Assign, Adjust) and isinstance(node.target, (Attr, Name)):
+                declares = not outward or getattr(node, "declares", False)
+                if isinstance(node.target, Attr) or not declares:
+                    writes[plain(node.target.name)] = None
             if kind is Assign:
                 part.stores = part.stores or isinstance(node.target, Attr)
                 loads.update(dict.fromkeys(_required(node)))
@@ -145,9 +158,24 @@ def _part(found, node, left_out, words):
                 ]
             waiting += children(node)
     part.words, part.size, part.loads = tuple(words), size, tuple(loads)
-    part.offers = tuple(offers)
+    part.offers, part.writes = tuple(offers), tuple(writes)
     part.first, part.last = first, last
     return part
+
+
+def keys(node):
+    """The names of fields that an object at the top of a file is made with."""
+    waiting = [node]
+    while waiting:
+        node = waiting.pop()
+        if isinstance(node, Table):
+            for key, _ in node.pairs:
+                if isinstance(key, Const) and isinstance(key.value, str):
+                    yield intern(key.value)
+        elif isinstance(node, Call):
+            yield from node.named
+        if not isinstance(node, (Function, Class)):
+            waiting += children(node)
 
 
 def _import(node):

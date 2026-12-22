@@ -591,7 +591,7 @@ class Asked:
         # Options that a field holds in some object of a class, by their id.
         self.shared = ()
         # A name without a dot is a setting or method of an object nobody knows.
-        self.known = bool(flow.rules.library(api))
+        self.known = isinstance(owner, Thing) or bool(flow.rules.library(api))
         flow.asked = flow.asked or "." not in api or self.known
 
     def value(self, index=None, name=None):
@@ -635,6 +635,12 @@ class Asked:
                     self.origin = place
         return found
 
+    def want(self, value):
+        """Other files may decide a value that a rule reads. A missing one is not given."""
+        given = (*self.args, *self.named.values())
+        if self.known and (value is not None or any(item is None for item in given)):
+            self.flow.want(value)
+
     def doubt(self, value):
         """Remember if what decides the result may belong to another object."""
         if not self.unsure:
@@ -657,6 +663,7 @@ class Asked:
 
         Each list is read once: one that grows in branches is part of itself many times.
         """
+        self.want(value)
         found, seen, waiting = [], set(), [value]
         while waiting:
             value = waiting.pop()
@@ -681,6 +688,7 @@ class Asked:
 
     def number(self, value):
         """The smallest whole number a value can be, or None."""
+        self.want(value)
         numbers = [
             option.value
             for option in options(value)
@@ -697,6 +705,7 @@ class Asked:
 
     def names(self, value):
         """Known names of constants and objects, such as SHA-1 or TLS 1.0."""
+        self.want(value)
         found = []
         lists, rest = self.split(value)
         if lists:

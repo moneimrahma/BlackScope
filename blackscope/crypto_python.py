@@ -1437,7 +1437,7 @@ def follow(linker):
 def analyze(path, content):
     body, problem = read(path, content)
     if _silent(content):
-        return Analysis(LANGUAGE, problem=problem, outline=outline(body))
+        return Analysis(LANGUAGE, problem=problem, outline=outline(body, outward=False))
     flow = PythonFlow(RULES)
     uses = flow.run(body)
     return Analysis(
@@ -1445,7 +1445,7 @@ def analyze(path, content):
         uses,
         flow.hints(),
         problem or flow.problem,
-        outline(body),
+        outline(body, outward=False),
         tuple(flow.wanting),
         flow.carried(),
     )
