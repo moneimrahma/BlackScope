@@ -46,6 +46,9 @@ This page lists the important limits in one place. Each links to the detail.
   sign-in.
 - `Math.random()` for a session ID or an invitation code is reported in some forms only, for
   example if the name of the variable says what the value is for.
+- A secret in an `.env` file whose name says little, such as `API_BEARER`, can be reported with
+  the question whether it is in use, and with the words that no code has its name, although your
+  code reads it. Treat it as in use until you have searched for the name yourself.
 - `FLASK_ENV=development` is reported as debug mode, although Flask no longer reads it since
   version 2.3. With such a version, that result is wrong.
 - A session cookie without `Secure` is also reported in a file that only starts the app for
