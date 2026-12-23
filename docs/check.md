@@ -65,7 +65,11 @@ its absence is a question. First come the places where other routes ask before t
 same records and this one does not. Without such a route the severity is one step lower. A check that is written but never runs is a problem and no question.
 
 The report states the reason for each severity. There is no score, and no result does not
-mean that nothing is there. Results in test code are counted and listed apart.
+mean that nothing is there.
+
+Test code is searched for some kinds only. What is found there is counted and listed apart. What
+is left out there is not listed: input that reaches a dangerous place in Go and Java, and
+unprotected connections in Python, JavaScript, TypeScript and Go, among others.
 
 The terminal shows the first few causes and questions. Everything is in the private files in
 `~/.blackscope/ID/`:

@@ -271,6 +271,7 @@ class Reading(Checked):
         self.assertEqual(sum(report["summary"]["found"].values()), 0)
         self.assertIn("1 more in test code", self.show(report))
         self.assertIn("## Weaknesses in test code", self.text(report))
+        self.assertIn("Test code is searched for some kinds", self.text(report))
 
     def test_names_from_the_code_stay_data(self):
         self.write("<img src=x>.fictional", "found xss \x1b[31m](https:evil.example)\n")
