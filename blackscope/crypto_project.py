@@ -15,7 +15,13 @@ import zlib
 from collections import OrderedDict, defaultdict, deque
 from dataclasses import replace
 
-from . import crypto_java, crypto_javascript, crypto_python, weakness_names
+from . import (
+    crypto_java,
+    crypto_javascript,
+    crypto_outline,
+    crypto_python,
+    weakness_names,
+)
 from .crypto_analysis import COMPLEX, UNUSED
 from .crypto_catalog import UNKNOWN
 from .crypto_flow import (
@@ -975,6 +981,8 @@ def shows(path, analysis, content):
 
     kind is SETTINGS or a family of languages that can import each other.
     """
+    if not crypto_outline.ACROSS_FILES:
+        return None
     if analysis is not None and analysis.outline is not None:
         name = analysis.language
         for use in analysis.uses:

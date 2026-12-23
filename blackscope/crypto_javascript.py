@@ -42,7 +42,7 @@ from .crypto_javascript_rules import (
     loose_setting,
 )
 from .crypto_javascript_tokens import Tokens
-from .crypto_outline import outline
+from .crypto_outline import outline, told
 
 LANGUAGE = "javascript"
 TYPED = (".ts", ".mts", ".cts", ".tsx")
@@ -487,7 +487,5 @@ def analyze(path, content):
         uses,
         flow.hints(),
         reader.problem() or flow.problem,
-        outline(nodes),
-        tuple(flow.wanting),
-        flow.carried(),
+        *told(flow, lambda: outline(nodes)),
     )
