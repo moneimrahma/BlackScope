@@ -24,6 +24,8 @@ commit of each result.
 - `brief.txt` of a check asks for all steps in one go, with rules against hiding code from the scan,
   weakening tests and made-up repairs. Before, it asked to stop after each step.
   It says each rule once, and leaves reasons, most example code and tests to the `brief-NAME.txt` files.
+- The [example shop](examples/code_check) has a few weaknesses on purpose, so that each part of the result shows
+  something. Before, it had only cryptography.
 - The documents are shorter: ten pages in `docs` instead of 23. Figures and known gaps are kept.
 - A check keeps one more private file, `check-state.json`. Version 0.5 refuses such records and
   leaves them as they are.

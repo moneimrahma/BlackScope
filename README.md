@@ -38,14 +38,15 @@ blackscope check examples/code_check --confirm-permission
 ```
 
 **Do not skip the `export` line**, and run it again in each new terminal. Without it the terminal answers
-`blackscope: command not found`. The last command checks a small fictional shop. Its
-[summary](examples/reports/code-check.txt), [report](examples/reports/code-check.md) and
+`blackscope: command not found`. The last command checks a [small fictional shop](examples/code_check) that is
+unsafe on purpose. Its [summary](examples/reports/code-check.txt), [report](examples/reports/code-check.md) and
 [text for your coding assistant](examples/reports/code-check-brief.txt) can be read here without installing.
 
 ## Check your own code
 
 Go to the folder of a project that you own or may review, and run the three commands from the top. `check` also takes a
-[GitHub repository](docs/check.md#check-a-github-repository). Save the state of your code before your assistant changes it, for example with a Git commit. Then
+[GitHub repository](docs/check.md#check-a-github-repository). Save the state of your code before your assistant
+changes it, for example with a Git commit. Then
 [paste the text, let it work and look again](docs/check.md#fix-it-with-your-coding-assistant).
 
 - **It reads** Python, JavaScript, TypeScript, Go and Java, containers, workflows, database rules, server

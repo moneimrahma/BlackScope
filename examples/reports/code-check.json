@@ -1,14 +1,12 @@
 {
   "advisories": {},
   "briefs": [
-    "brief-find-out-purpose.txt",
-    "brief-hybrid-encryption-in-code.txt",
-    "brief-hybrid-key-exchange-tls.txt",
-    "brief-keep-hybrid-drop-fallback.txt",
-    "brief-post-quantum-signatures.txt",
+    "brief-check-certificates.txt",
+    "brief-check-sign-in.txt",
+    "brief-keep-paths-in-their-folder.txt",
     "brief-post-quantum-tokens.txt",
-    "brief-replace-old-hash.txt",
     "brief-replace-old-tls-version.txt",
+    "brief-use-query-parameters.txt",
     "brief.txt"
   ],
   "comparison": null,
@@ -36,133 +34,20 @@
     ],
     "inventory": [
       {
-        "algorithm": "AES",
-        "classes": [],
-        "places": [
-          {
-            "api": "ssl_ciphers",
-            "column": 5,
-            "line": 5,
-            "note": null,
-            "path": "deploy/nginx.conf"
-          },
-          {
-            "api": "crypto.createCipheriv",
-            "column": 18,
-            "line": 7,
-            "note": null,
-            "path": "src/notes.ts"
-          }
-        ],
-        "uses": 2
-      },
-      {
-        "algorithm": "EC",
-        "classes": [
-          "quantum-vulnerable"
-        ],
-        "places": [
-          {
-            "api": "cryptography.hazmat.primitives.asymmetric.ec.generate_private_key",
-            "column": 12,
-            "line": 8,
-            "note": null,
-            "path": "reports/weekly.py"
-          }
-        ],
-        "uses": 1
-      },
-      {
-        "algorithm": "ECDH",
-        "classes": [
-          "quantum-vulnerable"
-        ],
-        "places": [
-          {
-            "api": "ssl_ciphers",
-            "column": 5,
-            "line": 5,
-            "note": null,
-            "path": "deploy/nginx.conf"
-          }
-        ],
-        "uses": 1
-      },
-      {
-        "algorithm": "ECDSA",
-        "classes": [
-          "quantum-vulnerable"
-        ],
-        "places": [
-          {
-            "api": "cryptography.hazmat.primitives.asymmetric.ec.EllipticCurvePrivateKey.sign",
-            "column": 12,
-            "line": 12,
-            "note": null,
-            "path": "reports/weekly.py"
-          }
-        ],
-        "uses": 1
-      },
-      {
-        "algorithm": "MD5",
-        "classes": [
-          "outdated"
-        ],
-        "places": [
-          {
-            "api": "crypto.createHash",
-            "column": 10,
-            "line": 13,
-            "note": "The author may not mean this for security. The code does not say so.",
-            "path": "src/notes.ts"
-          },
-          {
-            "api": "crypto.createHash",
-            "column": 33,
-            "line": 6,
-            "note": "The author may not mean this for security. The code does not say so.",
-            "path": "tests/notes.test.ts"
-          }
-        ],
-        "uses": 2
-      },
-      {
         "algorithm": "RSA",
         "classes": [
           "quantum-vulnerable"
         ],
         "places": [
           {
-            "api": "ssl_ciphers",
-            "column": 5,
-            "line": 5,
-            "note": "The same setting also allows it for signatures.",
-            "path": "deploy/nginx.conf"
-          },
-          {
-            "api": "crypto.publicEncrypt",
-            "column": 53,
-            "line": 9,
-            "note": null,
-            "path": "src/notes.ts"
-          },
-          {
-            "api": "jsonwebtoken.sign",
-            "column": 10,
-            "line": 6,
-            "note": null,
-            "path": "src/session.ts"
-          },
-          {
             "api": "jsonwebtoken.verify",
-            "column": 10,
-            "line": 13,
+            "column": 27,
+            "line": 9,
             "note": null,
             "path": "src/session.ts"
           }
         ],
-        "uses": 4
+        "uses": 1
       },
       {
         "algorithm": "TLS 1.1",
@@ -171,11 +56,11 @@
         ],
         "places": [
           {
-            "api": "https.createServer.minVersion",
-            "column": 9,
-            "line": 10,
+            "api": "ssl_protocols",
+            "column": 5,
+            "line": 4,
             "note": null,
-            "path": "src/server.ts"
+            "path": "deploy/nginx.conf"
           }
         ],
         "uses": 1
@@ -207,240 +92,26 @@
           }
         ],
         "uses": 1
-      },
-      {
-        "algorithm": "X25519",
-        "classes": [
-          "quantum-vulnerable"
-        ],
-        "places": [
-          {
-            "api": "https.createServer.ecdhCurve",
-            "column": 9,
-            "line": 11,
-            "note": "It may be a fallback for older clients. Keep the hybrid first, and remove this when clients allow it.",
-            "path": "src/server.ts"
-          }
-        ],
-        "uses": 1
-      },
-      {
-        "algorithm": "X25519MLKEM768",
-        "classes": [
-          "post-quantum"
-        ],
-        "places": [
-          {
-            "api": "https.createServer.ecdhCurve",
-            "column": 9,
-            "line": 11,
-            "note": null,
-            "path": "src/server.ts"
-          }
-        ],
-        "uses": 1
       }
     ],
     "items": [
       {
-        "algorithm": "ECDH",
-        "api": "ssl_ciphers",
-        "certainty": "found-in-code",
-        "classes": [
-          "quantum-vulnerable"
-        ],
-        "column": 5,
-        "id": "C-b34cd05a2a225ac0",
-        "language": "nginx",
-        "line": 5,
-        "note": null,
-        "parameters": {},
-        "path": "deploy/nginx.conf",
-        "purpose": "key-exchange-or-encryption",
-        "recommendations": [
-          "hybrid-key-exchange-tls"
-        ],
-        "test_code": false
-      },
-      {
-        "algorithm": "RSA",
-        "api": "ssl_ciphers",
-        "certainty": "found-in-code",
-        "classes": [
-          "quantum-vulnerable"
-        ],
-        "column": 5,
-        "id": "C-397182e27bfb6f7f",
-        "language": "nginx",
-        "line": 5,
-        "note": "The same setting also allows it for signatures.",
-        "parameters": {},
-        "path": "deploy/nginx.conf",
-        "purpose": "key-exchange-or-encryption",
-        "recommendations": [
-          "hybrid-key-exchange-tls"
-        ],
-        "test_code": false
-      },
-      {
-        "algorithm": "EC",
-        "api": "cryptography.hazmat.primitives.asymmetric.ec.generate_private_key",
-        "certainty": "found-in-code",
-        "classes": [
-          "quantum-vulnerable"
-        ],
-        "column": 12,
-        "id": "C-62a419a811c745c8",
-        "language": "python",
-        "line": 8,
-        "note": null,
-        "parameters": {
-          "curve": "P-256"
-        },
-        "path": "reports/weekly.py",
-        "purpose": "unknown",
-        "recommendations": [
-          "find-out-purpose"
-        ],
-        "test_code": false
-      },
-      {
-        "algorithm": "ECDSA",
-        "api": "cryptography.hazmat.primitives.asymmetric.ec.EllipticCurvePrivateKey.sign",
-        "certainty": "found-in-code",
-        "classes": [
-          "quantum-vulnerable"
-        ],
-        "column": 12,
-        "id": "C-e48fee08aae58196",
-        "language": "python",
-        "line": 12,
-        "note": null,
-        "parameters": {
-          "signature_hash": "SHA-2"
-        },
-        "path": "reports/weekly.py",
-        "purpose": "signature",
-        "recommendations": [
-          "post-quantum-signatures"
-        ],
-        "test_code": false
-      },
-      {
-        "algorithm": "RSA",
-        "api": "crypto.publicEncrypt",
-        "certainty": "found-in-code",
-        "classes": [
-          "quantum-vulnerable"
-        ],
-        "column": 53,
-        "id": "C-8a747e2d5b124702",
-        "language": "typescript",
-        "line": 9,
-        "note": null,
-        "parameters": {},
-        "path": "src/notes.ts",
-        "purpose": "key-exchange-or-encryption",
-        "recommendations": [
-          "hybrid-encryption-in-code"
-        ],
-        "test_code": false
-      },
-      {
-        "algorithm": "MD5",
-        "api": "crypto.createHash",
-        "certainty": "found-in-code",
-        "classes": [
-          "outdated"
-        ],
-        "column": 10,
-        "id": "C-e46a9a06df95ec25",
-        "language": "typescript",
-        "line": 13,
-        "note": "The author may not mean this for security. The code does not say so.",
-        "parameters": {},
-        "path": "src/notes.ts",
-        "purpose": "unknown",
-        "recommendations": [
-          "replace-old-hash"
-        ],
-        "test_code": false
-      },
-      {
         "algorithm": "TLS 1.1",
-        "api": "https.createServer.minVersion",
+        "api": "ssl_protocols",
         "certainty": "found-in-code",
         "classes": [
           "outdated"
         ],
-        "column": 9,
-        "id": "C-0c7b96735fb9a90f",
-        "language": "typescript",
-        "line": 10,
+        "column": 5,
+        "id": "C-0d079874b40edd83",
+        "language": "nginx",
+        "line": 4,
         "note": null,
         "parameters": {},
-        "path": "src/server.ts",
+        "path": "deploy/nginx.conf",
         "purpose": "key-exchange-or-encryption",
         "recommendations": [
           "replace-old-tls-version"
-        ],
-        "test_code": false
-      },
-      {
-        "algorithm": "X25519",
-        "api": "https.createServer.ecdhCurve",
-        "certainty": "found-in-code",
-        "classes": [
-          "quantum-vulnerable"
-        ],
-        "column": 9,
-        "id": "C-2d0cbf2417e8040b",
-        "language": "typescript",
-        "line": 11,
-        "note": "It may be a fallback for older clients. Keep the hybrid first, and remove this when clients allow it.",
-        "parameters": {},
-        "path": "src/server.ts",
-        "purpose": "key-exchange-or-encryption",
-        "recommendations": [
-          "keep-hybrid-drop-fallback"
-        ],
-        "test_code": false
-      },
-      {
-        "algorithm": "X25519MLKEM768",
-        "api": "https.createServer.ecdhCurve",
-        "certainty": "found-in-code",
-        "classes": [
-          "post-quantum"
-        ],
-        "column": 9,
-        "id": "C-3be7eb868a142ebc",
-        "language": "typescript",
-        "line": 11,
-        "note": null,
-        "parameters": {},
-        "path": "src/server.ts",
-        "purpose": "key-exchange-or-encryption",
-        "recommendations": [],
-        "test_code": false
-      },
-      {
-        "algorithm": "RSA",
-        "api": "jsonwebtoken.sign",
-        "certainty": "found-in-code",
-        "classes": [
-          "quantum-vulnerable"
-        ],
-        "column": 10,
-        "id": "C-5cd80edd939362d0",
-        "language": "typescript",
-        "line": 6,
-        "note": null,
-        "parameters": {},
-        "path": "src/session.ts",
-        "purpose": "signature",
-        "recommendations": [
-          "post-quantum-tokens"
         ],
         "test_code": false
       },
@@ -451,10 +122,10 @@
         "classes": [
           "quantum-vulnerable"
         ],
-        "column": 10,
+        "column": 27,
         "id": "C-74faffa11d561f95",
         "language": "typescript",
-        "line": 13,
+        "line": 9,
         "note": null,
         "parameters": {},
         "path": "src/session.ts",
@@ -463,26 +134,6 @@
           "post-quantum-tokens"
         ],
         "test_code": false
-      },
-      {
-        "algorithm": "MD5",
-        "api": "crypto.createHash",
-        "certainty": "found-in-code",
-        "classes": [
-          "outdated"
-        ],
-        "column": 33,
-        "id": "C-54f16fbc1ef9664a",
-        "language": "typescript",
-        "line": 6,
-        "note": "The author may not mean this for security. The code does not say so.",
-        "parameters": {},
-        "path": "tests/notes.test.ts",
-        "purpose": "unknown",
-        "recommendations": [
-          "replace-old-hash"
-        ],
-        "test_code": true
       }
     ],
     "recommendations": [
@@ -497,13 +148,13 @@
         ],
         "check": "Connect with TLS 1.2 and TLS 1.3 and confirm that both work. Then connect with TLS 1.1 and confirm that it is refused. For a server, with OpenSSL: openssl s_client -connect HOST:443 -tls1_1 -cipher 'DEFAULT:@SECLEVEL=0' must show Cipher is (NONE). For a client, use a test server of your own. Do the same before the change. If the connection was already refused then, this test shows nothing about your change, so also read the setting itself.",
         "first_step": "Find out who still connects with an old version. If no log shows it, write the version of each connection to a log for a while. Then set the lowest version to TLS 1.2 in a test system.",
-        "found": "TLS 1.1 in 1 place in 1 file (JavaScript and TypeScript).",
+        "found": "TLS 1.1 in 1 place in 1 file (nginx).",
         "id": "replace-old-tls-version",
         "items": [
-          "C-0c7b96735fb9a90f"
+          "C-0d079874b40edd83"
         ],
         "libraries": [
-          "JavaScript and TypeScript: In Node.js, set minVersion to 'TLSv1.2' or remove the option, because that is the default. Remove secureProtocol, which cannot stand next to minVersion, and maxVersion if it names an old version. This is the same in a server and a client. getProtocol() of the connected socket shows what is in use."
+          "nginx: ssl_protocols TLSv1.2 TLSv1.3;"
         ],
         "order": 1,
         "replacement": "TLS 1.3, with TLS 1.2 as the lowest version for partners that cannot do 1.3 yet. The post-quantum hybrid groups exist for TLS 1.3 only.",
@@ -513,178 +164,11 @@
           "rfc-8996",
           "rfc-9325",
           "rfc-10024",
-          "node-tls"
+          "nginx-ssl"
         ],
-        "tied_with": [
-          "replace-old-hash"
-        ],
+        "tied_with": [],
         "title": "Turn off TLS versions below 1.2",
         "why": "SSL 2.0, SSL 3.0, TLS 1.0 and TLS 1.1 must no longer be used, because attacks on them are known today."
-      },
-      {
-        "also_change": [
-          "Stored values must be calculated again from the original data.",
-          "Passwords: replace the value at the next login. Set a date after which the old values of everybody who did not log in are deleted, and those people choose a new password.",
-          "The result is longer: 32 bytes instead of 16 for MD5 or 20 for SHA-1. Check database columns and file formats.",
-          "Everybody who compares the value must change at the same time, or accept both for a while.",
-          "Values already sent out, such as signed links, cannot be calculated again. Set a date after which the old value is refused. Until then the scan still reports the place that checks it.",
-          "If a protocol or file format fixes the hash, it changes only with that protocol."
-        ],
-        "avoid": [
-          "Do not cut the new value to the old length.",
-          "Do not use SHA-256 alone for passwords, and do not use one salt for all of them.",
-          "Do not mark a use as not for security just to silence a result.",
-          "Do not replace AES-256 or SHA-2 because of quantum computers. They need no replacement."
-        ],
-        "check": "Run the tests that compare stored values. Search for places that still expect 32 or 40 hexadecimal characters.",
-        "first_step": "For each place, write down what the hash is for: passwords, a signature with a secret, a check against tampering, a name for a cache entry, or something a protocol fixes. Change the first three first.",
-        "found": "MD5 in 2 places in 2 files (JavaScript and TypeScript). 1 of them in test code.",
-        "id": "replace-old-hash",
-        "items": [
-          "C-e46a9a06df95ec25",
-          "C-54f16fbc1ef9664a"
-        ],
-        "libraries": [
-          "JavaScript and TypeScript: In Node.js, crypto.createHash('sha256'). With a secret: crypto.createHmac('sha256', secret), compared with crypto.timingSafeEqual, which needs two values of the same length. For passwords: crypto.scrypt(password, crypto.randomBytes(16), 32, { N: 2 ** 14, r: 8, p: 1 }, callback) with a new salt for each password. Store the salt, N, r and p with the value. Choose N as high as your server can bear. Above 2 ** 14 it needs more memory: maxmem: 2 * 128 * N * r."
-        ],
-        "order": 1,
-        "replacement": "SHA-256. If a secret goes into the hash, for example to sign a link, use HMAC with SHA-256: with a plain hash of secret and text, somebody who does not know the secret can make a valid value for a longer text. For stored passwords a plain hash is the wrong tool: use a password hashing function such as scrypt or Argon2id.",
-        "sources": [
-          "nist-sp-800-63b",
-          "nist-sha-1",
-          "rfc-2104",
-          "rfc-6149",
-          "rfc-6150",
-          "rfc-6151",
-          "rfc-7914",
-          "rfc-9106",
-          "node-crypto"
-        ],
-        "tied_with": [
-          "replace-old-tls-version"
-        ],
-        "title": "Replace MD5, SHA-1 and older hashes",
-        "why": "Two different inputs with the same MD5 or SHA-1 value can be made today, so these hashes cannot show that data is unchanged."
-      },
-      {
-        "also_change": [
-          "Both sides must support the group. Until the partner does, the connection uses the classical group.",
-          "TLS 1.3 must be allowed. TLS 1.2 cannot use these groups.",
-          "The first message grows by about 1200 bytes and the answer by about 1100. Test through your firewalls and proxies.",
-          "A load balancer or content network in front of this code ends the connection, so it needs the change too."
-        ],
-        "avoid": [
-          "Do not drop the classical half of the hybrid without a reason. It still protects you if a flaw is found in the newer half.",
-          "Do not use the names with Kyber768Draft00. They are obsolete.",
-          "Do not replace AES-256 or SHA-2 because of quantum computers. They need no replacement."
-        ],
-        "check": "Connect with OpenSSL 3.5 or later: openssl s_client -connect HOST:443 must print X25519MLKEM768 as the negotiated group. A connection with X25519 only must still work while you support older partners.",
-        "first_step": "Find out which OpenSSL, Node.js, Go or Java version runs in production. In many cases an update and the removal of a fixed list of curves is the whole change.",
-        "found": "ECDH and RSA in 2 places in 1 file (nginx).",
-        "id": "hybrid-key-exchange-tls",
-        "items": [
-          "C-b34cd05a2a225ac0",
-          "C-397182e27bfb6f7f"
-        ],
-        "libraries": [
-          "nginx: With OpenSSL 3.5 or later: ssl_ecdh_curve \"X25519MLKEM768 / X25519:prime256v1\"; and TLSv1.3 in ssl_protocols. nginx -V shows the OpenSSL version."
-        ],
-        "order": 2,
-        "replacement": "TLS 1.3 with the group X25519MLKEM768 first. It joins X25519 with ML-KEM-768. Keep X25519 and P-256 after it for partners that cannot do it yet.",
-        "sources": [
-          "nist-fips-203",
-          "nist-ir-8547",
-          "rfc-10024",
-          "openssl-3.5",
-          "nginx-ssl"
-        ],
-        "tied_with": [
-          "keep-hybrid-drop-fallback",
-          "hybrid-encryption-in-code"
-        ],
-        "title": "Use a hybrid post-quantum key exchange in TLS",
-        "why": "Somebody can record this traffic now and read it later, once a large quantum computer exists."
-      },
-      {
-        "also_change": [
-          "Clients that cannot do the hybrid will no longer connect once the classical entries are gone. Tell them before.",
-          "With TLS 1.2 an ECDSA certificate needs its curve in the list, so remove that curve only together with TLS 1.2."
-        ],
-        "avoid": [
-          "Do not remove the classical entries at once. Older partners may still need them.",
-          "Do not remove the hybrid if an old client has trouble with it. Update the client."
-        ],
-        "check": "Connect with a current client and confirm that the hybrid is used. After the removal, confirm that a client with classical methods only is refused.",
-        "first_step": "Measure how many connections still use the classical entries, for example by logging the negotiated group or key exchange.",
-        "found": "X25519 in 1 place in 1 file (JavaScript and TypeScript).",
-        "id": "keep-hybrid-drop-fallback",
-        "items": [
-          "C-2d0cbf2417e8040b"
-        ],
-        "libraries": [
-          "JavaScript and TypeScript: Leave the order as it is, with the hybrid first."
-        ],
-        "order": 2,
-        "replacement": "Nothing new is needed. The setting already offers a post-quantum hybrid, such as one with ML-KEM-768. Keep it first, and remove the classical entries beside it when your clients allow that.",
-        "sources": [
-          "nist-fips-203",
-          "nist-ir-8547",
-          "rfc-10024",
-          "rfc-10042",
-          "nginx-ssl"
-        ],
-        "tied_with": [
-          "hybrid-key-exchange-tls",
-          "hybrid-encryption-in-code"
-        ],
-        "title": "Keep the hybrid first and plan the end of the classical fallback",
-        "why": "Connections that fall back to the classical method can be recorded now and read later, once a large quantum computer exists."
-      },
-      {
-        "also_change": [
-          "Stored data: decrypt it with the old key, encrypt it again in the new way, then remove the old copies, also in backups. Copies that somebody else already took cannot be repaired.",
-          "The protocol: ML-KEM is not a drop-in for RSA encryption or Diffie-Hellman. The receiver publishes a key, the sender gets a shared secret and a ciphertext, and sends the ciphertext along.",
-          "Sizes: the hybrid of ML-KEM-768 and X25519 has a public key of 1216 bytes and a ciphertext of 1120. ML-KEM-768 alone has 1184 and 1088. RSA with 2048 bits has 256. Leave room for the encrypted data and the 16 bytes of its check value as well. Base64 makes everything a third longer. Check columns, headers and message limits.",
-          "Everybody who sends to this key needs the new public key.",
-          "The real private key: its owner makes it outside the project and decides where it is kept and who has a copy. Whoever loses it loses the data.",
-          "If the same key also signs, make a separate key for signatures and plan that change as its own step."
-        ],
-        "avoid": [
-          "Do not write your own version of an algorithm or of the step that joins two keys. Use a maintained library.",
-          "Do not drop the classical half of the hybrid without a reason. It still protects you if a flaw is found in the newer half.",
-          "Do not delete the old private key before all stored data is converted and checked.",
-          "Do not replace AES-256 or SHA-2 because of quantum computers. They need no replacement.",
-          "Do not print, copy or commit private keys while you work."
-        ],
-        "check": "Encrypt on one side and decrypt on the other. Change one byte and confirm that it fails. Confirm that nothing writes the old format any more and that old data can still be read until it is converted.",
-        "first_step": "Write down what is encrypted to this key and how long it must stay secret. Start with stored data that must stay secret for years.",
-        "found": "RSA in 1 place in 1 file (JavaScript and TypeScript).",
-        "id": "hybrid-encryption-in-code",
-        "items": [
-          "C-8a747e2d5b124702"
-        ],
-        "libraries": [
-          "JavaScript and TypeScript: The ready hybrid is 'MLKEM768-X25519' in the Web Crypto of Node.js, from 24.22.0 and 26.10.0, still marked as in development. encapsulateBits gives a shared secret of 32 bytes for AES-256 and a ciphertext to send along. The functions are asynchronous, so the callers change too. The TypeScript types may not know them yet. If the type check fails, declare encapsulateBits and decapsulateBits for SubtleCrypto in a .d.ts file of the project, and do not turn the check off. This is not the HPKE format, so the Python package cryptography cannot open what it makes. If two languages share the data, choose a library that does HPKE in both and test it first. crypto.encapsulate with 'ml-kem-768' is ML-KEM alone, without the classical half, so it is not a replacement for the hybrid."
-        ],
-        "order": 2,
-        "replacement": "A ready hybrid of ML-KEM-768 and a classical algorithm from a maintained library, then AES-256 in GCM mode for the data. ML-KEM itself is final. The general format for such hybrids, HPKE with ML-KEM, was still a draft on the date checked, so store the version of the format with the data. If this code only protects a connection, use TLS 1.3 with a hybrid group in place of your own exchange.",
-        "sources": [
-          "nist-fips-203",
-          "nist-ir-8547",
-          "nist-sp-800-227",
-          "nist-sp-800-57",
-          "rfc-9936",
-          "draft-hpke-pq",
-          "node-crypto",
-          "node-webcrypto",
-          "node-24-webcrypto"
-        ],
-        "tied_with": [
-          "hybrid-key-exchange-tls",
-          "keep-hybrid-drop-fallback"
-        ],
-        "title": "Use a hybrid with ML-KEM for encryption and key agreement in your code",
-        "why": "Data that somebody copies now can be opened later, once a large quantum computer exists."
       },
       {
         "also_change": [
@@ -700,10 +184,9 @@
         ],
         "check": "Make a real token with your library first. If it refuses the new name, the change is not possible yet. Then check a new token with every party that reads tokens. Confirm that a changed token and a token with another algorithm are refused.",
         "first_step": "Read in the documentation of your token library whether it supports RFC 9964. If it does not, plan the change and keep the library up to date.",
-        "found": "RSA in 2 places in 1 file (JavaScript and TypeScript).",
+        "found": "RSA in 1 place in 1 file (JavaScript and TypeScript).",
         "id": "post-quantum-tokens",
         "items": [
-          "C-5cd80edd939362d0",
           "C-74faffa11d561f95"
         ],
         "libraries": [
@@ -717,101 +200,186 @@
           "rfc-7518",
           "rfc-9964"
         ],
-        "tied_with": [
-          "post-quantum-signatures"
-        ],
+        "tied_with": [],
         "title": "Prepare signed tokens with ML-DSA",
         "why": "A large quantum computer could forge signed tokens, but only from the day it exists, so short-lived tokens are less urgent."
-      },
-      {
-        "also_change": [
-          "Everybody who checks the signature needs the new public key and a library that knows ML-DSA.",
-          "Signatures that must stay valid for years must be made again, or be stored with proof of when they were made.",
-          "Sizes: ML-DSA-65 has a public key of 1952 bytes and a signature of 3309. Check columns and message limits."
-        ],
-        "avoid": [
-          "Do not write your own version of an algorithm or of the step that joins two keys. Use a maintained library.",
-          "Do not stop accepting the old kind before every signer has changed.",
-          "Do not print, copy or commit private keys while you work.",
-          "Do not replace AES-256 or SHA-2 because of quantum computers. They need no replacement."
-        ],
-        "check": "Sign and check test data on both sides. Change one byte and confirm that it is refused. Confirm that old signatures are still accepted as long as you planned.",
-        "first_step": "Find every place that checks these signatures. Teach those places to accept the old and the new kind before anybody signs with the new one.",
-        "found": "ECDSA in 1 place in 1 file (Python).",
-        "id": "post-quantum-signatures",
-        "items": [
-          "C-e48fee08aae58196"
-        ],
-        "libraries": [
-          "Python: cryptography 48.0.0 or later: MLDSA65PrivateKey in cryptography.hazmat.primitives.asymmetric.mldsa."
-        ],
-        "order": 4,
-        "replacement": "ML-DSA-65 for most uses. SLH-DSA if larger signatures are acceptable and you want one that depends only on hash functions.",
-        "sources": [
-          "nist-fips-204",
-          "nist-fips-205",
-          "nist-ir-8547",
-          "pyca-changes"
-        ],
-        "tied_with": [
-          "post-quantum-tokens"
-        ],
-        "title": "Prepare signatures with ML-DSA",
-        "why": "A large quantum computer could forge these signatures, but only from the day it exists."
-      },
-      {
-        "also_change": [
-          "Until you know, treat it as encryption. That is the careful choice.",
-          "A key used for both purposes should become two keys."
-        ],
-        "avoid": [
-          "Do not guess from the name of the key.",
-          "Do not print, copy or commit private keys while you work."
-        ],
-        "check": "Scan again after the code shows the use. If the scan still cannot see it, keep the answer in a findings record. Make it first with blackscope findings init and findings import, as docs/crypto-scan.md shows under Track a fix. The items there have their own IDs, which begin with F-. blackscope findings show FINDINGS_ID ITEM names the file. Then: blackscope findings confirm FINDINGS_ID ITEM --by NAME --reason 'what the key is for' --evidence REFERENCE",
-        "first_step": "Follow the key from the place shown to where it is used. Write down whether it encrypts, agrees on a key or signs, and for how long that matters.",
-        "found": "EC in 1 place in 1 file (Python).",
-        "id": "find-out-purpose",
-        "items": [
-          "C-62a419a811c745c8"
-        ],
-        "libraries": [
-          "Python: Look for calls that encrypt, decrypt, exchange, sign or verify with this key."
-        ],
-        "order": 5,
-        "replacement": "It depends on the answer. For encryption or key exchange: a hybrid with ML-KEM-768, and it comes before all signatures. For signatures: ML-DSA-65, and first where the key must be trusted for many years.",
-        "sources": [
-          "nist-fips-203",
-          "nist-fips-204",
-          "nist-ir-8547"
-        ],
-        "tied_with": [],
-        "title": "Find out what these keys are for",
-        "why": "The scan sees a key or algorithm that a large quantum computer would break, but not what it is used for, and that decides how urgent it is."
       }
     ],
     "summary": {
       "classes": {
-        "outdated": 3,
-        "post-quantum": 1,
-        "quantum-vulnerable": 8,
+        "outdated": 1,
+        "post-quantum": 0,
+        "quantum-vulnerable": 1,
         "unknown": 0
       },
-      "findings": 11,
+      "findings": 2,
       "hints": 2,
-      "in_test_code": 1,
+      "in_test_code": 0,
       "purposes": {
         "certificate": 0,
-        "key-exchange-or-encryption": 6,
-        "signature": 3,
-        "unknown": 3
+        "key-exchange-or-encryption": 1,
+        "signature": 1,
+        "unknown": 0
       }
     }
   },
   "date": "2026-01-05T09:17:00Z",
   "directory": "code_check",
   "findings_left_out": 0,
-  "items": [],
+  "items": [
+    {
+      "answered": false,
+      "api": "tls.certificate-check",
+      "certainty": "found",
+      "class": "unsafe-transport",
+      "column": 30,
+      "cwe": [
+        295
+      ],
+      "facts": [],
+      "framework": null,
+      "group": "found",
+      "id": "W-79916ed212064870",
+      "language": "typescript",
+      "line": 9,
+      "note": null,
+      "path": "src/shop.ts",
+      "question": null,
+      "recommendations": [
+        "check-certificates"
+      ],
+      "severity": "medium",
+      "severity_reason": "Somebody must be between your server and the other side, for example in the same network.",
+      "steps": [],
+      "subject": null,
+      "test_code": false,
+      "title": "A connection is not protected",
+      "what": "The check of the server certificate is switched off"
+    },
+    {
+      "answered": false,
+      "api": "changes-without-sign-in",
+      "certainty": "check",
+      "class": "missing-sign-in-check",
+      "column": 1,
+      "cwe": [
+        306,
+        862
+      ],
+      "facts": [
+        "others-ask"
+      ],
+      "framework": "Express",
+      "group": "check",
+      "id": "W-d45ac8139c3b5d35",
+      "language": "typescript",
+      "line": 33,
+      "note": null,
+      "path": "src/shop.ts",
+      "question": "Is this meant to work for people who are not signed in?",
+      "recommendations": [
+        "check-sign-in"
+      ],
+      "severity": "high",
+      "severity_reason": "Other routes ask before they touch the same records.",
+      "steps": [
+        {
+          "line": 33,
+          "path": "src/shop.ts",
+          "what": "The request arrives here"
+        },
+        {
+          "line": 34,
+          "path": "src/shop.ts",
+          "what": "A stored record is deleted here"
+        }
+      ],
+      "subject": null,
+      "test_code": false,
+      "title": "No sign-in check was seen",
+      "what": "This route changes stored records, and no sign-in check was seen on the way there"
+    },
+    {
+      "answered": false,
+      "api": "fs.readFile",
+      "certainty": "check",
+      "class": "path-traversal",
+      "column": 23,
+      "cwe": [
+        22
+      ],
+      "facts": [],
+      "framework": null,
+      "group": "probable",
+      "id": "W-8576097d7a6cc65c",
+      "language": "typescript",
+      "line": 21,
+      "note": null,
+      "path": "src/shop.ts",
+      "question": "The input seems to reach this call without a check. Does something stop it that the scan did not see?",
+      "recommendations": [
+        "keep-paths-in-their-folder"
+      ],
+      "severity": "high",
+      "severity_reason": "A stranger can read or write files outside the folder.",
+      "steps": [
+        {
+          "line": 21,
+          "path": "src/shop.ts",
+          "what": "Input: part of the address of the request"
+        },
+        {
+          "line": 21,
+          "path": "src/shop.ts",
+          "what": "Input chooses the path of a file"
+        }
+      ],
+      "subject": null,
+      "test_code": false,
+      "title": "Input chooses a file path",
+      "what": "Input chooses the path of a file"
+    },
+    {
+      "answered": false,
+      "api": "pg.query",
+      "certainty": "check",
+      "class": "sql-injection",
+      "column": 23,
+      "cwe": [
+        89
+      ],
+      "facts": [],
+      "framework": null,
+      "group": "probable",
+      "id": "W-524ac8bde46a7466",
+      "language": "typescript",
+      "line": 14,
+      "note": null,
+      "path": "src/shop.ts",
+      "question": "The input seems to reach this call without a check. Does something stop it that the scan did not see?",
+      "recommendations": [
+        "use-query-parameters"
+      ],
+      "severity": "high",
+      "severity_reason": "A stranger can read or change the database.",
+      "steps": [
+        {
+          "line": 14,
+          "path": "src/shop.ts",
+          "what": "Input: part of the address of the request"
+        },
+        {
+          "line": 14,
+          "path": "src/shop.ts",
+          "what": "Input becomes part of the text of an SQL command"
+        }
+      ],
+      "subject": null,
+      "test_code": false,
+      "title": "Input becomes part of a database command",
+      "what": "Input becomes part of the text of an SQL command"
+    }
+  ],
   "limits": [
     "Each result is an observation by BlackScope, not a confirmed vulnerability. A person has to decide.",
     "Nothing found does not mean that nothing is there. BlackScope knows certain frameworks and kinds of weaknesses, and it does not see how the program runs.",
@@ -825,7 +393,187 @@
   "read_in_part": {
     "no-lock-file": 1
   },
-  "recommendations": [],
+  "recommendations": [
+    {
+      "also_change": [
+        "Search for the same way of building commands in the rest of the project, also in reports, exports and admin pages.",
+        "Give the app a database user that can do only what the app needs.",
+        "Look in the logs for signs that somebody already used it. Keep the logs before you change anything."
+      ],
+      "avoid": [
+        "Do not remove or replace single characters in the input instead. Such lists always miss something.",
+        "Do not put quotes around a placeholder. It would become plain text.",
+        "Do not escape values by hand."
+      ],
+      "check": "Search for a name with an apostrophe, such as O'Brien. It must be found and must not cause an error. Then test every sort order and filter. Test only your own copy, with made-up data. Never try this on a system of somebody else.",
+      "check_items": [
+        "W-524ac8bde46a7466"
+      ],
+      "class": "sql-injection",
+      "could": "A stranger could read the data of all customers, change or delete it, or sign in as somebody else.",
+      "examples": [
+        {
+          "code": "const { rows } = await pool.query(\n  'SELECT id, title FROM notes WHERE owner_id = $1 AND title = $2',\n  [user.id, title],\n);\n\n// A name of a column cannot be a placeholder. Take it from a fixed list.\nconst orders = { newest: 'created_at DESC', title: 'title ASC' };\nconst order = Object.hasOwn(orders, sort) ? orders[sort] : orders.newest;",
+          "for": "node-postgres",
+          "text": "Put $1, $2 and so on into the text and the values into the second argument."
+        }
+      ],
+      "first_step": "Where a place has a question, answer it first. That it is meant to be so is not enough. The place may stay as it is only if every part from outside is a value in a placeholder, a number or a name from a fixed list. A tool that exists to run whole commands may stay if a check on the server lets in only people who may read and change the whole database anyway. Then write the reason next to the code. If that is not so, or if nobody knows, repair it. Code that nothing uses any more can be removed instead. Mark in each command which parts come from outside. Values become placeholders, names come from a fixed list.",
+      "found": "1 place in 1 file. Each needs an answer from you first.",
+      "id": "use-query-parameters",
+      "items": [
+        "W-524ac8bde46a7466"
+      ],
+      "libraries": [
+        "node-postgres: Put $1, $2 and so on into the text and the values into the second argument."
+      ],
+      "replacement": "Write the command as fixed text with placeholders, and give the values to the database library separately. Placeholders stand for values only. If a visitor chooses a column or the sort order, look it up in a fixed list in the code.",
+      "severity": "high",
+      "severity_reason": "A stranger can read or change the database.",
+      "sources": [
+        "cwe-89",
+        "node-postgres"
+      ],
+      "title": "Keep input out of the text of SQL commands",
+      "why": "What a visitor types becomes part of the command that your app sends to the database."
+    },
+    {
+      "also_change": [
+        "Links inside the folder can lead out of it. Do not let visitors create links there.",
+        "For archives, also limit the number of files and the total size after unpacking.",
+        "Check also who may read which file. A path inside the folder can still be a file of somebody else.",
+        "Look in the logs for signs that somebody already used it. Keep the logs before you change anything."
+      ],
+      "avoid": [
+        "Do not remove or replace single characters in the input instead. Such lists always miss something.",
+        "Do not compare only the beginning of the path as text. The folder /data/files also begins /data/files-private."
+      ],
+      "check": "Ask for a normal file: it must work. Ask for ../ followed by a file you made one folder higher: it must be refused. Try the same written as %2e%2e%2f and with a full path. Test only your own copy, with made-up data. Never try this on a system of somebody else.",
+      "check_items": [
+        "W-8576097d7a6cc65c"
+      ],
+      "class": "path-traversal",
+      "could": "A stranger could read settings and secrets of the server, or overwrite files of the app.",
+      "examples": [
+        {
+          "code": "import path from 'node:path';\n\nconst folder = path.resolve('files');\nfunction inside(name) {\n  const file = path.resolve(folder, String(name));\n  if (!file.startsWith(folder + path.sep)) throw new Error('Not allowed');\n  return file;\n}",
+          "for": "JavaScript and TypeScript",
+          "text": "Resolve the path and compare it with the folder and a separator at its end. Use the same check for every name in an archive before you write the file."
+        }
+      ],
+      "first_step": "Where a place has a question, answer it first. That it is meant to be so is not enough. The place may stay as it is only if the code checks that the full path stays inside one folder, and everybody who gets here may read every file in it and, if this place writes, replace each of them. A tool that exists to open any file may stay if a check on the server lets in only people who may read and change all files of this machine anyway. Then write the reason next to the code. If that is not so, or if nobody knows, repair it. Code that nothing uses any more can be removed instead. Decide which folder the files belong to. It must hold nothing else, above all no code and no settings.",
+      "found": "1 place in 1 file. Each needs an answer from you first.",
+      "id": "keep-paths-in-their-folder",
+      "items": [
+        "W-8576097d7a6cc65c"
+      ],
+      "libraries": [
+        "JavaScript and TypeScript: Resolve the path and compare it with the folder and a separator at its end. Use the same check for every name in an archive before you write the file."
+      ],
+      "replacement": "Give files your own names, such as a random ID kept in the database. If the name must come from outside, work out the full path first and check that it is still inside the one folder that is meant for it.",
+      "severity": "high",
+      "severity_reason": "A stranger can read or write files outside the folder.",
+      "sources": [
+        "cwe-22",
+        "node-path"
+      ],
+      "title": "Keep file names from input inside one folder",
+      "why": "A visitor, or a name inside an archive, chooses which file your app opens."
+    },
+    {
+      "also_change": [
+        "A check of who is asking is only half of it. Then check that this person may see or change this record.",
+        "Admin routes need a check of the role as well, read from your own database or the checked session.",
+        "Sign-in, sign-up and health checks stay open on purpose. A webhook has no sign-in, but it must check the signature of the sender. For the rest, close everything by default and open single routes.",
+        "Look in the logs for signs that somebody already used it. Keep the logs before you change anything."
+      ],
+      "avoid": [
+        "Do not trust a user ID, role or email that comes in the body, the address or a plain cookie.",
+        "Do not close routes that must stay open, such as the sign-in itself or a webhook with its own signature."
+      ],
+      "check": "Call the route without a session: the answer must be 401 or a redirect to the sign-in, and nothing may have changed. Call it with a session: it must work as before. Keep both as tests. Test only your own copy, with made-up data. Never try this on a system of somebody else.",
+      "check_items": [
+        "W-d45ac8139c3b5d35"
+      ],
+      "class": "missing-sign-in-check",
+      "could": "A stranger who knows or guesses the address could do the same without an account.",
+      "examples": [
+        {
+          "code": "function requireUser(req, res, next) {\n  if (!req.session?.userId) return res.status(401).json({ error: 'Sign in first' });\n  next();\n}\n\napp.use('/api/notes', requireUser, notesRouter);",
+          "for": "Express",
+          "text": "Write one function that checks the session, and put it in front of all private routes. The order counts: app.use must stand before the routes it protects."
+        }
+      ],
+      "first_step": "Where a place has a question, answer it first. Does another service, such as one for payments, send messages to this address? Then it stays open for that service, but it must check the signature of every message before it does anything else. Use the library of that service and the raw body, and refuse a wrong signature with 401. That it is meant to be so is not enough. The place may stay as it is only if every visitor may really do this without an account and see everything that it sends, or if the sign-in is checked in another place that every request passes. Then write the reason next to the code. If that is not so, or if nobody knows, repair it. Code that nothing uses any more can be removed instead. Write down for each route who may use it: everybody, every signed-in person, or admins only.",
+      "found": "1 place in 1 file. Each needs an answer from you first.",
+      "id": "check-sign-in",
+      "items": [
+        "W-d45ac8139c3b5d35"
+      ],
+      "libraries": [
+        "Express: Write one function that checks the session, and put it in front of all private routes. The order counts: app.use must stand before the routes it protects."
+      ],
+      "replacement": "Check the session on the server at the start of the route or action, or in one place that all private routes pass. Hiding a button or redirecting in the page is no protection, because the address can be called directly.",
+      "severity": "high",
+      "severity_reason": "Other routes ask before they touch the same records.",
+      "sources": [
+        "cwe-862",
+        "express-security",
+        "express-session"
+      ],
+      "title": "Check the sign-in inside every route that needs one",
+      "why": "This route or action reads or changes private data, starts a program or writes a file, and no check of who is asking was seen."
+    },
+    {
+      "also_change": [
+        "Treat passwords and tokens that were sent this way over a foreign network as known, and replace them.",
+        "Look for the same setting in environment variables, Docker files and scripts."
+      ],
+      "avoid": [
+        "Do not take out ssl or tls as a whole, also not when the connection fails after the change. Many libraries for databases then connect without encryption and say nothing.",
+        "Do not switch the check off only for some errors, such as the wrong name."
+      ],
+      "check": "Connect to the real service: it must work. In a test, connect to a server of your own with a certificate that the app does not know: it must be refused. Also ask a database whether the connection is encrypted. In PostgreSQL, SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid() must answer true.",
+      "check_items": [],
+      "class": "unsafe-transport",
+      "could": "Somebody in the network between could pretend to be the other side, read passwords and data and change the answers.",
+      "examples": [
+        {
+          "code": "NODE_EXTRA_CA_CERTS=/etc/app/company-ca.pem node server.js",
+          "for": "JavaScript and TypeScript",
+          "text": "Take out only rejectUnauthorized: false and NODE_TLS_REJECT_UNAUTHORIZED=0. Keep the object around it, such as ssl or tls, even if it is then empty. For an authority of your own, set NODE_EXTRA_CA_CERTS to its certificate file when you start Node.js. It is added to the normal ones."
+        },
+        {
+          "code": "const pool = new Pool({\n  connectionString: process.env.DATABASE_URL,\n  ssl: { ca: fs.readFileSync('certs/database-ca.pem', 'utf8') },\n});",
+          "for": "For a connection to a database",
+          "text": "Keep ssl, or the connection is no longer encrypted. Put the certificate of the authority of your database in place of rejectUnauthorized: false. Its provider offers it for download. If the provider uses a well-known authority, an empty ssl: {} is enough. The example is for node-postgres. If its connection address has sslmode or other ssl settings, take them out there, because they replace this object. MySQL2 takes the same ssl, and compares the name of the server only with verifyIdentity: true. In ioredis the object is called tls."
+        }
+      ],
+      "first_step": "Find out why the check was switched off. Mostly it is a certificate made by yourself or an expired one.",
+      "found": "1 place in 1 file.",
+      "id": "check-certificates",
+      "items": [
+        "W-79916ed212064870"
+      ],
+      "libraries": [
+        "JavaScript and TypeScript: Take out only rejectUnauthorized: false and NODE_TLS_REJECT_UNAUTHORIZED=0. Keep the object around it, such as ssl or tls, even if it is then empty. For an authority of your own, set NODE_EXTRA_CA_CERTS to its certificate file when you start Node.js. It is added to the normal ones.",
+        "For a connection to a database: Keep ssl, or the connection is no longer encrypted. Put the certificate of the authority of your database in place of rejectUnauthorized: false. Its provider offers it for download. If the provider uses a well-known authority, an empty ssl: {} is enough. The example is for node-postgres. If its connection address has sslmode or other ssl settings, take them out there, because they replace this object. MySQL2 takes the same ssl, and compares the name of the server only with verifyIdentity: true. In ioredis the object is called tls."
+      ],
+      "replacement": "Take out only the one value that switches the check off, and keep the setting around it that switches the encryption on, such as ssl or tls. If the other side uses a certificate of its own authority, give the app that certificate to trust. Then the check still works.",
+      "severity": "medium",
+      "severity_reason": "Somebody must be between your server and the other side, for example in the same network.",
+      "sources": [
+        "cwe-295",
+        "node-postgres-ssl",
+        "mysql2-ssl",
+        "ioredis",
+        "node-tls",
+        "node-cli"
+      ],
+      "title": "Switch the check of certificates on again",
+      "why": "The app does not check that it talks to the right server."
+    }
+  ],
   "record_id": "00000000000000000000000000000001",
   "schema": "blackscope-check/1",
   "skipped": {
@@ -850,9 +598,81 @@
   "sources": [
     {
       "checked": "2026-12-22",
-      "id": "nist-fips-203",
-      "title": "NIST FIPS 203, ML-KEM. Final, August 2024",
-      "url": "https://csrc.nist.gov/pubs/fips/203/final"
+      "id": "cwe-89",
+      "title": "CWE-89, SQL injection",
+      "url": "https://cwe.mitre.org/data/definitions/89.html"
+    },
+    {
+      "checked": "2026-12-22",
+      "id": "cwe-22",
+      "title": "CWE-22, path traversal",
+      "url": "https://cwe.mitre.org/data/definitions/22.html"
+    },
+    {
+      "checked": "2026-12-22",
+      "id": "cwe-862",
+      "title": "CWE-862, missing authorization",
+      "url": "https://cwe.mitre.org/data/definitions/862.html"
+    },
+    {
+      "checked": "2026-12-22",
+      "id": "cwe-295",
+      "title": "CWE-295, certificate not checked",
+      "url": "https://cwe.mitre.org/data/definitions/295.html"
+    },
+    {
+      "checked": "2026-12-22",
+      "id": "node-postgres",
+      "title": "node-postgres, queries",
+      "url": "https://node-postgres.com/features/queries"
+    },
+    {
+      "checked": "2026-12-22",
+      "id": "node-postgres-ssl",
+      "title": "node-postgres, SSL",
+      "url": "https://node-postgres.com/features/ssl"
+    },
+    {
+      "checked": "2026-12-22",
+      "id": "mysql2-ssl",
+      "title": "MySQL2, SSL",
+      "url": "https://sidorares.github.io/node-mysql2/docs/documentation/ssl"
+    },
+    {
+      "checked": "2026-12-22",
+      "id": "ioredis",
+      "title": "ioredis",
+      "url": "https://github.com/redis/ioredis"
+    },
+    {
+      "checked": "2026-12-22",
+      "id": "node-path",
+      "title": "Node.js, path",
+      "url": "https://nodejs.org/api/path.html"
+    },
+    {
+      "checked": "2026-12-22",
+      "id": "node-tls",
+      "title": "Node.js, tls",
+      "url": "https://nodejs.org/api/tls.html"
+    },
+    {
+      "checked": "2026-12-22",
+      "id": "node-cli",
+      "title": "Node.js, command line and environment",
+      "url": "https://nodejs.org/api/cli.html"
+    },
+    {
+      "checked": "2026-12-22",
+      "id": "express-security",
+      "title": "Express, security in production",
+      "url": "https://expressjs.com/en/advanced/best-practice-security/"
+    },
+    {
+      "checked": "2026-12-22",
+      "id": "express-session",
+      "title": "express-session",
+      "url": "https://github.com/expressjs/session"
     },
     {
       "checked": "2026-12-22",
@@ -862,75 +682,15 @@
     },
     {
       "checked": "2026-12-22",
-      "id": "nist-fips-205",
-      "title": "NIST FIPS 205, SLH-DSA. Final, August 2024",
-      "url": "https://csrc.nist.gov/pubs/fips/205/final"
-    },
-    {
-      "checked": "2026-12-22",
       "id": "nist-ir-8547",
       "title": "NIST IR 8547, transition to post-quantum standards. Final, October 2026",
       "url": "https://csrc.nist.gov/pubs/ir/8547/final"
     },
     {
       "checked": "2026-12-22",
-      "id": "nist-sp-800-227",
-      "title": "NIST SP 800-227, use of key encapsulation. Final, September 2025",
-      "url": "https://csrc.nist.gov/pubs/sp/800/227/final"
-    },
-    {
-      "checked": "2026-12-22",
-      "id": "nist-sp-800-57",
-      "title": "NIST SP 800-57 part 1 revision 5, key management. Final, May 2020",
-      "url": "https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final"
-    },
-    {
-      "checked": "2026-12-22",
-      "id": "nist-sp-800-63b",
-      "title": "NIST SP 800-63B-4, passwords and authentication. Final, 2025",
-      "url": "https://pages.nist.gov/800-63-4/sp800-63b.html"
-    },
-    {
-      "checked": "2026-12-22",
-      "id": "nist-sha-1",
-      "title": "NIST retires SHA-1. News, December 2022",
-      "url": "https://www.nist.gov/news-events/news/2022/12/nist-retires-sha-1-cryptographic-algorithm"
-    },
-    {
-      "checked": "2026-12-22",
-      "id": "rfc-2104",
-      "title": "RFC 2104, HMAC. February 1997",
-      "url": "https://www.rfc-editor.org/rfc/rfc2104"
-    },
-    {
-      "checked": "2026-12-22",
-      "id": "rfc-6149",
-      "title": "RFC 6149, MD2 to historic status. March 2011",
-      "url": "https://www.rfc-editor.org/rfc/rfc6149"
-    },
-    {
-      "checked": "2026-12-22",
-      "id": "rfc-6150",
-      "title": "RFC 6150, MD4 to historic status. March 2011",
-      "url": "https://www.rfc-editor.org/rfc/rfc6150"
-    },
-    {
-      "checked": "2026-12-22",
-      "id": "rfc-6151",
-      "title": "RFC 6151, security of MD5. March 2011",
-      "url": "https://www.rfc-editor.org/rfc/rfc6151"
-    },
-    {
-      "checked": "2026-12-22",
       "id": "rfc-6176",
       "title": "RFC 6176, no SSL 2.0. March 2011",
       "url": "https://www.rfc-editor.org/rfc/rfc6176"
-    },
-    {
-      "checked": "2026-12-22",
-      "id": "rfc-7914",
-      "title": "RFC 7914, scrypt. August 2016",
-      "url": "https://www.rfc-editor.org/rfc/rfc7914"
     },
     {
       "checked": "2026-12-22",
@@ -952,21 +712,9 @@
     },
     {
       "checked": "2026-12-22",
-      "id": "rfc-9106",
-      "title": "RFC 9106, Argon2. September 2021",
-      "url": "https://www.rfc-editor.org/rfc/rfc9106"
-    },
-    {
-      "checked": "2026-12-22",
       "id": "rfc-9325",
       "title": "RFC 9325, recommendations for TLS. November 2022",
       "url": "https://www.rfc-editor.org/rfc/rfc9325"
-    },
-    {
-      "checked": "2026-12-22",
-      "id": "rfc-9936",
-      "title": "RFC 9936, ML-KEM in CMS. Final, March 2026",
-      "url": "https://www.rfc-editor.org/rfc/rfc9936"
     },
     {
       "checked": "2026-12-22",
@@ -982,84 +730,36 @@
     },
     {
       "checked": "2026-12-22",
-      "id": "rfc-10042",
-      "title": "RFC 10042, ML-KEM hybrids for SSH. Final, informational, August 2026",
-      "url": "https://www.rfc-editor.org/rfc/rfc10042"
-    },
-    {
-      "checked": "2026-12-22",
-      "id": "draft-hpke-pq",
-      "title": "Post-quantum and hybrid algorithms for HPKE. Draft",
-      "url": "https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/"
-    },
-    {
-      "checked": "2026-12-22",
-      "id": "openssl-3.5",
-      "title": "OpenSSL 3.5 release notes",
-      "url": "https://openssl-library.org/news/openssl-3.5-notes/"
-    },
-    {
-      "checked": "2026-12-22",
       "id": "nginx-ssl",
       "title": "nginx, ngx_http_ssl_module",
       "url": "https://nginx.org/en/docs/http/ngx_http_ssl_module.html"
-    },
-    {
-      "checked": "2026-12-22",
-      "id": "pyca-changes",
-      "title": "Python cryptography, changelog",
-      "url": "https://cryptography.io/en/latest/changelog/"
-    },
-    {
-      "checked": "2026-12-22",
-      "id": "node-crypto",
-      "title": "Node.js, crypto",
-      "url": "https://nodejs.org/api/crypto.html"
-    },
-    {
-      "checked": "2026-12-22",
-      "id": "node-webcrypto",
-      "title": "Node.js, Web Crypto",
-      "url": "https://nodejs.org/api/webcrypto.html"
-    },
-    {
-      "checked": "2026-12-22",
-      "id": "node-24-webcrypto",
-      "title": "Node.js 24, Web Crypto",
-      "url": "https://nodejs.org/docs/latest-v24.x/api/webcrypto.html"
-    },
-    {
-      "checked": "2026-12-22",
-      "id": "node-tls",
-      "title": "Node.js, tls",
-      "url": "https://nodejs.org/api/tls.html"
     }
   ],
   "summary": {
     "answered": 0,
-    "cryptography": 11,
+    "cryptography": 2,
     "cryptography_only": {},
     "failed": [],
     "files": {
-      "examined": 6,
-      "found": 8,
+      "examined": 3,
+      "found": 5,
       "partly_examined": 1,
       "skipped": 1
     },
     "found": {
       "high": 0,
       "low": 0,
-      "medium": 0
+      "medium": 1
     },
     "in_test_code": 0,
     "not_kept": 0,
     "probable": {
-      "high": 0,
+      "high": 2,
       "low": 0,
       "medium": 0
     },
     "to_check": {
-      "high": 0,
+      "high": 3,
       "low": 0,
       "medium": 0
     }
