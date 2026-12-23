@@ -3,7 +3,51 @@
 No version has been released. The [capability matrix](docs/capabilities.md) compares
 the newest one with 0.2.0.dev0 (`5dd6e10`).
 
-## Unreleased · 0.4.0.dev0
+## Unreleased · 0.5.0.dev0
+
+**Added**
+
+- [`blackscope check`](docs/check.md) is one scan with one result: weaknesses found by rules
+  of its own, first what the code shows and what is probably a weakness, then questions for a
+  person, then cryptography, then what was not read. `--sarif` prints the results for CI,
+  `--track` puts them into a findings record, and `--jobs` sets how many processes read files.
+  `blackscope show` prints a saved result again.
+- [What it looks for](docs/check.md#what-it-looks-for): input of a visitor that reaches a
+  dangerous place, missing checks of the sign-in, the role and the owner, secrets, private data,
+  and unsafe settings of the app, containers, workflows and databases. It follows input from
+  file to file in Python, JavaScript, TypeScript, Go and Java. Only what the code
+  shows in one place is called a problem. An input that seems to reach a dangerous call is
+  probably a weakness, and the rest is a question. The README says [what was
+  measured](README.md#what-was-measured), the [limitations](docs/limitations.md#code-scan) name
+  known mistakes, and a [comparison](docs/comparison.md) shows other scanners beside it.
+- A fix brief for each recommendation of the check, with an example for common frameworks.
+- `check` compares the versions in [lock files](docs/dependencies.md) with published
+  advisories that `blackscope advisories update` keeps on your computer. The report says how
+  new they are, and which lists of packages could not be compared.
+- Lists of packages up to 32 MiB are read, also from GitHub.
+
+**Changed**
+
+- The files of a check are called `check-report` and `check-findings`. Records of 0.4 stay
+  readable. Version 0.4 refuses the new ones and leaves them as they are.
+
+**Removed**
+
+- Running Opengrep, with `--general-rules`, `--scanner` and `--no-general`. Its results in
+  records of 0.4 can still be read, exported and deleted.
+
+**Fixed**
+
+- A weaker key size or algorithm is no longer hidden behind a stronger one when a loop counts
+  through a list, a function sets a variable or a table of the file, a field is changed
+  through its class, a Java enum or record changes what it gets, an entry of a list is
+  replaced or added, or a size is changed in a branch.
+- A TLS cipher list that is made longer in the code keeps the names it had, and `!kRSA` and
+  similar parts take out what they exclude.
+- A code scan of 0.4 that holds results of Opengrep can be inspected and deleted. Version 0.4
+  itself refused, because its report also names the findings record with those results.
+
+## 0.4.0.dev0
 
 **Added**
 
@@ -18,7 +62,7 @@ the newest one with 0.2.0.dev0 (`5dd6e10`).
 - `crypto-findings.json`, which `findings import` accepts, to track each result to its fix.
 - [GitHub addresses](docs/github.md): `check` can download one state of a repository, after
   you confirm the address, and removes the copy at the end.
-- [Other weaknesses](docs/general-check.md): `check` can run Opengrep if you install it and
+- Other weaknesses: `check` can run Opengrep if you install it and
   name rules. BlackScope includes neither.
 - [Evaluation of the code scan](docs/quantum-evaluation.md), with labels frozen before the
   first run. [On real public projects](README.md#what-was-measured) the scan misses most uses

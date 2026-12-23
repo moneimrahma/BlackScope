@@ -9,7 +9,8 @@ arithmetic is on small whole numbers and short strings that are written in the f
 import re
 from collections import deque
 from dataclasses import dataclass, field, replace
-from itertools import takewhile
+from functools import cached_property
+from itertools import islice, takewhile
 
 from .crypto_analysis import COMPLEX, IMPORT, UNUSED, Hint, Use
 from .crypto_catalog import (
@@ -19,6 +20,7 @@ from .crypto_catalog import (
     WEAK_MAC,
     Named,
     digest,
+    names_one,
     note,
     spoken,
 )
@@ -32,15 +34,24 @@ MAX_LASTS = 3
 # A list such as DES-CBC3-SHA:AES128-SHA, or DES/ECB. It still names the same if unknown
 # text is added, but sha can become sha512.
 NAMES_MORE = re.compile(r"[:,;/\s]|-[A-Za-z]")
+# What begins like this is a further name.
+SEPARATED = re.compile(r"[:,;\s]")
 MAX_ROUNDS = 3
 MAX_EARLY = 6
 MAX_SCOPES = 40
 MAX_BASES = 20
 MAX_NAME = 200
 MAX_NUMBER = 1 << 32
+MAX_WANTED = 50
+MAX_INNER = 3
+MAX_ADDED = 10
+MAX_TESTS = 100
+# After a third of them the objects of a class share their fields, for the whole file.
 MAX_STEPS = 3_000_000
-# After so many steps the objects of a class share their fields, for the whole file.
-MAX_APART = 1_000_000
+MAX_TOGETHER = 600_000  # for a file with parts of others
+# The lines of the second file of a project begin here, those of the third at twice this
+# number, and so on. No file has as many lines.
+LINES = 1 << 21
 # Added to the note of a use.
 ANY_OBJECT = (
     "This is a possible value. The file does not show which object is used, so it may "
@@ -48,7 +59,7 @@ ANY_OBJECT = (
 )
 # Kinds of facts, see Flow.facts.
 LOOSE, MADE, DOES, GOT, SEEN = "loose", "made", "does", "got", "seen"
-SETS = "sets"
+SETS, FILLED, GROWN = "sets", "filled", "grown"
 
 
 @dataclass(slots=True, eq=False)
@@ -71,6 +82,7 @@ class Name(Node):
 class Attr(Node):
     base: Node = None
     name: str = ""
+    maybe: bool = False  # a.b?.(), which does nothing if there is no b
 
 
 @dataclass(slots=True, eq=False)
@@ -146,6 +158,20 @@ class Import(Node):
 
 
 @dataclass(slots=True, eq=False)
+class Export(Node):
+    """name: what others import, "default", or "*" for all of target.
+
+    local: the name in this file or in target. target: the module it comes from, if it
+    is only passed on. value: the node, if it has no name of its own.
+    """
+
+    name: str = ""
+    local: str | None = None
+    target: str | None = None
+    value: Node = None
+
+
+@dataclass(slots=True, eq=False)
 class Assign(Node):
     target: Node = None
     value: Node = None
@@ -212,11 +238,16 @@ class Block(Node):
 
 @dataclass(slots=True, eq=False)
 class Branch(Node):
-    """first runs, then at most one of the paths. complete: exactly one of them."""
+    """first runs, then at most one of the paths. complete: exactly one of them.
+
+    tests: what has to hold for each path, see Tests. None if that is not known, and
+    ELSE for the path that runs if no other one does.
+    """
 
     first: list = field(default_factory=list)
     paths: list = field(default_factory=list)
     complete: bool = False
+    tests: tuple = ()
 
 
 @dataclass(slots=True, eq=False)
@@ -322,20 +353,28 @@ class Many:
 class Rows:
     """name: (value, node of the name). places: the calls that passed it, by their id.
 
-    default: the function and parameter that it is the default of.
+    default: the function and parameter that it is the default of. node: where it is
+    written.
     """
 
     values: dict
     places: dict = field(default_factory=dict)
     default: object = None
+    node: object = None
 
 
 @dataclass(slots=True, eq=False)
 class Seq:
-    """places: the calls that passed it to a function of this file, by their id."""
+    """places: the calls that passed it to a function of this file, by their id.
+
+    own: how many entries still stand where the list was written, once others were added.
+    added: how many these are.
+    """
 
     values: list
     places: dict = field(default_factory=dict)
+    own: int = None
+    added: int = 0
 
 
 @dataclass(slots=True, eq=False)
@@ -359,6 +398,8 @@ class Local:
     arrivals: dict = field(default_factory=dict)
     # The object that self means around a function inside a method.
     around: object = None
+    # The parameters that got a value chosen at run time.
+    chosen: set = field(default_factory=set)
 
 
 @dataclass(slots=True, eq=False)
@@ -397,6 +438,26 @@ class Object:
     name: str | None = None
 
 
+@dataclass(slots=True, eq=False)
+class Module:
+    """A file or package of this project, as what an import of it gives."""
+
+    path: str | None
+    name: str = ""
+
+
+@dataclass(slots=True, eq=False)
+class Unit:
+    """The statements of one of several files that are followed together.
+
+    top: the names that its functions see, from the outermost to those of the module.
+    """
+
+    path: str
+    body: list
+    top: list
+
+
 def options(value):
     if isinstance(value, Many):
         return value.options
@@ -425,7 +486,7 @@ def typed(value):
 def steady(value):
     """Whether a value is the same in every pass, unlike an object that a call made."""
     return all(
-        isinstance(option, (Lit, Type, Object))
+        isinstance(option, (Lit, Type, Object, Module))
         or isinstance(option, Ref)
         and not isinstance(option.owner, (Thing, Rows))
         for option in options(value)
@@ -451,6 +512,15 @@ def origins(option):
     return () if place is None else (place,)
 
 
+def meant(value):
+    """Without an empty text, if there is something else that is taken instead."""
+    found = options(value)
+    kept = tuple(o for o in found if not isinstance(o, Lit) or o.value != "")
+    if len(kept) in (0, len(found)):
+        return value
+    return replace(value, options=kept) if len(kept) > 1 else kept[0]
+
+
 def leaves(value):
     """The single objects behind a value, and classes for those nobody knows."""
     found = {}
@@ -464,6 +534,89 @@ def leaves(value):
 
 # In a field of a parameter: what the caller had there can still be there.
 KEPT = Lit(object())
+# What a call passes if nobody knows it. Only used if several files are followed, so that
+# a call with a known value does not speak for one without.
+UNSEEN = object()
+# A number that was changed, and nobody knows to what.
+CHANGED = Lit(object())
+# A key of at least this size is not outdated for that.
+ENOUGH = 2048
+
+
+def _same(left, right):
+    kinds = {type(left.value), type(right.value)}
+    return left.value == right.value if len(kinds) == 1 else None
+
+
+def _less(left, right):
+    kinds = {type(left.value), type(right.value)}
+    return left.value < right.value if kinds == {int} else None
+
+
+def _opposite(compare):
+    def opposite(left, right):
+        held = compare(left, right)
+        return None if held is None else not held
+
+    return opposite
+
+
+def _more(left, right):
+    return _less(right, left)
+
+
+# The path of a Branch that runs if no other one does.
+ELSE = ("else",)
+SAME = ("==", "===", "!=", "!==")
+COMPARES = {
+    **dict.fromkeys(("==", "==="), _same),
+    **dict.fromkeys(("!=", "!=="), _opposite(_same)),
+    "<": _less,
+    ">": _more,
+    "<=": _opposite(_more),
+    ">=": _opposite(_less),
+}
+
+
+def _places(option):
+    """The ids of the calls that passed a value."""
+    if isinstance(option, (Rows, Seq)):
+        return option.places
+    place = getattr(option, "place", None)
+    return () if place is None else (id(place),)
+
+
+def _only(option, calls):
+    places = _places(option)
+    return bool(places) and all(place in calls for place in places)
+
+
+def _constant(value):
+    """The name of a constant of an enum in Java, see enum in crypto_java_syntax."""
+    named = value.values.get("name()0") if isinstance(value, Rows) else None
+    if named is None or not isinstance(named[0], Local):
+        return None
+    body = named[0].node.body
+    known = len(body) == 1 and isinstance(body[0], Return)
+    return body[0].value.value if known and isinstance(body[0].value, Const) else None
+
+
+def _named(node, name):
+    return isinstance(node, Name) and node.name == name
+
+
+def _tested(test):
+    """The names in a test."""
+    found, waiting = {}, [test]
+    while waiting and len(found) < MAX_EARLY:
+        kind, *rest = waiting.pop() or ("",)
+        if kind in ("and", "or"):
+            waiting += rest[0]
+        elif kind == "not":
+            waiting += rest
+        else:
+            found.update((n.name, None) for n in rest if isinstance(n, Name))
+    return found
 
 
 def stripped(value):
@@ -473,6 +626,14 @@ def stripped(value):
         return value
     kept = tuple(o for o in value.options if o is not KEPT)
     return replace(value, options=kept) if len(kept) > 1 else kept[0]
+
+
+def unseen(value):
+    """Whether some call passes a value that nobody knows, or a change leaves one."""
+    return any(
+        isinstance(o, Lit) and (o.value is UNSEEN or o.value is CHANGED.value)
+        for o in options(value)
+    )
 
 
 def latest(new, old):
@@ -536,20 +697,25 @@ class Asked:
     def __init__(self, flow, node, api, owner, args, named, places):
         self.flow, self.node, self.api, self.owner = flow, node, api, owner
         self.args, self.named, self.places = args, named, places
-        self.passed = self.origin = None
+        self.passed = self.origin = self.caller = None
         self.picked = self.unsure = False
         # Options that a field holds in some object of a class, by their id.
         self.shared = ()
         # A name without a dot is a setting or method of an object nobody knows.
-        flow.asked = flow.asked or "." not in api or bool(flow.rules.library(api))
+        self.known = bool(flow.rules.library(api))
+        flow.asked = flow.asked or "." not in api or self.known
 
     def value(self, index=None, name=None):
         """The value of one argument, by position or name."""
         if name in self.named:
-            return self.named[name]
-        if index is not None and index < len(self.args):
-            return self.args[index]
-        return None
+            found = self.named[name]
+        elif index is not None and index < len(self.args):
+            found = self.args[index]
+        else:
+            return None
+        if self.known:
+            self.flow.want(found)
+        return found
 
     def given(self, index=None, name=None):
         return name in self.named or index is not None and index < len(self.args)
@@ -559,6 +725,8 @@ class Asked:
         for value in self.args[index:] if index is not None else self.args:
             for row in options(value):
                 if isinstance(row, Rows) and name in row.values:
+                    if self.known:
+                        self.flow.want(row)
                     return row.values[name]
         return None, None
 
@@ -573,8 +741,16 @@ class Asked:
             self.flow.mentioned.pop(id(option), None)
             place = getattr(option, "place", None)
             if place is not None and place is self.passed:
-                self.origin = place
+                self.caller = place
+                if self.flow.moves(option, self.node):
+                    self.origin = place
         return found
+
+    def want(self, value):
+        """Other files may decide a value that a rule reads. A missing one is not given."""
+        given = (*self.args, *self.named.values())
+        if self.known and (value is not None or any(item is None for item in given)):
+            self.flow.want(value)
 
     def doubt(self, value):
         """Remember if what decides the result may belong to another object."""
@@ -598,6 +774,7 @@ class Asked:
 
         Each list is read once: one that grows in branches is part of itself many times.
         """
+        self.want(value)
         found, seen, waiting = [], set(), [value]
         while waiting:
             value = waiting.pop()
@@ -622,19 +799,25 @@ class Asked:
 
     def number(self, value):
         """The smallest whole number a value can be, or None."""
+        self.want(value)
         numbers = [
             option.value
             for option in options(value)
             if isinstance(option, Lit)
             and type(option.value) is int
-            and 0 <= option.value < MAX_NUMBER
+            # Zero stands for the usual size, which the code or the library then takes.
+            and 0 < option.value < MAX_NUMBER
         ]
         if numbers:
             self.doubt(value)
-        return min(numbers, default=None)
+        least = min(numbers, default=None)
+        if least is not None and least >= ENOUGH and unseen(value):
+            return None
+        return least
 
     def names(self, value):
         """Known names of constants and objects, such as SHA-1 or TLS 1.0."""
+        self.want(value)
         found = []
         lists, rest = self.split(value)
         if lists:
@@ -647,7 +830,7 @@ class Asked:
             elif isinstance(option, Thing):
                 known = option.algorithm
                 for use in option.uses:
-                    use.absorbed = use.loose
+                    self.absorb(use)
             else:
                 known = None
             if known:
@@ -676,13 +859,31 @@ class Asked:
         use = self.flow.report(
             self.api, named, place, picked=self.picked, unsure=self.unsure
         )
-        use.loose = loose
+        use.loose, use.caller = loose, self.caller
         return use
+
+    def absorb(self, use, sure=False):
+        """Leave out a use that this call says more about, if both are in one file."""
+        if use.line // LINES == self.flow.site // LINES:
+            use.absorbed = sure or use.loose
+
+    def near(self, *things):
+        """Whether the call that made one of these is reported in the file of this call.
+
+        If another file made it or brings it back, this call counts as well. A test that
+        passes a key must not hide what the program does with keys.
+        """
+        here, brought = self.flow.site // LINES, self.flow.brought
+        return any(
+            use.line // LINES == here and (use.line, use.column) not in brought
+            for each in things
+            for use in each.uses
+        )
 
     def hint(self, name, kind, note=None, *, place=None):
         """Say something that is not a result, such as a default of the library."""
         self.flow.hint(name, kind, (place or self.node).line, note)
-        self.flow.reached.add(self.api)
+        self.flow.reach(self.api)
 
     def mac(self, algorithm, hashed):
         """HMAC and similar. A weak hash in it is no finding, but gets a note."""
@@ -696,20 +897,85 @@ class Asked:
         return self.report(algorithm, purpose, signature_hash=weak or strong)
 
 
+class Tests:
+    """What the conditions of a file compare, by the node that a reader made of them.
+
+    A test is ("is", node), ("not", test), ("and", tests), ("or", tests) or a sign
+    with two nodes, such as ("<", node, node). None is one that nobody can judge.
+    """
+
+    def __init__(self):
+        self.known = {}
+
+    def add(self, node, test):
+        self.known[id(node)] = node, test
+        return node
+
+    def of(self, node):
+        if id(node) in self.known:
+            return self.known[id(node)][1]
+        if isinstance(node, (Name, Attr)):
+            return "is", node
+        if isinstance(node, Other) and node.quiet and len(node.items) == 1:
+            return self.of(node.items[0])
+        if isinstance(node, Call) and isinstance(node.func, Attr) and node.args:
+            equal = (
+                node.func.name.partition("()")[0] == "equals" and len(node.args) == 1
+            )
+            return self.pair("==", node.func.base, node.args[0]) if equal else None
+        return None
+
+    def flat(self, signs, items):
+        """a < 1 && b, as the parts and the signs between them"""
+        if len(items) != len(signs) + 1:
+            return None  # such as instanceof, which has a type behind it
+        for sign, name in (("||", "or"), ("&&", "and")):
+            if sign in signs:
+                parts, start = [], 0
+                for end in [n for n, s in enumerate(signs) if s == sign] + [len(signs)]:
+                    parts.append(self.flat(signs[start:end], items[start : end + 1]))
+                    start = end + 1
+                return name, parts
+        if not signs:
+            return self.of(items[0])
+        return self.pair(signs[0], *items) if len(signs) == 1 else None
+
+    def inside(self, node):
+        while isinstance(node, Other) and node.quiet and len(node.items) == 1:
+            if id(node) in self.known:
+                break
+            node = node.items[0]
+        return node
+
+    def pair(self, sign, left, right):
+        left, right = self.inside(left), self.inside(right)
+        plain = isinstance(left, (Name, Attr, Const))
+        known = plain and isinstance(right, (Name, Attr, Const))
+        return (sign, left, right) if known and sign in COMPARES else None
+
+
 class Flow:
     """Go through one file to learn its names, and again until nothing new is learned.
 
     The last pass reports.
     """
 
-    def __init__(self, rules):
+    def __init__(self, rules, linker=None):
         self.rules = rules
+        # What imports from other files of the project stand for. See crypto_project.
+        self.linker = linker
+        self.site = 0  # the line of the call or setting that is looked at
         self.apart = True
-        self.imported = {}
-        self.reached = set()
+        self.limit = MAX_TOGETHER if linker else MAX_STEPS
+        self.imported, self.offered = {}, {}
+        # The calls that made a key which comes back into their file through another one.
+        self.brought = set()
+        self.reached = {}  # what each file has used of a library, by its number
         self.taken = {}
         self.kept = []
         self.asked = False
+        # The lines of calls that need a value which other files may decide.
+        self.wanting = {}
         # Set if part of the file was left out. Give it on as Analysis.problem.
         self.problem = None
         # Constants, and the algorithms that texts name.
@@ -733,6 +999,7 @@ class Flow:
             Assign: self._assign,
             Adjust: self._adjust,
             Import: self._import,
+            Export: self._export,
             Block: self._block,
             Outward: self._outward,
             Branch: self._branch,
@@ -744,6 +1011,7 @@ class Flow:
     def _clear(self):
         """Know nothing yet about the values in the file."""
         self.steps, self.uses, self.earlier = 0, {}, {}
+        self.sizes = {}  # of each generator that one call has made, in this pass
         self.module, self.types, self.members, self.objects = {}, {}, {}, {}
         # blind: methods that are called on objects nobody knows, by name.
         self.index, self.blind = {}, set()
@@ -752,6 +1020,8 @@ class Flow:
         # What is known about fields: by class, object or constructor. Values that others
         # set are under (LOOSE, class or object). known is from the pass before.
         self.facts, self.known, self.loosened = {}, {}, set()
+        # Where a function sets a field of a table outside it, by the path to the field.
+        self.filled = {}
         self.loosenings = 0
         self.rounds, self.mixed = {}, ({}, {})
         self.locals = {}
@@ -759,18 +1029,15 @@ class Flow:
     def run(self, body):
         """Return the uses. If the file is too large, those that were found so far."""
         try:
-            self._passes(body)
-        except TooMany:
-            self.apart = False
-            self._clear()
-            self.steps = MAX_STEPS // 2
-        except MemoryError:
-            self.problem = COMPLEX
-        if not self.apart:
             try:
                 self._passes(body)
-            except MemoryError:
-                self.problem = COMPLEX
+            except TooMany:
+                self.apart = False
+                self._clear()
+                self.steps = self.limit // 2
+                self._passes(body)
+        except MemoryError:
+            self.problem = COMPLEX
         if self.problem == COMPLEX:
             self.uses = {**self.earlier, **self.uses}
         return [use for use in self.uses.values() if not use.absorbed]
@@ -782,14 +1049,19 @@ class Flow:
                 break
             self.again = False
             self.earlier, self.uses, self.later = self.uses, {}, deque()
+            self.sizes = {}
             self.told, self.mentioned, self.picking = {}, Mentions(), False
             # What fields hold in some object of a class, in this pass and the one before.
             self.mixed = {}, self.mixed[0]
             self.loose, self.partials, self.made = {}, {}, {}
-            self._start([self.module], None)
-            self.current = None
-            self.statements(body)
-            self._finish()
+            self.wanting = {}
+            units = self.linker.units(self) if self.linker else None
+            for unit in units or [Unit("", body, [self.module])]:
+                self._start(unit.top, None)
+                self.current = None
+                self.statements(unit.body)
+                self._finish()
+                self._settled(unit.top)
             while self.later:
                 self._body(*self.later.popleft())
             while self.partials:
@@ -797,40 +1069,171 @@ class Flow:
                 self._apply(function, function.node, [], {}, {})
             for key, (option, node) in self.loose.items():
                 if key not in self.taken:
+                    self.site = node.line
                     self.report(option.name, self.rules.bare[option.name], node)
             self._compare(number)
+            if self.linker:
+                self.linker.settle(self)
         if self.again and self.apart and self.objects:
             raise TooMany
         if self.again:
             self.problem = COMPLEX
 
+    def _settled(self, top):
+        """Add what functions store in names of the module and in the tables there. Any
+        function can run after them, wherever it is written."""
+        tops = {id(scope) for scope in top}
+        for key, names in list(self.known.items()):
+            if not isinstance(key, tuple) or key[0] is not SETS or not key[1].scope:
+                continue
+            around = self._lasting(key[1].scope[0])
+            self.steps += len(names)
+            for depth, name in names:
+                scope = around[depth] if depth < len(around) else None
+                if id(scope) in tops:
+                    value = self._fact(key, (depth, name))
+                    if isinstance(name, tuple):
+                        self._fill(scope, name, value)
+                    else:
+                        scope[name] = joined([scope.get(name), value])
+
+    def _fill(self, scope, path, value):
+        """Add a value to a field of the table that a name stands for: (name, field)."""
+        found = options(scope.get(path[0]))
+        for step in path[1:-1]:
+            rows = [o for o in found if isinstance(o, Rows) and step in o.values]
+            found = options(merged(*(o.values[step][0] for o in rows)))
+        self.steps += len(path) + len(found)
+        for option in found:
+            if isinstance(option, Rows):
+                old = option.values.get(path[-1])
+                new = joined([old, (value, self.filled[path])])
+                self._put(option.values, path[-1], new)
+
     def _matters(self):
         """Whether the file has to do with a known library, or a rule was asked."""
-        return self.asked or self._relevant()
+        return self.asked or bool(self._relevant())
 
     def _relevant(self):
-        return any(
-            self.rules.library(node.full or node.target)
+        """The numbers of the files that import a known library."""
+        return {
+            node.line // LINES
             for node in self.imported.values()
-        )
+            if self.rules.library(node.full or node.target)
+        }
+
+    def carried(self, module=None):
+        """{name: members} of what holds something of a library, or gives it back.
+
+        members: the fields and methods of a class that do. None means the name itself.
+        """
+        found = {}
+        names = {**self.module, **self.offered} if module is None else module
+        for name, value in names.items():
+            classes = [o for o in options(value) if isinstance(o, (Type, Object))]
+            members = set()
+            for item in classes:
+                fields = {**item.names, **self.known.get(item, {})}
+                if isinstance(item, Object):
+                    kind = item.kind
+                    fields = {**kind.names, **self.known.get(kind, {}), **fields}
+                held = [n for n, v in fields.items() if self._holds(v, 1)]
+                members.update(str(name).partition("()")[0] for name in held)
+            if members:
+                found[name] = tuple(sorted(members))
+            elif not classes and self._holds(value):
+                found[name] = None
+        return found
+
+    def _holds(self, value, depth=0):
+        """Whether a value is something of a library, or a function that returns it."""
+        if depth > MAX_INNER:
+            return False
+        for option in options(value):
+            found = ()
+            if isinstance(option, Thing):
+                # Not a Map, a list or a text that is put together.
+                if option.uses or option.algorithm or self.rules.library(option.kind):
+                    return True
+            elif isinstance(option, Ref):
+                if option.name.partition("()")[0] in self.rules.meant:
+                    return True
+            elif isinstance(option, Local):
+                found = (option.result,)
+            elif isinstance(option, Rows):
+                found = [item for item, _ in option.values.values()]
+            elif isinstance(option, Seq):
+                found = option.values
+            if any(self._holds(item, depth + 1) for item in found[:MAX_WANTED]):
+                return True
+        return False
 
     def hints(self):
         """What the rules told, and known libraries that nothing was seen of."""
-        found = dict(self.told)
-        for algorithm, line in self.mentioned.values() if self._relevant() else ():
-            self.hint(algorithm, UNUSED, line, found=found)
+        found, relevant = dict(self.told), self._relevant()
+        for algorithm, line in self.mentioned.values():
+            if line // LINES in relevant:
+                self.hint(algorithm, UNUSED, line, found=found)
         for node in self.imported.values():
             name = self.rules.library(node.full or node.target)
             if name and not any(
                 api == name or api.startswith((name + ".", name + "/"))
-                for api in self.reached
+                for api in self.reached.get(node.line // LINES, ())
             ):
-                found.setdefault(name, Hint(name, IMPORT, node.line))
+                key = name, node.line // LINES
+                found.setdefault(key, Hint(name, IMPORT, node.line))
         return sorted(found.values(), key=lambda h: (h.line, h.kind, h.name))
 
     def hint(self, name, kind, line, note=None, *, found=None):
         found = self.told if found is None else found
         found.setdefault((name, kind, line), Hint(name, kind, line, note))
+
+    def siblings(self, call):
+        """The calls of the functions that this one calls, by their id."""
+        self.steps += len(self.locals)
+        found = [o.calls for o in self.locals.values() if id(call) in o.calls]
+        return set().union(*found)
+
+    @staticmethod
+    def moves(option, node):
+        """Whether a use belongs to the call that passed this, not to the function.
+
+        Between files that takes a text which names an algorithm, and not a password.
+        """
+        if (
+            not isinstance(option, Lit)
+            or option.place.line // LINES == node.line // LINES
+        ):
+            return getattr(option, "value", None) is not UNSEEN
+        return isinstance(option.value, str) and names_one(option.value)
+
+    def want(self, value, depth=0):
+        """Remember a value that a rule asks for, if other files may decide it."""
+        if self.linker and self.site // LINES != self.linker.core.number:
+            return
+        for option in options(value) or (None,):
+            line = None
+            if option is None:
+                line = self.site
+            elif isinstance(option, (Lit, Ref)):
+                if option.place or option.through or option.default:
+                    line = self.site
+                elif isinstance(option, Ref) and option.owner is None:
+                    if not self.rules.library(option.name):
+                        line = self.site
+                if isinstance(option, Lit) and option.value is UNSEEN:
+                    self.wanting[option.place.line] = None
+            elif isinstance(option, (Rows, Seq)):
+                if option.places or getattr(option, "default", None):
+                    line = self.site
+                inner = [*islice(option.values, MAX_WANTED)] if depth < 2 else ()
+                self.steps += len(inner)
+                for item in inner:
+                    if isinstance(option, Rows):
+                        item = option.values[item][0]
+                    self.want(item, depth + 1)
+            if line is not None:
+                self.wanting[line] = None
 
     def cut(self, value):
         """Say that a value which matters had more options than are looked at."""
@@ -854,11 +1257,26 @@ class Flow:
             if unsure:
                 use.note = f"{use.note} {ANY_OBJECT}" if use.note else ANY_OBJECT
             use.api, use.algorithm, use.possible = api, named.algorithm, {}
+            use.sites = set()
+        elif use.algorithm == named.algorithm:
+            size, known = (
+                p.get("key_bits") for p in (named.parameters, use.parameters)
+            )
+            if size is not None and (known is None or size < known):
+                # The same call on another path, with a smaller size.
+                use.parameters["key_bits"] = size
         if picked:
             self._possible(use, api, named)
+        use.sites.add(self.site // LINES)
         self.uses[key] = use
-        self.reached.add(api)
+        self.reach(api)
         return use
+
+    def reach(self, *apis):
+        """Remember what the file that is looked at uses. Return all of it."""
+        found = self.reached.setdefault(self.site // LINES, set())
+        found.update(apis)
+        return found
 
     @staticmethod
     def _possible(use, api, named):
@@ -914,13 +1332,23 @@ class Flow:
         if node is None:
             return None
         self.steps += 1
-        if self.steps > MAX_APART and self.apart and self.objects:
+        if self.steps > self.limit // 3 and self.apart and self.objects:
             raise TooMany
-        if self.steps > MAX_STEPS:
+        if self.steps > self.limit:
             raise MemoryError
         return self.handlers[type(node)](node)
 
+    def _export(self, node):
+        value = self.value(node.value)
+        if node.value is not None:
+            self.offered[node.name] = value
+        if self.linker:
+            self.linker.exported(self, node, value)
+        return value
+
     def _import(self, node):
+        if self.linker and self.linker.imported(self, node):
+            return
         self.imported.setdefault((node.full or node.target, node.line), node)
         if node.name is None:
             known = {**self.rules.calls, **self.rules.names}
@@ -1150,11 +1578,117 @@ class Flow:
 
     def _branch(self, node):
         self.statements(node.first)
-        paths = [self._path(body, (), None) for body in node.paths]
+        begin = [self._holding(test) for test in self._conditions(node)]
+        begin += [()] * (len(node.paths) - len(begin))
+        bodies = [*node.paths]
+        if len(begin) > len(bodies) and begin[-1]:
+            bodies.append([])  # what is left if no path runs
+        begins = zip(bodies, begin, strict=False)
+        paths = [self._path(body, start, None) for body, start in begins]
         ends = [end for _, end, _ in paths if end is not None]
-        if not node.complete:
+        if not node.complete and len(bodies) == len(node.paths):
             ends.append({})
         self._merge([changes for changes, _, _ in paths], ends)
+
+    @staticmethod
+    def _conditions(node):
+        """What holds in each path, and at the end what does if none of them runs."""
+        if not any(node.tests) or len(node.tests) != len(node.paths):
+            return []
+        known = [test for test in node.tests if test is not ELSE]
+        others = "not", ("or", known[:MAX_TESTS])
+        found, before = [], []
+        for test in node.tests:
+            if test is ELSE:
+                found.append(others)
+            else:
+                found.append(("and", [test, ("not", ("or", before[-MAX_EARLY:]))]))
+                before.append(test)
+        return found if node.complete else [*found, others]
+
+    def _holding(self, test):
+        """The names that can only have some of their values if this test holds.
+
+        If a call of this function gave one of the others, what it gave as the other
+        parameters does not get here either.
+        """
+        found, gone = {}, set()
+        for name in _tested(test):
+            scope = next((s for s in self.scopes[self.base :] if name in s), None)
+            old = options(scope[name]) if scope is not None else ()
+            if name in self.outer or not old:
+                continue
+            self.steps += len(old)
+            kept = [o for o in old if self._holds_for(test, name, o) is not False]
+            if len(kept) == len(old):
+                continue
+            found[name] = scope, kept
+            here = {place for o in kept for place in _places(o)}
+            gone.update(p for o in old for p in _places(o) if p not in here)
+        calls = self.current.calls if self.current is not None else ()
+        gone = gone.intersection(calls)
+        if gone:
+            scope = self.scopes[self.base]
+            for name, _ in self.current.node.parameters:
+                known = found.get(name, (scope, options(scope.get(name))))[1]
+                kept = [o for o in known if not _only(o, gone)]
+                if len(kept) < len(known) and name not in self.outer:
+                    found[name] = scope, kept
+        return [(s, name, self._some(s[name], k)) for name, (s, k) in found.items()]
+
+    @staticmethod
+    def _some(value, kept):
+        if len(kept) < 2:
+            return kept[0] if kept else None
+        return replace(value, options=tuple(kept))
+
+    def _holds_for(self, test, name, option):
+        """Whether a test holds if a name has this value. None if that is not known."""
+        self.steps += 1
+        if test is None:
+            return None
+        kind, *rest = test
+        if kind == "not":
+            held = self._holds_for(rest[0], name, option)
+            return None if held is None else not held
+        if kind in ("and", "or"):
+            stops, known = kind == "or", True
+            for part in rest[0]:
+                held = self._holds_for(part, name, option)
+                if held is stops:
+                    return stops
+                known = known and held is not None
+            return not stops if known else None
+        if kind == "case":
+            constant = _constant(self._tested_value(rest[0], name, option))
+            if constant:
+                return constant == rest[1].name
+            kind = "=="
+        values = [self._tested_value(node, name, option) for node in rest]
+        if None in values:
+            return None
+        if any(isinstance(value, Rows) for value in values):
+            known = [_constant(value) for value in values]
+            if kind not in SAME or None in known:
+                return None
+            if known[0] == known[1] and values[0] is not values[1]:
+                return None
+            return (known[0] == known[1]) is not kind.startswith("!")
+        return bool(values[0].value) if kind == "is" else COMPARES[kind](*values)
+
+    def _tested_value(self, node, name, option):
+        """A plain value or a constant of an enum. None if there are several, or if a
+        caller can have given one that nobody knows."""
+        if _named(node, name):
+            value = option
+        elif isinstance(node, Name) and any(
+            node.name in scope for scope in self.scopes[max(self.base, 1) :]
+        ):
+            return None
+        else:
+            value = self.value(node)
+        plain = isinstance(value, Lit) and type(value.value) in (bool, int, str)
+        return value if plain or _constant(value) else None
 
     def _try(self, node):
         if not node.last:
@@ -1272,11 +1806,15 @@ class Flow:
                 value = None if any(isinstance(g, Thing) for g in given) else value
             value = self._default(value, (local.node, name))
             value = certain(merged(value, *given, limit=MAX_GIVEN))
-            names[name] = self._one(local, name, value)
+            value = self._one(local, name, value)
+            if name in local.chosen and isinstance(value, Many):
+                value = replace(value, picked=True)
+            names[name] = value
         self._start([*scopes, names], owner)
         self.current = local
         for name, value in names.items():
-            self.tables[name] = [o for o in options(value) if isinstance(o, Rows)]
+            tables = (o for o in options(value) if isinstance(o, (Rows, Seq)))
+            self.tables[name] = [*tables]
         builds = self.apart and owner is not None and self._builds(local)
         if owner is not None and self.apart:
             given = local.given.get(None, ())
@@ -1682,7 +2220,7 @@ class Flow:
         for parameter, name in keys:
             item = passed.get(parameter)
             several = self._several(item)
-            if not isinstance(item, (Object, Rows)) and not several:
+            if not isinstance(item, (Object, Rows, Seq)) and not several:
                 continue
             value = self._fact((DOES, local), (parameter, name))
             sure = KEPT not in options(value)
@@ -1693,6 +2231,11 @@ class Flow:
                     found = joined([option.values.get(name), (value, node)])
                     self._shared(found[0])
                     self._put(option.values, name, found)
+                elif isinstance(option, Seq) and value is not None:
+                    if isinstance(name, tuple):
+                        self.grow(option, [value], name[1])
+                    else:
+                        self._store_entry(option, name, value)
             if isinstance(item, Object):
                 self._member(item, name, value, sure, own=False)
             elif several and sure:
@@ -1885,10 +2428,16 @@ class Flow:
             value = self._results(value, local, node, passed)
             if id(scope) not in inside or value is None:
                 continue
+            if inside[id(scope)] >= self.base and isinstance(name, tuple):
+                self._fill(scope, name, value)
+                continue
             if inside[id(scope)] >= self.base:
                 self._put(scope, name, joined([scope.get(name), value]))
                 continue
             self._sets(name, scope, value)
+            if isinstance(name, tuple):
+                self._fill(scope, name, value)
+                continue
             scope[name] = joined([scope.get(name), value])
             for one in self.scopes[: self.base]:
                 if one is not scope and name in one and self._real(one, name) is scope:
@@ -2024,20 +2573,35 @@ class Flow:
         """
         old, part = self.value(node.target), self.value(node.value)
         plain = [option for option in options(old) if isinstance(option, Lit)]
-        if self.loops and node.value is None:
-            # A counter. Its first value stays, but names[i++] can be any entry.
-            return None if node.after and plain else old
+        if any(type(option.value) is int for option in plain):
+            if self.loops and isinstance(node.target, Name):
+                # A counter. Its first value stays, but names[i++] can be any entry.
+                value = merged(old, CHANGED)
+                self._store(node.target, value, node)
+                return old if node.after else value
         if not plain:
+            if node.operator == "+":
+                self.grow(old, self.listed(part), False)
             return old
         kept = [option for option in options(old) if not isinstance(option, Lit)]
         if self._written(node.target, old) and id(part) in self.fixed:
             kept.append(self._combined(node.operator, [old.value, part.value]))
         elif node.operator == "+":
             texts = [option for option in plain if isinstance(option.value, str)]
-            kept += [option for option in texts if NAMES_MORE.search(option.value)]
+            for option in texts:
+                more = part.value if isinstance(part, Lit) else None
+                apart = isinstance(more, str) and SEPARATED.match(more)
+                if apart and not self.loops:
+                    kept.append(self._combined("+", [option.value, more]))
+                elif apart or NAMES_MORE.search(option.value):
+                    kept.append(option)
+                if apart and self.loops:
+                    kept.append(part)
         for option in plain:
             if option.place and option not in kept:
                 self._mention(option, option.place)
+            if type(option.value) is int and not any(kept):
+                kept.append(CHANGED)
         value = merged(*kept)
         self._store(node.target, value, node)
         return old if node.after else value
@@ -2060,26 +2624,35 @@ class Flow:
                 isinstance(o, (Thing, Ref)) and self._api(o, target) in self.rules.calls
                 for o in options(base)
             )
+            self.site = target.line
             if general and not known:
                 asked = Asked(self, target, target.name, None, [value], {}, {})
                 general(asked)
+            outer = isinstance(base, Rows) and self._beyond(target, target.name, value)
             for option in options(base):
                 if isinstance(option, Rows):
-                    self._store_field(option, target.name, value, target, base)
+                    self._store_field(option, target.name, value, target, base, outer)
                 elif isinstance(option, (Thing, Ref)):
                     self._setting(option, target, value)
                 elif isinstance(option, (Type, Object)):
                     self._member(option, target.name, value, option is base)
-            self._remark(target, base, target.name, value)
+            self._remark(target, base, target.name, value, outer)
+            if self.linker and isinstance(base, Module):
+                self.linker.store(self, base, target.name, value)
         elif isinstance(target, Index):
             base, key = self.value(target.base), self.value(target.key)
             if isinstance(key, Lit) and isinstance(key.value, (str, int)):
+                outer = isinstance(base, Rows)
+                outer = outer and self._beyond(target, key.value, value)
                 for option in options(base):
                     if isinstance(option, Rows):
-                        self._store_field(option, key.value, value, target, base)
+                        self._store_field(option, key.value, value, target, base, outer)
+                    elif isinstance(option, Seq):
+                        self._store_entry(option, key.value, value)
+                        self._tell(option, key.value, value)
                     elif isinstance(option, (Type, Object)):
                         self._member(option, key.value, value, option is base)
-                self._remark(target, base, key.value, value)
+                self._remark(target, base, key.value, value, outer)
         elif isinstance(target, Group):
             rows = [o.values for o in options(value) if isinstance(o, Seq)]
             self.steps += len(rows) * len(target.items)
@@ -2132,15 +2705,114 @@ class Flow:
             return replace(value, options=tuple(dict.fromkeys(found)))
         return next(iter(found), None)
 
-    def _store_field(self, rows, name, value, node, base):
-        """Replace a field, or add a value if base can be another object as well."""
-        self._overwritten(name, value)
+    @staticmethod
+    def listed(value):
+        return [v for o in options(value) if isinstance(o, Seq) for v in o.values]
+
+    def _added(self, node, holder, args, named):
+        """names.append(value), or fields.update(name=value)"""
+        name = node.func.name
+        if name in self.rules.grows:
+            start, moves, lists = self.rules.grows[name]
+            more = args[start:]
+            more = [v for value in more for v in self.listed(value)] if lists else more
+            self.grow(holder, more, moves)
+        elif name == "update" and self.rules.explicit_self:
+            rows = [
+                o.values
+                for o in options(args[0] if args else None)
+                if isinstance(o, Rows)
+            ]
+            found = [item for table in rows for item in table.items()]
+            found += [(key, (value, node.named[key])) for key, value in named.items()]
+            for option in options(holder):
+                self.steps += len(found)
+                for key, (value, place) in found if isinstance(option, Rows) else ():
+                    self._store_field(option, key, value, place, holder)
+
+    @staticmethod
+    def _apart(value, seq):
+        """Whether a value is small and does not hold this list, or it would never end."""
+        waiting, seen = [(value, 0)], 0
+        while waiting:
+            value, depth = waiting.pop()
+            for option in options(value):
+                if not isinstance(option, (Rows, Seq)):
+                    continue
+                held = option.values
+                inner = [v for v, _ in held.values()] if type(held) is dict else held
+                seen += 1 + len(inner)
+                if option is seq or depth == MAX_INNER or seen > MAX_WANTED:
+                    return False
+                waiting += [(item, depth + 1) for item in inner]
+        return True
+
+    def grow(self, lists, more, moves):
+        """Add entries to a list. If that depends on a condition, a new one can stand at
+        any place after those that were written, and the last one of these can be last."""
+        for seq in options(lists) if more else ():
+            if not isinstance(seq, Seq):
+                continue
+            more = [value if self._apart(value, seq) else None for value in more]
+            own = len(seq.values) if seq.own is None else seq.own
+            seq.own = own = 0 if moves else own
+            seq.added += len(more)
+            count = min(len(seq.values) - own + len(more), MAX_ADDED)
+            found = [*seq.values[max(own - 1, 0) :], *more]
+            unknown = [None] if None in found else []
+            every = merged(*{id(value): value for value in found}.values())
+            self.steps += len(found)
+            seq.values[own:] = [every] * count + unknown
+            self._tell(seq, (GROWN, moves), merged(*more))
+
+    @staticmethod
+    def _store_entry(seq, index, value):
+        """An entry of a list is replaced. What was there still counts."""
+        if type(index) is int and -len(seq.values) <= index < len(seq.values):
+            seq.values[index] = merged(seq.values[index], value)
+
+    def _beyond(self, target, name, value):
+        """Whether a function sets a field of a table that a name outside it stands for.
+
+        That counts for every function, as nobody knows when this one runs.
+        """
+        path, node = [name], target.base
+        while isinstance(node, (Attr, Index)) and len(path) < MAX_INNER:
+            key = node.key if isinstance(node, Index) else Const(value=node.name)
+            if not isinstance(key, Const) or not isinstance(key.value, (str, int)):
+                return False
+            path.append(key.value)
+            node = node.base
+        if self.current is None or not isinstance(node, Name) or self._own(node):
+            return False
+        scope = next((s for s in reversed(self.scopes) if node.name in s), None)
+        scope = self._real(scope, node.name)
+        if not any(scope is one for one in self.scopes[: self.base]):
+            return False
+        path = (node.name, *reversed(path))
+        self.filled[path] = target
+        if value is not None:
+            self._sets(path, scope, value)
+        for option in options(self.value(target.base)) if self.linker else ():
+            # Another file can read the table before the one with this function comes.
+            other = isinstance(option, Rows) and option.node
+            if other and other.line // LINES != target.line // LINES and value:
+                self._learn((FILLED, other), name, value)
+        return True
+
+    def _tell(self, table, name, value):
+        """Remember what this function does to a list or a table that it gets."""
         for parameter, got in self.tables.items():
-            if any(rows is table for table in got):
+            if any(table is one for one in got):
                 known = joined([value, KEPT])
                 self._learn((DOES, self.current), (parameter, name), known)
+
+    def _store_field(self, rows, name, value, node, base, outer=False):
+        """Replace a field, or add a value if base can be another object as well."""
+        self._overwritten(name, value)
+        self._tell(rows, name, value)
         found = value, node
-        if rows is not base or id(rows) in self.passed:
+        if rows is not base or outer or id(rows) in self.passed:
             # A function that has got it before can have seen what was there.
             found = joined([rows.values.get(name), found])
             self._shared(found[0])
@@ -2152,11 +2824,12 @@ class Flow:
             isinstance(option, (Object, Rows)) for option in value.options
         )
 
-    def _remark(self, target, base, name, value):
+    def _remark(self, target, base, name, value, outer=False):
         """A field written through a name has that value when it is read through the same
         name, whichever object that is."""
         passed = isinstance(base, Rows) and id(base) in self.passed
-        if isinstance(target.base, Name) and (passed or self._several(base)):
+        known = isinstance(target.base, Name) and (passed or self._several(base))
+        if known or outer:
             self.names.setdefault(name, {})[id(base)] = base
             self._put(self.through, (id(base), name), value, KEPT)
 
@@ -2310,6 +2983,8 @@ class Flow:
             return self._shared(value)
         if isinstance(base, Lit) and isinstance(base.value, str):
             return Ref(f"text.{name}", base)
+        if isinstance(base, Module):
+            return self.linker.member(self, base, name)
         return None
 
     def _index(self, node):
@@ -2322,6 +2997,7 @@ class Flow:
         for option in options(base):
             for wanted in options(key) or (None,):
                 literal = wanted.value if isinstance(wanted, Lit) else None
+                literal = None if unseen(wanted) else literal
                 if node.key is None and isinstance(option, Rows):
                     found += [Lit(name) for name in option.values]
                 elif isinstance(option, Seq) and literal is None:
@@ -2336,13 +3012,17 @@ class Flow:
                         option.values
                     ):
                         found.append(option.values[literal])
+                    elif type(literal) is int and option.own is not None:
+                        found += option.values[-1:]
                 elif isinstance(literal, str):
                     found.append(self._field(option, literal, node))
                 self.steps += 1 + len(found) // 4
                 if len(found) > MAX_OPTIONS:
                     found = list(dict.fromkeys(found))[: MAX_OPTIONS + 1]
         value = merged(*found)
-        if node.key is not None and key is None and isinstance(value, Many):
+        if node.key is not None and isinstance(value, Many):
+            if key is not None and not unseen(key):
+                return value
             return replace(value, picked=True)
         return value
 
@@ -2360,7 +3040,14 @@ class Flow:
             self._mention(value, item)
             if isinstance(name, Lit) and isinstance(name.value, (str, int)):
                 rows[name.value] = value, key
-        return Rows(rows)
+        return self._rows(rows, node)
+
+    def _rows(self, rows, node):
+        """A table, with what functions of other files set in it."""
+        for name in self.known.get((FILLED, node), ()) if self.linker else ():
+            value = self._fact((FILLED, node), name)
+            rows[name] = joined([rows.get(name), (value, node)])
+        return Rows(rows, node=node)
 
     def _either(self, node):
         return merged(*[self.value(item) for item in node.items])
@@ -2380,12 +3067,16 @@ class Flow:
             type(v) is int and 0 <= v < MAX_NUMBER for v in literals
         ):
             return None
-        if operator not in ("+", "*", "-", "<<"):
+        if operator not in ("+", "*", "-", "<<", "/", "//"):
             return None
         total = literals[0]
         for number in literals[1:]:
             if operator == "<<":
                 total = total << number if number < 32 else MAX_NUMBER
+            elif operator in ("/", "//"):
+                if not number or total % number:
+                    return None
+                total //= number
             else:
                 total = {
                     "+": total + number,
@@ -2454,6 +3145,7 @@ class Flow:
             places[name] = item
             named[name] = self.value(item)
         results = []
+        self.site = node.line
         if any(
             isinstance(o, Ref) and o.name in self.rules.calls for o in options(func)
         ):
@@ -2469,6 +3161,8 @@ class Flow:
             if handler:
                 asked = Asked(self, node, node.func.name, None, args, named, places)
                 results.append(handler(asked))
+        if func is None and holder is not None:
+            self._added(node, holder, args, named)
         for option in options(func):
             if isinstance(option, Local):
                 results.append(self._called(option, node, args, named, receiver))
@@ -2507,6 +3201,7 @@ class Flow:
     def _library(self, function, node, args, named, places):
         self.mentioned.pop(id(function), None)
         self.taken[id(function)] = function
+        self.site = node.line
         node = function.place or node
         handler = self.rules.calls.get(function.name)
         if handler is None:
@@ -2539,6 +3234,8 @@ class Flow:
         Each is then reported where the algorithm is written, not in the wrapper.
         """
         calls = {}
+        args = [meant(value) for value in args]
+        named = {name: meant(value) for name, value in named.items()}
         for value in (*args, *named.values()):
             origins = [
                 option.place if isinstance(option, Lit) else None
@@ -2547,6 +3244,9 @@ class Flow:
             ]
             if any(origins):
                 calls.update(dict.fromkeys(origins))
+                if self.linker and unseen(value):
+                    places = [o.place for o in options(value) if unseen(o)]
+                    calls.update(dict.fromkeys(places))
         if not calls:
             return [(None, args, named)]
 
@@ -2589,9 +3289,26 @@ class Flow:
         local.calls.add(id(node))
         return passed
 
+    def _bring(self, value, number, depth=0):
+        """Remember a key that another file passes to a function of its own file."""
+        for option in options(value):
+            inner = ()
+            if isinstance(option, Thing):
+                made = (use for use in option.uses if use.line // LINES == number)
+                self.brought.update((use.line, use.column) for use in made)
+            elif isinstance(option, Seq):
+                inner = option.values
+            elif isinstance(option, Rows):
+                inner = [row[0] for row in option.values.values()]
+            self.steps += len(inner) // 4
+            for item in inner if depth < 1 else ():
+                self._bring(item, number, depth + 1)
+
     def _pass(self, local, name, value, node):
         if value is None:
-            return None
+            if self.linker is None:
+                return None
+            value = Lit(UNSEEN)
         if not isinstance(value, Many):
             self.mentioned.pop(id(value), None)
             self.taken[id(value)] = value
@@ -2601,8 +3318,13 @@ class Flow:
             if isinstance(option, (Rows, Seq)):
                 option.places[id(node)] = node
                 self.passed[id(option)] = option
+        if isinstance(value, Many) and value.picked and name not in local.chosen:
+            local.chosen.add(name)
+            self.again = True
         self._hand(value, local)
         self.steps += 2 + 2 * len(options(value))
+        if self.linker and node.line // LINES != local.node.line // LINES:
+            self._bring(value, local.node.line // LINES)
         known = local.given.setdefault(name, {})
         for option in options(value):
             for item in leaves(option) or (option,):
@@ -2639,6 +3361,18 @@ class Rules:
     explicit_self: bool = False
     implicit: bool = False
     assigns_outward: bool = False
+    # Methods that add to a list: (first argument, moves the others, takes a list).
+    grows: dict = field(default_factory=dict)
+
+    @cached_property
+    def meant(self):
+        """The names that a rule knows, and those that they begin with."""
+        found = set(self.libraries)
+        for full in (*self.calls, *self.names, *self.bare, *self.types):
+            while full and full not in found:
+                found.add(full)
+                full = full.rpartition(".")[0]
+        return found
 
     def library(self, name):
         """The known library that an import belongs to, or None."""

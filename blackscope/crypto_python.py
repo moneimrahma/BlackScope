@@ -10,6 +10,7 @@ from . import crypto_catalog as catalog
 from .crypto_analysis import BROKEN, DEFAULT, LOADED_KEY, PROGRAM, Analysis
 from .crypto_catalog import CERTIFICATE, EXCHANGE, SIGNATURE, UNKNOWN, Named
 from .crypto_flow import (
+    ELSE,
     Adjust,
     Assign,
     Attr,
@@ -37,6 +38,7 @@ from .crypto_flow import (
     Rules,
     Seq,
     Table,
+    Tests,
     Thing,
     Try,
     Typed,
@@ -47,6 +49,7 @@ from .crypto_flow import (
     options,
     result,
 )
+from .crypto_outline import outline, told
 
 LANGUAGE = "python"
 MAX_TYPE = 200
@@ -64,19 +67,28 @@ FILLED = {
 }
 # What describes a field in such a class, instead of being its default.
 FIELDS = {"field", "Field", "attrib", "ib"}
+SIGNS = {
+    **{ast.Eq: "==", ast.Is: "==", ast.NotEq: "!=", ast.IsNot: "!="},
+    **{ast.Lt: "<", ast.LtE: "<=", ast.Gt: ">", ast.GtE: ">="},
+}
 OPERATORS = {ast.Add: "+", ast.Mult: "*", ast.LShift: "<<", ast.Sub: "-"}
 
 
 class Reader:
-    """Turn a syntax tree into the nodes that crypto_flow follows."""
+    """Turn a syntax tree into the nodes that crypto_flow follows.
 
-    def __init__(self, source):
+    start is added to every line number.
+    """
+
+    def __init__(self, source, start=0):
+        self.start = start
         # The same line ends as Python uses, so that line numbers agree.
         text = source.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
         self.lines = text.split(b"\n")
         self.inner = {}
         self.inside = None  # the class whose body is read
         self.outward = []  # names that the function being read sets outside itself
+        self.tests = Tests()
 
     def place(self, line, offset):
         """Count characters. The syntax tree counts bytes."""
@@ -91,7 +103,8 @@ class Reader:
         return line, offset + 1 - bisect_left(inner, offset)
 
     def at(self, node):
-        return self.place(node.lineno, node.col_offset)
+        line, column = self.place(node.lineno, node.col_offset)
+        return line + self.start, column
 
     def many(self, nodes):
         return [self.read(node) for node in nodes if node is not None]
@@ -120,7 +133,8 @@ class Reader:
             first.append(self.read(node.test))
             paths.append(self.many(node.body))
         paths.append(self.many(node.orelse))
-        return Branch(first=first, paths=paths, complete=True)
+        tests = *map(self.tests.of, first), ELSE
+        return Branch(first=first, paths=paths, complete=True, tests=tests)
 
     def _For(self, node):
         each = Index(base=self.read(node.iter))
@@ -150,7 +164,24 @@ class Reader:
         last = node.cases[-1]
         every = isinstance(last.pattern, ast.MatchAs) and last.pattern.pattern is None
         complete = every and last.guard is None
-        return Branch(first=[self.read(node.subject)], paths=paths, complete=complete)
+        subject = self.read(node.subject)
+        tests = [self.matched(subject, case) for case in node.cases]
+        tests = (*tests[:-1], ELSE) if complete else tests
+        return Branch(first=[subject], paths=paths, complete=complete, tests=(*tests,))
+
+    def matched(self, subject, case):
+        """What has to hold for a case with plain values."""
+        found, waiting = [], [case.pattern]
+        while waiting:
+            pattern = waiting.pop()
+            if isinstance(pattern, ast.MatchOr):
+                waiting += pattern.patterns
+            elif isinstance(pattern, ast.MatchValue):
+                value = self.read(pattern.value)
+                found.append(self.tests.pair("==", subject, value))
+            else:
+                return None
+        return ("or", found) if case.guard is None else ("and", [("or", found), None])
 
     def _Raise(self, node):
         items = Other(items=self.many([node.exc, node.cause]))
@@ -201,7 +232,14 @@ class Reader:
         return Either(items=[Other(items=[self.read(node.test)]), chosen])
 
     def _BoolOp(self, node):
-        return Either(items=self.many(node.values))
+        found = Either(items=self.many(node.values))
+        kind = "and" if isinstance(node.op, ast.And) else "or"
+        return self.tests.add(found, (kind, [*map(self.tests.of, found.items)]))
+
+    def _UnaryOp(self, node):
+        found = Other(items=self.parts(node))
+        opposite = isinstance(node.op, ast.Not) and self.tests.of(found.items[-1])
+        return self.tests.add(found, ("not", opposite) if opposite else None)
 
     def _BinOp(self, node):
         operator = OPERATORS.get(type(node.op))
@@ -274,7 +312,10 @@ class Reader:
     _Nonlocal = _Global
 
     def _Compare(self, node):
-        return Other(items=self.many([node.left, *node.comparators]), quiet=True)
+        items = self.many([node.left, *node.comparators])
+        signs = [SIGNS.get(type(sign)) for sign in node.ops]
+        test = self.tests.pair(signs[0], *items) if len(signs) == 1 else None
+        return self.tests.add(Other(items=items, quiet=True), test)
 
     def _MatchValue(self, node):
         return Other(items=[self.read(node.value)], quiet=True)
@@ -319,10 +360,11 @@ class Reader:
         return Other(items=found)
 
     def _ImportFrom(self, node):
-        found = []
-        for alias in node.names if node.module and not node.level else ():
+        found, module = [], "." * node.level + (node.module or "")
+        for alias in node.names:
             star = alias.name == "*"
-            target = node.module if star else f"{node.module}.{alias.name}"
+            dot = "" if module.endswith(".") else "."
+            target = module if star else f"{module}{dot}{alias.name}"
             name = None if star else alias.asname or alias.name
             found.append(Import(*self.at(node), name, target, target))
         return Other(items=found)
@@ -404,11 +446,28 @@ class Reader:
         return Return(value=self.read(node.value) if node.value else None)
 
 
+# Python's own parser needs memory by the square of the parts of one imported name:
+# 7 GB for 160 KB. Nothing can stop it on the way, so it does not get such a file.
+_GAP = rb"(?:[ \t\f]|\\\r?\n)*+"
+LONG = re.compile(
+    rb"(?<![\w\x80-\xff])(?:[\w\x80-\xff]++" + _GAP + rb"[.]" + _GAP + rb"){200}"
+)
+
+
+# Python 3.14 reads "except A, B:". Older versions want brackets there.
+UNBRACKETED = re.compile(
+    rb"(?m)^([ \t]*+except\*?[ \t]++)"
+    rb"([\w.]++(?:[ \t]*+,[ \t]*+[\w.]++)+(?:[ \t]*+,)?+)(?=[ \t]*+:)"
+)
+
+
 def parse(source):
     """Return the syntax tree and the first line that could not be read, if any.
 
     After a syntax error the lines before the broken statement are still read.
     """
+    if LONG.search(source):
+        raise MemoryError
     with warnings.catch_warnings():
         # A warning would print part of the scanned file.
         warnings.simplefilter("ignore")
@@ -416,6 +475,12 @@ def parse(source):
             return ast.parse(source), None
         except (SyntaxError, ValueError) as error:
             line = getattr(error, "lineno", None) or 1
+            if "must be parenthesized" in str(error):
+                source = UNBRACKETED.sub(rb"\1(\2)", source)
+                try:
+                    return ast.parse(source), None
+                except (SyntaxError, ValueError) as error:
+                    line = getattr(error, "lineno", None) or 1
         lines = source.split(b"\n")
         for _ in range(3):
             line = min(line, len(lines))
@@ -559,10 +624,10 @@ def used_for(thing, purpose):
         use.purposes.add(purpose)
 
 
-def settled(thing, purpose):
+def settled(asked, thing, purpose):
     """True if the call that made this key is already reported with its algorithm."""
     used_for(thing, purpose)
-    return isinstance(thing, Thing) and bool(thing.algorithm and thing.uses)
+    return isinstance(thing, Thing) and bool(thing.algorithm) and asked.near(thing)
 
 
 def _weak(asked, hashed, purpose):
@@ -593,7 +658,7 @@ def _pyca_key(purpose, verb):
             hashed += asked.names(value)
         if purpose != SIGNATURE:
             hashed = []
-        known = bool(owner) and settled(owner, purpose)
+        known = bool(owner) and settled(asked, owner, purpose)
         algorithm = algorithm or (owner.algorithm if owner else None) or UNKNOWN
         if known and owner.algorithm == UNKNOWN != algorithm:
             # This call shows what an earlier one with the same key left open.
@@ -607,7 +672,8 @@ def _pyca_key(purpose, verb):
         use = asked.signed(algorithm, purpose, hashed)
         if owner:
             # Later calls on this key belong to the same result.
-            owner.algorithm, owner.uses = algorithm, (use,)
+            owner.algorithm = algorithm
+            owner.uses = (*owner.uses, use) if owner.uses else (use,)
         return None
 
     return rule
@@ -675,13 +741,13 @@ def _kem_key(family):
 
 def _encapsulate(asked):
     asked.api = f"{ASYMMETRIC}.mlkem public key encapsulate"
-    if not settled(asked.owner, EXCHANGE):
+    if not settled(asked, asked.owner, EXCHANGE):
         asked.report("ML-KEM", EXCHANGE)
 
 
 def _decapsulate(asked):
     asked.api = f"{ASYMMETRIC}.mlkem private key decapsulate"
-    if not settled(asked.owner, EXCHANGE):
+    if not settled(asked, asked.owner, EXCHANGE):
         asked.report("ML-KEM", EXCHANGE)
 
 
@@ -743,7 +809,7 @@ def _with_key(purpose, default):
         for index, name in ((1, "hashAlgo"), (1, "mask_func")):
             asked.hashes(index, name)
         owners = options(asked.value(0, "rsa_key")) + options(asked.value(None, "key"))
-        if not any([settled(owner, purpose) for owner in owners]):
+        if not any([settled(asked, owner, purpose) for owner in owners]):
             asked.report(default or UNKNOWN, purpose)
 
     return rule
@@ -758,7 +824,7 @@ def _rsa_package(purpose, hashed=None):
     def rule(asked):
         owners = [o for value in asked.args for o in options(value)]
         weak = asked.hashes(*hashed) if hashed else []
-        if any([settled(owner, purpose) for owner in owners]):
+        if any([settled(asked, owner, purpose) for owner in owners]):
             _weak(asked, weak, purpose)
         else:
             asked.signed("RSA", purpose, weak)
@@ -864,7 +930,9 @@ def _hybrid_key(asked):
     use = asked.found(catalog.post_quantum(name))
     for part in [o for value in asked.args for o in options(value)]:
         for inner in part.uses if isinstance(part, Thing) else ():
-            inner.absorbed = not inner.purposes
+            inner.absorbed = False
+            if not inner.purposes:
+                asked.absorb(inner, True)
     return Thing(PYCA_KEY, use.algorithm, (use,))
 
 
@@ -1338,6 +1406,12 @@ RULES = Rules(
         ("jose.backends", "jose"),
     ),
     explicit_self=True,
+    grows={
+        "append": (0, False, False),
+        "add": (0, False, False),
+        "extend": (0, False, True),
+        "insert": (1, True, False),
+    },
 )
 
 
@@ -1384,13 +1458,35 @@ class PythonFlow(Flow):
             return Ref(f"dict.{name}", base)
         return super()._field(base, name, node)
 
+    def _import(self, node):
+        if node.target[:1] != ".":
+            super()._import(node)
+        elif self.linker:
+            self.linker.imported(self, node)
 
-def analyze(path, content):
+
+def read(path, content, start=0):
+    """Return the statements of a file, and why part of it was left out, or None."""
     written, content = content, _repaired(content)
     tree, broken = parse(content)
     problem = BROKEN if broken or written != content else None
+    return Reader(content, start).many(tree.body), problem
+
+
+def follow(linker):
+    """A Flow through several files, see crypto_project."""
+    return PythonFlow(RULES, linker)
+
+
+def analyze(path, content):
+    body, problem = read(path, content)
+
+    def make():
+        return outline(body, outward=False)
+
     if _silent(content):
-        return Analysis(LANGUAGE, problem=problem)
+        return Analysis(LANGUAGE, [], [], problem, *told(None, make))
     flow = PythonFlow(RULES)
-    uses = flow.run(Reader(content).many(tree.body))
-    return Analysis(LANGUAGE, uses, flow.hints(), problem or flow.problem)
+    uses = flow.run(body)
+    problem = problem or flow.problem
+    return Analysis(LANGUAGE, uses, flow.hints(), problem, *told(flow, make))

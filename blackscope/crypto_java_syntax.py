@@ -9,9 +9,11 @@ are paired once beforehand and nesting has a limit, so time grows with the file 
 import re
 from bisect import bisect_right
 from collections import Counter, defaultdict
+from dataclasses import dataclass, field
 
 from .crypto_analysis import BROKEN, COMPLEX, NESTED
 from .crypto_flow import (
+    ELSE,
     Adjust,
     Assign,
     Attr,
@@ -28,11 +30,14 @@ from .crypto_flow import (
     Index,
     Join,
     Name,
+    Node,
     Other,
     Return,
     Table,
+    Tests,
     Try,
 )
+from .crypto_outline import children
 
 MAX_DEPTH = 60
 MAX_CHAIN = 60
@@ -272,11 +277,53 @@ class Frame:
         return found
 
 
-class Reader:
-    """A parser that keeps going. self.at is the next token."""
+@dataclass(slots=True)
+class Names:
+    """What the classes of a file give to others, or those of all other files.
 
-    def __init__(self, tokens, packages, known):
-        self.tokens = tokens
+    methods: {(name, number of parameters): name in the nodes}. varargs: {name: (least
+    number of values, name in the nodes)}. asked: (name, number of values) of calls that
+    no class of the file has. called: names in the nodes that some file calls.
+    """
+
+    methods: dict = field(default_factory=dict)
+    varargs: dict = field(default_factory=dict)
+    enums: set = field(default_factory=set)
+    classes: set = field(default_factory=set)
+    asked: set = field(default_factory=set)
+    called: set = field(default_factory=set)
+
+    def add(self, other):
+        """Add the names of a file. A name that two files give stays the first one."""
+        self.methods = other.methods | self.methods
+        self.varargs = other.varargs | self.varargs
+        self.enums |= other.enums
+        self.classes |= other.classes
+        self.asked |= other.asked
+
+    def settle(self):
+        for name, count in self.asked:
+            full = self.find(name, count)
+            if full:
+                self.called.add(full)
+
+    def find(self, name, count):
+        full = self.methods.get((name, count))
+        if full is None and name in self.varargs:
+            least, known = self.varargs[name]
+            full = known if count >= least else None
+        return full
+
+
+class Reader:
+    """A parser that keeps going. self.at is the next token.
+
+    outside: the Names of the project, if several files are followed. start is added to
+    every line number.
+    """
+
+    def __init__(self, tokens, packages, known, outside=None, start=0):
+        self.tokens, self.outside, self.start = tokens, outside or Names(), start
         self.kinds, self.texts = tokens.kinds, tokens.texts
         self.close, self.angle = tokens.close, tokens.angle
         self.packages, self.known = packages, known
@@ -288,6 +335,7 @@ class Reader:
         self.made = []
         self.method = None
         self.side, self.chosen = [], []
+        self.tests = Tests()
         self.enums, self.words = set(), frozenset(self.texts)
         self.declared = {
             self.texts[i + 1]
@@ -296,6 +344,8 @@ class Reader:
             and self.kinds[i] == "w"
             and (self.texts[i] in TYPES or self.texts[i] == "record")
         }
+        self.package, self.given = None, Names(classes=set(self.declared))
+        self.near = self.declared | self.outside.classes & self.words
 
     # Small helpers
 
@@ -312,7 +362,8 @@ class Reader:
         )
 
     def place(self, index):
-        return self.tokens.place(min(index, self.size - 1))
+        line, column = self.tokens.place(min(index, self.size - 1))
+        return line + self.start, column
 
     def name(self, index, text=None):
         return Name(*self.place(index), self.texts[index] if text is None else text)
@@ -403,7 +454,7 @@ class Reader:
     def typed(self, value, start, end):
         """A value whose declared type may say more than the code that made it."""
         node, last = self.type_name(start, end)
-        if last is None or last not in self.known and last not in self.declared:
+        if last is None or last not in self.known and last not in self.near:
             return value
         return Call(func=Name(name=TYPED), args=[value or Const(), node])
 
@@ -424,7 +475,9 @@ class Reader:
             start = self.at
             self.at = self.skip_annotations(self.at, self.size)
             if self.text() == "package":
+                first = self.at + 1
                 self.skip_to_semicolon()
+                self.package = "".join(self.texts[first : self.at - 1])[:MAX_NAME]
             elif self.text() == "import":
                 self.imported(stars, body)
             else:
@@ -533,7 +586,7 @@ class Reader:
                 return self.function("<init>", start, start, start + 1, end, frame)
             if self.text(start + 1) == "{" and frame.kind == "record":
                 self.at += 2
-                return [Function(body=self.block(self.closing(start + 1, end)))]
+                return self.compact(self.block(self.closing(start + 1, end)), frame)
         after = self.type_at(start, end)
         if after is not None and self.word(after):
             if self.text(after + 1) == "(":
@@ -543,6 +596,15 @@ class Reader:
             self.at = after
             return self.declarators(start, after, end)
         return self.statement(end)
+
+    @staticmethod
+    def compact(body, frame):
+        """record P(int b) { P { b -= 1; } } changes what the fields get."""
+        for name, maker in frame.first.items():
+            if name.startswith("<init>()") and maker.body:
+                maker.body[:0] = body
+                return []
+        return [Function(body=body)]
 
     def declarators(self, start, after, end):
         """name = value, name = value;"""
@@ -715,7 +777,7 @@ class Reader:
                 after = self.type_at(self.at, end)
                 if after is not None:
                     _, base = self.type_name(self.at, after)
-                    if wanted and base in self.declared:
+                    if wanted and base in self.near:
                         supers[base] = None
                     self.at = after
                     continue
@@ -738,11 +800,11 @@ class Reader:
                 name=known, parameters=parameters, body=body, method=True
             )
             node.body.append(frame.first[known])
-        for field, _ in parameters:
-            frame.fields.append(field)
-            known = f"{field}()0"
-            frame.methods[field, 0] = known
-            own = Attr(base=Name(name="this"), name=field)
+        for name, _ in parameters:
+            frame.fields.append(name)
+            known = f"{name}()0"
+            frame.methods[name, 0] = known
+            own = Attr(base=Name(name="this"), name=name)
             frame.first[known] = Function(
                 name=known, body=[Return(value=own)], method=True
             )
@@ -829,6 +891,11 @@ class Reader:
             for (_, count), known in frame.methods.items()
             if count == 0 and (field := self.getter(frame.first[known]))
         ]
+        shared = [
+            known
+            for (name, count), known in frame.methods.items()
+            if count == 0 and name != "<init>"
+        ]
         stored, returning, room = {}, {}, MAX_ENUM
         for name, args, body in constants:
             pairs, count = [], len(args)
@@ -836,7 +903,7 @@ class Reader:
                 maker = frame.first.get(f"<init>(){count}")
                 places = stored[count] = self.stored(maker) if maker else {}
                 returning[count] = [(k, f) for k, f in getters if f in places]
-            room -= len(stored[count]) + len(returning[count])
+            room -= len(stored[count]) + max(len(returning[count]), len(shared))
             if room < 0:
                 self.cut = True
                 nodes.append(Other(items=args))
@@ -858,6 +925,10 @@ class Reader:
                 if isinstance(item, Function) and item.name:
                     functions.append((item.name, item))
             pairs += [(Const(value=key), function) for key, function in functions]
+            own = {key for key, _ in functions}
+            for key in shared:
+                if key not in own:
+                    pairs.append((Const(value=key), self.one_of(key)))
             if not given:
                 nodes.append(Other(items=args))
             nodes.append(Assign(target=name, value=Table(pairs=pairs), declares=True))
@@ -875,6 +946,13 @@ class Reader:
         return nodes
 
     @staticmethod
+    def one_of(key):
+        """A method of an enum. It can return something else for each constant, so what it
+        returns counts as chosen at run time."""
+        result = Group(items=[Call(func=Name(name=key))])
+        return Function(body=[Return(value=Index(base=result, key=Other()))])
+
+    @staticmethod
     def field(node):
         """The field that a node names, as x or this.x."""
         if isinstance(node, Attr) and isinstance(node.base, Name):
@@ -888,7 +966,8 @@ class Reader:
         return None
 
     def stored(self, maker):
-        """The place of the argument that a field gets, if it is only stored."""
+        """The place of the argument that a field gets, if it is only stored. A field or
+        a parameter that is changed as well has a value that nobody knows."""
         places = {name: index for index, (name, _) in enumerate(maker.parameters)}
         found, body = {}, maker.body
         if len(body) == 1 and isinstance(body[0], Branch):
@@ -899,7 +978,20 @@ class Reader:
                 field, index = self.field(node.target), places.get(node.value.name)
                 if field and index is not None:
                     found[field] = index
-        return found
+        changed, waiting = Counter(), [*maker.body]
+        while waiting:
+            node = waiting.pop()
+            if isinstance(node, (Assign, Adjust)):
+                changed[self.field(node.target)] += 1
+            if isinstance(node, Node):
+                waiting += children(node)
+        names = [name for name, _ in maker.parameters]
+        return {
+            field: index
+            for field, index in found.items()
+            if changed[field] == 1
+            and (names[index] == field or not changed[names[index]])
+        }
 
     def finish(self):
         """Connect calls and classes once the whole file is known."""
@@ -909,6 +1001,10 @@ class Reader:
                 fields.update(frame.fields)
                 known |= frame.methods
                 varargs |= frame.varargs
+        self.given.methods, self.given.varargs = dict(known), varargs
+        self.given.enums = self.enums
+        self.called |= self.outside.called
+        self.enums = self.enums | self.outside.enums
         if self.enums:
             known.setdefault(("name", 0), "name()0")
             known.setdefault(("toString", 0), "toString()0")
@@ -917,6 +1013,9 @@ class Reader:
             if full is None and name in varargs and count >= varargs[name][0]:
                 full = varargs[name][1]
             func = call.func
+            if full is None:
+                self.given.asked.add((name, count))
+                full = self.elsewhere(func, name, count)
             if full is None:
                 if name in SAME_LIST and isinstance(func, Attr):
                     call.func = Name(func.line, func.column, LISTED)
@@ -947,6 +1046,16 @@ class Reader:
             for frame in frames:
                 self.choices(frame)
                 self.inherit(frame, 0)
+
+    def elsewhere(self, func, name, count):
+        """The name of a method of another file, unless a library is asked for it."""
+        full = self.outside.find(name, count) if name not in SAME_LIST else None
+        base = func.base if full and isinstance(func, Attr) else None
+        while isinstance(base, Attr):
+            base = base.base
+        if isinstance(base, Name) and base.name[:1].isupper():
+            return full if base.name in self.near else None
+        return full
 
     def choices(self, frame):
         """A constant that a call in this file gives says more than its type."""
@@ -1098,17 +1207,18 @@ class Reader:
     def _if(self, end):
         self.at += 1
         branch = Branch(first=self.condition(end))
-        path = []
+        path, tested = [], branch.first
         while True:
+            branch.tests += (self.tests.of(tested[0]) if tested else None,)
             branch.paths.append(path + self.body(end))
             if not self.accept("else", end):
                 return [branch]
             if self.text() != "if" or self.at >= end:
                 branch.paths.append(self.body(end))
-                branch.complete = True
+                branch.complete, branch.tests = True, (*branch.tests, ELSE)
                 return [branch]
             self.at += 1
-            path = self.condition(end)
+            path = tested = self.condition(end)
 
     def _while(self, end):
         self.at += 1
@@ -1272,16 +1382,19 @@ class Reader:
         close = self.closing(self.at, end)
         self.at += 1
         self.chosen.append(name)
-        paths = []
+        paths, on = [], next(iter(branch.first), None)
+        on = on.items[0] if isinstance(on, Other) and on.quiet else on
         if self.enter(close):
             body = []
             while self.at < close:
                 start = self.at
                 if self.text() in ("case", "default"):
-                    branch.complete |= self.is_default(close)
-                    body = []
+                    last = self.is_default(close)
+                    branch.complete |= last
+                    body, first = [], self.at + 1
                     arrow = self.label(close, body)
-                    paths.append((body, arrow))
+                    test = ELSE if last else self.meant(on, first, self.at - 1)
+                    paths.append((body, arrow, test))
                     if arrow and self.text() not in ("{", "throw"):
                         value = self.expression(close)
                         self.semicolon(close)
@@ -1294,7 +1407,7 @@ class Reader:
                     self.at += 1
         self.depth -= 1
         self.chosen.pop()
-        branch.paths = self.fall_through(paths)
+        branch.paths, branch.tests = self.fall_through(paths)
         self.at = min(close + 1, end)
         return whole
 
@@ -1308,8 +1421,8 @@ class Reader:
     @staticmethod
     def fall_through(paths):
         """What runs in each case, with the cases below it until one ends."""
-        found, following = [], []
-        for body, arrow in reversed(paths):
+        found, following, tests = [], [], []
+        for body, arrow, test in reversed(paths):
             last = body
             while last and isinstance(last[-1], Block) and last[-1].always:
                 last = last[-1].body
@@ -1318,7 +1431,24 @@ class Reader:
             if body or not following:
                 following = [body, *following][:MAX_FALLS]
                 found.append([node for part in following for node in part])
-        return found[::-1]
+                tests.append([])
+            tests[-1].append(test)
+        known = (ELSE if ELSE in some else ("or", some) for some in reversed(tests))
+        return found[::-1], tuple(known)
+
+    def meant(self, on, start, end):
+        """What has to hold for "case A, B": plain values, or constants of an enum."""
+        found = []
+        for index in range(start, end, 2) if on else ():
+            kind, after = self.kinds[index], self.text(index + 1)
+            if after not in (",", "->", ":") or not (kind in "sn" or self.word(index)):
+                return None
+            if kind in "sn":
+                value = Const(value=self.tokens.values[index])
+                found.append(self.tests.pair("==", on, value))
+            else:
+                found.append(("case", on, Name(name=self.texts[index])))
+        return ("or", found) if found else None
 
     def label(self, end, body):
         """Skip "case x, y ->". Return whether an arrow follows, not a colon."""
@@ -1493,7 +1623,8 @@ class Reader:
                 for part in parts
             ]
             return Call(func=Name(name=CONCAT), args=terms)
-        return Other(items=[self.quiet(item) for item in items])
+        found = Other(items=[self.quiet(item) for item in items])
+        return self.tests.add(found, self.tests.flat(signs, items))
 
     def cast(self, end):
         """The type in parentheses before a value: its first and last place."""
@@ -1520,12 +1651,13 @@ class Reader:
         return None
 
     def unary(self, end):
-        casts, signs, changes = [], False, False
+        casts, marks, changes = [], [], False
         node = None
         while self.at < end:
             text = self.text()
             if self.kinds[self.at] == "o" and text in ("+", "-", "!", "~", "++", "--"):
-                signs, changes = True, text in ("++", "--")
+                marks.append(text)
+                changes = text in ("++", "--")
                 self.at += 1
             elif text == "(" and not self.is_lambda(self.at, end):
                 cast = self.cast(end)
@@ -1541,9 +1673,11 @@ class Reader:
         if node is None:
             self.fail()
             return None
-        if signs:
+        if marks:
+            test = self.tests.of(node) if marks == ["!"] else None
             node = Adjust(target=node) if changes else node
-            return Other(items=[self.quiet(node)])
+            found = Other(items=[self.quiet(node)])
+            return self.tests.add(found, test and ("not", test))
         return self.typed(node, *casts[0]) if casts else node
 
     def primary(self, end):
@@ -1756,15 +1890,16 @@ STATEMENTS = {
 YIELDED = ASSIGNMENTS | {"=", "++", "--", ".", "[", ")", ";", ",", "?", "->"}
 
 
-def read(content, packages, known):
-    """Return the nodes of one file, and why part of it was left out, or None.
+def read(content, packages, known, outside=None, start=0):
+    """Return the nodes of one file, its reader, and why part of it was left out, or
+    None.
 
     packages says which names of a library stand below which other name, so that an
     import with a star can be resolved. known holds the types whose objects matter.
     """
     tokens = Tokens(decode(content))
-    reader = Reader(tokens, packages, known)
+    reader = Reader(tokens, packages, known, outside, start)
     nodes = reader.unit()
     reader.finish()
     problem = NESTED if reader.nested else BROKEN if reader.broken else None
-    return nodes, problem or (COMPLEX if reader.cut else None)
+    return nodes, reader, problem or (COMPLEX if reader.cut else None)

@@ -1,17 +1,19 @@
 """Read Java: crypto_java_syntax reads the code, crypto_java_rules know the libraries."""
 
+from . import crypto_java_syntax
 from .crypto_analysis import Analysis
 from .crypto_flow import Flow, Local, Name, options
 from .crypto_java_rules import KNOWN, PACKAGES, RULES, generators, handed
-from .crypto_java_syntax import Getter, read
+from .crypto_java_syntax import Getter
+from .crypto_outline import outline, told
 
 LANGUAGE = "java"
 SUFFIXES = (".java",)
 
 
 class _Flow(Flow):
-    def __init__(self, rules):
-        super().__init__(rules)
+    def __init__(self, rules, linker=None):
+        super().__init__(rules, linker)
         self.handlers[Getter] = self._getter
 
     def _getter(self, node):
@@ -54,15 +56,35 @@ class _Flow(Flow):
         """Every argument and result comes by here."""
         super()._loose_reference(value, node)
         for generator in generators(self, value):
-            handed(generator)
+            handed(self, generator)
 
 
 def wants(path, head):
     return path.lower().endswith(SUFFIXES)
 
 
+def read(path, content, start=0, outside=None):
+    """Return the statements of a file, and why part of it was left out, or None."""
+    nodes, _, problem = crypto_java_syntax.read(
+        content, PACKAGES, KNOWN, outside, start
+    )
+    return nodes, problem
+
+
+def follow(linker):
+    """A Flow through several files, see crypto_project."""
+    return _Flow(RULES, linker)
+
+
 def analyze(path, content):
-    nodes, problem = read(content, PACKAGES, KNOWN)
+    nodes, reader, problem = crypto_java_syntax.read(content, PACKAGES, KNOWN)
     flow = _Flow(RULES)
     uses = flow.run(nodes)
-    return Analysis(LANGUAGE, uses, flow.hints(), problem or flow.problem)
+
+    def make():
+        found = outline(nodes, reader.package or "")
+        found.given = reader.given
+        return found
+
+    problem = problem or flow.problem
+    return Analysis(LANGUAGE, uses, flow.hints(), problem, *told(flow, make))

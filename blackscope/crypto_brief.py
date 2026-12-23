@@ -20,7 +20,7 @@ END = "--- END LIST OF PLACES ---"
 SEGMENT = re.compile(r"[A-Za-z0-9_.@+~$()\[\]{}=,-]{1,80}")
 WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
 MOST_WORDS = 6
-HIDDEN = "(unusual name, not shown here: look up this ID in crypto-report.json)"
+HIDDEN = "(unusual name, not shown here: look up this ID in the JSON report)"
 
 RULES = """\
 RULES FOR THE WORK
@@ -98,7 +98,7 @@ def _places(recommendation, items, most):
     if len(ids) > most:
         text += (
             f"\n{len(ids) - most} more places are not listed here."
-            " They are in crypto-report.json."
+            " They are in the JSON report."
         )
     return text
 
@@ -125,7 +125,7 @@ def _task(recommendation, items, most):
     return "\n\n".join(f"{name}\n{text}" for name, text in parts)
 
 
-def _sources(report, names):
+def sources(report, names):
     return "SOURCES\n" + "\n".join(
         f"- {s['title']}. {s['url']} (checked {s['checked']})"
         for s in report["sources"]
@@ -138,8 +138,8 @@ def _limits(report):
     text = (
         "WHAT THIS TEXT IS\n"
         "BlackScope wrote it from fixed rules after reading the code once. It changed\n"
-        "nothing, ran nothing and tested nothing. It looked for cryptography only, not for\n"
-        f"other weaknesses. {files['skipped']} of {files['found']} files were skipped"
+        "nothing, ran nothing and tested nothing. This text is about cryptography only, not\n"
+        f"about other weaknesses. {files['skipped']} of {files['found']} files were skipped"
         f" and {files['partly_examined']} were read only in part.\n"
     )
     reasons = not_examined(report)
@@ -158,7 +158,7 @@ def _one(report, recommendation, items):
             RULES,
             _task(recommendation, items, MOST_IN_BRIEF) + "\n",
             DONE,
-            _sources(report, recommendation["sources"]) + "\n",
+            sources(report, recommendation["sources"]) + "\n",
         ]
     )
 
@@ -190,7 +190,7 @@ def _plan(report, items):
             + "\n"
         )
     text.append(DONE)
-    text.append(_sources(report, {s["id"] for s in report["sources"]}) + "\n")
+    text.append(sources(report, {s["id"] for s in report["sources"]}) + "\n")
     return "\n".join(text)
 
 

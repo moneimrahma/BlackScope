@@ -39,6 +39,10 @@ REASON_TEXT = {
     "submodule": "submodules, which are not downloaded",
     "large-file-pointer": "large files kept elsewhere, not downloaded",
     "unusable-name": "with a name that cannot be used here",
+    "no-lock-file": "lists of packages that do not say which exact versions are used",
+    "unsupported-lock-file": "lists of packages in a form that cannot be read",
+    "package-not-compared": "lists of packages of which some cannot be compared",
+    "no-advisory-data": "packages not checked for known weaknesses, see: blackscope advisories show",
 }
 HINT_TEXT = {
     "dependency": "a package that can do cryptography is listed",
@@ -146,7 +150,7 @@ def terminal(report, *, places=2):
 def closing(report):
     yield ""
     if report["general"] is None:
-        yield "Only the use of cryptography was looked at, not other weaknesses."
+        yield "Only the use of cryptography was looked at. blackscope check looks for more."
     yield "Nothing found does not mean that nothing is there."
 
 
@@ -200,11 +204,67 @@ def _recommendation(number, report, items):
     return text
 
 
-def markdown(report):
+def body(report):
+    """What to do and everything that was seen, as Markdown below the main headings."""
     items = {item["id"]: item for item in report["items"]}
     main = [item for item in report["items"] if not item["test_code"]]
     tests = [item for item in report["items"] if item["test_code"]]
-    steps, skipped = report["recommendations"], report["skipped"]
+    steps, part = report["recommendations"], report.get("part", False)
+    level = "###" if part else "##"
+    text = f"\n{level} What to do, in order\n"
+    if steps:
+        text += "\nOutdated cryptography comes first, then what protects secrets, then signatures.\n"
+    else:
+        text += "\nNo recommendation.\n"
+    for number in range(1, len(steps) + 1):
+        step = _recommendation(number, report, items)
+        text += step.replace("\n### ", "\n#### ", 1) if part else step
+    if report["general"]:
+        text += "\n## Other weaknesses\n\n" + _bullets(report["general"]["text"])
+    text += f"\n{level} Every result\n\n" + ("".join(map(_entry, main)) or "None.\n")
+    if tests:
+        text += f"\n{level} Results in test code\n\n" + "".join(map(_entry, tests))
+    text += f"\n{level} Inventory\n\nAll cryptography that was seen, also what needs no change.\n\n"
+    for row in report["inventory"]:
+        kind = ", ".join(row["classes"]) or "not a finding"
+        text += f"- {escape(row['algorithm'])}: {many(row['uses'], 'use')}, {kind}\n"
+    if not report["inventory"]:
+        text += "None.\n"
+    if report["hints"]:
+        text += f"\n{level} Hints\n\nWorth a look, but not results, because no use or no algorithm was visible.\n\n"
+        for hint in report["hints"]:
+            why = hint["note"] or HINT_TEXT[hint["kind"]]
+            text += f"- {escape(hint['path'])}, line {hint['line']}: {escape(hint['name'])}, {escape(why)}\n"
+    return text
+
+
+def listed(report):
+    """The files that were not examined, or only in part."""
+    text, skipped = "", report["skipped"]
+    named = [e for e in skipped["entries"] if e["reason"] not in EXPECTED]
+    if named:
+        text += "\n"
+        for entry in named:
+            count = f", {many(entry['files'], 'file')}" if entry["files"] != 1 else ""
+            text += (
+                f"- {escape(entry['path'])}: {REASON_TEXT[entry['reason']]}{count}\n"
+            )
+    if skipped["not_listed"]:
+        text += f"- {skipped['not_listed']} more are counted but not listed\n"
+    return text
+
+
+def sources(report):
+    if not report["sources"]:
+        return ""
+    text = "\n## Sources\n\n"
+    for source in report["sources"]:
+        text += f"- {source['id']}: {escape(source['title'])}, {source['url']}, checked {source['checked']}\n"
+    return text
+
+
+def markdown(report):
+    steps = report["recommendations"]
     first = (
         steps[0]["title"]
         if steps
@@ -228,48 +288,13 @@ Private. This report says where weak cryptography is.
 **First:** {escape(first)}
 
 **Coverage:** {coverage(report)}{limit}
-
-## What to do, in order
 """
-    if steps:
-        text += "\nOutdated cryptography comes first, then what protects secrets, then signatures.\n"
-    else:
-        text += "\nNo recommendation.\n"
-    text += "".join(_recommendation(n, report, items) for n in range(1, len(steps) + 1))
-    if report["general"]:
-        text += "\n## Other weaknesses\n\n" + _bullets(report["general"]["text"])
-    text += "\n## Every result\n\n" + ("".join(map(_entry, main)) or "None.\n")
-    if tests:
-        text += "\n## Results in test code\n\n" + "".join(map(_entry, tests))
-    text += "\n## Inventory\n\nAll cryptography that was seen, also what needs no change.\n\n"
-    for row in report["inventory"]:
-        kind = ", ".join(row["classes"]) or "not a finding"
-        text += f"- {escape(row['algorithm'])}: {many(row['uses'], 'use')}, {kind}\n"
-    if not report["inventory"]:
-        text += "None.\n"
-    if report["hints"]:
-        text += "\n## Hints\n\nWorth a look, but not results, because no use or no algorithm was visible.\n\n"
-        for hint in report["hints"]:
-            why = hint["note"] or HINT_TEXT[hint["kind"]]
-            text += f"- {escape(hint['path'])}, line {hint['line']}: {escape(hint['name'])}, {escape(why)}\n"
+    text += body(report)
     text += "\n## Not examined, or only in part\n\n"
     text += _bullets(not_examined(report)) or "No file was skipped.\n"
-    listed = [e for e in skipped["entries"] if e["reason"] not in EXPECTED]
-    if listed:
-        text += "\n"
-        for entry in listed:
-            count = f", {many(entry['files'], 'file')}" if entry["files"] != 1 else ""
-            text += (
-                f"- {escape(entry['path'])}: {REASON_TEXT[entry['reason']]}{count}\n"
-            )
-    if skipped["not_listed"]:
-        text += f"- {skipped['not_listed']} more are counted but not listed\n"
+    text += listed(report)
     text += "\n## Limits\n\n" + _bullets(report["limits"])
-    if report["sources"]:
-        text += "\n## Sources\n\n"
-        for source in report["sources"]:
-            text += f"- {source['id']}: {escape(source['title'])}, {source['url']}, checked {source['checked']}\n"
-    return text
+    return text + sources(report)
 
 
 def severity(item):
@@ -281,8 +306,9 @@ def severity(item):
     return "low"
 
 
-def findings(report):
+def findings(report, room=MAX_FINDINGS, size=0):
     """The file that `blackscope findings import` accepts, and how many were left out.
+    size is what other results already take of it.
 
     The identity of a finding must not depend on its line, so that a later scan of
     changed code is matched. The line is evidence.
@@ -294,7 +320,7 @@ def findings(report):
         if item["recommendations"]
         or {VULNERABLE, OUTDATED, UNKNOWN} & set(item["classes"])
     ]
-    seen, result, size = {}, [], 0
+    seen, result = {}, []
     for item in chosen:
         name = f"{item['algorithm']} in {item['api']}"
         same = item["path"], name
@@ -329,7 +355,7 @@ def findings(report):
             ),
         }
         size += len(json.dumps(entry)) + 400
-        if len(result) == MAX_FINDINGS or size > MAX_BYTES:
+        if len(result) >= room or size > MAX_BYTES:
             break
         result.append(entry)
     document = {

@@ -12,8 +12,9 @@ import time
 import unicodedata
 from collections import Counter
 
-from . import crypto_registry, crypto_settings, stopping
-from .crypto_analysis import MAX_SOURCE, UNSUPPORTED
+from . import crypto_registry, stopping
+from .crypto_analysis import MAX_SOURCE as MAX_SOURCE
+from .crypto_analysis import UNSUPPORTED
 
 HEAD = 4096
 MAX_FILES = 200_000
@@ -127,10 +128,14 @@ class Changed(Exception):
 class Walk:
     """One pass over a directory. Results are counted here as they come."""
 
-    def __init__(self, root, private=None):
+    def __init__(self, root, private=None, registry=crypto_registry):
         self.root = root
+        self.registry = registry
+        # Such code runs like any other, and anybody can write that comment.
+        self.reads_generated = getattr(registry, "GENERATED", False)
         self.private = private
         self.found = self.examined = self.partly = self.total = 0
+        self.waiting = 0  # Files that were handed out and are counted later.
         self.counts = Counter()
         self.entries = []
         self.not_listed = self.others = 0
@@ -190,7 +195,7 @@ class Walk:
         with os.scandir(fd) as entries:
             for entry in entries:
                 found.append((entry.name, entry))
-                if self.found + len(found) > MAX_FILES:
+                if self.found + self.waiting + len(found) > MAX_FILES:
                     self.limit("file-limit")
                     break
         return sorted(found, key=lambda pair: pair[0])
@@ -206,7 +211,7 @@ class Walk:
             return
         for name, entry in names:
             stopping.check()
-            if self.found >= MAX_FILES:
+            if self.found + self.waiting >= MAX_FILES:
                 self.limit("file-limit")
                 self.skip(prefix + shown(name), "file-limit")
                 return
@@ -266,7 +271,7 @@ class Walk:
 
         try:
             enter(".", start)
-            while levels and self.found + total < MAX_FILES:
+            while levels and self.found + self.waiting + total < MAX_FILES:
                 stopping.check()
                 fd, entries = levels[-1]
                 try:
@@ -296,12 +301,12 @@ class Walk:
             if not stat.S_ISREG(before.st_mode):
                 return None, "special-file"
             head = stream.read(HEAD)
-            analyzer = crypto_registry.choose(path, head)
+            analyzer = self.registry.choose(path, head)
             if analyzer is None:
                 suffix = path.rpartition("/")[2].lower().rpartition(".")
                 known = suffix[1] and suffix[2] in LANGUAGES
                 return None, UNSUPPORTED if known else OTHER
-            if before.st_size > MAX_SOURCE:
+            if before.st_size > self.registry.largest(path, analyzer):
                 return None, "too-large"
             parts = [head]
             while (size := sum(map(len, parts))) <= before.st_size and parts[-1]:
@@ -327,7 +332,7 @@ class Walk:
         if analyzer is None:
             self.skip(path, content)
             return
-        if analyzer is not crypto_settings:
+        if not self.registry.raw(path, analyzer):
             if content[:2] in (b"\xff\xfe", b"\xfe\xff"):
                 content = content.decode("utf-16", "replace").encode("utf-8", "replace")
             if b"\0" in content:
@@ -336,7 +341,7 @@ class Walk:
             if minified(path, content):
                 self.skip(path, "minified")
                 return
-            if generated(content):
+            if generated(content) and not self.reads_generated:
                 self.skip(path, "generated")
                 return
         yield path, analyzer, content.removeprefix(b"\xef\xbb\xbf")

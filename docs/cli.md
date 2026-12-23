@@ -13,19 +13,28 @@ blackscope rehearse
 
 ```sh
 blackscope check DIRECTORY --confirm-permission
-blackscope crypto show ID
+blackscope show ID
 ```
 
-`check` reads the code in one directory and says which cryptography a large quantum
-computer could break or that is weak today, what to use instead and in which order.
-`--confirm-permission` states that you own the code or may review it. Nothing in the
-directory is run or changed, and no network is used. `check` ends with what was found,
-what to do first, what was not examined and where the private report is. `--json`
-prints the whole report instead. `--delete-by TIME` sets when your use ends, 30 days
-from now if you leave it out.
+`check` reads the code in one directory and says what to fix, what is probably a
+weakness and what only you can answer. `--confirm-permission` states that you own the code or
+may review it. Nothing in the directory is run or changed, and no network is used unless you
+give and confirm a [GitHub address](github.md). `show` prints a saved summary again. The exit
+code is 0 for a finished check, whatever it found.
 
-`crypto scan` is the cryptography part of `check` alone. `crypto show` prints a saved
-summary again. The exit code is 0 for a finished scan, whatever it found.
+| Option | Use |
+| --- | --- |
+| `--json`, `--sarif` | Print the whole report, or [the results for CI](check.md#use-it-in-ci), instead of the summary |
+| `--track new`, `--track ID` | Also put the results into a [findings record](check.md#follow-the-fixes) |
+| `--jobs NUMBER` | How many processes read files |
+| `--delete-by TIME` | When your use ends, 30 days from now if you leave it out |
+
+`crypto scan` is the cryptography part of `check` alone, and `crypto show` is the same as
+`show`.
+
+`advisories` keeps public advisories, so that lock files can be compared with them. Only
+`advisories update` with a confirmed address downloads anything. See
+[Packages with known advisories](dependencies.md).
 
 ## Find your place
 

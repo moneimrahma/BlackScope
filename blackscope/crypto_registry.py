@@ -1,5 +1,6 @@
 """Which module reads which file. The first one that wants a file gets it."""
 
+import contextlib
 import gc
 import resource
 import signal
@@ -14,7 +15,7 @@ from . import (
     crypto_settings,
     stopping,
 )
-from .crypto_analysis import COMPLEX, FAILED, NESTED, Analysis
+from .crypto_analysis import COMPLEX, FAILED, MAX_SOURCE, NESTED, Analysis
 
 ANALYZERS = (
     crypto_python,
@@ -46,6 +47,16 @@ def choose(path, head):
     return None
 
 
+def largest(path, analyzer):
+    """How many bytes of a file are read at most."""
+    return MAX_SOURCE
+
+
+def raw(path, analyzer):
+    """Whether a file is read even if it is binary, minified or made by a program."""
+    return analyzer is crypto_settings
+
+
 def _memory():
     """The private memory of this process in bytes, or 0 if it is not known."""
     try:
@@ -55,7 +66,7 @@ def _memory():
         return 0
 
 
-def _bounded(work, used):
+def _bounded(work, used, seconds=None):
     """Do the work, but raise TooMuch in it once it took more than one file may.
 
     The time is CPU time, so a pause of the computer does not count. The signal comes
@@ -67,11 +78,12 @@ def _bounded(work, used):
     if not main or previous is None:
         # Only the main thread gets signals, and None could not be put back.
         return work()
+    seconds = seconds or SECONDS
     running, timer, start = True, (0, 0), time.process_time()
 
     def look(*_):
         if running and (
-            time.process_time() - start > SECONDS or used and _memory() > used + MEMORY
+            time.process_time() - start > seconds or used and _memory() > used + MEMORY
         ):
             raise TooMuch
 
@@ -94,13 +106,13 @@ def _bounded(work, used):
             signal.setitimer(signal.ITIMER_PROF, *timer)
 
 
-def analyze(analyzer, path, content):
-    """Run one analyzer. Whatever goes wrong in it ends here, not the scan."""
+def guarded(work, seconds=None):
+    """Return (result, problem). Whatever goes wrong in the work ends here."""
     used = _memory()
     collecting = gc.isenabled()
     gc.disable()  # It takes half of the time, and one file makes little to collect.
     try:
-        return _bounded(lambda: analyzer.analyze(path, content), used)
+        return _bounded(work, used, seconds), None
     except RecursionError:
         problem = NESTED
     except (MemoryError, TooMuch):
@@ -112,4 +124,32 @@ def analyze(analyzer, path, content):
             gc.enable()
         if used and _memory() > used + MEMORY // 4:
             gc.collect()  # Or what such files leave behind would add up.
-    return Analysis(analyzer.LANGUAGE, problem=problem)
+    return None, problem
+
+
+@contextlib.contextmanager
+def keeping(every=100):
+    """For a loop that keeps what it makes of each file. Python would look at all of it
+    again and again for garbage. Call what this gives once for each file."""
+    collecting, count = gc.isenabled(), 0
+
+    def kept():
+        nonlocal count
+        count += 1
+        if count % every == 0:
+            gc.collect()
+            gc.freeze()
+
+    gc.disable()
+    try:
+        yield kept
+    finally:
+        gc.unfreeze()
+        if collecting:
+            gc.enable()
+
+
+def analyze(analyzer, path, content):
+    """Run one analyzer. Whatever goes wrong in it ends here, not the scan."""
+    result, problem = guarded(lambda: analyzer.analyze(path, content))
+    return Analysis(analyzer.LANGUAGE, problem=problem) if problem else result

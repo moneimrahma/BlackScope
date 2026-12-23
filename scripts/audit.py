@@ -14,10 +14,6 @@ from hashlib import sha256
 from pathlib import Path
 
 PINS = {"flit_core": "4.2.0", "ruff": "0.17.8"}
-GUIDE = (
-    "    name: Install guide on Ubuntu 26.04\n"
-    "    runs-on: ubuntu-26.04\n    timeout-minutes: "
-)
 SECRET = re.compile(
     rb"-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----|AKIA[A-Z0-9]{16}|"
     rb"gh[pousr]_[a-zA-Z0-9]{36}|github_pat_[a-zA-Z0-9_]{70,}|"
@@ -26,10 +22,10 @@ SECRET = re.compile(
 DEMO_DIGEST = "8b0764a9da5fc5b3ccfd7377f7ba94d34114f0173ffec08dbf98ee10ab257a18"
 EXAMPLE_REPORTS = Path("examples/reports")
 EXAMPLE_DIGESTS = {
-    "code-check-brief.txt": "067985288c426cfa1ec2daa92b4e0c91e6cc3a42214ca53679b836bfbbb9fe69",
-    "code-check.json": "41b18df458d46b74c0188b94aba1a7fd7981aff5c4b9eda476a16da9c0b14192",
-    "code-check.md": "5027d7ab6feb3f91aeab15c74cdd9e8d093212d6f848a475d17a6c71632f43f9",
-    "code-check.txt": "16596bb5c902fd8f1021e5acea86a0ae942ef968122dab742f9c6589fabf5b68",
+    "code-check-brief.txt": "99dec384e405ae81ef9af1947903b743e34d4283f7e49e0f1492999cdf79cc1f",
+    "code-check.json": "887c40d2015da473b7fcefaa2225177b0e29fd19c4ed90928516cfb4d6de7add",
+    "code-check.md": "331b8703f0fef6a56c2917b1d79854e9cde8ba3a0d53870e5817196df5d7f47f",
+    "code-check.txt": "514692336bce2adbde401f70c9a25dc8928a841e6626e544f9be297532d771af",
     "configuration-review.json": "3ceca4b9df8653520294ad5cdbcf2e9d4e22633723c207c4160c409b539ae303",
     "configuration-review.md": "059ea1f8abfd63ddfff98c84d40b403caa02b65e08c292ae9a7f275197370894",
     "findings.json": "b4be075fb9d3f01e720b19450bbb30fcc6cc5e3cec4db8ebbf66c20b1a54e08e",
@@ -37,7 +33,7 @@ EXAMPLE_DIGESTS = {
     "findings.sarif": "e8b6943f30bd006d6641c7f7ca1beca732300c0f526726f3b81bcec7fba3596a",
 }
 SCAN_TEXT = re.compile(
-    rb"\s*(?:[0-9a-f]{32}  code scan of |FIX (?:PLAN|BRIEF: [^\n]*)\n\nWHAT THIS TEXT IS\n)"
+    rb"\s*(?:[0-9a-f]{32}  code (?:scan|check) of |FIX (?:PLAN|BRIEF: [^\n]*)\n\nWHAT THIS TEXT IS\n)"
 )
 PRIVATE_FIELDS = (
     {"owner", "reference", "assets", "activities"},
@@ -83,6 +79,7 @@ def check_file(path, data):
             (
                 "# BlackScope · Private review".encode(),
                 "# BlackScope · Private code scan".encode(),
+                "# BlackScope · Private code check".encode(),
                 "# Hacking Your Startup · ".encode(),
             )
         ),
@@ -161,8 +158,6 @@ def files():
     )
     check(stat.S_ISREG(workflows[0].lstat().st_mode), "Unexpected workflow file")
     text = workflows[0].read_text().replace("${{ matrix.python }}", "")
-    # The guide runs every test one after the other, so only this job may take longer.
-    text = text.replace(GUIDE + "10\n", GUIDE + "5\n", 1)
     lines = [line.strip() for line in text.splitlines()]
     runners = [line for line in lines if line.startswith("runs-on:")]
     check(
@@ -170,7 +165,7 @@ def files():
         == ["permissions: {}"]
         and runners
         and set(runners) <= {"runs-on: ubuntu-24.04", "runs-on: ubuntu-26.04"}
-        and lines.count("timeout-minutes: 5") == len(runners),
+        and lines.count("timeout-minutes: 10") == len(runners),
         "Missing workflow restriction",
     )
     for forbidden in (

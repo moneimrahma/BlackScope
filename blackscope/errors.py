@@ -167,10 +167,10 @@ REASONS = {
     ),
     "This command does not apply to a code scan": (
         "This record holds a scan of source code. This command works on configuration reviews.",
-        "blackscope crypto show {id}",
+        "blackscope show {id}",
     ),
     "This record is not a code scan": (
-        "crypto show reads the records that check and crypto scan make.",
+        "show reads the records that check and crypto scan make.",
         "Copy the ID of a code scan from: blackscope status",
     ),
     "This permission does not cover a code scan": (
@@ -481,25 +481,13 @@ REASONS = {
         "Another command is using this record.",
         "Wait for it to finish, then repeat this one.",
     ),
-    "The scanner is not a program": (
-        "The path after --scanner is not a file that can be run.",
-        "Give the path of the opengrep program, as printed by: command -v opengrep",
+    "This record has no SARIF form": (
+        "It was made by crypto scan, or by check before version 0.5.",
+        "Use --json, or run blackscope check again and add --sarif.",
     ),
-    "The scanner is inside the code to be checked": (
-        "A program that comes with the code would be run, and nothing from that code is ever run.",
-        "Install Opengrep elsewhere, and leave the code's own folders out of PATH.",
-    ),
-    "The rules folder is not a folder": (
-        "--general-rules takes a folder on this computer, not a name or an address.",
-        "Give the path of the folder that holds your rules.",
-    ),
-    "The rules folder holds no rules": (
-        "It has no file that ends in .yml or .yaml.",
-        "Give the path of the folder that holds your rules.",
-    ),
-    "The rules folder is too big": (
-        "The limits are 20,000 rule files and 64 MiB.",
-        "Give a folder with only the rules you need.",
+    "The number of processes is not accepted": (
+        "--jobs takes a whole number from 1 to 64.",
+        "Leave it out to use the processors that are free.",
     ),
     "That address is not accepted": (
         "Only a repository on github.com can be downloaded, without a login, branch or file in its address.",
@@ -516,6 +504,34 @@ REASONS = {
     "The confirmed address is a different one": (
         "The address after --confirm-download is not the one to be checked. Nothing was contacted.",
         "Type the same address in both places.",
+    ),
+    "The advisory download needs its own confirmation": (
+        "Nothing was contacted. The download is one public file that is the same for everybody, so it does not say which packages you use.",
+        "Repeat the command and add --confirm-download with the address that blackscope advisories show prints.",
+    ),
+    "That is not the address of these advisories": (
+        "Only the public export of the package index you named can be downloaded. Nothing was contacted.",
+        "Copy the address from: blackscope advisories show",
+    ),
+    "Give a file or a confirmed download, not both": (
+        "One copy comes from one place.",
+        "Leave out --file or --confirm-download.",
+    ),
+    "The advisory download did not succeed": (
+        "The connection failed, was cut off or gave an unexpected answer. An older copy, if there was one, is unchanged.",
+        "Try again later, or download the file yourself and use --file.",
+    ),
+    "The advisory file cannot be used": (
+        "It is not a complete OSV export of that package index. An older copy, if there was one, is unchanged.",
+        "Use the unchanged all.zip from the address that blackscope advisories show prints.",
+    ),
+    "Another advisory update is running": (
+        "Only one update at a time may write the kept copies. They are unchanged.",
+        "Wait until the other one is done, then repeat the command.",
+    ),
+    "The kept advisories were changed": (
+        "The file does not have the form in which BlackScope wrote it.",
+        "Replace it: blackscope advisories update",
     ),
     "Give a branch or a commit, not both": (
         "One download holds one state of the code.",
@@ -938,7 +954,7 @@ def _record_problem(args, record):
         return None
     if record["source"] == "findings" and args.command in REVIEW_ONLY:
         return guidance("This command does not apply to imported findings")
-    if record["source"] == crypto_store.SOURCE and args.command in REVIEW_ONLY:
+    if record["source"] in crypto_store.REPORTS and args.command in REVIEW_ONLY:
         return guidance("This command does not apply to a code scan")
     if record["condition"] != "normal":
         return record["detail"], record["next"][0]["command"] if record[

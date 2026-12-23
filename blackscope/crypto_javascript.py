@@ -19,6 +19,7 @@ from .crypto_flow import (
     Lit,
     Local,
     Many,
+    Module,
     Name,
     Object,
     Ref,
@@ -31,7 +32,8 @@ from .crypto_flow import (
     merged,
     options,
 )
-from .crypto_javascript_reader import Known, Reader, TypeImport
+from .crypto_javascript_reader import Known, LinkedReader, TypeImport
+from .crypto_javascript_reader import Reader as Reader
 from .crypto_javascript_rules import (
     LOOPS,
     RULES,
@@ -40,11 +42,13 @@ from .crypto_javascript_rules import (
     loose_setting,
 )
 from .crypto_javascript_tokens import Tokens
+from .crypto_outline import outline, told
 
 LANGUAGE = "javascript"
 TYPED = (".ts", ".mts", ".cts", ".tsx")
 SUFFIXES = (".js", ".mjs", ".cjs", ".jsx", *TYPED)
 # What a promise or a list can do with its value.
+MOVED = "moved"  # not every statement stands where the file has it
 PROMISE = ("then", "catch", "finally")
 LIST = (*LOOPS, "join")
 BORROWED = ("apply", "bind", "call")  # what every function has
@@ -78,8 +82,8 @@ def plain(option):
 class JavaScriptFlow(Flow):
     """What JavaScript does differently: spread, super, text from parts, promises."""
 
-    def __init__(self, rules):
-        super().__init__(rules)
+    def __init__(self, rules, linker=None):
+        super().__init__(rules, linker)
         self.handlers |= {TypeImport: self._type_import, Known: self._known}
         # TLS settings of all objects by their place, and those a rule has read.
         self.settings, self.settled, self.places = {}, set(), {}
@@ -97,6 +101,7 @@ class JavaScriptFlow(Flow):
         super().run(body)
         for value, node in self.settings.values():
             if id(node) not in self.settled:
+                self.site = node.line
                 loose_setting(
                     Asked(self, node, "tls", None, [value], {}, {}), node.name
                 )
@@ -130,14 +135,9 @@ class JavaScriptFlow(Flow):
             super()._return(node)
 
     def report(self, api, named, place, **more):
-        """One call can get several option objects. The weakest size and hash count."""
+        """One call can get several option objects. The weakest hash counts."""
         use = super().report(api, named, place, **more)
         if use.algorithm == named.algorithm:
-            size, known = (
-                p.get("key_bits") for p in (named.parameters, use.parameters)
-            )
-            if size is not None and (known is None or size < known):
-                use.parameters["key_bits"] = size
             if named.parameters.get("signature_hash") in WEAK_HASHES:
                 use.parameters["signature_hash"] = named.parameters["signature_hash"]
         return use
@@ -163,6 +163,8 @@ class JavaScriptFlow(Flow):
                 self._put(self.scopes[-1], name, None)
 
     def _type_import(self, node):
+        if self.linker and self.linker.imported(self, node):
+            return
         self._put(self.scopes[-1], node.name, Ref(self.rules.proper(node.target)))
 
     def _assign(self, node):
@@ -348,7 +350,7 @@ class JavaScriptFlow(Flow):
                         self.settings[id(place)] = value, place
                         self.relevant = True
                     rows[option.value] = value, place
-        return Rows(rows)
+        return self._rows(rows, node)
 
     def _class(self, node):
         """Members are not visible as bare names, unlike in the shared rules."""
@@ -392,7 +394,7 @@ class JavaScriptFlow(Flow):
         return super()._name(node)
 
     def _field(self, base, name, node):
-        if name in PROMISE and isinstance(base, (Ref, Thing)):
+        if name in PROMISE and isinstance(base, (Ref, Thing, Module)):
             return Ref(f"promise.{name}", base)
         if name in BORROWED and isinstance(base, Ref) and base.name in self.rules.calls:
             borrowed = base.name.startswith("function.")
@@ -452,18 +454,38 @@ def decode(content):
     return content.decode("utf-8-sig", "replace")
 
 
-def analyze(path, content):
+def _nodes(path, content, start=0):
+    """Return the statements of a file and its Reader."""
     path = path.lower()
     typed = path.endswith(TYPED)
     elements = not typed or path.endswith(".tsx")
-    reader = Reader(Tokens(decode(content), typed=typed, elements=elements))
-    nodes = reader.read()
+    tokens = Tokens(decode(content), typed=typed, elements=elements)
+    reader = LinkedReader(tokens, start)
+    return reader.read(), reader
+
+
+def read(path, content, start=0):
+    """Return the statements of a file, and why part of it was left out, or None."""
+    nodes, reader = _nodes(path, content, start)
+    return nodes, reader.problem() or (MOVED if reader.flat else None)
+
+
+def follow(linker):
+    """A Flow through several files, see crypto_project."""
+    flow = JavaScriptFlow(RULES, linker)
+    flow.exact = linker.exact
+    return flow
+
+
+def analyze(path, content):
+    nodes, reader = _nodes(path, content)
     flow = JavaScriptFlow(RULES)
     flow.exact = not (reader.problem() or reader.flat)
     uses = flow.run(nodes)
     return Analysis(
-        "typescript" if typed else LANGUAGE,
+        "typescript" if path.lower().endswith(TYPED) else LANGUAGE,
         uses,
         flow.hints(),
         reader.problem() or flow.problem,
+        *told(flow, lambda: outline(nodes)),
     )
