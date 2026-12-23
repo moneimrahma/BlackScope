@@ -10,9 +10,9 @@ anywhere.
 It is a command-line tool that does three jobs, privately and offline:
 
 1. **Checks your code.** [`blackscope check`](docs/check.md) follows what a visitor sends
-   to the places where it can do harm, and looks at cryptography. It puts the most serious
-   problems first, says how to fix them, and writes a brief for your developer or coding
-   assistant.
+   to the places where it can do harm, and looks at settings, packages and cryptography. It
+   says what to fix, what is probably a weakness and what only you can answer, the most
+   serious first, and writes a brief for your developer or coding assistant.
 2. **Reviews a security configuration.** It takes the settings you or a permitted
    check recorded, such as HTTPS, browser headers and cookies, and writes a private
    report: what is missing, why it may matter, what to do first and what is unknown.
@@ -106,26 +106,14 @@ your code is safe: no result means that nothing known was seen in the files it r
 ### What was measured
 
 <!-- final figures of 0.5: accuracy, time and memory -->
-**Weaknesses of web applications.** An earlier state of 0.5, commit `e829613`, read eight public
-projects of 102 to 7,741 files. One AI reader looked at all 48 problems it reported outside test
-code:
-
-| Reported problems | Right | Wrong | Unclear |
-| --- | ---: | ---: | ---: |
-| Input that reaches a redirect, a database, a request or a page: 17 | 5 | 10 | 2 |
-| Everything else, such as missing checks, private data, workflows and containers: 31 | 25 | 2 | 4 |
-
-Many of the right ones are small, such as a database port that is open in a file for
-development. The rules were improved on these same projects, so expect less from your own
-code. How much the check misses was not measured, and nobody judged the 60 questions it asked.
-Many rules changed after this commit. An input that seems to reach a dangerous place is no longer
-called a problem, but probably a weakness that you must check. Read each result at its place
-before you act on it.
-
-It took 0.5 seconds for the smallest project and up to two minutes for those with thousands
-of files, [with up to 1.1 GiB of memory](docs/capabilities.md#measured-time-and-memory). In one
-large project, a third of the files was too complex to finish. The report counts them.
+**OPEN: the final figures of 0.5, commit `9c0f8be`, are missing here.** Accuracy: which projects,
+who read the results, and for each part of the result how many were right, wrong and unclear.
+What was missed. Time and memory: from the smallest to the largest project.
 <!-- end of final figures -->
+
+An input that seems to reach a dangerous call is not called a problem, but probably a weakness
+that you must check. Read each result at its place before you act on it. On large projects some
+files are [too complex to finish](docs/limitations.md#code-scan), and the report names them.
 
 **Cryptography.** There are two results, which belong together. Both are for commit
 `5c75277`:

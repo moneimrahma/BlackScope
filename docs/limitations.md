@@ -29,9 +29,7 @@ This page lists the important limits in one place. Each links to the detail.
 ## Code scan
 
 <!-- final figures of 0.5: accuracy -->
-- Results can be wrong. On [public projects](../README.md#what-was-measured), an earlier state of
-  0.5 reported 48 problems. 12 were wrong and 6 unclear. Of the 17 that follow input through the
-  code, 10 were wrong. How much is missed was not measured.
+- **OPEN: how often results of 0.5 were wrong, and how much it missed, at commit `9c0f8be`.**
 <!-- end of final figures -->
 - Only what the code shows in one place is called a problem. An input that seems to reach a
   dangerous call is [probably a weakness](check.md#read-the-result), and all else is a question.
@@ -48,6 +46,11 @@ This page lists the important limits in one place. Each links to the detail.
   sign-in.
 - `Math.random()` for a session ID or an invitation code is reported in some forms only, for
   example if the name of the variable says what the value is for.
+- `FLASK_ENV=development` is reported as debug mode, although Flask no longer reads it since
+  version 2.3. With such a version, that result is wrong.
+- A session cookie without `Secure` is also reported in a file that only starts the app for
+  developers, such as `run_dev.py`. That result is wrong if the file never runs on a server that
+  others reach.
 - Input that is stored first and used by a later request is not followed.
 - In Java and Go code, debug mode, private data, fields that a visitor must not set and
   uploads without limits are not looked for.
@@ -65,13 +68,13 @@ This page lists the important limits in one place. Each links to the detail.
   [when a value is read wrongly](crypto-scan.md#when-a-value-is-read-wrongly) list the known gaps.
 - It reads what the code names. It does not check whether the cryptography is used correctly
   or whether a fix works.
-- **A large project may not be read to the end.** What did not fit is listed as `too-complex`,
-  and a weakness there is not reported.
+- **On a large project the result depends on how fast the computer is.** Each part of the check
+  has a [time limit](check.md#speed-and-limits), and on a slower computer it cuts at another
+  place. A weakness behind that place is not reported. Two computers, and even two runs on one,
+  can then give different results. The report names the files that were cut as `too-complex`.
 - One file may take about 20 seconds of processor time and 1 GiB of memory. BlackScope then
-  gives up on it, lists it as `too-complex` and goes on. **A slow computer can give up on a
-  file that a fast one reads**, so two reports on the same code can differ. On projects
-  with thousands of files this [also happens between two runs](check.md#speed-and-limits) on one
-  computer. A file of 1 MiB that was written to be slow took up to 20 seconds.
+  gives up on it, lists it as `too-complex` too and goes on. A file of 1 MiB that was written to
+  be slow took up to 20 seconds.
 - Python cannot stop in the middle of one of its own steps, such as reading the syntax of a
   Python file. One step can go beyond these limits before BlackScope notices.
 - A scan ends after 15 minutes and counts the rest as skipped. The file it is reading then

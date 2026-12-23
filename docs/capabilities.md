@@ -22,7 +22,7 @@ cryptography from the [first run](quantum-evaluation.md#first-run) on `5c75277`.
 | Fix briefs for a developer or a coding assistant | No | One for each recommendation and one for all | [test_crypto_recommend](../tests/test_crypto_recommend.py). Five were followed on a fictional shop and then corrected | Works in that trial. Not tried by founders |
 | Check a GitHub repository | No | One state of the files, after you confirm the address | [test_repository](../tests/test_repository.py), local stand-in | Works in tests. One real download compared |
 | Track results to a fix | No | Import into findings, or `check --track` | [test_crypto_check](../tests/test_crypto_check.py) | Works. [Equal uses in one file](crypto-scan.md#track-a-fix) can change places |
-| Find common weaknesses of web applications | No | `check`, with [rules of its own](check.md#what-it-looks-for) | [test_check](../tests/test_check.py). [Real public projects](../README.md#what-was-measured), an earlier state of 0.5: of 48 reported problems 30 right, 12 wrong, 6 unclear, by one AI reader. Misses not measured <!-- final figures of 0.5: accuracy --> | Partial. Most results that follow input were wrong |
+| Find common weaknesses of web applications | No | `check`, with [rules of its own](check.md#what-it-looks-for) | [test_check](../tests/test_check.py). **OPEN: right, wrong and unclear at `9c0f8be`** <!-- final figures of 0.5: accuracy --> | Partial. Finds a part of all weaknesses. An input that seems to reach a dangerous call has to be checked by a person |
 | Find packages with published advisories | No | `check`, after `advisories update` | [test_dependencies](../tests/test_dependencies.py) | Works for [the listed files](dependencies.md#what-it-reads). Does not say whether your code uses the weak part |
 | One result, most serious first, with probable weaknesses and questions for a person apart. Markdown, JSON and SARIF | No | Yes | [test_check](../tests/test_check.py) | Works. Not tried by founders |
 | **Findings from elsewhere** | | | | |
@@ -85,18 +85,6 @@ findings commands at `e657db6`:
 The time depends on the text, not only on its size.
 
 <!-- final figures of 0.5: time and memory -->
-`check` on public projects at `e829613`, an earlier state of 0.5, with four processes.
-Reading and judging only, without writing the report. One run each:
-
-| Files in the project | Mostly | Time | Peak memory | Files too complex to finish |
-| ---: | --- | ---: | ---: | ---: |
-| 102 | Python | 0.5 s | 79 MiB | 0 |
-| 653 | Python | 4.9 s | 150 MiB | 2 |
-| 1,850 | Python and Vue | 18.0 s | 276 MiB | 26 |
-| 2,360 | Python | 33.2 s | 521 MiB | 27 |
-| 4,878 | TypeScript | 114.8 s | 1,112 MiB | 1,661 |
-| 7,741 | TypeScript | 98.3 s | 1,116 MiB | 125 |
-
-With one process, the first three took 0.8, 10.8 and 44.6 seconds and gave the same result.
-The two largest meet time limits, so [two runs can differ](check.md#speed-and-limits) there.
+**OPEN: time, peak memory and files too complex to finish for `check` at `9c0f8be`,** from the
+smallest to the largest project.
 <!-- end of final figures -->

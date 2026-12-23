@@ -1,8 +1,8 @@
 # Check your code
 
-`blackscope check` reads the code and settings of one project and answers three questions:
-what is unsafe, what to do first, and what was not read. It is offline, changes nothing and
-never runs your code.
+`blackscope check` reads the code and settings of one project. It says what to fix, what is
+probably a weakness, what only you can answer, and what was not read. It is offline, changes
+nothing and never runs your code.
 
 ```sh
 blackscope check DIRECTORY --confirm-permission
@@ -31,9 +31,9 @@ confirmation. `show` prints a saved result again. Its ID is the first word of th
 
 The kind decides in [which part of the result](#read-the-result) it stands:
 
-- **Fix:** what the code shows in one place. Containers, workflows, database rules, secrets in
-  the code, unprotected connections, cookies and other sites, debug mode, a token whose check is
-  switched off, and packages with advisories.
+- **Fix, the most serious first:** what the code shows in one place. Containers, workflows,
+  database rules, secrets in the code, unprotected connections, cookies and other sites, debug
+  mode, a token whose check is switched off, and packages with advisories.
 - **Probably a weakness, please check:** an input that seems to reach a dangerous call.
   BlackScope can miss a check on the way.
 - **Only a person can answer these:** everything else, such as a missing check of the sign-in,
@@ -55,8 +55,8 @@ are listed.
 | **Cryptography** | What is weak today or could be broken by a large quantum computer | [Its own guide](crypto-scan.md#read-a-result) |
 | **Not read, or not judged** | Files and steps that are missing from the result, with the reason | Look at them yourself. They were not found to be fine |
 
-Each result is something BlackScope saw at one place, not a confirmed vulnerability. Read the
-place before you change it.
+Each result is an observation, not a confirmed vulnerability. Read the place, and the way to it
+if the report names one, before you change something.
 
 | Severity | Meaning |
 | --- | --- |
@@ -129,8 +129,9 @@ Files are read by several processes: as many as there are free processors, at mo
 fewer if little memory is free. `--jobs NUMBER` sets it. Ctrl-C ends all of them.
 
 The same code gives the same result, with any number of processes, as long as no part meets a
-time limit. On very large projects some do. What they still finish depends on the speed of the
-computer, so two runs can then differ in a few results.
+time limit. On large projects some do. Where the time ends depends on the speed of the
+computer, so two computers, and even two runs on one, can then give different results. The
+report names the files where something was cut.
 
 | Limit | Value |
 | --- | --- |
