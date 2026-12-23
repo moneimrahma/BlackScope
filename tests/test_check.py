@@ -656,6 +656,18 @@ class Together(Checked):
         self.assertEqual(self.text(report).count(line), 2)
         self.assertNotIn("that the code itself shows", self.text(report))
 
+    def test_no_problem_never_stands_without_what_can_be_missed(self):
+        self.write("a.fictional", "check xss\n")
+        report = self.scan()
+        line = "No problem was found that the code itself shows."
+        self.assertIn("\n".join([line, *check_report.PARTLY]), self.show(report))
+        both = " ".join([line, *check_report.PARTLY])
+        self.assertEqual(self.text(report).count(both), 2)
+        self.assertEqual(self.text(report).count(line), 2)
+        self.write("a.fictional", "found xss\n")
+        report = self.scan()
+        self.assertNotIn(check_report.PARTLY[0], self.show(report))
+
     def test_names_from_the_code_are_written_out_once(self):
         self.detect(Lines(read=lambda file: [r"found xss App\Order"]))
         self.write("a.fictional", "\n")
