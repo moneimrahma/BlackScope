@@ -1461,11 +1461,16 @@ class Components(Flow):
                     "<script>\n  document.body.innerHTML = location.hash\n</script>\n"
                     "<script type='application/json'>\n{ not code\n</script>\n"
                 ),
+                "d.astro": (
+                    "<!-- one\n--- -->\n<!-- two -->\n---\n"
+                    "const q = Astro.url.searchParams.get('q')\n---\n<p set:html={q} />\n"
+                ),
             },
             ("xss", "b.svelte", 6),
             ("open-redirect", "c.astro", 3),
             ("xss", "c.astro", 6),
             ("xss", "c.astro", 9),
+            ("xss", "d.astro", 7),
         )
 
 
