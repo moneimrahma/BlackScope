@@ -66,6 +66,7 @@ UNTOUCHED = (
 UNSEEN = (
     "{} could not be compared, see above. Look at them yourself, or ask a developer to."
 )
+IN_TESTS = "{} in test code. The report has all of them."
 DECIDE = {
     FOUND: "The code shows this problem. Is there a reason to leave it?",
     "crypto": "Is this used to protect something? Then a developer should look at it.",
@@ -210,8 +211,8 @@ def stuck(report):
 
 def decisions(report):
     """[(severity or CRYPTO, what a person has to decide, results)], the worst first."""
-    found = {}
-    for item in sorted(left(report)[0], key=_rank):
+    found, (now, _, later) = {}, left(report)
+    for item in sorted([*now, *later], key=_rank):
         level, title, _ = _label(item)
         if "classes" in item:
             ask = f"{title}. {DECIDE['crypto']}"
@@ -237,6 +238,8 @@ def _decide(report):
         yield f"     {text}" + (f" and {many(more, 'more place')}" if more > 0 else "")
     if (more := len(found) - MOST_DECISIONS) > 0:
         yield f"  And {many(more, 'more question')}. The report has all of them."
+    if tests := left(report)[1]:
+        yield f"  - {IN_TESTS.format(many(len(tests), 'result'))}"
     if waiting := report["comparison"]["counts"][OPEN]:
         yield f"  - {UNSEEN.format(many(waiting, 'result'))}"
 
@@ -316,6 +319,8 @@ def markdown(report):
         for level, ask, held in decisions(report):
             places = ", ".join(dict.fromkeys(map(where, held)))
             text += f"- {escape(ask)} {level.capitalize()}. {escape(places)}\n"
+        if tests := left(report)[1]:
+            text += f"- {IN_TESTS.format(many(len(tests), 'result'))}\n"
         if waiting := compared["counts"][OPEN]:
             text += f"- {UNSEEN.format(many(waiting, 'result'))}\n"
     if ending := nothing_left(report):

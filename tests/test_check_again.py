@@ -592,20 +592,27 @@ class Hidden(Loop):
             self.assertEqual(self.counts(report), (0, 0, 0, 1))
             return " ".join(report["comparison"]["remarks"])
 
-        for name in ("node_modules", ".next", ".git"):
+        for name in ("node_modules", ".next"):
             (self.code / name).mkdir()
             self.write("a.fictional", SECRET + "end\n")
             self.scan()
             (self.code / "a.fictional").rename(self.code / name / "a.fictional")
             self.assertRegex(notes(self.again()), rf"cannot see it: .*{name}")
         self.assertNotIn("cannot see it", self.show(self.again()))
+        # Every commit changes the folder of Git, so it is no sign of anything.
+        (self.code / ".git").mkdir()
+        self.write("a.fictional", SECRET + "end\n")
+        self.scan()
+        self.write(".git/index", "changed\n")
+        self.write("a.fictional", "end\n")
+        self.assertNotIn(".git", notes(self.again()))
         # Code cut out of a file that stays, put into one that was never read.
         self.write("a.fictional", SECRET + "end\n")
         self.write("large.fictional", LARGE)
         self.scan()
         self.write("a.fictional", "end\n")
         text = notes(self.again())
-        self.assertIn("cannot see it: large.fictional, .git, .next, node_mod", text)
+        self.assertIn("cannot see it: large.fictional, .next, node_mod", text)
 
     def test_a_key_in_a_file_that_was_not_read_is_not_gone(self):
         self.detect(*REAL)
@@ -830,6 +837,29 @@ class Ending(Loop):
             with patch.object(check, "_copy", return_value=""):
                 shown = [*check_compared.terminal(report), *check._next(report)]
             self.assertIn("blackscope paste", str(shown))
+
+    def test_the_end_lists_as_many_places_as_it_counts(self):
+        self.detect(*REAL)
+        key = "from cryptography.hazmat.primitives.asymmetric import rsa\n"
+        self.write("a.py", APP + "\nimport hashlib\nhashlib.new(name, b'x')\n")
+        self.write("b.py", key + "rsa.generate_private_key(65537, 3072)\n")
+        self.write("tests/test_c.py", "import hashlib\nhashlib.md5(b'x')\n")
+        self.scan()
+        report = self.again()
+        shown = self.show(report).partition("somebody has to decide")[2]
+        self.assertIn(check_compared.HIDDEN_METHOD, " ".join(shown.split()))
+        listed = {
+            check_compared.where(item)
+            for _, _, held in check_compared.decisions(report)
+            for item in held
+        }
+        tests = [i for i in check_again.items(report) if i["test_code"]]
+        self.assertTrue(tests)
+        for place in listed:
+            self.assertIn(place, shown)
+        self.assertIn(f"{len(tests)} result", shown)
+        total = sum(len(h) for *_, h in check_compared.decisions(report)) + len(tests)
+        self.assertEqual(total, self.counts(report)[1])
 
     def test_the_loop_ends_with_what_was_not_compared(self):
         self.write("a.fictional", SECRET + "end\n")
