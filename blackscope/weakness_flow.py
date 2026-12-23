@@ -105,6 +105,12 @@ ASKED = {
 }
 LOADS = "unsafe-deserialization"  # all of the value counts, and not a part of a text
 MAX_NAMED = 5  # other places in the note of one question
+MAX_LATE = 100  # the same for places that the time ended for
+# Which of these places the one question about them stands at
+WORST = (
+    "command-injection code-injection unsafe-deserialization sql-injection "
+    "path-traversal ssrf xss open-redirect"
+).split()
 # The scan stops a detector after 60. What was found until then is kept. Reading the
 # units of all files is part of both.
 SECONDS = 54
@@ -164,7 +170,8 @@ WRITTEN = ("const", "unit", "class", "new", "name", "schema", "pattern", "module
 CARRIES = frozenset(("input", "param", "unit"))
 CLEAN = Clean()
 # x.startsWith("/") && !x.startsWith("//")
-OWN_SIGN = re.compile(r"\.(?:hash|search)$")
+# Text behind # or ?, and the page before, to which only that page can send a visitor
+OWN_SIGN = re.compile(r"\.(?:hash|search)$|^document\.referrer$")
 PARTNERS = ("redirect_uri",), ("redirectUri",)  # what OAuth calls it
 SLASHED = frozenset(("raw", "query", "body", "field", "input"))
 # A label: a library made something of the value, and nobody knows what.
@@ -300,6 +307,8 @@ def together(first, second):
     merged.settles = first.settles or second.settles
     merged.excused = first.excused or second.excused
     merged.weighed = first.weighed or second.weighed
+    merged.wonders = first.wonders or second.wonders
+    merged.admits = first.admits or second.admits
     merged.asks = first.asks or second.asks
     merged.weighs = first.weighs or second.weighs
     merged.builders = first.builders + second.builders
@@ -551,6 +560,9 @@ class Flow:
             return True
         while key is not None:
             unit = self.units[key]
+            admits = self.language(unit).admits
+            if admits and admits(self, unit):
+                return True
             made = [[e for e in v if e[1][0] == "call"] for v in unit.defaults.values()]
             for value in (*unit.decorators, *made):
                 words = {*self.told(value)}
@@ -582,12 +594,14 @@ class Flow:
 
     @staticmethod
     def grouped(found):
-        """One question for each stored value, check or library that is not known, and
-        one for all that only administrators reach."""
-        kept, same = [], defaultdict(list)
+        """One question for each stored value, check or library that is not known, one
+        for all that only administrators reach and one for all that the time ended for."""
+        kept, same, late = [], defaultdict(list), []
         for one in found:
             key = one.rule, one.subject, one.question
-            if one.question == ADMIN:
+            if one.question == NO_TIME:
+                late.append(one)
+            elif one.question == ADMIN:
                 same[one.rule, None, ADMIN].append(one)
             else:
                 (same[key] if one.subject else kept).append(one)
@@ -605,7 +619,7 @@ class Flow:
                 note += f": {', '.join(named)}"
                 note += f" and {more - len(named)} more" if more > len(named) else ""
             kept.append(replace(first, note=f"{note}.") if more else first)
-        return kept
+        return [*kept, *late_ones(late)]
 
     @staticmethod
     def unsure(found):
@@ -2878,15 +2892,17 @@ class Flow:
         if subject is None and base[1] == "stored":
             subject = f"{way[0].path}:{way[0].line}"
         question = sink.check or question
-        if not question and sink.rule in ADMIN_MAY and self.by_admins(self.unit):
-            question = ADMIN
+        rules = self.language(self.units[self.unit])
+        if not question and (rules.admits or sink.rule in ADMIN_MAY):
+            question = ADMIN if self.by_admins(self.unit) else None
         if base[1] == "stored" and not question:
             if OWN.search(end.path):
                 return  # such as a change of the database
             question = STORED
-        asks = self.language(self.units[self.unit]).asks
-        if asks and not question:
-            question = asks(sink, base, whole, way)
+        if rules.asks and not question:
+            question = rules.asks(sink, base, whole, way)
+        if rules.wonders and not question:
+            question = rules.wonders(self, self.units[self.unit], sink, way)
         rank = question is not None, len(way), way[0].line
         if known is not None and rank >= (
             known.question is not None,
@@ -2916,6 +2932,33 @@ class Flow:
             if step.path == self.unit[0]:
                 return step.line
         return self.units[self.unit].line
+
+
+def late_ones(found):
+    """One question for all places that the time ended for, which names the others."""
+
+    def order(one):
+        rank = WORST.index(one.rule) if one.rule in WORST else len(WORST)
+        return rank, one.rule, len(one.steps), one.path, one.line, one.column
+
+    if not found:
+        return
+    first, *others = sorted(found, key=order)
+    places = {(e.rule, e.path, e.line) for e in others}
+    places -= {(first.rule, first.path, first.line)}
+    named = defaultdict(list)
+    for rule, path, line in sorted(places, key=lambda e: (e[1] != first.path, e)):
+        if (name := shown(path)) and sum(map(len, named.values())) < MAX_LATE:
+            named[rule].append(f"{name}:{line}")
+    if places:
+        many = "one other place" if len(places) == 1 else f"{len(places)} other places"
+        note = f"The time also ended before {many} could be followed to the end"
+        texts = [f"{rule} at {', '.join(some)}" for rule, some in sorted(named.items())]
+        left = len(places) - sum(map(len, named.values()))
+        texts += [f"{left} more"] if left and named else []
+        note += f": {'; '.join(texts)}" if texts else ""
+        first = replace(first, note=f"{note}.")
+    yield first
 
 
 def unsure(label):
