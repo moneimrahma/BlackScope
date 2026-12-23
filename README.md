@@ -133,11 +133,14 @@ the scanner, and no person checked it.
 
 **Compared with other scanners.** On published weaknesses of real projects, BlackScope does not
 beat Opengrep: of 111 in Python and JavaScript, each reported 21, and BlackScope missed the
-other 90. For workflows, zizmor is clearly better. On 20 real web apps, 11 of 40 results of
-BlackScope were right, counting the questions too, and at most 2 of 40 of each other tool. Of the
-22 results under "Fix", **only half were right there**: 11 of 17 container settings and none of the
-other five. That is worse than in the rounds above. The [comparison](docs/comparison.md) has all
-tools, figures and limits.
+other 90. A second run gave 23 and 21, because the computer was faster. Only 5 are the same. For
+workflows, zizmor is clearly better.
+
+On 20 real web apps, 11 of 40 results of BlackScope were right, counting the questions too, and at
+most 2 of 40 of each other tool. Of the 22 results under "Fix", **only half were right there**: 11
+of 17 container settings and none of the other five. After the repair it was 11 of 21. That is
+worse than in the rounds above, and we do not know yet why. The [comparison](docs/comparison.md)
+has all tools, figures and limits.
 
 **Weaknesses, on a set kept apart from the builders.** It has 393 planted weaknesses and 423
 harmless places that look like one. At `9c0f8be`, the check reported 252 of the 393 (64 percent)

@@ -1,13 +1,22 @@
 # Compared with other scanners
 
 **On published weaknesses of real projects, BlackScope does not beat Opengrep.** Of 111 in Python
-and JavaScript, each reported 21 at the right place. BlackScope missed the other 90. For
+and JavaScript, each reported 21 at the right place in the first run. BlackScope missed the other
+90. In the second run it was 23 and 21. They are mostly different ones: only 5 are the same. For
 workflows, zizmor is clearly better.
 
-The goal fixed before the run was to find more of these weaknesses than Opengrep and to be right
-more often on real apps. Only the second half was reached.
+The goal fixed before the first run was to find more of these weaknesses than Opengrep and to be
+right more often on real apps. Only the second half was reached.
 
-**OPEN: the second run, at `a1f49c7`.** All figures here are of the first run, at `9c0f8be`.
+## Two runs
+
+The first run was at commit `9c0f8be`. The second was at `a1f49c7`, after a repair. It repeated
+only the scans that the repair can touch and those near the time limit. Rows without a run are the
+same in both.
+
+**The second run found two more because of a faster computer, not because of the repair.**
+BlackScope stops following input after 54 seconds of processor time, and most scans of the first
+run were on slower computers. On the faster one, both commits find these two.
 
 ## What ran
 
@@ -15,7 +24,7 @@ All tools ran without a network, with 4 processors and 12 GiB of memory, on the 
 
 | Tool | Rules |
 | --- | --- |
-| BlackScope, commit `9c0f8be` | `check`, as it is |
+| BlackScope, commits `9c0f8be` and `a1f49c7` | `check`, as it is |
 | Opengrep 2.2.0 | Openly licensed rules of GitLab, Trail of Bits, elttam and Robusta together. Also apart: those of GitLab, and those marked ERROR |
 | Bearer 2.1.3 | Its rules 0.48.4 |
 | Bandit 1.9.4, njsscan 1.0.2 | As they are. Bandit reads only Python, njsscan only JavaScript |
@@ -42,8 +51,10 @@ Each tool read the code before and after the fix.
 
 | Tool | Reported | Without protection | Right | Still reported |
 | --- | --- | --- | --- | --- |
-| **BlackScope, everything** | 21 of 111 | 18 of 65 | 14 of 104 | 4 of 104 |
-| BlackScope, Fix and followed input | 17 of 111 | 14 of 65 | 11 of 104 | 4 of 104 |
+| **BlackScope, everything**, first run | 21 of 111 | 18 of 65 | 14 of 104 | 4 of 104 |
+| **BlackScope, everything**, second run | 23 of 111 | 20 of 65 | 16 of 104 | 4 of 104 |
+| BlackScope, Fix and followed input, first run | 17 of 111 | 14 of 65 | 11 of 104 | 4 of 104 |
+| BlackScope, Fix and followed input, second run | 19 of 111 | 16 of 65 | 13 of 104 | 4 of 104 |
 | BlackScope, Fix | 1 of 111 | 0 of 65 | 1 of 104 | 0 of 104 |
 | Opengrep, all rules | 21 of 111 | 8 of 65 | 9 of 104 | 11 of 104 |
 | Opengrep, GitLab | 14 of 111 | 6 of 65 | 8 of 104 | 5 of 104 |
@@ -94,9 +105,11 @@ A fixed rule drew 20 open source web apps. Up to 40 results of each row were rea
 
 | Tool | Results | Read | Right | Unclear | Wrong |
 | --- | --- | --- | --- | --- | --- |
-| **BlackScope, everything** | 285 | 40 | 11 | 1 | 28 |
-| BlackScope, Fix and followed input | 72 | 40 | 16 | 1 | 23 |
-| BlackScope, Fix | 22 | 22 | 11 | 0 | 11 |
+| **BlackScope, everything**, both runs | 285 | 40 | 11 | 1 | 28 |
+| BlackScope, Fix and followed input, first run | 72 | 40 | 16 | 1 | 23 |
+| BlackScope, Fix and followed input, second run | 71 | 40 | 16 | 1 | 23 |
+| BlackScope, Fix, first run | 22 | 22 | 11 | 0 | 11 |
+| BlackScope, Fix, second run | 21 | 21 | 11 | 0 | 10 |
 | Opengrep, all rules | 9,068 | 40 | 1 | 0 | 39 |
 | Opengrep, GitLab | 929 | 40 | 1 | 2 | 37 |
 | Opengrep, ERROR | 6,805 | 40 | 2 | 2 | 36 |
@@ -104,12 +117,15 @@ A fixed rule drew 20 open source web apps. Up to 40 results of each row were rea
 | Bandit | 945 | 40 | 2 | 0 | 38 |
 | njsscan | 415 | 40 | 0 | 0 | 40 |
 
-**Half of the results under "Fix" were wrong here.** All 11 right ones are settings of containers.
-The five about anything else were wrong.
+**About half of the results under "Fix" were wrong here.** All 11 right ones are settings of
+containers. In the first run, 17 were about containers, and the five about anything else were
+wrong. In our [own rounds](../README.md#what-was-measured), 74 of 75 settings of containers were
+right. We do not know yet why the two differ so much.
 
 | Tool | Seconds for one app: middle, longest | Most memory |
 | --- | --- | --- |
-| BlackScope | 12, 87 | 842 MiB |
+| BlackScope, first run | 12, 87 | 842 MiB |
+| BlackScope, second run | 11, 89 | 845 MiB |
 | Opengrep | 81, 574 | 12,288 MiB, the limit |
 | Bearer | 47, 390 | 1,044 MiB |
 | Bandit | 0.5, 12 | 129 MiB |
@@ -147,6 +163,8 @@ njsscan reported nothing.
 ## What limits these figures
 
 - A scan without results does not show that an app is safe.
+- On large projects the scan can reach its [time limit](check.md#speed-and-limits). It then reads
+  some files only in part and lists them, and a slower computer can find less.
 - 40 results for each tool are a small sample.
 - The results were judged by AI agents of the same model that wrote BlackScope. No person checked
   them.
@@ -162,4 +180,4 @@ njsscan reported nothing.
   32 are in libraries.
 - Opengrep, Bearer, Bandit and njsscan got only the changed files of each fix, because they judge
   file by file. BlackScope got the whole project. A check with ten whole projects gave the same
-  result in 25 of 26 comparisons, and the other one changed no figure.
+  result in 25 of 26 comparisons, and the other one changed no figure here.
