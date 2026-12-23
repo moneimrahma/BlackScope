@@ -10,10 +10,15 @@ import json
 import re
 
 from .crypto_brief import BEGIN, END, MOST_IN_BRIEF, MOST_IN_PLAN, shown
-from .weakness import CHECK
-from .weakness_recommend import ordinary
+from .weakness import CHECK, FOUND
+from .weakness_recommend import PROBABLE, group, ordinary
 
 HIDDEN = "(unusual name, not shown here: look up this ID in the report)"
+KINDS = {
+    FOUND: "FOUND IN THE CODE",
+    PROBABLE: "PROBABLY A WEAKNESS, CHECK THE WAY FIRST",
+    CHECK: "TO CHECK",
+}
 VERSION = re.compile(r"[0-9][\w.+-]{0,40}")
 
 RULES = """\
@@ -84,10 +89,10 @@ def _place(entry):
 
 def _places(recommendation, items, most):
     entries = [items[name] for name in recommendation["items"]]
-    entries.sort(key=lambda entry: entry["certainty"] == CHECK)
+    entries.sort(key=lambda entry: list(KINDS).index(group(entry)))
     lines, heading = [BEGIN], None
     for entry in entries[:most]:
-        kind = "TO CHECK" if entry["certainty"] == CHECK else "FOUND IN THE CODE"
+        kind = KINDS[group(entry)]
         if kind != heading:
             lines.append(kind)
             heading = kind

@@ -1063,7 +1063,7 @@ STAYS = dict(
         ),
         (
             "keep-paths-in-their-folder",
-            "the code checks that the full path stays inside one folder, and everybody who gets here may have every file in it. A tool that exists to open any file may stay if a check on the server lets in only people who may read and change all files of this machine anyway",
+            "the code checks that the full path stays inside one folder, and everybody who gets here may read every file in it and, if this place writes, replace each of them. A tool that exists to open any file may stay if a check on the server lets in only people who may read and change all files of this machine anyway",
         ),
         (
             "limit-addresses-the-server-calls",
@@ -1131,7 +1131,7 @@ STAYS = dict(
         ),
         (
             "do-not-run-foreign-code",
-            "nothing from the pull request runs in a job that has a secret or may write, or if a person with rights in the project reads exactly this version of the code before every run",
+            "nothing from the pull request runs in a job that has a secret or may write, and every such job runs on a machine that is thrown away after it, as those of GitHub are. A machine of your own that stays needs more, also without secrets and with read rights only, because code of strangers can change it for later jobs: there, only people whom you trust with this machine may be able to start the job, or a person with rights in the project reads exactly this version of the code before every run",
         ),
         (
             "keep-event-text-out-of-scripts",
@@ -1167,7 +1167,7 @@ STAYS = dict(
         ),
         (
             "limit-by-true-address",
-            "the proxy in front of the app always replaces this header, and nobody can reach the app around the proxy",
+            "the app counts every visitor by an address of their own that they cannot write. If it reads a header, the proxy in front must always replace this header, and nobody may reach the app around the proxy. If it counts by the address of the connection, there must be no proxy in front, or the framework must be told which proxy to believe. That the proxy sends the right header does not help an app that does not read it",
         ),
         (
             "use-strong-random",
@@ -1179,7 +1179,7 @@ STAYS = dict(
         ),
         (
             "drop-container-rights",
-            "the service cannot work without this right, nothing else runs on the machine and strangers cannot reach the service, or if the file is only used on the computer of a developer. For the user, it may stay if the start script changes to one without rights before the app starts",
+            "the service cannot work without this right, nothing else runs on the machine, and strangers can neither reach the service nor send it something to open, such as a page or a file, or if the file is only used on the computer of a developer. For the user, it may stay if the start script changes to one without rights before the app starts",
         ),
         (
             "keep-secret-out-of-image",

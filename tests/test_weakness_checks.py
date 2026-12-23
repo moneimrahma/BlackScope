@@ -13,6 +13,7 @@ from unittest import mock
 from blackscope import weakness_flow, weakness_scan
 from blackscope.weakness_flow import ADMIN, Flow
 from blackscope.weakness_python_rules import RULES
+from tests.apart import setUpModule  # noqa: F401
 
 SAID = re.compile(r"(?:#|\{#) (found|check|problem|fine)\b")
 CHECKED = r"""import ipaddress
@@ -2085,6 +2086,11 @@ class Checks(unittest.TestCase):
                 Path(folder, name).write_text(text, encoding="utf-8")
             entries = weakness_scan.scan(folder)["entries"]
         asked = [e for e in entries if e["question"] == ADMIN]
+        # Whom the check lets in is not known, also if its name says administrators.
+        self.assertIn("saw a check of a role", ADMIN)
+        self.assertNotIn(
+            "administrator", " ".join(e["question"] or "" for e in entries)
+        )
         self.assertEqual(len(asked), 1)
         self.assertEqual(
             asked[0]["note"],

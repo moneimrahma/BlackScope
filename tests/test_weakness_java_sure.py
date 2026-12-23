@@ -12,6 +12,7 @@ from blackscope import (
     weakness_java_sure,
 )
 from blackscope.weakness import Step, Weakness
+from tests.apart import setUpModule  # noqa: F401
 from tests.test_weakness_flow import found
 
 HEAD = """import org.springframework.web.bind.annotation.*; import java.io.*; import java.util.*;
@@ -200,7 +201,7 @@ class Sure(unittest.TestCase):
         self.assertLessEqual(begun[0], prepared[0])
 
     def test_who_gets_there(self):
-        """What only administrators, examples or unused methods reach is a question."""
+        """A role check, a folder of examples and an unused method each ask a question."""
         start = "@RestController MARK class A { Users users; PasswordEncoder encoder;\n"
         start += (
             '@GetMapping("/x") Object x(@RequestParam String q) throws Exception {\n'
@@ -216,8 +217,14 @@ for (int i = 0; i < 9; i++) s += r.nextInt(10); u.setPassword(encoder.encode(s))
         )
         for text, mark, question in (
             (read, "", None),
-            (read, user, None),
+            (read, user, rights),
             (read, admin, rights),
+            (
+                read,
+                admin.replace("hasRole('ADMIN')", "hasAnyRole('MEMBER','ADMIN')"),
+                rights,
+            ),
+            (read, admin.replace("hasRole('ADMIN')", "isAuthenticated()"), None),
             (made.replace("MADE", "make"), "", None),
             (made.replace("MADE", "make"), admin, rights),
             (made.replace("MADE", "other"), "", unused),
@@ -225,17 +232,23 @@ for (int i = 0; i < 9; i++) s += r.nextInt(10); u.setPassword(encoder.encode(s))
             with self.subTest(text=text[-60:], mark=mark):
                 got = [row[1:] for row in told(text.replace("MARK", mark))]
                 self.assertEqual(got, [("check" if question else "found", question)])
+        self.assertNotRegex(rights, "(?i)admin|only")  # it does not say who gets in
         entries = found({"examples/A.java": HEAD + read.replace("MARK", "")})
         self.assertEqual(entries[0]["question"], weakness_java_sure.SAMPLE)
 
     def test_the_rights_that_a_setting_asks_for(self):
         chain = """class Security { SecurityFilterChain chain(HttpSecurity http) throws Exception {
   http.authorizeHttpRequests(a -> a.requestMatchers("/admin/**").hasRole("ADMIN")
+    .requestMatchers("/both/**").hasAnyRole("MEMBER", "ADMIN")
     .anyRequest().authenticated()); return http.build(); } }"""
         text = """@RestController class A { @GetMapping("%s") Object x(@RequestParam String q)
   throws Exception { return new FileInputStream(q); } }
 """
-        for address, certainty in (("/admin/x", "check"), ("/x", "found")):
+        for address, certainty in (
+            ("/admin/x", "check"),
+            ("/both/x", "check"),
+            ("/x", "found"),
+        ):
             got = told(text % address + chain)
             self.assertEqual([row[1] for row in got], [certainty], address)
 

@@ -82,7 +82,7 @@ class Routes:
         elif base[0] == "call" and base[1] in flow.units:
             site = flow.units[base[1]].sites[base[2]]
             path_ = self.required(owner, site)
-            if path_ is not None:
+            if path_ in flow.files:
                 yield from self.member(flow.files[path_], ".".join(path), seen)
             else:
                 made = self.method(owner, site, path)

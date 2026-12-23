@@ -283,6 +283,11 @@ MALICIOUS = "malicious"
 PACKAGE = re.compile(r"(?:@[a-z0-9._-]{1,60}/)?[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}")
 CHANGES_RIGHTS = "changes-rights"
 FROM_SERVICE = "from-service"
+PROBABLE = "probable"
+FOLLOWED = frozenset(
+    "sql-injection command-injection code-injection path-traversal ssrf xss open-redirect "
+    "unsafe-deserialization".split()
+)
 OTHERS_ASK = "others-ask"
 MISSING_CHECKS = ("missing-sign-in-check", "missing-owner-check", "missing-role-check")
 LOWER = {HIGH: MEDIUM, MEDIUM: LOW, LOW: LOW}
@@ -373,11 +378,22 @@ def _examples(entry, name):
         yield heading, own
 
 
+def group(entry):
+    """FOUND, PROBABLE or CHECK. Probable is what follows an input to a dangerous call."""
+    steps = entry["steps"]
+    follows = len(steps) > 1 and steps[0]["what"].startswith("Input")
+    if entry["certainty"] == CHECK and entry["class"] in FOLLOWED and follows:
+        return PROBABLE
+    return entry["certainty"]
+
+
 def severity(entry):
     """Return (high, medium or low, the reason in one sentence)."""
     level, reason = _severity(entry)
     asks = entry["certainty"] == CHECK and entry["class"] in MISSING_CHECKS
-    if not asks or "development-only" in entry["facts"]:
+    # A check that is written and never runs is a mistake, whoever else asks.
+    ignored = (entry["api"] or "").endswith("check-without-effect")
+    if not asks or ignored or "development-only" in entry["facts"]:
         return level, reason
     if OTHERS_ASK in entry["facts"]:
         return level, "Other routes ask before they touch the same records."

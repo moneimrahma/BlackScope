@@ -33,10 +33,12 @@ This page lists the important limits in one place. Each links to the detail.
   0.5 reported 48 problems. 12 were wrong and 6 unclear. Of the 17 that follow input through the
   code, 10 were wrong. How much is missed was not measured.
 <!-- end of final figures -->
-- A missing check of the sign-in, the role or the owner is asked, not claimed, because the check
-  can stand where the scan does not see it. If a check cannot be understood, or nothing shows who
-  owns a record, the scan stays silent. tRPC, GraphQL, websockets, Remix and SvelteKit are not
-  covered here.
+- Only what the code shows in one place is called a problem. An input that seems to reach a
+  dangerous call is [probably a weakness](check.md#read-the-result), and all else is a question.
+  Real and serious weaknesses stand in all three parts, so read all of them.
+- A check of the sign-in, the role or the owner can stand where the scan does not see it. If a
+  check cannot be understood, or nothing shows who owns a record, the scan stays silent. tRPC,
+  GraphQL, websockets, Remix and SvelteKit are not covered here.
 - Whether a record is tied to its owner is judged only in simple forms for Supabase queries and
   for FastAPI with SQLAlchemy. If the report does not name such a route, it can still be open.
 - A Supabase rule that lets people change their own row is not checked for columns that they must
@@ -46,9 +48,6 @@ This page lists the important limits in one place. Each links to the detail.
   sign-in.
 - `Math.random()` for a session ID or an invitation code is reported in some forms only, for
   example if the name of the variable says what the value is for.
-- Requests of the server to an address from the input, and fields that a visitor must not set,
-  are always asked too, and private data [mostly](check.md#what-it-looks-for). A real problem of
-  these kinds stands among the questions, so read those as well.
 - Input that is stored first and used by a later request is not followed.
 - In Java and Go code, debug mode, private data, fields that a visitor must not set and
   uploads without limits are not looked for.
@@ -89,7 +88,7 @@ This page lists the important limits in one place. Each links to the detail.
 - Text written into a page, names in an archive and the path of a request as a file name
   are asked too. On projects that were new to the scan, too many of these were harmless.
 - What stands in a function that nothing uses, in a folder that no program of the project
-  imports, or behind a check for administrators is a question as well. So are numbers of
+  imports, or behind a check that names administrators is a question as well. So are numbers of
   `math/rand` that begin at a random place, which they do since Go 1.22.
 - Files marked `//go:build ignore`, and folders named like tests that the app does not
   import, are left out. What is found in a folder with examples is a question.

@@ -8,15 +8,16 @@ the newest one with 0.2.0.dev0 (`5dd6e10`).
 **Added**
 
 - [`blackscope check`](docs/check.md) is one scan with one result: weaknesses found by rules
-  of its own, the most serious first, then questions for a person, then cryptography, then
-  what was not read. `--sarif` prints the results for CI, `--track` puts them into a findings
-  record, and `--jobs` sets how many processes read files. `blackscope show` prints a saved
-  result again.
+  of its own, first what the code shows and what is probably a weakness, then questions for a
+  person, then cryptography, then what was not read. `--sarif` prints the results for CI,
+  `--track` puts them into a findings record, and `--jobs` sets how many processes read files.
+  `blackscope show` prints a saved result again.
 - [What it looks for](docs/check.md#what-it-looks-for): input of a visitor that reaches a
   dangerous place, missing checks of the sign-in, the role and the owner, secrets, private data,
   and unsafe settings of the app, containers, workflows and databases. It follows input from
-  file to file in Python, JavaScript, TypeScript, Go and Java. What the code alone cannot show
-  is a question for a person and not a problem. [Results on real public
+  file to file in Python, JavaScript, TypeScript, Go and Java. Only what the code
+  shows in one place is called a problem. An input that seems to reach a dangerous call is
+  probably a weakness, and the rest is a question. [Results on real public
   projects](README.md#what-was-measured) show how often it is wrong.
 - A fix brief for each recommendation of the check, with an example for common frameworks.
 - `check` compares the versions in [lock files](docs/dependencies.md) with published

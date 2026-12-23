@@ -17,6 +17,7 @@ from blackscope.weakness_code import language
 from blackscope.weakness_scan import Project, scan
 from blackscope.weakness_settings_words import KINDS, REASONS
 from blackscope.weakness_yaml import Map, Scalar, items, pairs, read, read_json
+from tests.apart import setUpModule  # noqa: F401
 
 # Looks real, and is only made up for these tests.
 MADE_UP = "Zq7Lm2Xw9R" + "t4Kp8V"
@@ -930,6 +931,12 @@ class SupabaseTests(unittest.TestCase):
         ):
             expected = [(3, "view-without-rules", maybe)] if asked else []
             self.check(own % limit, expected=expected)
+        for source in (
+            "notes n join friends f on f.friend_id = n.user_id",
+            "notes n, friends f",
+        ):
+            view = f"create view v as select n.* from {source} where f.user_id = auth.uid();"
+            self.check(table + view, expected=[(3, "view-without-rules", maybe)])
         stored = (
             "create materialized view v as select 1 from notes where a = auth.uid();"
         )

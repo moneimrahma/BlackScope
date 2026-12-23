@@ -80,6 +80,7 @@ DEBUGGER = "The debugger can run code and listens on every address."
 STARTED = "Is this file started directly on the live server?"
 SAMPLE = "Is this value used, or is it only a sample?"
 NEVER_MADE = "Does the program use this class? Nothing outside tests seems to."
+NOT_NAMED = "Is this value in use anywhere? No code that was read has its name."
 NEVER_READ = "Does a connection of this project really use this setting?"
 READ_ONLY = "Is the answer trusted, for example as code or settings?"
 NEARBY = "Is this server always on the same computer?"
@@ -290,7 +291,8 @@ SIGNER_MODULES = (
 class Seen:
     """rule: a key of RULES. text: the question of a check, or a note, in our words.
     name: that of a variable in a Compose file. made: the class that the place is in.
-    more: other lines of the file that this one result stands for."""
+    more: other lines of the file that this one result stands for. setting: the mark of
+    the name of a variable in an .env file."""
 
     rule: str
     line: int
@@ -301,6 +303,7 @@ class Seen:
     name: str | None = None
     made: str | None = None
     more: tuple = ()
+    setting: bytes = b""
 
 
 @dataclass(slots=True)
@@ -313,7 +316,9 @@ class Facts:
     passed: (function, name, line) of addresses that a function gets, where the caller
     also has a password. cookies: the program knows a visitor by a cookie. started:
     files of Python that a Dockerfile or the like runs. used: names of classes that the
-    file takes from others or uses itself, and "*" with a file of which it passes all on."""
+    file takes from others or uses itself, and "*" with a file of which it passes all on.
+    named: marks of all names in the file that could be those of a secret, three bytes
+    each. code: this is a program and not a settings file."""
 
     seen: list = field(default_factory=list)
     offered: dict = field(default_factory=dict)
@@ -325,9 +330,17 @@ class Facts:
     cookies: bool = False
     started: list = field(default_factory=list)
     used: frozenset = frozenset()
+    named: bytes = b""
+    code: bool = False
 
 
 CHOSEN = Other()
+ONLY_HERE = (
+    "Does code for the browser read this variable too? This file stays on the server."
+)
+NEXT_SERVER_FILE = re.compile(
+    r"(?:.*/)?(?:app/(?:.*/)?route|pages/api/.*|middleware|instrumentation)\.[cm]?[jt]sx?"
+)
 PAIR = ("check_hostname", "verify_mode")  # Together they are one result.
 CLASS_NAME = re.compile(r"(?:[\w./-]*[./])?([A-Z]\w*)")
 MAX_OFFERED = 2000
@@ -2158,7 +2171,22 @@ class Look:
     def attribute(self, node):
         base = node.base
         if isinstance(base, Attr) and base.name == "env" and secrets.exposed(node.name):
-            self.add("secret-sent-to-browser", node, FOUND)
+            if node.name.startswith("NEXT_PUBLIC_") and self.once(
+                "server", self.server
+            ):
+                self.add("secret-sent-to-browser", node, CHECK, ONLY_HERE)
+            else:
+                self.add("secret-sent-to-browser", node, FOUND)
+
+    def server(self):
+        """Whether Next.js never puts this file into a page for the browser."""
+        return bool(
+            NEXT_SERVER_FILE.fullmatch(self.path)
+            or any(
+                isinstance(n, Const) and n.value == "use server" for n in self.nodes[:3]
+            )
+            or any(isinstance(n, Import) and n.full == "server-only" for n in self.all)
+        )
 
     def settings(self):
         """Django settings, which are plain names at the top of a file."""
@@ -2594,6 +2622,8 @@ def texts(text, path=""):
         if len(held[name]) > 2:
             more = {bisect_right(starts, other) for other in held[name]}
             found = replace(found, more=tuple(sorted(more - {found.line})))
+        if sure and SETTINGS_FILE.fullmatch(path):
+            found = replace(found, setting=mark_of(name.lower()))
         yield replace(found, name=name) if compose else found
 
 
@@ -2634,6 +2664,26 @@ def wants(path, head):
     return ending in SETTINGS or ending in LANGUAGES or ending in CODE
 
 
+NAMES = re.compile(r"\w{4,100}")
+SECRET_WORD = re.compile(
+    r"(?i)secret|pass|pwd|token|key|credential|auth|salt|pepper|sign|encrypt|url|dsn"
+)
+
+
+def named(path, text):
+    """Marks of the names that the file has, to see whether anything reads a variable."""
+    if TEST_FILE.fullmatch(path):
+        return b""
+    if SETTINGS_FILE.fullmatch(path):
+        names = {match[1] for match in USED_SETTING.finditer(text)}
+    else:
+        names = {name for name in {*NAMES.findall(text)} if SECRET_WORD.search(name)}
+    return b"".join(sorted({mark_of(name.lower()) for name in names}))
+
+
+USED_SETTING = re.compile(r"\$\{?(\w{4,100})")
+
+
 def read(file):
     if file.path.rpartition("/")[2] == ".gitignore":
         rules = file.text()
@@ -2643,6 +2693,8 @@ def read(file):
     if b"\0" in file.content:
         return None
     facts, known = Facts(), [*texts(file.text(), file.path)]
+    facts.named = named(file.path, file.text())
+    facts.code = file.path.rpartition(".")[2].lower() in CODE
     if STARTS_FILES.fullmatch(file.path):
         text = file.text()[:200_000]
         facts.started = [m[1] for m in islice(STARTED_FILE.finditer(text), 100)]
@@ -2668,7 +2720,16 @@ def read(file):
     ]
     facts.seen = sorted({*kept, *known}, key=lambda s: (s.line, s.column, s.rule))
     kept = facts.seen, facts.offered, facts.wanted, facts.accepted, facts.sent
-    kept = *kept, facts.passed, facts.cookies, facts.started, facts.used
+    kept = (
+        *kept,
+        facts.passed,
+        facts.cookies,
+        facts.started,
+        facts.used,
+        facts.named,
+        # A file of a language without rules does not count as read for this alone.
+        facts.code and file.language,
+    )
     return facts if any(kept) else None
 
 
@@ -2717,8 +2778,16 @@ def connect(project):
         if spot.mark
     }
     used = frozenset().union(*(found.used for found in facts.values()))
+    named_here = {
+        found.named[at : at + 3]
+        for found in facts.values()
+        for at in range(0, len(found.named), 3)
+    }
+    code = any(found.code for found in facts.values())
     for key, seen in results.items():
         path = key[0]
+        if seen.setting and code and seen.setting not in named_here:
+            seen = replace(seen, certainty=CHECK, text=NOT_NAMED)
         if seen.name and (path, seen.line) in told_there:
             continue
         if seen.made and seen.certainty == FOUND:

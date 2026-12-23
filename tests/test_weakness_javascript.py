@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from blackscope import weakness_flow
+from tests.apart import setUpModule  # noqa: F401
 from tests.test_weakness_flow import found
 from tests.test_weakness_python import scan
 
