@@ -56,7 +56,9 @@ STEPS_DOWN = re.compile(
 # Tools that let an image run on AWS Lambda, which gives it a user with few rights.
 LAMBDA = re.compile(r"awslambdaric|aws-lambda-(?:ric|rie|adapter)")
 # A container that only sets who owns some files has to be root, and then it ends.
-OWNERSHIP = re.compile(r"\b(?:chown|chgrp|chmod|setfacl)\s(?!.*\bexec\s)", re.S)
+OWNERSHIP = frozenset("chown chgrp chmod setfacl".split())
+SETUP = OWNERSHIP | frozenset("mkdir touch echo set cd ls true exit".split())
+SHELL = re.compile(r"\A\s*(?:/\S*/)?(?:ba|da|a)?sh\s+(?:-\w+\s+)+")
 # Images that end at once. Projects use them to switch a service off.
 IDLE = ("tianon/true", "hello-world")
 DATABASE_IMAGES = {
@@ -447,6 +449,16 @@ def _place(node):
     return node.line, node.column
 
 
+def _sets_owner(command):
+    """Whether a command only says who owns some files, and starts nothing else."""
+    command = SHELL.sub("", command, count=1).strip().strip("'\"")
+    parts = [part.split() for part in re.split(r"[;&|\n]+", command)]
+    names = {part[0].rpartition("/")[2] for part in parts if part}
+    return (
+        bool(names & OWNERSHIP) and names <= SETUP and not re.search(r"\$\(|`", command)
+    )
+
+
 def _service(path, service):
     image = base_name(_filled(text(service.get("image"))))[0]
     dev = for_development(path)
@@ -502,9 +514,8 @@ def _service(path, service):
         for name in ("entrypoint", "command")
         for entry in listed(service.get(name))
     )
-    helper = OWNERSHIP.search(command)
     root = text(service.get("user")).partition(":")[0] in ("root", "0")
-    if root and not dev and not helper:
+    if root and not dev and not _sets_owner(command):
         # The start script of someone else's image can still change the user.
         certainty = FOUND if service.get("build") else CHECK
         yield Spot("runs-as-root", *_place(service.key("user")), certainty, "hardening")

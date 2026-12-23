@@ -1259,7 +1259,10 @@ class HeaderTests(unittest.TestCase):
         for command, expected in (
             ("chown -R 1000:1000 /data", set()),
             ('["sh", "-c", "mkdir -p /a && chown 5 /a"]', set()),
+            ("/bin/sh -ec 'chown 5 /a; chmod 700 /a'", set()),
             ("sh -c 'chown 5 /a && exec node a.js'", {(4, "runs-as-root", "found")}),
+            ("sh -c 'chown 5 /a && node a.js'", {(4, "runs-as-root", "found")}),
+            ("sh -c 'chown 5 /a; ./run'", {(4, "runs-as-root", "found")}),
             ("node a.js", {(4, "runs-as-root", "found")}),
         ):
             self.assertEqual(results({"compose.yml": helper % command}), expected)
