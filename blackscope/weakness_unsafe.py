@@ -328,6 +328,12 @@ class Facts:
 
 
 CHOSEN = Other()
+ONLY_HERE = (
+    "Does code for the browser read this variable too? This file stays on the server."
+)
+NEXT_SERVER_FILE = re.compile(
+    r"(?:.*/)?(?:app/(?:.*/)?route|pages/api/.*|middleware|instrumentation)\.[cm]?[jt]sx?"
+)
 PAIR = ("check_hostname", "verify_mode")  # Together they are one result.
 CLASS_NAME = re.compile(r"(?:[\w./-]*[./])?([A-Z]\w*)")
 MAX_OFFERED = 2000
@@ -2158,7 +2164,22 @@ class Look:
     def attribute(self, node):
         base = node.base
         if isinstance(base, Attr) and base.name == "env" and secrets.exposed(node.name):
-            self.add("secret-sent-to-browser", node, FOUND)
+            if node.name.startswith("NEXT_PUBLIC_") and self.once(
+                "server", self.server
+            ):
+                self.add("secret-sent-to-browser", node, CHECK, ONLY_HERE)
+            else:
+                self.add("secret-sent-to-browser", node, FOUND)
+
+    def server(self):
+        """Whether Next.js never puts this file into a page for the browser."""
+        return bool(
+            NEXT_SERVER_FILE.fullmatch(self.path)
+            or any(
+                isinstance(n, Const) and n.value == "use server" for n in self.nodes[:3]
+            )
+            or any(isinstance(n, Import) and n.full == "server-only" for n in self.all)
+        )
 
     def settings(self):
         """Django settings, which are plain names at the top of a file."""

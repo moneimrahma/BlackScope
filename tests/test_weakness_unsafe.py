@@ -620,6 +620,22 @@ class Secrets(Case):
         self.silent("show(import.meta.env.VITE_DISABLE_LOGIN_WITH_PASSWORD);")
         self.silent("show(process.env.NEXT_PUBLIC_PASSWORD_LOGIN_EMAILS);")
 
+    def test_a_public_name_that_only_the_server_reads(self):
+        text = "send(process.env.NEXT_PUBLIC_MAIL_SECRET);"
+        api = "secret.public-variable"
+        for path in ("app/api/clips/route.ts", "src/pages/api/a.js", "middleware.ts"):
+            self.one(text, api, "check", path)
+        self.one("'use server';\n" + text, api, "check", "app/actions.ts")
+        self.one("import 'server-only';\n" + text, api, "check", "lib/mail.ts")
+        for path in ("lib/mail.ts", "app/page.tsx", "components/route-list.tsx"):
+            self.one(text, api, path=path)
+        self.one("send(import.meta.env.VITE_MAIL_SECRET);", api, path="app/a/route.ts")
+        both = {"app/api/route.ts": text, "components/mail.tsx": text}
+        self.assertEqual(
+            sorted(entry[::3] for entry in found(both)),
+            [("app/api/route.ts", "check"), ("components/mail.tsx", "found")],
+        )
+
     def test_a_settings_file_that_git_leaves_out(self):
         def one(files, certainty):
             self.assertEqual([entry[3] for entry in found(files)], [certainty], files)
