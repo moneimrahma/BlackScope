@@ -1137,7 +1137,7 @@ class Limits(Case):
         self.assertEqual(self.scanned(), (["zz/app.js"], True, 0))
         calls = "".join(
             f"function f{i}(x) {{ {NEW.join(f'f{i + 1}(x, {k});' for k in range(9))} }}\n"
-            for i in range(9)
+            for i in range(40)
         )
         costly = 'const app = require("express")();\n' + calls
         costly += 'app.post("/b", (req, res) => { f0(req.body); });\n'

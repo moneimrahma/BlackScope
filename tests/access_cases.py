@@ -5,7 +5,7 @@
 """
 
 SCRIPT = r"""
-##### next open delete|S
+##### next open delete|S?
 === app/api/invoices/[id]/route.ts
 import { prisma } from "@/lib/prisma";
 export async function DELETE(req: Request, { params }: { params: { id: string } }) {
@@ -18,7 +18,7 @@ export const prisma = new PrismaClient();
 === app/login/page.tsx
 import { getServerSession } from "next-auth";
 export default function P() { return <form/> }
-##### next session no owner|O
+##### next session no owner|O?
 === src/app/api/invoices/[id]/route.ts
 import { prisma } from "@/lib/prisma";
 import { getServerSession } from "next-auth";
@@ -48,13 +48,13 @@ export async function GET(req: Request, { params }) {
   const invoice = await prisma.invoice.findFirst({ where: { id: params.id, userId } });
   return Response.json(invoice);
 }
-##### session read but not used|S
+##### session read but not used|S?
 === app/api/invoices/[id]/route.ts
 export async function DELETE(req: Request, { params }) {
   const session = await getServerSession(authOptions);
   await prisma.invoice.delete({ where: { id: params.id } });
 }
-##### helper in other file owner missing|O
+##### helper in other file owner missing|O?
 === app/invoices/actions.ts
 "use server";
 import { requireUser } from "../../lib/auth";
@@ -98,13 +98,13 @@ export async function GET() { return Response.json(await prisma.invoice.findMany
 import { withAuth } from "next-auth/middleware";
 export default withAuth({});
 export const config = { matcher: ["/api/invoices/:path*"] };
-##### middleware elsewhere|S
+##### middleware elsewhere|S?
 === app/api/invoices/route.ts
 export async function GET() { return Response.json(await prisma.invoice.findMany()); }
 === middleware.ts
 export { default } from "next-auth/middleware";
 export const config = { matcher: ["/dashboard/:path*"] };
-##### clerk matcher protects dashboard only|S
+##### clerk matcher protects dashboard only|S?
 === app/api/orders/route.ts
 export async function GET() { return Response.json(await prisma.order.findMany()); }
 === middleware.ts
@@ -119,7 +119,7 @@ export async function GET() { return Response.json(await prisma.order.findMany()
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 const isPublicRoute = createRouteMatcher(["/", "/sign-in(.*)"]);
 export default clerkMiddleware(async (auth, req) => { if (!isPublicRoute(req)) await auth.protect(); });
-##### express order of use|S
+##### express order of use|S?
 === server.js
 const express = require("express");
 const { requireAuth } = require("./auth");
@@ -154,7 +154,7 @@ router.get("/:id", async (req, res) => {
   res.json(rows[0]);
 });
 module.exports = router;
-##### express owner missing sql|O
+##### express owner missing sql|O?
 === server.js
 const app = require("express")();
 app.delete("/orders/:id", requireAuth, async (req, res) => {
@@ -162,7 +162,7 @@ app.delete("/orders/:id", requireAuth, async (req, res) => {
   res.end();
 });
 function requireAuth(req, res, next) { if (!req.session.userId) return res.sendStatus(401); next(); }
-##### express token only present|S
+##### express token only present|S?
 === server.js
 import express from "express"; import passport from "passport";
 const app = express();
@@ -185,7 +185,7 @@ router.put("/projects/:id", passport.authenticate("jwt"), async (req, res) => {
   project.name = req.body.name;
   await project.save();
 });
-##### mongoose owner missing|O
+##### mongoose owner missing|O?
 === server.ts
 import express from "express";
 const router = express.Router();
@@ -198,7 +198,7 @@ router.put("/orders/:id", passport.authenticate("jwt"), async (req, res) => {
 import express from "express";
 const router = express.Router();
 router.delete("/users/:id", requireAuth, requireRole("admin"), async (req, res) => { await prisma.user.delete({ where: { id: req.params.id } }); });
-##### fastify hook and prefix|S
+##### fastify hook and prefix|S?
 === app.js
 import Fastify from "fastify";
 import userRoutes from "./users.js";
@@ -215,7 +215,7 @@ export default async function (fastify) {
 export default async function routes(fastify, opts) {
   fastify.delete("/:id", async (request, reply) => prisma.order.delete({ where: { id: request.params.id } }));
 }
-##### hono|O S
+##### hono|O+ S+
 === index.ts
 import { Hono } from "hono";
 import { jwt } from "hono/jwt";
@@ -225,7 +225,7 @@ app.use("/api/*", jwt({ secret: "x" }));
 app.get("/api/orders/:id", async (c) => { const o = await db.query.orders.findFirst({ where: eq(orders.id, c.req.param("id")) }); return c.json(o); });
 app.get("/api/mine", async (c) => { const p = c.get("jwtPayload"); return c.json(await db.query.orders.findMany({ where: eq(orders.userId, p.sub) })); });
 export default app;
-##### nest|O S
+##### nest|O+ S+
 === orders.controller.ts
 import { Controller, Get, Param, UseGuards } from "@nestjs/common";
 import { OrdersService } from "./orders.service";
@@ -255,7 +255,7 @@ import { AuthGuard } from "@nestjs/passport";
 @Controller("orders") export class C { constructor(private prisma: PrismaService) {}
   @Get() all() { return this.prisma.order.findMany(); }
   @Public() @Get("x") pub() { return this.prisma.order.findMany(); } }
-##### supabase user client silent, service flagged|S
+##### supabase user client silent, service flagged|S+
 === app/api/a/route.ts
 import { createClient } from "@supabase/supabase-js";
 const admin = createClient(process.env.URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
@@ -281,7 +281,7 @@ export async function GET(req: Request) {
 === server.js
 const express = require("express"); const jwt = require("jsonwebtoken"); const app = express();
 app.get("/me", async (req, res) => { const u = jwt.decode(req.headers.authorization); if (!u) return res.end(); res.json(await User.findById(u.id)); });
-##### wrapper hof in project|S
+##### wrapper hof in project|S+
 === app/api/orders/route.ts
 import { withUser } from "@/lib/with";
 export const GET = withUser(async (req, ctx, user) => Response.json(await prisma.order.findMany({ where: { userId: user.id } })));
@@ -292,7 +292,7 @@ import { cookies } from "next/headers";
 export function withUser(handler) { return async (req, ctx) => {
   const sid = cookies().get("sid")?.value; const session = await prisma.session.findUnique({ where: { id: sid } });
   if (!session) return new Response("no", { status: 401 }); return handler(req, ctx, session.user); }; }
-##### pages api|S
+##### pages api|S?
 === pages/api/users.js
 export default async function handler(req, res) { if (req.method === "DELETE") { await prisma.user.delete({ where: { id: req.query.id } }); } res.end(); }
 === lib/a.ts
@@ -301,7 +301,7 @@ import NextAuth from "next-auth";
 === server.js
 const app = require("express")(); const attempts = new Map();
 app.post("/login", (req, res) => { const ip = req.headers["x-forwarded-for"]; const n = attempts.get(ip) || 0; attempts.set(ip, n + 1); });
-##### neighbours need a role|R
+##### neighbours need a role|R?
 === routes/groups.js
 const router = require("express").Router();
 router.post("/groups", requireAuth, requireAdmin, async (req, res) => { await prisma.group.create({ data: { n: 1 } }); });
@@ -327,7 +327,7 @@ app.get("/notes/:id", async (req, res) => { const n = await prisma.note.findUniq
 """
 
 PYTHON = r"""
-##### flask open and owner|O S
+##### flask open and owner|O+ S+
 === app.py
 from flask import Flask, request, session
 from flask_login import login_required, current_user
@@ -361,7 +361,7 @@ db = SQLAlchemy()
 class Invoice(db.Model):
     id = db.Column(db.Integer)
     user_id = db.Column(db.Integer)
-##### flask custom decorator and before_request|R? S
+##### flask custom decorator and before_request|R? S?
 === app.py
 from flask import Flask, session, g, abort
 from functools import wraps
@@ -404,7 +404,7 @@ app = Flask(__name__)
 @app.route("/messages")
 def messages():
     return Message.query.all()
-##### fastapi|O S
+##### fastapi|O+ S?
 === main.py
 from fastapi import FastAPI
 from routers import notes, open_
@@ -467,7 +467,7 @@ router = APIRouter(dependencies=[Depends(get_current_user)])
 def orders(db: Session = Depends(get_db)):
     return db.query(Order).all()
 app.include_router(router)
-##### django functions|O S
+##### django functions|O+ S+
 === shop/urls.py
 from django.urls import path
 from . import views
@@ -494,7 +494,7 @@ class Order(models.Model):
     customer = models.ForeignKey(User, on_delete=models.CASCADE)
 class Product(models.Model):
     name = models.CharField()
-##### django classes|O S S
+##### django classes|O+ S+ S+
 === shop/urls.py
 from django.urls import path
 from .views import *
@@ -573,7 +573,7 @@ def client_ip():
 @app.post("/login")
 def login():
     if FAILED_ATTEMPTS.get(client_ip(), 0) > 5: abort(429)
-##### memory store|O S
+##### memory store|O+ S+
 === app.py
 from flask import Flask, session
 app = Flask(__name__)
@@ -606,7 +606,7 @@ def b():
 """
 
 SHAPES = r"""
-##### prisma user written but not looked for|O
+##### prisma user written but not looked for|O?
 === app/api/notes/[id]/route.ts
 import { auth } from "@/auth";
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -617,7 +617,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
   const n = await prisma.note.update({ where: { id }, data: { text: body.text, editedBy: session.user.id } });
   return Response.json(n);
 }
-##### user id from the body|O
+##### user id from the body|O?
 === app/api/profile/route.ts
 import { auth } from "@/auth";
 export async function POST(req: Request) {
@@ -644,7 +644,7 @@ export async function DELETE(req, { params }) {
   await assertOwner(user, params.id);
   await prisma.note.delete({ where: { id: params.id } });
 }
-##### express class controller|O S
+##### express class controller|O? S+
 === src/app.ts
 import express from "express";
 import { orderRouter } from "./routes";
@@ -680,7 +680,7 @@ export const authenticate = (req, res, next) => {
   const h = req.headers["authorization"];
   jwt.verify(h, process.env.JWT_SECRET!, (err, user) => { if (err) return res.sendStatus(403); req.user = user; next(); });
 };
-##### sqlite in one file|O S
+##### sqlite in one file|O+ S+
 === index.js
 const express = require("express");
 const Database = require("better-sqlite3");
@@ -701,17 +701,21 @@ export async function removeNote(id: string) { const supabase = await createClie
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 export async function createClient() { const store = await cookies(); return createServerClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, { cookies: { getAll() { return store.getAll(); } } }); }
-##### supabase admin helper in other file|S
+##### supabase admin helper in other file|S?
 === app/actions.ts
 "use server";
 import { supabaseAdmin } from "@/lib/admin";
 export async function removeNote(id: string) { await supabaseAdmin.from("notes").delete().eq("id", id); }
+=== app/remove.tsx
+"use client";
+import { removeNote } from "./actions";
+export const Remove = ({ id }) => <button onClick={() => removeNote(id)}>Remove</button>;
 === lib/admin.ts
 import { createClient } from "@supabase/supabase-js";
 export const supabaseAdmin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
 === app/login/page.tsx
 import { auth } from "@clerk/nextjs";
-##### flask jwt extended|O S
+##### flask jwt extended|O+ S+
 === app.py
 from flask import Flask, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
@@ -732,7 +736,7 @@ def remove(task_id):
     task = Task.query.get_or_404(task_id)
     db.session.delete(task)
     db.session.commit()
-##### fastapi async sqlalchemy|O
+##### fastapi async sqlalchemy|O+
 === main.py
 from fastapi import FastAPI, Depends, HTTPException
 from sqlalchemy import select
@@ -750,7 +754,7 @@ async def show(invoice_id: int, user: User = Depends(current), db: AsyncSession 
 async def safe(invoice_id: int, user: User = Depends(current), db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(Invoice).where(Invoice.id == invoice_id, Invoice.user_id == user.id))
     return result.scalar_one_or_none()
-##### django function manual check|O
+##### django function manual check|O?
 === a/urls.py
 from . import views
 urlpatterns = [path("doc/<int:doc_id>", views.doc), path("own/<int:doc_id>", views.own)]
@@ -765,7 +769,7 @@ def own(request, doc_id):
         return redirect("login")
     d = request.user.documents.get(id=doc_id)
     return JsonResponse({"t": d.text})
-##### drf modelviewset signed no owner|O
+##### drf modelviewset signed no owner|O?
 === a/urls.py
 from .views import InvoiceViewSet
 router.register("invoices", InvoiceViewSet)
@@ -801,19 +805,19 @@ notes.get("/:id", (req, res) => {
 });
 notes.delete("/:id", (req, res) => { db.prepare('DELETE FROM notes WHERE id = ? AND owner_id = ?').run(req.params.id, req.session.userId); res.end(); });
 app.use("/notes", notes);
-##### sql user only written|O
+##### sql user only written|O?
 === server.js
 const app = require("express")();
 app.put("/orders/:id", requireAuth, async (req, res) => {
   await pool.query("UPDATE orders SET note = $1, updated_by = $2 WHERE id = $3", [req.body.note, req.user.id, req.params.id]); res.end(); });
-##### guard from a package learned from siblings|S
+##### guard from a package learned from siblings|S?
 === server.js
 const app = require("express")();
 const { gate } = require("@acme/web");
 app.put("/orders/:id", gate, async (req, res) => { await prisma.order.update({ where: { id: req.params.id } }); });
 app.put("/orders/:id/x", gate, async (req, res) => { await prisma.order.update({ where: { id: req.params.id } }); });
 app.delete("/orders/:id", async (req, res) => { await prisma.order.delete({ where: { id: req.params.id } }); });
-##### page that only looks whether the record is there|S
+##### page that only looks whether the record is there|
 === app/(main)/links/[linkId]/page.tsx
 import { prisma } from "@/lib/prisma";
 import { LinkPage } from "./LinkPage";
@@ -830,7 +834,7 @@ export default async function Page({ params }) { const { billId } = await params
 === app/api/x/route.ts
 import { auth } from "@/auth";
 export async function GET() { const s = await auth(); if (!s) return new Response("", { status: 401 }); return Response.json(1); }
-##### members of the team in the address|O
+##### members of the team in the address|O+
 === pages/api/teams/[teamId]/move.ts
 import { getServerSession } from "next-auth/next";
 export default async function handle(req, res) {
@@ -848,7 +852,7 @@ export default async function handle(req, res) {
   if (!session) return res.status(401).end();
   await prisma.document.update({ where: { id: req.query.id }, data: { folderId: req.body.folderId } });
   res.json({}); }
-##### groups of routes that a project makes itself|S
+##### groups of routes that a project makes itself|S+
 === server/groups.ts
 class RouteGroup {
   constructor(first) { this.first = first; }
@@ -864,7 +868,7 @@ import { adminRoutes, publicRoutes } from "./groups";
 async function remove(ctx) { await prisma.invoice.delete({ where: { id: ctx.params.id } }); ctx.status = 204; }
 adminRoutes.delete("/api/invoices/:id", remove);
 publicRoutes.delete("/api/open/invoices/:id", remove);
-##### role that the neighbours ask for|R R?
+##### role that the neighbours ask for|R? R?
 === server/groups.ts
 import express from "express";
 const router = express.Router();
@@ -876,7 +880,7 @@ router.post("/groups", adminOnly, async (req, res) => res.json(await prisma.grou
 router.delete("/groups/:id", adminOnly, async (req, res) => res.json(await prisma.group.delete({ where: { id: req.params.id } })));
 router.get("/groups", async (req, res) => res.json(await prisma.group.findMany()));
 router.post("/groups/:id/apps", async (req, res) => res.json(await prisma.group.update({ where: { id: req.params.id }, data: { apps: req.body.apps } })));
-##### file written beside routes with a check|S S?
+##### file written beside routes with a check|S?
 === server/upload.js
 const app = require("express")();
 const fs = require("fs");
@@ -925,7 +929,7 @@ def tickets(request):
     if request.method == "POST": return make(request)
     return every(request)
 urlpatterns = [path("api/tickets/", tickets)]
-##### check that is a method of the record|O
+##### check that is a method of the record|O+
 === models.py
 from django.db import models
 class Shelf(models.Model):
@@ -947,7 +951,7 @@ def bad(request, key):
     shelf = get_object_or_404(Shelf, id=key)
     shelf.delete()
 urlpatterns = [path("a/<int:key>", good), path("b/<int:key>", bad)]
-##### checks of base classes and blueprints|S
+##### checks of base classes and blueprints|S+
 === auth.py
 from flask import Blueprint, abort, request
 from flask_login import current_user
@@ -1040,7 +1044,7 @@ export async function DELETE(req: Request, { params }) {
   await db.post.delete({ where: { id: params.postId } });
   return new Response(null, { status: 204 });
 }
-##### permission classes of the project|S O
+##### permission classes of the project|O+ S+
 === manage.py
 === requirements.txt
 django
@@ -1108,7 +1112,7 @@ urlpatterns = [
     path("d/<int:space_id>/<int:pk>", views.OtherId.as_view()),
     path("e/<int:space_id>/<int:pk>", views.Open.as_view()),
 ]
-##### permission classes of a base class|O
+##### permission classes of a base class|O?
 === manage.py
 === shop/models.py
 class Ticket(models.Model):
@@ -1142,7 +1146,7 @@ class R(APIView):
 from django.urls import path
 from . import views
 urlpatterns = [path("d/<int:pk>", views.R.as_view())]
-##### guard that compares the owner|O
+##### guard that compares the owner|O+
 === package.json
 {"name":"q","dependencies":{"@nestjs/common":"10.0.0","@prisma/client":"6.0.0"}}
 === prisma/schema.prisma
@@ -1196,7 +1200,7 @@ export class HooksController {
   @Delete("b") b(@Body("ids") ids: string[], @Req() request: any) { return this.hooks.removeOwn(ids, request.user.id); }
   @Delete("c/:id") c(@Param("id") id: string) { return this.hooks.removeAny(id); }
 }
-##### a comparison that nobody looks at|O
+##### a comparison that nobody looks at|O+
 === main.py
 from flask import Flask
 from flask_login import login_required, current_user
@@ -1216,7 +1220,7 @@ def remove_own(key):
     allowed = invoice.owner_id == current_user.id
     if not allowed: abort(403)
     db.session.delete(invoice)
-##### the project is checked, the invoice is not|O
+##### the project is checked, the invoice is not|O+
 === app/api/route.ts
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
@@ -1301,7 +1305,7 @@ def pay(request):
 from django.urls import path
 from . import views
 urlpatterns = [path("plugins/<str:name>/webhooks", views.plugin_webhook)]
-##### a class that is called as a dependency|S
+##### a class that is called as a dependency|S?
 === main.py
 from typing import Annotated
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -1322,7 +1326,7 @@ def a(item: int, user: Annotated[dict, Depends(Needs("admin"))]):
 @app.delete("/b/{item}")
 def b(item: int):
     db.execute("DELETE FROM vouchers WHERE id = ?", (item,))
-##### one of three routes lacks the right|R
+##### one of three routes lacks the right|R+
 === app.js
 const express = require("express");
 const jwt = require("jsonwebtoken");
@@ -1343,7 +1347,7 @@ farm.put("/name", may("farm"), async (req, res) => { await db.query("UPDATE farm
 farm.put("/size", async (req, res) => { await db.query("UPDATE farm SET size = $1", [req.body.size]); res.end(); });
 farm.put("/crop", may("farm"), async (req, res) => { await db.query("UPDATE farm SET crop = $1", [req.body.crop]); res.end(); });
 app.use("/farm", farm);
-##### a guard that lets routes without a role on|R
+##### a guard that lets routes without a role on|R+
 === package.json
 {"dependencies":{"@nestjs/common":"10"}}
 === src/roles.ts
@@ -1379,7 +1383,7 @@ export class MembersController {
   @Patch(":id/rank") rank(@Param("id") id: string, @Body("rank") rank: string) { return db.member.update({ where: { id }, data: { rank } }); }
   @Patch(":id/block") @Needs("admin") block(@Param("id") id: string) { return db.member.update({ where: { id }, data: { blocked: true } }); }
 }
-##### deleting needs less than changing|R
+##### deleting needs less than changing|R+
 === lib/rights.ts
 import { cookies } from "next/headers";
 import { jwtVerify } from "jose";
@@ -1404,7 +1408,7 @@ export async function DELETE() { await needUser(); await db.fee.deleteMany(); }
 export async function POST() { await needAdmin(); await db.fee.create({ data: { fee: 1 } }); }
 export async function GET() { await needUser(); return Response.json(await db.fee.findMany()); }
 
-##### middleware for some controllers|O S?
+##### middleware for some controllers|O+ S?
 === package.json
 {"dependencies":{"@nestjs/common":"10"}}
 === prisma/schema.prisma
@@ -1463,7 +1467,7 @@ const db = new PrismaClient();
 export class OpenController {
   @Get(":id") one(@Param("id") id: string) { return db.note.findFirst({ where: { id } }); }
 }
-##### only the named actions of a class have an address|O
+##### only the named actions of a class have an address|O?
 === manage.py
 === shop/models.py
 class Note(models.Model):
@@ -1490,7 +1494,7 @@ urlpatterns = [
     path("closed", views.Closed.as_view({"post": "create"})),
 ]
 
-##### a guard that looks for the member|O
+##### a guard that looks for the member|O+
 === package.json
 {"dependencies":{"@nestjs/common":"10"}}
 === prisma/schema.prisma
@@ -1526,7 +1530,7 @@ export class NotesController {
   @Get("bad/:teamId") @UseGuards(SignedGuard)
   bad(@Param("teamId") teamId: string) { return this.prisma.teamNote.findMany({ where: { teamId } }); }
 }
-##### the view above compares the owner|O
+##### the view above compares the owner|O?
 === manage.py
 === shop/models.py
 class Job(models.Model):
@@ -1612,7 +1616,7 @@ export class PeopleController {
   @Delete("users/:id") remove(@Param("id") id: string) { return db.invoice.delete({ where: { id } }); }
 }
 
-##### a decorator that nobody can follow to the end|S S
+##### a decorator that nobody can follow to the end|S+ S+
 === main.py
 from functools import partial, wraps
 from flask import Flask, request, abort
@@ -1680,7 +1684,7 @@ app.use((req, res, next) => {
 });
 app.put("/orders/:id/sent", clerk(), async (req, res) => { await Order.update({ sent: true }, { where: { id: req.params.id } }); res.end(); });
 
-##### nothing in the project shows an owner|O?
+##### nothing in the project shows an owner|
 === main.py
 from flask import Flask
 from flask_login import login_required
@@ -1688,7 +1692,7 @@ app = Flask(__name__)
 @app.delete("/shelves/<int:key>")
 @login_required
 def remove(key): db.execute("DELETE FROM shelves WHERE id = ?", (key,))
-##### a lower price for some is no check|O
+##### a lower price for some is no check|O?
 === server.js
 const express = require("express");
 const { requireAuth } = require("./auth");
@@ -1701,7 +1705,7 @@ app.delete("/baskets/:id", async (req, res) => {
   res.json({ price });
 });
 
-##### another id that goes through a method|O O?
+##### another id that goes through a method|O+ O?
 === app.js
 const express = require("express");
 const { requireAuth } = require("./auth");
@@ -1768,7 +1772,7 @@ export default async function handle(req, res) {
   await prisma.note.delete({ where: { id } });
   return res.status(200).end();
 }
-##### one of three never looks whether the record is in the team|O
+##### one of three never looks whether the record is in the team|O+
 === package.json
 {"name":"notes","dependencies":{"next":"14","next-auth":"4","@prisma/client":"5"}}
 === pages/api/auth/[...nextauth].ts
@@ -1847,7 +1851,7 @@ export async function PATCH(req: Request, { params }) {
   await prisma.document.update({ where: { id: folderId, roomId: params.roomId }, data: { name } });
   return new Response(null);
 }
-##### a record compared with its team in Python|O
+##### a record compared with its team in Python|O+
 === app.py
 from flask import Flask, abort, request
 from flask_login import current_user, login_required
@@ -1891,7 +1895,7 @@ export async function GET() {
   if (!session) return new Response(null, { status: 401 });
   return Response.json(await prisma.order.findMany({ where: { userId: session.user.id } }));
 }
-##### a mongoose document is stored by save|S
+##### a mongoose document is stored by save|S+
 === app.js
 const app = require("express")();
 const { requireAuth } = require("./auth");
@@ -1902,7 +1906,7 @@ app.post("/invoices/:id", async (req, res) => {
   await invoice.save();
   res.end();
 });
-##### what a page keeps, a profile and news for everybody|S? S? S?
+##### what a page keeps, a profile and news for everybody|
 === app.py
 from flask import Flask, jsonify, request
 from flask_login import current_user, login_required
@@ -1922,7 +1926,7 @@ def person(username):
 @app.route("/news")
 def news():
     return jsonify(Notification.query.all())
-##### a signature that is computed and compared, or only computed|S T
+##### a signature that is computed and compared, or only computed|S+ T
 === app.js
 const app = require("express")();
 const { requireAuth } = require("./auth");
@@ -1945,7 +1949,7 @@ app.post("/coupon/:id", async (req, res) => {
   await Invoice.updateOne({ _id: req.params.id }, { tag });
   res.end();
 });
-##### comparing the owner only to write it down|O O
+##### comparing the owner only to write it down|O+ O+
 === app.js
 const app = require("express")();
 const { isAuthorized } = require("./lib/security");
@@ -1979,7 +1983,7 @@ export const isAuthorized = () => expressJwt(({ secret: publicKey }) as any)
 === lib/tell.ts
 export const solveIf = function (criteria: () => any) { if (criteria()) { tell() } }
 function tell() { console.log("seen") }
-##### a price for members is no role|O
+##### a price for members is no role|O+
 === app.js
 const app = require("express")();
 const { requireAuth } = require("./auth");
@@ -1993,7 +1997,7 @@ app.get("/orders", requireAuth, async (req, res) => {
   const where = req.user.role === "admin" ? {} : { userId: req.user.id };
   res.json(await Order.findAll({ where }));
 });
-##### the cart of a guest who has a cookie|S?
+##### the cart of a guest who has a cookie|
 === app.js
 const app = require("express")();
 const { requireAuth } = require("./auth");
@@ -2010,7 +2014,7 @@ app.get("/me", async (req, res) => {
   if (!session) return res.sendStatus(401);
   res.json(await prisma.invoice.findMany({ where: { userId: session.userId } }));
 });
-##### values in the order of the signs in a command|O O O
+##### values in the order of the signs in a command|O+ O+ O+
 === app.js
 const app = require("express")();
 const { requireAuth } = require("./auth");
@@ -2041,7 +2045,7 @@ def me():
 def other(id):
     db.execute("UPDATE invoices SET editor = %s WHERE id = %s", (current_user.id, id))
     return ""
-##### koa-jwt in front of a route|S
+##### koa-jwt in front of a route|S?
 === app.js
 const app = require("express")();
 const koaJwt = require("koa-jwt");
@@ -2053,7 +2057,7 @@ app.get("/size", async (req, res) => {
   require("child_process").exec("wc " + req.query.name);
   res.end();
 });
-##### a page that keeps who came by|S?
+##### a page that keeps who came by|
 === app.js
 const app = require("express")();
 const { requireAuth } = require("./auth");
@@ -2062,7 +2066,7 @@ app.get("/open/:id", async (req, res) => {
   await prisma.invoice.create({ data: { id: req.params.id } });
   res.end();
 });
-##### a look-up that nobody tests, and comparisons without effect|O? O O
+##### a look-up that nobody tests, and comparisons without effect|O+ O+ O?
 === app.js
 const app = require("express")();
 const { requireAuth } = require("./auth");
@@ -2154,4 +2158,840 @@ def c(request, team_id, pk):
 from django.urls import path
 from . import views
 urlpatterns = [path("a/<team_id>/<pk>", views.a), path("b/<team_id>/<pk>", views.b), path("c/<team_id>/<pk>", views.c)]
+##### own decorators, a connection in g, and hooks|O? R+ S+ S+ T T
+=== app.py
+import sqlite3
+from functools import wraps
+from flask import Flask, abort, g, request, session
+app = Flask(__name__)
+def get_db():
+    if "db" not in g:
+        g.db = sqlite3.connect("a.db")
+    return g.db
+def login_required(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        g.member = get_db().execute("SELECT id, role FROM users WHERE id = ?", (session.get("uid"),)).fetchone()
+        if g.member is None:
+            abort(401)
+        return view(*args, **kwargs)
+    return wrapped
+def admin_required(view):
+    @wraps(view)
+    @login_required
+    def wrapped(*args, **kwargs):
+        if g.member[1] != "admin":
+            abort(403)
+        return view(*args, **kwargs)
+    return wrapped
+@app.post("/admin/a/<int:i>")
+@admin_required
+def a(i):
+    get_db().execute("DELETE FROM users WHERE id = ?", (i,))
+    return "ok"
+@app.post("/admin/b/<int:i>")
+@admin_required
+def b(i):
+    get_db().execute("DELETE FROM bills WHERE id = ?", (i,))
+    return "ok"
+@app.post("/admin/role/<int:i>")
+@login_required
+def role(i):
+    get_db().execute("UPDATE users SET role = ? WHERE id = ?", (request.form["role"], i))
+    return "ok"
+@app.post("/admin/export")
+def export():
+    return get_db().execute("SELECT * FROM invoices").fetchall()
+from .shop import shop
+app.register_blueprint(shop)
+=== shop.py
+from flask import Blueprint, abort, request
+from .app import get_db, login_required
+shop = Blueprint("shop", __name__)
+@shop.post("/invoices/<int:i>")
+@login_required
+def invoice(i):
+    get_db().execute("DELETE FROM invoices WHERE id = ?", (i,))
+    return "ok"
+@shop.post("/open/<int:i>")
+def open_one(i):
+    get_db().execute("DELETE FROM invoices WHERE id = ?", (i,))
+    return "ok"
+@shop.post("/hooks/payment")
+def paid():
+    get_db().execute("UPDATE invoices SET paid = 1 WHERE id = ?", (request.get_json()["id"],))
+    return "ok"
+=== hooks.js
+const express = require("express");
+const app = express();
+const r = express.Router();
+r.post("/payment", (req, res) => {
+  db.prepare("UPDATE invoices SET paid = 1 WHERE id = ?").run(req.body.id);
+  res.end();
+});
+app.use("/hooks", r);
+##### a service sends messages to an address with its name|T?
+=== app.js
+const app = require("express")();
+app.post("/api/stripe", (req, res) => {
+  db.prepare("UPDATE invoices SET paid = 1 WHERE id = ?").run(req.body.id);
+  res.end();
+});
+##### a table whose owner stands in the program|O?
+=== app.js
+const app = require("express")();
+const { requireAuth } = require("./auth");
+db.exec("CREATE TABLE IF NOT EXISTS parcels (id INTEGER PRIMARY KEY, user_id INTEGER, recipient TEXT)");
+db.exec("CREATE TABLE colours (id INTEGER PRIMARY KEY, name TEXT)");
+app.get("/parcels/:id", requireAuth, (req, res) => {
+  res.json(db.prepare("SELECT * FROM parcels WHERE id = ?").get(req.params.id));
+});
+app.get("/colours/:id", requireAuth, (req, res) => {
+  res.json(db.prepare("SELECT * FROM colours WHERE id = ?").get(req.params.id));
+});
+##### the session is checked, but not the token of an invitation|T
+=== app/api/join/route.ts
+import { cookies } from "next/headers";
+import { jwtVerify, decodeJwt } from "jose";
+async function getUser() {
+  const token = (await cookies()).get("s")?.value;
+  if (!token) return null;
+  const { payload } = await jwtVerify(token, secret, { algorithms: ["HS256"] });
+  return prisma.user.findUnique({ where: { id: Number(payload.sub) } });
+}
+export async function POST(req: Request) {
+  const user = await getUser();
+  if (!user) return Response.json({}, { status: 401 });
+  const { token } = await req.json();
+  const invite = decodeJwt(token);
+  await prisma.user.update({ where: { id: user.id }, data: { teamId: Number(invite.teamId) } });
+  return Response.json({});
+}
+export async function PUT(req: Request) {
+  const user = await getUser();
+  if (!user) return Response.json({}, { status: 401 });
+  const { token } = await req.json();
+  const invite = decodeJwt(token);
+  await jwtVerify(token, keys[invite.kind], { algorithms: ["HS256"] });
+  await prisma.user.update({ where: { id: user.id }, data: { teamId: Number(invite.teamId) } });
+  return Response.json({});
+}
+##### django ninja|S+ S+ S?
+=== manage.py
+=== notes/api.py
+from ninja import NinjaAPI, Router
+from ninja.security import HttpBearer, django_auth
+from .models import Invoice
+class Token(HttpBearer):
+    def authenticate(self, request, token):
+        return User.objects.filter(token=token).first()
+api = NinjaAPI(auth=[Token(), django_auth])
+bare = NinjaAPI(version="2")
+@api.post("/a/{pk}")
+def a(request, pk: int):
+    Invoice.objects.filter(pk=pk, user=request.user).delete()
+@api.post("/b/{pk}", auth=None)
+def b(request, pk: int):
+    Invoice.objects.filter(pk=pk).delete()
+@bare.post("/c/{pk}")
+def c(request, pk: int):
+    Invoice.objects.filter(pk=pk).delete()
+@bare.post("/d/{pk}", auth=django_auth)
+def d(request, pk: int):
+    Invoice.objects.filter(pk=pk, user=request.user).delete()
+api.add_router("/more/", "notes.more.router")
+bare.add_router("/open/", "notes.free.router")
+=== notes/more.py
+from ninja import Router
+from .models import Invoice
+router = Router()
+@router.post("/{pk}")
+def e(request, pk: int):
+    Invoice.objects.filter(pk=pk, user=request.user).delete()
+=== notes/free.py
+from ninja import Router
+from .models import Invoice
+router = Router()
+@router.post("/")
+def f(request, title: str):
+    Invoice.objects.create(title=title)
+=== notes/models.py
+class Invoice(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+##### an action that only the server uses|S?
+=== lib/notes.actions.ts
+"use server";
+export async function notesOf(email: string) { return prisma.invoice.findMany({ where: { ownerId: email } }); }
+=== lib/jobs.ts
+import { notesOf } from "./notes.actions";
+export async function send(all: string[]) { for (const one of all) await notesOf(one); }
+=== app/page.tsx
+import { auth } from "@/auth";
+import { notesOf } from "@/lib/notes.actions";
+export default async function Page() { const session = await auth(); if (!session) redirect("/login"); return <p>{(await notesOf(session.user.id)).length}</p>; }
+##### an action that a page passes on|S?
+=== lib/notes.actions.ts
+"use server";
+export async function drop(form: FormData) { await prisma.invoice.delete({ where: { id: form.get("id") } }); }
+=== app/page.tsx
+import { auth } from "@/auth";
+import { drop } from "@/lib/notes.actions";
+export default async function Page() { const session = await auth(); if (!session) redirect("/login"); return <form action={drop}></form>; }
+##### a module that the app does not list|S+ S?
+=== src/main.ts
+import { AppModule } from "./app.module";
+async function start() { const app = await NestFactory.create(AppModule); await app.listen(3000); }
+=== src/app.module.ts
+import { NotesModule } from "./notes.module";
+@Module({ imports: [NotesModule] })
+export class AppModule {}
+=== src/notes.module.ts
+import { NotesController } from "./notes.controller";
+@Module({ controllers: [NotesController] })
+@Global()
+export class NotesModule {}
+=== src/old.module.ts
+import { OldController } from "./old.controller";
+@Module({ controllers: [OldController] })
+export class OldModule {}
+=== src/notes.controller.ts
+@Controller("notes")
+export class NotesController { constructor(@InjectRepository(Invoice) private readonly repo: Repository<Invoice>) {}
+  @Delete(":id") remove(@Param("id") id: string) { return this.repo.delete(id); } }
+=== src/old.controller.ts
+@Controller("old")
+export class OldController { constructor(private readonly repo: Repository<Invoice>) {}
+  @UseGuards(JwtAuthGuard) @Get() mine(@CurrentUser() user: User) { return this.repo.find({ where: { userId: user.id } }); }
+  @Delete(":id") remove(@Param("id") id: string) { return this.repo.delete(id); } }
+##### who orders for himself also lowers the stock|
+=== src/orders.controller.ts
+@Controller("orders")
+@UseGuards(JwtAuthGuard)
+export class OrdersController {
+  constructor(private readonly orders: OrdersService) {}
+  @Post() create(@Body() dto: Dto, @CurrentUser() user: { sub: string }) { return this.orders.create(user.sub, dto.itemId); }
+  @Get(":id/public") @Public() findPublic(@Param("id") id: string) { return this.orders.findPublic(id); }
+  @Patch(":id/status") @Roles("admin") @UseGuards(RolesGuard) state(@Param("id") id: string, @Body() dto: Dto) { return this.orders.setStatus(id, dto.status); }
+  @Patch("items/:id") @Roles("admin") @UseGuards(RolesGuard) stock(@Param("id") id: string, @Body() dto: Dto) { return this.orders.setStock(id, dto.stock); }
+}
+=== src/orders.service.ts
+import { OrdersController } from "./orders.controller";
+@Injectable()
+export class OrdersService {
+  constructor(@InjectRepository(Order) private readonly repo: Repository<Order>, private readonly items: Repository<Item>) {}
+  async create(userId: string, itemId: string) { await this.items.decrement({ id: itemId }, "stock", 1); return this.repo.save(this.repo.create({ userId, status: "new" })); }
+  async findPublic(id: string) { const order = await this.repo.findOne({ where: { id } }); return { status: order.status }; }
+  setStock(id: string, stock: number) { return this.items.update(id, { stock }); }
+  setStatus(id: string, status: string) { return this.repo.update(id, { status }); }
+}
+=== src/roles.guard.ts
+@Injectable()
+export class RolesGuard implements CanActivate { constructor(private reflector: Reflector) {}
+  canActivate(context: ExecutionContext) { const roles = this.reflector.get("roles", context.getHandler()); const { user } = context.switchToHttp().getRequest(); return roles.includes(user.role); } }
+=== src/roles.ts
+export const Roles = (...roles: string[]) => SetMetadata("roles", roles);
+##### a router that is put in with a check|
+=== main.py
+from fastapi import FastAPI, Depends
+from .routers import notes
+from .deps import current_user
+app = FastAPI()
+app.include_router(notes.router, dependencies=[Depends(current_user)])
+=== deps.py
+def current_user(token: str = Depends(oauth2)):
+    user = db.query(User).filter(User.token == token).first()
+    if user is None:
+        raise HTTPException(401)
+    return user
+=== routers/__init__.py
+=== routers/notes.py
+router = APIRouter()
+@router.get("/totals")
+def totals():
+    return db.query(Invoice).all()
+##### a blueprint that no app takes|S? S?
+=== app.py
+from flask import Flask
+from flask_login import login_required
+from .live import live
+app = Flask(__name__)
+app.register_blueprint(live)
+=== live.py
+live = Blueprint("live", __name__)
+@live.delete("/invoices/<int:i>")
+def drop(i):
+    Invoice.query.filter_by(id=i).delete()
+=== old.py
+old = Blueprint("old", __name__)
+@old.delete("/old/<int:i>")
+def drop(i):
+    Invoice.query.filter_by(id=i).delete()
+##### a permission of a library with the id|
+=== app.py
+from flask import Flask
+from flask_login import login_required, current_user
+from .rights import NotePermission
+app = Flask(__name__)
+@app.get("/invoices/<int:key>")
+@login_required
+def one(key):
+    if not NotePermission(key).can():
+        return "", 403
+    return Invoice.query.get(key).text
+@app.get("/invoices/<int:key>/lines")
+@login_required
+def lines(key):
+    return Invoice.query.filter_by(id=key, user_id=current_user.id).first().lines
+=== rights.py
+from flask_principal import Permission
+class NotePermission(Permission):
+    def __init__(self, key):
+        super().__init__(Need("note", key))
+##### a helper that checks and then deletes, and the route only tells|
+=== app.py
+from flask import Flask
+from flask_login import login_required, current_user
+app = Flask(__name__)
+def may_edit(shelf):
+    if not shelf.is_public and not shelf.user_id == int(current_user.id):
+        log.error("no")
+        return False
+    if shelf.is_public and not current_user.role_edit_shelfs():
+        log.info("no")
+        return False
+    return True
+def drop(shelf):
+    if not shelf or not may_edit(shelf):
+        return False
+    ub.session.delete(shelf)
+    return True
+@app.post("/shelf/<int:key>")
+@login_required
+def one(key):
+    shelf = ub.session.query(ub.Invoice).filter(ub.Invoice.id == key).first()
+    try:
+        if not drop(shelf):
+            flash("Error", category="error")
+        else:
+            flash("ok", category="success")
+    except InvalidRequestError:
+        ub.session.rollback()
+    return redirect("/")
+@app.get("/shelf")
+@login_required
+def all():
+    return ub.session.query(ub.Invoice).filter(ub.Invoice.user_id == current_user.id).all()
+##### a record that must not be there yet, and one that is only looked for|
+=== app.py
+from flask import Flask, jsonify, request
+from flask_login import login_required, current_user
+app = Flask(__name__)
+@app.post("/devices")
+@login_required
+def add():
+    if Device.query.get(request.json["id"]):
+        return "", 409
+    db.session.add(Device(id=request.json["id"], user_id=current_user.id))
+    return jsonify([d.name for d in Device.query.filter_by(user_id=current_user.id)])
+@app.get("/devices/<int:key>")
+@login_required
+def one(key):
+    return Device.query.filter_by(id=key, user_id=current_user.id).first().name
+##### what may be done with a code out of a mail, and by staff|
+=== manage.py
+=== shop/models.py
+class Invoice(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+=== shop/views.py
+from django.contrib.auth.decorators import login_required, user_passes_test
+from .models import Invoice
+@user_passes_test(lambda u: u.is_superuser)
+def drop(request, key):
+    Invoice.objects.get(pk=key).delete()
+    return redirect("all")
+@login_required
+def stop(request, key, token):
+    invoice = Invoice.objects.get(pk=key, mail_token=token)
+    invoice.delete()
+    return redirect("all")
+@login_required
+def one(request, key):
+    return render(request, "one.html", {"one": Invoice.objects.get(pk=key, user=request.user)})
+def many(request):
+    return render(request, "x.html", {"address": reverse(drop, args=[1])})
+=== shop/urls.py
+from django.urls import path
+from . import views
+urlpatterns = [path("a/<int:key>", views.drop), path("b/<int:key>/<token>", views.stop), path("c/<int:key>", views.one), path("d", views.many)]
+##### only how many people there are|
+=== app.js
+import express from "express";
+const app = express();
+app.get("/first", (req, res) => { const row = db.prepare("SELECT COUNT(*) AS n FROM users WHERE owner = 1").get(); res.json(row.n > 0); });
+app.get("/users", requireAuth, (req, res) => { res.json(db.prepare("SELECT * FROM users").all()); });
+##### a field with a long name takes no time|S?
+=== app.js
+import express from "express";
+const app = express();
+app.get("/me", requireAuth, (req, res) => res.json(1));
+app.delete("/invoices/:id", async (req, res) => { await prisma.invoice.delete({ where: { id: req.params.id, abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz: 1 } }); });
+##### a helper that asks somebody else who sent the request|
+=== router.ts
+import express from "express";
+export async function createRouter(options) {
+  const router = express.Router();
+  const whoIs = async (req) => { const credentials = await options.httpAuth.credentials(req, { allow: ["user"] }); return credentials.principal.ref; };
+  router.put("/invoices/:id", async (req, res) => { const ref = await whoIs(req); await options.store.set({ ref, id: req.params.id }); res.json(await prisma.invoice.update({ where: { id: req.params.id }, data: { ref } })); });
+  return router;
+}
+=== app.js
+import express from "express";
+const app = express();
+app.delete("/invoices/:id", requireAuth, async (req, res) => res.json(await prisma.invoice.delete({ where: { id: req.params.id, userId: req.user.id } })));
+##### a list that everybody may see, and a record that a new one points to|O?
+=== models.py
+class Invoice(db.Model):
+    user_id = db.Column(db.ForeignKey("user.id"))
+class Line(db.Model):
+    invoice_id = db.Column(db.ForeignKey("invoice.id"))
+=== app.py
+from flask import Flask, render_template, request
+from flask_login import login_required, current_user
+from .models import Invoice, Line
+app = Flask(__name__)
+@app.get("/invoices")
+@login_required
+def many():
+    return render_template("a.html", all=Invoice.query.filter_by(privacy="public", id=request.args["id"]).all())
+@app.post("/lines")
+@login_required
+def add():
+    invoice = Invoice.query.get(request.json["invoice"])
+    db.session.add(Line(invoice=invoice, user=current_user))
+    return "", 201
+@app.get("/invoices/<int:key>")
+@login_required
+def one(key):
+    return Invoice.query.filter_by(id=key, user_id=current_user.id).first().text
+##### py records that are not public are private|O+
+=== app.py
+from flask import Flask
+from flask_login import current_user, login_required
+from models import Invoice
+app = Flask(__name__)
+@app.get("/a/<int:key>")
+@login_required
+def hidden(key):
+    return Invoice.query.filter_by(id=key, is_public=False).first().text
+@app.get("/b/<int:key>")
+@login_required
+def shown(key):
+    return Invoice.query.filter_by(id=key, is_public=True).first().text
+@app.get("/c")
+@login_required
+def mine():
+    return {"all": [i.text for i in Invoice.query.filter_by(user_id=current_user.id)]}
+=== models.py
+from flask_sqlalchemy import SQLAlchemy
+db = SQLAlchemy()
+class Invoice(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"))
+    text = db.Column(db.String)
+    is_public = db.Column(db.Boolean)
+##### py whoever may read a public record may not delete it|O+
+=== app.py
+from flask import Flask
+from flask_login import current_user, login_required
+from models import Invoice
+app = Flask(__name__)
+@app.delete("/a/<int:key>")
+@login_required
+def drop(key):
+    Invoice.query.filter_by(id=key, is_public=True).delete()
+    return ""
+@app.get("/c")
+@login_required
+def mine():
+    return {"all": [i.text for i in Invoice.query.filter_by(user_id=current_user.id)]}
+=== models.py
+from flask_sqlalchemy import SQLAlchemy
+db = SQLAlchemy()
+class Invoice(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"))
+    text = db.Column(db.String)
+    is_public = db.Column(db.Boolean)
+##### js the visitor chooses whether hidden records are read|O+
+=== app.js
+const app = require("express")();
+const { PrismaClient } = require("@prisma/client");
+const prisma = new PrismaClient();
+const { signedIn } = require("./signed");
+app.get("/a/:id", signedIn, async (req, res) => {
+  res.json(await prisma.invoice.findFirst({ where: { id: req.params.id, isPublic: req.query.open } }));
+});
+app.get("/b/:id", signedIn, async (req, res) => {
+  res.json(await prisma.invoice.findFirst({ where: { id: req.params.id, publishedAt: { not: null } } }));
+});
+app.get("/c", signedIn, async (req, res) => {
+  res.json(await prisma.invoice.findMany({ where: { userId: req.user.id } }));
+});
+=== signed.js
+exports.signedIn = (req, res, next) => (req.user ? next() : res.status(401).end());
+=== schema.prisma
+model Invoice {
+  id String @id
+  userId String
+  isPublic Boolean
+  publishedAt DateTime?
+}
+##### js the team stands with the person who signs in|O+
+=== app.js
+const app = require("express")();
+const pg = require("pg");
+const db = new pg.Pool();
+const signedIn = (req, res, next) => (req.user ? next() : res.status(401).end());
+app.get("/invoices", signedIn, async (req, res) => {
+  const found = await db.query("SELECT * FROM invoices WHERE team_id = $1", [req.user.teamId]);
+  res.json(found.rows);
+});
+app.get("/invoices/:id", signedIn, async (req, res) => {
+  const found = await db.query("SELECT * FROM invoices WHERE id = $1", [req.params.id]);
+  res.json(found.rows[0]);
+});
+=== schema.sql
+CREATE TABLE users (
+  id serial PRIMARY KEY,
+  password text,
+  team_id integer
+);
+CREATE TABLE teams (
+  id serial PRIMARY KEY,
+  name text
+);
+CREATE TABLE invoices (
+  id serial PRIMARY KEY,
+  team_id integer,
+  total integer
+);
+##### py a record leaves through its own method|O?
+=== app.py
+from flask import Flask, jsonify
+from flask_login import current_user, login_required
+from models import Trip
+app = Flask(__name__)
+@app.get("/trips")
+@login_required
+def mine():
+    return jsonify([t.id for t in Trip.query.filter_by(user_id=current_user.id)])
+@app.get("/trips/<int:key>")
+@login_required
+def one(key):
+    return jsonify(Trip.query.get_or_404(key).as_dict())
+@app.get("/trips/<int:key>/open")
+@login_required
+def is_open(key):
+    if not Trip.query.get_or_404(key).is_open():
+        return "", 409
+    return "", 204
+=== models.py
+from flask_sqlalchemy import SQLAlchemy
+db = SQLAlchemy()
+class Trip(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"))
+    def as_dict(self):
+        return {"id": self.id}
+    def is_open(self):
+        return self.id > 0
+##### js everybody else who changes a price needs a role|R?
+=== app.js
+const app = require("express")();
+const pg = require("pg");
+const db = new pg.Pool();
+const signedIn = (req, res, next) => (req.session.user ? next() : res.status(401).end());
+app.delete("/prices/:id", signedIn, async (req, res) => {
+  if (req.session.user.role !== "chief") return res.status(403).end();
+  await db.query("DELETE FROM prices WHERE id = $1", [req.params.id]);
+  res.end();
+});
+app.put("/prices/:id", signedIn, async (req, res) => {
+  if (req.session.user.role !== "chief") return res.status(403).end();
+  await db.query("UPDATE prices SET amount = $1 WHERE id = $2", [req.body.amount, req.params.id]);
+  res.end();
+});
+app.post("/prices", signedIn, async (req, res) => {
+  await db.query("INSERT INTO prices (room, amount) VALUES ($1, $2)", [req.body.room, req.body.amount]);
+  res.end();
+});
+app.post("/reviews", signedIn, async (req, res) => {
+  await db.query("INSERT INTO reviews (author, text) VALUES ($1, $2)", [req.session.user.id, req.body.text]);
+  res.end();
+});
+##### py a check above the route is found also where something is made|S
+=== app.py
+from flask import Flask, request
+from flask_login import login_required
+from models import Invoice, db
+app = Flask(__name__)
+@login_required
+@app.post("/invoices")
+def make():
+    db.session.add(Invoice(text=request.form["text"]))
+    db.session.commit()
+    return ""
+@app.get("/mine")
+@login_required
+def mine():
+    return ""
+=== models.py
+from flask_sqlalchemy import SQLAlchemy
+db = SQLAlchemy()
+class Invoice(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    text = db.Column(db.String)
+##### py whoever says login required, and what one user keeps for himself|
+=== app.py
+from flask import Flask, request
+from functools import wraps
+from .models import Note, db
+from .second import maybe_second_step
+app = Flask(__name__)
+def app_login_required(function):
+    @wraps(function)
+    @maybe_second_step
+    def inner(*args, **kwargs):
+        return function(*args, **kwargs)
+    return inner
+@app.post("/notes/<int:key>")
+@app_login_required
+def change(key):
+    Note.query.filter_by(id=key).update({"text": request.form["text"]})
+    return ""
+=== second.py
+def maybe_second_step(function):
+    return function
+=== models.py
+from flask_sqlalchemy import SQLAlchemy
+db = SQLAlchemy()
+class Note(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    text = db.Column(db.String)
+##### js what a visitor may leave without an account|
+=== app.js
+const app = require("express")();
+const { requireAuth } = require("./auth");
+app.get("/mine", requireAuth, async (req, res) => res.json(await prisma.notification.findMany({ where: { userId: req.user.id } })));
+app.post("/notifications", async (req, res) => {
+  await prisma.notification.create({ data: { text: req.body.text } });
+  res.end();
+});
+##### py a permission in Django REST that is refused by a method|
+=== views.py
+from rest_framework import viewsets
+from rest_framework.request import Request
+from rest_framework.response import Response
+from .models import Project
+from .tasks import project_removal
+class ProjectViewSet(viewsets.ModelViewSet):
+    queryset = Project.objects.none()
+    def destroy(self, request: Request, *args, **kwargs):
+        instance = self.get_object()
+        if not request.user.has_perm("project.edit", instance):
+            self.permission_denied(request, "Can not delete project")
+        project_removal.delay(instance.pk, request.user.pk)
+        return Response(status=204)
+    def other(self, request):
+        return Response(1)
+class NoteViewSet(viewsets.ModelViewSet):
+    queryset = Project.objects.none()
+    def perm_check(self, request, instance):
+        if not request.user.has_perm("project.edit", instance):
+            self.permission_denied(request, "Can not delete project")
+    def destroy(self, request: Request, *args, **kwargs):
+        instance = self.get_object()
+        self.perm_check(request, instance)
+        project_removal.delay(instance.pk, request.user.pk)
+        return Response(status=204)
+=== models.py
+from django.db import models
+class Project(models.Model):
+    name = models.TextField()
+=== tasks.py
+from .celery import app
+@app.task
+def project_removal(pk, uid):
+    pass
+=== urls.py
+from rest_framework import routers
+from .views import ProjectViewSet, NoteViewSet
+router = routers.DefaultRouter()
+router.register("projects", ProjectViewSet)
+router.register("notes", NoteViewSet)
+urlpatterns = router.urls
+##### py nothing in one way does not hide the record in the other|O+ O+ O+
+=== app.py
+from flask import Flask, jsonify, request
+from flask_login import current_user, login_required
+from models import Invoice
+app = Flask(__name__)
+DRAFT = None
+@app.get("/a/<int:key>")
+@login_required
+def one(key):
+    row = None if request.args.get("draft") else Invoice.query.get(key)
+    return jsonify(row)
+@app.get("/b/<int:key>")
+@login_required
+def two(key):
+    row = None
+    if not request.args.get("draft"):
+        row = Invoice.query.get(key)
+    return jsonify(row)
+@app.get("/d/<int:key>")
+@login_required
+def three(key):
+    row = DRAFT if request.args.get("draft") else Invoice.query.get(key)
+    return jsonify(row)
+@app.get("/c")
+@login_required
+def mine():
+    return jsonify([i.text for i in Invoice.query.filter_by(user_id=current_user.id)])
+=== models.py
+from flask_sqlalchemy import SQLAlchemy
+db = SQLAlchemy()
+class Invoice(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"))
+    text = db.Column(db.String)
+##### js null in one way does not hide the record in the other|O+
+=== app.js
+const app = require("express")();
+const { requireAuth } = require("./auth");
+app.get("/mine", requireAuth, async (req, res) => res.json(await prisma.invoice.findMany({ where: { userId: req.user.id } })));
+app.get("/invoices/:id", requireAuth, async (req, res) => {
+  const row = req.query.draft ? null : await prisma.invoice.findUnique({ where: { id: req.params.id } });
+  res.json(row);
+});
+##### js a profile is private with a phone number, and not with a name|S? S? S?
+=== server.js
+const app = require("express")();
+const pg = require("pg");
+const db = new pg.Pool();
+const signedIn = (req, res, next) => (req.session.userId ? next() : res.status(401).end());
+app.get("/invoices", signedIn, async (req, res) => {
+  const { rows } = await db.query("SELECT id, total FROM invoices WHERE user_id = $1", [req.session.userId]);
+  res.json(rows);
+});
+app.get("/profiles/:id", async (req, res) => {
+  const { rows } = await db.query("SELECT name, phone FROM profiles WHERE id = $1", [req.params.id]);
+  res.json(rows[0]);
+});
+app.get("/cards/:id", async (req, res) => {
+  const { rows } = await db.query("SELECT name, picture FROM profiles WHERE id = $1", [req.params.id]);
+  res.json(rows[0]);
+});
+app.get("/helpers/:id", async (req, res) => {
+  const { rows } = await db.query("SELECT * FROM helpers WHERE id = $1", [req.params.id]);
+  const answer = await ask(rows[0].api_key, req.query.text);
+  res.json(answer);
+});
+app.get("/shops/:id", async (req, res) => {
+  const { rows } = await db.query("SELECT name, phone, address FROM shops WHERE id = $1", [req.params.id]);
+  res.json(rows[0]);
+});
+app.get("/members", async (req, res) => {
+  const { rows } = await db.query("SELECT name, email FROM members");
+  res.json(rows.map((row) => ({ name: row.name, email: row.email })));
+});
+##### py what the fields of a member hold|S?
+=== app.py
+from flask import Flask, jsonify
+from flask_login import current_user, login_required
+from models import Invoice, Member, Profile
+app = Flask(__name__)
+@app.get("/invoices")
+@login_required
+def mine():
+    return jsonify([i.id for i in Invoice.query.filter_by(user_id=current_user.id)])
+@app.get("/members/<int:key>")
+def member(key):
+    return jsonify(Member.query.get_or_404(key).as_dict())
+@app.get("/profiles/<int:key>")
+def profile(key):
+    return jsonify(Profile.query.get_or_404(key).as_dict())
+=== models.py
+from flask_sqlalchemy import SQLAlchemy
+db = SQLAlchemy()
+class Invoice(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"))
+class Member(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    birth_date = db.Column(db.Date)
+class Profile(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    picture = db.Column(db.String)
+##### ts a Supabase client with the service key reads a phone number|S?
+=== app/api/profile/route.ts
+import { createClient } from "@supabase/supabase-js";
+const admin = createClient(process.env.URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
+export async function GET(request: Request) {
+  const id = new URL(request.url).searchParams.get("id");
+  const { data } = await admin.from("profiles").select("full_name, phone").eq("user_id", id).single();
+  return Response.json(data);
+}
+=== app/api/invoices/route.ts
+import { getServerSession } from "next-auth";
+import { prisma } from "@/lib/prisma";
+export async function GET() {
+  const session = await getServerSession();
+  if (!session) return new Response("", { status: 401 });
+  return Response.json(await prisma.invoice.findMany({ where: { userId: session.user.id } }));
+}
+##### js what the fields of a member hold in Mongoose, Drizzle and TypeORM|S? S? S?
+=== server.js
+const app = require("express")();
+const { Member, Profile } = require("./models");
+const signedIn = (req, res, next) => (req.session.userId ? next() : res.status(401).end());
+app.get("/invoices", signedIn, async (req, res) => res.json(await Invoice.find({ userId: req.session.userId })));
+app.get("/members/:id", async (req, res) => res.json(await Member.findById(req.params.id)));
+app.get("/profiles/:id", async (req, res) => res.json(await Profile.findById(req.params.id)));
+=== models.js
+const mongoose = require("mongoose");
+const memberSchema = new mongoose.Schema({ name: { type: String, required: true }, email: String }, { timestamps: true });
+exports.Member = mongoose.model("Member", memberSchema);
+exports.Profile = mongoose.model("Profile", new mongoose.Schema({ name: { type: String, phone: false }, picture: String }));
+=== drizzle/server.ts
+import express from "express";
+import { eq } from "drizzle-orm";
+import { db } from "./db";
+import { contactProfiles } from "./schema";
+const app = express();
+app.get("/contacts/:id", async (req, res) => {
+  const rows = await db.select().from(contactProfiles).where(eq(contactProfiles.id, req.params.id));
+  res.json(rows[0]);
+});
+=== drizzle/schema.ts
+import { pgTable, text } from "drizzle-orm/pg-core";
+export const contactProfiles = pgTable("contact_profiles", {
+  id: text("id").primaryKey(),
+  birthDate: text("birth_date"),
+});
+=== typeorm/server.ts
+import express from "express";
+import { source } from "./source";
+import { TeamMember } from "./member";
+const app = express();
+app.get("/team/:id", async (req, res) => {
+  res.json(await source.getRepository(TeamMember).findOne({ where: { id: req.params.id } }));
+});
+=== typeorm/member.ts
+import { Column, Entity, PrimaryGeneratedColumn } from "typeorm";
+@Entity({ name: "team_members" })
+export class TeamMember {
+  @PrimaryGeneratedColumn() id: string;
+  @Column({ nullable: true }) phoneNumber?: string;
+}
 """

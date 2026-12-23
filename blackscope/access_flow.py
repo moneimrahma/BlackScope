@@ -14,6 +14,7 @@ from .access import (
     DELETE,
     FILE,
     FORWARDED,
+    JOB,
     NONE,
     OFF,
     OWNERS,
@@ -23,12 +24,13 @@ from .access import (
     UNSIGNED,
     UPDATE,
     Place,
+    held,
     model,
     private,
     single,
     words,
 )
-from .access_reader import Compare, From, Not
+from .access_reader import HOLDERS, Compare, From, Not
 from .crypto_flow import (
     Adjust,
     Assign,
@@ -56,9 +58,11 @@ from .crypto_javascript_reader import Other
 
 ENDS = re.compile(
     r"(?i)next|redirect|abort|not_?found|forbidden|unauthori[sz]ed|sendstatus|end|send|json|"
-    r"status|throw.*|reject|exit|permanent_?redirect|code|deny|fail|error"
+    r"status|throw.*|reject|exit|permanent_?redirect|code|deny|fail|error|"
+    r"(?:permission|access)_?denied"
 )
-MAX_CALLS = 9  # functions inside each other
+MAX_CALLS = 24  # functions inside each other
+FEW_CALLS = 9  # the same in a project that takes long
 MAX_STEPS = 60_000  # nodes for one route
 MAX_DONE = 50_000  # calls that are remembered
 LEFT = 40  # calls that are followed after something that may be a check
@@ -103,6 +107,18 @@ ROLES = re.compile(
 )
 DECIDES = re.compile(
     r"(?i).*(?:allow|permit|permission|role|can|access|authori[sz]e|own|policy|enforce).*"
+)
+ADDRESSES = re.compile(
+    "url_for|url_path_for|reverse|reverse_lazy|redirect|path|re_path"
+)
+LOOKS = re.compile("(?:is|has|can|may|was|check|verify)(?:_|[A-Z])")
+SEEN_BY_ALL = re.compile("(?i)public|published|approved|active|open")
+FOR_ALL = re.compile(
+    "(?i)(?:is_?)?(?:featured|published|public|visible|listed|approved)(?:_?at)?"
+)
+MAY = frozenset(
+    "can may allow allows allowed permit permits permitted permission permissions authorize "
+    "authorized authorise authorised enforce owns".split()
 )
 # What may be read before a signature is checked: how to check it, and until when.
 PEEKS = frozenset("exp iss kid aud iat nbf alg header typ".split())
@@ -163,6 +179,9 @@ INSISTS = re.compile(
     r"(?i).*_?or_?(?:throw|fail|404|abort)|one|scalar_?one|one_?or_?raise"
 )
 LOGS = frozenset("console logger log logging winston pino print".split())
+SENT = frozenset("body json formData form query params searchParams args".split())
+PRIVILEGED = re.compile(r"(?i)(?:super_?)?admin(?:istrator)?|superuser|moderator|staff")
+STORE = re.compile(r"(?i)_?(?:db|database|conn|connection|cursor|pool|sql|pg)")
 # Decorators that check nothing.
 PLAIN = frozenset(
     "property staticmethod classmethod wraps lru_cache cache cached_property contextmanager "
@@ -273,6 +292,14 @@ SQL = re.compile(
     r"(?is)\s*(?:with\b.*?\)\s*)?(select|insert|update|delete|replace)\b(?:.*?\b(?:from|into)\s+|"
     r"\s+(?:or\s+\w+\s+into\s+)?)[\"`\[]?(?:\w+[\"`]?\.[\"`]?)?([a-z_]\w*)"
 )
+COUNTED = re.compile(r"(?i)\s*select\s+(?:count|exists)\s*\(")
+WRITTEN_OUT = re.compile(
+    "(?i)(?:as|to)_?(?:dict|json|object)|serialize|model_dump(?:_json)?"
+)
+FROM = re.compile(r"(?i)\bfrom\b")
+FIELD = re.compile(r"[A-Za-z_]\w*")
+MAX_LIST = 4000  # letters of a list of fields
+MAX_HELD = 1000
 WHERE = re.compile(r"(?i)\bwhere\b(.*)", re.S)
 SIGNS = re.compile(r"\?|%s|\$(\d{1,4})\b")
 COLUMN = re.compile(r"(?i)([a-z_]\w*)[\"`\])]*\s*(?:=|in\b|<@|~~|like\b)")
@@ -328,6 +355,8 @@ class Query:
     of: object = None  # the class of the records, as a Value
     keys: frozenset = NOBODY  # fields that are looked for
     asked: frozenset = NOBODY  # names of what the visitor sent and is looked for
+    own: bool = False  # the new record gets the user as its owner
+    shown: bool = False  # only what everybody may see is looked for
 
 
 @dataclass(slots=True, eq=False)
@@ -355,6 +384,11 @@ class Value:
 
 
 EMPTY = Value()
+NULL = Value(kind="null")  # None or null, which matters only in what is looked for
+
+
+def nothing(value):
+    return value is EMPTY or value.kind == "null"
 
 
 class Names:
@@ -376,7 +410,7 @@ class Names:
 # Ways to answer a request instead of letting it on.
 REFUSES = re.compile(
     r"(?i)status|send_?status|send|json|end|redirect|code|throw|rewrite|respond|abort|"
-    r"unauthori[sz]ed|forbidden|deny"
+    r"unauthori[sz]ed|forbidden|deny|(?:permission|access)_?denied"
 )
 ON_REQUEST = ("request", "session")
 FLAGS = (
@@ -398,18 +432,24 @@ class Seen:
         self.refused = False  # something here can end the request
         self.hashed = False  # a signature is computed, which is no check yet
         self.proved = False  # the signature of a token is checked
+        self.sent = set()  # Places where a token out of a form or address is read
+        self.proof = False  # the signature of such a token is checked
         self.placed = {}  # what the server itself put on the request
         self.steps = 0
         self.testing, self.touched = 0, None
         self.calls = []
         self.outside = 0  # calls of functions that the code does not show
-        self.cut = False  # a call was left out because it was too deep
+        self.cut = False  # a call was left out, because it goes on within itself or
+        self.deep = False  # because it was too deep
         self.enough = False  # around this call it is known that something may check
         self.scopes = []  # counts that look for the user and an id together
         self.links = set()  # names of ids that were seen to belong together
         self.decided = set()  # Places of look-ups whose result decides what follows
         self.handed = False  # the whole request goes to something that is not shown
         self.reads = False  # something here looks at the request
+        self.given = set()  # Places of records that are handed on or answered with
+        self.joined = set()  # and of those that only a new record points to
+        self.held = set()  # (Place, name) of read fields, "" if a list names them
 
     def take(self, other):
         """Add what was seen somewhere in front of this route."""
@@ -418,12 +458,17 @@ class Seen:
         self.guards |= other.guards
         self.placed |= other.placed
         self.tokens |= other.tokens
+        self.sent |= other.sent
+        self.proof |= other.proof
         self.addresses |= other.addresses
         self.scopes += other.scopes
         self.links |= other.links
         self.decided |= other.decided
         self.handed |= other.handed
         self.reads |= other.reads
+        self.given |= other.given
+        self.joined |= other.joined
+        self.held |= other.held
 
     def add(self, other, copies):
         """Add what was seen in a call. copies: None, or the queries copied so far."""
@@ -434,6 +479,7 @@ class Seen:
         self.outside += other.outside
         self.touched = other.touched or self.touched
         self.cut |= other.cut
+        self.deep |= other.deep
 
 
 class TooLong(Exception):
@@ -519,7 +565,7 @@ def marks(value):
 
 def merged(values):
     """One value that can be any of these, or has all of them in it."""
-    values = [value for value in values if value is not None and value is not EMPTY]
+    values = [value for value in values if value is not None and not nothing(value)]
     if len(values) < 2:
         return values[0] if values else EMPTY
     first = next((v for v in values if v.kind == "request"), None) or next(
@@ -531,7 +577,7 @@ def merged(values):
         table = dict(table)
         for value in values:
             for name, item in (value.table or {}).items():
-                if table.get(name, EMPTY) is EMPTY:  # { user: null } says nothing
+                if nothing(table.get(name, EMPTY)):  # { user: null } says nothing
                     table[name] = item
     return replace(first, marks=known, table=table)
 
@@ -594,12 +640,51 @@ def fields_of(value):
     return frozenset(key for key, _, _ in inside(value, 5) if key and not key.isdigit())
 
 
+def for_all(value):
+    """Whether a condition finds only what is published, and the visitor cannot say no."""
+    if value.kind in ("false", "null") or REQ in marks(value):
+        return False
+    said = [*(value.table or {}).items()]
+    if len(said) == 1 and (said[0][0] or "").lower() in ("not", "ne", "$ne"):
+        return said[0][1].kind in ("false", "null")
+    return all(for_all(one) for key, one in said if key in ("equals", "eq", "$eq"))
+
+
+def shown(value, name=None):
+    """{ where: { id, isPublic: true } }, but not { NOT: { isPublic: true } }."""
+    left = [(name, value, 0)]
+    while left:
+        key, one, depth = left.pop()
+        first, _, how = (key or "").partition("__")
+        if FOR_ALL.fullmatch(first):
+            if (
+                how == "isnull"
+                and one.kind == "false"
+                or how != "isnull"
+                and for_all(one)
+            ):
+                return True
+        elif one.text and SEEN_BY_ALL.fullmatch(one.text):
+            return True  # privacy="public"
+        elif depth < 4 and first.lower() not in ("not", "nor", "$nor", "or", "$or"):
+            left += [(k, v, depth + 1) for k, v in (one.table or {}).items()]
+    return False
+
+
 def everything(value):
     return NOBODY.union(*(marks(one) for _, one, _ in inside(value, 6)))
 
 
+def of_session(value):
+    """{ where: { UUID: req.session.UUID } } looks for the visitor, by whatever name."""
+    found = any(one.kind == "session" for _, one, _ in inside(value, 5))
+    return frozenset((USER,)) if found else NOBODY
+
+
 class Flow:
     def __init__(self, project):
+        self.most = MAX_CALLS
+        self.deep = set()  # files of the calls of one route that were too deep
         self.project = project
         self.modules, self.busy = {}, set()
         self.fields_of = {}
@@ -609,6 +694,7 @@ class Flow:
         self.absent = {}  # {(file, name): steps after which it was not found there}
         self.classes = {}  # classes by their names, for those that others are built on
         self.owned = set()  # models with a field for an owner
+        self.cursors = {}  # what a database cursor was asked last
         self.seen = Seen()
         self.unit = None
         self.left = LEFT
@@ -660,7 +746,7 @@ class Flow:
             other = self.project.find(unit, module)
             if other is not None and other is not unit:
                 value = self.member(other, name, hops + 1)
-                if value is not EMPTY:
+                if not nothing(value):
                     return value
         if unit.stars:
             self.absent[unit.path, name] = hops
@@ -681,18 +767,20 @@ class Flow:
             node = From(node.line, node.column, node.name, node.module, "default")
         if node.member is None:
             return Value(made=other, path=(node.name or "",))
-        value = self.member(other, node.member, hops + 1)
-        if value is EMPTY and unit.python:
+        # from . import db in __init__.py is the file db.py beside it.
+        itself = other is unit and unit.names.get(node.member) is node
+        value = EMPTY if itself else self.member(other, node.member, hops + 1)
+        if nothing(value) and unit.python:
             below = self.project.find(unit, self.below(node.module, node.member))
             if below is not None:
                 return Value(made=below, path=(node.member,))
-        if value is EMPTY and other.problem:
+        if nothing(value) and other.problem:
             # Part of that file was not read, so this may be a check.
             self.seen.unsure = True
             return Value(kind="unread", path=(node.member or node.name or "",))
-        if value is EMPTY and node.member == "default":
+        if nothing(value) and node.member == "default":
             return Value(made=other, path=(node.name or "",))
-        if value is EMPTY:
+        if nothing(value):
             return Value(path=(node.module.rpartition("/")[2], node.member))
         if not value.path:
             value = replace(
@@ -803,7 +891,7 @@ class Flow:
         unit = names.unit
         if name in unit.names:
             value = self.named(unit, name)
-            if value is not EMPTY:
+            if not nothing(value):
                 return value
         for module in unit.stars if unit.python else ():
             other = self.project.find(unit, module)
@@ -851,7 +939,7 @@ class Flow:
                 return found
         elif made is not None and hasattr(made, "exports"):
             value = self.member(made, name)
-            if value is not EMPTY:
+            if not nothing(value):
                 return value
         path = (*base.path, name)[-MAX_PATH:]
         found = marks(base)
@@ -875,6 +963,8 @@ class Flow:
         if CRED in found and name in ("session", "user"):
             found = found | {USER}
         if base.query is not None:
+            if len(self.seen.held) < MAX_HELD and held((name,)):
+                self.seen.held.add((base.query.place, name))
             return Value(marks=found, path=path, query=base.query, column=name)
         column = name if base.kind == "model" else None
         return Value(
@@ -1064,6 +1154,11 @@ class Flow:
         if isinstance(kind, Either) and kind.items:
             kind = kind.items[0]
         if isinstance(kind, Index):
+            held = getattr(kind.key, "name", None)
+            if held and getattr(kind.base, "name", None) in HOLDERS:
+                # orders: Repository<Order>, and users: Model<UserDocument>
+                held = held.removesuffix("Document") or held
+                return Value(kind="model", path=(held[:MAX_NAME],))
             kind = kind.base
         value = (
             self.once((unit.path, "type", id(kind)), kind, unit)
@@ -1132,6 +1227,7 @@ class Flow:
 
     def _join(self, node, names):
         values = self.many(node.items, names)
+        self.hands_on(*values)
         text = "".join(v.text if v.text is not None else " ? " for v in values)
         return Value(marks=frozenset().union(*map(marks, values)), text=text[:4000])
 
@@ -1172,6 +1268,8 @@ class Flow:
         known = frozenset().union(*map(marks, values)) if values else NOBODY
         if len(values) == 1:
             return values[0]
+        if not self.seen.testing:
+            self.hands_on(*values)
         return Value(marks=known)
 
     def _not(self, node, names):
@@ -1199,8 +1297,12 @@ class Flow:
             if USER in side and not others and other.path:
                 if OWNERS.fullmatch(other.path[-1]):
                     self.seen.owner = True  # this.get_object().owner == request.user
-            if ROLE in side:
-                self.seen.role = True
+            if ROLE in side or (
+                (USER in side or values[i].kind == "session")
+                and len(values) == 2
+                and PRIVILEGED.fullmatch(other.text or "")
+            ):
+                self.seen.role = True  # g.user[1] != "admin"
             if CRED in side and (ENV in others or REC in others):
                 self.seen.secret = self.seen.verified = True
             if (
@@ -1253,6 +1355,14 @@ class Flow:
             if value.query is not None:
                 self.seen.decided.add(value.query.place)
 
+    def hands_on(self, *values, into=None):
+        """These values go to a call or into the answer, and are not only looked at."""
+        into = self.seen.given if into is None else into
+        for value in values:
+            for _, one, _ in inside(value, 4):
+                if one.query is not None:
+                    into.add(one.query.place)
+
     def signed(self, node):
         self.seen.signed = True
         if getattr(node, "line", 0) and self.unit:
@@ -1269,11 +1379,15 @@ class Flow:
             if tells:
                 kept = seen.links.copy(), seen.decided.copy()
             seen.testing += 1
+            count = len(seen.queries)
             found = self.value(test, names)
             self.tested(found, test)
             self.decides(found)
+
             seen.testing -= 1
             at, seen.touched = seen.touched, before
+            # if not remove(note): flash("..."), and the check is inside remove().
+            tells = tells and all(q.kind == READ for q in seen.queries[count:])
             if only_sets(node.paths):
                 seen.role = role  # a lower price for some, but nobody is kept out
             elif tells:
@@ -1303,8 +1417,10 @@ class Flow:
         )
 
     def _block(self, node, names):
-        self.many(node.body, names)
+        values = self.many(node.body, names)
         self.many(node.orelse, names)
+        if node.scoped and node.body and type(node.body[-1]) is Other:
+            return values[-1]  # [note.text for note in notes]
         return EMPTY
 
     def _try(self, node, names):
@@ -1363,6 +1479,7 @@ class Flow:
 
     def _return(self, node, names):
         value = self.value(node.value, names)
+        self.hands_on(value)
         if self.seen.calls:
             self.seen.calls[-1][1].append(value)
         return value
@@ -1420,6 +1537,7 @@ class Flow:
                     part = (value.table or {}).get(str(i)) if value.table else None
                     self.store(item, part or replace(value, table=None), names, node)
         elif isinstance(target, Attr):
+            self.hands_on(value)
             base = self.value(target.base, names)
             if base.kind in ON_REQUEST or REQ in base.marks and base.query is None:
                 if marks(value) - {REQ, CRED}:
@@ -1429,6 +1547,7 @@ class Flow:
             elif base.table is not None and len(base.table) < 200:
                 base.table[target.name] = value
         elif isinstance(target, Index):
+            self.hands_on(value)  # data["note"] = note
             base = self.value(target.base, names)
             key = self.value(target.key, names)
             if base.query is not None and base.query.kind is None:
@@ -1467,6 +1586,10 @@ class Flow:
             # What is only written down decides nothing.
             seen.links, seen.decided, seen.owner, seen.role = kept
         value = self.apply(target, base, name or "", args, named, node, names)
+        if value.query is not None and value.query.kind == CREATE:
+            self.hands_on(*args, *named.values(), into=self.seen.joined)
+        else:
+            self.hands_on(*args, *named.values())
         if value.query is not None and (
             INSISTS.fullmatch(name)
             or name == "get"
@@ -1529,18 +1652,27 @@ class Flow:
         known = frozenset().union(*map(everything, everyone)) if everyone else NOBODY
         around = marks(base) if base is not None else NOBODY
         around |= target.marks & {ROLE}  # user.is_admin()
+        if base is not None and base.query is not None and WRITTEN_OUT.fullmatch(name):
+            self.hands_on(base)
         if base is not None and base.query is not None and base.query.of is not None:
             method = self.of_class(replace(base.query.of, kind="object"), name)
             if REC in around and USER in known and RECORD_RAISES.fullmatch(name):
                 self.seen.owner = True
             if method is not None and isinstance(method.made, Function):
+                if not LOOKS.match(name):
+                    self.hands_on(base)  # trip.as_dict() shows the trip
                 known_as = Value(marks=marks(base) | {REC}, kind="row", path=(name,))
                 return self.enter(
                     replace(method, own=known_as), args, named, node, name
                 )
         if REC in around and USER in known and RECORD_CHECKS.fullmatch(name):
             self.seen.owner = True
-        if base is None or base.kind not in ("request", "session"):
+        if (
+            base is None
+            or base.kind not in ("request", "session")
+            or base.path
+            and STORE.fullmatch(base.path[-1])  # g.db, req.db, request.state.db
+        ):
             found = self.database(target, base, name, args, named, node)
             if found is not None:
                 return found
@@ -1589,7 +1721,8 @@ class Flow:
             return self.checked(target, name, args, everyone, node, names)
         if name in ("get", "find", "lookup") and CRED in known and CRED not in around:
             return Value(marks=frozenset((USER,)), path=target.path)
-        for value in everyone:
+        # url_for(show) and reverse(show) only make the address.
+        for value in () if ADDRESSES.fullmatch(name) else everyone:
             for function in (value, *value.inner):
                 if isinstance(function.made, Function):
                     row = Value(
@@ -1607,6 +1740,13 @@ class Flow:
                     )
                     known |= marks(result)
         self.seen.outside += 1
+        if (
+            self.seen.testing
+            and {REQ, REC} & (known | around)
+            and MAY.intersection(words(name))
+        ):
+            # if RolePermission(role_id).can(): a library decides, and nobody sees how.
+            self.seen.unsure = True
         if (
             name not in STRINGS
             and CRED in known
@@ -1628,6 +1768,8 @@ class Flow:
             self.seen.maybe = True
         if any(v.kind == "request" for v in everyone):
             self.seen.handed |= name not in STRINGS
+            if any(re.search("(?i)auth(?!or)", part) for part in target.path[:-1]):
+                self.seen.unsure = True  # options.httpAuth.credentials(req)
             # A library reads something from the request, such as a cookie.
             if re.search("(?i)cookie|token|header|bearer", name):
                 return Value(marks=frozenset((CRED,)), path=target.path)
@@ -1773,6 +1915,11 @@ class Flow:
             self.seen.role = True
         user = frozenset((USER,))
         for function in functions:
+            if name == "user_passes_test":  # lambda user: user.is_superuser
+                self.tested(
+                    self.enter(function, [Value(marks=user)], {}, node, ""), node
+                )
+                continue
             self.enter(function, [request(), Value(marks=user)], {}, node, "")
         return Value(
             marks=user, path=(*target.path, "()")[-MAX_PATH:], inner=tuple(functions)
@@ -1832,7 +1979,11 @@ class Flow:
             return None
         self.seen.identified = True
         self.seen.proved |= word is None
+        sent = bool(args and SENT.intersection(args[0].path))
+        self.seen.proof |= sent and word is None
         if word:
+            if sent:
+                self.seen.sent.add(self.place(node))
             self.seen.tokens.setdefault(self.place(node), word)
             return replace(user, kind="token", given={"token": self.place(node)})
         return user
@@ -1910,10 +2061,11 @@ class Flow:
     def follow(self, target, args, named, name):
         function, seen = target.made, self.seen
         again = any(function is known for known, _ in seen.calls)
-        if again or len(seen.calls) >= MAX_CALLS:
+        if again or len(seen.calls) >= self.most:
             seen.cut = True
             if not again:
-                self.project.partly.add(target.unit.path)
+                seen.deep = True
+                self.deep.add(target.unit.path)
             known = (
                 frozenset().union(*map(marks, (*args, *named.values())))
                 if args or named
@@ -1940,7 +2092,7 @@ class Flow:
             self.unit = around
         after = seen.signed, seen.identified, seen.outside, seen.role, seen.secret
         result = merged(results)
-        if maker and result is EMPTY:
+        if maker and nothing(result):
             result = names.known["this"]
         if SIGNATURE.fullmatch(name or "") and (
             before[0] != after[0] or after[2] > before[2]
@@ -1954,6 +2106,8 @@ class Flow:
             and not DB_SESSION.fullmatch(name)
             and not ABOUT_RIGHTS.fullmatch(name)
         )
+        # A function that comes back, as from a decorator, is followed on its own.
+        checks = checks and not isinstance(result.made, Function)
         if checks and before[:2] == after[:2] and before[3:] == after[3:]:
             if after[2] > before[2] or USER in marks(result):
                 # The name says that it checks, but not how. That is not for us to deny.
@@ -1977,6 +2131,7 @@ class Flow:
             value = named.get(name, value)
             if name in given and (
                 value is None
+                or nothing(value)
                 or not (marks(value) or value.kind or value.made or value.table)
             ):
                 value = given[name]
@@ -2064,11 +2219,31 @@ class Flow:
                     return None
                 return self.step(base, name, args, named, node)
             if query is not None and name in ("data", "json", "map", "forEach"):
-                self.callbacks(base, everyone, node)
+                self.callbacks(base, everyone, node, looks=False)
                 return base
         first = args[0] if args else EMPTY
         if name in QUERIES and first.text and (found := SQL.match(first.text)):
-            return self.sql(found, first, everyone, target, node)
+            result = self.sql(found, first, everyone, target, node)
+            if base is not None and self.unit.python:
+                # cursor.execute(...) and then cursor.fetchone()
+                self.cursors[id(base)] = self.cursors[base.path] = base, result
+            return result
+        if name in ("fetchone", "fetchall", "fetchmany") and base is not None:
+            known = self.cursors.get(id(base)) or self.cursors.get(base.path)
+            if known is not None:
+                return known[1]
+        jobs = [p for p in (base.path if base is not None else ()) if p != "()"]
+        if (
+            name in ("add", "addBulk", "enqueue", "enqueue_job")
+            and jobs
+            and re.fullmatch(r"(?i).*(?:queue|jobs?|worker|scheduler)", jobs[-1])
+            or name in ("delay", "apply_async")
+            and self.unit.python
+            and base is not None
+        ):
+            query = Query("job", self.place(node), JOB, everything(first))
+            self.note(query)
+            return Value(path=("job",))
         if (
             name in ("add", "delete", "refresh", "merge", "remove", "save")
             and first.query
@@ -2175,8 +2350,19 @@ class Flow:
         kind = SQL_KINDS[found[1].lower()]
         query = Query(model(found[2]), self.place(node), kind)
         self.looks_for(query, first.text, everyone)
+        if COUNTED.match(first.text):
+            return self.counted(query)
         self.note(query)
+        if kind == READ:
+            self.lists(query, FROM.split(first.text[:MAX_LIST], maxsplit=1)[0])
         return Value(query=query, path=(found[2],), kind="sql", text=first.text)
+
+    def lists(self, query, text):
+        """The fields that a query names: "name, phone". A star stands for all."""
+        names = [n for n in FIELD.findall(text) if n.lower() != "select"]
+        if names and "*" not in text and len(self.seen.held) < MAX_HELD:
+            self.seen.held |= {(query.place, n) for n in names if held((n,))}
+            self.seen.held.add((query.place, ""))
 
     @staticmethod
     def looks_for(query, text, everyone):
@@ -2283,22 +2469,30 @@ class Flow:
                     query, args[:1], {}, None if first.table is not None else "id"
                 )
             self.columns(query.model, first)
+        chosen = [v.table["select"] for v in args if v.table and "select" in v.table]
+        if query.kind == READ and chosen and chosen[0].table:
+            self.lists(query, " ".join(filter(None, chosen[0].table)))
+        if query.kind == CREATE:
+            query.own = any(USER in everything(value) for value in args[:1])
         self.callbacks(Value(query=query), args, node)
         self.note(query)
         return Value(query=query, path=(spelled,))
 
-    def filter(self, query, args, named, key=None):
+    def filter(self, query, args, named, key=None, without=False):
         for value in args:
             if isinstance(value.made, Function):
                 continue
             query.keys |= fields_of(value)
             query.asked |= asked(value)
-            query.marks |= everything(value)
+            query.marks |= everything(value) | of_session(value)
             query.by_request |= by_request(value, key)
         query.keys |= frozenset(named)
+        if not without:
+            query.shown |= any(map(shown, args))
+            query.shown |= any(shown(value, name) for name, value in named.items())
         for name, value in named.items():
             query.asked |= asked(value)
-            query.marks |= everything(value)
+            query.marks |= everything(value) | of_session(value)
             query.by_request |= by_request(value, name)
 
     def counted(self, query):
@@ -2394,6 +2588,7 @@ class Flow:
                 wheres or rows,
                 named if name not in ("update", "create") else {},
                 "id" if name in BY_ID or name in ("pop", "delete", "has") else None,
+                name == "exclude",
             )
             for row in (*(wheres or rows), Value(table=named)):
                 self.columns(query.model, row)
@@ -2405,15 +2600,18 @@ class Flow:
         self.callbacks(value, [*args, *named.values()], node)
         if query.kind:
             self.note(query)
+        if name == "select" and args and args[0].text:
+            self.lists(query, args[0].text[:MAX_LIST])
         return value
 
-    def callbacks(self, value, args, node):
+    def callbacks(self, value, args, node, looks=True):
         """notes.filter((note) => note.id === id): what is compared is looked for."""
         for given in args:
             if isinstance(given.made, Function):
+                self.hands_on(value)
                 row = Value(marks=frozenset((REC,)), kind="row")
                 found = self.enter(given, [row], {}, node, "")
-                if found.table is not None:
+                if found.table is not None and looks:
                     self.filter(value.query, [found], {})
 
 
@@ -2604,6 +2802,8 @@ def names_class(value):
 def _false(flow, node, names):
     if node.value is False:
         return Value(kind="false")
+    if node.value is None:
+        return NULL
     return flow._const(node, names)
 
 

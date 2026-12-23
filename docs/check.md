@@ -18,7 +18,7 @@ confirmation. `show` prints a saved result again. Its ID is the first word of th
 | Part | What it is | What to do |
 | --- | --- | --- |
 | **Fix, the most serious first** | The code itself shows the problem. The report names the way from the input to the danger, file by file | Begin with number 1. Equal causes are one entry, however many places they have |
-| **Only a person can answer these** | Something that may be right on purpose, for example a page that anybody may open | Answer the question. If the answer is no, the report says what to change |
+| **Only a person can answer these** | Something that may be right on purpose, for example a page that anybody may open | Begin with number 1 and answer the question. If the answer is no, the report says what to change |
 | **Cryptography** | What is weak today or could be broken by a large quantum computer | [Its own guide](crypto-scan.md#read-a-result) |
 | **Not read, or not judged** | Files and steps that are missing from the result, with the reason | Look at them yourself. They were not found to be fine |
 
@@ -30,6 +30,11 @@ place before you change it.
 | `high` | A stranger could read or change data of others, run code or take over an account |
 | `medium` | It needs a sign-in, a special position or a second mistake |
 | `low` | It makes other attacks harder |
+
+A missing check of the sign-in, the owner or the role is a question, because the check can
+stand where BlackScope does not see it. First come the places where other routes ask before
+they touch the same records and this one does not. Without such a route the severity is one
+step lower. A check that is written but never runs is a problem and no question.
 
 The report states the reason for each severity. There is no score, and no result does not
 mean that nothing is there. Results in test code are counted and listed apart.

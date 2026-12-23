@@ -342,6 +342,17 @@ class SeverityTests(unittest.TestCase):
         self.assertEqual("medium", self.level("missing-role-check"))
         self.assertEqual("high", self.level("missing-role-check", "changes-rights"))
 
+    def test_a_missing_check_that_others_have_is_more_serious(self):
+        for rule, weak, strong in (
+            ("missing-sign-in-check", "medium", "high"),
+            ("missing-owner-check", "low", "medium"),
+            ("missing-role-check", "low", "medium"),
+        ):
+            with self.subTest(rule):
+                self.assertEqual(weak, self.level(rule, certainty="check"))
+                asked = self.level(rule, "others-ask", certainty="check")
+                self.assertEqual(strong, asked)
+
     def test_packages(self):
         rule = "known-vulnerable-dependency"
         self.assertEqual("medium", self.level(rule))
