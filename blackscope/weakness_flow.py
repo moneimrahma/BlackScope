@@ -521,7 +521,9 @@ class Flow:
             return one
         question = NO_TIME
         if time.process_time() - self.start < SECONDS + 2:
-            question = weighs(self.project.linked(facts.language), one.steps)
+            known = facts.language in weakness_code.LINK
+            linked = self.project.linked(facts.language) if known else None
+            question = weighs(linked, one.steps)
         return replace(one, certainty=CHECK, question=question) if question else one
 
     def once(self, results):
