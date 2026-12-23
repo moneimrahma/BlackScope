@@ -105,7 +105,6 @@ your code is safe: no result means that nothing known was seen in the files it r
 
 ### What was measured
 
-<!-- final figures of 0.5: accuracy -->
 **Weaknesses, on real code.** In each round, the check read public projects that no builder had
 seen. What it listed under "Fix" was then read at its place:
 
@@ -123,8 +122,9 @@ from 16 of 40 projects. So few results say little: the true share may lie anywhe
 and 100 percent. Of 60 questions read in that round, 23 were worth asking.
 
 After round 3, "Fix" was narrowed to what the code shows in one place. Since then, 99 of 116
-results were right, 85 percent. Without container settings it was 25 of 41, so read those results
-with more care. Adding up these three rounds was not planned beforehand.
+results were right, 85 percent. Most of them, 75, were settings of containers, and 74 of those
+were right. Of the other 41, only 25 were, so read those with more care. Adding up these three
+rounds was not planned beforehand.
 
 In round 1, 150 of 384 results were read: 63 were wrong and 13 stayed undecided. The 55 percent
 take into account how often each kind of result came up. In round 5, one mistake made 9 of the
@@ -144,7 +144,6 @@ tables moved from "Fix" to the questions, which makes 67 and 185. It was weakest
 | Private data is shown | 5 of 17 |
 | A check of the sign-in is missing | 10 of 28 |
 | A record is not tied to its owner | 11 of 27 |
-<!-- end of final figures -->
 
 An input that seems to reach a dangerous call is not called a problem, but probably a weakness
 that you must check. Read each result at its place before you act on it.
