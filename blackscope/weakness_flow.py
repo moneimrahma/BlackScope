@@ -379,6 +379,24 @@ def fewer(found, key):
     return any(k[5] < clean and k[:5] == same for k in found)
 
 
+def naming(first, entries):
+    """The first one of these entries, with a note that says where the others are."""
+    others = {(e.path, e.line) for e in entries} - {(first.path, first.line)}
+    if not others:
+        return first
+    note = "The same value gets into such a call at "
+    if first.question in (UNPROVEN, CHANGED, ADMIN):
+        note = "The same question stands at "
+    more = len(others)
+    note += "one other place" if more == 1 else f"{more} other places"
+    # The note also goes to coding assistants, so an unusual name is only counted.
+    named = [f"{name}:{n}" for p, n in sorted(others) if (name := shown(p))]
+    if named := named[:MAX_NAMED]:
+        note += f": {', '.join(named)}"
+        note += f" and {more - len(named)} more" if more > len(named) else ""
+    return replace(first, note=f"{note}.")
+
+
 def bundled(path, found):
     """Whether this looks like a library that was copied into the project."""
     *folders, name = path.lower().split("/")
@@ -528,17 +546,19 @@ class Flow:
 
     def once(self, results):
         """Ask once about an input that reaches several calls, for the shortest way."""
-        asked, dropped = {}, set()
+        asked, same, dropped = {}, defaultdict(list), set()
         for one in results:
             facts = self.files.get(one.path)  # None for a template
             if one.question and facts and self.rules[facts.language].asks:
                 dropped.add(id(one))
                 key = one.rule, one.question, one.steps[0].path, one.steps[0].line
+                same[key].append(one)
                 known = asked.setdefault(key, one)
                 if len(one.steps) < len(known.steps):
                     asked[key] = one
-        dropped -= {id(one) for one in asked.values()}
-        return [one for one in results if id(one) not in dropped]
+        kept = {id(one): naming(one, same[key]) for key, one in asked.items()}
+        dropped -= kept.keys()
+        return [kept.get(id(one), one) for one in results if id(one) not in dropped]
 
     def sure(self, entry):
         """What was not worked on to the end is a question."""
@@ -609,18 +629,7 @@ class Flow:
                 (same[key] if one.subject else kept).append(one)
         for entries in same.values():
             first = min(entries, key=lambda e: (len(e.steps), e.path, e.line, e.column))
-            others = {(e.path, e.line) for e in entries} - {(first.path, first.line)}
-            note = "The same value gets into such a call at "
-            if first.question in (UNPROVEN, CHANGED, ADMIN):
-                note = "The same question stands at "
-            more = len(others)
-            note += "one other place" if more == 1 else f"{more} other places"
-            # The note also goes to coding assistants, so an unusual name is only counted.
-            named = [f"{name}:{n}" for p, n in sorted(others) if (name := shown(p))]
-            if named := named[:MAX_NAMED]:
-                note += f": {', '.join(named)}"
-                note += f" and {more - len(named)} more" if more > len(named) else ""
-            kept.append(replace(first, note=f"{note}.") if more else first)
+            kept.append(naming(first, entries))
         return [*kept, *late_ones(late)]
 
     @staticmethod

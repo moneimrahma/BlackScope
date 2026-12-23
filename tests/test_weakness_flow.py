@@ -300,6 +300,23 @@ class Unsure(unittest.TestCase):
         )
         self.assertEqual(note.count('"app.py":'), 50)
 
+    def test_one_question_for_each_input_in_go(self):
+        head = 'package main\n\nimport "net/http"\n\n'
+        head += "func show(w http.ResponseWriter, r *http.Request) {\n"
+        text = '\tu := r.URL.Query().Get("u")\n\thttp.Get(u)\n\thttp.Get(u + "/a")\n'
+        text += (
+            '\thttp.Get(u + "/b")\n}\n\nfunc main() {\n\thttp.HandleFunc("/", show)\n'
+        )
+        text += '\thttp.ListenAndServe(":80", nil)\n}\n'
+        files = {"go.mod": "module app\n\ngo 1.23\n", "main.go": head + text}
+        (entry,) = [e for e in found(files) if e["class"] == "ssrf"]
+        self.assertEqual((entry["line"], entry["certainty"]), (7, "check"))
+        self.assertEqual(
+            entry["note"],
+            "The same value gets into such a call at 2 other places: "
+            '"main.go":8, "main.go":9.',
+        )
+
     def test_an_unusual_name_is_only_counted(self):
         """The note is copied into the text for a coding assistant."""
         text = "from lists import address_ok\n@app.route('/x')\ndef x():\n    u = request.args['u']\n"
