@@ -118,7 +118,7 @@ about larger models.
 
 ## The rehearsal
 
-`blackscope rehearse` reviews a small fictional application, Paper Workshop, before and after its settings are
+`blackscope rehearse` works only on Linux with x86-64. It reviews a small fictional application, Paper Workshop, before and after its settings are
 corrected. It makes a one-day permission, starts the application, sends it one real TLS request, writes the report
 and does the same again. Five settings change from missing to present. **These are not five vulnerabilities**, and
 no gap in the second report does not prove security. Four more could only be read the second time and are not

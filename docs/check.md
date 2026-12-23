@@ -116,7 +116,8 @@ To copy the text instead of printing it:
 | --- | --- |
 | Linux with Wayland | `blackscope paste \| wl-copy` |
 | Linux with X11 | `blackscope paste \| xclip -selection clipboard` |
-| Windows with WSL | `blackscope paste \| clip.exe` |
+| macOS | `blackscope paste \| pbcopy` |
+| Windows with WSL, which was not tested | `blackscope paste \| clip.exe` |
 
 BlackScope does not start an assistant, sends nothing and changes nothing. The text holds names
 of files and lines of your project, but no secret and no line of your code. Decide whether your

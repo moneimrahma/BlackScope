@@ -6,7 +6,7 @@ HTTPS, browser headers and cookies. There are two ways to record them, each with
 - [Offline](#offline-with-your-own-answers): you write down what you know. No network.
 - [One HTTPS request](#one-https-request): BlackScope reads one public page of the owner, once.
 
-To see the result first, run `blackscope rehearse`. It reviews [a fictional
+On Linux with x86-64 you can see the result first: run `blackscope rehearse`. It reviews [a fictional
 application](architecture.md#the-rehearsal) twice, before and after a fix, without a network.
 `blackscope status` shows where each record stands and the next step.
 
@@ -73,8 +73,8 @@ folder are refused. `blackscope init --demo` starts a record that needs no files
 
 ## One HTTPS request
 
-Use this only with explicit written permission of the owner for **one** normal GET without a sign-in to
-one exact public address. Never use the offline sample permission for it. Never try it on real targets
+This works only on Linux with x86-64. Use it only with explicit written permission of the owner for **one** normal
+GET without a sign-in to one exact public address. Never use the offline sample permission for it. Never try it on real targets
 during development.
 
 Use the same permission file with these changes:

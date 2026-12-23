@@ -3,6 +3,9 @@
 You will install BlackScope, run one demonstration and read three reports. Everything is
 fictional. It needs no account, key or server.
 
+**The demonstration works only on Linux with x86-64.** On Linux with ARM or on a Mac, install BlackScope and run
+`blackscope check examples/code_check --confirm-permission` instead. [Check](check.md#read-the-result) explains what you see.
+
 ## 1. Install
 
 Follow [the steps in the README](../README.md#try-it), up to `blackscope doctor`. If you see
