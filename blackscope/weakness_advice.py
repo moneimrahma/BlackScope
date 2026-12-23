@@ -949,10 +949,10 @@ ADVICE = {
         "Read the advisory and check whether your app uses the part it describes. If it does, do this before other updates.",
         (
             "A new main version can change how the package works. Read its notes and make that a step of its own.",
-            "Packages that belong together, such as Flask and Werkzeug, move in one step. If the installer says that the versions do not fit together, raise the other package it names as well.",
+            "Packages that belong together, such as Flask and Werkzeug or hono and @hono/node-server, move in one step, even if the installer does not complain. The note at a place names them. If the installer says that the versions do not fit together, raise the other package it names as well.",
             "Commit the lock file, and let the server install exactly from it.",
         ),
-        "Install from the lock file, run the tests and go once through the main features. Then scan again.",
+        "Install from the lock file and start the app itself, because the tests can pass while it does not start. Run the tests and go once through the main features. Only then go on, and scan again.",
         (
             "Do not update everything at once. If something breaks, nobody knows why.",
             "Do not force a version that a parent package does not allow without testing that part.",
