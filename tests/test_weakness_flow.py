@@ -258,6 +258,24 @@ class Unsure(unittest.TestCase):
             f"The same question stands at 8 other places: {', '.join(places)} and 3 more.",
         )
 
+    def test_one_question_for_all_that_the_time_ended_for(self):
+        """The first turn found them, and the second one did not get to the checks."""
+        late = lambda flow: flow.limit * (flow.limit == weakness_flow.SECONDS) * 2  # noqa: E731
+        text = "@app.route('/x')\ndef x():\n" + "    requests.get(request.args['u'])\n" * 50
+        text += "    os.system('ls ' + request.args['u'])\n"
+        with mock.patch.object(weakness_flow.Flow, "elapsed", late):
+            entries = found({"app.py": FLASK + text})
+        asked = {e["class"]: e for e in entries}
+        self.assertEqual((len(entries), len(asked)), (2, 2))
+        self.assertEqual(
+            {(e["certainty"], e["question"]) for e in entries},
+            {("check", weakness_flow.NO_TIME)},
+        )
+        self.assertIsNone(asked["command-injection"]["note"])
+        note, line = asked["ssrf"]["note"], asked["ssrf"]["line"]
+        self.assertIn("at 49 other places: ", note)
+        self.assertTrue(note.endswith(f'"app.py":{line + 40} and 9 more.'), note)
+
     def test_an_unusual_name_is_only_counted(self):
         """The note is copied into the text for a coding assistant."""
         text = "from lists import address_ok\n@app.route('/x')\ndef x():\n    u = request.args['u']\n"
