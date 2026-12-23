@@ -11,6 +11,7 @@ import sys
 from collections import Counter, defaultdict
 from functools import cache
 from hashlib import sha256
+from itertools import islice
 from pathlib import Path
 
 from . import crypto_store, dependency_check, workflow
@@ -45,6 +46,7 @@ WORDS = re.compile(
 )
 ALIKE = 0.5
 MOST_PAIRS = 20_000
+MOST_ALIKE = 20  # Files with the same name that are tried for one that is gone.
 
 VERSION = "BlackScope or its Python was another version, which can see more or less"
 REACHED = "Not every file was reached"
@@ -242,20 +244,10 @@ def _why(path, reason):
     }
 
 
-def doubt(item, paths, there, other, *, older=True):
-    """Why a result that one check has and this one has not says nothing, or None.
-
-    there: the Side without the result. other: what is Seen by the one that has it.
-    paths: where the result and its way are, as this Side names these files. older:
-    whether older advisories are a reason, and not only missing ones.
-    """
+def _whole(item, there, other):
+    """What speaks against every comparison, wherever the code of a result is."""
     if there.rules is None or there.rules != other.rules:
         return {"path": None, "text": VERSION}
-    for path in paths:
-        if found := there.reason(path):
-            return _why(*found)
-    if there.cut and any(path not in there.files for path in paths):
-        return {"path": None, "text": REACHED}
     summary, rule = there.report["summary"], item.get("class")
     if rule:
         failed = {*summary["failed"]}
@@ -263,6 +255,24 @@ def doubt(item, paths, there, other, *, older=True):
             return {"path": None, "text": FAILED}
         if summary["not_kept"]:
             return {"path": None, "text": LIMIT}
+    return None
+
+
+def doubt(item, paths, there, other, *, older=True):
+    """Why a result that one check has and this one has not says nothing, or None.
+
+    there: the Side without the result. other: what is Seen by the one that has it.
+    paths: where the result and its way are, as this Side names these files. older:
+    whether older advisories are a reason, and not only missing ones.
+    """
+    if why := _whole(item, there, other):
+        return why
+    for path in paths:
+        if found := there.reason(path):
+            return _why(*found)
+    if there.cut and any(path not in there.files for path in paths):
+        return {"path": None, "text": REACHED}
+    rule = item.get("class")
     if rule == PACKAGE:
         return _package_doubt(paths[0], there, other, older)
     if not rule and paths[0] in there.alone:
@@ -301,6 +311,21 @@ def _indexes(path):
     return dependency_check.indexes([path])
 
 
+def _end(path, parts):
+    return path.split("/")[-parts:]
+
+
+def _likely(gone, fresh):
+    """Pairs of files whose paths end alike, those with the same folder first."""
+    for parts in (2, 1):
+        ends = defaultdict(list)
+        for new in fresh:
+            ends[*_end(new, parts)].append(new)
+        for old in gone:
+            for new in ends[*_end(old, parts)][:MOST_ALIKE]:
+                yield old, new
+
+
 class _Files:
     """Which file of the last check is which one now, and which line is which."""
 
@@ -319,15 +344,15 @@ class _Files:
         ]
         if not gone or not fresh:
             return {}
-        by_name = lambda one, two: one.rpartition("/")[2] == two.rpartition("/")[2]  # noqa: E731
-        pairs = [(old, new) for old in gone for new in fresh if by_name(old, new)]
         if len(gone) * len(fresh) <= MOST_PAIRS:
             pairs = [(old, new) for old in gone for new in fresh]
-        olds = {p: counted(self.before.files[p]) for p, _ in pairs[:MOST_PAIRS]}
-        news = {p: counted(self.now.files[p]) for _, p in pairs[:MOST_PAIRS]}
+        else:
+            pairs = [*islice(_likely(gone, fresh), MOST_PAIRS)]
+        olds = {p: counted(self.before.files[p]) for p in {old for old, _ in pairs}}
+        news = {p: counted(self.now.files[p]) for p in {new for _, new in pairs}}
         rated = []
-        for old, new in pairs[:MOST_PAIRS]:
-            part, same = alike(olds[old], news[new]), by_name(old, new)
+        for old, new in pairs:
+            part, same = alike(olds[old], news[new]), _end(old, 1) == _end(new, 1)
             if part >= ALIKE and (same or (olds[old] & news[new]).total() > 3):
                 rated.append((-part, not same, old, new))
         result, taken = {}, set()
@@ -608,9 +633,11 @@ def _unseen(item, files, now, other):
             return {"path": name, "text": MOVED}
     if now.cut:
         return {"path": None, "text": REACHED}
+    # Its code can be in another file now, where only a whole scan would see it.
+    if why := _whole(item, now, other):
+        return why
     if kind(item)[0] == PACKAGE:
         return _package_doubt(path, now, other, True)
-    # Without its file nothing can be there, whatever this version looks for.
     return _elsewhere(item, now, other)
 
 
@@ -621,6 +648,10 @@ def _remarks(files, before, now):
     if lost:
         have = "is" if len(lost) == 1 else "are"
         yield f"{many(len(lost), 'file')} that the last check read {have} no longer there."
+        # Installing packages makes such a folder, so it is no reason to doubt a result.
+        for path, reason in sorted(now.unread.items()):
+            if reason == "dependency-folder" and path not in before.unread | now.copied:
+                yield f"{path} was not there last time and is not read. If your own code was moved into it, this scan cannot see it."
     more = sum(max(0, n - before.copied.get(p, 0)) for p, n in now.copied.items())
     if more:
         have = "is" if more == 1 else "are"
