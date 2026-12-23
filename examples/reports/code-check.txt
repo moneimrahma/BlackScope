@@ -1,16 +1,51 @@
 00000000000000000000000000000001  code check of code_check
-Examined 6 of 7 files of code and settings, and 1 only in part. 1 other file was not read, for example packages or pictures.
-No problem was found that the code itself shows.
-BlackScope finds only a part of all weaknesses. It can miss, for example, a record
-that is not tied to its owner, in Supabase queries or in FastAPI with SQLAlchemy.
-Check yourself who may read and change each record.
+Examined 3 of 4 files of code and settings, and 1 only in part. 1 other file was not read, for example packages or pictures.
+Found 2 probable weaknesses, please check them: 2 high.
+Found 1 problem to fix: 1 medium.
+1 more point needs an answer from a person. The most serious is high.
 Not all code and settings were read, so there may be more.
 
+Probably a weakness, please check:
+  1. HIGH    Keep input out of the text of SQL commands
+     Where:  src/shop.ts:14
+     From input to danger:
+       src/shop.ts:14  Input: part of the address of the request
+       src/shop.ts:14  Input becomes part of the text of an SQL command
+     Risk:   A stranger could read the data of all customers, change or delete it, or
+             sign in as somebody else.
+     Check:  The input seems to reach this call without a check. Does something stop it
+             that the scan did not see?
+     Fix:    Write the command as fixed text with placeholders, and give the values to
+             the database library separately. Placeholders stand for values only.
+  2. HIGH    Keep file names from input inside one folder
+     Where:  src/shop.ts:21
+     From input to danger:
+       src/shop.ts:21  Input: part of the address of the request
+       src/shop.ts:21  Input chooses the path of a file
+     Risk:   A stranger could read settings and secrets of the server, or overwrite
+             files of the app.
+     Check:  The input seems to reach this call without a check. Does something stop it
+             that the scan did not see?
+     Fix:    Give files your own names, such as a random ID kept in the database.
+
+Fix, the most serious first:
+  1. MEDIUM  Switch the check of certificates on again
+     Where:  src/shop.ts:9
+     Seen:   The check of the server certificate is switched off
+     Risk:   Somebody in the network between could pretend to be the other side, read
+             passwords and data and change the answers.
+     Fix:    Take out only the one value that switches the check off, and keep the
+             setting around it that switches the encryption on, such as ssl or tls.
+
+Only a person can answer these:
+  1. HIGH: Is this meant to work for people who are not signed in?
+     src/shop.ts:33
+
 Cryptography:
-  8 quantum-vulnerable, 3 outdated. Also 1 with a post-quantum name.
+  1 quantum-vulnerable, 1 outdated.
   Start with: Turn off TLS versions below 1.2
-    src/server.ts:10
-  And 7 more steps, in the report.
+    deploy/nginx.conf:4
+  And 1 more step, in the report.
 
 Not read, or not judged:
   Packages not checked for known weaknesses in 1 file: nothing says which exact versions are used

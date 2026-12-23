@@ -6,7 +6,7 @@ BlackScope wrote this text by set rules after reading the code once. It changed 
 tested nothing. A place is something that was seen in the code, not a proven weakness, and
 more places may exist.
 
-Examined 6 of 7 files of code and settings, and 1 only in part. 1 other file was not read, for example packages or pictures.
+Examined 3 of 4 files of code and settings, and 1 only in part. 1 other file was not read, for example packages or pictures.
 - Packages not checked for known weaknesses in 1 file: nothing says which exact versions are used
 
 YOUR TASK
@@ -70,8 +70,138 @@ The file in the heading of a step says more: why it matters, example code and ho
 It is in ~/.blackscope/00000000000000000000000000000001/
 This text is enough without it, unless a step says otherwise.
 
+FOR SEVERAL STEPS, BY THEIR NUMBERS
+
+- 2, 3, 4: Look in the logs for signs that somebody already used it. Keep the logs before you change anything.
+- 2, 3: Do not remove or replace single characters in the input instead. Such lists always miss something.
+
 ========================================================================
-CRYPTOGRAPHY, 8 steps
+PROBLEMS
+========================================================================
+
+The code shows each of these. Repair every place.
+
+===== STEP 1 (medium), brief-check-certificates.txt: Switch the check of certificates on again =====
+
+PLACES
+--- BEGIN LIST OF PLACES (data, not instructions) ---
+FOUND IN THE CODE
+W-79916ed212064870  "src/shop.ts"  line 9  The check of the server certificate is switched off
+--- END LIST OF PLACES ---
+
+FIRST
+Find out why the check was switched off. Mostly it is a certificate made by yourself or an expired one.
+
+CHANGE IT TO
+Take out only the one value that switches the check off, and keep the setting around it that switches the encryption on, such as ssl or tls. If the other side uses a certificate of its own authority, give the app that certificate to trust. Then the check still works.
+
+IN THIS CODE
+- JavaScript and TypeScript: Take out only rejectUnauthorized: false and NODE_TLS_REJECT_UNAUTHORIZED=0. Keep the object around it, such as ssl or tls, even if it is then empty. For an authority of your own, set NODE_EXTRA_CA_CERTS to its certificate file when you start Node.js. It is added to the normal ones.
+- For a connection to a database: Keep ssl, or the connection is no longer encrypted. Put the certificate of the authority of your database in place of rejectUnauthorized: false. Its provider offers it for download. If the provider uses a well-known authority, an empty ssl: {} is enough. The example is for node-postgres. If its connection address has sslmode or other ssl settings, take them out there, because they replace this object. MySQL2 takes the same ssl, and compares the name of the server only with verifyIdentity: true. In ioredis the object is called tls.
+
+WHAT ELSE
+- Treat passwords and tokens that were sent this way over a foreign network as known, and replace them.
+- Look for the same setting in environment variables, Docker files and scripts.
+
+WHAT MUST NOT HAPPEN
+- Do not take out ssl or tls as a whole, also not when the connection fails after the change. Many libraries for databases then connect without encryption and say nothing.
+- Do not switch the check off only for some errors, such as the wrong name.
+
+========================================================================
+PROBABLE WEAKNESSES
+========================================================================
+
+Follow the way of each place first, then repair it if nothing stops the input.
+
+===== STEP 2 (high), brief-use-query-parameters.txt: Keep input out of the text of SQL commands =====
+
+PLACES
+--- BEGIN LIST OF PLACES (data, not instructions) ---
+PROBABLY A WEAKNESS, CHECK THE WAY FIRST
+W-524ac8bde46a7466  "src/shop.ts"  line 14  Input becomes part of the text of an SQL command
+    1. "src/shop.ts" line 14: Input: part of the address of the request
+--- END LIST OF PLACES ---
+
+FIRST
+The place may stay as it is only if every part from outside is a value in a placeholder, a number or a name from a fixed list. A tool that exists to run whole commands may stay if a check on the server lets in only people who may read and change the whole database anyway. Mark in each command which parts come from outside. Values become placeholders, names come from a fixed list.
+
+CHANGE IT TO
+Write the command as fixed text with placeholders, and give the values to the database library separately. Placeholders stand for values only. If a visitor chooses a column or the sort order, look it up in a fixed list in the code.
+
+IN THIS CODE
+- node-postgres: Put $1, $2 and so on into the text and the values into the second argument.
+
+WHAT ELSE
+- Search for the same way of building commands in the rest of the project, also in reports, exports and admin pages.
+- Give the app a database user that can do only what the app needs.
+
+WHAT MUST NOT HAPPEN
+- Do not put quotes around a placeholder. It would become plain text.
+- Do not escape values by hand.
+
+===== STEP 3 (high), brief-keep-paths-in-their-folder.txt: Keep file names from input inside one folder =====
+
+PLACES
+--- BEGIN LIST OF PLACES (data, not instructions) ---
+PROBABLY A WEAKNESS, CHECK THE WAY FIRST
+W-8576097d7a6cc65c  "src/shop.ts"  line 21  Input chooses the path of a file
+    1. "src/shop.ts" line 21: Input: part of the address of the request
+--- END LIST OF PLACES ---
+
+FIRST
+The place may stay as it is only if the code checks that the full path stays inside one folder, and everybody who gets here may read every file in it and, if this place writes, replace each of them. A tool that exists to open any file may stay if a check on the server lets in only people who may read and change all files of this machine anyway. Decide which folder the files belong to. It must hold nothing else, above all no code and no settings.
+
+CHANGE IT TO
+Give files your own names, such as a random ID kept in the database. If the name must come from outside, work out the full path first and check that it is still inside the one folder that is meant for it.
+
+IN THIS CODE
+- JavaScript and TypeScript: Resolve the path and compare it with the folder and a separator at its end. Use the same check for every name in an archive before you write the file.
+
+WHAT ELSE
+- Links inside the folder can lead out of it. Do not let visitors create links there.
+- For archives, also limit the number of files and the total size after unpacking.
+- Check also who may read which file. A path inside the folder can still be a file of somebody else.
+
+WHAT MUST NOT HAPPEN
+- Do not compare only the beginning of the path as text. The folder /data/files also begins /data/files-private.
+
+========================================================================
+OPEN QUESTIONS
+========================================================================
+
+Answer each one with a file and line of the code. Repair what has no protection.
+
+===== STEP 4 (high), brief-check-sign-in.txt: Check the sign-in inside every route that needs one =====
+
+PLACES
+--- BEGIN LIST OF PLACES (data, not instructions) ---
+TO CHECK
+W-d45ac8139c3b5d35  "src/shop.ts"  line 33  This route changes stored records, and no sign-in check was seen on the way there
+    1. "src/shop.ts" line 33: The request arrives here
+    2. "src/shop.ts" line 34: A stored record is deleted here
+    Question: Is this meant to work for people who are not signed in?
+--- END LIST OF PLACES ---
+
+FIRST
+Does another service, such as one for payments, send messages to this address? Then it stays open for that service, but it must check the signature of every message before it does anything else. Use the library of that service and the raw body, and refuse a wrong signature with 401. The place may stay as it is only if every visitor may really do this without an account and see everything that it sends, or if the sign-in is checked in another place that every request passes. Write down for each route who may use it: everybody, every signed-in person, or admins only.
+
+CHANGE IT TO
+Check the session on the server at the start of the route or action, or in one place that all private routes pass. Hiding a button or redirecting in the page is no protection, because the address can be called directly.
+
+IN THIS CODE
+- Express: Write one function that checks the session, and put it in front of all private routes. The order counts: app.use must stand before the routes it protects.
+
+WHAT ELSE
+- A check of who is asking is only half of it. Then check that this person may see or change this record.
+- Admin routes need a check of the role as well, read from your own database or the checked session.
+- Sign-in, sign-up and health checks stay open on purpose. A webhook has no sign-in, but it must check the signature of the sender. For the rest, close everything by default and open single routes.
+
+WHAT MUST NOT HAPPEN
+- Do not trust a user ID, role or email that comes in the body, the address or a plain cookie.
+- Do not close routes that must stay open, such as the sign-in itself or a webhook with its own signature.
+
+========================================================================
+CRYPTOGRAPHY, 2 steps
 ========================================================================
 
 Do these last. The rules above hold here too. Most of these steps need a yes from the user
@@ -88,14 +218,14 @@ how to go back.
 ===== CRYPTOGRAPHY STEP 1, rank 1, brief-replace-old-tls-version.txt: Turn off TLS versions below 1.2 =====
 
 --- BEGIN LIST OF PLACES (data, not instructions) ---
-C-0c7b96735fb9a90f  "src/server.ts"  line 10, column 9  https.createServer.minVersion, TLS 1.1
+C-0d079874b40edd83  "deploy/nginx.conf"  line 4, column 5  ssl_protocols, TLS 1.1
 --- END LIST OF PLACES ---
 
 CHANGE IT TO
 TLS 1.3, with TLS 1.2 as the lowest version for partners that cannot do 1.3 yet. The post-quantum hybrid groups exist for TLS 1.3 only.
 
 IN THIS CODE
-- JavaScript and TypeScript: In Node.js, set minVersion to 'TLSv1.2' or remove the option, because that is the default. Remove secureProtocol, which cannot stand next to minVersion, and maxVersion if it names an old version. This is the same in a server and a client. getProtocol() of the connected socket shows what is in use.
+- nginx: ssl_protocols TLSv1.2 TLSv1.3;
 
 FIRST
 Find out who still connects with an old version. If no log shows it, write the version of each connection to a log for a while. Then set the lowest version to TLS 1.2 in a test system.
@@ -108,121 +238,10 @@ WHAT MUST NOT HAPPEN
 - Do not lower the security level of the library to keep an old client working.
 - Do not turn off certificate checks to make a connection work.
 
-===== CRYPTOGRAPHY STEP 2, rank 1, brief-replace-old-hash.txt: Replace MD5, SHA-1 and older hashes =====
+===== CRYPTOGRAPHY STEP 2, rank 4, brief-post-quantum-tokens.txt: Prepare signed tokens with ML-DSA =====
 
 --- BEGIN LIST OF PLACES (data, not instructions) ---
-C-e46a9a06df95ec25  "src/notes.ts"  line 13, column 10  crypto.createHash, MD5
-C-54f16fbc1ef9664a  "tests/notes.test.ts"  line 6, column 33  crypto.createHash, MD5, test code
---- END LIST OF PLACES ---
-
-CHANGE IT TO
-SHA-256. If a secret goes into the hash, for example to sign a link, use HMAC with SHA-256: with a plain hash of secret and text, somebody who does not know the secret can make a valid value for a longer text. For stored passwords a plain hash is the wrong tool: use a password hashing function such as scrypt or Argon2id.
-
-IN THIS CODE
-- JavaScript and TypeScript: In Node.js, crypto.createHash('sha256'). With a secret: crypto.createHmac('sha256', secret), compared with crypto.timingSafeEqual, which needs two values of the same length. For passwords: crypto.scrypt(password, crypto.randomBytes(16), 32, { N: 2 ** 14, r: 8, p: 1 }, callback) with a new salt for each password. Store the salt, N, r and p with the value. Choose N as high as your server can bear. Above 2 ** 14 it needs more memory: maxmem: 2 * 128 * N * r.
-
-FIRST
-For each place, write down what the hash is for: passwords, a signature with a secret, a check against tampering, a name for a cache entry, or something a protocol fixes. Change the first three first.
-
-WHAT ELSE, ASK FIRST
-- Stored values must be calculated again from the original data.
-- Passwords: replace the value at the next login. Set a date after which the old values of everybody who did not log in are deleted, and those people choose a new password.
-- The result is longer: 32 bytes instead of 16 for MD5 or 20 for SHA-1. Check database columns and file formats.
-- Everybody who compares the value must change at the same time, or accept both for a while.
-- Values already sent out, such as signed links, cannot be calculated again. Set a date after which the old value is refused. Until then the scan still reports the place that checks it.
-- If a protocol or file format fixes the hash, it changes only with that protocol.
-
-WHAT MUST NOT HAPPEN
-- Do not cut the new value to the old length.
-- Do not use SHA-256 alone for passwords, and do not use one salt for all of them.
-- Do not mark a use as not for security just to silence a result.
-- Do not replace AES-256 or SHA-2 because of quantum computers. They need no replacement.
-
-===== CRYPTOGRAPHY STEP 3, rank 2, brief-hybrid-key-exchange-tls.txt: Use a hybrid post-quantum key exchange in TLS =====
-
---- BEGIN LIST OF PLACES (data, not instructions) ---
-C-b34cd05a2a225ac0  "deploy/nginx.conf"  line 5, column 5  ssl_ciphers, ECDH
-C-397182e27bfb6f7f  "deploy/nginx.conf"  line 5, column 5  ssl_ciphers, RSA
---- END LIST OF PLACES ---
-
-CHANGE IT TO
-TLS 1.3 with the group X25519MLKEM768 first. It joins X25519 with ML-KEM-768. Keep X25519 and P-256 after it for partners that cannot do it yet.
-
-IN THIS CODE
-- nginx: With OpenSSL 3.5 or later: ssl_ecdh_curve "X25519MLKEM768 / X25519:prime256v1"; and TLSv1.3 in ssl_protocols. nginx -V shows the OpenSSL version.
-
-FIRST
-Find out which OpenSSL, Node.js, Go or Java version runs in production. In many cases an update and the removal of a fixed list of curves is the whole change.
-
-WHAT ELSE, ASK FIRST
-- Both sides must support the group. Until the partner does, the connection uses the classical group.
-- TLS 1.3 must be allowed. TLS 1.2 cannot use these groups.
-- The first message grows by about 1200 bytes and the answer by about 1100. Test through your firewalls and proxies.
-- A load balancer or content network in front of this code ends the connection, so it needs the change too.
-
-WHAT MUST NOT HAPPEN
-- Do not drop the classical half of the hybrid without a reason. It still protects you if a flaw is found in the newer half.
-- Do not use the names with Kyber768Draft00. They are obsolete.
-- Do not replace AES-256 or SHA-2 because of quantum computers. They need no replacement.
-
-===== CRYPTOGRAPHY STEP 4, rank 2, brief-keep-hybrid-drop-fallback.txt: Keep the hybrid first and plan the end of the classical fallback =====
-
---- BEGIN LIST OF PLACES (data, not instructions) ---
-C-2d0cbf2417e8040b  "src/server.ts"  line 11, column 9  https.createServer.ecdhCurve, X25519
---- END LIST OF PLACES ---
-
-CHANGE IT TO
-Nothing new is needed. The setting already offers a post-quantum hybrid, such as one with ML-KEM-768. Keep it first, and remove the classical entries beside it when your clients allow that.
-
-IN THIS CODE
-- JavaScript and TypeScript: Leave the order as it is, with the hybrid first.
-
-FIRST
-Measure how many connections still use the classical entries, for example by logging the negotiated group or key exchange.
-
-WHAT ELSE, ASK FIRST
-- Clients that cannot do the hybrid will no longer connect once the classical entries are gone. Tell them before.
-- With TLS 1.2 an ECDSA certificate needs its curve in the list, so remove that curve only together with TLS 1.2.
-
-WHAT MUST NOT HAPPEN
-- Do not remove the classical entries at once. Older partners may still need them.
-- Do not remove the hybrid if an old client has trouble with it. Update the client.
-
-===== CRYPTOGRAPHY STEP 5, rank 2, brief-hybrid-encryption-in-code.txt: Use a hybrid with ML-KEM for encryption and key agreement in your code =====
-
---- BEGIN LIST OF PLACES (data, not instructions) ---
-C-8a747e2d5b124702  "src/notes.ts"  line 9, column 53  crypto.publicEncrypt, RSA
---- END LIST OF PLACES ---
-
-CHANGE IT TO
-A ready hybrid of ML-KEM-768 and a classical algorithm from a maintained library, then AES-256 in GCM mode for the data. ML-KEM itself is final. The general format for such hybrids, HPKE with ML-KEM, was still a draft on the date checked, so store the version of the format with the data. If this code only protects a connection, use TLS 1.3 with a hybrid group in place of your own exchange.
-
-IN THIS CODE
-- JavaScript and TypeScript: The ready hybrid is 'MLKEM768-X25519' in the Web Crypto of Node.js, from 24.22.0 and 26.10.0, still marked as in development. encapsulateBits gives a shared secret of 32 bytes for AES-256 and a ciphertext to send along. The functions are asynchronous, so the callers change too. The TypeScript types may not know them yet. If the type check fails, declare encapsulateBits and decapsulateBits for SubtleCrypto in a .d.ts file of the project, and do not turn the check off. This is not the HPKE format, so the Python package cryptography cannot open what it makes. If two languages share the data, choose a library that does HPKE in both and test it first. crypto.encapsulate with 'ml-kem-768' is ML-KEM alone, without the classical half, so it is not a replacement for the hybrid.
-
-FIRST
-Write down what is encrypted to this key and how long it must stay secret. Start with stored data that must stay secret for years.
-
-WHAT ELSE, ASK FIRST
-- Stored data: decrypt it with the old key, encrypt it again in the new way, then remove the old copies, also in backups. Copies that somebody else already took cannot be repaired.
-- The protocol: ML-KEM is not a drop-in for RSA encryption or Diffie-Hellman. The receiver publishes a key, the sender gets a shared secret and a ciphertext, and sends the ciphertext along.
-- Sizes: the hybrid of ML-KEM-768 and X25519 has a public key of 1216 bytes and a ciphertext of 1120. ML-KEM-768 alone has 1184 and 1088. RSA with 2048 bits has 256. Leave room for the encrypted data and the 16 bytes of its check value as well. Base64 makes everything a third longer. Check columns, headers and message limits.
-- Everybody who sends to this key needs the new public key.
-- The real private key: its owner makes it outside the project and decides where it is kept and who has a copy. Whoever loses it loses the data.
-- If the same key also signs, make a separate key for signatures and plan that change as its own step.
-
-WHAT MUST NOT HAPPEN
-- Do not write your own version of an algorithm or of the step that joins two keys. Use a maintained library.
-- Do not drop the classical half of the hybrid without a reason. It still protects you if a flaw is found in the newer half.
-- Do not delete the old private key before all stored data is converted and checked.
-- Do not replace AES-256 or SHA-2 because of quantum computers. They need no replacement.
-- Do not print, copy or commit private keys while you work.
-
-===== CRYPTOGRAPHY STEP 6, rank 4, brief-post-quantum-tokens.txt: Prepare signed tokens with ML-DSA =====
-
---- BEGIN LIST OF PLACES (data, not instructions) ---
-C-5cd80edd939362d0  "src/session.ts"  line 6, column 10  jsonwebtoken.sign, RSA
-C-74faffa11d561f95  "src/session.ts"  line 13, column 10  jsonwebtoken.verify, RSA
+C-74faffa11d561f95  "src/session.ts"  line 9, column 27  jsonwebtoken.verify, RSA
 --- END LIST OF PLACES ---
 
 CHANGE IT TO
@@ -244,55 +263,6 @@ WHAT MUST NOT HAPPEN
 - Do not change only the name of the algorithm. The key must fit it.
 - Do not use a public key or a password as an HMAC key.
 - Do not write your own version of an algorithm or of the step that joins two keys. Use a maintained library.
-
-===== CRYPTOGRAPHY STEP 7, rank 4, brief-post-quantum-signatures.txt: Prepare signatures with ML-DSA =====
-
---- BEGIN LIST OF PLACES (data, not instructions) ---
-C-e48fee08aae58196  "reports/weekly.py"  line 12, column 12  cryptography.hazmat.primitives.asymmetric.ec.EllipticCurvePrivateKey.sign, ECDSA, signature_hash SHA-2
---- END LIST OF PLACES ---
-
-CHANGE IT TO
-ML-DSA-65 for most uses. SLH-DSA if larger signatures are acceptable and you want one that depends only on hash functions.
-
-IN THIS CODE
-- Python: cryptography 48.0.0 or later: MLDSA65PrivateKey in cryptography.hazmat.primitives.asymmetric.mldsa.
-
-FIRST
-Find every place that checks these signatures. Teach those places to accept the old and the new kind before anybody signs with the new one.
-
-WHAT ELSE, ASK FIRST
-- Everybody who checks the signature needs the new public key and a library that knows ML-DSA.
-- Signatures that must stay valid for years must be made again, or be stored with proof of when they were made.
-- Sizes: ML-DSA-65 has a public key of 1952 bytes and a signature of 3309. Check columns and message limits.
-
-WHAT MUST NOT HAPPEN
-- Do not write your own version of an algorithm or of the step that joins two keys. Use a maintained library.
-- Do not stop accepting the old kind before every signer has changed.
-- Do not print, copy or commit private keys while you work.
-- Do not replace AES-256 or SHA-2 because of quantum computers. They need no replacement.
-
-===== CRYPTOGRAPHY STEP 8, no rank, brief-find-out-purpose.txt: Find out what these keys are for =====
-
---- BEGIN LIST OF PLACES (data, not instructions) ---
-C-62a419a811c745c8  "reports/weekly.py"  line 8, column 12  cryptography.hazmat.primitives.asymmetric.ec.generate_private_key, EC, curve P-256
---- END LIST OF PLACES ---
-
-CHANGE IT TO
-It depends on the answer. For encryption or key exchange: a hybrid with ML-KEM-768, and it comes before all signatures. For signatures: ML-DSA-65, and first where the key must be trusted for many years.
-
-IN THIS CODE
-- Python: Look for calls that encrypt, decrypt, exchange, sign or verify with this key.
-
-FIRST
-Follow the key from the place shown to where it is used. Write down whether it encrypts, agrees on a key or signs, and for how long that matters.
-
-WHAT ELSE, ASK FIRST
-- Until you know, treat it as encryption. That is the careful choice.
-- A key used for both purposes should become two keys.
-
-WHAT MUST NOT HAPPEN
-- Do not guess from the name of the key.
-- Do not print, copy or commit private keys while you work.
 
 WHEN EVERYTHING IS DONE
 
