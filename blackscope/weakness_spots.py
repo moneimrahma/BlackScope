@@ -111,7 +111,10 @@ UNCHECKED = {
         r"\s(?:-[a-jl-zA-Z]*k[a-zA-Z]*|--insecure|--proxy-insecure)(?=\s|\Z)"
     ),
     "wget": re.compile(r"\s--no-check-certificate(?=\s|\Z)"),
-    "pip": re.compile(r"\s--trusted-host(?=[\s=]|\Z)"),
+    # pip never asks pypi.python.org, an old name that many still write down.
+    "pip": re.compile(
+        r"\s--trusted-host(?![\s=]+pypi\.python\.org(?:\s|\Z))(?=[\s=]|\Z)"
+    ),
     "npm": re.compile(r"strict-ssl[\s=]+[\"']?false"),
     "git": re.compile(r"(?i)http\.sslverify[\s=]+[\"']?(?:false|0)"),
 }
