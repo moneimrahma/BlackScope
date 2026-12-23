@@ -611,10 +611,12 @@ class Secrets(Case):
 
     def test_variables_that_the_build_puts_into_the_browser(self):
         self.one(
-            "createClient(u, process.env.NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY);",
+            "'use client';\ncreateClient(u, process.env.NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY);",
             "secret.public-variable",
         )
-        self.one("ask(import.meta.env.VITE_OPENAI_API_KEY);", "secret.public-variable")
+        ask = "ask(import.meta.env.VITE_OPENAI_API_KEY);"
+        self.one(ask, "secret.public-variable", path="src/Chat.tsx")
+        self.one(ask, "secret.public-variable", "check", "src/chat.ts")
         self.silent("createClient(u, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);")
         self.silent("load(import.meta.env.VITE_GOOGLE_MAPS_API_KEY);")
         self.silent("ask(process.env.OPENAI_API_KEY);")
@@ -629,9 +631,12 @@ class Secrets(Case):
         self.one("'use server';\n" + text, api, "check", "app/actions.ts")
         self.one("import 'server-only';\n" + text, api, "check", "lib/mail.ts")
         for path in ("lib/mail.ts", "app/page.tsx", "components/route-list.tsx"):
-            self.one(text, api, path=path)
-        self.one("send(import.meta.env.VITE_MAIL_SECRET);", api, path="app/a/route.ts")
-        both = {"app/api/route.ts": text, "components/mail.tsx": text}
+            self.one(text, api, "check", path)
+            self.one("'use client';\n" + text, api, path=path)
+        both = {
+            "app/api/route.ts": text,
+            "components/mail.tsx": "'use client';\n" + text,
+        }
         self.assertEqual(
             sorted(entry[::3] for entry in found(both)),
             [("app/api/route.ts", "check"), ("components/mail.tsx", "found")],
@@ -654,6 +659,20 @@ class Secrets(Case):
         ):
             result = found(env | files)
             self.assertIn((".env.production", 1, "secret.value", certainty), result)
+        # Every word that can make a name that of a secret is looked for.
+        for words in (
+            *weakness_secrets.LOGIN,
+            *weakness_secrets.KEYS,
+            *weakness_secrets.SIGNS,
+        ):
+            name = "_".join(("API", *words)).upper()
+            result = found(
+                {
+                    ".env.production": f"{name}=@RANDOM@",
+                    "a.ts": f"open(process.env.{name});",
+                }
+            )
+            self.assertEqual([entry[3] for entry in result], ["found"], name)
         # A key with the format of a service counts whatever its name is.
         files = {".env.production": f"A={STRIPE}", "src/app.ts": "run();"}
         self.assertEqual([entry[3] for entry in found(files)], ["found"])
@@ -796,9 +815,62 @@ class Settings(Case):
         python = 'import httpx\nc = httpx.Client(base_url="http://203.0.113.7", auth=a)'
         self.one(python, "http.credentials", path="a.py")
 
+    def test_a_setting_that_another_place_can_change(self):
+        off = 'app.config["SESSION_COOKIE_SECURE"] = False\n'
+        app = "from flask import Flask\napp = Flask(__name__)\n"
+        run = '\nif __name__ == "__main__":\n    app.run(host="127.0.0.1")\n'
+        django = "INSTALLED_APPS = []\nSESSION_COOKIE_SECURE = False\n"
+        on = "class Live:\n    SESSION_COOKIE_SECURE = True\n"
+        for files, certainty in (
+            ({"web.py": app + off}, "found"),
+            ({"dev.py": app + off}, "check"),
+            ({"start.py": app + off + run}, "check"),
+            ({"web.py": app + off + 'app.config.from_envvar("SHOP")'}, "check"),
+            ({"web.py": app + 'app.config.from_envvar("SHOP")\n' + off}, "found"),
+            (
+                {"web.py": app + off + "if live:\n    " + off.replace("False", "True")},
+                "check",
+            ),
+            ({"web.py": app + off, "live.py": on}, "check"),
+            ({"web.py": app + off, "tests/live.py": on}, "found"),
+            ({"web.py": app + off, "live.py": "SESSION_COOKIE_NAME = 'a'"}, "found"),
+            ({"shop/settings.py": django}, "found"),
+            ({"shop/settings.py": django, "shop/live.py": on}, "check"),
+            ({"shop/settings.py": django + "from .local import *"}, "check"),
+        ):
+            result = found(files)
+            self.assertEqual(
+                [e[2:] for e in result], [("cookie.secure", certainty)], files
+            )
+        key = app + 'app.config["SECRET_KEY"] = "@RANDOM@"\n'
+        api = "secret.signing-key"
+        self.one(key, api, path="web.py")
+        self.one(key + 'app.config.from_pyfile("shop.cfg")', api, "check", "web.py")
+        cors = "from flask_cors import CORS\nCORS(app, supports_credentials=True)\n"
+        files = {"web.py": app + "read(request.cookies)\n" + cors}
+        self.assertEqual([e[3] for e in found(files)], ["found"])
+        files["live.py"] = "CORS_ORIGINS = ['https://shop.invalid']"
+        self.assertEqual([e[3] for e in found(files)], ["check"])
+
+    def test_a_certificate_check_that_is_switched_on_again(self):
+        off = "import requests\ns = requests.Session()\ns.verify = False\n"
+        api = "tls.certificate-check"
+        self.one(off, api, path="a.py")
+        self.one(off + "s.verify = bundle\n", api, "check", "a.py")
+        self.one(off, api, "check", "dev.py")
+
     def test_mail_with_a_password(self):
         start = "import smtplib\none = smtplib.SMTP(h)\n"
-        self.one(start + "one.login(u, p)", "http.credentials", path="a.py")
+        api = "http.credentials"
+        # The settings can name a mail server on the same computer.
+        self.one(start + "one.login(u, p)", api, "check", "a.py")
+        far = start.replace("(h)", "('mail.shop.org', 25)")
+        self.one(far + "one.login(u, p)", api, path="a.py")
+        near = start.replace("(h)", "('localhost')")
+        self.one(near + "one.login(u, p)", api, "check", "a.py")
+        mail = "createTransport({ host: %s, ignoreTLS: true, auth: { user, pass } });"
+        self.one(mail % "'mail.shop.org'", api)
+        self.one(mail % "process.env.MAIL_HOST", api, "check")
         self.silent(start + "one.starttls()\none.login(u, p)", "a.py")
         self.silent(start + "one.starttls()\nif u:\n    one.login(u, p)", "a.py")
         for text in (
