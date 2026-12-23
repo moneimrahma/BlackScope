@@ -2994,4 +2994,106 @@ export class TeamMember {
   @PrimaryGeneratedColumn() id: string;
   @Column({ nullable: true }) phoneNumber?: string;
 }
+##### ts the status of a ticket and a zip code do not make it public|O+ O+ S? S?
+=== app/api/invoices/[id]/route.ts
+import { getServerSession } from "next-auth";
+import { prisma } from "@/lib/prisma";
+export async function GET(request: Request, { params }: { params: { id: string } }) {
+  const session = await getServerSession();
+  if (!session) return new Response("", { status: 401 });
+  return Response.json(await prisma.invoice.findFirst({ where: { id: params.id, userId: session.user.id } }));
+}
+=== app/api/invoices/[id]/open/route.ts
+import { getServerSession } from "next-auth";
+import { prisma } from "@/lib/prisma";
+export async function GET(request: Request, { params }: { params: { id: string } }) {
+  const session = await getServerSession();
+  if (!session) return new Response("", { status: 401 });
+  return Response.json(await prisma.invoice.findFirst({ where: { id: params.id, status: "open" } }));
+}
+=== app/api/invoices/[id]/near/route.ts
+import { getServerSession } from "next-auth";
+import { prisma } from "@/lib/prisma";
+export async function GET(request: Request, { params }: { params: { id: string } }) {
+  const session = await getServerSession();
+  if (!session) return new Response("", { status: 401 });
+  const zip = new URL(request.url).searchParams.get("zip");
+  return Response.json(await prisma.invoice.findFirst({ where: { id: params.id, zipCode: zip } }));
+}
+=== app/api/active/[id]/route.ts
+import { prisma } from "@/lib/prisma";
+export async function GET(request: Request, { params }: { params: { id: string } }) {
+  return Response.json(await prisma.invoice.findFirst({ where: { id: params.id, status: "active" } }));
+}
+=== app/api/zip/[id]/route.ts
+import { prisma } from "@/lib/prisma";
+export async function GET(request: Request, { params }: { params: { id: string } }) {
+  const zip = new URL(request.url).searchParams.get("zip");
+  return Response.json(await prisma.invoice.findFirst({ where: { id: params.id, zipCode: zip } }));
+}
+=== app/api/shared/[id]/route.ts
+import { prisma } from "@/lib/prisma";
+export async function GET(request: Request, { params }: { params: { id: string } }) {
+  return Response.json(await prisma.invoice.findFirst({ where: { id: params.id, visibility: "open" } }));
+}
+=== app/api/published/[id]/route.ts
+import { prisma } from "@/lib/prisma";
+export async function GET(request: Request, { params }: { params: { id: string } }) {
+  return Response.json(await prisma.invoice.findFirst({ where: { id: params.id, status: "published" } }));
+}
+=== app/api/invited/[id]/route.ts
+import { prisma } from "@/lib/prisma";
+export async function GET(request: Request, { params }: { params: { id: string } }) {
+  const code = new URL(request.url).searchParams.get("code");
+  return Response.json(await prisma.invoice.findFirst({ where: { id: params.id, inviteCode: code } }));
+}
+##### py a job that gets the record and the user ties nothing|O+
+=== app/views.py
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
+from django.http import JsonResponse
+from django.shortcuts import get_object_or_404
+from .models import Invoice, Line
+@login_required
+def show(request, key):
+    invoice = get_object_or_404(Invoice, id=key)
+    if invoice.user != request.user:
+        raise PermissionDenied()
+    return JsonResponse({"total": invoice.total})
+@login_required
+def again(request, key):
+    invoice = get_object_or_404(Invoice, id=key)
+    invoice = copy(request.user, invoice, invoice.lines.filter(kept=True))
+    invoice.start()
+    return JsonResponse({"total": invoice.total})
+def copy(user, invoice, lines):
+    made = Invoice.objects.create(user=user, total=invoice.total)
+    if not lines:
+        return made
+    for line in lines:
+        add(made, line)
+    return made
+def add(made, line):
+    Line(invoice=made, text=line.text).save()
+=== app/models.py
+from celery import shared_task
+from django.contrib.auth.models import User
+from django.db import models
+@shared_task
+def send_invoice(key):
+    return key
+class Invoice(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    total = models.IntegerField()
+    def start(self):
+        task = send_invoice.delay(self.id)
+        self.task = task.id
+        self.save(update_fields=["task"])
+class Line(models.Model):
+    invoice = models.ForeignKey(Invoice, on_delete=models.CASCADE)
+    text = models.TextField()
+=== app/urls.py
+from django.urls import path
+from . import views
+urlpatterns = [path("invoices/<int:key>", views.show), path("invoices/<int:key>/again", views.again)]
 """
