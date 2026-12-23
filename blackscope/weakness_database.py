@@ -829,6 +829,29 @@ def group(path):
     return path[: match.end()] if match else None
 
 
+def home(path):
+    """What the file belongs to: a Supabase folder, or the files beside it."""
+    folder, _, name = path.rpartition("/")
+    if name.lower() in ("migration.sql", "up.sql"):
+        folder = folder.rpartition("/")[0]  # Each migration has a folder of its own.
+    return group(path) or "beside " + folder
+
+
+def touched(script):
+    """The words of the statements in a file that can change who sees a table."""
+    words = set()
+    for statement in statements(script.tokens()):
+        if statement[0] in ("alter", "revoke", "drop") or "policy" in statement[1:2]:
+            words.update(str(word).lower() for word in statement)
+        for word in statement:
+            if word.kind == "body" and "row level security" in word.value.lower():
+                words.add(ANY)
+    return words
+
+
+ANY = "*"  # Code that finds its tables when it runs.
+
+
 def wanted(path):
     return path.lower().endswith(".sql") and not LEFT_OUT.search(path)
 

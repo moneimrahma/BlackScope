@@ -253,8 +253,8 @@ def dockerfile(path, source):
     inside = {id(step) for step in final}
     for step in steps:
         if step.name == "RUN":
-            for offset, kind in shell(step.text):
-                spots.append(Spot(kind, *step.at(offset), FOUND, "wrong-answer"))
+            for offset, kind, certainty in shell(step.text):
+                spots.append(Spot(kind, *step.at(offset), certainty, "wrong-answer"))
         if id(step) in inside:
             if step.name == "ENV":
                 spots += _variables(path, step)

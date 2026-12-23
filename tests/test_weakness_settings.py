@@ -250,6 +250,44 @@ class ComposeTests(unittest.TestCase):
             + "\n"
         )
 
+    def test_an_unchecked_certificate_on_the_own_machine(self):
+        name = "certificate-check-off"
+        for call, certainty in (
+            ("https://api.shop.example/a", "found"),
+            (
+                "--resolve api.shop.example:443:192.0.2.1 https://api.shop.example",
+                "found",
+            ),
+            ("https://localhost.shop.example/a", "found"),
+            (
+                "--resolve shop.localhost:8444:127.0.0.1 https://shop.localhost:8444/a",
+                None,
+            ),
+            ("--resolve shop.example:443:127.0.0.1 https://shop.example/a", None),
+            ("https://localhost:8443/a", None),
+            ("'https://127.0.0.1/a'", None),
+            ("https://web:8443/a", "check"),
+            ("$ADDRESS/a", "check"),
+            ("https://$HOST/a", "check"),
+        ):
+            expected = {(2, name, certainty)} if certainty else set()
+            text = f"FROM a\nRUN curl -k {call}\nUSER a\nCMD x\n"
+            self.assertEqual(results({"Dockerfile": text}), expected, call)
+            step = (
+                f'on: push\njobs: {{a: {{steps: [\n{{run: "curl -kfsS {call}"}}]}}}}\n'
+            )
+            self.assertEqual(
+                {w[1:] for w in results({".github/workflows/a.yml": step})},
+                {e[1:] for e in expected},
+                call,
+            )
+
+    def test_a_debug_variable_is_only_asked(self):
+        text = "FROM a\nENV FLASK_ENV=development\nUSER a\nCMD flask run\n"
+        self.assertEqual(
+            results({"Dockerfile": text}), {(2, "debug-variable", "check")}
+        )
+
     def test_a_trusted_name_that_is_never_asked(self):
         run = "FROM a\nRUN pip install --trusted-host %s -r a.txt\nUSER a\nCMD x\n"
         found = {(2, "certificate-check-off", "found")}
@@ -791,8 +829,53 @@ class SupabaseTests(unittest.TestCase):
         self.assertEqual(results({"db/1.sql": self.MAKE}), set())
         self.assertEqual(
             results({"db/1.sql": self.MAKE, "db/2.sql": "select auth.uid();"}),
-            {(1, "table-without-rules", "found")},
+            {(1, "table-without-rules", "check")},
         )
+
+    def test_each_migration_in_a_folder_of_its_own(self):
+        on = "alter table notes enable row level security; select auth.uid();"
+        off = "alter table notes disable row level security;"
+        for start in ("prisma/migrations/", "drizzle/", "a/migrations/default/"):
+            name = "up.sql" if "default" in start else "migration.sql"
+            files = {
+                f"{start}{number}_a/{name}": text
+                for number, text in ((2, on), (1, self.MAKE))
+            }
+            self.assertEqual(results(files), set(), start)
+            files[f"{start}3_a/{name}"] = off
+            self.assertEqual(results(files), {(1, "table-rules-disabled", "check")})
+        two = self.MAKE + "\ncreate table a (id int); select auth.uid();"
+        (one,) = look({"prisma/migrations/1_a/migration.sql": two})[0]
+        self.assertEqual((one.certainty, len(one.steps)), ("check", 1))
+
+    def test_the_last_migration_of_a_supabase_folder_counts(self):
+        start, on = (
+            "supabase/migrations/",
+            "alter table notes enable row level security;",
+        )
+        off = on.replace("enable", "disable")
+        files = {start + "1_a.sql": self.MAKE, start + "2_b.sql": on}
+        self.assertEqual(results(files), set())
+        files[start + "3_c.sql"] = off
+        self.assertEqual(results(files), {(1, "table-rules-disabled", "found")})
+        nested = {start + "1_a/migration.sql": self.MAKE}
+        self.assertEqual(results(nested), {(1, "table-without-rules", "found")})
+        self.assertEqual(results(nested | {start + "2_a/migration.sql": on}), set())
+
+    def test_rules_that_are_switched_on_elsewhere(self):
+        table = {"supabase/migrations/1.sql": self.MAKE}
+        on = "alter table notes enable row level security;"
+        sure = {(1, "table-without-rules", "found")}
+        asked = {(1, "table-without-rules", "check")}
+        for path, text, expected in (
+            ("supabase/policies/a.sql", on, asked),
+            ("db/rules.sql", on, asked),
+            ("db/rules.sql", on.replace("notes", "other"), sure),
+            ("db/rules.sql", "create table other (id int);", sure),
+            ("src/setup.ts", f"await sql`{on}`", asked),
+            ("src/setup.ts", "await sql`select 1`", sure),
+        ):
+            self.assertEqual(results(table | {path: text}), expected, (path, text))
 
     def test_a_copy_of_the_statements_adds_nothing(self):
         files = {"supabase/migrations/1.sql": self.MAKE, "schema.sql": self.MAKE}
@@ -959,6 +1042,21 @@ class SupabaseTests(unittest.TestCase):
 
 
 class FirebaseTests(unittest.TestCase):
+    USED = '{"firestore": {"rules": "firestore.rules"}}'
+
+    def test_only_rules_that_are_deployed_are_sure(self):
+        text = (
+            "service cloud.firestore {\nmatch /databases/{d}/documents {\n"
+            "match /a/{b} { allow write; }\n}}"
+        )
+        for files, certainty in (
+            ({"firestore.rules": text}, "check"),
+            ({"firestore.rules": text, "firebase.json": self.USED}, "found"),
+            ({"old/firestore.rules": text, "firebase.json": self.USED}, "check"),
+            ({"b/firestore.rules": text, "b/firebase.json": self.USED}, "found"),
+        ):
+            self.assertEqual(results(files), {(3, "rules-open-to-everyone", certainty)})
+
     def check(self, body, *expected):
         text = (
             "service cloud.firestore {\nmatch /databases/{d}/documents {\n"
@@ -967,7 +1065,8 @@ class FirebaseTests(unittest.TestCase):
         )
         day = mock.Mock(today=lambda: date(2026, 12, 22))
         with mock.patch.object(settings, "date", day):
-            self.assertEqual(results({"firestore.rules": text}), set(expected), body)
+            files = {"firestore.rules": text, "firebase.json": self.USED}
+            self.assertEqual(results(files), set(expected), body)
 
     def test_rules(self):
         opened, account = "rules-open-to-everyone", "rules-any-account"
@@ -1139,7 +1238,8 @@ class HeaderTests(unittest.TestCase):
         facts = {path: settings.read(File(path, table))}
         for other, certainty in (
             ("supabase/migrations/2.sql", "check"),
-            ("other/2.sql", "found"),
+            ("other/2.sql", "check"),
+            ("other/2.txt", "found"),
         ):
             project = Project({settings.NAME: facts}, facts, {other: "too-large"})
             self.assertEqual(
