@@ -16,7 +16,7 @@
 | Decide whether it fits your need | [Limitations](limitations.md), [Capabilities](capabilities.md) |
 | Judge the security design | [Threat model](threat-model.md) |
 | Find the code, rule or test behind a behavior | [Architecture](architecture.md) |
-| See what was measured | [Findings evaluation](evaluation.md), [Benchmark](benchmark.md), [Quantum-readiness scan evaluation](quantum-evaluation.md) |
+| See what was measured | [Comparison with other scanners](comparison.md), [Findings evaluation](evaluation.md), [Benchmark](benchmark.md), [Quantum-readiness scan evaluation](quantum-evaluation.md) |
 | Run the secret and workflow scanners | [Development audits](audits.md) |
 
 To report a flaw, see [Security](../SECURITY.md). To change something, see

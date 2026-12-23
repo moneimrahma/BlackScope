@@ -23,6 +23,7 @@ from . import (
     weakness_units,
 )
 from .crypto_analysis import FAILED
+from .crypto_brief import shown
 from .weakness import CHECK, FOUND, MAX_STEPS, Step, Weakness
 from .weakness_rules import (
     ANY,
@@ -107,6 +108,13 @@ ASKED = {
     "unsafe-deserialization": "A value is loaded with a loader that can run code",
 }
 LOADS = "unsafe-deserialization"  # all of the value counts, and not a part of a text
+MAX_NAMED = 5  # other places in the note of one question
+MAX_LATE = 100  # the same for places that the time ended for
+# Which of these places the one question about them stands at
+WORST = (
+    "command-injection code-injection unsafe-deserialization sql-injection "
+    "path-traversal ssrf xss open-redirect"
+).split()
 # The scan stops a detector after 90. What was found until then is kept. Reading the
 # units of all files is part of both.
 SECONDS = 84
@@ -138,8 +146,8 @@ PERMITTED = (
 )
 STORED = "Who can write this record? If it is not only you, check or escape the value."
 ADMIN = (
-    "Only administrators seem to get here. May each of them reach every address, file or "
-    "command of this server?"
+    "The scan saw a check of a role on the way here. Whom does it let in, and may each of "
+    "them reach every address, file or command of this server?"
 )
 # What is often made for administrators on purpose, such as the address of a server.
 ADMIN_MAY = frozenset(("ssrf", "path-traversal", "code-injection"))
@@ -150,7 +158,11 @@ LETS_IN = frozenset(
     "member user users access has check ensure verify need needs must allowed test "
     "depends security".split()
 )
-OTHERWISE = frozenset("deny no non not log without except skip exclude notify".split())
+OTHERWISE = frozenset(
+    "deny no non not log without except skip exclude notify or any either optional".split()
+)
+# Beside an administrator, these name nobody else.
+SIGNED_IN = frozenset("authenticated active true false login signed in fresh".split())
 MAX_KINDS = 6
 MAX_SHAPED = 5000  # models that are looked at for one value
 CLIENT = "Is this compared with the addresses that the client registered?"
@@ -166,7 +178,8 @@ WRITTEN = ("const", "unit", "class", "new", "name", "schema", "pattern", "module
 CARRIES = frozenset(("input", "param", "unit"))
 CLEAN = Clean()
 # x.startsWith("/") && !x.startsWith("//")
-OWN_SIGN = re.compile(r"\.(?:hash|search)$")
+# Text behind # or ?, and the page before, to which only that page can send a visitor
+OWN_SIGN = re.compile(r"\.(?:hash|search)$|^document\.referrer$")
 PARTNERS = ("redirect_uri",), ("redirectUri",)  # what OAuth calls it
 SLASHED = frozenset(("raw", "query", "body", "field", "input"))
 # What these make of a value is known. It can do the same harm.
@@ -301,6 +314,7 @@ def together(first, second):
     merged.settles = first.settles or second.settles
     merged.excused = first.excused or second.excused
     merged.weighed = first.weighed or second.weighed
+    merged.wonders = first.wonders or second.wonders
     merged.asks = first.asks or second.asks
     merged.weighs = first.weighs or second.weighs
     merged.builders = first.builders + second.builders
@@ -447,6 +461,24 @@ def weakest(ways):
     doubts = found & DOUBTS
     kept = frozenset.intersection(*map(frozenset, ways)) | found & {DOUBT}
     return kept - DOUBTS | {max(doubts)} if doubts else kept
+
+
+def naming(first, entries):
+    """The first one of these entries, with a note that says where the others are."""
+    others = {(e.path, e.line) for e in entries} - {(first.path, first.line)}
+    if not others:
+        return first
+    note = "The same value gets into such a call at "
+    if first.question in (UNPROVEN, CHANGED, ADMIN):
+        note = "The same question stands at "
+    more = len(others)
+    note += "one other place" if more == 1 else f"{more} other places"
+    # The note also goes to coding assistants, so an unusual name is only counted.
+    named = [f"{name}:{n}" for p, n in sorted(others) if (name := shown(p))]
+    if named := named[:MAX_NAMED]:
+        note += f": {', '.join(named)}"
+        note += f" and {more - len(named)} more" if more > len(named) else ""
+    return replace(first, note=f"{note}.")
 
 
 def bundled(path, found):
@@ -597,22 +629,26 @@ class Flow:
             return one
         question = NO_TIME
         if time.process_time() - self.start < SECONDS + 2:
-            question = weighs(self.project.linked(facts.language), one.steps)
+            known = facts.language in weakness_code.LINK
+            linked = self.project.linked(facts.language) if known else None
+            question = weighs(linked, one.steps)
         return replace(one, certainty=CHECK, question=question) if question else one
 
     def once(self, results):
         """Ask once about an input that reaches several calls, for the shortest way."""
-        asked, dropped = {}, set()
+        asked, same, dropped = {}, defaultdict(list), set()
         for one in results:
             facts = self.files.get(one.path)  # None for a template
             if one.question and facts and self.rules[facts.language].asks:
                 dropped.add(id(one))
                 key = one.rule, one.question, one.steps[0].path, one.steps[0].line
+                same[key].append(one)
                 known = asked.setdefault(key, one)
                 if len(one.steps) < len(known.steps):
                     asked[key] = one
-        dropped -= {id(one) for one in asked.values()}
-        return [one for one in results if id(one) not in dropped]
+        kept = {id(one): naming(one, same[key]) for key, one in asked.items()}
+        dropped -= kept.keys()
+        return [kept.get(id(one), one) for one in results if id(one) not in dropped]
 
     def sure(self, entry):
         """What was not worked on to the end is a question."""
@@ -628,7 +664,13 @@ class Flow:
         self.project.partial(path, reason)
 
     def by_admins(self, key, depth=0):
-        """@admin_required, user=Depends(get_admin_user), @roles_required("admin")"""
+        """@admin_required, user=Depends(get_admin_user), @roles_required("admin")
+
+        Never for JavaScript and TypeScript: whether such a check stands in front of a
+        route, and whom it lets in, is decided in other places there.
+        """
+        if self.files[key[0]].language in weakness_units.SCRIPTS:
+            return False
         callers = {caller for caller, _ in self.callers[key]} if depth < 4 else ()
         if 0 < len(callers) < 20 and all(
             self.by_admins(one, depth + 1) for one in callers
@@ -639,9 +681,29 @@ class Flow:
             made = [[e for e in v if e[1][0] == "call"] for v in unit.defaults.values()]
             for value in (*unit.decorators, *made):
                 words = {*self.told(value)}
-                if words & ADMINS and words & LETS_IN and not words & OTHERWISE:
+                if words & OTHERWISE or not words & LETS_IN:
+                    continue
+                if words & ADMINS and not self.lets_others(value):
                     return True
             key = unit.outer
+        return False
+
+    def lets_others(self, value, depth=0):
+        """Whether a role that is no administrator stands beside one: roles("a", "admin")"""
+        for base in [e[1] for e in value if e[1][0] == "call" and depth < 4]:
+            if base[1] not in self.units:
+                continue
+            site, texts = self.units[base[1]].sites[base[2]], []
+            for some in (*(v for v, _ in site.args), *site.named.values()):
+                if self.lets_others(some, depth + 1):
+                    return True
+                for item in some:
+                    if item[1][0] in ("const", "name") and not item[0][1:]:
+                        texts.append({*self.told(frozenset((item,)))} - SIGNED_IN)
+            if any(t & ADMINS for t in texts) and any(
+                t and not t & ADMINS for t in texts
+            ):
+                return True
         return False
 
     def told(self, value, depth=0):
@@ -667,27 +729,21 @@ class Flow:
 
     @staticmethod
     def grouped(found):
-        """One question for each stored value, check or library that is not known, and
-        one for all that only administrators reach."""
-        kept, same = [], defaultdict(list)
+        """One question for each stored value, check or library that is not known, one
+        for all behind a check of a role and one for all that the time ended for."""
+        kept, same, late = [], defaultdict(list), []
         for one in found:
             key = one.rule, one.subject, one.question
-            if one.question == ADMIN:
+            if one.question == NO_TIME:
+                late.append(one)
+            elif one.question == ADMIN:
                 same[one.rule, None, ADMIN].append(one)
             else:
                 (same[key] if one.subject else kept).append(one)
         for entries in same.values():
             first = min(entries, key=lambda e: (len(e.steps), e.path, e.line, e.column))
-            more = len({(e.path, e.line) for e in entries}) - 1
-            note = f"The same value gets into such a call at {more} other places."
-            if more == 1:
-                note = "The same value gets into such a call at one other place."
-            if first.question in (UNPROVEN, CHANGED, ADMIN):
-                note = f"The same question stands at {more} other places."
-                if more == 1:
-                    note = "The same question stands at one other place."
-            kept.append(replace(first, note=note) if more else first)
-        return kept
+            kept.append(naming(first, entries))
+        return [*kept, *late_ones(late)]
 
     @staticmethod
     def unsure(found):
@@ -1065,13 +1121,18 @@ class Flow:
                 self.changed(("turns", key))
             if self.turns[key] > MAX_TURNS:
                 continue
-            self.unit = key
+            self.unit, cut = key, False
             try:
-                self.examine(self.units[key])
+                cut = self.examine(self.units[key])
             except MemoryError:
                 raise
             except Exception:  # what one function brings up costs only its file
                 self.partial(key[0], FAILED)
+            if cut:
+                if gaps:
+                    self.partial(key[0], "too-complex")
+                self.leave(gaps)
+                return False
         for path in sorted({k[0] for k, n in self.turns.items() if n > MAX_TURNS}):
             self.partial(path, "too-complex")
         return True
@@ -2007,7 +2068,10 @@ class Flow:
         return self.of_heirs(unit.owner or kind, name, found) or [found]
 
     def language_of(self, kind):
-        return self.rules[self.files[kind[0]].language]
+        facts = self.files.get(
+            kind[0]
+        )  # not there for a test file that starts no server
+        return self.rules[facts.language if facts else weakness_code.language(kind[0])]
 
     def of_heirs(self, kind, name, found=None):
         """The methods of this name in the classes that are based on a class."""
@@ -2050,8 +2114,10 @@ class Flow:
         for aim in site.aims:
             if aim.path is None:
                 found["name", aim.name] = None
-            elif (number := self.files[aim.path].names.get(aim.name)) is not None:
-                found["unit", (aim.path, number)] = None
+            elif aim.path in self.files:
+                number = self.files[aim.path].names.get(aim.name)
+                if number is not None:
+                    found["unit", (aim.path, number)] = None
         if site.aims:
             return [*found.items()]
         plain = tuple((*e[:5], NOTHING) for e in site.func)
@@ -2152,6 +2218,7 @@ class Flow:
                         yield "unit", method
 
     def examine(self, unit):
+        """Returns whether the time ended before the end of the unit."""
         rules = self.language(unit)
         self.tests.clear()
         self.sets.clear()
@@ -2163,8 +2230,7 @@ class Flow:
         for _ in range(2 if unit.again else 1):
             for number, site in enumerate(unit.sites):
                 if number % 16 == 15 and self.spent():
-                    self.partial(unit.id[0], "too-complex")
-                    return
+                    return True
                 if self.stale(looked, number):
                     make = partial(self.call, unit, number, site, rules)
                     self.look(looked, number, make)
@@ -2201,6 +2267,7 @@ class Flow:
         self.grow(self.returns, unit.id, value, "returns", unit.id)
         for target, path, value in unit.effects:
             self.effect(unit, target, path, self.solve(unit, value))
+        return False
 
     def effect(self, unit, target, path, value, last=False):
         """Something was put into an object that others may see. last: the function ends
@@ -3043,15 +3110,17 @@ class Flow:
         if subject is None and base[1] == "stored":
             subject = f"{way[0].path}:{way[0].line}"
         question = sink.check or question
-        if not question and sink.rule in ADMIN_MAY and self.by_admins(self.unit):
-            question = ADMIN
+        rules = self.language(self.units[self.unit])
+        if not question and sink.rule in ADMIN_MAY:
+            question = ADMIN if self.by_admins(self.unit) else None
         if base[1] == "stored" and not question:
             if OWN.search(end.path):
                 return  # such as a change of the database
             question = STORED
-        asks = self.language(self.units[self.unit]).asks
-        if asks and not question:
-            question = asks(sink, base, whole, way)
+        if rules.asks and not question:
+            question = rules.asks(sink, base, whole, way)
+        if rules.wonders and not question:
+            question = rules.wonders(self, self.units[self.unit], sink, way)
         rank = question is not None, len(way), way[0].line
         if known is not None and rank >= (
             known.question is not None,
@@ -3081,6 +3150,33 @@ class Flow:
             if step.path == self.unit[0]:
                 return step.line
         return self.units[self.unit].line
+
+
+def late_ones(found):
+    """One question for all places that the time ended for, which names the others."""
+
+    def order(one):
+        rank = WORST.index(one.rule) if one.rule in WORST else len(WORST)
+        return rank, one.rule, len(one.steps), one.path, one.line, one.column
+
+    if not found:
+        return
+    first, *others = sorted(found, key=order)
+    places = {(e.rule, e.path, e.line) for e in others}
+    places -= {(first.rule, first.path, first.line)}
+    named = defaultdict(list)
+    for rule, path, line in sorted(places, key=lambda e: (e[1] != first.path, e)):
+        if (name := shown(path)) and sum(map(len, named.values())) < MAX_LATE:
+            named[rule].append(f"{name}:{line}")
+    if places:
+        many = "one other place" if len(places) == 1 else f"{len(places)} other places"
+        note = f"The time also ended before {many} could be followed to the end"
+        texts = [f"{rule} at {', '.join(some)}" for rule, some in sorted(named.items())]
+        left = len(places) - sum(map(len, named.values()))
+        texts += [f"{left} more"] if left and named else []
+        note += f": {'; '.join(texts)}" if texts else ""
+        first = replace(first, note=f"{note}.")
+    yield first
 
 
 def unsure(label):

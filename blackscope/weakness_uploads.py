@@ -34,6 +34,7 @@ UNLIMITED = "An upload has no size limit"
 KEEPS_QUESTION = (
     "Can a visitor open this file in a browser, and which endings are allowed?"
 )
+LATE = "The size of an upload is checked only after all of it was received"
 LIMIT_QUESTION = "Does something in front of the app limit the size of this upload?"
 NAMES = frozenset(
     ("name", "filename", "originalname", "originalFilename", "newFilename")
@@ -45,6 +46,7 @@ KINDS = (("name", NAMES), ("type", TYPES), ("size", SIZES))
 SERVED = re.compile(
     r"(?i)(?:^|[/\\ ])(?:public|static|www|wwwroot|htdocs|media)(?:$|[/\\ ])"
 )
+MAX_SIZE = re.compile(r"\b(?:addMaxSizeValidator|MaxFileSizeValidator)\b")
 WRITES = {
     # last names of the call: (position of the path, api)
     "writeFile": (0, "fs.writeFile"),
@@ -226,8 +228,23 @@ class Uploads:
                 434,
                 not limited,
             )
+        elif not limited and self.sized_later(call):
+            self.add(call, CHECK, LATE, LIMIT_QUESTION, "multer.limits", context, 400)
         elif not limited:
             self.unlimited(call, "multer", context)
+
+    def sized_later(self, call):
+        """@UploadedFile(new ParseFilePipeBuilder().addMaxSizeValidator(...).build())"""
+        bodies = [
+            b
+            for b in self.judge.values[call.file].bodies
+            if b.marks and call.line <= b.line <= call.line + 30
+        ]
+        if not bodies:
+            return False
+        body = min(bodies, key=lambda b: b.line)
+        marks = [mark for some in body.marks.values() for mark in some]
+        return self.judge.mentioned(marks, MAX_SIZE)
 
     def called_back(self, function):
         """What a callback such as filename(req, file, cb) gives to cb or returns."""

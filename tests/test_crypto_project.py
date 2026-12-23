@@ -4,7 +4,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from blackscope import code_scan, crypto_project, crypto_scan
+from blackscope import code_scan, crypto_outline, crypto_project, crypto_scan
 from tests.test_crypto_check import Code
 
 RSA = "from cryptography.hazmat.primitives.asymmetric import rsa\n"
@@ -18,6 +18,9 @@ class Project(Code):
     def setUp(self):
         super().setUp()
         (self.code / "app.py").unlink()
+        self.across = patch.object(crypto_outline, "ACROSS_FILES", True)
+        self.across.start()
+        self.addCleanup(patch.stopall)
 
     def found(self, files):
         """{(path, line): [(algorithm, size or curve, classes)]}, the same for check."""
@@ -34,6 +37,28 @@ class Project(Code):
             what = e["algorithm"], size, tuple(e["classes"])
             found.setdefault((e["path"], e["line"]), []).append(what)
         return found
+
+    def test_each_file_is_followed_alone_unless_it_is_switched_on(self):
+        self.across.stop()
+        files = {
+            "settings.py": "BITS = 1024\n",
+            "keys.py": RSA
+            + "from settings import BITS\nrsa.generate_private_key(65537, BITS)\n",
+            "sizes.mjs": "export const bits = 1024;\n",
+            "keys.mjs": NODE + 'import { bits } from "./sizes.mjs";\n'
+            'generateKeyPairSync("rsa", { modulusLength: bits });\n',
+        }
+        with patch.object(crypto_project, "connect") as connect:
+            found = self.found(files)
+        connect.assert_not_called()
+        self.assertEqual(
+            found,
+            {
+                ("keys.py", 3): [("RSA", None, LONG)],
+                ("keys.mjs", 3): [("RSA", None, LONG)],
+            },
+        )
+        self.assertEqual(self.result["alone"], [])
 
     def test_python(self):
         files = {
@@ -279,6 +304,55 @@ class Project(Code):
             {
                 ("keys.ts", 2): [("RSA", 2048, LONG)],
                 ("keys.ts", 5): [("RSA", None, LONG)],
+            },
+        )
+
+    def test_a_token_signed_with_a_key_of_another_file_stays(self):
+        sign = "new CompactSign(text).setProtectedHeader(%s).sign(key);\n"
+        found = self.found(
+            {
+                "keys.ts": 'import { generateKeyPair } from "jose";\n'
+                "export async function pair() {\n"
+                'return await generateKeyPair("RS256", { modulusLength: 3072 });\n}\n',
+                "sign.ts": 'import { CompactSign } from "jose";\n'
+                "export function answer(text, { key }) {\nreturn "
+                + sign % '{ alg: "RS256" }'
+                + "}\nexport function other(text, key, header) {\nreturn "
+                + sign % "header"
+                + "}\n",
+                "use.ts": 'import { answer, other } from "./sign";\n'
+                'import { pair } from "./keys";\nconst made = await pair();\n'
+                'answer("a", { key: made.privateKey });\n'
+                'other("a", made.privateKey, read());\n',
+            }
+        )
+        self.assertEqual(
+            found,
+            {
+                ("keys.ts", 3): [("RSA", 3072, LONG)],
+                ("sign.ts", 3): [("RSA", None, LONG)],
+                ("sign.ts", 6): [("RSA", None, LONG)],
+            },
+        )
+
+    def test_a_signature_with_a_key_of_another_file_keeps_its_weak_hash(self):
+        found = self.found(
+            {
+                "keys.js": NODE + "export const pair = "
+                'generateKeyPairSync("rsa", { modulusLength: 3072 });\n',
+                "use.js": 'import { createSign, createVerify } from "node:crypto";\n'
+                'import { pair } from "./keys.js";\nexport const mark = (data) =>\n'
+                'createSign("RSA-SHA1").update(data).sign(pair.privateKey);\n'
+                "export const look = (data, given) =>\n"
+                'createVerify("SHA1").update(data).verify(pair.publicKey, given);\n',
+            }
+        )
+        self.assertEqual(
+            found,
+            {
+                ("keys.js", 2): [("RSA", 3072, LONG)],
+                ("use.js", 4): [("RSA", None, SHORT)],
+                ("use.js", 6): [("RSA", None, SHORT)],
             },
         )
 

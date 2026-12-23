@@ -1,5 +1,6 @@
 import unittest
 
+from tests.apart import setUpModule  # noqa: F401
 from tests.test_weakness_flow import found
 
 WEB = "import org.springframework.web.bind.annotation.*;\n"
@@ -468,7 +469,8 @@ class A { String resetToken() {
 
     def test_the_name_of_the_class(self):
         code = """import java.util.Random; class TokenService {
-  long NAME() { return 1000 + new Random().nextInt(100); } }
+  long NAME() { return 1000 + new Random().nextInt(100); }
+  public static void main(String[] a) { new TokenService().NAME(); } }
 """
         for name, *expected in (
             ("resetToken", "found"),
@@ -486,7 +488,8 @@ class A { String resetToken() {
     def test_a_code_in_a_picture(self):
         code = """import java.util.Random; class LoginController {
   Object ask(Codes codes) { String checkCode = "" + new Random().nextInt(9999);
-    codes.keep(checkCode); return CALL; } }
+    codes.keep(checkCode); return CALL; }
+  public static void main(String[] a) { new LoginController().ask(null); } }
 """
         for call, certainty in (
             ("Pictures.toImage(checkCode)", "check"),

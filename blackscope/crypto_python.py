@@ -49,7 +49,7 @@ from .crypto_flow import (
     options,
     result,
 )
-from .crypto_outline import outline
+from .crypto_outline import outline, told
 
 LANGUAGE = "python"
 MAX_TYPE = 200
@@ -1480,16 +1480,13 @@ def follow(linker):
 
 def analyze(path, content):
     body, problem = read(path, content)
+
+    def make():
+        return outline(body, outward=False)
+
     if _silent(content):
-        return Analysis(LANGUAGE, problem=problem, outline=outline(body, outward=False))
+        return Analysis(LANGUAGE, [], [], problem, *told(None, make))
     flow = PythonFlow(RULES)
     uses = flow.run(body)
-    return Analysis(
-        LANGUAGE,
-        uses,
-        flow.hints(),
-        problem or flow.problem,
-        outline(body, outward=False),
-        tuple(flow.wanting),
-        flow.carried(),
-    )
+    problem = problem or flow.problem
+    return Analysis(LANGUAGE, uses, flow.hints(), problem, *told(flow, make))

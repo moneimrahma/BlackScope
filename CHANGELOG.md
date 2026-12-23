@@ -3,23 +3,28 @@
 No version has been released. The [capability matrix](docs/capabilities.md) compares
 the newest one with 0.2.0.dev0 (`5dd6e10`).
 
-## Unreleased · 0.5
+## Unreleased · 0.5.0.dev0
 
 **Added**
 
 - [`blackscope check`](docs/check.md) is one scan with one result: weaknesses found by rules
-  of its own, the most serious first, then questions for a person, then cryptography, then
-  what was not read. `--sarif` prints the results for CI, `--track` puts them into a findings
-  record, and `--jobs` sets how many processes read files. `blackscope show` prints a saved
-  result again. [On real public projects](README.md#what-was-measured), 30 of 48 reported
-  problems were right.
+  of its own, first what the code shows and what is probably a weakness, then questions for a
+  person, then cryptography, then what was not read. `--sarif` prints the results for CI,
+  `--track` puts them into a findings record, and `--jobs` sets how many processes read files.
+  `blackscope show` prints a saved result again.
+- [What it looks for](docs/check.md#what-it-looks-for): input of a visitor that reaches a
+  dangerous place, missing checks of the sign-in, the role and the owner, secrets, private data,
+  and unsafe settings of the app, containers, workflows and databases. It follows input from
+  file to file in Python, JavaScript, TypeScript, Go and Java. Only what the code
+  shows in one place is called a problem. An input that seems to reach a dangerous call is
+  probably a weakness, and the rest is a question. The README says [what was
+  measured](README.md#what-was-measured), the [limitations](docs/limitations.md#code-scan) name
+  known mistakes, and a [comparison](docs/comparison.md) shows other scanners beside it.
+- A fix brief for each recommendation of the check, with an example for common frameworks.
 - `check` compares the versions in [lock files](docs/dependencies.md) with published
   advisories that `blackscope advisories update` keeps on your computer. The report says how
   new they are, and which lists of packages could not be compared.
 - Lists of packages up to 32 MiB are read, also from GitHub.
-- The cryptography scan [follows names and values from file to file](docs/crypto-scan.md#from-file-to-file)
-  in Python, JavaScript, TypeScript and Java. Go is still followed inside one file only. It
-  takes longer than in 0.4.
 
 **Changed**
 
@@ -42,7 +47,7 @@ the newest one with 0.2.0.dev0 (`5dd6e10`).
 - A code scan of 0.4 that holds results of Opengrep can be inspected and deleted. Version 0.4
   itself refused, because its report also names the findings record with those results.
 
-## Unreleased · 0.4.0.dev0
+## 0.4.0.dev0
 
 **Added**
 

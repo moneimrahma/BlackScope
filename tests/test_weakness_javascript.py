@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from blackscope import weakness_flow
+from tests.apart import setUpModule  # noqa: F401
 from tests.test_weakness_flow import found
 from tests.test_weakness_python import scan
 
@@ -468,6 +469,119 @@ class Express(Flow):
         )["entries"]
         lines = [e["line"] for e in entries if e["class"] == "sql-injection"]
         self.assertEqual(lines, [5])
+
+    def test_a_check_of_the_role_does_not_say_who_gets_in(self):
+        tools = (
+            "const jwt = require('jsonwebtoken')\n"
+            "exports.auth = (req, res, next) => {\n"
+            "  req.user = jwt.verify(req.headers.a, process.env.KEY); next()\n}\n"
+            "exports.isAdmin = (req, res, next) =>\n"
+            "  (req.user.role === 'admin' ? next() : res.sendStatus(403))\n"
+            "exports.roles = (...r) => (req, res, next) =>\n"
+            "  (r.includes(req.user.role) ? next() : res.sendStatus(403))\n"
+        )
+        own = "if (req.user.role !== 'admin') return res.sendStatus(403); "
+        either = (
+            "const note = await db.note.findUnique({ where: { id: req.params.id } }); "
+            "if (note.userId !== req.user.id && req.user.role !== 'admin') "
+            "return res.sendStatus(403); "
+        )
+        for before, body, expected in (
+            ("auth, isAdmin", "", "found"),
+            ("auth, roles('admin')", "", "found"),
+            ("auth, roles('admin', 'user')", "", "found"),
+            ("auth", "", "found"),
+            ("auth", own, "found"),
+            ("auth", either, "found"),
+            ("auth", "if (req.user.isAdmin) console.log('hello'); ", "found"),
+        ):
+            text = (
+                f"{EXPRESS}const {{ auth, isAdmin, roles }} = require('./auth')\n"
+                "const { exec } = require('child_process')\n"
+                f"app.get('/a/:id', {before}, async (req, res) => {{\n"
+                f"  {body}exec('ls ' + req.query.a)\n  res.end()\n}})\n"
+            )
+            with self.subTest(before=before, body=body):
+                entries = [
+                    entry["certainty"]
+                    for entry in found({"app.js": text, "auth.js": tools})
+                    if entry["class"] == "command-injection"
+                ]
+                self.assertEqual(entries, [expected])
+
+    def test_a_gate_that_asks_for_the_role_only_if_told(self):
+        text = (
+            f"{EXPRESS}const {{ exec }} = require('child_process')\n"
+            "function allow({ admin = false } = {}) {\n"
+            "  return (req, res, next) => {\n"
+            "    if (!req.session.user) return res.status(401).end()\n"
+            "    if (admin && !req.session.user.isAdmin) return res.status(403).end()\n"
+            "    next()\n  }\n}\n"
+            "app.post('/admin', allow({ admin: true }), (req, res) => {\n"
+            "  exec('mailer ' + req.body.name); res.end()\n})\n"
+            "app.post('/member', allow(), (req, res) => {\n"
+            "  exec('mailer ' + req.body.name); res.end()\n})\n"
+            "app.post('/own', allow(), (req, res) => {\n"
+            "  if (req.session.user.isAdmin) res.set('x-admin', '1')\n"
+            "  exec('mailer ' + req.body.name); res.end()\n})\n"
+        )
+        entries = [
+            (entry["certainty"], entry["question"])
+            for entry in found({"server.js": text})
+            if entry["class"] == "command-injection"
+        ]
+        self.assertEqual(entries, [("found", None)] * 3)
+
+    def test_roles_beside_an_administrator_at_a_nest_route(self):
+        roles = (
+            "import { SetMetadata } from '@nestjs/common'\n"
+            "export enum Role { Member = 'member', Admin = 'admin' }\n"
+            "export const Roles = (...roles: Role[]) => SetMetadata('roles', roles)\n"
+        )
+        text = (
+            "import { Body, Controller, Post } from '@nestjs/common'\n"
+            "import { exec } from 'node:child_process'\n"
+            "import { Role, Roles } from './roles'\n"
+            "@Controller('mail')\nexport class MailController {\n"
+            "  @Post('both')\n  @Roles(Role.Member, Role.Admin)\n"
+            "  both(@Body() body: { name: string }) { exec('mailer ' + body.name) }\n}\n"
+        )
+        entries = [
+            (entry["certainty"], entry["question"])
+            for entry in found({"mail.controller.ts": text, "roles.ts": roles})
+            if entry["class"] == "command-injection"
+        ]
+        self.assertEqual(entries, [("found", None)])
+
+    def test_code_that_nothing_runs_is_a_question(self):
+        handler = (
+            "const { exec } = require('child_process')\n"
+            "exports.old = (req, res) => { exec('ls ' + req.query.a); res.end() }\n"
+        )
+        app = f"{EXPRESS}app.get('/a', (req, res) => res.end())\n"
+        used = f"{EXPRESS}app.get('/a', require('./old').old)\n"
+        for main, expected in ((app, "check"), (used, "found")):
+            entries = found({"app.js": main, "old.js": handler})
+            self.assertEqual([entry["certainty"] for entry in entries], [expected])
+        save = (
+            "const fs = require('fs')\nconst multer = require('multer')\n"
+            "const upload = multer({ storage: multer.diskStorage({}) })\n"
+            "app.post('/a', upload.single('a'), (req, res) => {\n"
+            "  const place = '/srv/' + req.body.name\n"
+            "  if (req.file.path) fs.renameSync(req.file.path, place)\n"
+            "  else fs.writeFileSync(place, req.file.buffer)\n  res.end()\n})\n"
+        )
+        entries = found({"app.js": EXPRESS + save})
+        said = {e["line"]: e["certainty"] for e in entries}
+        self.assertEqual((said[8], said[9]), ("found", "check"))
+
+    def test_an_address_from_a_visitor_is_a_question(self):
+        entries = found(
+            {"app.js": f"{EXPRESS}app.get('/a', (req, res) => fetch(req.query.a))\n"}
+        )
+        self.assertEqual([e["certainty"] for e in entries], ["check"])
+        page = "location.replace(document.referrer)\nlocation.replace(location.search.slice(1))\n"
+        self.check({"a.js": page}, ("open-redirect", "a.js", 2))
 
     def test_a_host_and_a_table_that_prove_nothing(self):
         guard = "if (!new RegExp(`^https://${%s}/`).test(req.body.url)) return\n"
@@ -975,6 +1089,43 @@ class Inside(Flow):
             [("libs/a.js", "too-complex")],
         )
 
+    def test_the_time_can_end_inside_a_function(self):
+        """One very long function does not use up what the other detectors need."""
+        calls, call = [], weakness_flow.Flow.call
+
+        def count(flow, *given):
+            calls.append(flow.limit)
+            return call(flow, *given)
+
+        text = "function show(a) {\n" + "  go(a)\n" * 500
+        text += "  document.body.innerHTML = location.hash\n}\n"
+        gap = [("a.js", "too-complex")]
+        # In the second turn the results of the first one stay, as questions.
+        for limit, entries, gaps in (
+            (weakness_flow.FIRST, [], gap),
+            (weakness_flow.SECONDS, [("xss", 502, "check")], []),
+        ):
+            calls.clear()
+            late = lambda flow: flow.limit * (2 if calls.count(limit) > 20 else 0)  # noqa: B023, E731
+            with (
+                self.subTest(limit=limit),
+                patch.object(weakness_flow.Flow, "call", count),
+                patch.object(weakness_flow.Flow, "elapsed", late),
+            ):
+                result = scan({"a.js": text})
+                self.assertLess(calls.count(limit), 40)
+                self.assertEqual(
+                    [
+                        (e["class"], e["line"], e["certainty"])
+                        for e in result["entries"]
+                    ],
+                    entries,
+                )
+                self.assertEqual(
+                    [(e["path"], e["reason"]) for e in result["skipped"]["entries"]],
+                    gaps,
+                )
+
     def test_long_objects_leave_room_for_input(self):
         fields = ", ".join(f"n{n}: 'v{n}'" for n in range(60))
         self.check(
@@ -1461,11 +1612,16 @@ class Components(Flow):
                     "<script>\n  document.body.innerHTML = location.hash\n</script>\n"
                     "<script type='application/json'>\n{ not code\n</script>\n"
                 ),
+                "d.astro": (
+                    "<!-- one\n--- -->\n<!-- two -->\n---\n"
+                    "const q = Astro.url.searchParams.get('q')\n---\n<p set:html={q} />\n"
+                ),
             },
             ("xss", "b.svelte", 6),
             ("open-redirect", "c.astro", 3),
             ("xss", "c.astro", 6),
             ("xss", "c.astro", 9),
+            ("xss", "d.astro", 7),
         )
 
 

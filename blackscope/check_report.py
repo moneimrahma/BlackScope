@@ -21,13 +21,15 @@ from .doctor import version
 from .findings_export import escape
 from .guidance import many
 from .policy import stamp
-from .weakness import CHECK, FOUND, SEVERITIES
+from .weakness import CHECK, FOUND, LOW, SEVERITIES
+from .weakness_recommend import OTHERS_ASK, PROBABLE, group
 
 SCHEMA = "blackscope-check/1"
 LIMITS = (
     "Each result is an observation by BlackScope, not a confirmed vulnerability. A person has to decide.",
     "Nothing found does not mean that nothing is there. BlackScope knows certain frameworks and kinds of weaknesses, and it does not see how the program runs.",
     "Files that were skipped or read only in part can hold more.",
+    "Test code is searched for some kinds of weaknesses only. In test files of Go and Java, for example, input that reaches a dangerous place is not looked for. The report does not list what is left out there.",
     "A result that is missing from a later scan is not present in that scan. That does not show that it was fixed.",
     *CRYPTO_LIMITS[2:3],
     *CRYPTO_LIMITS[5:7],
@@ -67,6 +69,16 @@ UPDATE = "update-package"
 REJECTED = "false-positive"
 SOURCE = "BlackScope code check"
 WAY = " Way: "
+HEADINGS = {
+    FOUND: "Fix, the most serious first",
+    PROBABLE: "Probably a weakness, please check",
+    CHECK: "Only a person can answer these",
+}
+PARTLY = (
+    "BlackScope finds only a part of all weaknesses. It can miss, for example, a record",
+    "that is not tied to its owner, in Supabase queries or in FastAPI with SQLAlchemy.",
+    "Check yourself who may read and change each record.",
+)
 UNREAD = "Not all code and settings were read, so there may be more."
 
 
@@ -80,7 +92,9 @@ def report(at, directory, result, *, source=None, tracked=()):
         level, reason = weakness_recommend.severity(entry)
         items.append(_plain(entry) | {"severity": level, "severity_reason": reason})
     known = _answered(items, tracked)
-    items = [item | {"answered": item["id"] in known} for item in items]
+    items = [
+        item | {"group": group(item), "answered": item["id"] in known} for item in items
+    ]
     steps, sources = weakness_recommend.recommend(
         [item for item in items if not item["answered"]]
     )
@@ -101,7 +115,8 @@ def report(at, directory, result, *, source=None, tracked=()):
         "summary": {
             "files": result["files"],
             "found": _levels(items, FOUND),
-            "to_check": _levels(items, CHECK),
+            "to_check": _levels(items, PROBABLE, CHECK),
+            "probable": _levels(items, PROBABLE),
             "answered": sum(item["answered"] for item in items),
             "in_test_code": sum(item["test_code"] for item in items),
             "cryptography": crypto["summary"]["findings"],
@@ -187,13 +202,11 @@ def _answered(items, tracked):
     return result
 
 
-def _levels(items, certainty):
+def _levels(items, *groups):
     chosen = [
         item["severity"]
         for item in items
-        if item["certainty"] == certainty
-        and not item["test_code"]
-        and not item["answered"]
+        if group(item) in groups and not item["test_code"] and not item.get("answered")
     ]
     return {level: chosen.count(level) for level in SEVERITIES}
 
@@ -234,21 +247,25 @@ def cryptography(report):
     )
 
 
-def causes(report, certainty):
-    """Each recommendation with its results of one certainty, outside test code."""
+def causes(report, name):
+    """Each recommendation with its results of one group, outside test code."""
     items = {item["id"]: item for item in report["items"]}
     result = []
     for step in report["recommendations"]:
         held = [items[key] for key in step["items"]]
-        held = [i for i in held if i["certainty"] == certainty and not i["test_code"]]
+        held = [i for i in held if group(i) == name and not i["test_code"]]
         if held:
             result.append((step, held))
-    order = {name: place for place, name in enumerate(SEVERITIES)}
     for _, held in result:
-        held.sort(key=lambda i: (order[i["severity"]], i["path"], i["line"]))
+        held.sort(key=lambda i: (*_rank(i), i["path"], i["line"]))
     # A cause can hold results of both kinds, so its rank is that of what is shown.
-    result.sort(key=lambda entry: order[entry[1][0]["severity"]])
+    result.sort(key=lambda entry: _rank(entry[1][0]))
     return _packages(result)
+
+
+def _rank(item):
+    """The most serious first, and among equal ones what other routes speak for."""
+    return SEVERITIES.index(item["severity"]), OTHERS_ASK not in item["facts"]
 
 
 def _packages(causes):
@@ -276,7 +293,9 @@ def questions(report):
     for _, held in causes(report, CHECK):
         for item in held:
             result.setdefault(item["question"], []).append(item)
-    return list(result.items())
+    for some in result.values():
+        some.sort(key=_rank)
+    return sorted(result.items(), key=lambda entry: _rank(entry[1][0]))
 
 
 def _count(levels):
@@ -303,22 +322,46 @@ def coverage(report):
     return f"{text}."
 
 
+def _first_group(report):
+    """Found and probable results. Those with the most serious one come first."""
+    held = ((name, causes(report, name)) for name in (FOUND, PROBABLE))
+    return sorted(
+        ((name, entries) for name, entries in held if entries),
+        key=lambda entry: SEVERITIES.index(entry[1][0][1][0]["severity"]),
+    )
+
+
 def headline(report):
     """What was found, in one or two sentences."""
-    summary = report["summary"]
-    found, check = summary["found"], summary["to_check"]
+    summary, items = report["summary"], report["items"]
     missing = f"{many(len(summary['failed']), 'part')} of the check did not finish."
-    if total := sum(found.values()):
-        problem = many(total, "likely problem")
-        yield f"Found {problem} to fix: {_count(found)}."
+    first = _first_group(report)
+    for name, _ in first:
+        levels = _levels(items, name)
+        total = sum(levels.values())
+        if name == FOUND:
+            yield f"Found {many(total, 'problem')} to fix: {_count(levels)}."
+        else:
+            what = (
+                "weakness, please check it"
+                if total == 1
+                else "weaknesses, please check them"
+            )
+            yield f"Found {total} probable {what}: {_count(levels)}."
+    levels = _levels(items, CHECK)
+    if total := sum(levels.values()):
+        worst = next(name for name in SEVERITIES if levels[name])
+        points = many(total, "more point" if first else "point")
+        yield f"{points} {'needs' if total == 1 else 'need'} an answer from a person. The most serious is {worst}."
+    if first or total:
         if summary["failed"]:
             yield missing
     elif summary["failed"]:
         yield f"No problem was found, but {missing}"
     else:
         yield "No problem was found that the code itself shows."
-    if total := sum(check.values()):
-        yield f"{many(total, 'more point')} {'needs' if total == 1 else 'need'} an answer from a person."
+    if not first:
+        yield from PARTLY
     if total := summary.get("answered"):  # Missing in older records.
         yield f"{many(total, 'question')} {'was' if total == 1 else 'were'} answered before in the findings record."
 
@@ -390,44 +433,73 @@ def _detailed(number, step, held):
     else:
         yield from _wrapped("Seen:", item["what"])
     yield from _wrapped("Risk:", _first(step["could"]))
+    if item["question"]:
+        yield from _wrapped("Check:", item["question"])
     yield from _wrapped("Fix:", _first(step["replacement"]))
 
 
-def _to_fix(report):
-    found = causes(report, FOUND)
-    if not found:
-        return
+def _cut(report):
+    """What the terminal shows: [(group, shown, left)]. Each entry has its results last.
+
+    If something serious of any group does not fit, no low point of another is shown.
+    """
+    groups = [(name, SHORT, held) for name, held in _first_group(report)]
+    if asked := questions(report):
+        groups.append((CHECK, QUESTIONS, asked))
+    serious = {
+        name: [entry for entry in entries if entry[1][0]["severity"] != LOW]
+        for name, _, entries in groups
+    }
+    full = any(len(serious[name]) > most for name, most, _ in groups)
+    for name, most, entries in groups:
+        shown = (serious[name] if full else entries)[:most]
+        yield name, shown, entries[len(shown) :]
+
+
+def _left(left, shown, one, word):
+    """How many entries the terminal leaves out."""
+    if left:
+        count = many(len(left), f"more {one}" if shown else one)
+        places = many(sum(len(held) for _, held in left), "place")
+        yield f"  {'And ' if shown else ''}{count} {word} {places}, in the report."
+
+
+def _to_fix(name, shown, left, full):
     yield ""
-    yield "Fix, the most serious first:", "bold"
-    for number, (step, held) in enumerate(found[:FULL], 1):
-        yield from _detailed(number, step, held)
-    rest = found[FULL:]
-    for number, (step, held) in enumerate(rest[: SHORT - FULL], FULL + 1):
+    yield f"{HEADINGS[name]}:", "bold"
+    for number, (step, held) in enumerate(shown, 1):
+        if number <= full:
+            yield from _detailed(number, step, held)
+            continue
         yield f"  {number}. {held[0]['severity'].upper():<6}  {step['title']}"
         named = step.get("packages") or ()
         yield f"{'':5}{_some(named, 4) if len(named) > 1 else _names(held, 2)}"
-    if left := rest[SHORT - FULL :]:
-        places = sum(len(held) for _, held in left)
-        yield f"  And {many(len(left), 'more cause')} with {many(places, 'place')}, in the report."
+    yield from _left(left, shown, "cause", "with")
 
 
-def _to_ask(report):
-    asked = questions(report)
-    if not asked:
-        return
+def _to_ask(shown, left):
     yield ""
-    yield "Only a person can answer these:", "bold"
-    for number, (question, held) in enumerate(asked[:QUESTIONS], 1):
+    yield f"{HEADINGS[CHECK]}:", "bold"
+    for number, (question, held) in enumerate(shown, 1):
         yield from textwrap.wrap(
-            f"{number}. {question}",
+            f"{number}. {held[0]['severity'].upper()}: {question}",
             WIDTH,
             initial_indent="  ",
             subsequent_indent="     ",
         )
         yield f"{'':5}{_names(held, 2)}"
-    if left := asked[QUESTIONS:]:
-        places = sum(len(held) for _, held in left)
-        yield f"  And {many(len(left), 'more question')} about {many(places, 'place')}, in the report."
+    yield from _left(left, shown, "question", "about")
+
+
+def _results(report):
+    groups = list(_cut(report))
+    # Two groups with details have to fit where one stands otherwise.
+    full = FULL if sum(name != CHECK for name, *_ in groups) < 2 else FULL - 1
+    for name, *entries in groups:
+        if name == CHECK:
+            yield from _to_ask(*entries)
+        else:
+            yield from _to_fix(name, *entries, full)
 
 
 def _crypto_lines(report):
@@ -505,7 +577,8 @@ def terminal(report):
     yield coverage(report)
     if text := compared(report):
         yield text
-    bad = summary["found"]["high"] or summary["found"]["medium"]
+    levels = _levels(report["items"], FOUND, PROBABLE)
+    bad = levels["high"] or levels["medium"]
     first, *more = headline(report)
     yield (first, "red") if bad else first
     yield from more
@@ -513,8 +586,7 @@ def terminal(report):
         yield f"{summary['in_test_code']} more in test code, listed in the report."
     if not report["complete"]:
         yield UNREAD, "yellow"
-    yield from _to_fix(report)
-    yield from _to_ask(report)
+    yield from _results(report)
     yield from _crypto_lines(report)
     yield from _not_read(report)
 
@@ -583,17 +655,34 @@ def _sources(step):
     return f"Sources: {', '.join(step['sources'])}, listed at the end.\n"
 
 
+def _by_question(held):
+    text, groups = "", {}
+    for item in held:
+        groups.setdefault(item["question"], []).append(item)
+    for question, some in groups.items():
+        text += f"**{escape(question)}**\n\n" if question else ""
+        text += f"{_places(some)}\n"
+    return text
+
+
 def _fixes(report):
-    text = "\n## Fix, the most serious first\n"
-    found = causes(report, FOUND)
-    if not found:
-        return text + f"\n{next(headline(report))}\n"
-    for number, (step, held) in enumerate(found, 1):
-        level = held[0]["severity"].capitalize()
-        text += f"\n### {number}. {level}: {escape(step['title'])}\n\n"
-        text += f"**What a stranger could do:** {escape(step['could'])}\n\n"
-        text += f"**{many(len(held), 'place')}:**\n\n{_places(held)}\n"
-        text += _advice(step) + _sources(step)
+    groups = _first_group(report)
+    if not groups and causes(report, CHECK):
+        return ""
+    if not groups:
+        text = " ".join([next(headline(report)), *PARTLY])
+        return f"\n## {HEADINGS[FOUND]}\n\n{text}\n"
+    text = ""
+    for name, entries in groups:
+        text += f"\n## {HEADINGS[name]}\n"
+        if name == PROBABLE:
+            text += "\nAn input seems to reach a dangerous call. BlackScope can miss a check on the way, so read each way before you change something.\n"
+        for number, (step, held) in enumerate(entries, 1):
+            level = held[0]["severity"].capitalize()
+            text += f"\n### {number}. {level}: {escape(step['title'])}\n\n"
+            text += f"**What a stranger could do:** {escape(step['could'])}\n\n"
+            text += f"**{many(len(held), 'place')}:**\n\n{_by_question(held)}"
+            text += _advice(step) + _sources(step)
     return text
 
 
@@ -601,15 +690,11 @@ def _asked(report):
     asked = causes(report, CHECK)
     if not asked:
         return ""
-    text = "\n## Only a person can answer these\n\n"
-    text += "BlackScope saw something that may be right on purpose. They are not counted as problems.\n"
+    text = f"\n## {HEADINGS[CHECK]}\n\n"
+    text += "BlackScope cannot tell alone whether these are right on purpose. Each can be a real weakness.\n"
     for number, (step, held) in enumerate(asked, 1):
         text += f"\n### Question {number}: {escape(step['title'])}\n\n"
-        groups = {}
-        for item in held:
-            groups.setdefault(item["question"], []).append(item)
-        for question, some in groups.items():
-            text += f"**{escape(question)}**\n\n{_places(some)}\n"
+        text += _by_question(held)
         text += f"**What a stranger could do if this is a mistake:** {escape(step['could'])}\n\n"
         text += _advice(step) + _sources(step)
     return text
@@ -747,9 +832,15 @@ def sarif(report):
         text = f"{item['what']}. {item['question'] or ''}".strip()
         if item["subject"]:
             text = f"{item['subject']}: {text}"
-        level = "note" if asks else LEVELS[item["severity"]]
+        level = LEVELS[item["severity"]]
+        if asks:
+            serious = group(item) == PROBABLE and level != "note"
+            level = "warning" if serious else "note"
         result = _sarif_result(item, rule, level, text)
-        result["properties"] = {"certainty": item["certainty"]}
+        result["properties"] = {
+            "certainty": item["certainty"],
+            "group": group(item),
+        }
         if item.get("answered"):
             result["suppressions"] = [{"kind": "external", "status": "accepted"}]
         if len(item["steps"]) > 1:

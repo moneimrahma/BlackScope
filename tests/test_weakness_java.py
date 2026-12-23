@@ -2,6 +2,7 @@ import unittest
 from unittest import mock
 
 from blackscope import weakness_flow, weakness_java_flow
+from tests.apart import setUpModule  # noqa: F401
 from tests.test_weakness_flow import found
 
 WEB = "package shop.web;\nimport org.springframework.web.bind.annotation.*;\n"
@@ -232,7 +233,8 @@ return null;"""
     def test_archives(self):
         text = (
             "import java.io.*; import java.util.zip.*;\nclass A { void x(ZipInputStream in, File dir) throws Exception {\n"
-            "ZipEntry e = in.getNextEntry();\nFile f = new File(dir, e.getName());\n%s\nnew FileOutputStream(f);\n} }"
+            "ZipEntry e = in.getNextEntry();\nFile f = new File(dir, e.getName());\n%s\nnew FileOutputStream(f);\n}\n"
+            "public static void main(String[] a) throws Exception { new A().x(null, null); } }"
         )
         self.check(text % "", ("path-traversal", "A.java", 6))
         self.check(

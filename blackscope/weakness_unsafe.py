@@ -34,7 +34,7 @@ from .crypto_flow import (
     Typed,
 )
 from .crypto_walk import LANGUAGES
-from .weakness import CHECK, FOUND, Step, Weakness
+from .weakness import CHECK, FOUND, MAX_STEPS, Step, Weakness
 from .weakness_code import (
     PYTHON,
     Choice,
@@ -49,6 +49,7 @@ from .weakness_code import (
     dotted,
     walk,
 )
+from .weakness_spots import mark_of
 
 NAME = "unsafe"
 SECRET_RULES = frozenset(("secret-value", "secret-fallback", "signing-key-in-code"))
@@ -78,6 +79,29 @@ LIVE_SETTING = "Is the setting always there when the program runs for real?"
 DEBUGGER = "The debugger can run code and listens on every address."
 STARTED = "Is this file started directly on the live server?"
 SAMPLE = "Is this value used, or is it only a sample?"
+NEVER_MADE = "Does the program use this class? Nothing outside tests seems to."
+NOT_NAMED = "Is this value in use anywhere? Apart from tests, no code that was read has its name."
+ELSEWHERE = "Does the live server run with this value, or does something else set it?"
+MAIL_HOST = (
+    "Does the mail server run on the same computer, or is the way to it encrypted?"
+)
+CHANGED = (
+    "The file also sets this in another line. Which one counts on the live server?"
+)
+SWITCHED_ON = {
+    "session-cookie": {"secure", "httpOnly"},
+    "certificate-check-off": {"rejectUnauthorized", "strictSSL"},
+}
+IN_BROWSER = (
+    "Does code for the browser read this variable? The build puts it only there."
+)
+SET_BY_NAME = (
+    "session-cookie",
+    "no-cross-site-protection",
+    "any-origin-with-credentials",
+    "signing-key-in-code",
+)
+NEVER_READ = "Does a connection of this project really use this setting?"
 READ_ONLY = "Is the answer trusted, for example as code or settings?"
 NEARBY = "Is this server always on the same computer?"
 SCANNED = "Does this only look at how a server answers?"
@@ -120,6 +144,7 @@ MAX_APART = 30  # lines
 MANY = "(many)"
 MAX_PASSED = 500
 MAX_KINDS = 4
+MANY_KEYS = "Is this a real key, or an example? Keys of many services stand here."
 ADDRESS_LIKE = frozenset(
     "url uri host endpoint server address base origin site link".split()
 )
@@ -284,7 +309,10 @@ SIGNER_MODULES = (
 
 @dataclass(slots=True, frozen=True)
 class Seen:
-    """rule: a key of RULES. text: the question of a check, or a note, in our words."""
+    """rule: a key of RULES. text: the question of a check, or a note, in our words.
+    name: that of a variable in a Compose file. made: the class that the place is in.
+    more: other lines of the file that this one result stands for. setting: the mark of
+    the name of a variable in an .env file. option: the setting of Flask or Django."""
 
     rule: str
     line: int
@@ -292,6 +320,11 @@ class Seen:
     certainty: str = FOUND
     text: str = ""
     api: str | None = None
+    name: str | None = None
+    made: str | None = None
+    more: tuple = ()
+    setting: bytes = b""
+    option: str | None = None
 
 
 @dataclass(slots=True)
@@ -303,7 +336,11 @@ class Facts:
     password) of those that get a password or token.
     passed: (function, name, line) of addresses that a function gets, where the caller
     also has a password. cookies: the program knows a visitor by a cookie. started:
-    files of Python that a Dockerfile or the like runs."""
+    files of Python that a Dockerfile or the like runs. used: names of classes that the
+    file takes from others or uses itself, and "*" with a file of which it passes all on.
+    named: marks of all names in the file that could be those of a secret, three bytes
+    each. code: this is a program and not a settings file. given: settings of Flask and
+    Django that get a value here."""
 
     seen: list = field(default_factory=list)
     offered: dict = field(default_factory=dict)
@@ -314,9 +351,21 @@ class Facts:
     passed: list = field(default_factory=list)
     cookies: bool = False
     started: list = field(default_factory=list)
+    used: frozenset = frozenset()
+    named: bytes = b""
+    code: bool = False
+    given: set = field(default_factory=set)
 
 
 CHOSEN = Other()
+ONLY_HERE = (
+    "Does code for the browser read this variable too? This file stays on the server."
+)
+NEXT_SERVER_FILE = re.compile(
+    r"(?:.*/)?(?:app/(?:.*/)?route|pages/api/.*|middleware|instrumentation)\.[cm]?[jt]sx?"
+)
+PAIR = ("check_hostname", "verify_mode")  # Together they are one result.
+CLASS_NAME = re.compile(r"(?:[\w./-]*[./])?([A-Z]\w*)")
 MAX_OFFERED = 2000
 
 
@@ -330,6 +379,7 @@ class Look:
         self.reached, self.tables, self.facts = {}, {}, {}
         self.wanted, self.exempt = {}, False
         self.inside = None  # the function that is looked at
+        self.made = None  # the class that is looked at, if others have to name it
         self.outermost = None  # the one around all others
         self.inside_name = ""  # its own name, or that of the variable it is put into
         self.lines, self.accepted, self.sent = text.split("\n"), {}, {}
@@ -588,9 +638,17 @@ class Look:
             return
         if (self.guarded or self.debugs) and certainty == FOUND:
             certainty, text = CHECK, CROSS
+        if rule == "certificate-check-off" and isinstance(node, Attr):
+            values = self.fields.get(self.dotted(node), ())
+            if len({str(self.fixed(v) or self.dotted(v)) for v in values}) > 1:
+                certainty, text = CHECK, CHANGED
+        if certainty == FOUND and not self.python and rule in SWITCHED_ON:
+            if SWITCHED_ON[rule] & self.once("switched on", self.switched_on):
+                certainty, text = CHECK, CHANGED
         if rule in ("certificate-check-off", "host-key-check-off"):
-            if (rule, line - 1) in self.found:
-                return  # check_hostname and verify_mode belong together.
+            together = isinstance(node, Attr) and node.name in PAIR
+            if together and (rule, line - 1) in self.found:
+                return
             if self.opted:
                 return
             named = [n for n in (getattr(self.inside, "name", ""), *self.around) if n]
@@ -623,7 +681,18 @@ class Look:
         key = rule, line
         old = self.found.get(key)
         if old is None or old.certainty == CHECK and certainty == FOUND:
-            self.found[key] = Seen(rule, line, column, certainty, text, api)
+            made = self.made if RULES[rule][0] == "unsafe-transport" else None
+            self.found[key] = Seen(rule, line, column, certainty, text, api, made=made)
+
+    def switched_on(self):
+        """Options that a line of their own sets, as in options.secure = true."""
+        return {
+            n.target.name
+            for n in self.all
+            if isinstance(n, Assign)
+            and isinstance(n.target, Attr)
+            and self.fixed(n.value) is not False
+        }
 
     def nearby(self):
         """Whether the function itself chooses this computer as the address."""
@@ -635,6 +704,72 @@ class Look:
             and any(isinstance(i, Const) and i.value in HERE for i in (n.yes, n.no))
             for n in walk(self.inside.body)
         )
+
+    def plain_class(self, node):
+        """The name of a class that others have to use by this name, or None."""
+        return (
+            node.name if id(node) not in self.once("named", self.named_apart) else None
+        )
+
+    def named_apart(self):
+        """Classes that a framework or their base can make, or with another name."""
+        found = set()
+        renamed = {
+            getattr(n.value, "name", None) or n.local
+            for n in self.all
+            if isinstance(n, Export) and not n.target and n.name != n.local
+        }
+        for node in self.all:
+            if isinstance(node, Decorated):
+                found |= {id(n) for n in walk([node.item]) if isinstance(n, Class)}
+            elif isinstance(node, (Assign, Export)):
+                found.add(id(node.value))
+            elif isinstance(node, Class) and (
+                node.name in renamed
+                or node.bases
+                or any(isinstance(n, Assign) for n in node.body[:1])
+            ):
+                found.add(id(node))
+        return found
+
+    def taken(self):
+        """The names of classes that this file takes from others or uses itself."""
+        found = set()
+        for node in self.all:
+            if isinstance(node, Import):
+                found.add(node.target.rpartition(".")[2])
+            elif isinstance(node, Export) and node.target:
+                name = node.local or node.name
+                end = node.target.rpartition("/")[2].partition(".")[0]
+                found.add(f"*{end}" if name == "*" else name)
+            elif isinstance(node, (Name, Attr)) and node.name[:1].isupper():
+                found.add(node.name)
+            elif isinstance(node, Const) and isinstance(node.value, str):
+                # Some programs load a class by a text such as "shop.mail.Sender".
+                # A text can be a secret, so only a mark of it is kept.
+                if match := CLASS_NAME.fullmatch(node.value[:200]):
+                    found.add(mark_of(match[1]))
+        return frozenset(found)
+
+    def unread(self):
+        """Tables of settings that are only given to other files, under a name."""
+        given = {n.local for n in self.all if isinstance(n, Export) and not n.target}
+        names = Counter(n.name for n in self.all if isinstance(n, Name))
+        found, waiting = set(), []
+        for node in self.all:
+            if isinstance(node, Assign) and isinstance(node.target, Name):
+                if node.target.name in given and names[node.target.name] == 1:
+                    waiting.append(node.value)
+        while waiting:
+            node = waiting.pop()
+            if isinstance(node, Table):
+                found.add(id(node))
+                waiting += [value for _, value in node.pairs]
+            elif isinstance(node, Group):
+                waiting += node.items
+            elif isinstance(node, Choice):
+                waiting += node.yes, node.no
+        return found
 
     def once(self, name, work):
         """What holds for the whole file is looked up one time."""
@@ -656,6 +791,7 @@ class Look:
                 for line in known[1:]:
                     del self.found["secret-value", line]
                 key = "secret-value", known[0]
+                self.found[key] = replace(self.found[key], more=tuple(known[1:]))
                 if secrets.meaning(name) != "login":
                     self.found[key] = replace(
                         self.found[key], certainty=CHECK, text=SAMPLE
@@ -697,12 +833,14 @@ class Look:
         elif isinstance(node, Function):
             self.function(node)
         elif isinstance(node, Class):
+            around, self.made = self.made, self.made or self.plain_class(node)
             bases = " ".join(self.dotted(base) for base in node.bases)
             for item in node.body:
                 if "Settings" in bases and isinstance(item, Assign):
                     # The environment comes before this value.
                     self.hold(name_of(item.target), item.value, fallback=True)
                 self.visit(item)
+            self.made = around
         elif isinstance(node, Branch):
             self.branch(node)
         elif isinstance(node, (Choice, Logic)):
@@ -1202,8 +1340,10 @@ class Look:
                     "Does this connection switch to encryption before it signs in?"
                 )
                 self.add("password-over-plain-connection", node, CHECK, question)
-            else:
+            elif self.far(node.func.base):
                 self.add("password-over-plain-connection", node)
+            else:
+                self.add("password-over-plain-connection", node, CHECK, MAIL_HOST)
         elif last == "starttls" and isinstance(node.func, Attr):
             key = dotted(node.func.base), id(self.inside)
             self.upgraded.setdefault(key, self.path_of_branches)
@@ -1488,7 +1628,7 @@ class Look:
         rows, _ = self.rows(node)
         # authenticate({ rejectUnauthorized: false }) is about people.
         if not self.around or not PEOPLE & set(secrets.words(self.around[-1])):
-            self.unsafe_option(rows)
+            self.unsafe_option(rows, node)
         if "origin" in rows and self.fixed(rows.get("credentials")) is True:
             found = self.possible(rows["origin"])
             for option in found if not self.only_debug(rows["origin"]) else ():
@@ -1675,7 +1815,7 @@ class Look:
                 return True
         return False
 
-    def unsafe_option(self, rows):
+    def unsafe_option(self, rows, node):
         if self.path.endswith(("sx", "vue")) and any(
             module.startswith("socket.io-client") for module in self.modules.values()
         ):
@@ -1687,10 +1827,21 @@ class Look:
                 if self.once("strict", self.strict):
                     question = "Which servers get this choice, and is the strict one the default?"
                     self.add("certificate-check-off", rows[name], CHECK, question)
+                elif id(node) in self.once("unread", self.unread):
+                    self.add("certificate-check-off", rows[name], CHECK, NEVER_READ)
                 else:
                     self.add("certificate-check-off", rows[name])
         if self.fixed(rows.get("ignoreTLS")) is True and "auth" in rows:
-            self.add("password-over-plain-connection", rows["ignoreTLS"])
+            host = self.fixed(rows.get("host"))
+            if isinstance(host, str) and self.plain(Const(value=f"http://{host}")):
+                self.add("password-over-plain-connection", rows["ignoreTLS"])
+            else:
+                self.add(
+                    "password-over-plain-connection",
+                    rows["ignoreTLS"],
+                    CHECK,
+                    MAIL_HOST,
+                )
         if self.fixed(rows.get("dangerouslyAllowBrowser")) is True and not self.test:
             self.add(
                 "server-key-in-browser",
@@ -1711,6 +1862,15 @@ class Look:
         self.sends(node.args[0], node, parts)
         if self.plain(node.args[0]) and ("auth" in named or self.carries(parts)):
             self.add("password-over-plain-connection", node)
+
+    def far(self, server):
+        """Whether the code names a mail server on another network."""
+        call = self.single(server.name) if isinstance(server, Name) else server
+        if not isinstance(call, Call):
+            return False
+        host = call.args[0] if call.args else call.named.get("host")
+        host = self.fixed(host)
+        return isinstance(host, str) and self.plain(Const(value=f"http://{host}"))
 
     def plain(self, address):
         """Whether this is a fixed address with http that leads to another network."""
@@ -2071,7 +2231,31 @@ class Look:
     def attribute(self, node):
         base = node.base
         if isinstance(base, Attr) and base.name == "env" and secrets.exposed(node.name):
-            self.add("secret-sent-to-browser", node, FOUND)
+            if self.once("server", self.server):
+                self.add("secret-sent-to-browser", node, CHECK, ONLY_HERE)
+            elif self.in_browser(node.name):
+                self.add("secret-sent-to-browser", node, FOUND)
+            else:
+                self.add("secret-sent-to-browser", node, CHECK, IN_BROWSER)
+
+    def in_browser(self, name):
+        """Whether the file itself shows that a build puts it into the browser."""
+        if any(
+            isinstance(n, Const) and n.value == "use client" for n in self.nodes[:3]
+        ):
+            return True
+        page = self.path.endswith(("sx", ".vue", ".svelte"))
+        return page and not name.startswith("NEXT_PUBLIC_")
+
+    def server(self):
+        """Whether Next.js never puts this file into a page for the browser."""
+        return bool(
+            NEXT_SERVER_FILE.fullmatch(self.path)
+            or any(
+                isinstance(n, Const) and n.value == "use server" for n in self.nodes[:3]
+            )
+            or any(isinstance(n, Import) and n.full == "server-only" for n in self.all)
+        )
 
     def settings(self):
         """Django settings, which are plain names at the top of a file."""
@@ -2461,6 +2645,7 @@ def texts(text, path=""):
             # One question for each file is enough, and none about a sample.
             if (
                 kind in asked
+                and not sure
                 or unsure
                 or offset > tests
                 or LOCAL_KEY.search(path)
@@ -2480,9 +2665,7 @@ def texts(text, path=""):
         yield seen(offset, sure, "" if sure else question, f"secret.{kind}")
     if unsure or PIPELINE.fullmatch(path):
         return
-    pairs, held = [*secrets.pairs(path, text)], {}
-    for offset, _, name in pairs:
-        held.setdefault(name, []).append(offset)
+    pairs, held = [], {}
     for offset in secrets.signed_in_go(text) if path.endswith(".go") else ():
         line = bisect_right(starts, offset)
         known.add(line)
@@ -2490,14 +2673,27 @@ def texts(text, path=""):
     # A search key of Algolia is public, and its name does not say so.
     unsure = "algolia" in text.lower()
     compose = COMPOSE_FILE.fullmatch(path)
+    for offset, sure, name in secrets.pairs(path, text):
+        if bisect_right(starts, offset) not in known:
+            pairs.append((offset, sure, name))
+            held.setdefault(name, []).append(offset)
+    # One result stands for a list. It is the first that is sure, if there is one.
+    certain = {name: offset for offset, sure, name in reversed(pairs) if sure}
     for offset, sure, name in pairs:
-        if len(held[name]) > 2 and offset != held[name][0]:
-            continue  # The same field three times is a list. One question is enough.
+        if len(held[name]) > 2 and offset != certain.get(name, held[name][0]):
+            continue  # The same field three times is a list. One result is enough.
         if compose and secrets.meaning(name) == "login":
             continue
-        if bisect_right(starts, offset) not in known:
-            sure = sure and not unsure
-            yield seen(offset, sure, "" if sure else SAMPLE)
+        if bisect_right(starts, offset) in known:
+            continue
+        sure = sure and not unsure
+        found = seen(offset, sure, "" if sure else SAMPLE)
+        if len(held[name]) > 2:
+            more = {bisect_right(starts, other) for other in held[name]}
+            found = replace(found, more=tuple(sorted(more - {found.line})))
+        if sure and SETTINGS_FILE.fullmatch(path):
+            found = replace(found, setting=mark_of(name.lower()))
+        yield replace(found, name=name) if compose else found
 
 
 # A key that says by its path that it is for a computer of a developer.
@@ -2537,6 +2733,76 @@ def wants(path, head):
     return ending in SETTINGS or ending in LANGUAGES or ending in CODE
 
 
+NAMES = re.compile(r"\w{3,100}")
+SECRET_WORD = re.compile(
+    r"(?i)secret|pass|pwd|token|key|credential|bearer|auth|role|salt|pepper|sign|encrypt|"
+    r"url|dsn"
+)
+
+
+def named(path, text):
+    """Marks of the names that the file has, to see whether anything reads a variable."""
+    if TEST_FILE.fullmatch(path):
+        return b""
+    if SETTINGS_FILE.fullmatch(path):
+        names = {match[1] for match in USED_SETTING.finditer(text)}
+    else:
+        names = {name for name in {*NAMES.findall(text)} if SECRET_WORD.search(name)}
+    return b"".join(sorted({mark_of(name.lower()) for name in names}))
+
+
+USED_SETTING = re.compile(r"\$\{?(\w{3,100})")
+
+
+# Settings of Flask and Django, to which several files can give a value.
+OPTION = re.compile(
+    r"(?i)(?<!\w)(secret_key|session_cookie_(?:secure|httponly)|wtf_csrf_(?:enabled|check_default)|"
+    r"cors_origins|cors_allow_credentials|cors_allow_all_origins|cors_origin_allow_all)"
+    r"(?!\w)[\"']?\]?\s{0,9}(?:=(?!=)|:)"
+)
+FRAME = re.compile(r"INSTALLED_APPS|ROOT_URLCONF|MIDDLEWARE|\bflask")
+LOADS = re.compile(
+    r"config\.from_|import \*|\bexec\(|django_heroku|\.config\.(?:update|load)"
+)
+LOCAL_START = re.compile(
+    r"\.run\([^)\n]{0,200}host\s?=\s?[\"'](?:127\.0\.0\.1|localhost)[\"']"
+)
+
+
+def overridden(path, text, seen):
+    """Note which setting a result is about, and whether the file changes it later."""
+    lines = text.split("\n")
+    if seen.certainty != FOUND or not FRAME.search(text) or seen.line > len(lines):
+        return seen
+    match = OPTION.search(lines[seen.line - 1])
+    option = match[1].lower() if match else None
+    if seen.rule == "any-origin-with-credentials" and "flask_cors" in text:
+        option = option or "cors_origins"
+    if option is None or seen.rule not in SET_BY_NAME:
+        return seen
+    rest = "\n".join(lines[seen.line :])
+    if LOADS.search(rest) or option in given(rest):
+        return replace(seen, certainty=CHECK, text=ELSEWHERE)
+    if seen.rule == "session-cookie" and LOCAL_START.search(text):
+        return replace(seen, certainty=CHECK, text=ELSEWHERE)
+    return replace(seen, option=option)
+
+
+def given(text):
+    """The settings that a file gives a value, and "whole" if it is a program itself."""
+    whole = {"whole"} if re.search(r"\bFlask\(|INSTALLED_APPS", text) else set()
+    return whole | {match[1].lower() for match in OPTION.finditer(text)}
+
+
+def _together(one, other, given):
+    """Whether two files can be about one program. A project may hold several."""
+    a, b = posixpath.dirname(one), posixpath.dirname(other)
+    near = a == b or not a or not b or f"{a}/".startswith(f"{b}/")
+    return one != other and (
+        near or f"{b}/".startswith(f"{a}/") or "whole" not in given
+    )
+
+
 def read(file):
     if file.path.rpartition("/")[2] == ".gitignore":
         rules = file.text()
@@ -2546,18 +2812,29 @@ def read(file):
     if b"\0" in file.content:
         return None
     facts, known = Facts(), [*texts(file.text(), file.path)]
+    facts.named = named(file.path, file.text())
+    facts.code = file.path.rpartition(".")[2].lower() in CODE
+    if file.path.endswith((".py", ".cfg", ".toml", ".json")):
+        if not TEST_FILE.fullmatch(file.path) and not DEVELOPMENT_FILE.fullmatch(
+            file.path
+        ):
+            facts.given = given(file.text())
     if STARTS_FILES.fullmatch(file.path):
         text = file.text()[:200_000]
         facts.started = [m[1] for m in islice(STARTED_FILE.finditer(text), 100)]
     if file.language in (PYTHON, "javascript", "typescript"):
         look = Look(file.code().body, file.language, file.path, file.text())
         facts.seen = look.run()
+        if look.python:
+            text = file.text()
+            facts.seen = [overridden(file.path, text, s) for s in facts.seen]
         facts.offered = look.offers()
         facts.wanted = [*look.wanted.values()]
         facts.accepted = [*look.accepted.values()]
         facts.sent = [*look.sent.values()]
         facts.passed = [*look.passed.values()]
         facts.cookies = not look.test and look.knows_by_cookie()
+        facts.used = frozenset() if look.test else look.taken()
     # One secret is one result. The format says more than the name.
     lines = {seen.line for seen in known}
     signed = {s.line for s in facts.seen if s.rule == "signing-key-in-code"}
@@ -2570,7 +2847,17 @@ def read(file):
     ]
     facts.seen = sorted({*kept, *known}, key=lambda s: (s.line, s.column, s.rule))
     kept = facts.seen, facts.offered, facts.wanted, facts.accepted, facts.sent
-    kept = *kept, facts.passed, facts.cookies, facts.started
+    kept = (
+        *kept,
+        facts.passed,
+        facts.cookies,
+        facts.started,
+        facts.used,
+        facts.named,
+        facts.given,
+        # A file of a language without rules does not count as read for this alone.
+        facts.code and file.language,
+    )
     return facts if any(kept) else None
 
 
@@ -2579,7 +2866,10 @@ def connect(project):
     results, steps = {}, {}
     for path, found in facts.items():
         for seen in found.seen:
-            results[path, seen.line, RULES[seen.rule][0]] = seen
+            key = path, seen.line, RULES[seen.rule][0]
+            old = results.get(key)
+            if old is None or old.certainty == CHECK or seen.certainty == FOUND:
+                results[key] = seen
     for path, found in facts.items():
         for name, line, _ in found.wanted:
             target = project.resolve(path, name)
@@ -2601,14 +2891,47 @@ def connect(project):
         if found.ignored and rules < MAX_RULES:
             ignored[path] = found.ignored
             rules += found.ignored.count("\n") + 1
-    told, kinds = Counter(), {s.api for s in results.values() if s.certainty == FOUND}
+    told, rows = {}, []
+    kinds = {s.api for s in results.values() if s.certainty == FOUND}
     kinds = {api for api in kinds if api and api.startswith("secret.")}
     cookies = {_part(path) for path, found in facts.items() if found.cookies}
     started = {
         posixpath.basename(name) for found in facts.values() for name in found.started
     }
+    # The check of settings files tells these secrets, or knows that they are for tests.
+    told_there = {
+        (path, spot.line)
+        for path, found in project.facts("settings").items()
+        for spot in found.spots
+        if spot.mark
+    }
+    used = frozenset().union(*(found.used for found in facts.values()))
+    named_here = {
+        found.named[at : at + 3]
+        for found in facts.values()
+        for at in range(0, len(found.named), 3)
+    }
+    code = any(found.code for found in facts.values())
     for key, seen in results.items():
         path = key[0]
+        if seen.certainty == FOUND and (
+            seen.option
+            and any(
+                seen.option in f.given and _together(p, path, f.given)
+                for p, f in facts.items()
+            )
+            or DEVELOPMENT_FILE.fullmatch(path)
+            and RULES[seen.rule][0] in ("unsafe-cookie-or-cors", "unsafe-transport")
+        ):
+            seen = replace(seen, certainty=CHECK, text=ELSEWHERE)
+        if seen.setting and code and seen.setting not in named_here:
+            seen = replace(seen, certainty=CHECK, text=NOT_NAMED)
+        if seen.name and (path, seen.line) in told_there:
+            continue
+        if seen.made and seen.certainty == FOUND:
+            passed_on = "*" + posixpath.basename(path).partition(".")[0]
+            if not used & {seen.made, mark_of(seen.made), passed_on}:
+                seen = replace(seen, certainty=CHECK, text=NEVER_MADE)
         api = seen.api or RULES[seen.rule][2]
         part = _part(path)
         if api == "cors.any-origin" and not (
@@ -2619,8 +2942,10 @@ def connect(project):
         if seen.text == DEBUGGER and posixpath.basename(path) not in started:
             seen = replace(seen, certainty=CHECK, text=STARTED)
         if len(kinds) > MAX_KINDS and api in kinds:
-            continue  # Nobody has a key of every service. These test a search for keys.
+            # Few have a key of so many services. These may test a search for keys.
+            seen = replace(seen, certainty=CHECK, text=MANY_KEYS)
         # The same question about a whole folder or project is asked once.
+        more = [(path, line) for line in seen.more]
         group = {
             "secret.private-key": posixpath.dirname(path),
             "secret.browser-client": "",
@@ -2632,16 +2957,22 @@ def connect(project):
             group = posixpath.dirname(path)
         if seen.text == NEARBY:
             group = path
-        if group is not None and seen.certainty == CHECK:
-            told[api, group] += 1
-            if told[api, group] > (3 if api in ASKED_AGAIN else 1):
+        if seen.name:
+            group = seen.name  # The same variable in several Compose files.
+        if group is not None and seen.certainty == CHECK and seen.text != MANY_KEYS:
+            before = told.setdefault((api, group), [])
+            if len(before) >= (3 if api in ASKED_AGAIN else 1):
+                before[-1] += [(path, line) for line in (seen.line, *seen.more)]
                 continue
+            before.append(more)
         if path not in left and SETTINGS_FILE.fullmatch(path) and len(left) < 500:
             left[path] = _kept_out(path, ignored)
         if left.get(path):
             # The rule can be younger than the file, or the folder a copy without Git.
             seen = replace(seen, certainty=CHECK, text=LEFT_OUT)
-        yield _weakness(path, seen, steps.get(key, ()))
+        rows.append((path, seen, steps.get(key, ()), more))
+    for row in rows:
+        yield _weakness(*row)
     yield from _plain(facts)
 
 
@@ -2723,11 +3054,16 @@ def _kept_out(path, ignored):
         folder = posixpath.dirname(folder)
 
 
-def _weakness(path, seen, uses):
+def _weakness(path, seen, uses, more):
     rule, cwe, api, what = RULES[seen.rule]
     api = seen.api or api
     steps = [Step(path, seen.line, "The text is written here")] if uses else []
     steps += [Step(p, line, "It is used as a key here") for p, line in uses[:8]]
+    room = MAX_STEPS - len(steps)
+    steps += [Step(p, line, "The same is here") for p, line in more[:room]]
+    if len(more) > room:
+        left = f"The same is here, and in {len(more) - room} more places"
+        steps[-1] = replace(steps[-1], what=left)
     check = seen.certainty == CHECK
     return Weakness(
         rule,

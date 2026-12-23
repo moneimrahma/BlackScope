@@ -12,6 +12,7 @@ SCHEMAS = (".prisma", ".sql")
 WHAT = {
     "changes-without-sign-in": "This route changes stored records, and no sign-in check was seen on the way there.",
     "starts-program-without-sign-in": "This route starts a program with what the visitor sent, and no sign-in check was seen on the way there.",
+    "starts-job-without-sign-in": "This route starts a job, and no sign-in check was seen on the way there.",
     "writes-file-without-sign-in": "This route writes or deletes a file with what the visitor sent, and no sign-in check was seen on the way there.",
     "reads-without-sign-in": "This route reads private records, and no sign-in check was seen on the way there.",
     "check-without-effect": "The sign-in check stands above the route decorator, so it does not run for this route.",
@@ -75,6 +76,10 @@ def connect(project):
             facts.append("read-only")
         if result.rule == access.ROLE and result.severity == access.HIGH:
             facts.append("changes-rights")
+        if result.strength == 2:
+            facts.append("others-ask")
+        if result.question == access.FROM_SERVICE:
+            facts.append("from-service")
         start = result.steps[0][0] if result.steps else result.place
         yield Weakness(
             result.rule,

@@ -15,6 +15,7 @@ from pathlib import Path
 
 from blackscope import weakness_code, weakness_scan, weakness_secrets, weakness_unsafe
 from blackscope.weakness import File
+from tests.apart import setUpModule  # noqa: F401
 
 RANDOM = "9f8a7b6c5d4e" + "3f2a1b0c9d8e7f6a5b4c"
 PASSWORD = "Winter" + "#2024x"
@@ -330,9 +331,42 @@ class Secrets(Case):
             "glpat-" + "q7Zt3Lm9Xc2Vb8Nk4Rw6",
         )
         files = {f"a{i}.ts": f'f("{kind}");' for i, kind in enumerate(kinds)}
-        self.silent(files)
+        result = found(files)
+        self.assertEqual([entry[3] for entry in result], ["check"] * 5)
         del files["a4.ts"]
         self.assertEqual(len(found(files)), 4)
+
+    def test_what_one_result_stands_for_is_listed(self):
+        def lines(files):
+            return [
+                (e["line"], e["certainty"], [step["line"] for step in e["steps"]])
+                for e in scan(files)["entries"]
+            ]
+
+        field = "const a = { password: '@PASSWORD@' };\n"
+        self.assertEqual(lines({"a.ts": field * 3}), [(1, "check", [2, 3])])
+        many = lines({"a.ts": field * 40})
+        self.assertEqual((len(many), len(many[0][2])), (1, 12))
+        last = scan({"a.ts": field * 40})["entries"][0]["steps"][-1]["what"]
+        self.assertIn("27 more places", last)
+        text = "db_password: 'example'\n" + "db_password: '@RANDOM@'\n" * 3
+        ((_, _, steps),) = lines({"settings.yml": text})
+        self.assertEqual(len(steps), 2)
+        text = f"api_token: {STRIPE}\n" + "api_token: '@RANDOM@'\n" * 3
+        first, second = lines({"settings.yml": text})
+        self.assertEqual((first[:2], second[0], second[2]), ((1, "found"), 2, [3, 4]))
+        # A question on the same line does not take the place of a certain result.
+        line = f'f("{STRIPE}"); const token = `t-${{Math.random()}}`; g({{ apiKey: "@SAMPLE@" }});'
+        self.assertIn("found", [entry[1] for entry in lines({"a.ts": line})])
+        # Only the two settings of one connection belong together.
+        calls = "import requests\n" + "requests.post(u, json=a, verify=False)\n" * 3
+        self.assertEqual([entry[0] for entry in lines({"a.py": calls})], [2, 3, 4])
+        files = {f"p{i}/keys.md.txt.yml": "a: @LOGIN@" for i in range(2)}
+        self.assertEqual(lines(files), [])
+        key = f"{BEGIN}\n{BODY}\n"
+        self.assertEqual(
+            lines({"certs/a.key": key, "certs/b.key": key}), [(1, "check", [1])]
+        )
 
     def test_keys_that_nobody_can_use(self):
         old, new = (
@@ -415,6 +449,69 @@ class Secrets(Case):
         text = "const {} = (err, res) => {{ res.json({{ stack: err.stack }}); }};"
         self.one(text.format("sendErrorDev"), "error.stack", "check")
         self.one(text.format("sendError"), "error.stack")
+
+    def test_settings_that_only_other_files_can_read(self):
+        table = "{ mail: { tls: { rejectUnauthorized: false } } }"
+        api = "tls.certificate-check"
+        self.one(f"export const configs = {table};", api, "check")
+        self.one(f"const configs = {table};\nexport {{ configs }};", api, "check")
+        self.one(f"export const configs = {table};\nopen(configs.mail);", api)
+        self.one(f"export const pool = new Pool({table});", api)
+        self.one(f"module.exports = {table};", api, path="knexfile.js")
+
+    def test_a_class_that_only_tests_make(self):
+        text = (
+            "{}class Sender {{\n  send(token) {{\n"
+            "    return fetch('http://203.0.113.7/a', "
+            "{{ headers: {{ Authorization: token }} }});\n  }}\n}}\n"
+        )
+        sender = text.format("export ")
+        make = "import { Sender } from './sender';\nnew Sender().send(key);\n"
+        for files, certainty in (
+            ({}, "check"),
+            ({"src/sender.test.ts": make}, "check"),
+            ({"src/app.ts": make}, "found"),
+            ({"src/app.ts": make.replace("{ Sender }", "{ Sender as S }")}, "found"),
+            ({"src/index.ts": "export * from './sender';"}, "found"),
+            ({"src/index.ts": "export { Sender } from './sender';"}, "found"),
+            ({"src/app.js": "const { Sender } = require('./sender');"}, "found"),
+            ({"src/app.js": "load('mail.Sender');"}, "found"),
+        ):
+            result = found({"src/sender.ts": sender} | files)
+            self.assertEqual(
+                result, [("src/sender.ts", 3, "http.credentials", certainty)], files
+            )
+        for start in ("export default ", "@Injectable()\nexport ", "module.exports = "):
+            result = found({"src/sender.ts": text.format(start)})
+            self.assertEqual([entry[3] for entry in result], ["found"], start)
+        result = found({"src/sender.ts": sender.replace(" {", " extends Base {", 1)})
+        self.assertEqual([entry[3] for entry in result], ["found"])
+        result = found({"src/sender.ts": sender + "export { Sender as Post };"})
+        self.assertEqual([entry[3] for entry in result], ["found"])
+        result = found({"src/sender.ts": sender + "export const one = new Sender();"})
+        self.assertEqual([entry[3] for entry in result], ["found"])
+        text = (
+            "import requests\nclass Sender:\n    def send(self, token):\n"
+            "        requests.post('http://203.0.113.7/a', auth=token)\n"
+        )
+        self.one(text, "http.credentials", "check", "sender.py")
+        result = found({"sender.py": text, "app.py": "from sender import Sender\n"})
+        self.assertEqual([entry[3] for entry in result], ["found"])
+
+    def test_the_same_secret_in_several_compose_files(self):
+        text = (
+            "services:\n  api:\n    image: x\n    environment:\n      {}: '@RANDOM@'\n"
+        )
+        text = text.format("API_TOKEN")
+        files = {name: text for name in ("compose.yml", "deploy/compose.prod.yml")}
+        self.assertEqual(
+            found(files),
+            [("deploy/compose.prod.yml", 5, "settings.secret-in-settings", "found")],
+        )
+        # The value is too weak for the check of settings files.
+        words = text.replace("@RANDOM@", "Correct" + "-horse-battery")
+        result = found({name: words for name in ("a/compose.yml", "b/compose.yml")})
+        self.assertLessEqual(len(result), 1)
 
     def test_a_browser_checks_certificates_itself(self):
         text = 'import io from "socket.io-client";\nio(url, { rejectUnauthorized: false });'
@@ -514,15 +611,71 @@ class Secrets(Case):
 
     def test_variables_that_the_build_puts_into_the_browser(self):
         self.one(
-            "createClient(u, process.env.NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY);",
+            "'use client';\ncreateClient(u, process.env.NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY);",
             "secret.public-variable",
         )
-        self.one("ask(import.meta.env.VITE_OPENAI_API_KEY);", "secret.public-variable")
+        ask = "ask(import.meta.env.VITE_OPENAI_API_KEY);"
+        self.one(ask, "secret.public-variable", path="src/Chat.tsx")
+        self.one(ask, "secret.public-variable", "check", "src/chat.ts")
         self.silent("createClient(u, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);")
         self.silent("load(import.meta.env.VITE_GOOGLE_MAPS_API_KEY);")
         self.silent("ask(process.env.OPENAI_API_KEY);")
         self.silent("show(import.meta.env.VITE_DISABLE_LOGIN_WITH_PASSWORD);")
         self.silent("show(process.env.NEXT_PUBLIC_PASSWORD_LOGIN_EMAILS);")
+
+    def test_a_public_name_that_only_the_server_reads(self):
+        text = "send(process.env.NEXT_PUBLIC_MAIL_SECRET);"
+        api = "secret.public-variable"
+        for path in ("app/api/clips/route.ts", "src/pages/api/a.js", "middleware.ts"):
+            self.one(text, api, "check", path)
+        self.one("'use server';\n" + text, api, "check", "app/actions.ts")
+        self.one("import 'server-only';\n" + text, api, "check", "lib/mail.ts")
+        for path in ("lib/mail.ts", "app/page.tsx", "components/route-list.tsx"):
+            self.one(text, api, "check", path)
+            self.one("'use client';\n" + text, api, path=path)
+        both = {
+            "app/api/route.ts": text,
+            "components/mail.tsx": "'use client';\n" + text,
+        }
+        self.assertEqual(
+            sorted(entry[::3] for entry in found(both)),
+            [("app/api/route.ts", "check"), ("components/mail.tsx", "found")],
+        )
+
+    def test_a_setting_that_no_code_reads(self):
+        env = {".env.production": "MAIL_PASSWORD=@RANDOM@"}
+        read = "open(process.env.MAIL_PASSWORD);"
+        for files, certainty in (
+            ({}, "found"),
+            ({"src/app.ts": "run();"}, "check"),
+            ({"src/app.ts": read}, "found"),
+            ({"src/app.test.ts": read, "src/app.ts": "run();"}, "check"),
+            ({"src/app.ts": "run();", "compose.yml": "a: ${MAIL_PASSWORD}"}, "found"),
+            (
+                {"settings.py": "class A(BaseSettings):\n    mail_password: str"},
+                "found",
+            ),
+            ({"src/app.ts": "run();", ".env": "URL=x:${MAIL_PASSWORD}@y"}, "found"),
+        ):
+            result = found(env | files)
+            self.assertIn((".env.production", 1, "secret.value", certainty), result)
+        # Every word that can make a name that of a secret is looked for.
+        for words in (
+            *weakness_secrets.LOGIN,
+            *weakness_secrets.KEYS,
+            *weakness_secrets.SIGNS,
+        ):
+            name = "_".join(("API", *words)).upper()
+            result = found(
+                {
+                    ".env.production": f"{name}=@RANDOM@",
+                    "a.ts": f"open(process.env.{name});",
+                }
+            )
+            self.assertEqual([entry[3] for entry in result], ["found"], name)
+        # A key with the format of a service counts whatever its name is.
+        files = {".env.production": f"A={STRIPE}", "src/app.ts": "run();"}
+        self.assertEqual([entry[3] for entry in found(files)], ["found"])
 
     def test_a_settings_file_that_git_leaves_out(self):
         def one(files, certainty):
@@ -662,9 +815,81 @@ class Settings(Case):
         python = 'import httpx\nc = httpx.Client(base_url="http://203.0.113.7", auth=a)'
         self.one(python, "http.credentials", path="a.py")
 
+    def test_a_setting_that_another_place_can_change(self):
+        off = 'app.config["SESSION_COOKIE_SECURE"] = False\n'
+        app = "from flask import Flask\napp = Flask(__name__)\n"
+        run = '\nif __name__ == "__main__":\n    app.run(host="127.0.0.1")\n'
+        django = "INSTALLED_APPS = []\nSESSION_COOKIE_SECURE = False\n"
+        on = "class Live:\n    SESSION_COOKIE_SECURE = True\n"
+        for files, certainty in (
+            ({"web.py": app + off}, "found"),
+            ({"dev.py": app + off}, "check"),
+            ({"start.py": app + off + run}, "check"),
+            ({"web.py": app + off + 'app.config.from_envvar("SHOP")'}, "check"),
+            ({"web.py": app + 'app.config.from_envvar("SHOP")\n' + off}, "found"),
+            (
+                {"web.py": app + off + "if live:\n    " + off.replace("False", "True")},
+                "check",
+            ),
+            ({"web.py": app + off, "live.py": on}, "check"),
+            ({"web.py": app + off, "tests/live.py": on}, "found"),
+            ({"web.py": app + off, "live.py": "SESSION_COOKIE_NAME = 'a'"}, "found"),
+            ({"a/web.py": app + off, "conf/live.py": on}, "check"),
+            ({"a/web.py": app + off, "b/web.py": app + on}, "found"),
+            ({"shop/settings.py": django}, "found"),
+            ({"shop/settings.py": django, "shop/live.py": on}, "check"),
+            ({"shop/settings.py": django + "from .local import *"}, "check"),
+        ):
+            result = found(files)
+            self.assertEqual(
+                [e[2:] for e in result], [("cookie.secure", certainty)], files
+            )
+        key = app + 'app.config["SECRET_KEY"] = "@RANDOM@"\n'
+        api = "secret.signing-key"
+        self.one(key, api, path="web.py")
+        self.one(key + 'app.config.from_pyfile("shop.cfg")', api, "check", "web.py")
+        cors = "from flask_cors import CORS\nCORS(app, supports_credentials=True)\n"
+        files = {"web.py": app + "read(request.cookies)\n" + cors}
+        self.assertEqual([e[3] for e in found(files)], ["found"])
+        files["live.py"] = "CORS_ORIGINS = ['https://shop.invalid']"
+        self.assertEqual([e[3] for e in found(files)], ["check"])
+
+    def test_an_option_that_a_later_line_switches_on(self):
+        for text, option, api in (
+            (
+                "const o = { httpOnly: true };%s\nres.cookie('session_token', t, o);",
+                "secure",
+                "cookie.secure",
+            ),
+            (
+                "const o = { rejectUnauthorized: false };%s\nnew Pool({ ssl: o });",
+                "rejectUnauthorized",
+                "tls.certificate-check",
+            ),
+        ):
+            self.one(text % "", api)
+            self.one(text % f"\nif (live) o.{option} = true;", api, "check")
+            self.one(text % "\nif (live) o.path = '/a';", api)
+
+    def test_a_certificate_check_that_is_switched_on_again(self):
+        off = "import requests\ns = requests.Session()\ns.verify = False\n"
+        api = "tls.certificate-check"
+        self.one(off, api, path="a.py")
+        self.one(off + "s.verify = bundle\n", api, "check", "a.py")
+        self.one(off, api, "check", "dev.py")
+
     def test_mail_with_a_password(self):
         start = "import smtplib\none = smtplib.SMTP(h)\n"
-        self.one(start + "one.login(u, p)", "http.credentials", path="a.py")
+        api = "http.credentials"
+        # The settings can name a mail server on the same computer.
+        self.one(start + "one.login(u, p)", api, "check", "a.py")
+        far = start.replace("(h)", "('mail.shop.org', 25)")
+        self.one(far + "one.login(u, p)", api, path="a.py")
+        near = start.replace("(h)", "('localhost')")
+        self.one(near + "one.login(u, p)", api, "check", "a.py")
+        mail = "createTransport({ host: %s, ignoreTLS: true, auth: { user, pass } });"
+        self.one(mail % "'mail.shop.org'", api)
+        self.one(mail % "process.env.MAIL_HOST", api, "check")
         self.silent(start + "one.starttls()\none.login(u, p)", "a.py")
         self.silent(start + "one.starttls()\nif u:\n    one.login(u, p)", "a.py")
         for text in (

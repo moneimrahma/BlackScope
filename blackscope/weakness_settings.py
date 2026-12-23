@@ -4,8 +4,9 @@ This module decides what a file is and says what each kind of result means. The 
 stand in the modules named after what they read.
 """
 
+import posixpath
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 
 from . import weakness_containers as containers
@@ -16,7 +17,7 @@ from . import weakness_platforms as platforms
 from . import weakness_workflows as workflows
 from .weakness import CHECK, FOUND, MAX_STEPS, Step, Weakness
 from .weakness_settings_words import FACTS, KINDS, PLACES, REASONS
-from .weakness_spots import BROKEN, COMPLEX, Spot, for_development
+from .weakness_spots import BROKEN, COMPLEX, LIVE_PART, Spot, for_development
 from .weakness_yaml import read as read_yaml
 
 NAME = "settings"
@@ -30,6 +31,10 @@ YAML = (".yml", ".yaml")
 CHART = re.compile(r"(?m)^[ \t]*\{\{|:[ \t]*\{\{")
 KEYS = re.compile(rb"(?m)^[\"']?(?:services|apiVersion)[\"']?[ \t]*:")
 # A user that Kubernetes, Helm or Amazon ECS gives to a container.
+DEPLOYED = re.compile(r"\"rules\"\s*:\s*\"([^\"\n]{1,300})\"")
+SECURES = re.compile(
+    rb"(?i)\b(?:enable|force)\s+row\s+level\s+security\b|\benableRLS\b"
+)
 POD_USER = re.compile(
     rb"(?m)^[ \t]*(?:-[ \t]+)?(?:runAsUser:[ \t]*[\"']?[1-9]|runAsNonRoot:[ \t]*[\"']?true)"
 )
@@ -52,8 +57,11 @@ class Facts:
     schemas: list | None = None
     sandbox: tuple | None = None  # where code starts a browser without it
     image: bool = False  # a Dockerfile
-    user: bool = False  # starts the containers as a user that is not root
+    user: bool = False  # a host that starts no container as root
+    pods: bool = False  # starts some container as a user that is not root
     users: set = field(default_factory=set)  # the same for the images of Dockerfiles
+    rules: set = field(default_factory=set)  # the rules that firebase.json deploys
+    secures: bool = False  # code that switches row level security on
     drops: str | None = None  # whether a start script changes the user
     library: str | None = None  # if the file decides it and not the kind
 
@@ -100,6 +108,7 @@ def read(file):
             headers.server(facts.frame, file.content, file.language)
         if file.language:
             facts.sandbox = headers.sandbox_off(path, file.content)
+            facts.secures = not file.test and bool(SECURES.search(file.content))
     whole = _read(facts, file, path, name)
     if not whole:
         facts.problem = BROKEN
@@ -107,8 +116,11 @@ def read(file):
         facts.sandbox
         or facts.image
         or facts.user
+        or facts.pods
         or facts.users
         or facts.drops
+        or facts.rules
+        or facts.secures
         or facts.spots
         or facts.problem
         or facts.workflow
@@ -149,7 +161,7 @@ def _read(facts, file, path, name):
         facts.drops = containers.script(_text(file))
         return True
     if TASK.fullmatch(name):
-        facts.user = bool(TASK_USER.search(file.content))
+        facts.pods = bool(TASK_USER.search(file.content))
         return True
     if name.endswith(YAML):
         return _yaml(facts, file, path)
@@ -188,6 +200,12 @@ def _read(facts, file, path, name):
     elif name in headers.HOSTS:
         reader = headers.host_json if name.endswith(".json") else headers.host_lines
         facts.spots, whole = reader(_text(file))
+        if name == "firebase.json":
+            folder = path.rpartition("/")[0]
+            facts.rules = {
+                posixpath.normpath(f"./{folder}/{found}")
+                for found in DEPLOYED.findall(_text(file))
+            }
         return whole
     elif name == "fly.toml" or name.startswith("fly.") and name.endswith(".toml"):
         facts.spots, _ = platforms.fly(_text(file))
@@ -215,8 +233,8 @@ def _yaml(facts, file, path):
     source = _text(file)
     documents, whole = read_yaml(source)
     if maybe and not flow:
-        facts.user = named or containers.pod_user(documents)
-        if not whole and not facts.user:
+        facts.pods = containers.pod_user(documents)
+        if not whole and not facts.pods:
             facts.users.add("")  # Whom the line is for is not known.
     if not whole and CHART.search(source) and not flow:
         return False
@@ -289,16 +307,13 @@ def _database(facts, project):
             schemas[folder] = found.schemas
         if found.script is None:
             continue
-        if folder is None:
-            # Files beside each other belong together if one of them knows Supabase.
-            folder = "beside " + path.rpartition("/")[0]
-        groups.setdefault(folder, {})[path] = found
-    unread = {
-        database.group(path) or "beside " + path.rpartition("/")[0]
-        for path in project.unread
-        if path.endswith(".sql")
-    }
-    told, budget = set(), database.Budget()
+        # Files beside each other belong together if one of them knows Supabase.
+        groups.setdefault(database.home(path), {})[path] = found
+    unread = any(map(database.wanted, project.unread))
+    secured = any(found.secures for found in facts.values())
+    known = {path: found.script for path, found in facts.items() if found.script}
+    changes = {}
+    told, tables, budget = set(), [], database.Budget()
     # The Supabase folders come first. A copy of their statements elsewhere adds nothing.
     for folder in sorted(groups, key=lambda name: (name.startswith("beside "), name)):
         files = groups[folder]
@@ -311,14 +326,39 @@ def _database(facts, project):
             for path in files:
                 project.partial(path, COMPLEX)
             continue
-        whole = folder not in unread and not any(f.problem for f in files.values())
+        beside = folder.startswith("beside ")
+        # Outside a Supabase folder it is not known which database the files are for.
+        whole = not (beside or unread or secured)
+        whole = whole and not any(found.problem for found in files.values())
+        whole = whole and any(spot.certainty == FOUND for _, spot, _ in judged)
+        # Another file, such as a script that is run by hand, can change a table.
+        others = known.keys() - database.ordered(scripts) if whole else ()
+        elsewhere = set()
+        try:
+            for path in others:
+                if path not in changes:
+                    budget.spend(words=len(known[path].kinds))
+                    changes[path] = database.touched(known[path])
+                budget.spend(visits=1 + len(changes[path]))
+                elsewhere |= changes[path]
+        except database.TooMuch:
+            whole = False
         for path, spot, subject in judged:
-            if not whole:
+            names = {database.ANY, (subject or "").rpartition(".")[2].lower()}
+            if not whole or names & elsewhere:
                 spot.certainty = CHECK
             if folder.startswith("beside ") and (spot.kind, subject) in told:
                 continue
             told.add((spot.kind, subject))
-            yield path, spot, subject
+            if beside and spot.kind == "table-without-rules":
+                tables.append((path, spot, subject))
+            else:
+                yield path, spot, subject
+    if tables:
+        # One answer holds for all tables of a database.
+        (path, spot, subject), *others = tables
+        spot.steps = [(p, s.line, s.column, "also-here") for p, s, _ in others]
+        yield path, spot, subject
 
 
 # Weak results that projects often repeat in many files. They are told once.
@@ -332,6 +372,9 @@ ASKED_ONCE = (
     "action-from-a-branch",
     "action-from-a-branch-with-secrets",
 )
+# Another file decides: the app reads the variable, or sends visitors to https itself.
+ELSEWHERE = ("debug-variable", "https-not-forced")
+FIREBASE = ("firestore", "firebase-storage", "firebase-database")
 # Questions with this reason are rarely worth asking.
 QUIET = ("development-file",)
 
@@ -343,6 +386,10 @@ def _root(facts):
     live = [found for path, found in facts.items() if not for_development(path)]
     everywhere = any(found.user for found in live)
     named = set().union(*(found.users for found in live))
+    if any(found.pods for found in live):
+        # Only with a single image it is clear whose user that is.
+        single = [path for path in images if not for_development(path)]
+        named |= set(single) if len(single) == 1 else {""}
     for path, found in images.items():
         if everywhere or path in named:
             found.spots = [spot for spot in found.spots if spot.kind != ROOT]
@@ -369,12 +416,16 @@ def connect(project):
     flows = {path: found for path, found in facts.items() if found.workflow}
     workflows.connect(flows)
     _root(facts)
+    told = _same_secrets(facts)
+    deployed = set().union(*(found.rules for found in facts.values()))
     first = {}
     for path, found in facts.items():
         for spot in found.spots:
-            if found.problem:
+            if found.problem or spot.kind in ELSEWHERE:
                 spot.certainty = CHECK
-            if spot.reason in QUIET:
+            if found.library in FIREBASE and path not in deployed:
+                spot.certainty = CHECK
+            if spot.reason in QUIET or id(spot) in told:
                 continue
             if spot.kind in ONCE or spot.certainty == CHECK and spot.kind in ASKED_ONCE:
                 first.setdefault((spot.kind, spot.certainty), []).append((path, spot))
@@ -397,6 +448,30 @@ def connect(project):
         yield _weakness(path, spot, framework=name)
 
 
+def _same_secrets(facts):
+    """Tell a secret that stands in several places of Compose files once.
+
+    Return the ids of the spots that the one result covers.
+    """
+    places, told = {}, set()
+    for path, found in facts.items():
+        for spot in found.spots:
+            if spot.mark:
+                places.setdefault(spot.mark, []).append((path, spot))
+    for same in places.values():
+        live = [place for place in same if LIVE_PART.search(place[0])]
+        named = [place for place in same if not for_development(place[0])]
+        if len(same) < 2 or not named:
+            continue
+        path, first = (live or named)[0]
+        if len(named) < len(same) and not live:
+            first.certainty, first.reason = CHECK, "also-in-development"
+        others = [(p, spot) for p, spot in same if spot is not first]
+        first.steps = [(p, s.line, s.column, "also-here") for p, s in others]
+        told |= {id(spot) for _, spot in others}
+    return told
+
+
 def _browsers(project, facts):
     """Browsers that code starts without a sandbox, and whether they run as root."""
     images = [found for path, found in facts.items() if found.image]
@@ -413,10 +488,13 @@ def _browsers(project, facts):
 
 def _weakness(path, spot, subject=None, library=None, framework=None):
     kind = KINDS[spot.kind]
-    steps = tuple(
+    steps = [
         Step(place or path, line, PLACES[what])
         for place, line, _, what in spot.steps[:MAX_STEPS]
-    )
+    ]
+    if left := len(spot.steps) - len(steps):
+        more = f"{steps[-1].what} It is also in {left} more places."
+        steps[-1] = replace(steps[-1], what=more)
     return Weakness(
         rule=kind.rule,
         path=path,
@@ -426,7 +504,7 @@ def _weakness(path, spot, subject=None, library=None, framework=None):
         what=kind.what,
         note=REASONS[spot.reason],
         facts=FACTS.get(spot.reason, ()),
-        steps=steps,
+        steps=tuple(steps),
         question=kind.question if spot.certainty == CHECK else None,
         api=f"{library or kind.library}.{spot.kind}",
         framework=framework,

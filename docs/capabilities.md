@@ -1,11 +1,11 @@
 # Capabilities, before and after
 
-**Before** is commit `5dd6e10` (0.2.0.dev0). **After** is the 0.4.0 candidate. The part
-"Your code" is new in 0.4. The rest is as in 0.3.
+**Before** is commit `5dd6e10` (0.2.0.dev0). **After** is the 0.5 candidate. The part "Your
+code" came with 0.4, and 0.5 added all of it that is not cryptography.
 "Works" means the named tests pass on fictional data. It does not mean the feature
 was used in real life. Evaluation figures for findings are from the
-[one blind run](evaluation.md#results) on commit `da5d5ef`, those for code from the
-[first run](quantum-evaluation.md#first-run) on `5c75277`. Read their cautions first.
+[one blind run](evaluation.md#results) on commit `da5d5ef`, those for
+cryptography from the [first run](quantum-evaluation.md#first-run) on `5c75277`. Read their cautions first.
 
 | Capability | Before | After | Evidence | Status |
 | --- | --- | --- | --- | --- |
@@ -17,13 +17,14 @@ was used in real life. Evaluation figures for findings are from the
 | Markdown and JSON reports | Yes | Adds a short summary, first action, exceptions and how to check a fix | [test_cli](../tests/test_cli.py) | Works. Not tried by founders |
 | One lesson with four attestations | Yes | Yes. Simulated consent is labeled | [test_workflow](../tests/test_workflow.py), [test_retention](../tests/test_retention.py) | Works |
 | **Your code** | | | | |
-| Find cryptography that is weak or that a quantum computer could break | No | `check` and `crypto scan`: five languages, settings of nginx, Apache, OpenSSL and OpenSSH, certificates, keys, package lists | [Real public projects](../README.md#what-was-measured): 0 of 41 in Python, 4 of 12 in JavaScript, 6 of 18 in Java, 24 of 25 in Go. [Evaluation](quantum-evaluation.md) on fictional code: 190 of 198, 5 of 202 reported items false | Partial. Misses most uses that go through a project's own classes, constants or files |
+| Find cryptography that is weak or that a quantum computer could break | No | `check` and `crypto scan`: five languages, settings of nginx, Apache, OpenSSL and OpenSSH, certificates, keys, package lists | [Real public projects](../README.md#what-was-measured): 0 of 41 in Python, 4 of 12 in JavaScript, 6 of 18 in Java, 24 of 25 in Go, all with 0.4. [Evaluation](quantum-evaluation.md) on fictional code: 190 of 198, 5 of 202 reported items false | Partial. Misses most uses that go through a project's own classes, constants or files |
 | Recommend a replacement and an order | No | Fixed rules with dated sources | [test_crypto_recommend](../tests/test_crypto_recommend.py) | Works. Does not know your partners, data or deadlines |
 | Fix briefs for a developer or a coding assistant | No | One for each recommendation and one for all | [test_crypto_recommend](../tests/test_crypto_recommend.py). Five were followed on a fictional shop and then corrected | Works in that trial. Not tried by founders |
 | Check a GitHub repository | No | One state of the files, after you confirm the address | [test_repository](../tests/test_repository.py), local stand-in | Works in tests. One real download compared |
 | Track results to a fix | No | Import into findings, or `check --track` | [test_crypto_check](../tests/test_crypto_check.py) | Works. [Equal uses in one file](crypto-scan.md#track-a-fix) can change places |
-| Find common weaknesses of web applications | No | `check`, with rules of its own | [test_check](../tests/test_check.py). [Real public projects](../README.md#what-was-measured): of 48 reported problems 30 right, 12 wrong, 6 unclear, by one AI reader. Misses not measured | Partial. Most results that follow input were wrong |
-| One result, most serious first, with questions for a person apart. Markdown, JSON and SARIF | No | Yes | [test_check](../tests/test_check.py) | Works. Not tried by founders |
+| Find common weaknesses of web applications | No | `check`, with [rules of its own](check.md#what-it-looks-for) | [test_check](../tests/test_check.py). [Measured](../README.md#what-was-measured): 252 of 393 planted weaknesses reported at `9c0f8be`, 70 of them under "Fix". On real projects, 21 of 24 results under "Fix" were right in the last round, and 3 of 5 without container settings | Partial. Finds a part of all weaknesses. An input that seems to reach a dangerous call has to be checked by a person |
+| Find packages with published advisories | No | `check`, after `advisories update` | [test_dependencies](../tests/test_dependencies.py) | Works for [the listed files](dependencies.md#what-it-reads). Does not say whether your code uses the weak part |
+| One result, most serious first, with probable weaknesses and questions for a person apart. Markdown, JSON and SARIF | No | Yes | [test_check](../tests/test_check.py) | Works. Not tried by founders |
 | **Findings from elsewhere** | | | | |
 | Import SARIF 2.1.0 or JSON | No | Yes, a [documented part](findings.md#prepare-your-own-files) of SARIF | [test_findings](../tests/test_findings.py), [evaluation](evaluation.md#results) | Works |
 | Remove secrets before storage | No | Nine classes in [listed formats](findings.md#removed). Some other text is [flagged](findings.md#only-flagged) | [test_findings_redaction](../tests/test_findings_redaction.py), evaluation 45/45, [harder reviews](#how-far-redaction-goes) | Partial. A safety net, not a cleaner |
@@ -83,17 +84,23 @@ findings commands at `e657db6`:
 
 The time depends on the text, not only on its size.
 
-`check` on public projects at `e829613`, with four processes. Reading and judging only,
-without writing the report. One run each:
+The code check on public projects at `9c0f8be`, with four processes.
+Memory is that of all processes together. One run each:
 
 | Files in the project | Mostly | Time | Peak memory | Files too complex to finish |
 | ---: | --- | ---: | ---: | ---: |
-| 102 | Python | 0.5 s | 79 MiB | 0 |
-| 653 | Python | 4.9 s | 150 MiB | 2 |
-| 1,850 | Python and Vue | 18.0 s | 276 MiB | 26 |
-| 2,360 | Python | 33.2 s | 521 MiB | 27 |
-| 4,878 | TypeScript | 114.8 s | 1,112 MiB | 1,661 |
-| 7,741 | TypeScript | 98.3 s | 1,116 MiB | 125 |
+| 102 | Python | 0.5 s | 102 MiB | 0 |
+| 653 | Python | 6.0 s | 172 MiB | 1 |
+| 1,850 | Python and Vue | 31.5 s | 371 MiB | 5 |
+| 2,233 | TypeScript | 24.5 s | 500 MiB | 0 |
+| 2,360 | Python | 38.1 s | 644 MiB | 8 |
+| 4,878 | TypeScript | 123.3 s | 1.3 GiB | 1,054 |
+| 7,741 | TypeScript | 117.4 s | 1.3 GiB | 619 |
+| 19,793 | Python and TypeScript | 250 s | 4.7 GiB | 7,998 |
 
-With one process, the first three took 0.8, 10.8 and 44.6 seconds and gave the same result.
-The two largest meet time limits, so [two runs can differ](check.md#speed-and-limits) there.
+The last row is the whole command. The others are reading and judging without writing the
+report. Other projects of the same size can need more: 2,000 generated files took 1.2 GiB with
+an earlier state, `578802b`, and two large real projects 2.4 and 3.0 GiB. In the last project,
+one part of the check did not finish. With one process, the first three took 0.8, 10.9 and 54.5
+seconds and gave the same result. The largest ones meet time limits, so [two runs can
+differ](check.md#speed-and-limits) there.

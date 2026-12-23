@@ -1313,6 +1313,90 @@ def _texts(values):
     }
 
 
+ANY_ADDRESS = (
+    "May a visitor make this server call any address, also one inside your network? If "
+    "not, compare the host with a list."
+)
+UNUSED = "No file of the project loads this one. Is it still used?"
+NO_BUFFER = (
+    "Uploads go to the disk in this app, so a file has no buffer. Does this run?"
+)
+# Where a framework or a host looks for files by itself.
+FOUND_BY_PLACE = re.compile(
+    r"(?i)(?:^|/)(?:(?:api|pages|app|functions?|server|routes?|netlify|lambdas?|handlers?)/|"
+    r"(?:middleware|proxy|index|main|server|app|\w*worker)\.[cm]?[jt]s$)"
+)
+
+
+def wonders(flow, unit, sink, way):
+    """The question for a result that may be meant like this, or never run."""
+    if _unused(flow, unit, way[0].path):
+        return UNUSED
+    return ANY_ADDRESS if sink.rule == "ssrf" else None
+
+
+def _unused(flow, unit, path):
+    """Whether a file with handlers of requests is loaded by no other."""
+    if "loaded" not in flow.notes:
+        flow.notes["loaded"] = _loaded(flow)
+    loaded = flow.notes["loaded"]
+    if loaded is None or path in loaded or FOUND_BY_PLACE.search(path):
+        return False
+    while unit.outer and unit.outer[1]:
+        unit = flow.units[unit.outer]
+    if unit.id[0] != path or not REQUESTS & {*unit.params[:1]}:
+        return False
+    routes, first = flow.notes["routes"], flow.files[path].units[0]
+    if unit.id in routes.found or any(r.path == path for r in flow.project.routes):
+        return False
+    return not any(  # http.createServer(handler)
+        end[1] == ("unit", unit.id)
+        for site in first.sites
+        if not any(e[1][1] in ("exports", "module") for e in site.func)
+        for value, _ in site.args
+        for item in value
+        for _, end in routes.ends(first, item)
+    )
+
+
+def _loaded(flow):
+    """The files that others name, or None if some name is not written down."""
+    found, names = set(), flow.project.names
+    for path, facts in flow.files.items():
+        module = names.modules.get(path)
+        if module is None or facts.language not in ("javascript", "typescript"):
+            continue
+        sources = {source for source, _ in module.imported.values()}
+        sources |= {source for _, source in module.exported.values() if source}
+        sources |= {*module.stars, *module.passed}
+        for unit in facts.units:
+            for site in unit.sites:
+                called = {site.name} | {e[1][1] for e in site.func if not e[2]}
+                if called & {"readdirSync", "readdir", "glob", "globSync"}:
+                    return None
+                if called & {"require", "import"}:
+                    texts = _texts([value for value, _ in site.args[:1]])
+                    if not texts:
+                        return None
+                    sources |= texts
+        found |= {names.locate(path, source) for source in sources}
+    return found
+
+
+def _on_disk(flow):
+    """Whether multer writes every upload to the disk."""
+    if "on disk" not in flow.notes:
+        names = [
+            (site.name or _last(site), bool(site.args))
+            for facts in flow.files.values()
+            for unit in facts.units
+            for site in unit.sites
+        ]
+        memory = {("memoryStorage", False), ("memoryStorage", True), ("multer", False)}
+        flow.notes["on disk"] = ("diskStorage", True) in names and not memory & {*names}
+    return flow.notes["on disk"]
+
+
 def excused(flow, unit, site, sink):
     """Whether something beside the input makes a dangerous call harmless."""
     api = sink.api
@@ -1335,6 +1419,9 @@ def excused(flow, unit, site, sink):
         # Fastify, and express with { root }: the folder is given apart.
         value = flow.solve(unit, site.args[1][0])
         return bool(value) and not any(i[0] or i[1][0] == "unit" for i in value)
+    if sink.rule == "path-traversal" and _on_disk(flow):
+        if any(i[2][-1:] == ("buffer",) for value, _ in site.args for i in value):
+            return NO_BUFFER
     if sink.rule == "ssrf":
         for value, _ in site.args:
             for item in flow.solve(unit, value):
@@ -1576,6 +1663,7 @@ RULES.proves = proves
 RULES.settles = settles
 RULES.says = says
 RULES.excused = excused
+RULES.wonders = wonders
 RULES.weighed = weighed
 RULES.passes = frozenset(
     "replace replaceAll concat join parse stringify format trim padStart padEnd render "

@@ -41,7 +41,7 @@ LIMITS = (
     "Each result is an observation by BlackScope, not a confirmed vulnerability. A person has to decide.",
     "A post-quantum algorithm is listed when the code names it. Whether the installed library can use it was not tried.",
     "Nothing found does not mean that nothing is there. Skipped files were not looked at.",
-    "Names are followed from file to file in Python, JavaScript, TypeScript and Java, but not through everything, and in Go only inside a file. An algorithm chosen by a setting or at run time is not seen, or is listed as unknown.",
+    "Names are followed inside one file. An algorithm chosen in another file, by a setting or at run time is not seen, or is listed as unknown.",
     "Code that calls cryptography through a library or a framework without a rule here is not seen.",
     "Hints are packages and imports without a visible use. They are not results.",
     "A result that is missing from a later scan is not present in that scan. That does not show that it was fixed.",

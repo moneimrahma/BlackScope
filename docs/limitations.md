@@ -13,21 +13,6 @@ This page lists the important limits in one place. Each links to the detail.
   code scan was also tried on public projects. Use in a real organization was not measured.
 - There is no published or signed release, and no response time for support.
 
-## Go projects
-
-- **A quiet result on a large project does not mean that it was read to the end.** On one
-  public project with 3,498 code files, 921 were only read in part before the
-  [time ended](check.md#speed-and-limits). They are listed as `too-complex`.
-- Routes of huma, gRPC and Connect, modules joined by `go.work`, and page templates are not
-  read. Input that is stored first and used by a later request is not followed.
-- Whether a route lacks a sign-in, a role or an owner check is always asked and never
-  claimed, because a check can stand in a place that the scan did not understand. Of many
-  such routes, the first three stand for the rest.
-- Text written into a page, names in an archive and the path of a request as a file name
-  are asked too. On projects that were new to the scan, too many of these were harmless.
-- Files marked `//go:build ignore`, and folders named like tests that the app does not
-  import, are left out. What is found in a folder with examples is a question.
-
 ## Reviews and reports
 
 - Offline review repeats what you answered. HTTPS mode reads
@@ -43,33 +28,106 @@ This page lists the important limits in one place. Each links to the detail.
 
 ## Code scan
 
-- Results can be wrong. On [public projects](../README.md#what-was-measured), 12 of 48 reported
-  problems were wrong and 6 unclear. Of the 17 that follow input through the code, 10 were
-  wrong. How much is missed was not measured.
-- It misses most uses of cryptography that go through a project's own classes, constants or files. In
-  [real public projects](../README.md#what-was-measured) it found 0 of 41 uses in Python that
-  a quantum computer could break, 40 of them in one project. A short report proves nothing.
+- **It misses weaknesses, and its results can be wrong.** In a
+  [test](../README.md#what-was-measured) with 393 planted weaknesses it missed 141. Of the 252
+  it reported, only 70 stood under "Fix". It reported only 4 of 16 missing checks of the role
+  and 10 of 28 missing checks of the sign-in. In the last round on real projects that no builder
+  had seen, 21 of 24 results under "Fix" were right, and without settings of containers 3 of 5.
+- Only what the code shows in one place is called a problem. An input that seems to reach a
+  dangerous call is [probably a weakness](check.md#read-the-result), and all else is a question.
+  Real and serious weaknesses stand in all three parts, so read all of them.
+- A check of the sign-in, the role or the owner can stand where the scan does not see it. If a
+  check cannot be understood, or nothing shows who owns a record, the scan stays silent. tRPC,
+  GraphQL, websockets, Remix and SvelteKit are not covered here.
+- Whether a record is tied to its owner is judged only in simple forms for Supabase queries and
+  for FastAPI with SQLAlchemy. If the report does not name such a route, it can still be open.
+- A Supabase rule that lets people change their own row is not checked for columns that they must
+  not change, such as `is_admin`.
+- A webhook whose address is put together from two places, such as a router and the file that
+  mounts it, can be asked about as a missing sign-in. It needs a check of the signature, not a
+  sign-in.
+- `Math.random()` for a session ID or an invitation code is reported in some forms only, for
+  example if the name of the variable says what the value is for.
+- Debug mode that is switched on in the settings of Django or Flask stands under "Fix" even if
+  another settings file of the same program, or a later line under a condition, switches it off.
+  In Flask, this holds for any later line. If it is off on the live server, the result is wrong.
+- Two settings of containers stand under "Fix" although something outside can change them: a
+  container that runs as root, even if Terraform or `docker run --user` sets another user, and
+  an open port of a database, even if a second Compose file closes it again. Check what the live
+  server really uses.
+- An image counts as running as root although its start program gives up those rights, if it does
+  so in a way that the scan does not know, for example in Python.
+- CORS that is open to every site with cookies stands under "Fix" even if the cookies are
+  `SameSite=Strict` and the API signs in by a header. Then other sites gain little from it.
+- A check of certificates that is off only when a command is called with a word such as `test`
+  stands under "Fix" too.
+- `curl -k` in a shell script is not reported. In a Dockerfile or a GitHub workflow it is not
+  reported if `--resolve` or a `Host` header names this computer, although the call goes to
+  another one.
+- A report keeps at most 10,000 results, those under "Fix" first. In a project with more,
+  questions and probable weaknesses can be missing, even an injection. The report then says that
+  it is incomplete and how many results it did not keep, but not of which kind. Fix what it
+  lists and check again.
+- Input that is stored first and used by a later request is not followed.
+- In Java and Go code, debug mode, private data, fields that a visitor must not set and
+  uploads without limits are not looked for.
+- Test code is searched for [some kinds only](check.md#read-the-result), and the report does not
+  list what is left out there.
+- Folders named like a lesson, such as `lesson-03` or `day13`, count as samples when secrets and
+  unsafe settings are judged. Terraform and other cloud settings are not read.
+- If the copy of the advisories on your computer is damaged, packages can count as having no
+  advisory. If in doubt, [download it again](dependencies.md#get-the-advisories-first).
+- An advisory is about a package. Whether your code uses the weak part is [not
+  checked](dependencies.md#what-a-result-means).
+- It misses most uses of cryptography that go through a project's own classes, constants or
+  files. In [real public projects](../README.md#what-was-measured) it found 0 of 41 uses in
+  Python that a quantum computer could break, 40 of them in one project. A short report proves
+  nothing.
 - [What is not found](crypto-scan.md#what-is-not-found) and
   [when a value is read wrongly](crypto-scan.md#when-a-value-is-read-wrongly) list the known gaps.
 - It reads what the code names. It does not check whether the cryptography is used correctly
   or whether a fix works.
+- **BlackScope is built for projects of up to about 2,000 files.** Far larger ones are read only
+  in part, and the report lists what was not read.
+- Memory grows with the project and has no fixed limit for all processes together. Up to about
+  2,000 files it is typically less than 1 GiB, but 2,000 generated files took 1.2 GiB. Large
+  projects took 1.3 to 3 GiB. One of about 19,800 files took 4.7 GiB and about four minutes.
+  7,998 of its files were too complex to finish, and one part of the check did not finish, so
+  all its results were missing. The report says so.
+- **On a large project the result depends on how fast the computer is.** Each part of the check
+  has a [time limit](check.md#speed-and-limits), and on a slower computer it cuts at another
+  place. A weakness behind that place is not reported. Two computers, and even two runs on one,
+  can then give different results. The report names the files that were cut as `too-complex`.
 - One file may take about 20 seconds of processor time and 1 GiB of memory. BlackScope then
-  gives up on it, lists it as `too-complex` and goes on. **A slow computer can give up on a
-  file that a fast one reads**, so two reports on the same code can differ. On
-  projects with thousands of files this [also happens between two runs](check.md#speed-and-limits)
-  on one computer. A file of 1 MiB
-  that was written to be slow took up to 20 seconds.
+  gives up on it, lists it as `too-complex` too and goes on. A file of 1 MiB that was written to
+  be slow took up to 20 seconds.
 - Python cannot stop in the middle of one of its own steps, such as reading the syntax of a
   Python file. One step can go beyond these limits before BlackScope notices.
 - A scan ends after 15 minutes and counts the rest as skipped. The file it is reading then
   is still finished, within the limits above.
+
+### Go projects
+
+- **A quiet result on a large project does not mean that it was read to the end.** On one
+  public project with 3,498 code files, 921 were only read in part before the
+  [time ended](check.md#speed-and-limits). They are listed as `too-complex`.
+- Routes of huma, gRPC and Connect, modules joined by `go.work`, and page templates are not
+  read.
+- Of many routes that seem to lack the same check, the first three stand for the rest.
+- Text written into a page, names in an archive and the path of a request as a file name
+  are asked too. On projects that were new to the scan, too many of these were harmless.
+- What stands in a function that nothing uses, in a folder that no program of the project
+  imports, or behind a check that names administrators is a question as well. So are numbers of
+  `math/rand` that begin at a random place, which they do since Go 1.22.
+- Files marked `//go:build ignore`, and folders named like tests that the app does not
+  import, are left out. What is found in a folder with examples is a question.
 
 ## Imported findings
 
 - BlackScope does not test them. It records what the source and your reviewers say.
 - Names are not authenticated. One person can use two names, and an evidence
   reference is text that is never opened. "Closed" means that another name was given.
-- A confirmation cannot be taken back in 0.4.
+- A confirmation cannot be taken back.
 - Redaction is a safety net. It removes [listed formats](findings.md#removed) only, with
   [exceptions](findings.md#exceptions-in-these-formats). Some other text is flagged as
   `possible-secret`, but an item without the flag can still hold a secret.

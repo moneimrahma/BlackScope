@@ -46,6 +46,7 @@ TESTS = frozenset(("testing", "net/http/httptest"))
 # An old name for the same function.
 ALIKE = {"path/filepath.HasPrefix": "strings.HasPrefix"}
 MODULE = re.compile(r"(?m)^[ \t]*module[ \t]+\"?([^\s\"]{1,300})")
+GOES = re.compile(r"(?m)^[ \t]*go[ \t]+1\.([0-9]{1,3})")
 REPLACE = re.compile(
     r"(?m)^[ \t]*(?:replace[ \t]+)?(\S{1,300})(?:[ \t]+v\S+)?[ \t]+=>[ \t]+(\.{1,2}/\S{0,300})"
 )
@@ -110,9 +111,18 @@ class Package:
 
 
 def settings(text):
-    """The path of the module and the folders that replace other modules."""
-    found = MODULE.search(text)
-    return (found[1] if found else None), dict(REPLACE.findall(text)[:200])
+    """The path of the module, the folders that replace other modules, and the second
+    number of its Go version, which is 0 if none is given."""
+    found, goes = MODULE.search(text), GOES.search(text)
+    replaced = dict(REPLACE.findall(text)[:200])
+    return (found[1] if found else None), replaced, int(goes[1]) if goes else 0
+
+
+def above(path):
+    """The folders of a file, from the nearest to the root of the project."""
+    while path:
+        path = path.rpartition("/")[0]
+        yield path
 
 
 def short(path):
@@ -125,16 +135,17 @@ def short(path):
 class World:
     """All packages of one project.
 
-    files: {path: go_syntax.File}. modules: {folder: (module path, replacements)}.
+    files: {path: go_syntax.File}. modules: {folder: what settings gives}.
     """
 
     def __init__(self, files, modules):
         self.modules = {
-            folder: name or f"local:{folder}" for folder, (name, _) in modules.items()
+            folder: name or f"local:{folder}" for folder, (name, *_) in modules.items()
         }
+        self.goes = {folder: goes for folder, (*_, goes) in modules.items()}
         self.replaced = {
             name: posixpath.normpath(posixpath.join(folder, target))
-            for folder, (_, changes) in modules.items()
+            for folder, (_, changes, _) in modules.items()
             for name, target in changes.items()
         }
         self.packages, self.types, self.folders = {}, {}, {}

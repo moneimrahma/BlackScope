@@ -9,6 +9,7 @@ it is known to come from a request, so a function that nobody calls with input s
 nothing. What this cannot see is not reported.
 """
 
+import itertools
 import re
 import time
 from dataclasses import dataclass, field, replace
@@ -107,10 +108,6 @@ NO_CHECK = re.compile(
 FREE = re.compile(
     r"(?i)donat|\btips?\b|tipping|contribut|pledge|top.?up|deposit|fund|sponsor|gift"
 )
-# Somebody names a price, and somebody else says yes or no.
-OFFERED = re.compile(
-    r"(?i)offer|quote|quotation|proposal|proposed|negotiat|\bbids?\b|budget"
-)
 COUNT = re.compile(
     r"(?:.* )?(?:quantity|qty|count|number|seats?|nights?|days|hours|months|units?|pieces"
     r"|stock|size|weight|index|id|currency|code|percent|percentage|rate)"
@@ -156,6 +153,13 @@ LOGS = re.compile(
 PASSWORD = re.compile(
     r"(?:.* )?(?:password|passwd|pwd|passcode)(?: (?:confirm.*|again))?"
 )
+SIGNS_IN = re.compile(
+    r"(?:.* )?(?:password|passwd|pwd|passcode)(?: (?:hash|hashed|digest))?"
+    r"|(?:.* )?(?:hash|hashed) (?:password|passwd|pwd|pass)"
+    r"|(?:.* )?(?:session|access|refresh|auth|login|remember) tokens?"
+)
+NEW_TOKEN = re.compile(r"(?:access|refresh|session|auth) tokens?")
+SIGN_IN = re.compile(r"\b(?:log ?in|sign ?in|refresh|token|authenticate)\b")
 SIGNS = re.compile(
     r"(?:.*\.)?(?:jwt\.sign|jsonwebtoken\.sign|jwt\.encode|signToken|jose\.jwt\.encode)"
 )
@@ -200,6 +204,8 @@ WHOLE_QUESTION = (
 )
 TENANT_QUESTION = "Can somebody move a record into the workspace or team of others by sending this field?"
 OPEN_QUESTION = "Does the schema remove or refuse fields that it does not name?"
+OTHERS_QUESTION = "Can anybody but an administrator reach this place?"
+RUNS_QUESTION = "Is this code in use? Nothing was seen that loads it, or it is marked as an example."
 PAYS = "The amount of a payment comes from the visitor"
 PAYS_QUESTION = (
     "Is this amount compared with a price that the server knows before the payment?"
@@ -222,6 +228,8 @@ class Facts:
     values: object = None
     declared: dict = field(default_factory=dict)
     held: dict = field(default_factory=dict)
+    loads: frozenset = frozenset()  # last names of the files that this one loads
+    samples: tuple = ()  # lines of comments that call the code an example or unused
 
 
 @dataclass(slots=True)
@@ -270,7 +278,73 @@ def read(file):
             weakness_values.annotated(values, tree)
     declared = weakness_models.declared(file.path, file.content)
     held = weakness_models.held(file.path, file.content)
-    return Facts(found, values, declared, held) if found or values else None
+    if not found and not values:
+        return None
+    return Facts(found, values, declared, held, *around(file.path, file.content))
+
+
+def around(path, content):
+    """(names of the files that a file loads, lines of comments that say example)"""
+    if path.endswith(".py"):
+        texts = [t for some in PYTHON_LOADS.findall(content) for t in some]
+        names = {n for t in texts for n in re.findall(rb"\w+", t)}
+    else:
+        names = {stem(t) for t in SCRIPT_LOADS.findall(content)}
+    samples = tuple(
+        content.count(b"\n", 0, m.start()) + 1
+        for m in itertools.islice(SAMPLE.finditer(content), 100)
+    )
+    names = {n.decode("utf-8", "replace").lower() for n in names}
+    if SERVES.search(content):
+        names.add("")  # Loaded by nobody, since it is what a person starts
+    if path.endswith(".py") and b"ROOT_URLCONF" in content:
+        names.add("*")
+    return frozenset(names), samples
+
+
+def stem(text):
+    """user.controller for ./users/user.controller.js"""
+    last = text.rstrip(b"/").rpartition(b"/")[2]
+    return re.sub(rb"\.(?:[cm]?[jt]sx?|vue|svelte|py)$", b"", last)
+
+
+def own_name(path):
+    """The name under which other files load this one."""
+    name = stem(path.encode()).decode().lower()
+    if name in ("index", "__init__"):
+        return path.rpartition("/")[0].rpartition("/")[2].lower() or name
+    return name
+
+
+PYTHON_LOADS = re.compile(
+    rb"(?m)^[ \t]*from[ \t]+([\w.]+)[ \t]+import[ \t]+(\([^)]{0,4000}\)|[^\n(]{0,1000})"
+    rb"|^[ \t]*import[ \t]+([\w., \t]{1,1000})|\binclude\(\s*[\"']([\w.]{1,200})[\"']"
+)
+SCRIPT_LOADS = re.compile(
+    rb"\b(?:from|import|require|load|register)\b\s{0,4}\(?\s{0,4}[\"'`]([^\"'`\n]{1,300})[\"'`]"
+)
+SERVES = re.compile(
+    rb"\.listen\(|NestFactory\.create|uvicorn\.run\(|\bapp\.run\(|createServer\("
+    rb"|\b(?:FastAPI|Flask|express|[Ff]astify)\("
+)
+SAMPLE = re.compile(
+    rb"(?i)(?:#|(?<!:)//|/\*|^[ \t]*\*)[^\n]{0,80}?\b(?:(?<!for )examples?(?!\.\w)|sample|deprecated"
+    rb"|unused|not used|no longer used|never called|dead code)\b",
+    re.MULTILINE,
+)
+# Files that a framework or a person starts, and that no other file loads.
+STARTS = re.compile(
+    r"(?:.*/)?(?:(?:main|app|server|manage|urls|wsgi|asgi|run|start|worker|bot|cli)\.\w+"
+    r"|(?:src/|server/|backend/|api/|app/)?index\.\w+"
+    r"|(?:route|page|layout|middleware|proxy|instrumentation|\+page|\+server|\+layout"
+    r"|hooks)(?:\.server)?\.[jt]sx?|(?:pages|app/routes|server/api|server/routes"
+    r"|functions|convex)/.+)|api/.+"
+)
+ASIDE = frozenset(
+    "example examples sample samples demo demos doc docs tutorial tutorials playground"
+    " sandbox old legacy backup backups archive archived deprecated unused snippets"
+    " boilerplate mock mocks stub stubs fixtures".split()
+)
 
 
 def connect(project):
@@ -295,6 +369,7 @@ class Judge:
                 self.models.add(found.models)
         self.models.add(tests)
         self.values = {p: f.values for p, f in facts.items() if f.values is not None}
+        self.facts, self.loaded, self.called_outside = facts, None, None
         # No visitor reaches the code of tests. Only its names are of use.
         self.app = {p: v for p, v in self.values.items() if not project.is_test(p)}
         declared = {p: f.declared for p, f in facts.items() if f.declared}
@@ -347,7 +422,71 @@ class Judge:
         self.uploads.finish()
         self.forms.finish(Context)
         self.finish_shared()
-        return [*self.found.values()]
+        return [self.settled_for(entry) for entry in self.found.values()]
+
+    def settled_for(self, entry):
+        """Only code that runs, and that others than administrators reach, is found."""
+        if entry.certainty == CHECK:
+            return entry
+        if not self.aside(entry.path, entry.line):
+            return entry
+        return replace(entry, certainty=CHECK, question=RUNS_QUESTION)
+
+    def only_inside(self, path, line):
+        """Whether no code of the browser was seen that calls this server action."""
+        values = self.values.get(path)
+        if values is None or values.directive != "use server":
+            return False
+        if self.called_outside is None:
+            modules = self.project.names.modules
+            self.called_outside = {
+                name
+                for p, v in self.app.items()
+                if v.directive == "use client" and p in modules
+                for _, name in modules[p].imported.values()
+            }
+        named = [b for b in values.bodies if b.exported and b.line <= line]
+        name = max(named, key=lambda b: b.line).name if named else None
+        return name not in self.called_outside
+
+    def aside(self, path, line):
+        """Whether code is an example, or stands in a file that nothing loads."""
+        if {*words(path.replace("/", " ")).split()} & ASIDE:
+            return True
+        begin = (
+            max((b.line for b in self.values[path].bodies if b.line <= line), default=1)
+            if path in self.values
+            else line
+        )
+        facts = self.facts.get(path)
+        if facts and any(begin - 6 <= at <= line or at <= 3 for at in facts.samples):
+            return True
+        if self.loaded is None:
+            self.loaded = self.all_loaded()
+        return path not in self.loaded
+
+    def all_loaded(self):
+        """The files that are reached from one that a framework or a person starts."""
+        named = {}
+        for path in self.facts:
+            named.setdefault(own_name(path), []).append(path)
+        waiting = [
+            p for p, f in self.facts.items() if STARTS.fullmatch(p) or "" in f.loads
+        ]
+        if not waiting:
+            return self.facts.keys()  # A part of an app, or one of a kind not known
+        if any("*" in f.loads for f in self.facts.values()):
+            # The settings of Django name urls, middleware and apps as texts, and an
+            # app loads its admin, signals and commands by their file names.
+            waiting += [p for p in self.facts if p.endswith(".py")]
+        reached = set(waiting)
+        while waiting:
+            for name in self.facts[waiting.pop()].loads:
+                for path in named.pop(name, ()):
+                    if path not in reached:
+                        reached.add(path)
+                        waiting.append(path)
+        return reached
 
     def trying(self, path, work, *args):
         """Run something for one file. What it brings up costs only that file."""
@@ -509,6 +648,8 @@ class Judge:
             return
         if self.values[path].language == weakness_code.PYTHON:
             return
+        if what[1] and what[1][0] == "name" and what[1][1] == "Promise":
+            return  # Promise.all(orders.map(refresh)) registers nothing.
         given = [self.reader.read(a, frame) for a in args]
         pattern = given[0].value if isinstance(given[0], Lit) else ""
         rest = given[1:] if isinstance(given[0], Lit) else given
@@ -1299,6 +1440,10 @@ class Judge:
             0 if callback and inner.handler and depth == 0 else depth + 1,
         )
 
+    @staticmethod
+    def mentioned(expressions, pattern):
+        return any(pattern.search(text) for text in strings(expressions))
+
     def sign(self, meaning):
         """A short form that is equal for equal values."""
         if isinstance(meaning, In):
@@ -1337,6 +1482,9 @@ class Judge:
             if on
         ]
         subject = more.pop("subject", None)
+        if certainty == FOUND and (rule == "client-decides" or context.admin):
+            certainty = CHECK
+            more["question"] = more.get("question") or OTHERS_QUESTION
         found = Weakness(
             rule,
             path,
@@ -1402,19 +1550,17 @@ class Judge:
         first = prices[0]
         if self.held(first, guards):
             return
-        # Without a stored price the visitor may be meant to choose the amount.
-        unclear = known or context.admin or not self.priced
         self.add(
             "client-decides",
             call.file,
             call.line,
-            CHECK if unclear else FOUND,
+            CHECK,
             PAYS,
             api,
             context,
             origin=first,
             end="Used as the amount of a payment",
-            question=PAYS_QUESTION if unclear else None,
+            question=PAYS_QUESTION,
             subject=first.last or None,
             cwe=602,
         )
@@ -1633,22 +1779,15 @@ class Judge:
         named = isinstance(whole.allow, dict) or context.schema is not None
         loose = context.checked and context.schema is None
         if strong and whole.allow != UNKNOWN_SCHEMA and not loose:
-            certainty, what, question = FOUND, WHOLE, None
+            what, question = WHOLE, WHOLE_QUESTION
             if context.open:
-                certainty, question = CHECK, OPEN_QUESTION
-            elif not person(model) and MONEY not in reasons or context.unsure:
-                certainty, question = CHECK, WHOLE_QUESTION
+                question = OPEN_QUESTION
         elif typed and not context.checked:
-            certainty, what, question, strong = (
-                CHECK,
-                WHOLE_TYPED,
-                TYPED_QUESTION,
-                passed,
-            )
+            what, question, strong = WHOLE_TYPED, TYPED_QUESTION, passed
         elif strong or reasons.get(OWNER) and not named:
             if whole.allow == UNKNOWN_SCHEMA or loose:
                 return
-            certainty, what, question = CHECK, WHOLE, WHOLE_QUESTION
+            what, question = WHOLE, WHOLE_QUESTION
             if not strong and op == "update":
                 # Who may change a record can give it away, but not to a workspace
                 # of others. Supabase often holds that back in the database.
@@ -1657,16 +1796,13 @@ class Judge:
                 if not strong or model.source in ("sql", "supabase"):
                     return
             strong = strong or reasons[OWNER]
-            if any(one(fields.get(name), Session) for name in reasons.get(OWNER, ())):
-                # {ownerId: user.id, ...body}: the body wins over the server.
-                certainty, question = FOUND, None
         elif (
             not model.fields
             and not named
             and whole.allow is None
             and not context.checked
         ):
-            certainty, what, question, strong = CHECK, WHOLE_OPEN, WHOLE_QUESTION, []
+            what, question, strong = WHOLE_OPEN, WHOLE_QUESTION, []
         else:
             return
         names = ", ".join(sorted(strong)[:4])
@@ -1674,7 +1810,7 @@ class Judge:
             "client-decides",
             call.file,
             call.line,
-            certainty,
+            CHECK,
             what,
             api,
             context,
@@ -1739,7 +1875,6 @@ class Judge:
             return
         first = sent[0]
         text = words(name)
-        certainty = FOUND
         if (
             context.schema is not None
             and first.path[-1:]
@@ -1754,18 +1889,11 @@ class Judge:
                 ADMIN_VALUE.fullmatch(v) for v in allowed
             ):
                 return
-            if text not in STRONG_ROLES and not text.startswith(
-                ("is ", "role", "user role", "permission")
-            ):
-                certainty = CHECK
-            if op != "create" and not person(model):
-                certainty = CHECK
         elif why == PLAN:
             if self.allowed(first) is not None or op == "create" and not person(model):
                 return
             if text.startswith("stripe") and self.from_payment(fields):
                 return
-            certainty = CHECK
         elif why == OWNER:
             if op != "create" or not re.fullmatch(
                 r"(?:user|owner|author|creator|customer|buyer|created by)(?: (?:id|uid))?",
@@ -1776,27 +1904,20 @@ class Judge:
                 return
             if any(isinstance(i, Session) for v in fields.values() for i in leaves(v)):
                 return  # The other person of a pair, such as somebody to follow
-            certainty = CHECK
         elif why == STATE:
             if words(first.last) != text and not text.startswith(("is ", "payment")):
                 return
-            certainty = CHECK
-        offered = why == MONEY and OFFERED.search(f"{model.name} {name}")
-        if whole_schema(first) or settled or context.unsure or offered:
-            certainty = CHECK
-        if why == MONEY and re.search(r"\b(?:cart|basket)", words(model.name)):
-            certainty = CHECK  # The order that follows may count again.
         self.add(
             "client-decides",
             call.file,
             call.line,
-            certainty,
+            CHECK,
             WHAT[why],
             api,
             context,
             origin=first,
             end="Written to a stored record",
-            question=QUESTIONS[why] if certainty == CHECK else None,
+            question=QUESTIONS[why],
             subject=f"{model.name}.{name}",
             cwe=602 if why == MONEY else 915,
         )
@@ -1816,7 +1937,10 @@ class Judge:
 
     @staticmethod
     def allowed(sent):
-        return sent.allow if isinstance(sent.allow, tuple) else None
+        values, base = sent.allow, sent.base
+        if values is None and base is not None and isinstance(base.allow, dict):
+            values = base.allow.get(sent.last)  # schema.parse(body).permission
+        return values if isinstance(values, tuple) else None
 
     # Was the value compared with something first?
 
@@ -2051,9 +2175,18 @@ class Judge:
             unclear = unclear or all(TOKEN_HASH.fullmatch(words(n)) for n in strong)
             if not strong and (single or not person(rec.model)):
                 continue
+            if strong and SIGN_IN.search(words(context.label)):
+                # A sign-in or a refresh answers with the new token on purpose.
+                if all(NEW_TOKEN.fullmatch(words(n)) for n in strong) and (
+                    single or rec.only is not None
+                ):
+                    continue
             # Who runs a database or a mail server may be shown its password, and a
             # check in front of the route is not always seen.
-            unclear = unclear or not someone
+            unclear = unclear or not someone or not proves_who(strong)
+            # Said here and not at the end, so that all places make one question.
+            unclear = unclear or context.admin or self.aside(path, line)
+            unclear = unclear or api == "return" and self.only_inside(path, line)
             certainty = FOUND if strong and not unclear else CHECK
             shown = ", ".join(sorted(strong or names)[:4])
             here = context.but(
@@ -2156,14 +2289,13 @@ class Judge:
         # Only what the function itself has in hand is sure to be what it writes.
         near = context.entry in (None, (path, body.number))
         for value in (*call.args, *(v for k, v in call.named.items() if k)):
-            plain = []
             for rec, names, single in self.secrets(value):
                 if path.endswith(".py") and not single and not rec.plain:
                     continue  # print(user) shows what __str__ gives, not the fields.
                 strong = [n for n in names if NEVER_SHOWN.fullmatch(words(n))]
                 if strong and "*" not in rec.drop:
                     shown = ", ".join(sorted(strong)[:4])
-                    sure = near and person(rec.model)
+                    sure = near and person(rec.model) and proves_who(strong)
                     self.add(
                         "private-data-exposed",
                         path,
@@ -2177,7 +2309,7 @@ class Judge:
                         subject=f"{rec.model.name}: {shown}",
                         cwe=532,
                     )
-            items = leaves(value) if not isinstance(value, Lit) else plain
+            items = printed(value)
             for item in items:
                 if isinstance(item, In) and item.kind in ("body", "query"):
                     self.logged.append((item, path, line, api, context, near))
@@ -2202,10 +2334,11 @@ class Judge:
                             "private-data-exposed",
                             path,
                             line,
-                            FOUND,
+                            CHECK,
                             LOGGED_KEY,
                             api,
                             context,
+                            question=LOGGED_QUESTION,
                             end="Written to the log",
                             subject=match[1],
                             cwe=532,
@@ -2223,7 +2356,6 @@ class Judge:
         for sent, path, line, api, context, near in self.logged:
             last = words(sent.last) if sent.path else ""
             secret = protects(last) == SECRET if last else False
-            sure = near and (not last or bool(PASSWORD.fullmatch(last)))
             if not secret and not sent.path:
                 first, last_line = self.span(context.entry)
                 secret = (
@@ -2242,15 +2374,29 @@ class Judge:
                     "private-data-exposed",
                     path,
                     line,
-                    FOUND if sure else CHECK,
+                    CHECK,
                     LOGGED_SENT,
                     api,
                     context,
                     origin=sent,
-                    question=None if sure else LOGGED_QUESTION,
+                    question=LOGGED_QUESTION,
                     end="Written to the log",
                     cwe=532,
                 )
+
+
+def proves_who(names):
+    """Whether one of the fields is a password, its hash or a token to sign in with."""
+    return any(SIGNS_IN.fullmatch(words(n)) for n in names)
+
+
+def printed(value, level=0):
+    """What a value is made of, without what is only told as yes or no."""
+    if isinstance(value, Many) and level < 20:
+        if value.kind == "mix" and len(value.items) == 1:
+            return []  # !!process.env.TOKEN
+        return [i for item in value.items for i in printed(item, level + 1)][:200]
+    return leaves(value)
 
 
 def within_guards(some, more):
@@ -2387,10 +2533,6 @@ def spelled(value, level=0):
     return " ".join(spelled(part, level + 1) for part in parts)
 
 
-def whole_schema(sent):
-    return sent.allow == UNKNOWN_SCHEMA
-
-
 PLAIN_RETURNS = frozenset(
     ("dict", "Any", "Response", "None", "list", "str", "Dict", "JSONResponse")
 )
@@ -2406,7 +2548,6 @@ GATE = re.compile(
     r"(?:requires?|ensure|assert|check|verify|must|only|authorize|restrict|protect|enforce"
     r"|validate|guard|permissions?)\b"
 )
-STRONG_ROLES = frozenset(("role", "roles", "admin", "superuser", "staff", "user role"))
 INPUTS = {
     "body": "Input: body of the request",
     "query": "Input: address of the request",

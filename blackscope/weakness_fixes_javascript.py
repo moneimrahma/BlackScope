@@ -910,15 +910,17 @@ const { payload } = await jwtVerify(token, key, {
             "jose-claims",
         ),
         "hono": fix(
-            "Use the jwt middleware or verify, not decode. The algorithm must be named. The end date is checked only if the token has one, so refuse tokens without it.",
+            "Use the jwt middleware or verify, not decode. The algorithm must be named. Older versions, such as 4.5.0, ignore the option verification without a message and let tokens of other issuers in. So the example checks issuer and audience itself, which works in every version. It also refuses tokens without an end date.",
             """\
 import { jwt } from 'hono/jwt';
 
 const site = 'https://www.example.com';
 app.use('/api/*', (c, next) =>
-  jwt({ secret: process.env.JWT_KEY, alg: 'HS256', verification: { iss: site, aud: site } })(c, next));
+  jwt({ secret: process.env.JWT_KEY, alg: 'HS256' })(c, next));
 app.use('/api/*', async (c, next) => {
-  if (!c.get('jwtPayload')?.exp) return c.json({ error: 'Sign in first' }, 401);
+  const claims = c.get('jwtPayload');
+  const forUs = [claims?.aud].flat().includes(site);
+  if (!claims?.exp || claims.iss !== site || !forUs) return c.json({ error: 'Sign in first' }, 401);
   await next();
 });""",
             "hono-jwt",

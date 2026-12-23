@@ -8,7 +8,7 @@ Private. This report says where your code may be weak.
 
 **Checked:** code\_check
 
-**Result:** No problem was found that the code itself shows.
+**Result:** No problem was found that the code itself shows. BlackScope finds only a part of all weaknesses. It can miss, for example, a record that is not tied to its owner, in Supabase queries or in FastAPI with SQLAlchemy. Check yourself who may read and change each record.
 
 **Cryptography:** 8 quantum-vulnerable, 3 outdated. Also 1 with a post-quantum name.
 
@@ -16,7 +16,7 @@ Private. This report says where your code may be weak.
 
 ## Fix, the most serious first
 
-No problem was found that the code itself shows.
+No problem was found that the code itself shows. BlackScope finds only a part of all weaknesses. It can miss, for example, a record that is not tied to its owner, in Supabase queries or in FastAPI with SQLAlchemy. Check yourself who may read and change each record.
 
 ## Cryptography
 
@@ -374,6 +374,7 @@ Worth a look, but not results, because no use or no algorithm was visible.
 - Each result is an observation by BlackScope, not a confirmed vulnerability. A person has to decide.
 - Nothing found does not mean that nothing is there. BlackScope knows certain frameworks and kinds of weaknesses, and it does not see how the program runs.
 - Files that were skipped or read only in part can hold more.
+- Test code is searched for some kinds of weaknesses only. In test files of Go and Java, for example, input that reaches a dangerous place is not looked for. The report does not list what is left out there.
 - A result that is missing from a later scan is not present in that scan. That does not show that it was fixed.
 - A post-quantum algorithm is listed when the code names it. Whether the installed library can use it was not tried.
 - Code that calls cryptography through a library or a framework without a rule here is not seen.

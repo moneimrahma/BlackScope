@@ -144,7 +144,11 @@ class Advice(NamedTuple):
 OWN_DATA = "Test only your own copy, with made-up data. Never try this on a system of somebody else."
 LOGS = "Look in the logs for signs that somebody already used it. Keep the logs before you change anything."
 NO_BLOCKLIST = "Do not remove or replace single characters in the input instead. Such lists always miss something."
-ANSWER = "Where a place has a question, answer it first. If the answer is that it is meant to be so, change nothing and write the reason next to the code."
+# An honest "it is meant to be so" does not make a place safe, so each cause names in
+# STAYS what must be true.
+FIRST = "Where a place has a question, answer it first."
+ANSWER = "That it is meant to be so is not enough. The place may stay as it is only if {}. Then write the reason next to the code. If that is not so, or if nobody knows, repair it. Code that nothing uses any more can be removed instead."
+SERVICE = "Does another service, such as one for payments, send messages to this address? Then it stays open for that service, but it must check the signature of every message before it does anything else. Use the library of that service and the raw body, and refuse a wrong signature with 401."
 
 # The order of this table decides between results of equal severity.
 ADVICE = {
@@ -383,7 +387,7 @@ ADVICE = {
         (
             "A check of who is asking is only half of it. Then check that this person may see or change this record.",
             "Admin routes need a check of the role as well, read from your own database or the checked session.",
-            "Sign-in, sign-up, webhooks and health checks stay open on purpose. For the rest, close everything by default and open single routes.",
+            "Sign-in, sign-up and health checks stay open on purpose. A webhook has no sign-in, but it must check the signature of the sender. For the rest, close everything by default and open single routes.",
             LOGS,
         ),
         "Call the route without a session: the answer must be 401 or a redirect to the sign-in, and nothing may have changed. Call it with a session: it must work as before. Keep both as tests. "
@@ -478,7 +482,7 @@ ADVICE = {
             "The same message can arrive twice. Store the ID of each message and do nothing the second time.",
             "A webhook has no session, so it must stay open for the sender. The signature is its sign-in check.",
         ),
-        "Send a test message from the dashboard or tool of the sender: it must work. Send the same content without a signature, and once with one letter changed: both must answer 400 or 401 and change nothing.",
+        "Send a test message from the dashboard or tool of the sender: it must work. Send the same content without a signature, and once with one letter changed: both must answer 400 or 401, and nothing may have changed.",
         (
             "Do not parse the body and turn it back into text before the check. The bytes would differ.",
             "Do not compare signatures with == or ===.",
@@ -608,9 +612,10 @@ ADVICE = {
         "List the fields that the form really has.",
         (
             "Do it for creating and for changing.",
+            "If a route changes a role or another right on purpose, put the check of the role in front of this route and of every route that relies on that role. A list of allowed roles is not enough, because everybody could choose one from the list for themselves.",
             "Look in the database for values that nobody should have set, such as extra admins.",
         ),
-        "Send the normal form: it must be saved. Send it with an extra field, for example role or ownerId: it must be refused or ignored, and the record must be unchanged. "
+        "Send the normal form: it must be saved. Send it with an extra field, for example role or ownerId: it must be refused or ignored, and the record must be unchanged. Where a role can be changed, try it as an ordinary user: the answer must be 403. "
         + OWN_DATA,
         (
             "Do not remove single forbidden fields. The next new column would be open again.",
@@ -746,7 +751,7 @@ ADVICE = {
             "Webhooks and programs without a browser have no such token. Leave out only those routes, and check them in their own way, such as with a signature.",
             "Pages that send forms may need to send the token along.",
         ),
-        "Use every form of your app: it must work. Send the same request with the header Origin: https://other.example and the session cookie of a test user: it must be refused and change nothing.",
+        "Use every form of your app: it must work. Send the same request with the header Origin: https://other.example and the session cookie of a test user: it must be refused, and nothing may have changed.",
         (
             "Do not switch the protection off for the whole app because one route fails.",
         ),
@@ -949,10 +954,10 @@ ADVICE = {
         "Read the advisory and check whether your app uses the part it describes. If it does, do this before other updates.",
         (
             "A new main version can change how the package works. Read its notes and make that a step of its own.",
-            "Packages that belong together, such as Flask and Werkzeug, move in one step. If the installer says that the versions do not fit together, raise the other package it names as well.",
+            "Packages that belong together, such as Flask and Werkzeug or hono and @hono/node-server, move in one step, even if the installer does not complain. The note at a place names them. If the installer says that the versions do not fit together, raise the other package it names as well.",
             "Commit the lock file, and let the server install exactly from it.",
         ),
-        "Install from the lock file, run the tests and go once through the main features. Then scan again.",
+        "Install from the lock file and start the app itself, because the tests can pass while it does not start. Run the tests and go once through the main features. Only then go on, and scan again.",
         (
             "Do not update everything at once. If something breaks, nobody knows why.",
             "Do not force a version that a parent package does not allow without testing that part.",
@@ -1030,3 +1035,185 @@ ADVICE = {
         ("cwe-1021", "mdn-frame-ancestors"),
     ),
 }
+
+# When a place with a question may stay as it is, after "only if".
+# Pairs, because scripts/audit.py takes a text behind the word token and a colon for a
+# secret.
+STAYS = dict(
+    (
+        (
+            "stop-running-input-as-command",
+            "every value that reaches the command comes from a fixed list in the code. A tool that exists to run commands may stay if a check on the server lets in only people who may run commands on this machine anyway",
+        ),
+        (
+            "stop-running-input-as-code",
+            "every value that reaches this place comes from a fixed list in the code. A tool that exists to run code may stay if a check on the server lets in only people who may run code on this machine anyway",
+        ),
+        (
+            "keep-input-out-of-templates",
+            "nothing from outside becomes part of the template text, or a check on the server lets only people write templates who may run code on this machine anyway",
+        ),
+        (
+            "use-query-parameters",
+            "every part from outside is a value in a placeholder, a number or a name from a fixed list. A tool that exists to run whole commands may stay if a check on the server lets in only people who may read and change the whole database anyway",
+        ),
+        (
+            "allow-only-plain-values-in-filters",
+            "the code refuses everything but plain text and numbers before the query, so that no operator gets through",
+        ),
+        (
+            "keep-paths-in-their-folder",
+            "the code checks that the full path stays inside one folder, and everybody who gets here may read every file in it and, if this place writes, replace each of them. A tool that exists to open any file may stay if a check on the server lets in only people who may read and change all files of this machine anyway",
+        ),
+        (
+            "limit-addresses-the-server-calls",
+            "the code compares the host with a fixed list, or it refuses every address that is not public and connects to exactly the address it checked. That visitors are meant to choose the address is the reason for this check and does not replace it. If only the people who run this server choose it, a check on the server must make sure of that",
+        ),
+        (
+            "show-input-as-text",
+            "the value is escaped or cleaned right before it goes into the page, or the browser gets the answer as plain text or JSON and not as a page. Markup by your own staff may stay if a check on the server lets in only people who may change the pages anyway",
+        ),
+        (
+            "replace-unsafe-loader",
+            "your own program alone writes this data, and nobody else can change it on its way or where it is stored",
+        ),
+        (
+            "close-xml-parser",
+            "the parser loads nothing from other places, or only your own program writes this XML and nobody else can change it",
+        ),
+        (
+            "check-sign-in",
+            "every visitor may really do this without an account and see everything that it sends, or if the sign-in is checked in another place that every request passes",
+        ),
+        (
+            "check-role",
+            "everybody who is signed in may really do this, also somebody who signed up a minute ago, or if the role is checked on the server in another place that every request passes. A page for administrators is meant to exist, but it needs this check",
+        ),
+        (
+            "tie-record-to-user",
+            "everybody who is signed in may really see or change every one of these records with all their fields, also somebody who signed up a minute ago, or if the owner is checked in another place on the way, such as a rule of the database",
+        ),
+        (
+            "verify-token",
+            "the signature, the end date, the issuer and the audience are checked before anything believes the token, or if nothing is decided by what it says. That it comes from your own page is not enough, because a visitor can write one",
+        ),
+        (
+            "verify-webhook",
+            "something checks the signature of every message before this code, and nobody can reach the app around it. That the address is hard to guess is not enough",
+        ),
+        (
+            "remove-secret-from-code",
+            "the value opens nothing: a sample that no service accepts, or a key that is made to be public and is limited at the service. A file with real secrets may stay on your computer if it was never committed, shared or built into something. A fixed text in place of a missing setting must go, also if the setting is always there today",
+        ),
+        (
+            "keep-secret-on-server",
+            "the key is made for the browser and the service limits what it can do, or if it is the visitor's own key and nobody else gets it",
+        ),
+        (
+            "close-database-rules",
+            "strangers may really read or change everything that this opens, with every column or field, or if they cannot reach it with the public key, or if the function checks the caller itself. For a form that everybody may fill in, the rule may only allow adding, and the server must set the owner and every protected field",
+        ),
+        (
+            "close-cross-origin",
+            "this permission goes to nobody but addresses from a fixed list, or if no sign-in works here through the browser and every answer is meant for everybody",
+        ),
+        (
+            "set-price-on-server",
+            "the server compares the value with its own before anybody pays or relies on it. An amount that people choose freely, such as a donation, may stay if the server refuses numbers below the smallest one you accept",
+        ),
+        (
+            "name-allowed-fields",
+            "the server refuses or overwrites every field that this person may not set. If administrators change roles, plans or owners here, the place may stay only with a check on the server that lets nobody else in",
+        ),
+        (
+            "return-only-public-fields",
+            "everybody who can get this answer may see every field in it",
+        ),
+        (
+            "do-not-run-foreign-code",
+            "nothing from the pull request runs in a job that has a secret or may write, and every such job runs on a machine that is thrown away after it, as those of GitHub are. A machine of your own that stays needs more, also without secrets and with read rights only, because code of strangers can change it for later jobs: there, only people whom you trust with this machine may be able to start the job, or a person with rights in the project reads exactly this version of the code before every run",
+        ),
+        (
+            "keep-event-text-out-of-scripts",
+            "nobody can write the text but people who may change this workflow anyway",
+        ),
+        (
+            "remove-malicious-package",
+            "the advisory does not name this package and version. Check that in the advisory itself",
+        ),
+        (
+            "check-certificates",
+            "another check makes sure that it is the right server, such as a fixed certificate, or if the connection never leaves the computer, or if this code never runs for real",
+        ),
+        (
+            "use-encrypted-connection",
+            "the connection never leaves the computer, or if it switches to encryption before anything is sent and stops when that fails",
+        ),
+        (
+            "require-same-site-requests",
+            "nobody signs in here with a cookie, or if another check refuses requests of other sites before anything is changed",
+        ),
+        (
+            "protect-session-cookie",
+            "the cookie signs nobody in and holds nothing private, or if another place sets the missing marks on the live server",
+        ),
+        (
+            "limit-redirect-targets",
+            "the code compares the target with your own address or with a fixed list, such as the addresses that a client registered, before it sends anybody there",
+        ),
+        (
+            "limit-uploads",
+            "large files are refused before they are read, the code checks the type and makes the name itself, and no visitor can open the file as a page of your app",
+        ),
+        (
+            "limit-by-true-address",
+            "the app counts every visitor by an address of their own that they cannot write. If it reads a header, the proxy in front must always replace this header, and nobody may reach the app around the proxy. If it counts by the address of the connection, there must be no proxy in front, or the framework must be told which proxy to believe. That the proxy sends the right header does not help an app that does not read it",
+        ),
+        (
+            "use-strong-random",
+            "nothing relies on this value being hard to guess: no sign-in, invitation, link, code or file",
+        ),
+        (
+            "switch-debug-off",
+            "the live server never runs this, and a missing setting there cannot switch it on",
+        ),
+        (
+            "drop-container-rights",
+            "the service cannot work without this right, nothing else runs on the machine, and strangers can neither reach the service nor send it something to open, such as a page or a file, or if the file is only used on the computer of a developer. For the user, it may stay if the start script changes to one without rights before the app starts",
+        ),
+        (
+            "keep-secret-out-of-image",
+            "no real secret is ever written here, also not when the image is built",
+        ),
+        (
+            "keep-private-data-out-of-logs",
+            "the value can never hold a password, a key, a token or data of a person. That only few people read the log is not enough",
+        ),
+        (
+            "update-package",
+            "the weakness is not in it: a patch of your own repairs everything that the advisories name, or they do not name this version, or nothing that you build contains it. That your app does not use the weak part is a reason to do it later, not to leave it out",
+        ),
+        (
+            "hide-error-details",
+            "visitors only ever get words that you wrote for them, or if the live server never runs this",
+        ),
+        (
+            "limit-workflow-rights",
+            "every job in the file needs every one of these rights",
+        ),
+        (
+            "pin-actions",
+            "the action belongs to your own project. Trust in others is not enough, because somebody can take over their account",
+        ),
+        (
+            "forbid-foreign-frames",
+            "the hosting service or the app already sends the header, or if no page shows anything personal or has a button that changes something for a signed-in person",
+        ),
+    )
+)
+
+
+def answer(name):
+    """What to do first at the places of one cause that have a question."""
+    service = [SERVICE] if name == "check-sign-in" else []
+    return " ".join((FIRST, *service, ANSWER.format(STAYS[name])))

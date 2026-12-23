@@ -12,6 +12,8 @@ from unittest import mock
 
 from blackscope import weakness_flow, weakness_scan
 from blackscope.weakness_flow import ADMIN, Flow
+from blackscope.weakness_python_rules import RULES
+from tests.apart import setUpModule  # noqa: F401
 
 SAID = re.compile(r"(?:#|\{#) (found|check|problem|fine)\b")
 CHECKED = r"""import ipaddress
@@ -1086,7 +1088,7 @@ def b(request):
 NO_ADMINS = r"""import requests
 from flask import Flask, request
 
-from rights import deny_admin, log_to, roles_required
+from rights import Role, admin_or_member_required, deny_admin, log_to, roles_required
 
 app = Flask(__name__)
 
@@ -1107,6 +1109,54 @@ def b():
 @roles_required("admin")
 def c():
     return requests.get(request.args["u"], timeout=3).text  # check
+
+
+@app.get("/d")
+@roles_required("member", "admin")
+def d():
+    return requests.get(request.args["u"], timeout=3).text  # found
+
+
+@app.get("/e")
+@roles_required(["member", "admin"])
+def e():
+    return requests.get(request.args["u"], timeout=3).text  # found
+
+
+@app.get("/f")
+@roles_required(Role.MEMBER, Role.ADMIN)
+def f():
+    return requests.get(request.args["u"], timeout=3).text  # found
+
+
+@app.get("/g")
+@roles_required(Role.ADMIN)
+def g():
+    return requests.get(request.args["u"], timeout=3).text  # check
+
+
+@app.get("/h")
+@roles_required("admin", "superuser")
+def h():
+    return requests.get(request.args["u"], timeout=3).text  # check
+
+
+@app.get("/i")
+@admin_or_member_required
+def i():
+    return requests.get(request.args["u"], timeout=3).text  # found
+
+
+@app.get("/j")
+@roles_required(roles=("member", "admin"))
+def j():
+    return requests.get(request.args["u"], timeout=3).text  # found
+
+
+@app.get("/k")
+@roles_required(Role.MEMBER | Role.ADMIN)
+def k():
+    return requests.get(request.args["u"], timeout=3).text  # found
 """
 PERMITTED = r"""import pickle
 
@@ -1245,6 +1295,116 @@ async def d(name: str):
     names.update({"b": name})
     os.system(names["b"])  # found
 """
+FILLED = r"""import os
+
+from flask import Flask, request
+from flask_caching import Cache
+from werkzeug.datastructures import MultiDict
+
+app = Flask(__name__)
+
+
+@app.get("/a")
+def a():
+    cache = Cache()
+    cache.set("k", request.args["q"], 60)
+    os.system(cache.get("k"))  # found
+
+
+@app.get("/b")
+def b():
+    names = MultiDict()
+    names.add("a", request.args["q"])
+    os.system(names["a"])  # found
+
+
+@app.get("/c")
+def c():
+    names = ["ls"]
+    names.insert(*(0, request.args["q"]))
+    os.system(" ".join(names))  # found
+
+
+@app.get("/d")
+def d():
+    names = {"ls"}
+    names.update(["other"], [request.args["q"]])
+    os.system(" ".join(names))  # found
+
+
+@app.get("/e")
+def e():
+    names = set()
+    names.update(request.args.getlist("a"), request.args.getlist("b"))
+    os.system(" ".join(names))  # found
+
+
+@app.get("/f")
+def f():
+    names = ["ls"]
+    for place in (0, "x"):
+        names.insert(place, request.args["q"])
+    os.system(" ".join(names))  # found
+"""
+NO_TABLE = r"""import os
+
+from fastapi import FastAPI, UploadFile
+from sqlalchemy import text
+
+app = FastAPI()
+
+
+class Line:
+    def __init__(self, raw, schema):
+        self.raw = raw
+        self.schema = schema
+
+    async def update(self, table, row):
+        await self.raw.execute(text(f"UPDATE {self.schema}.rows SET a = :a"), row)  # fine
+
+
+async def change(row, line: Line | None = None):
+    await line.update("rows", row)
+
+
+@app.post("/b")
+async def b(file: UploadFile, raw):
+    line = Line(raw, "own")
+    await change({"name": file.filename}, line)
+    await line.update("rows", {"name": "x"})
+
+
+@app.post("/c")
+async def c(name: str, names: list[str]):
+    parts = ["ls"]
+    parts.insert(0, name)
+    os.system(" ".join(parts))  # found
+
+
+@app.post("/d")
+async def d(name: str):
+    known = {"a": "ls"}
+    known.update([("b", name)], c=name)
+    os.system(known["c"])  # found
+
+
+class Note:
+    def __init__(self, words):
+        self.words = words
+
+
+async def found_line(line: Line | None = None):
+    return line
+
+
+@app.post("/e")
+async def e(words: str, raw):
+    line = Line(raw, "own")
+    note = Note(words)
+    await change(note, line)
+    await change(words, line)
+    await line.update("rows", {})
+"""
 MARKED = r"""from urllib.parse import urlencode
 
 import markupsafe
@@ -1359,6 +1519,65 @@ def i():
 def j():
     known = {"call": helper, "path": request.args["path"]}
     return str(known.get("call"))
+
+
+def drawn(text):
+    stream = BytesIO()
+    stream.write(text.encode())
+    return stream
+
+
+def either(text):
+    if len(text) > 9:
+        return BytesIO(text.encode())
+    return text
+
+
+@app.route("/k")
+def k():
+    return send_file(drawn(request.args["text"]), mimetype="text/plain")  # fine
+
+
+@app.route("/l")
+def l():
+    return send_file(either(request.args["text"]))  # found
+
+
+@app.route("/m")
+def m():
+    stream = BytesIO(request.args["text"].encode())
+
+    def later():
+        return send_file(stream, mimetype="text/plain")  # fine
+
+    return later()
+
+
+@app.route("/n")
+def n():
+    stream = drawn(request.args["text"])
+    return send_file(stream, mimetype="text/plain")  # fine
+
+
+def perhaps(text):
+    if not text:
+        return None
+    return BytesIO(text.encode())
+
+
+@app.route("/o")
+def o():
+    return send_file(perhaps(request.args["text"]))  # fine
+
+
+@app.route("/p")
+def p():
+    return send_file(path_or_file=request.args["q"])  # found
+
+
+@app.route("/q")
+def q():
+    return send_file(path_or_file=BytesIO(request.args["q"].encode()))  # fine
 """
 BUILT_QUERY = r"""from flask import Flask, request
 from builder import Query
@@ -1787,6 +2006,10 @@ class Wiring:
 """
 
 
+# Such a test looks at the checks before a call. An address is a question in any case.
+as_if_sure = mock.patch.object(RULES, "weighs", None)
+
+
 class Checks(unittest.TestCase):
     def check(self, files):
         with tempfile.TemporaryDirectory() as folder:
@@ -1821,9 +2044,11 @@ class Checks(unittest.TestCase):
     def test_names_of_keywords(self):
         self.check({"app.py": KEYWORDS})
 
+    @as_if_sure
     def test_a_check_that_is_not_understood_is_a_question(self):
         self.check({"app.py": DOUBTS})
 
+    @as_if_sure
     def test_loaded_objects_and_lengths(self):
         self.check({"app.py": LOADED, "more.py": LENGTHS})
 
@@ -1844,9 +2069,11 @@ class Checks(unittest.TestCase):
         with mock.patch.object(weakness_flow, "MANY", 0):
             self.test_templates()
 
+    @as_if_sure
     def test_a_setting_allows_only_what_stands_behind_it(self):
         self.check({"app.py": ALLOW})
 
+    @as_if_sure
     def test_what_only_administrators_reach_is_a_question(self):
         files = {"api.py": ADMIN_API, "users.py": ADMIN_USERS, "pages.py": ADMIN_PAGES}
         with mock.patch.object(Flow, "grouped", staticmethod(list)):
@@ -1859,16 +2086,22 @@ class Checks(unittest.TestCase):
                 Path(folder, name).write_text(text, encoding="utf-8")
             entries = weakness_scan.scan(folder)["entries"]
         asked = [e for e in entries if e["question"] == ADMIN]
+        # Whom the check lets in is not known, also if its name says administrators.
+        self.assertIn("saw a check of a role", ADMIN)
+        self.assertNotIn(
+            "administrator", " ".join(e["question"] or "" for e in entries)
+        )
         self.assertEqual(len(asked), 1)
         self.assertEqual(
-            asked[0]["note"], "The same question stands at 2 other places."
+            asked[0]["note"],
+            'The same question stands at 2 other places: "api.py":30, "api.py":42.',
         )
 
     def test_a_dictionary_that_got_something_else_at_a_key(self):
         self.check({"app.py": OLD_KEY})
 
     def test_objects_that_took_no_input_over(self):
-        for text in (OWN_ADDRESS, NO_LIST, MARKED):
+        for text in (OWN_ADDRESS, NO_LIST, NO_TABLE, MARKED, FILLED):
             self.check({"app.py": text})
 
     def test_checks_before_a_value_is_decoded(self):
@@ -1904,8 +2137,10 @@ class Checks(unittest.TestCase):
     def test_what_an_inner_function_or_one_way_sets(self):
         self.check({"views.py": INNER})
 
+    @as_if_sure
     def test_who_only_seems_to_be_an_administrator(self):
-        self.check({"app.py": NO_ADMINS})
+        with mock.patch.object(Flow, "grouped", staticmethod(list)):
+            self.check({"app.py": NO_ADMINS})
 
     def test_names_of_settings_that_a_visitor_chooses(self):
         self.check({"app.py": PERMITTED})

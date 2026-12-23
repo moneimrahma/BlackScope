@@ -9,7 +9,7 @@ asks here what such an object has (member), what the parameters of such a method
 import re
 
 from .weakness_python import chained, typed
-from .weakness_python_calls import REDIRECTED, SHOWN
+from .weakness_python_calls import REDIRECTED, SENT_FILE, SHOWN
 from .weakness_python_files import TOOL, tools
 from .weakness_rules import Source
 from .weakness_templates import fits
@@ -42,6 +42,7 @@ VIEWS = "django.views.", "rest_framework.", "django.contrib."
 MANAGERS = re.compile(r"objects$|^(?:query|_default_manager|_base_manager)$")
 # Fields of forms, serializers and models by the last part of their names.
 IN_MEMORY = ("name", "io.BytesIO"), ("name", "io.StringIO")
+MAX_STREAMS = 200  # calls and names that are followed to find where a stream is made
 TEXTS = frozenset(
     "CharField TextField URLField RegexField JSONField DictField ListField HStoreField "
     "StringField TextAreaField HiddenField Field String Str Url Raw Dict List "
@@ -292,20 +293,45 @@ def apart(flow, kind):
 
 
 def in_memory(flow, unit, value):
-    """Whether each thing that this can be is a stream which this function made."""
-    made = []
-    for at, base, path, *_ in value:
-        if at or path or base[0] != "call" or base[1] != unit.id:
+    """Whether each thing that this can be is a stream, made here or by a function of
+    the project."""
+    left, seen, found = [value], set(), False
+    while left:
+        value = left.pop()
+        if not value or len(seen) > MAX_STREAMS:
             return False
-        made += [target for target, _ in flow.targets(unit, unit.sites[base[2]])]
-    return bool(made) and all(target in IN_MEMORY for target in made)
+        for at, base, path, *_ in value:
+            if base == ("const", None):
+                continue
+            if at or path or base[0] not in ("call", "var"):
+                return False
+            if base in seen:
+                continue
+            seen.add(base)
+            owner = flow.units[base[1]]
+            if base[0] == "var":
+                left.append(owner.vars.get(base[2]))
+                continue
+            targets = flow.targets(owner, owner.sites[base[2]])
+            if not targets:
+                return False
+            for target, _ in targets:
+                if target[0] == "unit":
+                    left.append(flow.units[target[1]].returns)
+                elif target in IN_MEMORY:
+                    found = True
+                else:
+                    return False
+    return found
 
 
 def excused(flow, unit, site, sink):
     """send_file(BytesIO(data)) opens no file, and record.save() and
     record.save(**fields) keep no uploaded one."""
     if sink.api == "flask.send_file":
-        return bool(site.args) and in_memory(flow, unit, site.args[0][0])
+        given = [value for value, _ in site.args[:1]]
+        given += [site.named[name] for name in SENT_FILE if name in site.named]
+        return bool(given) and all(in_memory(flow, unit, value) for value in given)
     if sink.api != "file.save":
         return False
     if any(spread for _, spread in site.args[:1]) or NAMES in site.named:
@@ -447,7 +473,8 @@ def member(flow, unit, kind, path):
     if path[0] == "object" and (model := held(flow, kind, "model")):
         return [entry(("new", *one), path[1:]) for one in model]
     rules, found = flow.language(unit), []
-    own = flow.files[kind[0]].classes.get(kind[1])
+    facts = flow.files.get(kind[0])
+    own = facts and facts.classes.get(kind[1])
     for base in bases:
         if own and own.methods and base.startswith(CLIENTS):
             continue  # a client of the project can check addresses itself

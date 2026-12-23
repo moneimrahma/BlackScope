@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 from blackscope import crypto_recommend, weakness_brief, weakness_scan
 from blackscope.weakness import FACTS, RULES, SEVERITIES, Step, Weakness
-from blackscope.weakness_advice import ADVICE
+from blackscope.weakness_advice import ADVICE, STAYS
 from blackscope.weakness_fix import RAW_BODY, WAYS, in_framework
 from blackscope.weakness_recommend import (
     BUILT_ON,
@@ -29,10 +29,12 @@ from blackscope.weakness_recommend import (
     SAME,
     SOURCES,
     TABLES,
+    advice,
     fixes,
     recommend,
     severity,
 )
+from tests.apart import setUpModule  # noqa: F401
 
 SITE = "https://www.example.com"
 CLOSED = (
@@ -342,6 +344,17 @@ class SeverityTests(unittest.TestCase):
         self.assertEqual("medium", self.level("missing-role-check"))
         self.assertEqual("high", self.level("missing-role-check", "changes-rights"))
 
+    def test_a_missing_check_that_others_have_is_more_serious(self):
+        for rule, weak, strong in (
+            ("missing-sign-in-check", "medium", "high"),
+            ("missing-owner-check", "low", "medium"),
+            ("missing-role-check", "low", "medium"),
+        ):
+            with self.subTest(rule):
+                self.assertEqual(weak, self.level(rule, certainty="check"))
+                asked = self.level(rule, "others-ask", certainty="check")
+                self.assertEqual(strong, asked)
+
     def test_packages(self):
         rule = "known-vulnerable-dependency"
         self.assertEqual("medium", self.level(rule))
@@ -547,6 +560,84 @@ class RecommendTests(unittest.TestCase):
                             continue
                         with self.subTest(topic=topic, key=key, framework=framework):
                             self.assertNotRegex(shown, words)
+
+    def test_an_open_route_is_never_simply_left_open(self):
+        rule, more = "missing-sign-in-check", {"path": "a.js", "certainty": "check"}
+        plain = one(rule, framework="express", **more)
+        for facts in ([], ["from-service"]):
+            shown = recommend([plain | {"facts": facts}])[0][0]
+            self.assertIn("another service", shown["first_step"])
+            self.assertIn("signature of every message", shown["first_step"])
+        headings = [e["for"] for e in shown["examples"]]
+        self.assertEqual(
+            ["Express", "Webhook, Express", "Webhook, Stripe, in Express"], headings
+        )
+        self.assertIn("timingSafeEqual", shown["examples"][1]["code"])
+
+    def test_no_honest_answer_ends_the_work_while_the_weakness_stays(self):
+        self.assertEqual(set(ADVICE), set(STAYS))
+        easy = re.compile(
+            r"(?i)change nothing|nothing to (?:do|change)|no change is needed"
+            r"|the answer is that|if (?:it|this) is (?:meant|on purpose|public)"
+        )
+        seen = set()
+        for rule, (_, numbers) in RULES.items():
+            for more in [{"cwe": number} for number in numbers] + [
+                {"api": "github.stranger-code-run", "cwe": 829},
+                {"api": "log", "cwe": 532},
+                {"facts": ("malicious",)},
+            ]:
+                if more.get("cwe", numbers[0]) not in numbers:
+                    continue
+                found = entries(weakness(rule, certainty="check", **more))
+                result, sources = recommend(found)
+                name = advice(found[0])
+                seen.add(name)
+                report = {"items": found, "recommendations": result, "sources": sources}
+                (text,) = weakness_brief.briefs(report).values()
+                with self.subTest(cause=name):
+                    self.assertNotRegex(text, easy)
+                    self.assertIn("is not enough. The place may stay", text)
+                    self.assertIn(f"only if {STAYS[name]}. Then write", text)
+        for name in set(ADVICE) - seen:
+            self.assertNotRegex(" ".join(map(str, ADVICE[name])), easy)
+        for name, condition in STAYS.items():
+            self.assertRegex(condition, r"^[a-z].*[a-z0-9]$", name)
+            self.assertNotRegex(condition, "[\u2013\u2014{}]", name)
+
+    def test_a_condition_fits_every_kind_of_place_that_it_stands_under(self):
+        for rule, api, parts in (
+            (
+                "unsafe-workflow",
+                "github.own-machine-for-strangers",
+                ("thrown away after it", "A machine of your own that stays needs more"),
+            ),
+            (
+                "spoofable-or-shared-client-address",
+                "address-shared",
+                ("no proxy in front, or the framework must be told which proxy",),
+            ),
+            (
+                "spoofable-or-shared-client-address",
+                "address-forwarded",
+                ("the proxy in front must always replace this header",),
+            ),
+        ):
+            more = {"cwe": 829} if rule == "unsafe-workflow" else {}
+            text = advised(rule, api=api, certainty="check", **more)["first_step"]
+            for part in parts:
+                with self.subTest(api=api, part=part):
+                    self.assertIn(part, text)
+
+    def test_changing_roles_on_purpose_still_needs_the_check(self):
+        text = advised("client-decides", cwe=915, certainty="check")["first_step"]
+        self.assertIn("may stay only with a check on the server", text)
+        text = advised("missing-role-check", certainty="check")["first_step"]
+        self.assertIn("is meant to exist, but it needs this check", text)
+
+    def test_a_list_of_roles_is_not_enough(self):
+        text = " ".join(advised("client-decides", cwe=915)["also_change"])
+        self.assertIn("put the check of the role in front of this route", text)
 
     def test_each_package_is_a_recommendation_of_its_own(self):
         rule = "known-vulnerable-dependency"

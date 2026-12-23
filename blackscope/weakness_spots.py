@@ -1,5 +1,6 @@
 """What the settings rules give back, and the words and values they share."""
 
+import hashlib
 import re
 from dataclasses import dataclass, field
 
@@ -49,6 +50,12 @@ class Spot:
     steps: list = field(default_factory=list)
     follows: bool = False  # only for workflows: another one has to end first
     scripts: tuple = ()  # only for runs-as-root: start scripts that can change the user
+    mark: bytes = b""  # only for secrets in Compose files: the same for the same value
+
+
+def mark_of(value):
+    """Three bytes that tell whether two values are the same, and not what they are."""
+    return hashlib.blake2b(value.encode("utf-8", "replace"), digest_size=3).digest()
 
 
 @dataclass(slots=True)
@@ -111,7 +118,10 @@ UNCHECKED = {
         r"\s(?:-[a-jl-zA-Z]*k[a-zA-Z]*|--insecure|--proxy-insecure)(?=\s|\Z)"
     ),
     "wget": re.compile(r"\s--no-check-certificate(?=\s|\Z)"),
-    "pip": re.compile(r"\s--trusted-host(?=[\s=]|\Z)"),
+    # pip does not ask pypi.python.org any more, so that name changes nothing.
+    "pip": re.compile(
+        r"\s--trusted-host(?=[\s=]|\Z)(?![\s=\\]+[\"']?pypi\.python\.org(?![\w.-]))"
+    ),
     "npm": re.compile(r"strict-ssl[\s=]+[\"']?false"),
     "git": re.compile(r"(?i)http\.sslverify[\s=]+[\"']?(?:false|0)"),
 }
@@ -122,12 +132,17 @@ UNCHECKED |= {
 }
 SET = re.compile(r"(?<![\w$])([A-Z][A-Z_]{4,40})=[\"']?(\w+)")
 PLAIN = re.compile(r"[\s\"']http://(?!localhost|127\.|\[::1|0\.0\.0\.0|\$)")
-HERE = re.compile(r"(?:https?://|\s)(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)")
+HERE = re.compile(
+    r"(?:https?://|\s)[\"']?(?:(?:[\w-]+\.)*localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(?![\w.-])|"
+    r"\s--(?:resolve|connect-to)[\s=]+[\"']?[^\s\"']*:(?:localhost|127\.0\.0\.1|\[?::1)(?![\w.])"
+)
+# Only an address that is written out shows that the call leaves the machine.
+AWAY = re.compile(r"https://[\w-]+(?:\.[\w-]+)+(?=[:/?\s\"']|\Z)")
 SHELL = re.compile(r"\s*(?:sudo\s+(?:-\S+\s+)*)?(?:ba|z|da|k)?sh(?=\s|\Z)")
 
 
 def shell(text):
-    """Yield (offset, kind) for commands that trust an answer nobody checked."""
+    """Yield (offset, kind, certainty) for commands that trust an unchecked answer."""
     fetched = None
     for match in COMMAND.finditer(text):
         part, start = match[0], match.start()
@@ -135,18 +150,20 @@ def shell(text):
             continue
         piped = text[start - 1 : start] == "|" and text[start - 2 : start - 1] != "|"
         if fetched is not None and piped and SHELL.match(part):
-            yield fetched, "script-over-http"
+            yield fetched, "script-over-http", FOUND
         fetched = fetched if piped else None
         tool = TOOL.search(part)
         if tool and not HERE.search(part):
             if UNCHECKED[tool[0]].search(part, tool.end()):
-                yield start + tool.start(), "certificate-check-off"
+                sure = tool[0] not in ("curl", "wget") or AWAY.search(part)
+                certainty = FOUND if sure else CHECK
+                yield start + tool.start(), "certificate-check-off", certainty
             if tool[0] in ("curl", "wget") and PLAIN.search(part, tool.end()):
                 fetched = start + tool.start()
         for setting in SET.finditer(part):
             kind = switched(setting[1], setting[2])
             if kind == "certificate-check-off":
-                yield start + setting.start(), kind
+                yield start + setting.start(), kind, FOUND
 
 
 SERVER = re.compile(

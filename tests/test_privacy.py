@@ -47,7 +47,7 @@ class Preflight(unittest.TestCase):
         folder = Path(".github/workflows")
         folder.mkdir(parents=True)
         (folder / "checks.yml").write_text(
-            "permissions: {}\nruns-on: ubuntu-24.04\ntimeout-minutes: 5\n"
+            "permissions: {}\nruns-on: ubuntu-24.04\ntimeout-minutes: 10\n"
         )
         Path("pyproject.toml").touch()
         audit.git("add", ".")
@@ -61,17 +61,17 @@ class Preflight(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "private JSON"):
             audit.files()
 
-    def test_only_the_guide_may_take_longer(self):
+    def test_every_job_has_the_same_limit(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(chdir(root))
         audit.git("init", "-q")
         folder = Path(".github/workflows")
         folder.mkdir(parents=True)
         Path("pyproject.toml").touch()
-        other = "    name: Tests\n    runs-on: ubuntu-24.04\n    timeout-minutes: {}\n"
-        for guide, tests, fine in ((10, 5, True), (5, 10, False), (11, 5, False)):
+        job = "    runs-on: ubuntu-24.04\n    timeout-minutes: {}\n"
+        for guide, tests, fine in ((10, 10, True), (10, 11, False), (60, 10, False)):
             (folder / "checks.yml").write_text(
-                f"permissions: {{}}\n{audit.GUIDE}{guide}\n{other.format(tests)}"
+                f"permissions: {{}}\n{job.format(guide)}{job.format(tests)}"
             )
             audit.git("add", ".")
             with self.subTest(guide=guide, tests=tests):

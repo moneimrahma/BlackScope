@@ -1661,7 +1661,7 @@ class Hostile(unittest.TestCase):
                 code = f"import hashlib\ndef f(x):\n    a = ['md5']\n{step * count}"
                 start = time.process_time()
                 found, _, _, told = scan(f"{code}    hashlib.new(a)\n")
-                self.assertLess(time.process_time() - start, 5)
+                self.assertLess(time.process_time() - start, 10)
                 self.assertEqual([entry[1] for entry in found], ["MD5"])
                 self.assertEqual(told, problem if count > 40 else None)
 

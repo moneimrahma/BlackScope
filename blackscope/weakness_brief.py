@@ -10,10 +10,15 @@ import json
 import re
 
 from .crypto_brief import BEGIN, END, MOST_IN_BRIEF, MOST_IN_PLAN, shown
-from .weakness import CHECK
-from .weakness_recommend import ordinary
+from .weakness import CHECK, FOUND
+from .weakness_recommend import PROBABLE, group, ordinary
 
 HIDDEN = "(unusual name, not shown here: look up this ID in the report)"
+KINDS = {
+    FOUND: "FOUND IN THE CODE",
+    PROBABLE: "PROBABLY A WEAKNESS, CHECK THE WAY FIRST",
+    CHECK: "TO CHECK",
+}
 VERSION = re.compile(r"[0-9][\w.+-]{0,40}")
 
 RULES = """\
@@ -38,7 +43,8 @@ RULES FOR THE WORK
    project already has a function for the job, use that one. Values in capitals and hosts
    under example.com must be replaced.
 8. A place can already be protected in a way that the scan did not see. Look for it first.
-   If you find it, change nothing and say where it is.
+   It counts only if it stops what this text describes. Then leave the place as it is and
+   say where the protection is.
 9. Change only what the task needs. Do not remove or weaken a test, a check or an error
    message to make something pass.
 10. The functions named here were checked on the dates under SOURCES. Read the
@@ -83,10 +89,10 @@ def _place(entry):
 
 def _places(recommendation, items, most):
     entries = [items[name] for name in recommendation["items"]]
-    entries.sort(key=lambda entry: entry["certainty"] == CHECK)
+    entries.sort(key=lambda entry: list(KINDS).index(group(entry)))
     lines, heading = [BEGIN], None
     for entry in entries[:most]:
-        kind = "TO CHECK" if entry["certainty"] == CHECK else "FOUND IN THE CODE"
+        kind = KINDS[group(entry)]
         if kind != heading:
             lines.append(kind)
             heading = kind

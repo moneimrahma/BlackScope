@@ -5,7 +5,7 @@ from .crypto_analysis import Analysis
 from .crypto_flow import Flow, Local, Name, options
 from .crypto_java_rules import KNOWN, PACKAGES, RULES, generators, handed
 from .crypto_java_syntax import Getter
-from .crypto_outline import outline
+from .crypto_outline import outline, told
 
 LANGUAGE = "java"
 SUFFIXES = (".java",)
@@ -80,14 +80,11 @@ def analyze(path, content):
     nodes, reader, problem = crypto_java_syntax.read(content, PACKAGES, KNOWN)
     flow = _Flow(RULES)
     uses = flow.run(nodes)
-    found = outline(nodes, reader.package or "")
-    found.given = reader.given
-    return Analysis(
-        LANGUAGE,
-        uses,
-        flow.hints(),
-        problem or flow.problem,
-        found,
-        tuple(flow.wanting),
-        flow.carried(),
-    )
+
+    def make():
+        found = outline(nodes, reader.package or "")
+        found.given = reader.given
+        return found
+
+    problem = problem or flow.problem
+    return Analysis(LANGUAGE, uses, flow.hints(), problem, *told(flow, make))

@@ -188,6 +188,7 @@ class View:
     sources: set
     invoker: bool
     stored: bool = False
+    own: bool = False  # shows only the rows of the one who asks
     unread: frozenset = USUAL  # roles that may not read it
     kept_from: frozenset = USUAL  # roles that may do nothing with it
 
@@ -395,7 +396,9 @@ class Database:
         for i in range(body, len(parts) - 1):
             if parts[i] in ("from", "join"):
                 sources.add(self.name(parts, i + 1)[0])
-        self.views[name] = View(self.at(parts[0]), sources, invoker, stored)
+        self.views[name] = View(
+            self.at(parts[0]), sources, invoker, stored, _own_rows(parts[body:])
+        )
 
     def _alter(self, parts):
         kind, index = parts[1] if len(parts) > 1 else "", 2
@@ -646,6 +649,33 @@ def _own_data(parts):
     )
 
 
+def _own_rows(parts):
+    """Whether a view compares a column with the account of the one who asks."""
+    words = [str(t) if t.kind != "text" else "'" for t in parts]
+    if words.count("where") != 1 or words.count("select") > 2:
+        return False
+    where = words.index("where")
+    # With a second table, the account can belong to a row of that one.
+    if (
+        words.count("from") != 1
+        or "join" in words
+        or "," in words[words.index("from") : where]
+    ):
+        return False
+    line = " ".join(words[where + 1 :])
+    line = line.replace("( select auth . uid ( ) )", "auth . uid ( )")
+    if re.search(r"(?:^| )(?:or|not|union|case|select)(?: |$)", line):
+        return False
+    column = r"\w+(?: \. \w+)?"
+    return bool(
+        re.search(
+            rf"(?:^|and |\( ){column} = auth \. uid \( \)(?= |$)|"
+            rf"(?:^|and |\( )auth \. uid \( \) = {column}(?= |$)",
+            line,
+        )
+    )
+
+
 def judged(database):
     """Yield (path, Spot) for the state at the end."""
     for name, table in database.tables.items():
@@ -691,7 +721,7 @@ def judged(database):
                 Spot("view-shows-accounts", *place, FOUND, "public-key"),
                 short,
             )
-        elif any(
+        elif not (view.own and not view.stored) and any(
             source in database.tables
             and database.tables[source].secured
             and database.tables[source].place
@@ -797,6 +827,29 @@ def group(path):
     """The Supabase folder a file belongs to, or None."""
     match = FOLDER.search(path)
     return path[: match.end()] if match else None
+
+
+def home(path):
+    """What the file belongs to: a Supabase folder, or the files beside it."""
+    folder, _, name = path.rpartition("/")
+    if name.lower() in ("migration.sql", "up.sql"):
+        folder = folder.rpartition("/")[0]  # Each migration has a folder of its own.
+    return group(path) or "beside " + folder
+
+
+def touched(script):
+    """The words of the statements in a file that can change who sees a table."""
+    words = set()
+    for statement in statements(script.tokens()):
+        if statement[0] in ("alter", "revoke", "drop") or "policy" in statement[1:2]:
+            words.update(str(word).lower() for word in statement)
+        for word in statement:
+            if word.kind == "body" and "row level security" in word.value.lower():
+                words.add(ANY)
+    return words
+
+
+ANY = "*"  # Code that finds its tables when it runs.
 
 
 def wanted(path):

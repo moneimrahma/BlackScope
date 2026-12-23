@@ -25,6 +25,9 @@ TEMPLATE = "Input is used as the source of a template"
 PATH = "Input chooses the path of a file"
 UNPACKED = "Names inside an uploaded archive choose where files are written"
 FETCH = "Input chooses the address of a request that the server makes"
+ANY_ADDRESS = (
+    "May the visitor choose any address here, also one inside your own network?"
+)
 MARKUP = "Input is marked as safe markup"
 SENT = "Input chooses where the visitor is sent"
 PAGE = "Input is sent as a page without escaping"
@@ -47,12 +50,20 @@ def mongo(api, sure):
     )
 
 
+SENT_FILE = "path_or_file", "filename_or_fp"  # the second in Flask before 2.0
+
+
 def path(api, *args, part=ANY):
     return (Sink("path-traversal", args or (0,), PATH, api, part),)
 
 
 def fetch(api, *args):
     return (Sink("ssrf", args or (0, "url"), FETCH, api, HOST),)
+
+
+def weighs(_, steps):
+    """Many programs fetch any address on purpose, and the code does not show it."""
+    return ANY_ADDRESS if steps[-1].what == FETCH else None
 
 
 def loads(api, *args, **more):
@@ -342,7 +353,7 @@ SINKS = {
         for made in ("open", "TarFile", "TarFile.open")
         for n in ("extractall", "extract")
     },
-    "flask.send_file": path("flask.send_file"),
+    "flask.send_file": path("flask.send_file", 0, *SENT_FILE),
     "fastapi.responses.FileResponse": path("fastapi.FileResponse", 0, "path"),
     "starlette.responses.FileResponse": path("fastapi.FileResponse", 0, "path"),
     "aiohttp.web.FileResponse": path("aiohttp.FileResponse", 0, "path"),

@@ -342,6 +342,12 @@ def _acts(node):
 
 
 def connect(project):
+    from .weakness_java_sure import proven  # it needs the registry of detectors
+
+    return proven(project, _found(project))
+
+
+def _found(project):
     streams = {}
     facts = project.facts(NAME)
     for path, found in facts.items():

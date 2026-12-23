@@ -175,6 +175,9 @@ class Rules:
     # excused(flow, unit, site, sink): whether something else at this place makes the
     # call harmless, such as a content type that is no page. A text is a question.
     excused: object = None
+    # wonders(flow, unit, sink, way): a question if a result that is certain so far can
+    # still be meant like this, or if nothing shows that the code runs.
+    wonders: object = None
     # weighed(sink, args): the sinks that stand for this one, where it depends on what is
     # written in the call how much input can do there.
     weighed: object = None
@@ -183,7 +186,7 @@ class Rules:
     # input. Questions about the same input are then asked once.
     asks: object = None
     # weighs(linked, steps): the same for a result that is certain so far, asked at the
-    # end. linked: what weakness_code.LINK made of the files.
+    # end. linked: what weakness_code.LINK made of the files, None without one.
     weighs: object = None
     # member(flow, unit, kind, path): entries for what an object of a class (path, name)
     # of the project has from the library that the class is based on. None if it is
