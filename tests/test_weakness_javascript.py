@@ -469,6 +469,69 @@ class Express(Flow):
         lines = [e["line"] for e in entries if e["class"] == "sql-injection"]
         self.assertEqual(lines, [5])
 
+    def test_what_only_administrators_reach_is_a_question(self):
+        tools = (
+            "const jwt = require('jsonwebtoken')\n"
+            "exports.auth = (req, res, next) => {\n"
+            "  req.user = jwt.verify(req.headers.a, process.env.KEY); next()\n}\n"
+            "exports.isAdmin = (req, res, next) =>\n"
+            "  (req.user.role === 'admin' ? next() : res.sendStatus(403))\n"
+            "exports.roles = (...r) => (req, res, next) =>\n"
+            "  (r.includes(req.user.role) ? next() : res.sendStatus(403))\n"
+        )
+        own = "if (req.user.role !== 'admin') return res.sendStatus(403); "
+        for before, body, expected in (
+            ("auth, isAdmin", "", "check"),
+            ("auth, roles('admin')", "", "check"),
+            ("auth, roles('admin', 'user')", "", "found"),
+            ("auth", "", "found"),
+            ("auth", own, "check"),
+            ("auth", "if (req.user.isAdmin) console.log('hello'); ", "found"),
+        ):
+            text = (
+                f"{EXPRESS}const {{ auth, isAdmin, roles }} = require('./auth')\n"
+                "const { exec } = require('child_process')\n"
+                f"app.get('/a', {before}, (req, res) => {{\n"
+                f"  {body}exec('ls ' + req.query.a)\n  res.end()\n}})\n"
+            )
+            with self.subTest(before=before, body=body):
+                entries = [
+                    entry["certainty"]
+                    for entry in found({"app.js": text, "auth.js": tools})
+                    if entry["class"] == "command-injection"
+                ]
+                self.assertEqual(entries, [expected])
+
+    def test_code_that_nothing_runs_is_a_question(self):
+        handler = (
+            "const { exec } = require('child_process')\n"
+            "exports.old = (req, res) => { exec('ls ' + req.query.a); res.end() }\n"
+        )
+        app = f"{EXPRESS}app.get('/a', (req, res) => res.end())\n"
+        used = f"{EXPRESS}app.get('/a', require('./old').old)\n"
+        for main, expected in ((app, "check"), (used, "found")):
+            entries = found({"app.js": main, "old.js": handler})
+            self.assertEqual([entry["certainty"] for entry in entries], [expected])
+        save = (
+            "const fs = require('fs')\nconst multer = require('multer')\n"
+            "const upload = multer({ storage: multer.diskStorage({}) })\n"
+            "app.post('/a', upload.single('a'), (req, res) => {\n"
+            "  const place = '/srv/' + req.body.name\n"
+            "  if (req.file.path) fs.renameSync(req.file.path, place)\n"
+            "  else fs.writeFileSync(place, req.file.buffer)\n  res.end()\n})\n"
+        )
+        entries = found({"app.js": EXPRESS + save})
+        said = {e["line"]: e["certainty"] for e in entries}
+        self.assertEqual((said[8], said[9]), ("found", "check"))
+
+    def test_an_address_from_a_visitor_is_a_question(self):
+        entries = found(
+            {"app.js": f"{EXPRESS}app.get('/a', (req, res) => fetch(req.query.a))\n"}
+        )
+        self.assertEqual([e["certainty"] for e in entries], ["check"])
+        page = "location.replace(document.referrer)\nlocation.replace(location.search.slice(1))\n"
+        self.check({"a.js": page}, ("open-redirect", "a.js", 2))
+
     def test_a_host_and_a_table_that_prove_nothing(self):
         guard = "if (!new RegExp(`^https://${%s}/`).test(req.body.url)) return\n"
         for host, line in (("req.body.host", ("ssrf", 2)), ("process.env.HOST", None)):

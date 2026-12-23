@@ -162,7 +162,8 @@ WRITTEN = ("const", "unit", "class", "new", "name", "schema", "pattern", "module
 CARRIES = frozenset(("input", "param", "unit"))
 CLEAN = Clean()
 # x.startsWith("/") && !x.startsWith("//")
-OWN_SIGN = re.compile(r"\.(?:hash|search)$")
+# Text behind # or ?, and the page before, to which only that page can send a visitor
+OWN_SIGN = re.compile(r"\.(?:hash|search)$|^document\.referrer$")
 PARTNERS = ("redirect_uri",), ("redirectUri",)  # what OAuth calls it
 SLASHED = frozenset(("raw", "query", "body", "field", "input"))
 # A label: a library made something of the value, and nobody knows what.
@@ -298,6 +299,8 @@ def together(first, second):
     merged.settles = first.settles or second.settles
     merged.excused = first.excused or second.excused
     merged.weighed = first.weighed or second.weighed
+    merged.wonders = first.wonders or second.wonders
+    merged.admits = first.admits or second.admits
     merged.asks = first.asks or second.asks
     merged.weighs = first.weighs or second.weighs
     merged.builders = first.builders + second.builders
@@ -549,6 +552,9 @@ class Flow:
             return True
         while key is not None:
             unit = self.units[key]
+            admits = self.language(unit).admits
+            if admits and admits(self, unit):
+                return True
             made = [[e for e in v if e[1][0] == "call"] for v in unit.defaults.values()]
             for value in (*unit.decorators, *made):
                 words = {*self.told(value)}
@@ -2873,15 +2879,17 @@ class Flow:
         if subject is None and base[1] == "stored":
             subject = f"{way[0].path}:{way[0].line}"
         question = sink.check or question
-        if not question and sink.rule in ADMIN_MAY and self.by_admins(self.unit):
-            question = ADMIN
+        rules = self.language(self.units[self.unit])
+        if not question and (rules.admits or sink.rule in ADMIN_MAY):
+            question = ADMIN if self.by_admins(self.unit) else None
         if base[1] == "stored" and not question:
             if OWN.search(end.path):
                 return  # such as a change of the database
             question = STORED
-        asks = self.language(self.units[self.unit]).asks
-        if asks and not question:
-            question = asks(sink, base, whole, way)
+        if rules.asks and not question:
+            question = rules.asks(sink, base, whole, way)
+        if rules.wonders and not question:
+            question = rules.wonders(self, self.units[self.unit], sink, way)
         rank = question is not None, len(way), way[0].line
         if known is not None and rank >= (
             known.question is not None,
