@@ -8,6 +8,7 @@ import stat
 import sys
 import tempfile
 from contextlib import contextmanager
+from datetime import timedelta
 from pathlib import Path
 
 from . import (
@@ -22,7 +23,7 @@ from . import (
     workflow,
 )
 from .crypto_walk import DIRECTORY, FILE, shown
-from .policy import Denied, encode, now, require, stamp
+from .policy import Denied, encode, now, require, stamp, timestamp
 from .storage import store
 
 HEX = re.compile("[0-9a-f]{40}|[0-9a-f]{64}")
@@ -108,11 +109,13 @@ def register_paste(commands):
         "paste",
         "print only the text that tells a coding assistant to fix everything",
         "blackscope paste",
-        "It is the text of the last check, and nothing else is printed. To copy it, add "
+        "It is the text of the last check of the folder you are in. To copy it, add "
         "| wl-copy or | xclip -selection clipboard, or | clip.exe on Windows. "
         "Nothing is sent anywhere.",
     )
-    command.add_argument("id", nargs="?", help="the text of an older check")
+    command.add_argument(
+        "id", nargs="?", help="the text of this check, also of another project"
+    )
     command.set_defaults(run=run_paste)
 
 
@@ -281,6 +284,11 @@ def _earlier(args):
         # A path with unusual characters is stored in another form.
         require("\\" not in subject, "Name the directory to check again")
         args.directory = subject
+    allowed = workflow.validate(key)[1]["authorization"]
+    ends, starts = allowed["expires"], allowed["starts"]
+    if timestamp(ends) - timestamp(starts) != timedelta(days=crypto_store.DAYS):
+        # Somebody set this end of the use. Another check does not move it.
+        args.delete_by = ends
     with crypto_store.opened(key) as report:
         saved = report
     if repository.parse(subject):
@@ -310,12 +318,15 @@ def run_paste(args):
 
     key = args.id
     if key is None:
-        found = check_again.last()
-        require(found, "There is no check to compare with")
+        # The text of another project must not reach the wrong assistant unnoticed.
+        found = check_again.last(inside=True)
+        require(found, "There is no check of this folder")
         key, _ = found
-    with crypto_store.opened(key, crypto_store.PLAN) as (_, text):
+    subject = workflow.validate(key)[1]["authorization"]["subject"]
+    with crypto_store.opened(key, crypto_store.PLAN) as (report, text):
         require(text is not None, "This record has no text to paste")
-        saved = text.decode()
+        saved, date = text.decode(), report["date"]
+    console.message(f"The text for {subject}, checked {date[:10]} {date[11:16]} UTC")
     console.result(saved)
 
 
@@ -405,14 +416,15 @@ def _next(report):
     waits = compared and compared["counts"][check_again.OPEN]
     if not waits and not check_again.items(report):
         return
-    found = check_again.last()
+    found, inside = check_again.last(), check_again.last(inside=True)
     pipe, address = _copy(), (report["source"] or {}).get("repository")
-    name = project = ""
+    name = "" if inside and inside[0] == key else f" {key}"
+    project = ""
     if found is None or found[0] != key:
         subject = workflow.validate(key)[1]["authorization"]["subject"]
         # Such a path is stored in another form, so it cannot be used as it is.
         project = "DIRECTORY" if "\\" in subject else shlex.quote(subject)
-        name, project = f" {key}", f" {project}"
+        project = f" {project}"
     yield ""
     yield "Next step:" if not quiet else "If you want to go on:", "bold"
     yield f"  1. Open your project in Claude Code, Cursor or another assistant and paste in what this {'copies' if pipe else 'prints'}:"

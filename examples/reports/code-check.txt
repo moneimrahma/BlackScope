@@ -25,7 +25,7 @@ that nothing is there.
 
 Next step:
   1. Open your project in Claude Code, Cursor or another assistant and paste in what this prints:
-       blackscope paste
+       blackscope paste 00000000000000000000000000000001
      It asks to fix everything. Also in ~/.blackscope/00000000000000000000000000000001/brief.txt
   2. When your assistant is done, check again. This shows what is gone, still there or new:
        blackscope again --confirm-permission
