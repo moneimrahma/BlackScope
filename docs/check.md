@@ -29,15 +29,18 @@ confirmation. `show` prints a saved result again. Its ID is the first word of th
 | Packages with published advisories | [Lock files](dependencies.md), after you downloaded the advisories |
 | Cryptography that is outdated or that a quantum computer could break | The same five languages, inside one file only, and settings, certificates and keys. It has [its own guide](crypto-scan.md) |
 
-Some kinds are only ever [questions for a person](#read-the-result), because the code alone
-does not show whether they are meant to be so:
+The kind decides in [which part of the result](#read-the-result) it stands:
 
-- input that chooses the address of a request the server makes
-- fields that a visitor must not set
-- a check of the sign-in, the role or the owner that seems to be missing
+- **Fix:** what the code shows in one place. Containers, workflows, database rules, secrets in
+  the code, unprotected connections, cookies and other sites, debug mode, a token whose check is
+  switched off, and packages with advisories.
+- **Probably a weakness, please check:** an input that seems to reach a dangerous call.
+  BlackScope can miss a check on the way.
+- **Only a person can answer these:** everything else, such as a missing check of the sign-in,
+  the role or the owner, private data, fields that a visitor must not set, webhooks, uploads and
+  random numbers.
 
-Private data is mostly a question too. It is a problem only if one and the same function
-returns or logs a password hash, a full record of a person or a sign-in token.
+Things of the first kind can be questions too, if something in the code speaks against them.
 
 It knows the forms it has rules for and misses others. [Known gaps](limitations.md#code-scan)
 are listed.
@@ -46,8 +49,9 @@ are listed.
 
 | Part | What it is | What to do |
 | --- | --- | --- |
-| **Fix, the most serious first** | The code itself shows the problem. The report names the way from the input to the danger, file by file | Begin with number 1. Equal causes are one entry, however many places they have |
-| **Only a person can answer these** | Something that may be right on purpose, for example a page that anybody may open | Begin with number 1 and answer the question. If the answer is no, the report says what to change |
+| **Fix, the most serious first** | The code shows the problem in one place | Begin with number 1. Equal causes are one entry, however many places they have |
+| **Probably a weakness, please check** | An input seems to reach a dangerous call, such as a database command. The report names the way, file by file | Read the way. If nothing on it stops a harmful input, change the code as the report says |
+| **Only a person can answer these** | Something that may be right on purpose, for example a page that anybody may open. It can be a serious weakness | Begin with number 1 and answer the question. If the answer is no, the report says what to change |
 | **Cryptography** | What is weak today or could be broken by a large quantum computer | [Its own guide](crypto-scan.md#read-a-result) |
 | **Not read, or not judged** | Files and steps that are missing from the result, with the reason | Look at them yourself. They were not found to be fine |
 
@@ -62,7 +66,7 @@ place before you change it.
 
 A check of the sign-in, the owner or the role can stand where BlackScope does not see it, so
 its absence is a question. First come the places where other routes ask before they touch the
-same records and this one does not. Without such a route the severity is one step lower. A check that is written but never runs is a problem and no question.
+same records and this one does not. Without such a route the severity is one step lower.
 
 The report states the reason for each severity. There is no score, and no result does not
 mean that nothing is there.
@@ -71,8 +75,9 @@ Test code is searched for some kinds only. What is found there is counted and li
 is left out there is not listed: input that reaches a dangerous place in Go and Java, and
 unprotected connections in Python, JavaScript, TypeScript and Go, among others.
 
-The terminal shows the first few causes and questions. Everything is in the private files in
-`~/.blackscope/ID/`:
+Of the first two parts, the one with the most serious result comes first. The terminal shows the
+first few entries of each part, and low ones only if every high and medium one fits.
+Everything is in the private files in `~/.blackscope/ID/`:
 
 | File | Use |
 | --- | --- |
@@ -112,9 +117,11 @@ blackscope check . --confirm-permission --sarif > blackscope.sarif
 ```
 
 The exit code is 0 for a finished check, whatever it found. In the JSON report,
-`summary.found` counts the problems by severity, `summary.to_check` the open questions, and
-`complete` says whether all code and settings were read. SARIF results that need a person
-have the level `note` and rule names that end in `/check`.
+`summary.found` counts the problems by severity and `summary.to_check` everything that a person
+must check. `summary.probable` counts those of them that are probably a weakness. `complete`
+says whether all code and settings were read. SARIF results that a person must check have rule
+names that end in `/check`. Their level is `warning` if they are probably a weakness of high or
+medium severity, and `note` otherwise.
 
 ## Speed and limits
 

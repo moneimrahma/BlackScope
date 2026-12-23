@@ -86,9 +86,9 @@ blackscope check https://github.com/OWNER/REPO --confirm-permission --confirm-do
 - **It reads** Python, JavaScript, TypeScript, Go and Java, containers, workflows, database
   rules, settings of servers, certificates, keys and lock files. The guide lists
   [what it looks for](docs/check.md#what-it-looks-for) in each.
-- **It shows** the most serious problems first, each with its place, the way from the input
-  to the danger, and the fix. Points that only a person can decide stand apart, and so does
-  [everything that was not read](docs/check.md#read-the-result).
+- **It shows** in [separate parts](docs/check.md#read-the-result) what to fix, what is probably a
+  weakness and needs a check, what only a person can answer, and what was not read. Each part
+  starts with the most serious, and each result has its place, the reason and the fix.
 - **It writes** a private report and fix briefs. A [fix brief](docs/crypto-scan.md#use-a-fix-brief)
   is plain text for your developer or coding assistant: which places, what to use instead,
   what else must change and how to test it.
@@ -118,8 +118,9 @@ code:
 Many of the right ones are small, such as a database port that is open in a file for
 development. The rules were improved on these same projects, so expect less from your own
 code. How much the check misses was not measured, and nobody judged the 60 questions it asked.
-Many rules changed after this commit, and several kinds of results are questions now. Read each
-result at its place before you act on it.
+Many rules changed after this commit. An input that seems to reach a dangerous place is no longer
+called a problem, but probably a weakness that you must check. Read each result at its place
+before you act on it.
 
 It took 0.5 seconds for the smallest project and up to two minutes for those with thousands
 of files, [with up to 1.1 GiB of memory](docs/capabilities.md#measured-time-and-memory). In one
