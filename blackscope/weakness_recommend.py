@@ -443,7 +443,7 @@ def _count(number, word):
     return f"{number} {word}{'' if number == 1 else 's'}"
 
 
-def _found(entries):
+def found(entries):
     files = len({entry["path"] for entry in entries})
     text = f"{_count(len(entries), 'place')} in {_count(files, 'file')}."
     checks = sum(entry["certainty"] == CHECK for entry in entries)
@@ -509,7 +509,7 @@ def _one(name, package, entries):
         "severity": level,
         "severity_reason": reason,
         "title": title,
-        "found": _found(entries),
+        "found": found(entries),
         "why": text.why,
         "could": text.harm,
         "replacement": text.replacement,

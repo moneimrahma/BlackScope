@@ -11,6 +11,7 @@
     "brief-replace-old-tls-version.txt",
     "brief.txt"
   ],
+  "comparison": null,
   "complete": false,
   "cryptography": {
     "hints": [

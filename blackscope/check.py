@@ -2,10 +2,13 @@
 
 import os
 import re
+import shlex
 import shutil
 import stat
+import sys
 import tempfile
 from contextlib import contextmanager
+from datetime import timedelta
 from pathlib import Path
 
 from . import (
@@ -17,9 +20,10 @@ from . import (
     repository,
     stopping,
     workers,
+    workflow,
 )
 from .crypto_walk import DIRECTORY, FILE, shown
-from .policy import encode, now, require, stamp
+from .policy import Denied, encode, now, require, stamp, timestamp
 from .storage import store
 
 HEX = re.compile("[0-9a-f]{40}|[0-9a-f]{64}")
@@ -32,6 +36,12 @@ DETAILS = (
     "first, after its own confirmation."
 )
 NEW = "new"
+AGAIN = "blackscope again --confirm-permission"
+COPY = (
+    ("wl-copy", "WAYLAND_DISPLAY", " | wl-copy"),
+    ("xclip", "DISPLAY", " | xclip -selection clipboard"),
+    ("clip.exe", "WSL_DISTRO_NAME", " | clip.exe"),
+)
 
 
 def register(commands):
@@ -57,6 +67,56 @@ def register(commands):
     )
     repository.arguments(add)
     command.set_defaults(run=run)
+
+
+def register_again(commands):
+    command = console.add_command(
+        commands,
+        "again",
+        "check the same project again and compare: what is new, still there or gone",
+        AGAIN,
+        "Reads the same project as the last check. If you are in the folder of a project "
+        "that was checked before, it takes that one. Everything else is as in check.",
+    )
+    add = command.add_argument
+    add("directory", nargs="?", help="another project that you checked before")
+    add("--json", action="store_true", help="print the whole report as JSON")
+    add(
+        "--confirm-permission",
+        action="store_true",
+        required=True,
+        help="state that you own this code or may review it",
+    )
+    add(
+        "--confirm-download",
+        metavar="ADDRESS",
+        help="for a GitHub address: repeat it to allow this one download",
+    )
+    command.set_defaults(
+        run=run_again,
+        sarif=False,
+        track=None,
+        jobs=None,
+        delete_by=None,
+        branch=None,
+        commit=None,
+    )
+
+
+def register_paste(commands):
+    command = console.add_command(
+        commands,
+        "paste",
+        "print only the text that tells a coding assistant to fix everything",
+        "blackscope paste",
+        "It is the text of the last check of the folder you are in. To copy it, add "
+        "| wl-copy or | xclip -selection clipboard, or | clip.exe on Windows. "
+        "Nothing is sent anywhere.",
+    )
+    command.add_argument(
+        "id", nargs="?", help="the text of this check, also of another project"
+    )
+    command.set_defaults(run=run_paste)
 
 
 def register_show(commands):
@@ -183,9 +243,9 @@ def _source(args, address, folder):
     return Path(fetched["directory"]), source, fetched["left_out"]
 
 
-def save(report, start, args, *, subject, copied):
+def save(report, state, start, args, *, subject, copied):
     """Write one record with the report in all its forms."""
-    from . import check_brief, check_report
+    from . import check_again, check_brief, check_report
 
     document = encode(report.pop("findings_file"))
 
@@ -199,14 +259,79 @@ def save(report, start, args, *, subject, copied):
             crypto_store.CHECK_REPORT: encode(report),
             crypto_store.CHECK_TEXT: check_report.markdown(report).encode(),
             crypto_store.CHECK_FINDINGS: document,
+            crypto_store.CHECK_STATE: check_again.written(key, state),
         }
 
     grant = crypto_store.grant(subject, start, args.delete_by, copied=copied)
     args.created = crypto_store.create(grant, start, build, crypto_store.CHECK)
 
 
-def run(args):
-    from . import check_report, code_scan
+def _earlier(args):
+    """The last check of the project that a person named, or of the one it is about.
+
+    Sets what the new check has in common with it and returns its record ID.
+    """
+    from . import check_again
+
+    path = address = None
+    if args.directory is not None:
+        address = repository.parse(args.directory)
+        path = None if address else shown(str(crypto_cli.root(args.directory)))
+    found = check_again.last(path, address)
+    require(found, "There is no check to compare with")
+    key, subject = found
+    if args.directory is None:
+        # A path with unusual characters is stored in another form.
+        require("\\" not in subject, "Name the directory to check again")
+        args.directory = subject
+    allowed = workflow.validate(key)[1]["authorization"]
+    ends, starts = allowed["expires"], allowed["starts"]
+    if timestamp(ends) - timestamp(starts) != timedelta(days=crypto_store.DAYS):
+        # Somebody set this end of the use. Another check does not move it.
+        args.delete_by = ends
+    with crypto_store.opened(key) as report:
+        saved = report
+    if repository.parse(subject):
+        args.branch = saved["source"]["branch"]
+    args.track = _still_used(saved["tracked_in"])
+    console.message(f"Checking {subject} again")
+    return key
+
+
+def _still_used(key):
+    """The findings record of the last check, unless its use has ended."""
+    if key is None:
+        return None
+    try:
+        findings_store.usable(key)
+    except (Denied, OSError):
+        return None
+    return key
+
+
+def run_again(args):
+    run(args, _earlier(args))
+
+
+def run_paste(args):
+    from . import check_again
+
+    key = args.id
+    if key is None:
+        # The text of another project must not reach the wrong assistant unnoticed.
+        found = check_again.last(inside=True)
+        require(found, "There is no check of this folder")
+        key, _ = found
+    subject = workflow.validate(key)[1]["authorization"]["subject"]
+    with crypto_store.opened(key, crypto_store.PLAN) as (report, text):
+        require(text is not None, "This record has no text to paste")
+        saved, date = text.decode(), report["date"]
+    console.message(f"The text for {subject}, checked {date[:10]} {date[11:16]} UTC")
+    console.result(saved)
+
+
+def run(args, earlier=None):
+    from . import check_again, check_report, code_scan
 
     start = now()
     crypto_store.deadline(args.delete_by, start)
@@ -233,6 +358,11 @@ def run(args):
         report = check_report.report(
             start, path, result, source=source, tracked=tracked
         )
+        state = check_again.state(result)
+        report["comparison"] = None
+        if earlier:
+            report["comparison"], more = check_again.after(earlier, report, state)
+            state |= more
         findings, report["findings_left_out"] = check_report.findings(report)
         report["tracked_in"] = None
         # A known record also learns that nothing is left. A new one would stay empty.
@@ -241,6 +371,7 @@ def run(args):
     report["findings_file"] = findings
     save(
         report,
+        state,
         start,
         args,
         subject=address or shown(str(path)),
@@ -254,14 +385,58 @@ def _files(report):
     yield ""
     yield "Private files, for you only:", "bold"
     yield f"  Report:       {crypto_store.place(key, crypto_store.CHECK_TEXT)}"
-    if "brief.txt" in report["briefs"]:
-        yield f"  Fix brief:    {crypto_store.place(key, 'brief.txt')}"
-        yield "                Give it to your developer or paste it into your coding assistant."
     if report["tracked_in"]:
         yield f"  Track fixes:  blackscope findings list {report['tracked_in']}"
     if report["findings_left_out"]:
         yield f"                {report['findings_left_out']} results did not fit into the findings file"
     yield f"  Delete later: blackscope retention {key}"
+
+
+def _copy():
+    """How to put text on the clipboard of this computer, for a person at a terminal."""
+    if console.terminal(sys.stdout):
+        for program, sign, pipe in COPY:
+            if os.environ.get(sign) and shutil.which(program):
+                return pipe
+    return ""
+
+
+def _next(report):
+    """The one thing to do now: paste the text, then check again."""
+    from . import check_again, check_compared
+
+    key = report["record_id"]
+    compared = report.get("comparison")
+    quiet = check_compared.nothing_left(report) if compared else []
+    if quiet:
+        yield ""
+        first, *rest = quiet
+        yield first, "bold"
+        yield from rest
+    waits = compared and compared["counts"][check_again.OPEN]
+    if not waits and not check_again.items(report):
+        return
+    found, inside = check_again.last(), check_again.last(inside=True)
+    pipe, address = _copy(), (report["source"] or {}).get("repository")
+    name = "" if inside and inside[0] == key else f" {key}"
+    project = ""
+    if found is None or found[0] != key:
+        subject = workflow.validate(key)[1]["authorization"]["subject"]
+        # Such a path is stored in another form, so it cannot be used as it is.
+        project = "DIRECTORY" if "\\" in subject else shlex.quote(subject)
+        project = f" {project}"
+    yield ""
+    yield "Next step:" if not quiet else "If you want to go on:", "bold"
+    yield f"  1. Open your project in Claude Code, Cursor or another assistant and paste in what this {'copies' if pipe else 'prints'}:"
+    yield f"       blackscope paste{name}{pipe}", "bold"
+    yield f"     It asks to fix everything. Also in {crypto_store.place(key, crypto_store.PLAN)}"
+    yield "  2. When your assistant is done, check again. This shows what is gone, still there or new:"
+    if address:
+        yield "     Bring its changes to GitHub first."
+        project += f" --confirm-download {address}"
+    yield f"       blackscope again{project} --confirm-permission", "bold"
+    if compared and check_compared.asks(report):
+        yield from (f"  {line}" for line in check_compared.ANSWERS)
 
 
 def deliver(args, report):
@@ -277,7 +452,12 @@ def deliver(args, report):
         console.result(encode(check_report.sarif(report)).decode())
     else:
         console.styled(
-            [*check_report.terminal(report), *_files(report), *check_report.closing()]
+            [
+                *check_report.terminal(report),
+                *_files(report),
+                *check_report.closing(),
+                *_next(report),
+            ]
         )
 
 

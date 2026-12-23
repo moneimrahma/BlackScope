@@ -173,6 +173,22 @@ REASONS = {
         "show reads the records that check and crypto scan make.",
         "Copy the ID of a code scan from: blackscope status",
     ),
+    "There is no check to compare with": (
+        "BlackScope keeps no usable check of that project. A check that was deleted, withdrawn or has expired does not count.",
+        "Start with: blackscope check DIRECTORY --confirm-permission",
+    ),
+    "There is no check of this folder": (
+        "paste prints the text of the project whose folder you are in, so that the text of another project does not reach the wrong assistant.",
+        "Go to the folder of the project, or name the check: blackscope paste ID. The summary of a check begins with its ID.",
+    ),
+    "Name the directory to check again": (
+        "The path of that project has unusual characters, so BlackScope does not guess it.",
+        "blackscope again DIRECTORY --confirm-permission",
+    ),
+    "This record has no text to paste": (
+        "The version that made this record did not write one.",
+        "Make a new one: blackscope check DIRECTORY --confirm-permission",
+    ),
     "This permission does not cover a code scan": (
         "The stored permission is for something else.",
         KEEP,
@@ -798,6 +814,7 @@ WRITERS = (
     "revoke",
     "delete",
     "check",
+    "again",
 )
 REVIEW_ONLY = (
     "assess",

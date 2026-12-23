@@ -5,13 +5,19 @@ probably a weakness, what only you can answer, and what was not read. It is offl
 nothing and never runs your code.
 
 ```sh
-blackscope check DIRECTORY --confirm-permission
-blackscope show ID
+cd DIRECTORY
+blackscope check . --confirm-permission
+blackscope paste
+blackscope again --confirm-permission
 ```
+
+These three are a loop: find, [let your coding assistant fix it, and look
+again](#fix-it-with-your-coding-assistant).
 
 `--confirm-permission` is your statement that you own the code or may review it. A
 [GitHub address](github.md) in place of the directory works too, after its own
-confirmation. `show` prints a saved result again. Its ID is the first word of the summary.
+confirmation. `blackscope show ID` prints a saved result again. Its ID is the first word of the
+summary.
 
 ## What it looks for
 
@@ -84,11 +90,74 @@ Everything is in the private files in `~/.blackscope/ID/`:
 | --- | --- |
 | `check-report.md` | Read this one: every place, the fix, what else must change and how to test it |
 | `check-report.json` | The same for programs |
-| `brief.txt`, `brief-NAME.txt` | [Text for your developer or coding assistant](crypto-scan.md#use-a-fix-brief): the whole plan, or one step |
+| `brief.txt` | [The text to paste](#fix-it-with-your-coding-assistant) into your coding assistant: everything, from the first step to the last |
+| `brief-NAME.txt` | One step of it alone, also for a developer |
 | `check-findings.json` | For `findings import` |
+| `check-state.json` | What the next check needs to compare. It holds names of files and short marks of their lines, no code |
 
 The files name places in your code where it may be weak. Treat them as private. They are due
 for deletion after 30 days, or at the time you give with `--delete-by TIME`.
+
+## Fix it with your coding assistant
+
+You need no knowledge of security for this, but your assistant changes your code. Save its
+present state first, for example with a Git commit.
+
+1. **Paste.** `blackscope paste` prints one text and nothing else. Open your project in Claude
+   Code, Cursor or another assistant and paste the text into it. It tells the assistant to fix
+   everything: first the problems, then the probable weaknesses, then the open questions.
+2. **Let it work.** The assistant may ask you before it changes passwords, stored data,
+   packages or who may see something. It should say which places it left as they are, and why.
+3. **Check again.** `blackscope again --confirm-permission` reads the same project once more and
+   compares it with the last check. If something is left, paste the new text and repeat.
+
+To copy the text instead of printing it:
+
+| System | Command |
+| --- | --- |
+| Linux with Wayland | `blackscope paste \| wl-copy` |
+| Linux with X11 | `blackscope paste \| xclip -selection clipboard` |
+| Windows with WSL | `blackscope paste \| clip.exe` |
+
+BlackScope does not start an assistant, sends nothing and changes nothing. The text holds names
+of files and lines of your project, but no secret and no line of your code. Decide whether your
+assistant may see it.
+
+### What the comparison says
+
+| Group | Meaning |
+| --- | --- |
+| **New since last time** | It was not reported last time. A repair can cause a new weakness, so look here first |
+| **Still there** | The same result, also if its lines moved, its file has another name or its code was changed |
+| **Could not be compared** | The scan cannot tell. A file was not read or only in part, a part of the scan did not finish, the advisories are missing or older, or BlackScope itself changed |
+| **Gone** | The scan no longer sees it. **This does not show that it is repaired** |
+
+- **An answer closes nothing.** If your assistant says that a place is protected, the question
+  stays until the code shows it. You can [reject it yourself](#follow-the-fixes).
+- **Something was left out.** If a file is no longer there and a folder for copies of foreign code,
+  such as `vendor`, has more in it, or if code moved among the tests, its results are not called
+  gone. For folders that are never read, such as `node_modules` or `.next`, and for files that
+  the last check could not read either, there is only a note with their names. Code that moved from
+  the program into a shell script is called gone, because the scan does not follow an input there.
+- **Several places in one result.** Some questions stand for several places. When the first one is
+  repaired, the next one appears. It is listed as still there, with a note.
+- **Unclear cases** say so. BlackScope recognizes lines by short marks without quoted text and
+  values, so it cannot tell whether only a value in a line was changed.
+- **After an update of BlackScope** old results cannot be compared where its rules may differ.
+  A new `blackscope check` starts afresh.
+
+**Nothing left is not the same as safe.** In our own test with three small apps, 23 of 93
+planted weaknesses were still open when everything that BlackScope had reported was repaired. It often misses a record that is not tied to its owner, a missing check
+of the sign-in or the role, and a price that the browser sends. Check yourself who may read and
+change each record, and try your app as two different users.
+
+`paste` prints the text for the project whose folder you are in. Elsewhere it refuses, so that the
+weaknesses of one project do not reach the assistant of another. `blackscope paste ID` prints the
+text of any check, also of a GitHub address. The summary of the check shows that command. `again` takes the project whose folder you are in, or else the last one you
+checked. Name a directory to choose another. A time that you set with `--delete-by` holds for the
+new check too. For a [GitHub address](github.md), your assistant's changes must be
+on GitHub first, and the download needs its own confirmation each time. If you used
+`--track`, the same findings record is used again.
 
 ## Follow the fixes
 
@@ -144,4 +213,6 @@ report names the files where something was cut.
 BlackScope is built for projects of up to about 2,000 files. Far larger ones are read only in
 part and [can need several GiB of memory](limitations.md#code-scan).
 
-What meets a limit is listed as not read, or read only in part, and the check goes on.
+What meets a limit is listed as not read, or read only in part, and the check goes on. The
+comparison of `again` has no time limit. It can take minutes if many files with tens of thousands
+of lines got another name.

@@ -13,6 +13,8 @@ blackscope rehearse
 
 ```sh
 blackscope check DIRECTORY --confirm-permission
+blackscope paste
+blackscope again --confirm-permission
 blackscope show ID
 ```
 
@@ -22,12 +24,19 @@ may review it. Nothing in the directory is run or changed, and no network is use
 give and confirm a [GitHub address](github.md). `show` prints a saved summary again. The exit
 code is 0 for a finished check, whatever it found.
 
-| Option | Use |
+`paste` prints only the text that tells your coding assistant to fix everything, so you can send
+it to the clipboard. It takes the last check of the project whose folder you are in. `paste ID`
+prints the text of any other check. `again` checks the same project once
+more and says [what is new, still there or gone](check.md#what-the-comparison-says).
+
+| Option of `check` | Use |
 | --- | --- |
 | `--json`, `--sarif` | Print the whole report, or [the results for CI](check.md#use-it-in-ci), instead of the summary |
 | `--track new`, `--track ID` | Also put the results into a [findings record](check.md#follow-the-fixes) |
 | `--jobs NUMBER` | How many processes read files |
 | `--delete-by TIME` | When your use ends, 30 days from now if you leave it out |
+
+`again` has `--json` too.
 
 `crypto scan` is the cryptography part of `check` alone, and `crypto show` is the same as
 `show`.

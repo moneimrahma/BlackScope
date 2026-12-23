@@ -9,7 +9,7 @@ import os
 import textwrap
 from collections import Counter
 
-from . import crypto_report, weakness_recommend
+from . import check_compared, crypto_report, weakness_recommend
 from .crypto_analysis import UNSUPPORTED
 from .crypto_catalog import CLASSES, OUTDATED, PURPOSES, UNKNOWN, VULNERABLE
 from .crypto_recommend import recommend
@@ -596,6 +596,12 @@ def terminal(report):
         yield text
     levels = _levels(report["items"], FOUND, PROBABLE)
     bad = levels["high"] or levels["medium"]
+    if report.get("comparison"):
+        if not report["complete"]:
+            yield UNREAD, "yellow"
+        yield from check_compared.terminal(report)
+        yield from _not_read(report)
+        return
     first, *more = headline(report)
     yield (first, "red") if bad else first
     yield from more
@@ -739,6 +745,8 @@ Private. This report says where your code may be weak.
 """
     if days := compared(report):
         text += f"\n**Packages:** {days}\n"
+    if report.get("comparison"):
+        text += check_compared.markdown(report)
     text += _fixes(report) + _asked(report)
     text += "\n## Cryptography\n" + crypto_report.body(part)
     known = [item for item in report["items"] if item["answered"]]
