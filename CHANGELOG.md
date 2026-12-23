@@ -3,7 +3,11 @@
 No version has been released. The [capability matrix](docs/capabilities.md) compares
 the newest one with 0.2.0.dev0 (`5dd6e10`).
 
-## Unreleased · 0.5.0.dev0
+## Unreleased · 0.6.0.dev0
+
+Small repairs of `check`.
+
+## 0.5.0.dev0
 
 **Added**
 
