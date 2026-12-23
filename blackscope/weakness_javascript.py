@@ -1319,7 +1319,8 @@ NO_BUFFER = (
 )
 # Where a framework or a host looks for files by itself.
 FOUND_BY_PLACE = re.compile(
-    r"(?i)(?:^|/)(?:api|pages|app|functions?|server|routes?|netlify|lambdas?|handlers?)/"
+    r"(?i)(?:^|/)(?:(?:api|pages|app|functions?|server|routes?|netlify|lambdas?|handlers?)/|"
+    r"(?:middleware|proxy|index|main|server|app|\w*worker)\.[cm]?[jt]s$)"
 )
 
 
