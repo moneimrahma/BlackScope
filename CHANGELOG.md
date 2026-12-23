@@ -3,7 +3,17 @@
 No version has been released. The [capability matrix](docs/capabilities.md) compares
 the newest one with 0.2.0.dev0 (`5dd6e10`).
 
-## Unreleased · 0.5.0.dev0
+## Unreleased · 0.6.0.dev0
+
+**Fixed**
+
+- `check` asks about debug mode in Django and Flask if another line or file sets it too. It
+  reports `curl -k` to another computer even if an option or a header names this one, and a
+  cookie without protection even if the file sets `secure` for something else.
+- In a project with more than 10,000 results, each kind of result keeps a share of the places.
+- A group of packages in the terminal shows the one with the most serious advisory.
+
+## 0.5.0.dev0
 
 **Added**
 

@@ -48,9 +48,9 @@ This page lists the important limits in one place. Each links to the detail.
   sign-in.
 - `Math.random()` for a session ID or an invitation code is reported in some forms only, for
   example if the name of the variable says what the value is for.
-- Debug mode that is switched on in the settings of Django or Flask stands under "Fix" even if
-  another settings file of the same program, or a later line under a condition, switches it off.
-  In Flask, this holds for any later line. If it is off on the live server, the result is wrong.
+- Debug mode that is switched on in the settings of Django or Flask is only a question if a later
+  line or another file of the same program sets it too. If something else switches it off, such as
+  a file that the live server alone has, it stands under "Fix" and the result is wrong.
 - Two settings of containers stand under "Fix" although something outside can change them: a
   container that runs as root, even if Terraform or `docker run --user` sets another user, and
   an open port of a database, even if a second Compose file closes it again. Check what the live
@@ -61,11 +61,9 @@ This page lists the important limits in one place. Each links to the detail.
   `SameSite=Strict` and the API signs in by a header. Then other sites gain little from it.
 - A check of certificates that is off only when a command is called with a word such as `test`
   stands under "Fix" too.
-- `curl -k` in a shell script is not reported. In a Dockerfile or a GitHub workflow it is not
-  reported if `--resolve` or a `Host` header names this computer, although the call goes to
-  another one.
-- A report keeps at most 10,000 results, those under "Fix" first. In a project with more,
-  questions and probable weaknesses can be missing, even an injection. The report then says that
+- `curl -k` in a shell script is not reported, only in a Dockerfile or a GitHub workflow.
+- A report keeps at most 10,000 results. In a project with more, each kind gets a share of the
+  places, so that many of one kind cannot push out the few of another. The report then says that
   it is incomplete and how many results it did not keep, but not of which kind. Fix what it
   lists and check again.
 - Input that is stored first and used by a later request is not followed.

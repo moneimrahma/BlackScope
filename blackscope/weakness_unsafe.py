@@ -88,10 +88,8 @@ MAIL_HOST = (
 CHANGED = (
     "The file also sets this in another line. Which one counts on the live server?"
 )
-SWITCHED_ON = {
-    "session-cookie": {"secure", "httpOnly"},
-    "certificate-check-off": {"rejectUnauthorized", "strictSSL"},
-}
+COOKIE_OPTIONS = {"HttpOnly": "httpOnly", "Secure": "secure"}
+MAX_LINKED = 20  # names that are followed to find out what an object is part of
 IN_BROWSER = (
     "Does code for the browser read this variable? The build puts it only there."
 )
@@ -100,6 +98,7 @@ SET_BY_NAME = (
     "no-cross-site-protection",
     "any-origin-with-credentials",
     "signing-key-in-code",
+    "debug-on",
 )
 NEVER_READ = "Does a connection of this project really use this setting?"
 READ_ONLY = "Is the answer trusted, for example as code or settings?"
@@ -632,7 +631,8 @@ class Look:
 
     # Results
 
-    def add(self, rule, node, certainty=FOUND, text="", api=None):
+    def add(self, rule, node, certainty=FOUND, text="", api=None, options=()):
+        """options: those that are missing or off. All of them are needed."""
         line, column = place(node)
         if line is None or self.test:
             return
@@ -642,9 +642,8 @@ class Look:
             values = self.fields.get(self.dotted(node), ())
             if len({str(self.fixed(v) or self.dotted(v)) for v in values}) > 1:
                 certainty, text = CHECK, CHANGED
-        if certainty == FOUND and not self.python and rule in SWITCHED_ON:
-            if SWITCHED_ON[rule] & self.once("switched on", self.switched_on):
-                certainty, text = CHECK, CHANGED
+        if certainty == FOUND and options and self.set_later(node, options):
+            certainty, text = CHECK, CHANGED
         if rule in ("certificate-check-off", "host-key-check-off"):
             together = isinstance(node, Attr) and node.name in PAIR
             if together and (rule, line - 1) in self.found:
@@ -684,15 +683,71 @@ class Look:
             made = self.made if RULES[rule][0] == "unsafe-transport" else None
             self.found[key] = Seen(rule, line, column, certainty, text, api, made=made)
 
+    def set_later(self, node, options):
+        """Whether lines of their own, as in options.secure = true, set all of these
+        options for the object that the node is part of, or that a call is given."""
+        given = self.once("switched on", self.switched_on)
+        if not all(name in given for name in options):
+            return False
+        parts = node.args if isinstance(node, Call) else ()
+        mine = set().union(*(names for names, _ in self.linked(parts)))
+        for name in options:
+            for target in given[name]:
+                some = self.once(
+                    ("linked", id(target)), lambda t=target: self.linked([t.base])
+                )
+                if any(id(node) in inside or mine & names for names, inside in some):
+                    break
+            else:
+                return False
+        return True
+
     def switched_on(self):
-        """Options that a line of their own sets, as in options.secure = true."""
-        return {
-            n.target.name
-            for n in self.all
-            if isinstance(n, Assign)
-            and isinstance(n.target, Attr)
-            and self.fixed(n.value) is not False
-        }
+        """{option: the places that a line of their own sets}"""
+        given = {}
+        for node in self.all:
+            if isinstance(node, Assign) and isinstance(node.target, Attr):
+                if self.fixed(node.value) is not False:
+                    some = given.setdefault(node.target.name, [])
+                    if len(some) < MAX_FOLLOWED:
+                        some.append(node.target)
+        return given
+
+    def linked(self, parts):
+        """[(names, numbers)] of the objects in these parts, each also through other
+        names. The numbers are those of all nodes that it is written with."""
+        found = {}
+        for name, values in self.objects(parts):
+            if name not in found and len(found) < MAX_LINKED:
+                found[name] = self.once(
+                    ("object", name), lambda n=name, v=values: self.object(n, v)
+                )
+        return [*found.values()]
+
+    def object(self, name, values):
+        names, inside, waiting = {name}, set(), [*values]
+        while waiting:
+            part = [waiting.pop()]
+            inside.update(id(n) for n in walk(part, functions=False))
+            for other, more in self.objects(part):
+                if other not in names and len(names) < MAX_LINKED:
+                    names.add(other)
+                    waiting += more
+        return names, inside
+
+    def objects(self, parts):
+        """Yield (name, values) for each object that is named in these parts."""
+        for node in walk([*parts], functions=False):
+            name, values = None, ()
+            if isinstance(node, Name):
+                name, values = node.name, self.values.get(node.name, ())
+            elif isinstance(node, Attr) and isinstance(node.base, Name):
+                if node.base.name == "this":
+                    name = f"this.{node.name}"
+                    values = self.fields.get(self.dotted(node), ())
+            known = [value for value in values if value is not None]
+            if known and not any(isinstance(value, Function) for value in known):
+                yield name, known
 
     def nearby(self):
         """Whether the function itself chooses this computer as the address."""
@@ -1286,6 +1341,7 @@ class Look:
                 FOUND,
                 "HttpOnly is off.",
                 "express-session." + COOKIE_API["HttpOnly"],
+                options=("httpOnly",),
             )
         elif self.off(rows, "secure", more):
             self.add(
@@ -1294,6 +1350,7 @@ class Look:
                 FOUND,
                 "Secure is not set.",
                 "express-session." + COOKIE_API["Secure"],
+                options=("secure",),
             )
 
     def off(self, rows, name, more):
@@ -1557,6 +1614,7 @@ class Look:
                 if unsure
                 else "Not set: " + ", ".join(missing) + ".",
                 api=COOKIE_API[missing[0]],
+                options=[COOKIE_OPTIONS[m] for m in missing if m in COOKIE_OPTIONS],
             )
         elif self.fixed(rows.get("sameSite")) in ("none", "None"):
             if not any(
@@ -1830,7 +1888,7 @@ class Look:
                 elif id(node) in self.once("unread", self.unread):
                     self.add("certificate-check-off", rows[name], CHECK, NEVER_READ)
                 else:
-                    self.add("certificate-check-off", rows[name])
+                    self.add("certificate-check-off", rows[name], options=(name,))
         if self.fixed(rows.get("ignoreTLS")) is True and "auth" in rows:
             host = self.fixed(rows.get("host"))
             if isinstance(host, str) and self.plain(Const(value=f"http://{host}")):
@@ -2756,7 +2814,7 @@ USED_SETTING = re.compile(r"\$\{?(\w{3,100})")
 
 # Settings of Flask and Django, to which several files can give a value.
 OPTION = re.compile(
-    r"(?i)(?<!\w)(secret_key|session_cookie_(?:secure|httponly)|wtf_csrf_(?:enabled|check_default)|"
+    r"(?i)(?<!\w)(debug|secret_key|session_cookie_(?:secure|httponly)|wtf_csrf_(?:enabled|check_default)|"
     r"cors_origins|cors_allow_credentials|cors_allow_all_origins|cors_origin_allow_all)"
     r"(?!\w)[\"']?\]?\s{0,9}(?:=(?!=)|:)"
 )

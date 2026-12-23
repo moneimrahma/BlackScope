@@ -27,12 +27,13 @@ STOPPED = 128 + signal.SIGINT
 
 
 def gone(number):
-    """True if the process ended. One that waits to be collected has ended too."""
+    """True if the process ended. One that waits to be collected (Z), or is just being
+    collected (X), has ended too."""
     try:
         text = Path(f"/proc/{number}/stat").read_text()
     except (FileNotFoundError, ProcessLookupError):
         return True
-    return text.rpartition(")")[2].split()[0] == "Z"
+    return text.rpartition(")")[2].split()[0] in ("Z", "X")
 
 
 class Served(unittest.TestCase):
