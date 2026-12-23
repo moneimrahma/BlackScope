@@ -604,6 +604,30 @@ class RecommendTests(unittest.TestCase):
             self.assertRegex(condition, r"^[a-z].*[a-z0-9]$", name)
             self.assertNotRegex(condition, "[\u2013\u2014{}]", name)
 
+    def test_a_condition_fits_every_kind_of_place_that_it_stands_under(self):
+        for rule, api, parts in (
+            (
+                "unsafe-workflow",
+                "github.own-machine-for-strangers",
+                ("thrown away after it", "A machine of your own that stays needs more"),
+            ),
+            (
+                "spoofable-or-shared-client-address",
+                "address-shared",
+                ("no proxy in front, or the framework must be told which proxy",),
+            ),
+            (
+                "spoofable-or-shared-client-address",
+                "address-forwarded",
+                ("the proxy in front must always replace this header",),
+            ),
+        ):
+            more = {"cwe": 829} if rule == "unsafe-workflow" else {}
+            text = advised(rule, api=api, certainty="check", **more)["first_step"]
+            for part in parts:
+                with self.subTest(api=api, part=part):
+                    self.assertIn(part, text)
+
     def test_changing_roles_on_purpose_still_needs_the_check(self):
         text = advised("client-decides", cwe=915, certainty="check")["first_step"]
         self.assertIn("may stay only with a check on the server", text)
