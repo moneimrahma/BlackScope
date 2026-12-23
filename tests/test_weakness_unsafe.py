@@ -636,6 +636,27 @@ class Secrets(Case):
             [("app/api/route.ts", "check"), ("components/mail.tsx", "found")],
         )
 
+    def test_a_setting_that_no_code_reads(self):
+        env = {".env.production": "MAIL_PASSWORD=@RANDOM@"}
+        read = "open(process.env.MAIL_PASSWORD);"
+        for files, certainty in (
+            ({}, "found"),
+            ({"src/app.ts": "run();"}, "check"),
+            ({"src/app.ts": read}, "found"),
+            ({"src/app.test.ts": read, "src/app.ts": "run();"}, "check"),
+            ({"src/app.ts": "run();", "compose.yml": "a: ${MAIL_PASSWORD}"}, "found"),
+            (
+                {"settings.py": "class A(BaseSettings):\n    mail_password: str"},
+                "found",
+            ),
+            ({"src/app.ts": "run();", ".env": "URL=x:${MAIL_PASSWORD}@y"}, "found"),
+        ):
+            result = found(env | files)
+            self.assertIn((".env.production", 1, "secret.value", certainty), result)
+        # A key with the format of a service counts whatever its name is.
+        files = {".env.production": f"A={STRIPE}", "src/app.ts": "run();"}
+        self.assertEqual([entry[3] for entry in found(files)], ["found"])
+
     def test_a_settings_file_that_git_leaves_out(self):
         def one(files, certainty):
             self.assertEqual([entry[3] for entry in found(files)], [certainty], files)
