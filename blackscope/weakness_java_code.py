@@ -16,6 +16,7 @@ from .crypto_flow import (
     Branch,
     Call,
     Class,
+    Const,
     Exit,
     Function,
     Import,
@@ -41,7 +42,7 @@ from .crypto_java_syntax import (
     decode,
 )
 from .crypto_java_syntax import Reader as Shared
-from .weakness_code import Choice, Code, Compare, Logic, Not
+from .weakness_code import Choice, Code, Compare, Logic, Not, walk
 
 LANGUAGE = "java"
 SUFFIX = ".java"
@@ -953,10 +954,32 @@ def _statement(self, end):
 Reader.statement = _statement
 
 
+def switched_off(body):
+    """Empty what stands behind if (false), or a constant of the class that is false."""
+    nodes, off = [*walk(body)], set()
+    for kind in nodes:
+        for node in kind.body if isinstance(kind, Kind) else ():
+            value = getattr(getattr(node, "value", None), "value", None)
+            if isinstance(node, Assign) and isinstance(value, Const):
+                name = getattr(node.target, "name", None)
+                *_, flags = kind.fields.get(name, ((),))
+                if value.value is False and {"static", "final"} <= {*flags}:
+                    off.add(name)
+    for node in nodes:
+        test = node.first[-1] if isinstance(node, Branch) and node.first else None
+        if (
+            isinstance(test, Const)
+            and test.value is False
+            or (isinstance(test, Name) and test.name in off)
+        ):
+            node.paths[0] = []
+
+
 def read(file):
     """The JavaCode of one file."""
     reader = Reader(Signs(decode(file.content)))
     body = reader.unit()
+    switched_off(body)
     problem = NESTED if reader.nested else BROKEN if reader.broken else None
     problem = problem or (COMPLEX if reader.cut else None)
     return JavaCode(LANGUAGE, body, problem, {}, reader.package)

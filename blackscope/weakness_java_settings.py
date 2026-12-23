@@ -407,6 +407,12 @@ def _calls(method, found):
 
 
 def connect(project):
+    from .weakness_java_sure import proven  # it needs the registry of detectors
+
+    return proven(project, _found(project))
+
+
+def _found(project):
     facts = project.facts(NAME)
     helpers = {
         (path, name): row
