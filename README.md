@@ -106,8 +106,34 @@ your code is safe: no result means that nothing known was seen in the files it r
 ### What was measured
 
 <!-- final figures of 0.5: accuracy -->
-**OPEN: the accuracy of 0.5, commit `9c0f8be`, is missing here.** Which projects, who read the
-results, and for each part of the result how many were right, wrong and unclear. What was missed.
+**Weaknesses, on real code.** In each round, the check read public projects that no builder had
+seen. What it listed under "Fix" was then read at its place:
+
+| Round | Commit | Right under "Fix" |
+| --- | --- | --- |
+| 1 | `159bc52` | 55 percent |
+| 2 | `5525060` | 79 percent |
+| 3 | `578802b` | 66 percent |
+| 4 | `9c0f8be` | 95 percent, 40 of 42 |
+| 5 | `9c0f8be` | 76 percent, 38 of 50 |
+| 6 | **OPEN** | **OPEN** |
+
+Up to round 3, "Fix" also held results that now stand under "Probably a weakness" or among the
+questions. In round 5, one mistake made 9 of the 12 wrong results. It was repaired before
+round 6. More than half of the right results are settings of containers. The reader was the
+same AI model that wrote the scanner, and no person checked it.
+
+**Weaknesses, on a set kept apart from the builders.** It has 393 planted weaknesses and 423
+harmless places that look like one. The check was scored on it once, at `9c0f8be`. It reported
+252 of the 393 (64 percent) and missed 141. It also reported 6 of the harmless places. It was
+weakest here:
+
+| Kind | Reported |
+| --- | --- |
+| A check of the role is missing | 4 of 16 |
+| Private data is shown | 5 of 17 |
+| A check of the sign-in is missing | 10 of 28 |
+| A record is not tied to its owner | 11 of 27 |
 <!-- end of final figures -->
 
 An input that seems to reach a dangerous call is not called a problem, but probably a weakness

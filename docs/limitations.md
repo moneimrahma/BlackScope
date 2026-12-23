@@ -29,7 +29,10 @@ This page lists the important limits in one place. Each links to the detail.
 ## Code scan
 
 <!-- final figures of 0.5: accuracy -->
-- **OPEN: how often results of 0.5 were wrong, and how much it missed, at commit `9c0f8be`.**
+- **It misses weaknesses, and its results can be wrong.** In a [test](../README.md#what-was-measured)
+  with 393 planted weaknesses it missed 141. It reported only 4 of 16 missing checks of the role
+  and 10 of 28 missing checks of the sign-in. On real projects that no builder had seen,
+  **OPEN: right and wrong in round 6** results under "Fix" were right.
 <!-- end of final figures -->
 - Only what the code shows in one place is called a problem. An input that seems to reach a
   dangerous call is [probably a weakness](check.md#read-the-result), and all else is a question.
