@@ -13,6 +13,25 @@ blackscope show ID
 [GitHub address](github.md) in place of the directory works too, after its own
 confirmation. `show` prints a saved result again. Its ID is the first word of the summary.
 
+## What it looks for
+
+| Kind | Where |
+| --- | --- |
+| Input of a visitor that reaches a database command, a shell, code or a template, a file path, a request of the server, a page or a redirect | Python, JavaScript, TypeScript, Go and Java, from file to file |
+| Input that is loaded with a loader that can run code | Python, JavaScript, TypeScript and Java |
+| Routes where a check of the sign-in, the role or the owner seems to be missing | The same five languages, in common web frameworks |
+| Tokens and webhooks that are accepted without a signature check, and limits that count by an address the visitor can choose | Python, JavaScript and TypeScript |
+| Fields that a visitor must not set, private data that is returned or logged, uploads without limits | Python, JavaScript and TypeScript, with common database libraries |
+| Secrets in the code | Code, settings and other text files |
+| Predictable random numbers for secrets, and connections that are not protected | The same five languages. In Java and Go fewer forms are known |
+| Debug mode, and unsafe settings for cookies and other sites | Python, JavaScript, TypeScript and settings files. In Go only cookies and other sites |
+| Containers, workflows, database rules and headers | Dockerfiles, Compose, Kubernetes, GitHub Actions, SQL, Firebase and settings of web servers and hosts |
+| Packages with published advisories | [Lock files](dependencies.md), after you downloaded the advisories |
+| Cryptography that is outdated or that a quantum computer could break | [Its own guide](crypto-scan.md) |
+
+It knows the forms it has rules for and misses others. [Known gaps](limitations.md#code-scan)
+are listed.
+
 ## Read the result
 
 | Part | What it is | What to do |

@@ -13,21 +13,6 @@ This page lists the important limits in one place. Each links to the detail.
   code scan was also tried on public projects. Use in a real organization was not measured.
 - There is no published or signed release, and no response time for support.
 
-## Go projects
-
-- **A quiet result on a large project does not mean that it was read to the end.** On one
-  public project with 3,498 code files, 921 were only read in part before the
-  [time ended](check.md#speed-and-limits). They are listed as `too-complex`.
-- Routes of huma, gRPC and Connect, modules joined by `go.work`, and page templates are not
-  read. Input that is stored first and used by a later request is not followed.
-- Whether a route lacks a sign-in, a role or an owner check is always asked and never
-  claimed, because a check can stand in a place that the scan did not understand. Of many
-  such routes, the first three stand for the rest.
-- Text written into a page, names in an archive and the path of a request as a file name
-  are asked too. On projects that were new to the scan, too many of these were harmless.
-- Files marked `//go:build ignore`, and folders named like tests that the app does not
-  import, are left out. What is found in a folder with examples is a question.
-
 ## Reviews and reports
 
 - Offline review repeats what you answered. HTTPS mode reads
@@ -43,33 +28,61 @@ This page lists the important limits in one place. Each links to the detail.
 
 ## Code scan
 
-- Results can be wrong. On [public projects](../README.md#what-was-measured), 12 of 48 reported
-  problems were wrong and 6 unclear. Of the 17 that follow input through the code, 10 were
-  wrong. How much is missed was not measured.
-- It misses most uses of cryptography that go through a project's own classes, constants or files. In
-  [real public projects](../README.md#what-was-measured) it found 0 of 41 uses in Python that
-  a quantum computer could break, 40 of them in one project. A short report proves nothing.
+<!-- final figures of 0.5: accuracy -->
+- Results can be wrong. On [public projects](../README.md#what-was-measured), an earlier state of
+  0.5 reported 48 problems. 12 were wrong and 6 unclear. Of the 17 that follow input through the
+  code, 10 were wrong. How much is missed was not measured.
+<!-- end of final figures -->
+- A missing check of the sign-in, the role or the owner is asked, not claimed, because the check
+  can stand where the scan does not see it. If a check cannot be understood, or nothing shows who
+  owns a record, the scan stays silent. tRPC, GraphQL, websockets, Remix and SvelteKit are not
+  covered here.
+- Input that is stored first and used by a later request is not followed.
+- In Java and Go code, debug mode, private data, fields that a visitor must not set and
+  uploads without limits are not looked for.
+- Folders named like a lesson, such as `lesson-03` or `day13`, count as samples when secrets and
+  unsafe settings are judged. Terraform and other cloud settings are not read.
+- An advisory is about a package. Whether your code uses the weak part is [not
+  checked](dependencies.md#what-a-result-means).
+- It misses most uses of cryptography that go through a project's own classes, constants or
+  files. In [real public projects](../README.md#what-was-measured) it found 0 of 41 uses in
+  Python that a quantum computer could break, 40 of them in one project. A short report proves
+  nothing.
 - [What is not found](crypto-scan.md#what-is-not-found) and
   [when a value is read wrongly](crypto-scan.md#when-a-value-is-read-wrongly) list the known gaps.
 - It reads what the code names. It does not check whether the cryptography is used correctly
   or whether a fix works.
+- **A large project may not be read to the end.** What did not fit is listed as `too-complex`,
+  and a weakness there is not reported.
 - One file may take about 20 seconds of processor time and 1 GiB of memory. BlackScope then
   gives up on it, lists it as `too-complex` and goes on. **A slow computer can give up on a
-  file that a fast one reads**, so two reports on the same code can differ. On
-  projects with thousands of files this [also happens between two runs](check.md#speed-and-limits)
-  on one computer. A file of 1 MiB
-  that was written to be slow took up to 20 seconds.
+  file that a fast one reads**, so two reports on the same code can differ. On projects
+  with thousands of files this [also happens between two runs](check.md#speed-and-limits) on one
+  computer. A file of 1 MiB that was written to be slow took up to 20 seconds.
 - Python cannot stop in the middle of one of its own steps, such as reading the syntax of a
   Python file. One step can go beyond these limits before BlackScope notices.
 - A scan ends after 15 minutes and counts the rest as skipped. The file it is reading then
   is still finished, within the limits above.
+
+### Go projects
+
+- **A quiet result on a large project does not mean that it was read to the end.** On one
+  public project with 3,498 code files, 921 were only read in part before the
+  [time ended](check.md#speed-and-limits). They are listed as `too-complex`.
+- Routes of huma, gRPC and Connect, modules joined by `go.work`, and page templates are not
+  read.
+- Of many routes that seem to lack the same check, the first three stand for the rest.
+- Text written into a page, names in an archive and the path of a request as a file name
+  are asked too. On projects that were new to the scan, too many of these were harmless.
+- Files marked `//go:build ignore`, and folders named like tests that the app does not
+  import, are left out. What is found in a folder with examples is a question.
 
 ## Imported findings
 
 - BlackScope does not test them. It records what the source and your reviewers say.
 - Names are not authenticated. One person can use two names, and an evidence
   reference is text that is never opened. "Closed" means that another name was given.
-- A confirmation cannot be taken back in 0.4.
+- A confirmation cannot be taken back.
 - Redaction is a safety net. It removes [listed formats](findings.md#removed) only, with
   [exceptions](findings.md#exceptions-in-these-formats). Some other text is flagged as
   `possible-secret`, but an item without the flag can still hold a secret.

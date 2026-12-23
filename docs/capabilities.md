@@ -1,11 +1,11 @@
 # Capabilities, before and after
 
-**Before** is commit `5dd6e10` (0.2.0.dev0). **After** is the 0.4.0 candidate. The part
-"Your code" is new in 0.4. The rest is as in 0.3.
+**Before** is commit `5dd6e10` (0.2.0.dev0). **After** is the 0.5 candidate. The part "Your
+code" came with 0.4, and 0.5 added all of it that is not cryptography.
 "Works" means the named tests pass on fictional data. It does not mean the feature
 was used in real life. Evaluation figures for findings are from the
-[one blind run](evaluation.md#results) on commit `da5d5ef`, those for code from the
-[first run](quantum-evaluation.md#first-run) on `5c75277`. Read their cautions first.
+[one blind run](evaluation.md#results) on commit `da5d5ef`, those for
+cryptography from the [first run](quantum-evaluation.md#first-run) on `5c75277`. Read their cautions first.
 
 | Capability | Before | After | Evidence | Status |
 | --- | --- | --- | --- | --- |
@@ -17,12 +17,13 @@ was used in real life. Evaluation figures for findings are from the
 | Markdown and JSON reports | Yes | Adds a short summary, first action, exceptions and how to check a fix | [test_cli](../tests/test_cli.py) | Works. Not tried by founders |
 | One lesson with four attestations | Yes | Yes. Simulated consent is labeled | [test_workflow](../tests/test_workflow.py), [test_retention](../tests/test_retention.py) | Works |
 | **Your code** | | | | |
-| Find cryptography that is weak or that a quantum computer could break | No | `check` and `crypto scan`: five languages, settings of nginx, Apache, OpenSSL and OpenSSH, certificates, keys, package lists | [Real public projects](../README.md#what-was-measured): 0 of 41 in Python, 4 of 12 in JavaScript, 6 of 18 in Java, 24 of 25 in Go. [Evaluation](quantum-evaluation.md) on fictional code: 190 of 198, 5 of 202 reported items false | Partial. Misses most uses that go through a project's own classes, constants or files |
+| Find cryptography that is weak or that a quantum computer could break | No | `check` and `crypto scan`: five languages, settings of nginx, Apache, OpenSSL and OpenSSH, certificates, keys, package lists | [Real public projects](../README.md#what-was-measured): 0 of 41 in Python, 4 of 12 in JavaScript, 6 of 18 in Java, 24 of 25 in Go, all with 0.4. [Evaluation](quantum-evaluation.md) on fictional code: 190 of 198, 5 of 202 reported items false | Partial. Misses most uses that go through a project's own classes, constants or files |
 | Recommend a replacement and an order | No | Fixed rules with dated sources | [test_crypto_recommend](../tests/test_crypto_recommend.py) | Works. Does not know your partners, data or deadlines |
 | Fix briefs for a developer or a coding assistant | No | One for each recommendation and one for all | [test_crypto_recommend](../tests/test_crypto_recommend.py). Five were followed on a fictional shop and then corrected | Works in that trial. Not tried by founders |
 | Check a GitHub repository | No | One state of the files, after you confirm the address | [test_repository](../tests/test_repository.py), local stand-in | Works in tests. One real download compared |
 | Track results to a fix | No | Import into findings, or `check --track` | [test_crypto_check](../tests/test_crypto_check.py) | Works. [Equal uses in one file](crypto-scan.md#track-a-fix) can change places |
-| Find common weaknesses of web applications | No | `check`, with rules of its own | [test_check](../tests/test_check.py). [Real public projects](../README.md#what-was-measured): of 48 reported problems 30 right, 12 wrong, 6 unclear, by one AI reader. Misses not measured | Partial. Most results that follow input were wrong |
+| Find common weaknesses of web applications | No | `check`, with [rules of its own](check.md#what-it-looks-for) | [test_check](../tests/test_check.py). [Real public projects](../README.md#what-was-measured), an earlier state of 0.5: of 48 reported problems 30 right, 12 wrong, 6 unclear, by one AI reader. Misses not measured <!-- final figures of 0.5: accuracy --> | Partial. Most results that follow input were wrong |
+| Find packages with published advisories | No | `check`, after `advisories update` | [test_dependencies](../tests/test_dependencies.py) | Works for [the listed files](dependencies.md#what-it-reads). Does not say whether your code uses the weak part |
 | One result, most serious first, with questions for a person apart. Markdown, JSON and SARIF | No | Yes | [test_check](../tests/test_check.py) | Works. Not tried by founders |
 | **Findings from elsewhere** | | | | |
 | Import SARIF 2.1.0 or JSON | No | Yes, a [documented part](findings.md#prepare-your-own-files) of SARIF | [test_findings](../tests/test_findings.py), [evaluation](evaluation.md#results) | Works |
@@ -83,8 +84,9 @@ findings commands at `e657db6`:
 
 The time depends on the text, not only on its size.
 
-`check` on public projects at `e829613`, with four processes. Reading and judging only,
-without writing the report. One run each:
+<!-- final figures of 0.5: time and memory -->
+`check` on public projects at `e829613`, an earlier state of 0.5, with four processes.
+Reading and judging only, without writing the report. One run each:
 
 | Files in the project | Mostly | Time | Peak memory | Files too complex to finish |
 | ---: | --- | ---: | ---: | ---: |
@@ -97,3 +99,4 @@ without writing the report. One run each:
 
 With one process, the first three took 0.8, 10.8 and 44.6 seconds and gave the same result.
 The two largest meet time limits, so [two runs can differ](check.md#speed-and-limits) there.
+<!-- end of final figures -->
