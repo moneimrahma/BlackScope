@@ -58,6 +58,12 @@ SCHEME = re.compile(rb"spring-boot-starter-security|spring-security-config")
 SETTINGS = (".xml", ".ini", ".gradle", ".kts")
 
 
+ASKED = re.compile(r"\bhas(?:Any)?(?:Role|Authority)\s*\(([^()]*)\)")
+QUOTED = re.compile(r"['\"]([^'\"]+)['\"]")
+JOINS = re.compile(r"(?i)\b(?:and|or)\b|&&|\|\|")
+IN_BRACKETS = re.compile(r"(?:perms|roles)\[([^\]]*)\]")
+
+
 @dataclass(slots=True)
 class Facts:
     """chains: one list of rules for each security chain. A rule is (method, addresses
@@ -67,7 +73,8 @@ class Facts:
     guards: {class: (it asks who the user is and refuses, its name is about users)}.
     elsewhere: a settings file decides this too. starter: Spring Security is there, and
     without a chain of its own it asks for a sign-in everywhere. aspects: code that runs
-    around other methods is about users.
+    around other methods is about users. asks: {(method, addresses): what a rule names
+    as the roles that it lets in}.
     """
 
     chains: list = field(default_factory=list)
@@ -77,6 +84,7 @@ class Facts:
     aspects: bool = False
     elsewhere: bool = False
     starter: bool = False
+    asks: dict = field(default_factory=dict)
 
 
 def settings(file):
@@ -198,6 +206,18 @@ def _simple(pattern):
     return pattern + "*" if pattern.endswith("/**") else pattern
 
 
+def let_in(text):
+    """The roles that a text or an expression lets in. None stands for anybody else."""
+    if text is None:
+        return [None]
+    if "(" not in text:
+        return [part.strip() for part in text.split(",")]
+    names = [n for some in ASKED.findall(text) for n in QUOTED.findall(some) or [None]]
+    rest = JOINS.sub("", ASKED.sub("", text)).strip("() ")
+    other = rest and re.search(r"(?i)\bor\b|\|\||!(?!=)|\bnot\b", ASKED.sub("", text))
+    return [*names, None] if other or not names else names
+
+
 def _chain(method, values, found, ignoring):
     rules, scopes, waiting = [], [], None
     for name, call in _events(method.body):
@@ -225,6 +245,9 @@ def _chain(method, values, found, ignoring):
                 kind = SIGNED if "uthenticated" in said else ROLE
                 kind = OPEN if "permitAll" in said else kind
             rules.append((*waiting, kind))
+            if kind == ROLE:
+                names = [n for text in texts or [None] for n in let_in(text)]
+                found.asks.setdefault((waiting[0], *waiting[1]), []).extend(names)
             waiting = None
     if rules or scopes:
         found.chains.append((rules, scopes))
@@ -294,6 +317,9 @@ def _shiro(method, values, found):
             kind = OPEN if word.startswith("anon") or word in ("logout",) else SIGNED
             kind = ROLE if "perms[" in word or "roles[" in word else kind
             rules.append((None, address, kind))
+            if kind == ROLE:
+                names = [n for some in IN_BRACKETS.findall(word) for n in let_in(some)]
+                found.asks.setdefault((None, *address), []).extend(names)
     if rules:
         found.chains.append((rules, []))
 
@@ -395,9 +421,12 @@ class Gates:
 
     def __init__(self, facts):
         self.chains, self.installs, self.guards = [], [], {}
+        self.asks = {}
         self.elsewhere = starter = self.resolvers = aspects = False
         for one in facts:
             self.chains += one.chains
+            for rule, names in one.asks.items():
+                self.asks.setdefault(rule, []).extend(names)
             self.installs += one.installs
             self.guards.update(one.guards)
             self.elsewhere |= one.elsewhere
@@ -421,6 +450,24 @@ class Gates:
             return name
         low = name.lower().removeprefix("get")
         return next((g for g in self.guards if g.lower() == low), None)
+
+    def roles(self, method, address):
+        """Every role that the chains let in here. Nothing if they do not say it."""
+        address = "/" + address.strip("/")
+        for rules, scopes in self.chains:
+            known = [s for s in scopes if s is not None]
+            if known and not any(matches(address, s) for s in known):
+                continue
+            for verb, patterns, decision in rules:
+                if verb and method not in (verb, "ANY"):
+                    continue
+                if None in patterns:
+                    return []
+                if any(matches(address, pattern) for pattern in patterns):
+                    if decision == ROLE:
+                        return self.asks.get((verb, *patterns), [])
+                    break
+        return []
 
     def ask(self, method, address):
         """(OPEN, SIGNED, ROLE, UNSURE or None, whether that names this address)."""

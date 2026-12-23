@@ -228,14 +228,43 @@ for (int i = 0; i < 9; i++) s += r.nextInt(10); u.setPassword(encoder.encode(s))
         entries = found({"examples/A.java": HEAD + read.replace("MARK", "")})
         self.assertEqual(entries[0]["question"], weakness_java_sure.SAMPLE)
 
+    def test_every_role_that_gets_there(self):
+        """Only if all of them are administrators, others have no way in."""
+        text = """@RestController class A { @Operation(summary = "for a member") %s @GetMapping("/x")
+  Object x(@RequestParam String q) throws Exception { return new FileInputStream(q); } }"""
+        for mark, certainty in (
+            ("@PreAuthorize(\"hasAnyRole('MEMBER','ADMIN')\")", "found"),
+            ("@PreAuthorize(\"hasAnyRole('ADMIN', 'SUPERUSER')\")", "check"),
+            ("@PreAuthorize(\"hasRole('ADMIN') or hasRole('MEMBER')\")", "found"),
+            ("@PreAuthorize(\"hasRole('ADMIN') or #q == 'a'\")", "found"),
+            ("@PreAuthorize(\"hasRole('ADMIN') and #q != null\")", "check"),
+            ("@PreAuthorize(\"!hasRole('ADMIN')\")", "found"),
+            ("@PreAuthorize(\"hasAuthority('ROLE_ADMIN')\")", "check"),
+            ('@Secured({"ROLE_USER", "ROLE_ADMIN"})', "found"),
+            ('@Secured("ROLE_ADMIN")', "check"),
+            ('@RolesAllowed({"member", "admin"})', "found"),
+            ("@AdminOnly", "check"),
+        ):
+            with self.subTest(mark=mark):
+                self.assertEqual([row[1] for row in told(text % mark)], [certainty])
+
     def test_the_rights_that_a_setting_asks_for(self):
         chain = """class Security { SecurityFilterChain chain(HttpSecurity http) throws Exception {
   http.authorizeHttpRequests(a -> a.requestMatchers("/admin/**").hasRole("ADMIN")
+    .requestMatchers("/files/**").hasRole("USER")
+    .requestMatchers("/both/**").hasAnyRole("USER", "ADMIN")
+    .requestMatchers("/said/**").access("hasRole('ADMIN')")
     .anyRequest().authenticated()); return http.build(); } }"""
         text = """@RestController class A { @GetMapping("%s") Object x(@RequestParam String q)
   throws Exception { return new FileInputStream(q); } }
 """
-        for address, certainty in (("/admin/x", "check"), ("/x", "found")):
+        for address, certainty in (
+            ("/admin/x", "check"),
+            ("/files/x", "found"),
+            ("/both/x", "found"),
+            ("/said/x", "check"),
+            ("/x", "found"),
+        ):
             got = told(text % address + chain)
             self.assertEqual([row[1] for row in got], [certainty], address)
 

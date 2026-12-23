@@ -12,7 +12,7 @@ from math import inf
 
 from .weakness import CHECK, FOUND
 from .weakness_flow import PARTNER
-from .weakness_java_gates import ROLE, Gates
+from .weakness_java_gates import ROLE, Gates, let_in
 from .weakness_java_routes import handlers
 
 LONG = 10  # steps, from which on not all of them are kept
@@ -221,17 +221,32 @@ class Reach:
         return RIGHTS if routes else UNUSED
 
     def special(self, route):
-        """Whether only people with a right that others do not have get there."""
+        """Whether every role that gets there is an administrator."""
         from .weakness_java_access import marked
 
         for marks in (route.marks, route.above):
             said = marked(marks)
             if said is not None:
-                words = [n for n, _ in marks if not n.endswith("Mapping")]
-                words += [str(t) for _, some in marks for v in some.values() for t in v]
-                words = [w for w in words if not w.startswith("/")]
-                return said == ROLE and any(map(ADMINS.search, words))
-        return self.gates.ask(route.method, route.pattern)[0] == ROLE
+                return said == ROLE and any(
+                    self.staff(name, values)
+                    for name, values in marks
+                    if marked([(name, values)]) == ROLE
+                )
+        gate, _ = self.gates.ask(route.method, route.pattern)
+        roles = self.gates.roles(route.method, route.pattern)
+        return gate == ROLE and bool(roles) and all(map(is_admin, roles))
+
+    @staticmethod
+    def staff(name, values):
+        """Whether an annotation lets in nobody but administrators."""
+        texts = [t for key, some in values.items() if key != "logical" for t in some]
+        texts = [None if isinstance(t, bool) else t for t in texts]
+        roles = [role for text in texts for role in let_in(text)]
+        return all(map(is_admin, roles or [name.rpartition(".")[2]]))
+
+
+def is_admin(role):
+    return role is not None and ADMINS.search(role) is not None
 
 
 def proven(project, found):
