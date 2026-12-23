@@ -111,15 +111,15 @@ seen. What it listed under "Fix" was then read at its place:
 
 | Round | Commit | Right under "Fix" | Without container settings |
 | --- | --- | --- | --- |
-| 1 | `159bc52` | 74 of 150, weighted 55 percent | not counted |
-| 2 | `5525060` | 72 of 91, 79 percent | not counted |
-| 3 | `578802b` | 57 of 86, 66 percent | not counted |
+| 1 | `159bc52` | 74 of 150, weighted 55 percent | no figure |
+| 2 | `5525060` | 72 of 91, 79 percent | no figure |
+| 3 | `578802b` | 57 of 86, 66 percent | no figure |
 | 4 | `9c0f8be` | 40 of 42, 95 percent | 12 of 14 |
 | 5 | `9c0f8be` | 38 of 50, 76 percent | 10 of 22 |
 | 6 | **OPEN** | **OPEN** | **OPEN** |
 
 In round 1, 150 of 384 results were read: 63 were wrong and 13 stayed undecided. The 55 percent
-take into account how often each kind of result came up. In the other rounds, all were read.
+take into account how often each kind of result came up. In rounds 2 to 5, all were read.
 
 Up to round 3, "Fix" also held results that now stand under "Probably a weakness" or among the
 questions. In rounds 4 and 5, more than half of the results were settings of containers, and all
@@ -129,9 +129,9 @@ scanner, and no person checked it.
 
 **Weaknesses, on a set kept apart from the builders.** It has 393 planted weaknesses and 423
 harmless places that look like one. At `9c0f8be`, the check reported 252 of the 393 (64 percent)
-and missed 141. Only 70 of the 252 stood under "Fix". The other 182 were something to check. It
-also reported 6 of the harmless places. **OPEN: the second scoring, on the repaired commit.** It
-was weakest here:
+and missed 141. Only 70 of the 252 stood under "Fix". The other 182 were something to check. The
+252 include 21 of 22 packages with a known weakness. The check also reported 6 of the harmless
+places. **OPEN: the second scoring, on the repaired commit.** It was weakest here:
 
 | Kind | Reported |
 | --- | --- |
