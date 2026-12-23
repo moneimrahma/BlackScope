@@ -23,14 +23,6 @@ from .weakness_units import (
 ALWAYS = frozenset(("*", TEXT))
 PARTS = ("body", "query", "params")
 MAX_STEPS = 60
-WORDS = re.compile(r"[A-Z]?[a-z]+|[A-Z]+")
-ADMINS = frozenset("admin admins administrator superadmin superuser staff".split())
-GATES = frozenset(
-    "require required requires is only role roles permission permissions check ensure "
-    "verify must allow allowed allows authorize authorise authorized auth authenticate "
-    "restrict guard protect protected has access middleware".split()
-)
-OTHERWISE = frozenset("deny no non not log without except skip exclude notify".split())
 MAX_BEFORE = 24
 # Names of functions that may refuse a request because of what it holds.
 CHECKING = re.compile(
@@ -265,32 +257,6 @@ class Routes:
             for _, inner in self.mounts.get(root, [(None, ())])[:4]:
                 found += [(*before, *inner, *own) for before in outside[:4]]
         return found
-
-    def for_admins(self, owner, item):
-        """True for requireAdmin and authorize("admin"), False for roles("user")"""
-        _, base, path, *_ = item
-        names, texts = [path[-1]] if path else [], []
-        if base[0] == "call" and base[1] in self.flow.units and not path:
-            site = self.flow.units[base[1]].sites[base[2]]
-            for _, start, inner, *_ in site.func:
-                names.append(inner[-1] if inner else self.called(start))
-            for value, _ in site.args:
-                texts += [str(e[1][1]) for e in value if e[1][0] == "const"]
-                texts += [".".join(e[2]) for e in value if e[2]]
-        elif not path:
-            names.append(self.called(base))
-        words = {word.lower() for name in names for word in WORDS.findall(name)}
-        if words & OTHERWISE or not words & GATES:
-            return None
-        for text in texts:
-            if not {word.lower() for word in WORDS.findall(text)} & ADMINS:
-                return False
-        return True if texts or words & ADMINS else None
-
-    def called(self, base):
-        if base[0] == "var":
-            return base[2].partition("@")[0]
-        return self.flow.units[base[1]].name if base[0] == "unit" else str(base[1])
 
     # What it does to the request
 

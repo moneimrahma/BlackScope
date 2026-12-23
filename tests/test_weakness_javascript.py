@@ -469,7 +469,7 @@ class Express(Flow):
         lines = [e["line"] for e in entries if e["class"] == "sql-injection"]
         self.assertEqual(lines, [5])
 
-    def test_what_only_administrators_reach_is_a_question(self):
+    def test_a_check_of_the_role_does_not_say_who_gets_in(self):
         tools = (
             "const jwt = require('jsonwebtoken')\n"
             "exports.auth = (req, res, next) => {\n"
@@ -486,11 +486,11 @@ class Express(Flow):
             "return res.sendStatus(403); "
         )
         for before, body, expected in (
-            ("auth, isAdmin", "", "check"),
-            ("auth, roles('admin')", "", "check"),
+            ("auth, isAdmin", "", "found"),
+            ("auth, roles('admin')", "", "found"),
             ("auth, roles('admin', 'user')", "", "found"),
             ("auth", "", "found"),
-            ("auth", own, "check"),
+            ("auth", own, "found"),
             ("auth", either, "found"),
             ("auth", "if (req.user.isAdmin) console.log('hello'); ", "found"),
         ):
@@ -507,6 +507,50 @@ class Express(Flow):
                     if entry["class"] == "command-injection"
                 ]
                 self.assertEqual(entries, [expected])
+
+    def test_a_gate_that_asks_for_the_role_only_if_told(self):
+        text = (
+            f"{EXPRESS}const {{ exec }} = require('child_process')\n"
+            "function allow({ admin = false } = {}) {\n"
+            "  return (req, res, next) => {\n"
+            "    if (!req.session.user) return res.status(401).end()\n"
+            "    if (admin && !req.session.user.isAdmin) return res.status(403).end()\n"
+            "    next()\n  }\n}\n"
+            "app.post('/admin', allow({ admin: true }), (req, res) => {\n"
+            "  exec('mailer ' + req.body.name); res.end()\n})\n"
+            "app.post('/member', allow(), (req, res) => {\n"
+            "  exec('mailer ' + req.body.name); res.end()\n})\n"
+            "app.post('/own', allow(), (req, res) => {\n"
+            "  if (req.session.user.isAdmin) res.set('x-admin', '1')\n"
+            "  exec('mailer ' + req.body.name); res.end()\n})\n"
+        )
+        entries = [
+            (entry["certainty"], entry["question"])
+            for entry in found({"server.js": text})
+            if entry["class"] == "command-injection"
+        ]
+        self.assertEqual(entries, [("found", None)] * 3)
+
+    def test_roles_beside_an_administrator_at_a_nest_route(self):
+        roles = (
+            "import { SetMetadata } from '@nestjs/common'\n"
+            "export enum Role { Member = 'member', Admin = 'admin' }\n"
+            "export const Roles = (...roles: Role[]) => SetMetadata('roles', roles)\n"
+        )
+        text = (
+            "import { Body, Controller, Post } from '@nestjs/common'\n"
+            "import { exec } from 'node:child_process'\n"
+            "import { Role, Roles } from './roles'\n"
+            "@Controller('mail')\nexport class MailController {\n"
+            "  @Post('both')\n  @Roles(Role.Member, Role.Admin)\n"
+            "  both(@Body() body: { name: string }) { exec('mailer ' + body.name) }\n}\n"
+        )
+        entries = [
+            (entry["certainty"], entry["question"])
+            for entry in found({"mail.controller.ts": text, "roles.ts": roles})
+            if entry["class"] == "command-injection"
+        ]
+        self.assertEqual(entries, [("found", None)])
 
     def test_code_that_nothing_runs_is_a_question(self):
         handler = (
