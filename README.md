@@ -126,6 +126,10 @@ results were right, 85 percent. Most of them, 75, were settings of containers, a
 were right. Of the other 41, only 25 were, so read those with more care. Adding up these three
 rounds was not planned beforehand.
 
+An open database port counts as right here even in a file that is only for development, a test or
+a demo. Counted as wrong there, 59 of the 75 settings of containers were right, 3 of them
+unclear, and 84 of all 116 results, 72 percent.
+
 In round 1, 150 of 384 results were read: 63 were wrong and 13 stayed undecided. The 55 percent
 take into account how often each kind of result came up. In round 5, one mistake made 9 of the
 12 wrong results. It was repaired before round 6. The reader was the same AI model that wrote
@@ -139,8 +143,8 @@ workflows, zizmor is clearly better.
 On 20 real web apps, 11 of 40 results of BlackScope were right, counting the questions too, and at
 most 2 of 40 of each other tool. Of the 22 results under "Fix", **only half were right there**: 11
 of 17 container settings and none of the other five. After the repair it was 11 of 21. That is
-worse than in the rounds above, and we do not know yet why. The [comparison](docs/comparison.md)
-has all tools, figures and limits.
+worse than in the rounds above, mostly because open database ports in files for development
+count as wrong here. The [comparison](docs/comparison.md) has all tools, figures and limits.
 
 **Weaknesses, on a set kept apart from the builders.** It has 393 planted weaknesses and 423
 harmless places that look like one. At `9c0f8be`, the check reported 252 of the 393 (64 percent)
