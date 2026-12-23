@@ -975,6 +975,28 @@ class Inside(Flow):
             [("libs/a.js", "too-complex")],
         )
 
+    def test_the_time_can_end_inside_a_function(self):
+        """One very long function does not use up what the other detectors need."""
+        calls, call = [], weakness_flow.Flow.call
+
+        def count(flow, *given):
+            calls.append(given)
+            return call(flow, *given)
+
+        late = lambda flow: flow.limit * (2 if len(calls) > 20 else 0)  # noqa: E731
+        text = "function show(a) {\n  document.body.innerHTML = location.hash\n"
+        text += "  go(a)\n" * 500 + "}\n"
+        with (
+            patch.object(weakness_flow.Flow, "call", count),
+            patch.object(weakness_flow.Flow, "elapsed", late),
+        ):
+            result = scan({"a.js": text})
+        self.assertLess(len(calls), 40)
+        self.assertEqual(
+            [(e["path"], e["reason"]) for e in result["skipped"]["entries"]],
+            [("a.js", "too-complex")],
+        )
+
     def test_long_objects_leave_room_for_input(self):
         fields = ", ".join(f"n{n}: 'v{n}'" for n in range(60))
         self.check(

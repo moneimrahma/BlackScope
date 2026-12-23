@@ -2007,6 +2007,9 @@ class Flow:
         self.handler(unit, rules)
         for _ in range(2 if unit.again else 1):
             for number, site in enumerate(unit.sites):
+                if number % 16 == 15 and self.spent():
+                    self.partial(unit.id[0], "too-complex")
+                    return
                 self.call(unit, number, site, rules)
         if self.aside and unit.id[1]:
             for one in self.nested[unit.id]:
